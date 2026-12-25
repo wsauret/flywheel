@@ -1,8 +1,11 @@
-import { createHash, randomBytes } from "node:crypto"
+import { createHash } from "node:crypto"
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path"
-import { sameFileMetadata, type ContainedDirectory, type ContainedFileMetadata, type ContainedFileSnapshot, type FileMutationAttemptResult } from "../../../../infra/platform/files/descriptor-directory/descriptor-directory-contract.js"
+import type { ContainedDirectory, ContainedFileMetadata, ContainedFileSnapshot } from "../../../../infra/platform/files/descriptor-directory/descriptor-directory-contract.js"
+import { newProjectFileMetadata } from "../../../../infra/platform/files/descriptor-directory/edit-publication.js"
 import { openExistingContainedDirectory } from "../../../../infra/platform/files/descriptor-directory.js"
 import { resolveCanonicalMutationPath } from "../../../../infra/process/locks/file-mutation-queue.js"
+import { publishEditHosted } from "../../../../infra/process/locks/publication-host.js"
+import type { HostedEditPublicationResult } from "../../../../infra/process/locks/publication-steps.js"
 import { runInTaskTurn } from "../../../../infra/process/task-scheduling.js"
 
 /** The identity and size of an admitted target file. */
@@ -28,7 +31,7 @@ export class RetainedFileEditAuthority {
   readonly #snapshot: ContainedFileSnapshot | undefined
   readonly text: string | undefined
   readonly mayCreateMissingParents: boolean
-  #directory: ContainedDirectory
+  readonly #directory: ContainedDirectory
   readonly #missingDirectories: readonly string[]
   /** The admission bound, which every later read of the target keeps. */
   readonly #maxBytes: number
@@ -136,72 +139,29 @@ export class RetainedFileEditAuthority {
     return bytes
   }
 
-  /** Publishes bytes through the retained parent. Metadata defaults to the admitted target, or to a new project file's
-   *  permissions when there is none, and can be overridden for a move destination. */
-  publish(bytes: Uint8Array, publicationMetadata: ContainedFileMetadata | undefined = this.#snapshot?.metadata ?? this.#newFileMetadata()): FileMutationAttemptResult {
+  /** Publishes the bytes through the retained parent, or deletes the admitted target when there are none, and reads
+   *  the result back in the same step (`publishEdit`). Metadata defaults to the admitted target, or to a new project
+   *  file's permissions when there is none, and can be overridden for a move destination. An abort of `signal`
+   *  withdraws a change that still waits for its turn on the publication Worker. The caller closes the authority only
+   *  after the promise settles. */
+  async publish(bytes: Uint8Array | undefined, metadata?: ContainedFileMetadata, signal?: AbortSignal): Promise<HostedEditPublicationResult> {
     this.#requireOpen()
-    const parentMaterializationStarted = this.mayCreateMissingParents
-    try {
-      this.#materializeParent()
-      const pending = `.flywheel-edit.${process.pid}.${randomBytes(8).toString("hex")}`
-      const result = this.#directory.publishFileBytesThrough(pending, this.name, bytes, this.#snapshot, publicationMetadata)
-      return result.status === "not_applied" && parentMaterializationStarted ? { ...result, status: "indeterminate" } : result
-    } catch (error) {
-      return {
-        status: parentMaterializationStarted ? "indeterminate" : "not_applied",
-        error: error instanceof Error ? error : new Error(String(error)),
-      }
-    }
-  }
-
-  /** Deletes the admitted existing target through the retained parent. */
-  delete(): FileMutationAttemptResult {
-    this.#requireOpen()
-    if (!this.#snapshot) return { status: "not_applied", error: new Error(`${this.path} was absent when deletion was admitted`) }
-    return this.#directory.removeFileIfSnapshot(this.name, this.#snapshot)
-  }
-
-  /** Reads through the retained parent and verifies exact bytes and requested access metadata. */
-  readBackAndVerify(expectedBytes: Uint8Array, expectedMetadata: ContainedFileMetadata | undefined = this.#snapshot?.metadata): ContainedFileSnapshot {
-    this.#requireOpen()
-    const actual = this.#directory.readFileSnapshot(this.name, Math.max(this.#maxBytes, expectedBytes.byteLength))
-    if (!actual) throw new Error(`${this.path} is absent after publication`)
-    if (!actual.content.equals(Buffer.from(expectedBytes))) throw new Error(`${this.path} contains different bytes after publication`)
-    if (expectedMetadata && !sameFileMetadata(actual.metadata, expectedMetadata)) throw new Error(`${this.path} has different access metadata after publication`)
-    return actual
-  }
-
-  /** Verifies through the retained parent that no entry occupies the target name. */
-  verifyAbsent(): void {
-    this.#requireOpen()
-    if (this.#missingDirectories.length !== 0) return
-    if (this.#directory.hasEntry(this.name)) throw new Error(`${this.path} is not absent after publication`)
+    return publishEditHosted(this.#directory, {
+      path: this.path, name: this.name, missingDirectories: this.#missingDirectories,
+      admitted: this.#snapshot, maxBytes: this.#maxBytes, bytes, metadata,
+    }, signal)
   }
 
   /** Returns the exact access metadata of a new project file when it can be known before an add. */
   defaultPublicationMetadata(): ContainedFileMetadata | undefined {
     this.#requireOpen()
-    return this.#newFileMetadata()
+    return newProjectFileMetadata(this.#directory)
   }
 
-  /** A project file is the user's, so a new one gets the permissions the user's own tools would give it, 0666 less
-   *  the umask, not the owner-only default the contained directory gives Flywheel's private files. */
-  #newFileMetadata(): ContainedFileMetadata | undefined {
-    const backend = this.#directory.defaultFileMetadata()
-    return backend?.kind === "posix" ? { kind: "posix", mode: 0o666 & ~process.umask() } : backend
-  }
   close(): void {
     if (this.#closed) return
     this.#closed = true
     this.#directory.close()
-  }
-
-  #materializeParent(): void {
-    for (const component of this.#missingDirectories) {
-      const child = this.#directory.openChild(component, { defaultPermissions: true })
-      this.#directory.close()
-      this.#directory = child
-    }
   }
 
   #requireOpen(): void {

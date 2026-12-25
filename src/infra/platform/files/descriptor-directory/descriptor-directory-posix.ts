@@ -9,8 +9,9 @@ import { bindLibc, libcError, NO_LIBC_REASON } from "../../libc.js";
 import { entryLocksOver } from "./entry-locks.js";
 import { openAt } from "./open-at.js";
 import { readDirAt, type DirectoryEntry } from "./read-dir-at.js";
-import { ContainedFileTooLargeError, ContainedPathError, sameFileSnapshot, validateComponent, type ContainedDirectory, type ContainedDirectoryBackend, type ContainedDirectoryOptions, type ContainedFileMetadata, type ContainedFileSnapshot, type ContainedOwnedFile, type ContainedRegularFileEntry, type ContainedStreamOptions, type FileMutationAttemptResult } from "./descriptor-directory-contract.js";
+import { ContainedFileTooLargeError, ContainedPathError, sameFileSnapshot, validateComponent, type ContainedDirectory, type ContainedDirectoryBackend, type ContainedDirectoryOptions, type ContainedFileMetadata, type ContainedFileSnapshot, type ContainedOwnedFile, type ContainedRegularFileEntry, type ContainedStreamOptions, type FileMutationAttemptResult, type LentDirectory } from "./descriptor-directory-contract.js";
 import { componentBuffer } from "./descriptor-directory-posix-component.js";
+import { escapeFailure, isErrnoCode } from "./descriptor-directory-posix-errors.js";
 
 /** The base is opened as a directory and read-only; a symlink at its own final
  * component is followed. */
@@ -62,32 +63,6 @@ function descriptorCalls(): DescriptorCalls {
   }
   if (calls === null) throw new Error(NO_LIBC_REASON);
   return calls;
-}
-
-function escapeFailure(err: unknown, stage?: string): Error {
-  const code = typeof err === "object" && err !== null && "code" in err ? err.code : undefined;
-  const errno = typeof err === "object" && err !== null && "errno" in err ? err.errno : undefined;
-  const operation = typeof err === "object" && err !== null && "operation" in err ? err.operation : undefined;
-  const flags = typeof err === "object" && err !== null && "flags" in err ? err.flags : undefined;
-  const diagnostic = [
-    `code=${String(code ?? "unknown")}`,
-    ...(typeof errno === "number" ? [`errno=${errno}`] : []),
-    ...(typeof operation === "string" ? [`operation=${operation}`] : []),
-    ...(typeof flags === "number" ? [`flags=${flags}`] : []),
-    ...(stage ? [`stage=${stage}`] : []),
-  ].join(", ");
-  const fields = { code, errno, operation, flags, stage };
-  if (code === "ELOOP" || code === "ENOTDIR" || code === "EISDIR") {
-    return Object.assign(
-      new ContainedPathError(`the operation escapes its trusted root: a symlink or non-directory holds part of its path (${diagnostic})`, { cause: err }),
-      fields,
-    );
-  }
-  return Object.assign(new Error(`the contained operation cannot open part of its path (${diagnostic})`, { cause: err }), fields);
-}
-
-function isErrnoCode(err: unknown, code: string): boolean {
-  return typeof err === "object" && err !== null && "code" in err && err.code === code;
 }
 
 /** Apply the private-directory mode while this function still owns `fd`. A mode
@@ -231,6 +206,11 @@ class PosixContainedDirectory implements ContainedDirectory {
     } finally {
       base.close();
     }
+  }
+
+  /** The directory that another thread of this process lends. */
+  static borrow({ fd, path }: LentDirectory): PosixContainedDirectory {
+    return new PosixContainedDirectory(fd, path);
   }
 
   static #openBaseIfPresent(baseDir: string, options: ContainedDirectoryOptions): PosixContainedDirectory | undefined {
@@ -644,9 +624,19 @@ class PosixContainedDirectory implements ContainedDirectory {
     }
   }
 
+  lend(): LentDirectory {
+    return { kind: "descriptor", fd: this.#fd, path: this.#path };
+  }
+
   close(): void {
     closeSync(this.#fd);
   }
+}
+
+/** Works through a directory that another thread of this process holds open. The
+ *  lender closes it, so the borrower never does. */
+export function borrowPosixDirectory(lent: LentDirectory): ContainedDirectory {
+  return PosixContainedDirectory.borrow(lent);
 }
 
 

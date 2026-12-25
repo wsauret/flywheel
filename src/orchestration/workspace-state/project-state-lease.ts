@@ -3,10 +3,8 @@ import { openExistingContainedDirectory } from "../../infra/platform/files/descr
 import { FLYWHEEL_DIR_NAME } from "../../infra/platform/files/directory-authorities.js"
 import { errnoCode } from "../../infra/platform/files/system-error.js"
 import { Log } from "../../infra/diagnostics/log.js"
-import {
-  acquireLockSyncIn, holdersOnOtherSystemsIn, liveSharedHoldersIn, LockRefusal, registerSharedHolderIn, releaseLockIn, releaseSharedHolderIn, removeHoldersOnOtherSystemsIn, tryAcquireLockSyncIn, withLockIn,
-  type LockHold, type SharedHold, type TryLockOptions,
-} from "../../infra/process/locks/ownership-file-lock.js"
+import { releaseLockSyncIn, holdersOnOtherSystemsIn, liveSharedHoldersIn, registerSharedHolderIn, releaseSharedHolderIn, removeHoldersOnOtherSystemsIn, type LockHold, type TryLockOptions, type SharedHold } from "../../infra/process/locks/lock-steps.js"
+import { acquireLockSyncIn, LockRefusal, tryAcquireLockSyncIn, withLockIn } from "../../infra/process/locks/ownership-file-lock.js"
 import { startRefusalText } from "../../protocol/client/copy/start-failure-copy.js"
 import { ServeStartupFailure, type ServeStartRefusal } from "../../protocol/runtime/serve-handshake.js"
 import { refreshStoreFiles } from "./store-files.js"
@@ -85,7 +83,7 @@ export function acquireProjectStateGeneration(flywheel: ContainedDirectory): Pro
     if (!otherOwnersLive && process.platform === "linux") refreshStoreFiles(flywheel)
   } catch (err) {
     try {
-      if (acquired !== undefined) releaseLockIn(flywheel, acquired)
+      if (acquired !== undefined) releaseLockSyncIn(flywheel, acquired)
       // The gate itself can be what the other system holds.
       else if (err instanceof LockRefusal) refuseOtherSystems(flywheel)
     } finally {
@@ -104,12 +102,12 @@ export function acquireProjectStateGeneration(flywheel: ContainedDirectory): Pro
       // gate next already observes this process as an owner.
       const hold = registerSharedHolderIn(flywheel, GENERATION_GATE)
       handedOver = true
-      releaseLockIn(flywheel, gate)
+      releaseLockSyncIn(flywheel, gate)
       return sharedLease(flywheel, hold)
     },
     release(): void {
       if (handedOver) return
-      releaseLockIn(flywheel, gate)
+      releaseLockSyncIn(flywheel, gate)
       flywheel.close()
     },
   }
@@ -221,7 +219,7 @@ function sharedLease(flywheel: ContainedDirectory, hold: SharedHold): SharedProj
         // This lease is one of the live holders.
         return liveSharedHoldersIn(flywheel, GENERATION_GATE) > 1 || holdersOnOtherSystemsIn(flywheel, GENERATION_GATE) !== undefined ? null : work()
       } finally {
-        releaseLockIn(flywheel, gate)
+        releaseLockSyncIn(flywheel, gate)
       }
     },
     release(): void {

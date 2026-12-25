@@ -33,10 +33,11 @@ const COMPUTED_PRODUCERS: ReadonlyMap<string, ComputedTypes> = new Map<string, C
   ["src/orchestration/session/persistence/create-session-infra.ts", DEBUG_RUNTIME_EVENT_TYPES],
   ["src/orchestration/app-service/executor/processor-governor.ts", /"(runtime\.processor_admission\.[a-z_]+)"/g],
   ["src/tui/transcript/output-window/output-window-scroll-anomalies.ts", /"(tui\.(?:scroll\.fight|row\.mount_churn)\.[a-z_]+)"/g],
-  // These two pass on records that a Worker already wrote through the sink, so
+  // These three pass on records that a Worker already wrote through the sink, so
   // they add no type of their own.
   ["src/orchestration/app-service/background/runtime-maintenance-owner.ts", []],
   ["src/orchestration/update/update-worker-installer.ts", []],
+  ["src/infra/process/locks/publication-host.ts", []],
 ]);
 
 interface RecordCall {

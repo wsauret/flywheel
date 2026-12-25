@@ -39,7 +39,7 @@ import { Schema } from "effect";
 import { writeFileAtomic } from "../platform/files/atomic-write.js";
 import { errorMessage } from "../diagnostics/error-message.js";
 import { Log } from "../diagnostics/log.js";
-import { acquireLockSync, releaseLock } from "../process/locks/ownership-file-lock.js";
+import { acquireLockSync, releaseLockSync } from "../process/locks/ownership-file-lock.js";
 import { accountServeStartRecordPath } from "../platform/files/paths.js";
 import { ensurePrivateRootDirectory, PRIVATE_FILE_MODE } from "../platform/files/private-path.js";
 import { coalesceRepeats } from "../diagnostics/repeat-coalescer.js";
@@ -245,7 +245,7 @@ function change(userDataRoot: string, failure: string, decide: (record: StartRec
       writeFileAtomic(recordPath, `${JSON.stringify(changed)}\n`, { mode: PRIVATE_FILE_MODE });
       return true;
     } finally {
-      releaseLock(lock);
+      releaseLockSync(lock);
     }
   } catch (error) {
     log.warn(failure, { error: errorMessage(error) });

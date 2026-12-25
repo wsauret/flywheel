@@ -21,7 +21,8 @@ import { randomUUID } from "node:crypto";
 import { lstatSync, type Stats, watch } from "node:fs";
 import { lstat } from "node:fs/promises";
 import { coalescedRuns } from "../../infra/async/coalesced-runs.js";
-import { withLockIn, acquireLockSyncIn, releaseLockIn, type LockHold } from "../../infra/process/locks/ownership-file-lock.js";
+import { releaseLockSyncIn, type LockHold } from "../../infra/process/locks/lock-steps.js";
+import { withLockIn, acquireLockSyncIn } from "../../infra/process/locks/ownership-file-lock.js";
 import type { ContainedDirectory, ContainedFileSnapshot } from "../../infra/platform/files/descriptor-directory/descriptor-directory-contract.js";
 import { openContainedDirectory, openExistingContainedDirectory } from "../../infra/platform/files/descriptor-directory.js";
 import { errorMessage } from "../../infra/diagnostics/error-message.js";
@@ -175,7 +176,7 @@ export function withConfigOwnershipBlocking<T>(location: ConfigFileLocation, use
     hold = acquireLockSyncIn(held.directory, `${held.fileName}.lock`);
     return use(configOwnership(held));
   } finally {
-    if (hold) releaseLockIn(held.directory, hold);
+    if (hold) releaseLockSyncIn(held.directory, hold);
     held.directory.close();
   }
 }

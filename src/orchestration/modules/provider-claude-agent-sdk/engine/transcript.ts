@@ -3,7 +3,7 @@ import { mkdirSync, readdirSync, realpathSync, rmdirSync, rmSync, statSync, writ
 import { basename, dirname, join } from "node:path";
 import { DebugLog } from "../../../../infra/diagnostics/debug-log.js";
 import { errnoCode } from "../../../../infra/platform/files/system-error.js";
-import { acquireLockSync, releaseLock, tryAcquireLockSync } from "../../../../infra/process/locks/ownership-file-lock.js";
+import { acquireLockSync, releaseLockSync, tryAcquireLockSync } from "../../../../infra/process/locks/ownership-file-lock.js";
 import { RouteUnavailableError } from "../../../agent-runtime/llm/errors.js";
 import { canonicalShell } from "../../../agent-runtime/llm/history/runtime-reminders.js";
 import type { RuntimeReminder } from "../../../../infra/providers/llm/runtime-reminder-format.js";
@@ -330,7 +330,7 @@ export function lockSession(configDir: string, sessionId: string, acquire: typeo
     if (errnoCode(error) === "ENOENT") throw new RouteUnavailableError(LOGIN_REMOVED);
     throw error;
   }
-  return () => { releaseLock(ownership); };
+  return () => { releaseLockSync(ownership); };
 }
 
 /** The session locks of one chat bridge. Several holds of one session id share its one lock, which the bridge keeps
@@ -391,7 +391,7 @@ export function sweepLeftBehindSessions(configDir: string, files: TranscriptFile
         continue;
       }
     }
-    releaseLock(lock);
+    releaseLockSync(lock);
   }
 }
 

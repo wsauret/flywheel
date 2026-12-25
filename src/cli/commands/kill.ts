@@ -8,7 +8,8 @@ import { accountServeRecordPath, accountServeSocketPath, accountServeStartLockPa
 import { emptyContainers, processContainer, type ManagedContainer } from "../../infra/process/container/process-container.js"
 import { errorMessage } from "../../infra/diagnostics/error-message.js"
 import { errnoCode } from "../../infra/platform/files/system-error.js"
-import { releaseLock, tryAcquireLockSync, type TriedLock, type TryLockOptions } from "../../infra/process/locks/ownership-file-lock.js"
+import type { TryLockOptions } from "../../infra/process/locks/lock-steps.js"
+import { releaseLockSync, tryAcquireLockSync, type TriedLock } from "../../infra/process/locks/ownership-file-lock.js"
 import { processAccountHome, type ProcessAccountHome } from "../../infra/process/process-account-home.js"
 import { isProcessAlive } from "../../infra/platform/process-liveness.js"
 import { listProcesses, type ProcessRow } from "../../infra/process/container/process-table.js"
@@ -467,7 +468,7 @@ async function removeStaleRendezvous(directories: AccountDirectories, lanes: Rea
       else if (reclaimed?.proof === "caller-proven") reclaimedStartLocks.push({ lane, pid: reclaimed.pid })
       if (await removeIfStale(lane, identityPath, accountServeSocketPath(directories.userDataRoot, lane), deps)) removed += 1
     } finally {
-      releaseLock(start)
+      releaseLockSync(start)
     }
   }
   return { removed, reclaimedStartLocks }

@@ -272,8 +272,7 @@ describe("file mutation recovery", () => {
   it.skipIf(process.platform === "win32")("settles a move destination as indeterminate without publication-specific actor proof", async () => {
     await withStore(async ({ root, store, writer, sessionId }) => {
       const move = await prepareMove(root, writer)
-      move.destination.publish(move.sourceSnapshot.content, move.sourceSnapshot.metadata)
-      move.destination.readBackAndVerify(move.sourceSnapshot.content, move.sourceSnapshot.metadata)
+      expect(await move.destination.publish(move.sourceSnapshot.content, move.sourceSnapshot.metadata)).toMatchObject({ status: "published" })
       move.source.close()
       move.destination.close()
 
@@ -288,9 +287,9 @@ describe("file mutation recovery", () => {
   it.skipIf(process.platform === "win32")("recovers an unsettled move source deletion after destination settlement", async () => {
     await withStore(async ({ root, store, writer, sessionId }) => {
       const move = await prepareMove(root, writer)
-      move.destination.publish(move.sourceSnapshot.content, move.sourceSnapshot.metadata)
-      const after = move.destination.readBackAndVerify(move.sourceSnapshot.content, move.sourceSnapshot.metadata)
-      await settleFileMutation(context(writer), move.destinationMutation, snapshotToFileObjectProof(after))
+      const published = await move.destination.publish(move.sourceSnapshot.content, move.sourceSnapshot.metadata)
+      if (published.status !== "published" || !published.after) throw new Error("the destination was not published")
+      await settleFileMutation(context(writer), move.destinationMutation, snapshotToFileObjectProof({ ...published.after, content: move.sourceSnapshot.content }))
       move.source.close()
       move.destination.close()
 

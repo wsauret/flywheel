@@ -12,16 +12,8 @@ import { basename, dirname } from "node:path";
 import type { ContainedDirectory } from "../../platform/files/descriptor-directory/descriptor-directory-contract.js";
 import { openExistingContainedDirectory } from "../../platform/files/descriptor-directory.js";
 import { canonicalMutationPath, queuedMutationsSettled, withFileMutationQueues } from "./file-mutation-queue.js";
-import {
-  acquireDrainedGateIn,
-  liveSharedHoldersIn,
-  registerSharedHolderIn,
-  releaseLockIn,
-  releaseSharedHolderIn,
-  tryAcquireLockSyncIn,
-  withLockIn,
-  type LockHold,
-} from "./ownership-file-lock.js";
+import { releaseLockSyncIn, liveSharedHoldersIn, registerSharedHolderIn, releaseSharedHolderIn, type LockHold } from "./lock-steps.js";
+import { acquireDrainedGateIn, releaseLockIn, tryAcquireLockSyncIn, withLockIn } from "./ownership-file-lock.js";
 
 /** The directory, beside the packages of one store, that holds their lock files. A lock file changes no package. */
 export const PACKAGE_LOCK_DIRECTORY = ".locks";
@@ -68,7 +60,7 @@ async function withDurableLocks<T>(ordered: readonly string[], fn: () => Promise
     return await fn();
   } finally {
     for (const { directory, hold } of held.toReversed()) {
-      releaseLockIn(directory, hold);
+      await releaseLockIn(directory, hold);
       directory.close();
     }
   }
@@ -86,7 +78,7 @@ export function tryWithPackageLocksSync(packageDirs: readonly string[], fn: () =
       try {
         hold = tryAcquireLockSyncIn(directory, lockName(dir));
         if (hold !== undefined && liveSharedHoldersIn(directory, hold.name) > 0) {
-          releaseLockIn(directory, hold);
+          releaseLockSyncIn(directory, hold);
           hold = undefined;
         }
       } finally {
@@ -99,7 +91,7 @@ export function tryWithPackageLocksSync(packageDirs: readonly string[], fn: () =
     return true;
   } finally {
     for (const { directory, hold } of held.toReversed()) {
-      releaseLockIn(directory, hold);
+      releaseLockSyncIn(directory, hold);
       directory.close();
     }
   }

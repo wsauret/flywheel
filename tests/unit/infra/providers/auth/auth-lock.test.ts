@@ -3,23 +3,8 @@ import { createHash, randomUUID } from "node:crypto";
 import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { openContainedDirectory } from "../../../../../src/infra/platform/files/descriptor-directory.js";
-import {
-  acquireLock,
-  acquireLockIn,
-  acquireLockSync,
-  acquireLockSyncIn,
-  acquireLockWaiting,
-  liveSharedHoldersIn,
-  LockRefusal,
-  registerSharedHolderIn,
-  releaseLock,
-  releaseLockIn,
-  releaseSharedHolderIn,
-  sharedHoldersIn,
-  tryAcquireLockSync,
-  type LockDirectory,
-  type LockOwnership,
-} from "../../../../../src/infra/process/locks/ownership-file-lock.js";
+import { liveSharedHoldersIn, registerSharedHolderIn, releaseSharedHolderIn, sharedHoldersIn, type LockDirectory } from "../../../../../src/infra/process/locks/lock-steps.js";
+import { acquireLock, acquireLockIn, acquireLockSync, acquireLockSyncIn, acquireLockWaiting, LockRefusal, releaseLock, releaseLockIn, releaseLockSync, tryAcquireLockSync, type LockOwnership } from "../../../../../src/infra/process/locks/ownership-file-lock.js";
 import { Log } from "../../../../../src/infra/diagnostics/log.js";
 import { processHolders } from "../../../../../src/infra/process/process-holder.js";
 import { systemIdentity } from "../../../../../src/infra/process/kernel/system-identity.js";
@@ -72,8 +57,8 @@ const LOCK = "auth.json.lock";
 describe("ownership file lock", () => {
   let ownership: LockOwnership | undefined;
 
-  afterEach(() => {
-    if (ownership) releaseLock(ownership);
+  afterEach(async () => {
+    if (ownership) await releaseLock(ownership);
     ownership = undefined;
   });
 
@@ -82,9 +67,9 @@ describe("ownership file lock", () => {
     ownership = await acquireLock(lockPath);
     expect(JSON.parse(await Bun.file(lockPath).text())).toEqual({ pid: process.pid, owner: ownership.owner, system: systemIdentity(), ...processHolders.own(), ...kernelLock(lockPath) });
     expect(readdirSync(dirname(lockPath))).toEqual([basename(lockPath)]);
-    releaseLock({ path: lockPath, owner: "other-owner" });
+    await releaseLock({ path: lockPath, owner: "other-owner" });
     expect(JSON.parse(readFileSync(lockPath, "utf-8")).owner).toBe(ownership.owner);
-    releaseLock(ownership);
+    await releaseLock(ownership);
     ownership = undefined;
     expect(readdirSync(dirname(lockPath))).toEqual([]);
   });
@@ -104,7 +89,7 @@ describe("ownership file lock", () => {
     try {
       const first = await acquireLock(lockPath, 1);
       expect(JSON.parse(await Bun.file(lockPath).text())).toEqual({ pid: process.pid, owner: first.owner, system: systemIdentity(), ...kernelLock(lockPath) });
-      releaseLock(first);
+      await releaseLock(first);
       expect(warn).toHaveBeenCalledTimes(1);
 
       failing = false;
@@ -131,7 +116,7 @@ describe("ownership file lock", () => {
     const waiting = acquireLockWaiting(lockPath, 5_000, 0);
     await expect(acquireLock(lockPath, 0)).rejects.toThrow("Failed to acquire lock");
     await Bun.sleep(20);
-    releaseLock(holder);
+    await releaseLock(holder);
     ownership = await waiting;
     expect(JSON.parse(await Bun.file(lockPath).text())).toMatchObject({ owner: ownership.owner });
   });
@@ -245,7 +230,7 @@ describe("ownership file lock", () => {
     const lockPath = makeTmpLockPath();
     const held = await acquireLock(lockPath);
     writeFileSync(ownerClaimPath(lockPath, held.owner), JSON.stringify({ pid: DEAD_PID, owner: "dead-claimant" }));
-    releaseLock(held);
+    await releaseLock(held);
     expect(existsSync(lockPath)).toBe(false);
     expect(reclaimEntries(lockPath)).toEqual([]);
   });
@@ -282,7 +267,7 @@ describe("ownership file lock", () => {
       expect(tried.reclaimed).toEqual({ kind: "nameless", entry });
       expect(JSON.parse(readFileSync(lockPath, "utf-8")).owner).toBe(tried.owner);
       expect(reclaimEntries(lockPath)).toEqual([]);
-      releaseLock(tried);
+      releaseLockSync(tried);
     }
   });
 
@@ -336,7 +321,7 @@ describe("ownership file lock", () => {
           releaseSharedHolderIn(spy, shared);
         }
       } finally {
-        releaseLockIn(spy, hold);
+        await releaseLockIn(spy, hold);
       }
     } finally {
       contained.close();
@@ -356,7 +341,7 @@ describe("ownership file lock", () => {
     const firstOwnership = await first;
     expect(firstOwnership.owner).not.toBe("dead-owner");
     expect(JSON.parse(readFileSync(lockPath, "utf-8")).owner).toBe(firstOwnership.owner);
-    releaseLock(firstOwnership);
+    await releaseLock(firstOwnership);
     ownership = await second;
     expect(ownership.owner).not.toBe(firstOwnership.owner);
     expect(JSON.parse(readFileSync(lockPath, "utf-8")).owner).toBe(ownership.owner);

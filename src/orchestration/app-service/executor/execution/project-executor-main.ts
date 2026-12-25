@@ -8,6 +8,7 @@ import type { ShutdownSignal } from "../../../../infra/process/shutdown-signals.
 import { createReattachableProcessEndpoint, type ReattachableProcessEndpoint } from "../../../../infra/process/channels/reattachable-process-endpoint.js"
 import { connectOwnedProcessBridge } from "../../../../infra/owned-process-bridge.js"
 import { prioritizeEventLoop } from "../../../../infra/process/container/event-loop-priority.js"
+import { hostPublicationOnWorker, type PublicationWorker } from "../../../../infra/process/locks/publication-host.js"
 import { startCollectorRaiser, type CollectorRaiser } from "../../../../infra/process/workers/collector-raiser.js"
 import { startLogWriter } from "../../../../infra/process/workers/log-writer.js"
 import { createProcessWatchdog, type ProcessWatchdog } from "../../../../infra/supervision/process-watchdog.js"
@@ -90,6 +91,7 @@ export async function runProjectExecutorMain(): Promise<void> {
     watchdog ??= createProcessWatchdog({ parentPid: 0, containerPid: supervisorPid, hardExitMs: RUNTIME_SHUTDOWN_HANDSHAKE_TIMEOUT_MS })
     return watchdog
   }
+  let publicationWorker: PublicationWorker | undefined
   // Held until this process is done, so no later service opens the project
   // while a command or a turn of this executor can still run.
   const releaseProject = await registerProjectExecutor(init.directories.projectRoot, serveLaneFor(process.execPath), init.accountPid)
@@ -244,6 +246,9 @@ export async function runProjectExecutorMain(): Promise<void> {
           await lifecycle.send({ kind: "ready" })
           if (stopping) return
           shutdownWatchdog()
+          // The executor serves from here, so a lock or an edit that waits for
+          // the file system no longer holds this loop (ARCH-RUNTIME-096).
+          publicationWorker = hostPublicationOnWorker()
           collectorRaiser = startCollectorRaiser()
           // Off the path to readiness, as the watchdog is: the background
           // Worker loads the search addon and the image decoder, so the
@@ -284,6 +289,8 @@ export async function runProjectExecutorMain(): Promise<void> {
     footprintSampler[Symbol.dispose]()
     for (const endpoint of endpoints.values()) endpoint.close()
     await Promise.all([...endpoints.values()].map((endpoint) => endpoint.closed))
+    // Last of the work that the clock bounds, because the stop itself takes and releases locks.
+    await publicationWorker?.close()
     // Before the watchdog, which bounds the wait for this thread's end.
     await collectorRaiser?.dispose()
     await watchdog?.dispose()

@@ -12,6 +12,7 @@ import type { ServiceSource } from "../../infra/update/distribution/source-snaps
 import { darwinProcess } from "../../infra/process/kernel/darwin-process-api.js"
 import { accountServeDir, accountServeLauncherExecutablePath, accountServeRecordPath, accountServeSocketPath, accountServeStartLockPath } from "../../infra/platform/files/paths.js"
 import { acquireLock, LockRefusal, releaseLock, type LockOwnership } from "../../infra/process/locks/ownership-file-lock.js"
+import { hostPublicationOnWorker, type PublicationWorker } from "../../infra/process/locks/publication-host.js"
 import { processHolders } from "../../infra/process/process-holder.js"
 import type { LauncherContext, LauncherScope } from "../../infra/process-supervisor.js"
 import type { PersistentProcessManager } from "../../infra/supervision/persistent/persistent-process-manager.js"
@@ -316,6 +317,7 @@ export async function runServe(
   let ownsRendezvous = false
   let runtime: Awaited<ReturnType<typeof createAccountServiceRuntime>> | undefined
   let watchdog: ProcessWatchdog | undefined
+  let publicationWorker: PublicationWorker | undefined
   let collectorRaiser: CollectorRaiser | undefined
   const stopped = Promise.withResolvers<ServeStop>()
   let stop: ServeStop | undefined
@@ -428,7 +430,7 @@ export async function runServe(
     endListening = undefined
     timeline.foregroundReady()
     timeline.finish()
-    releaseLock(lock)
+    await releaseLock(lock)
     lockHeld = false
     confirmServiceStart({ report: runtime.reportService, schedule: probation })
     // Only a confirmed start admits project opens, the account module
@@ -464,6 +466,10 @@ export async function runServe(
     // nobody will answer. The service outlives whoever started it by design
     // (ARCH-RUNTIME-037), so it watches no parent.
     watchdog = drainWatchdog ? drainWatchdog() : createProcessWatchdog({ parentPid: 0, hardExitMs: ACCOUNT_DRAIN_HARD_EXIT_MS })
+    // The service answers clients from here, so a lock that waits for the file
+    // system no longer holds this loop (ARCH-RUNTIME-096). The start lock is
+    // free by now: a start that waits for it never waits for a Worker's start.
+    publicationWorker = hostPublicationOnWorker()
     // Off the attach path too. A loop stops for an idle collection only after
     // ten quiet seconds, so nothing before the listen needs it.
     collectorRaiser = startRaiser()
@@ -539,7 +545,7 @@ export async function runServe(
     process.stdout.write(encodeServeStartFailure(errorMessage(cause), refusal))
     throw cause
   } finally {
-    if (lockHeld) releaseLock(lock)
+    if (lockHeld) await releaseLock(lock)
     // Withdraw from discovery before draining, so the next serve can claim
     // the address while this one settles, instead of every client dialing a
     // listener that is closing and starting a serve that fails on the hub
@@ -554,6 +560,7 @@ export async function runServe(
     watchdog?.arm()
     await runtime?.dispose()
     await registry?.dispose()
+    await publicationWorker?.close()
     // The next service finds the address and the hub port free, and the
     // armed watchdog bounds a start that does not answer.
     await startNextService(next, { registration: serviceInstallation, successor: seamSuccessor ?? (() => startSuccessorService(directories, allowPersistentProcesses)) })

@@ -6,7 +6,8 @@ import type { ContainedDirectory } from "../../../infra/platform/files/descripto
 import { openContainedDirectory, openExistingContainedDirectory } from "../../../infra/platform/files/descriptor-directory.js"
 import { FLYWHEEL_DIR_NAME } from "../../../infra/platform/files/directory-authorities.js"
 import { Log } from "../../../infra/diagnostics/log.js"
-import { registerSharedHolderIn, releaseSharedHolderIn, sharedHoldersIn, withLockIn, type SharedHold } from "../../../infra/process/locks/ownership-file-lock.js"
+import { registerSharedHolderIn, releaseSharedHolderIn, sharedHoldersIn, type SharedHold } from "../../../infra/process/locks/lock-steps.js"
+import { withLockIn } from "../../../infra/process/locks/ownership-file-lock.js"
 import { refuseOwnersOnOtherSystems } from "../../workspace-state/project-state-lease.js"
 import { ACCOUNT_DRAIN_HARD_EXIT_MS } from "./runtime-shutdown.js"
 

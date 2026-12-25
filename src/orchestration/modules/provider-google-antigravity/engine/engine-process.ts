@@ -160,7 +160,7 @@ export async function withLoginOwnership<T>(loginDir: string, use: LoginUse, wor
     if (sweepLogin(loginDir, use).kind === "in-use") throw new EngineUnavailableError("login-in-use", `Another Flywheel engine serves the Google Antigravity login at ${loginDir}.`)
     return await work()
   } finally {
-    if (existsSync(loginDir)) releaseLock(lock)
+    if (existsSync(loginDir)) await releaseLock(lock)
   }
 }
 

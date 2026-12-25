@@ -592,6 +592,11 @@ class Win32ContainedDirectory implements ContainedDirectory {
     if (this.#dev !== named.dev || this.#ino !== named.ino) throw pathError(`${dirPath} no longer names the directory this window admitted`);
   }
 
+  /** A handle that this backend holds stays on the thread that opened it. */
+  lend(): undefined {
+    return undefined;
+  }
+
   close(): void {
     this.#native?.close();
     this.#closed = true;

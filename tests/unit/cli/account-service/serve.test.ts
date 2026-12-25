@@ -19,6 +19,7 @@ import type { LauncherContext } from "../../../../src/infra/process-supervisor.j
 import { createPersistentProcessManager } from "../../../../src/infra/supervision/persistent/persistent-process-manager.js"
 import { serveLaneFor } from "../../../../src/infra/platform/cli-subprocess.js"
 import { accountServeDir, accountServeRecordPath, accountServeSocketPath, accountServeStartLockPath, accountServeTokenPath } from "../../../../src/infra/platform/files/paths.js"
+import * as publicationHost from "../../../../src/infra/process/locks/publication-host.js"
 import { decodeServeStatusLine, ServeStartupFailure } from "../../../../src/protocol/runtime/serve-handshake.js"
 import { RUNTIME_PROTOCOL_VERSION } from "../../../../src/protocol/runtime-liveness.js"
 import { runningBuildId } from "../../../../src/orchestration/app-service/runtime-executable.js"
@@ -353,6 +354,11 @@ describe("flywheel serve", () => {
     const write = spyOn(process.stdout, "write").mockImplementation(() => true)
     const manager = createPersistentProcessManager()
     const events: string[] = []
+    const lockHeld = () => fs.existsSync(accountServeStartLockPath(userDataRoot, lane)) ? "held" : "free"
+    using _host = spyOn(publicationHost, "hostPublicationOnWorker").mockImplementation(() => {
+      events.push(`publication Worker hosted with the start lock ${lockHeld()}`)
+      return { close: async () => { events.push(`publication Worker closed with the start lock ${lockHeld()}`) } }
+    })
     const addressHeld = () => fs.existsSync(accountServeSocketPath(userDataRoot, lane)) || fs.existsSync(accountServeRecordPath(userDataRoot, lane))
     let exitCode: number | undefined
     try {
@@ -382,7 +388,10 @@ describe("flywheel serve", () => {
     }
     // Nothing restarts a service that a client started, so its exit parks.
     expect(exitCode).toBe(SERVE_EXIT.parked)
-    expect(events).toEqual(["hub stopped", "registered job started with the address free", "drain watchdog disposed"])
+    expect(events).toEqual([
+      "publication Worker hosted with the start lock free", "hub stopped", "publication Worker closed with the start lock free",
+      "registered job started with the address free", "drain watchdog disposed",
+    ])
   }, 15_000)
 
   test("a successor that binds the address while this service drains keeps it", async () => {

@@ -14,7 +14,7 @@ import { sourceSnapshotHome } from "../../../src/infra/platform/cli-subprocess.j
 import { scanDebugLogFiles } from "../../../src/infra/diagnostics/debug-log.js"
 import { openContainedDirectory } from "../../../src/infra/platform/files/descriptor-directory.js"
 import { EXECUTABLE_ROLES } from "../../../src/infra/platform/executable-roles.js"
-import { sharedHoldersIn } from "../../../src/infra/process/locks/ownership-file-lock.js"
+import { sharedHoldersIn } from "../../../src/infra/process/locks/lock-steps.js"
 import { accountServeRecordPath, accountServeSocketPath } from "../../../src/infra/platform/files/paths.js"
 import { sweepPersistentSpools } from "../../../src/infra/supervision/persistent/persistent-spool.js"
 import { isProcessAlive } from "../../../src/infra/platform/process-liveness.js"

@@ -1,3 +1,4 @@
+import { peek } from "bun";
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { CONTAINMENT_REFUSAL } from "../../../../helpers/containment-refusal.js";
 import { POSIX_FILE_MODES } from "../../../../helpers/posix-modes.js";
@@ -5,6 +6,10 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileTemporaryDirectory } from "../../../../helpers/directories.js";
+import { openContainedDirectory } from "../../../../../src/infra/platform/files/descriptor-directory.js";
+import { releaseLockSyncIn } from "../../../../../src/infra/process/locks/lock-steps.js";
+import { tryAcquireLockSyncIn } from "../../../../../src/infra/process/locks/ownership-file-lock.js";
+import { hostPublicationOnWorker } from "../../../../../src/infra/process/locks/publication-host.js";
 import type { LearningScope } from "../../../../../src/infra/definitions/learning/learning-scope.js";
 import {
   applyMemoryBatch,
@@ -525,5 +530,29 @@ describe("the diff a write captures", () => {
     expect(result.diff.files[0]?.unifiedDiff).toContain("Lives in Berlin.");
     expect(result.diff.files[0]?.unifiedDiff).toContain("Lives in Lisbon.");
     expect(JSON.stringify(result.diff)).not.toContain(TMP);
+  });
+});
+
+describe("the lock of a memory store", () => {
+  // The conversion of a Markdown store waits for this lock without yielding, so a write that held it across turns of
+  // the event loop would block the loop that has to end the write.
+  it("is free at every turn of the event loop while a write runs, also in a host with the publication Worker", async () => {
+    const directory = openContainedDirectory(TMP, []);
+    const host = hostPublicationOnWorker();
+    try {
+      const write = applyMemoryOperation(config, "project", { action: "add", content: "Prefers tabs." });
+      const free: boolean[] = [];
+      while (peek.status(write) === "pending") {
+        const hold = tryAcquireLockSyncIn(directory, "MEMORY.json.lock");
+        free.push(hold !== undefined);
+        if (hold) releaseLockSyncIn(directory, hold);
+        await new Promise<void>((resolve) => { setImmediate(resolve); });
+      }
+      expect((await write).kind).toBe("written");
+      expect(free).not.toContain(false);
+    } finally {
+      await host.close();
+      directory.close();
+    }
   });
 });

@@ -6,7 +6,7 @@ import { readRuntimeIdentity } from "../../../src/cli/account-service/runtime-id
 import { SERVE_EXIT } from "../../../src/cli/account-service/serve-contract.js"
 import { openContainedDirectory } from "../../../src/infra/platform/files/descriptor-directory.js"
 import { FLYWHEEL_DIR_NAME } from "../../../src/infra/platform/files/directory-authorities.js"
-import { registerSharedHolderIn, releaseSharedHolderIn, sharedHoldersIn } from "../../../src/infra/process/locks/ownership-file-lock.js"
+import { registerSharedHolderIn, releaseSharedHolderIn, sharedHoldersIn } from "../../../src/infra/process/locks/lock-steps.js"
 import { accountServeRecordPath, LOG_DIR } from "../../../src/infra/platform/files/paths.js"
 import type { RuntimeClient } from "../../../src/protocol/runtime/app-service-types.js"
 import { attachAccountProject, joinIsolatedAccountService } from "./_account-service.js"

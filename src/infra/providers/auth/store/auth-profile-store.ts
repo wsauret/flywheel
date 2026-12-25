@@ -105,7 +105,7 @@ export class AuthProfileAccess {
     try {
       return await use();
     } finally {
-      releaseLockIn(this.#lockDirectory, hold);
+      await releaseLockIn(this.#lockDirectory, hold);
     }
   }
 
@@ -257,7 +257,7 @@ export class AuthProfileStore {
         readAuthProfileRetirements(auth);
         return await use(this.#operation(auth));
       } finally {
-        releaseLockIn(auth, hold);
+        await releaseLockIn(auth, hold);
       }
     } finally {
       auth.close();
@@ -393,7 +393,7 @@ export class AuthProfileStore {
           if (!safe) return;
           try { directory.removeTree(id); } finally { changed(); }
         } finally {
-          releaseLockIn(locks, hold);
+          await releaseLockIn(locks, hold);
           locks.close();
           directory.close();
         }
@@ -453,7 +453,7 @@ export class AuthProfileStore {
             removed?.();
           }
         } finally {
-          releaseLockIn(locks, hold);
+          await releaseLockIn(locks, hold);
           locks.close();
           directory.close();
         }
@@ -498,7 +498,7 @@ export class AuthProfileStore {
     try {
       return await use();
     } finally {
-      releaseLockIn(auth, hold);
+      await releaseLockIn(auth, hold);
     }
   }
 }

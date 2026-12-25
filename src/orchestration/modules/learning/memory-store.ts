@@ -31,7 +31,7 @@ import { contentEvidence } from "../../../infra/substrate/runtime-facts/content-
 import { errorMessage } from "../../../infra/diagnostics/error-message.js";
 import type { LearningScope } from "../../../infra/definitions/learning/learning-scope.js";
 import { buildMutationDiff, type MutationDiff } from "../../../infra/substrate/file-mutations/mutation-diff.js";
-import { acquireLockIn, releaseLockIn } from "../../../infra/process/locks/ownership-file-lock.js";
+import { withLockIn } from "../../../infra/process/locks/ownership-file-lock.js";
 import { redactSecrets } from "../../../infra/redact-secrets.js";
 import { firstThreatMessage, scanForThreats } from "./threat-patterns.js";
 import { withMutationQueueKey } from "../../../infra/process/locks/file-mutation-queue.js";
@@ -314,20 +314,16 @@ function normalizeContent(content: string): string {
 /** Run one read-modify-write while holding the process queue, the store's
  *  directory, and the cross-process ownership lock inside it. The in-process key
  *  is the logical store path, which names the same target however the path
- *  resolves, and everything `fn` does goes through the directory it is handed. */
+ *  resolves, and everything `fn` does goes through the directory it is handed.
+ *  The lock is held for one turn of the event loop only, because the conversion
+ *  of a Markdown store waits for the same lock without yielding. */
 async function withMemoryStoreLock<T>(
   location: ContainedFileLocation,
-  fn: (directory: ContainedDirectory) => Promise<T>,
+  fn: (directory: ContainedDirectory) => T,
 ): Promise<T> {
   return withMutationQueueKey(resolve(join(location.baseDir, location.relativePath)), () =>
-    withContainedDirectory(location.baseDir, directoryComponents(dirname(location.relativePath)), { privateDirectories: true }, async (directory) => {
-      const hold = await acquireLockIn(directory, `${basename(location.relativePath)}.lock`);
-      try {
-        return await fn(directory);
-      } finally {
-        releaseLockIn(directory, hold);
-      }
-    }));
+    withContainedDirectory(location.baseDir, directoryComponents(dirname(location.relativePath)), { privateDirectories: true }, (directory) =>
+      withLockIn(directory, `${basename(location.relativePath)}.lock`, () => fn(directory))));
 }
 
 /** Apply one mutation with single-op semantics: duplicate add is a
@@ -353,7 +349,7 @@ export async function applyMemoryOperation(
     return { kind: "refused", error: "old_text cannot be empty." };
   }
 
-  return withMemoryStoreLock(location, async (directory) => {
+  return withMemoryStoreLock(location, (directory): MemoryMutationResult => {
     const read = readHeldStore(directory, location);
     if (!read.ok) return readFailedResult(read.reason);
     const entries = read.entries;
@@ -452,7 +448,7 @@ export async function applyMemoryBatch(
     if (blocked) return { kind: "refused", error: `Operation ${index + 1}: ${blocked}` };
   }
 
-  return withMemoryStoreLock(location, async (directory) => {
+  return withMemoryStoreLock(location, (directory): MemoryMutationResult => {
     const read = readHeldStore(directory, location);
     if (!read.ok) return readFailedResult(read.reason);
 

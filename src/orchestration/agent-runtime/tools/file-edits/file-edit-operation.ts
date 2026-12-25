@@ -1,9 +1,10 @@
 import { resolve } from "node:path"
 import type { MutationDiffBudget } from "../../../../infra/substrate/file-mutations/mutation-evidence.js"
 import { PersistenceWriteRefused } from "../../../../infra/substrate/store/event-store-types.js"
-import { ContainedPathError, type ContainedFileMetadata, type ContainedFileSnapshot, type FileMutationAttemptResult } from "../../../../infra/platform/files/descriptor-directory/descriptor-directory-contract.js"
+import { ContainedPathError, type ContainedFileMetadata, type ContainedFileSnapshot } from "../../../../infra/platform/files/descriptor-directory/descriptor-directory-contract.js"
 import { sha256Of } from "../../../../infra/substrate/runtime-facts/content-evidence.js"
 import { withMutationQueueKeys } from "../../../../infra/process/locks/file-mutation-queue.js"
+import type { HostedEditPublicationResult } from "../../../../infra/process/locks/publication-steps.js"
 import { runInTaskTurn } from "../../../../infra/process/task-scheduling.js"
 import { prepareFileMutationOperation, retireFileMutationNotApplied, settleFileMutation, type FileMutationFactWriter, type FileMutationPlan, type PreparedFileMutation } from "../../../session/file-mutations/file-mutation-fact-writers.js"
 import type { FileMutationOrigin } from "../../../session/file-mutations/file-mutation-facts.js"
@@ -25,10 +26,10 @@ export interface FileEditAuthority {
   /** The SHA-256 hex digest of the admitted bytes, or undefined when no file was there. */
   admittedSha256(): string | undefined
   encode(content: string): Buffer
-  publish(bytes: Uint8Array, metadata?: ContainedFileMetadata): FileMutationAttemptResult
-  delete(): FileMutationAttemptResult
-  readBackAndVerify(bytes: Uint8Array, metadata?: ContainedFileMetadata): ContainedFileSnapshot
-  verifyAbsent(): void
+  /** Publishes the bytes, or deletes the admitted target when there are none, and reads the result back in the same
+   *  step, so no other publication of the path runs between the two. An abort of `signal` withdraws a change that has
+   *  not begun. */
+  publish(bytes: Uint8Array | undefined, metadata?: ContainedFileMetadata, signal?: AbortSignal): Promise<HostedEditPublicationResult>
   defaultPublicationMetadata(): ContainedFileMetadata | undefined
   close(): void
 }
@@ -242,12 +243,13 @@ async function publishPrepared<Plan extends PlannedFileEdit>(context: FileEditCo
     if (context.signal?.aborted) return refuse(context, current, committedPrefix, untouchedSuffix, { reason: "cancelled" })
     const { authority } = current.plan.admitted
     const metadata = current.plan.metadata ?? authority.admittedMetadata()
-    let attempt: FileMutationAttemptResult
+    let attempt: HostedEditPublicationResult
     try {
-      attempt = current.bytes === undefined ? authority.delete() : authority.publish(current.bytes, metadata)
+      attempt = await authority.publish(current.bytes, metadata, context.signal)
     } catch (error) {
       attempt = { status: "indeterminate", error: error instanceof Error ? error : new Error(String(error)) }
     }
+    if (attempt.status === "withdrawn") return refuse(context, current, committedPrefix, untouchedSuffix, { reason: "cancelled" })
     if (attempt.status === "not_applied") {
       const { path, resolvedPath } = current.plan.admitted
       const expected = options.expected?.get(path)
@@ -266,15 +268,15 @@ async function publishPrepared<Plan extends PlannedFileEdit>(context: FileEditCo
       conflicted.add(path)
       continue
     }
-    if (attempt.status === "indeterminate") return { status: "uncertain", current, committedPrefix, untouchedSuffix, stage: "publication", publication: "unknown", settlement: "pending", error: attempt.error }
-    let stage: "readback" | "settlement" | "observer" = "readback"
+    if (attempt.status !== "published") {
+      const reached = attempt.status === "unverified" ? { stage: "readback", publication: "applied" } as const : { stage: "publication", publication: "unknown" } as const
+      return { status: "uncertain", current, committedPrefix, untouchedSuffix, ...reached, settlement: "pending", error: attempt.error }
+    }
+    let stage: "settlement" | "observer" = "settlement"
     try {
-      let after: FilePreconditionProof
-      if (current.bytes === undefined) {
-        authority.verifyAbsent()
-        after = { kind: "absent" }
-      } else after = snapshotToFileObjectProof(authority.readBackAndVerify(current.bytes, metadata), current.sha256.after)
-      stage = "settlement"
+      const after: FilePreconditionProof = current.bytes === undefined || attempt.after === undefined
+        ? { kind: "absent" }
+        : snapshotToFileObjectProof({ ...attempt.after, content: current.bytes }, current.sha256.after)
       if (current.mutation) await settleFileMutation(context, current.mutation, after)
       stage = "observer"
       await options.onSettled?.(current)

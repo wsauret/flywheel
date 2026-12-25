@@ -5,7 +5,8 @@ import { LEARNING_REACHES, type LearningScope } from "../../../../infra/definiti
 import type { ProjectDirectories } from "../../../../infra/platform/files/directory-authorities.js"
 import { openExistingContainedDirectory } from "../../../../infra/platform/files/descriptor-directory.js"
 import { directoryComponents } from "../../../../infra/platform/files/write-file-under.js"
-import { acquireLockSyncIn, releaseLockIn } from "../../../../infra/process/locks/ownership-file-lock.js"
+import { releaseLockSyncIn } from "../../../../infra/process/locks/lock-steps.js"
+import { acquireLockSyncIn } from "../../../../infra/process/locks/ownership-file-lock.js"
 import { createMemoryStoreConfig, MAX_MEMORY_FILE_BYTES, normalizeEntries, parseMemoryDocument, serializeEntries, type MemoryEntry, type MemoryStoreConfig } from "../memory-store.js"
 
 const log = Log.create({ service: "memory-store" })
@@ -49,7 +50,7 @@ export function convertMarkdownStore(config: MemoryStoreConfig, reach: LearningS
       directory.removeFile(markdownName)
       log.info("Converted a Markdown memory file to its JSON document.", { reach, entryCount: entries.length })
     } finally {
-      releaseLockIn(directory, hold)
+      releaseLockSyncIn(directory, hold)
     }
   } catch (error) {
     throw new Error(`${markdownName} could not be converted: ${errorMessage(error)}`, { cause: error })

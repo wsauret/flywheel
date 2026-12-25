@@ -100,7 +100,7 @@ describe("definition override baselines", () => {
     try {
       writeFileSync(manifestPath, JSON.stringify({ version: 1, records }))
     } finally {
-      releaseLock(ownership)
+      await releaseLock(ownership)
     }
 
     expect(await observation).toEqual(records)

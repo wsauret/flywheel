@@ -39,7 +39,7 @@ export async function loadOrCreateToken(path: string): Promise<string> {
   try {
     return await readToken(path) ?? await publishToken(path)
   } finally {
-    releaseLock(lock)
+    await releaseLock(lock)
   }
 }
 

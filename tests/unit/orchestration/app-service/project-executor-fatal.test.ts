@@ -3,6 +3,7 @@ import { afterEach, describe, expect, jest, spyOn, test } from "bun:test"
 import * as crashPolicy from "../../../../src/infra/process/crash-policy.js"
 import * as internalProcessChannel from "../../../../src/infra/process/channels/internal-process-channel.js"
 import { Log } from "../../../../src/infra/diagnostics/log.js"
+import * as publicationHost from "../../../../src/infra/process/locks/publication-host.js"
 import * as collectorRaiser from "../../../../src/infra/process/workers/collector-raiser.js"
 import { startLogWriter } from "../../../../src/infra/process/workers/log-writer.js"
 import * as processPriority from "../../../../src/infra/process/container/process-priority.js"
@@ -137,6 +138,21 @@ describe("a project executor's start", () => {
     await run.stop()
     expect(Log.init).toHaveBeenCalledTimes(1)
     expect(Log.init).toHaveBeenCalledWith({ dir: "/scratch/project", openSink: startLogWriter })
+  })
+
+  test("hosts its lock steps and edits on the publication Worker from ready until its stop ends", async () => {
+    const order: string[] = []
+    const run = executor(order, async () => {})
+    const host = spyOn(publicationHost, "hostPublicationOnWorker").mockImplementation(() => {
+      order.push("publication Worker")
+      return { close: async () => { order.push("publication Worker closed") } }
+    })
+    await run.start()
+    await settle()
+    expect(order).toEqual(["ready", "publication Worker"])
+    await run.stop()
+    expect(order).toEqual(["ready", "publication Worker", "publication Worker closed"])
+    expect(host).toHaveBeenCalledTimes(1)
   })
 
   test("asks the runtime once to prepare its tool libraries after it is ready, and a failed preparation leaves the executor serving", async () => {

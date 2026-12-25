@@ -87,7 +87,7 @@ The account placement constructs and invokes no runners, providers, tools, or pr
 
 ## ARCH-RUNTIME-011: Auxiliary Workers are bounded owned resources, not runtimes
 
-Auxiliary Workers, such as history, maintenance, update installation, edit copies, model documents, Code Mode, state reads, fold cache writes, the profile Usage authority, log writes, and hard-exit timing, are owned resources inside one process lifetime. They are never agent runtimes or detached services, and none shares the primary write connection. One reviewed Worker construction authority and one registry of per-role generation budgets bound every role, so no restart path can create unbounded native handles. Filesystem and interpreter work run on these Workers so they never block the executor event loop.
+Auxiliary Workers are owned resources inside one process lifetime. Examples are history, maintenance, update installation, edit copies, model documents, Code Mode, state reads, fold cache writes, the profile Usage authority, log writes, file publication, and hard-exit timing. They are never agent runtimes or detached services, and none shares the primary write connection. One reviewed Worker construction authority and one registry of per-role generation budgets bound every role, so no restart path can create unbounded native handles. Filesystem and interpreter work run on these Workers so they never block the executor event loop.
 Because: Each Worker retains a native resource for its lifetime on some platforms, so construction is a safety contract, not only retry policy.
 
 ## ARCH-RUNTIME-087: The owner of an operation prepares for the next action
@@ -467,6 +467,12 @@ Not: A producer that raises its own records to the default level because one rec
 ## ARCH-RUNTIME-093: A service's event loop never writes its diagnostics file
 
 The account process and the executor format each diagnostic record on their event loop and hand the line to one writer thread, which writes the lines in call order. The queue is bounded, and a record beyond the bound is dropped and counted. Every exit waits a bounded time for the writer, so only a kill, a crash, or a power loss loses queued records.
+
+## ARCH-RUNTIME-096: Awaited lock steps and file publication run on a Worker
+
+In the account process and the executor, the awaited steps of a file lock run on one publication Worker, on the directory that the caller holds open. An edited file is published and read back there as one step. Exclusion and durability do not change. A lock window that must not yield runs on the caller's thread, and so does every step on Windows.
+Because: A loop inside a synchronous file call stalls for as long as the kernel pauses the file system.
+Not: The configuration lock on the Worker, because a blocking window on that lock holds the event loop that receives the Worker's answer.
 
 ## ARCH-RUNTIME-079: A headless channel settles on current totals
 

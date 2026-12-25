@@ -105,7 +105,20 @@ export interface ContainedDirectory {
   renameInto(name: string, target: ContainedDirectory, targetName: string): void;
   requireSamePathAs(dirPath: string): void;
   identity(): string;
+  /** This directory as a value that another thread of this process can work
+   *  through, or undefined on a backend whose directories stay on the thread that
+   *  opened them. The lender keeps the directory open until the borrower is
+   *  done, because the system gives a closed descriptor to the next file. */
+  lend(): LentDirectory | undefined;
   close(): void;
+}
+
+/** A held directory lent to another thread. Its descriptor belongs to the whole
+ *  process, and the lender alone closes it. */
+export interface LentDirectory {
+  readonly kind: "descriptor";
+  readonly fd: number;
+  readonly path: string;
 }
 
 export interface ContainedDirectoryBackend {

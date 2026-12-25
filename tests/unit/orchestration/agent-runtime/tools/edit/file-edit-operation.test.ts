@@ -3,7 +3,9 @@ import { createHash } from "node:crypto"
 import { existsSync, readFileSync, symlinkSync, writeFileSync } from "node:fs"
 import { join, resolve } from "node:path"
 import * as containedDirectories from "../../../../../../src/infra/platform/files/descriptor-directory.js"
-import type { ContainedFileMetadata, ContainedFileSnapshot, FileMutationAttemptResult } from "../../../../../../src/infra/platform/files/descriptor-directory/descriptor-directory-contract.js"
+import type { ContainedFileMetadata, ContainedFileSnapshot } from "../../../../../../src/infra/platform/files/descriptor-directory/descriptor-directory-contract.js"
+import type { EditPublicationResult } from "../../../../../../src/infra/platform/files/descriptor-directory/edit-publication.js"
+import { hostPublicationOnWorker } from "../../../../../../src/infra/process/locks/publication-host.js"
 import { type FileEditAuthority, FileEditRefusal, publishFileEdits as publishSharedFileEdits } from "../../../../../../src/orchestration/agent-runtime/tools/file-edits/file-edit-operation.js"
 import { type ExpectedFileState, observeFileState } from "../../../../../../src/orchestration/agent-runtime/tools/file-edits/file-state.js"
 import { RetainedFileEditAuthority } from "../../../../../../src/orchestration/agent-runtime/tools/file-edits/retained-file-edit-host.js"
@@ -20,7 +22,8 @@ import { withStore } from "../../../session/file-mutation-recovery-fixture.js"
 
 interface FakeAuthorityOptions {
   readonly canonicalPath?: string
-  readonly publish?: (path: string) => FileMutationAttemptResult
+  /** How the publication of the path ends, or undefined when it lands. */
+  readonly refusal?: (path: string) => Exclude<EditPublicationResult, { readonly status: "published" }> | undefined
 }
 
 const POSIX_METADATA: ContainedFileMetadata = { kind: "posix", mode: 0o644 }
@@ -39,16 +42,10 @@ function fakeAuthority(path: string, events: string[], options: FakeAuthorityOpt
     text: "before",
     mayCreateMissingParents: false,
     encode: (content) => Buffer.from(content),
-    publish: () => {
+    publish: async (bytes) => {
       events.push(`publish:${path}`)
-      return options.publish?.(path) ?? { status: "published" }
+      return options.refusal?.(path) ?? { status: "published", after: bytes && snapshot }
     },
-    delete: () => ({ status: "published" }),
-    readBackAndVerify: (bytes) => {
-      events.push(`readback:${path}`)
-      return { ...snapshot, content: Buffer.from(bytes) }
-    },
-    verifyAbsent: () => {},
     defaultPublicationMetadata: () => POSIX_METADATA,
     close: () => { events.push(`close:${path}`) },
   }
@@ -197,7 +194,7 @@ describe("shared file edit publication", () => {
           ...authority,
           admittedSnapshot: () => admitted,
           admittedMetadata: () => admitted.metadata,
-          readBackAndVerify: bytes => ({ ...admitted, content: Buffer.from(bytes), metadata: { kind: "posix", mode: 0o754 } }),
+          publish: async () => ({ status: "published", after: { ...admitted, metadata: { kind: "posix", mode: 0o754 } } }),
         }
       },
       plan: admitted => admitted.map(entry => ({ admitted: entry, after: "after", metadata: { kind: "posix" as const, mode: 0o4754 } })),
@@ -224,19 +221,22 @@ describe("shared file edit publication", () => {
       },
     }, {
       paths: ["a", "b"],
-      admit: path => ({
-        ...fakeAuthority(path, []),
-        encode: content => {
-          encodes += 1
-          const bytes = Buffer.from(content)
-          buffers.set(path, bytes)
-          return bytes
-        },
-        publish: bytes => {
-          expect(bytes).toBe(buffers.get(path)!)
-          return { status: "published" }
-        },
-      }),
+      admit: path => {
+        const authority = fakeAuthority(path, [])
+        return {
+          ...authority,
+          encode: content => {
+            encodes += 1
+            const bytes = Buffer.from(content)
+            buffers.set(path, bytes)
+            return bytes
+          },
+          publish: async bytes => {
+            expect(bytes).toBe(buffers.get(path)!)
+            return authority.publish(bytes)
+          },
+        }
+      },
       plan: admitted => admitted.map(entry => ({ admitted: entry, after: "after" })),
       withQueues: async (_keys, run) => {
         expect(store.prepared).toHaveLength(1)
@@ -256,7 +256,7 @@ describe("shared file edit publication", () => {
         events.push(`admit:${resolvedPath}`)
         return fakeAuthority(resolvedPath, events, {
           canonicalPath: resolvedPath === rooted("alias.ts") ? rooted("a.ts") : resolvedPath,
-          publish: (path) => path === rooted("b.ts") ? { status: "not_applied", error: new Error("stale") } : { status: "published" },
+          refusal: (path) => path === rooted("b.ts") ? { status: "not_applied", error: new Error("stale") } : undefined,
         })
       },
       withQueues: async (keys, run) => {
@@ -290,7 +290,7 @@ describe("shared file edit publication", () => {
       label: "Patch",
       paths: ["a", "b"],
       admit: (resolvedPath) => fakeAuthority(resolvedPath, events, {
-        publish: (path) => path === rooted("a") ? { status: "indeterminate", error: new Error("directory fsync failed") } : { status: "published" },
+        refusal: (path) => path === rooted("a") ? { status: "indeterminate", error: new Error("directory fsync failed") } : undefined,
       }),
       plan: (admitted) => admitted.map(entry => ({ admitted: entry, after: "after" })),
     })
@@ -303,6 +303,47 @@ describe("shared file edit publication", () => {
     })
   })
 
+  it.each([
+    ["a read back that fails after the change landed", async () => ({ status: "unverified" as const, error: new Error("a contains different bytes after publication") }), { stage: "readback", publication: "applied" }],
+    ["a publication whose thread ended before it answered", async () => { throw new Error("the file-publication Worker ended before it answered") }, { stage: "publication", publication: "unknown" }],
+  ])("stops the operation as uncertain at %s", async (_name, publish, reached) => {
+    const result = await publishSharedFileEdits({ executionCwd: ROOT }, {
+      paths: ["a", "b"],
+      admit: path => ({ ...fakeAuthority(path, []), publish }),
+      plan: admitted => admitted.map(entry => ({ admitted: entry, after: "after" })),
+    })
+    expect(result).toMatchObject({ status: "uncertain", ...reached, settlement: "pending", committedPrefix: [], current: { plan: { admitted: { path: "a" } } } })
+    expect(result.untouchedSuffix).toHaveLength(1)
+  })
+
+  it.skipIf(process.platform === "win32")("leaves the file unchanged when the turn is interrupted while its edit waits for the publication Worker", async () => {
+    const dir = createDirectory("edit-withdrawal-")
+    const target = join(dir, "a.txt")
+    writeFileSync(target, "before")
+    const controller = new AbortController()
+    await using hosts = new AsyncDisposableStack()
+    const result = await publishSharedFileEdits({ executionCwd: dir, signal: controller.signal }, {
+      paths: ["a.txt"],
+      admit: async path => {
+        const authority = await RetainedFileEditAuthority.admitWritable(path, dir)
+        const publish = authority.publish.bind(authority)
+        return Object.assign(authority, {
+          // The Worker is still starting at the abort, so the edit waits in its queue.
+          publish: (...args: Parameters<typeof publish>) => {
+            const host = hostPublicationOnWorker()
+            hosts.defer(() => host.close())
+            const publishing = publish(...args)
+            controller.abort()
+            return publishing
+          },
+        })
+      },
+      plan: admitted => admitted.map(entry => ({ admitted: entry, after: "after" })),
+    })
+    expect(result).toMatchObject({ status: "not_applied", reason: "cancelled", committedPrefix: [], conflicts: [] })
+    expect(readFileSync(target, "utf8")).toBe("before")
+  })
+
   it("interrupts before the next publication when cancellation lands between items", async () => {
     const controller = new AbortController()
     const events: string[] = []
@@ -313,9 +354,9 @@ describe("shared file edit publication", () => {
         const authority = fakeAuthority(resolvedPath, events)
         return {
           ...authority,
-          readBackAndVerify: (bytes, metadata) => {
+          publish: async (bytes, metadata) => {
             if (resolvedPath === rooted("a")) controller.abort()
-            return authority.readBackAndVerify(bytes, metadata)
+            return authority.publish(bytes, metadata)
           },
         }
       },

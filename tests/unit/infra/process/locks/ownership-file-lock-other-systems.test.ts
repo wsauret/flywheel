@@ -7,21 +7,8 @@ import { openContainedDirectory } from "../../../../../src/infra/platform/files/
 import type { EntryLocks } from "../../../../../src/infra/platform/files/descriptor-directory/entry-locks.js";
 import * as systemIdentityModule from "../../../../../src/infra/process/kernel/system-identity.js";
 import { containerIdentity, nameSystem, pidNamespace, systemIdentity } from "../../../../../src/infra/process/kernel/system-identity.js";
-import {
-  acquireDrainedGateIn,
-  acquireLock,
-  acquireLockSyncIn,
-  holdersOnOtherSystemsIn,
-  liveSharedHoldersIn,
-  registerSharedHolderIn,
-  releaseLock,
-  releaseLockIn,
-  releaseSharedHolderIn,
-  removeHoldersOnOtherSystemsIn,
-  sharedHoldersIn,
-  tryAcquireLockSyncIn,
-  type LockDirectory,
-} from "../../../../../src/infra/process/locks/ownership-file-lock.js";
+import { holdersOnOtherSystemsIn, liveSharedHoldersIn, registerSharedHolderIn, releaseSharedHolderIn, removeHoldersOnOtherSystemsIn, sharedHoldersIn, type LockDirectory } from "../../../../../src/infra/process/locks/lock-steps.js";
+import { acquireDrainedGateIn, acquireLock, acquireLockSyncIn, releaseLock, releaseLockIn, tryAcquireLockSyncIn } from "../../../../../src/infra/process/locks/ownership-file-lock.js";
 import { decodeHolderFields, processHolders } from "../../../../../src/infra/process/process-holder.js";
 import { temporaryDirectories } from "../../../../helpers/directories.js";
 import { contentOf, memoryLockDirectory } from "../../../../helpers/lock-directory.js";

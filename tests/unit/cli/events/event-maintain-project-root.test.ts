@@ -11,7 +11,7 @@ import { hasRequestIndex } from "../../../../src/infra/substrate/store/sqlite-ev
 import { resolveEventStoreDbFile } from "../../../../src/infra/platform/files/paths.js"
 import { runMaintain } from "../../../../src/cli/events/event-maintain.js"
 import { openExistingContainedDirectory } from "../../../../src/infra/platform/files/descriptor-directory.js"
-import { registerSharedHolderIn, releaseSharedHolderIn } from "../../../../src/infra/process/locks/ownership-file-lock.js"
+import { registerSharedHolderIn, releaseSharedHolderIn } from "../../../../src/infra/process/locks/lock-steps.js"
 import { createSqliteEventStore } from "../../../../src/infra/substrate/store/sqlite-event-store.js"
 import { acquireProjectStateGeneration } from "../../../../src/orchestration/workspace-state/project-state-lease.js"
 import { WORKSPACE_STATE_EPOCH } from "../../../../src/orchestration/workspace-state/workspace-state-generation.js"

@@ -11,7 +11,7 @@
 import { basename, dirname, join } from "node:path";
 import { createHash } from "node:crypto";
 import { Schema } from "effect";
-import { acquireLockIn, releaseLockIn, type LockHold } from "../../../process/locks/ownership-file-lock.js";
+import { acquireLockIn, releaseLockIn } from "../../../process/locks/ownership-file-lock.js";
 import { ContainedPathError } from "../../../platform/files/descriptor-directory/descriptor-directory-contract.js";
 import { openContainedDirectory } from "../../../platform/files/descriptor-directory.js";
 import { ensurePrivateRootDirectory } from "../../../platform/files/private-path.js";
@@ -134,13 +134,9 @@ export async function mutateLockedJsonStore<T>(
     ensurePrivateRootDirectory(baseDir);
     return openContainedDirectory(baseDir, directoryComponents(dirname(relativePath)), { privateDirectories: true, noFollowBase: true });
   });
+  const refuseAccess = (cause: unknown): never => { throw accountStorageAccessError(options.location, cause); };
   try {
-    let hold: LockHold;
-    try {
-      hold = await acquireLockIn(directory, `${name}.lock`);
-    } catch (cause) {
-      throw accountStorageAccessError(options.location, cause);
-    }
+    const hold = await acquireLockIn(directory, `${name}.lock`).catch(refuseAccess);
     try {
       const bytes = accountStorageOperation(options.location, () => directory.readFile(name, options.maxBytes ?? MAX_STORE_BYTES));
       const state = decodeState(bytes, options);
@@ -159,7 +155,7 @@ export async function mutateLockedJsonStore<T>(
         if (failure !== undefined) throw failure;
       });
     } finally {
-      accountStorageOperation(options.location, () => releaseLockIn(directory, hold));
+      await releaseLockIn(directory, hold).catch(refuseAccess);
     }
   } finally {
     directory.close();

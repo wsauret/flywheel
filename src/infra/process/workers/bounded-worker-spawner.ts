@@ -17,6 +17,7 @@ export const WORKER_GENERATION_BUDGETS = {
   "hard-exit-clock": 1,
   "log-writer": 1,
   "collector-raiser": 1,
+  "file-publication": 3,
   "update-installer": 1,
 } as const
 

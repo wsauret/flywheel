@@ -1,5 +1,5 @@
 import { expect } from "bun:test";
-import type { LockDirectory } from "../../src/infra/process/locks/ownership-file-lock.js";
+import type { LockDirectory } from "../../src/infra/process/locks/lock-steps.js";
 
 /** A lock directory held in memory, for a case about the protocol rather than
  *  the file system, which walks the whole retry ladder to its refusal. Every

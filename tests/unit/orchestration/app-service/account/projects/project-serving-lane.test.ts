@@ -5,8 +5,9 @@ import { join } from "node:path"
 
 import { processHolders } from "../../../../../../src/infra/process/process-holder.js"
 import { openContainedDirectory } from "../../../../../../src/infra/platform/files/descriptor-directory.js"
-import * as locks from "../../../../../../src/infra/process/locks/ownership-file-lock.js"
-import { acquireLockSyncIn, releaseLockIn } from "../../../../../../src/infra/process/locks/ownership-file-lock.js"
+import { releaseLockSyncIn } from "../../../../../../src/infra/process/locks/lock-steps.js"
+import * as locks from "../../../../../../src/infra/process/locks/lock-steps.js"
+import { acquireLockSyncIn } from "../../../../../../src/infra/process/locks/ownership-file-lock.js"
 import { createPersistentProcessManager } from "../../../../../../src/infra/supervision/persistent/persistent-process-manager.js"
 import { createAccountService } from "../../../../../../src/orchestration/app-service/account/account-service.js"
 import { claimHeadlessProjectExecution, claimProjectServing, leftOpen, registerProjectExecutor } from "../../../../../../src/orchestration/app-service/runtime/project-serving-lane.js"
@@ -285,7 +286,7 @@ describe("exclusive headless project execution", () => {
       const directory = openContainedDirectory(projectRoot, [".flywheel"], { privateDirectories: true })
       const mutex = acquireLockSyncIn(directory, "project-execution.lock")
       const claims = pair.map((owner) => owner === "headless" ? claimHeadlessProjectExecution(projectRoot) : claimProjectServing(projectRoot, owner))
-      releaseLockIn(directory, mutex)
+      releaseLockSyncIn(directory, mutex)
       directory.close()
       const results = await Promise.allSettled(claims)
       expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1)

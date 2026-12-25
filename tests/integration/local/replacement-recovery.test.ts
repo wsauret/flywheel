@@ -7,7 +7,7 @@ import { isRuntimeListening } from "../../../src/cli/account-service/runtime-att
 import { readRuntimeIdentity } from "../../../src/cli/account-service/runtime-identity-record.js"
 import { openExistingContainedDirectory } from "../../../src/infra/platform/files/descriptor-directory.js"
 import { FLYWHEEL_DIR_NAME } from "../../../src/infra/platform/files/directory-authorities.js"
-import { sharedHoldersIn } from "../../../src/infra/process/locks/ownership-file-lock.js"
+import { sharedHoldersIn } from "../../../src/infra/process/locks/lock-steps.js"
 import { accountServeRecordPath, accountServeSocketPath, resolveOwnerPidPath } from "../../../src/infra/platform/files/paths.js"
 import { unixProcessIdentity, windowsProcessIdentity } from "../../../src/infra/process/container/process-container.js"
 import { decodeHolderText } from "../../../src/infra/process/process-holder.js"

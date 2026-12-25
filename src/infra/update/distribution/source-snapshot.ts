@@ -51,7 +51,8 @@ import { openContainedDirectory, openExistingContainedDirectory } from "../../pl
 import { errorMessage } from "../../diagnostics/error-message.js"
 import { errnoCode } from "../../platform/files/system-error.js"
 import { Log } from "../../diagnostics/log.js"
-import { acquireLockSyncIn, liveSharedHoldersIn, registerSharedHolderIn, releaseLockIn, releaseSharedHolderIn, tryAcquireLockSyncIn, type SharedHold } from "../../process/locks/ownership-file-lock.js"
+import { releaseLockSyncIn, liveSharedHoldersIn, registerSharedHolderIn, releaseSharedHolderIn, type SharedHold } from "../../process/locks/lock-steps.js"
+import { acquireLockSyncIn, tryAcquireLockSyncIn } from "../../process/locks/ownership-file-lock.js"
 import { decodeHolderText, encodeHolderText, processHolders, type ProcessHolder } from "../../process/process-holder.js"
 import { checkoutDigest, copyAndDigest, linkClientPackages, listSource, pinAntigravityEngine, pinClaudeEngine } from "./source-snapshot-content.js"
 
@@ -309,7 +310,7 @@ function changeProof(checkout: string, decide: (proof: SnapshotProof, home: Cont
       const failure = home.publishFileThrough(createdEntryName("tmp"), PROOF_FILE, `${JSON.stringify(next)}\n`)
       if (failure) throw failure
     } finally {
-      releaseLockIn(home, gate)
+      releaseLockSyncIn(home, gate)
     }
   } finally {
     home.close()
@@ -430,7 +431,7 @@ function joinSnapshot(home: ContainedDirectory, checkout: string, digest: string
     holds.push({ checkout, hold: registerSharedHolderIn(home, gateName(digest)) })
     return true
   } finally {
-    releaseLockIn(home, gate)
+    releaseLockSyncIn(home, gate)
   }
 }
 
@@ -688,7 +689,7 @@ function retireUnheld(home: ContainedDirectory, digest: string): string | undefi
     home.renameInto(digest, home, removing)
     return removing
   } finally {
-    releaseLockIn(home, gate)
+    releaseLockSyncIn(home, gate)
   }
 }
 

@@ -70,7 +70,7 @@ export async function createDefinitionOverrideBaselineOwner(options: Acknowledge
       writeFileAtomic(manifestPath, `${JSON.stringify({ version: 1, records: next }, null, 2)}\n`, { mode: 0o600, durableDirectorySync: true })
       records = next
     } finally {
-      releaseLock(ownership)
+      await releaseLock(ownership)
     }
   }
   return {
@@ -163,7 +163,7 @@ async function acknowledgeDefinitionOverrideBaselines(options: AcknowledgeDefini
     for (const override of firstSeen) options.onFirstSeen?.(override)
     return records
   } finally {
-    releaseLock(ownership)
+    await releaseLock(ownership)
   }
 }
 

@@ -17,7 +17,8 @@ import { prepareWorkspaceState } from "../../../../src/orchestration/workspace-s
 import { WORKSPACE_STATE_EPOCH } from "../../../../src/orchestration/workspace-state/workspace-state-generation.js"
 import { ServeStartupFailure, startRefusalOf } from "../../../../src/protocol/runtime/serve-handshake.js"
 import { openContainedDirectory } from "../../../../src/infra/platform/files/descriptor-directory.js"
-import { LockRefusal, releaseLockIn, tryAcquireLockSyncIn } from "../../../../src/infra/process/locks/ownership-file-lock.js"
+import { releaseLockSyncIn } from "../../../../src/infra/process/locks/lock-steps.js"
+import { LockRefusal, tryAcquireLockSyncIn } from "../../../../src/infra/process/locks/ownership-file-lock.js"
 import { testDirectories } from "../../../helpers/directories.js"
 import type { ProjectDirectories } from "../../../../src/infra/platform/files/directory-authorities.js"
 import { startupPhase, type StartupReached } from "../../../../src/protocol/runtime/startup-steps.js"
@@ -241,7 +242,7 @@ describe("prepareWorkspaceState", () => {
       const gate = takeGate()
       if (!gate) throw new Error("the gate is still held after the work")
       expect(generation.ifSoleOwner(() => "ran")).toBeNull()
-      releaseLockIn(flywheel, gate)
+      releaseLockSyncIn(flywheel, gate)
 
       const peer = prepareWorkspaceState(directories).generation
       expect(generation.ifSoleOwner(() => "ran")).toBeNull()
