@@ -1,0 +1,16 @@
+tests/unit/protocol/client/runtime/_connection-fixtures.ts
+  h_4b47e9e4a8b456 288,290
+tests/unit/protocol/client/runtime/connection-reattach.test.ts
+  h_4b47e9e4a8b456 2,221-224,248,252
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "128ccbfbc2d486bb0e4212488f48e5584bd32404",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
