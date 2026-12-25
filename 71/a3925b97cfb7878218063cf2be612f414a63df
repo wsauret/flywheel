@@ -1,0 +1,106 @@
+tests/unit/orchestration/app-service/project-state/project-state-reader.test.ts
+  h_4b47e9e4a8b456 1-364
+src/orchestration/app-service/project-state/project-state-protocol.ts
+  h_4b47e9e4a8b456 17,116,127-129,151-169,484
+src/orchestration/workflow-host/lifecycle/launch-pipeline.ts
+  h_4b47e9e4a8b456 6-7
+tests/unit/orchestration/app-service/_project-state-worker-fixture.ts
+  h_4b47e9e4a8b456 4-5
+tests/integration/local/executor-commit-stream-order.test.ts
+  h_4b47e9e4a8b456 4,7-9,44-45,107-110
+src/orchestration/app-service/project-state/worker/project-state-reads.ts
+  h_4b47e9e4a8b456 1-111
+src/orchestration/app-service/project-state/project-state-commit-window.ts
+  h_4b47e9e4a8b456 67,70,83,116
+src/orchestration/app-service/project-state/project-state-errors.ts
+  h_4b47e9e4a8b456 6
+src/orchestration/app-service/project-state/project-state-channel.ts
+  h_4b47e9e4a8b456 206-207,221,238,243
+tests/unit/orchestration/session/session-manager-fork.test.ts
+  h_4b47e9e4a8b456 10-11
+src/orchestration/session/control/children/child-session-publication.ts
+  h_4b47e9e4a8b456 22
+src/orchestration/app-service/mutations/chat-mutations.ts
+  h_4b47e9e4a8b456 8
+tests/unit/orchestration/app-service/project-state/project-state-commit-window.test.ts
+  h_4b47e9e4a8b456 358,376,379,382,387-401,420,424
+src/orchestration/app-service/project-state/worker/project-state-read-service.ts
+  h_4b47e9e4a8b456 1-45
+tests/unit/orchestration/app-service/project-state/project-state-client.test.ts
+  h_4b47e9e4a8b456 88-98,141
+src/orchestration/app-service/project-state/worker/project-state-read-worker.ts
+  h_4b47e9e4a8b456 1-9
+src/orchestration/app-service/project-state/project-state-worker-spawner.ts
+  h_4b47e9e4a8b456 6,16-17,21,30,47,50-53,62-68,85-88,104-106,124-126
+src/orchestration/app-service/background/runtime-background-worker.ts
+  h_4b47e9e4a8b456 28,75
+src/infra/diagnostics/store-read-counter.ts
+  h_4b47e9e4a8b456 61-62,126
+tests/unit/orchestration/app-service/store-read-owners.test.ts
+  h_4b47e9e4a8b456 7,9,19-21,23,26,33-39,67,70-72,74,82-85
+tests/unit/orchestration/app-service/app-service-hydration.test.ts
+  h_4b47e9e4a8b456 10
+src/orchestration/session/persistence/storage/store-read-totals.ts
+  h_4b47e9e4a8b456 26,75-77,79-80,89-92,94,97-103,107,112-117,120-121
+src/orchestration/app-service/project-state/worker/project-state-port.ts
+  h_4b47e9e4a8b456 1-219
+tests/unit/orchestration/app-service/project-state/project-state-sessions.test.ts
+  h_4b47e9e4a8b456 5-6
+src/orchestration/app-service/project-state/worker/project-state-reader.ts
+  h_4b47e9e4a8b456 1-119
+src/orchestration/app-service/project-state/worker/project-state-worker.ts
+  h_4b47e9e4a8b456 6,17,33,36-38,78,161,223,239-240,293
+src/orchestration/app-service/project-state/project-state-operation.ts
+  h_4b47e9e4a8b456 7-9,79-108
+src/orchestration/session/metadata/session-metadata-projection.ts
+  h_4b47e9e4a8b456 114-125
+src/orchestration/app-service/project-state/project-state-client.ts
+  h_4b47e9e4a8b456 29,49,65-68,106-112,126,149-150,345,349-351,353,379-381,392-394,441-442,553,621,666-667,670,673-674,681
+docs/architecture.md
+  h_4b47e9e4a8b456 67-71,75,97,365
+tests/unit/orchestration/session/persistence/storage/store-read-totals.test.ts
+  h_4b47e9e4a8b456 6,12-16,34-36,44,93-116,141-154
+src/orchestration/session/manager.ts
+  h_4b47e9e4a8b456 32
+src/orchestration/modules/development/cli/reads.ts
+  h_4b47e9e4a8b456 54
+tests/unit/orchestration/session/session-manager-relationships.test.ts
+  h_4b47e9e4a8b456 8,13
+tests/integration/local/project-lane-failure-recovery.test.ts
+  h_4b47e9e4a8b456 127-129
+src/orchestration/session/control/children/publication-refusals.ts
+  h_4b47e9e4a8b456 1-15
+src/infra/substrate/store/sqlite-event-store.ts
+  h_4b47e9e4a8b456 113-116,135-149
+src/orchestration/session/metadata/session-kinds.ts
+  h_4b47e9e4a8b456 1-39
+tests/unit/orchestration/app-service/project-state-worker-scheduler.test.ts
+  h_4b47e9e4a8b456 2
+docs/architecture-intent/runtime.md
+  h_4b47e9e4a8b456 83
+src/orchestration/app-service/project-state/project-state-freshness.ts
+  h_4b47e9e4a8b456 2-3,35-65,91-92,98-99,116
+tests/unit/orchestration/app-service/project-state/project-state-channel.test.ts
+  h_4b47e9e4a8b456 19
+docs/architecture-intent/substrate.md
+  h_4b47e9e4a8b456 132,136-139,142,231
+src/infra/process/workers/bounded-worker-spawner.ts
+  h_4b47e9e4a8b456 15
+tests/integration/local/_executor-commit-stream-probe.ts
+  h_4b47e9e4a8b456 6-14,18-20,27,30-31,41-42,58-60,75,82-92,108
+scripts/check-worker-ownership.ts
+  h_4b47e9e4a8b456 67,182
+scripts/binary-entries.ts
+  h_4b47e9e4a8b456 16
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "71a3925b97cfb7878218063cf2be612f414a63df",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
