@@ -1,0 +1,66 @@
+src/infra/process/workers/bounded-worker-spawner.ts
+  h_4b47e9e4a8b456 17
+src/orchestration/update/service-start.ts
+  h_4b47e9e4a8b456 47,316-317,322
+src/infra/diagnostics/log.ts
+  h_4b47e9e4a8b456 3,161-164,166,299
+src/infra/diagnostics/recurring-condition.ts
+  h_4b47e9e4a8b456 2-3
+docs/architecture.md
+  h_4b47e9e4a8b456 233,322,332
+tests/unit/orchestration/update/service-start.test.ts
+  h_4b47e9e4a8b456 16,168-172,180
+tests/unit/infra/process/workers/log-writer.test.ts
+  h_4b47e9e4a8b456 1-238
+src/infra/diagnostics/debug-log.ts
+  h_4b47e9e4a8b456 1,14,226,228-230,255-256,258,282-285,292,295,302-314,325,362-367,383,391,414,431,440-452,454,458-463,465-466,483,511,519,531,550
+src/orchestration/agent-runtime/tools/bash/execution/bash-output-tail.ts
+  h_4b47e9e4a8b456 7-8,44,46-54,56,232,234
+tests/unit/orchestration/app-service/project-executor-fatal.test.ts
+  h_4b47e9e4a8b456 6,132-139
+src/orchestration/agent-runtime/tools/bash/execution/managed-command.ts
+  h_4b47e9e4a8b456 11,368-369,376,480
+scripts/check-worker-ownership.ts
+  h_4b47e9e4a8b456 55
+tests/unit/cli/index.test.ts
+  h_4b47e9e4a8b456 1-2,6-11,15,17-22,171-219
+tests/unit/orchestration/agent-runtime/tools/bash/execution/bash-output-tail.test.ts
+  h_4b47e9e4a8b456 141
+src/orchestration/app-service/executor/executor-stop-signals.ts
+  h_4b47e9e4a8b456 2,72-73,77-82
+src/orchestration/agent-runtime/tools/bash/bash.ts
+  h_4b47e9e4a8b456 3-4,6,107-116,118-121,124-128,130-139
+src/infra/process/workers/log-writer.ts
+  h_4b47e9e4a8b456 1-151
+src/cli/main.ts
+  h_4b47e9e4a8b456 71-73,75-76,78-79
+tests/integration/local/_vscode-account-service.ts
+  h_4b47e9e4a8b456 10,68-69
+src/cli/startup/startup.ts
+  h_4b47e9e4a8b456 10-11,74,213-219,221-223
+src/cli/subcommands.ts
+  h_4b47e9e4a8b456 181-182
+tests/unit/orchestration/agent-runtime/tools/bash/tools-bash-environment.test.ts
+  h_4b47e9e4a8b456 7,269-319
+src/orchestration/app-service/executor/execution/project-executor-main.ts
+  h_4b47e9e4a8b456 11,58
+tests/unit/cli/startup/startup.test.ts
+  h_4b47e9e4a8b456 17,54-55,161
+src/infra/diagnostics/log-file.ts
+  h_4b47e9e4a8b456 1-113
+docs/architecture-intent/runtime.md
+  h_4b47e9e4a8b456 83,454-457
+tests/unit/orchestration/app-service/executor/executor-stop-signals.test.ts
+  h_4b47e9e4a8b456 1-2,109-124
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "b5a9e01341579a54b2639be6aa8274ff4ecf1001",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
