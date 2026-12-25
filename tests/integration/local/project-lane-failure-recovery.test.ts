@@ -124,6 +124,9 @@ test("the real state Worker fences every executor state producer while account w
         // the cell retires, no change is attributed to the session, and the
         // project still admits the next generation.
         expect(await state.execution({ kind: "generation.recover", projectId: "project", generation: 2 })).toEqual({ kind: "ok" })
+        // The recovery claims the session and repairs it in the background, so
+        // a reader that needs the repair asks for it, as a chat's open does.
+        await state.sessions.settleRecovery(["session"])
         expect(await recovered.eventReader.readInFlight("session", "file.mutation")).toEqual([])
         expect((await recovered.eventReader.readSlice({ sessionId: "session", types: ["file.mutation.settled", "file.changed"] })).facts.map((event) => {
           if (event instanceof Error) throw new TypeError("Unexpected corrupt file fact", { cause: event })

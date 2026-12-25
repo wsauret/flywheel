@@ -3,8 +3,7 @@ import { decodeServeStartRefusal, ServeStartupFailure, startRefusalOf } from "..
 import { CorruptEventRowError, InFlightSwapConflictError, PersistenceWriteRefused } from "../../../infra/substrate/store/event-store-types.js"
 import { InvariantViolation } from "../../../infra/guards/invariant.js"
 import { errorMessage } from "../../../infra/diagnostics/error-message.js"
-import { ParentPublicationContendedError, SessionForkRefusal } from "../../session/manager.js"
-import { WorkflowParentRefusal } from "../../session/control/children/child-session-publication.js"
+import { ParentPublicationContendedError, SessionForkRefusal, WorkflowParentRefusal } from "../../session/control/children/publication-refusals.js"
 
 const Natural = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
 const Positive = Schema.Int.check(Schema.isGreaterThan(0))

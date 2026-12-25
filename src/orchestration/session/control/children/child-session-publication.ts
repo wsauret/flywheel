@@ -19,16 +19,10 @@ import { buildSessionAuthProfileSelectedFact, buildSessionChildLinkedFact, build
 import { buildSessionMetadataAppend, type createSessionMetadataStore } from "../../metadata/catalog/session-metadata-store.js"
 import { readInheritedCheckpointIntent } from "../../conversation-records/conversation-checkpoint.js"
 import { parseSessionIntentInheritedFact } from "../../persistence/conversation-checkpoint-facts.js"
+import { WorkflowParentRefusal } from "./publication-refusals.js"
 
 const MAX_SUBAGENT_DEPTH = 3
 const log = Log.create({ service: "child-session-publication" })
-
-/** A workflow publication whose binding names no chat conversation: the
- *  parent is missing, is not a chat, or holds another conversation. The
- *  message is the refusal a launch reports. */
-export class WorkflowParentRefusal extends Error {
-  override readonly name = "WorkflowParentRefusal"
-}
 
 /** The parent chat call that owns a published workflow (ARCH-WORKFLOWS-015): every
  *  workflow publishes under one chat conversation and one tool call of it. */

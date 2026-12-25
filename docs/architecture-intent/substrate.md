@@ -129,13 +129,17 @@ Not: A cache keyed by sequence that reads everything again when the sequence mov
 
 ## ARCH-SUBSTRATE-018: The state Worker is the only primary writer
 
-The state Worker is the only live owner and writer of a project's primary store. The executor opens no primary connection. Its reads cross the state Worker's asynchronous port. Its local writes are a bounded transport buffer, and each atomic item commits in the state Worker and is acknowledged only after commit. Auxiliary Workers may hold read-only readers, but every write they make crosses the state Worker.
+The state Worker is the only live owner and writer of a project's primary store. The executor opens no primary connection. Its reads of stored facts and content cross an asynchronous port to a read Worker, which holds a read-only connection beside the state Worker. Reads that guard a later write, and session commands, stay with the state Worker. The executor's local writes are a bounded transport buffer, and each atomic item commits in the state Worker and is acknowledged only after commit. Auxiliary Workers may hold read-only readers, but every write they make crosses the state Worker.
 Because: Every connection competes for one database write lock, so a separate connection is not separate access.
 Not: A second writer connection for maintenance or for the executor.
 
+## ARCH-SUBSTRATE-059: A read beside the writer is never stale
+
+A read that the read Worker serves observes every commit acknowledged or announced before its request was sent, from one snapshot. Its answer carries no store head. The read Worker opens the store after the state Worker and closes before it.
+
 ## ARCH-SUBSTRATE-019: A local read is never older than the store at the call
 
-A read that the executor answers from its local window of committed facts is never older than a read of the store at the time of the call. A foreign commit, a notification gap, or a detached transport re-anchors the window, a read that the window cannot answer exactly goes to the state Worker, and a closed transport ends the window.
+A read that the executor answers from its local window of committed facts is never older than a read of the store at the time of the call. A foreign commit, a notification gap, or a detached transport re-anchors the window, a read that the window cannot answer exactly goes to the store, and a closed transport ends the window.
 
 ## ARCH-SUBSTRATE-020: Search and summary indexes and the fold cache are separate derived databases
 
@@ -224,7 +228,7 @@ Not: A truncating checkpoint while the project is idle, which stops writes for t
 
 ## ARCH-SUBSTRATE-058: Reads of stored history are counted in memory
 
-The store's read surface counts each fact row and content row that it returns to a project's state Worker and history Worker. The count is an in-memory increment by fact family and row age, and by session for a read that names one. It adds no durable read and no write to the store. Each of the two owners reports its totals by session kind in one diagnostic record per hour with reads, at close, and when a window holds many sessions. No behavior reads the totals.
+The store's read surface counts each fact row and content row that it returns to a project's state Worker, read Worker, and history Worker. The count is an in-memory increment by fact family and row age, and by session for a read that names one. It adds no durable read and no write to the store. Each owner reports its totals by session kind in one diagnostic record per hour with reads, at close, and when a window holds many sessions. No behavior reads the totals.
 
 Because: A rule that deletes old history must rest on how often old history is read.
 

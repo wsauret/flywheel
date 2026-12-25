@@ -5,12 +5,12 @@ import { canonicalDirectory } from "../../../../src/infra/platform/files/directo
 import { asAsyncEventWriter, asAsyncEventReadSurface } from "../../../../src/infra/substrate/store/event-store-types";
 import { createSqliteEventStore } from "../../../../src/infra/substrate/store/sqlite-event-store";
 import { resolveEventStoreDbFile } from "../../../../src/infra/platform/files/paths";
-import { createSessionManager, ParentPublicationContendedError } from "../../../../src/orchestration/session/manager";
+import { createSessionManager } from "../../../../src/orchestration/session/manager";
 import { buildWorkflowPausedFact } from "../../../../src/workflows/vm/transitions/fact-drafts";
 import { readStoredSession } from "./_session-metadata-test-helpers";
 import { adoptTestWorkflow, cleanupTmpRoot, finalizeTestSessionDeletion, makeDepsWithStore, makeTmpDir, publishTestWorkflow, racingPublicationWriter } from "./_session-manager-fixtures";
 import { workflowParentBinding } from "../../../helpers/workflow-parent.js";
-import { WorkflowParentRefusal } from "../../../../src/orchestration/session/control/children/child-session-publication";
+import { ParentPublicationContendedError, WorkflowParentRefusal } from "../../../../src/orchestration/session/control/children/publication-refusals";
 import { workflowRunReader, workflowRunWriter } from "../../../../src/orchestration/module-contract/module-catalog.js";
 import { recoveredWorkflowRoot } from "../../../helpers/workflow-root-fixtures";
 import { buildContextInputSeededFact } from "../../../../src/workflows/context-bundle/context-facts";

@@ -26,7 +26,7 @@ import type { FactPassWriter } from "../../workspace-state/migrations/engine.js"
 import { registerHistoryCorrection, type HistoryCorrectionOutcome } from "../../session/conversation/tree/conversation-history-correction-pass.js"
 import { createProjectStateSessionManager, type ProjectStateSessionManager } from "./project-state-sessions.js"
 import { createProjectStateCommitWindow } from "./project-state-commit-window.js"
-import { createProjectStateFreshness, deferredConversationGuards } from "./project-state-freshness.js"
+import { createControlWriteOrder, createProjectStateFreshness, deferredConversationGuards, type ProjectStateSender } from "./project-state-freshness.js"
 import { recoveryOwnersOf } from "./worker/session-recovery-gate.js"
 import {
   decodeProjectStateResponse,
@@ -46,7 +46,7 @@ import {
   type ProjectStateServed,
   type ProjectStateSettlement,
 } from "./project-state-protocol.js"
-import type { ProjectStateContentReference, ProjectStateControlOperation, ProjectStateExecutionOperation } from "./project-state-operation.js"
+import { isProjectStateRead, type ProjectStateContentReference, type ProjectStateControlOperation, type ProjectStateExecutionOperation } from "./project-state-operation.js"
 import { carriesSessionContent, hoistSessionContent, readSessionContentTrees, sessionContentTextIn, stageMissingSessionContent, type SessionContentStagingPort } from "./project-state-content-staging.js"
 import { sessionContentReferencesIn } from "../../../infra/substrate/stored-images.js"
 import type { SessionContentReference } from "../../../infra/substrate/session-content.js"
@@ -62,7 +62,10 @@ export class ProjectStateUnavailableError extends StateRequestNotServedError {
 
 export interface ProjectStateClientTransport {
   prepare?(request: ProjectStateRequest): ProjectStateRequest
-  send(request: ProjectStateRequest, encoded: Uint8Array): void
+  /** `behindWrite` says that a control-lane write of the request's sender is
+   *  unanswered. The sender's requests keep their lane order, so only the
+   *  state Worker may then answer the request. */
+  send(request: ProjectStateRequest, encoded: Uint8Array, behindWrite: boolean): void
   /** Delivers each response with its body unread. The listener answers
    *  false for a response it cannot read, and the transport then closes as it
    *  does for any other invalid message. */
@@ -100,12 +103,13 @@ export interface ProjectStateClient extends AsyncEventStateReadSurface {
   onStored(listener: (events: readonly StoredFact[]) => void): () => void
   control(operation: ProjectStateControlOperation): Promise<ProjectStateResult>
   execution(operation: ProjectStateExecutionOperation): Promise<ProjectStateResult>
-  /** Sends one request on `lane` and answers the response frame for the
-   *  peer's request `id`: the state Worker's frame, head included, readdressed
-   *  with its body unread, or a frame of the answer this client gave itself,
-   *  such as a refusal for pressure. The peer reads and validates the body.
-   *  Fails as `control` and `execution` do. */
-  relay(lane: ProjectStateLane, operation: ProjectStateControlOperation | ProjectStateExecutionOperation, id: number): Promise<Uint8Array>
+  /** Sends one request of `peer` on `lane` and answers the response frame
+   *  for the peer's request `id`: the Worker's frame, with the head it has,
+   *  readdressed with its body unread, or a frame of the answer this client
+   *  gave itself, such as a refusal for pressure. The peer reads and validates
+   *  the body. `peer` is the identity whose requests keep their order on the
+   *  control lane. Fails as `control` and `execution` do. */
+  relay(lane: ProjectStateLane, operation: ProjectStateControlOperation | ProjectStateExecutionOperation, id: number, peer: ProjectStateSender): Promise<Uint8Array>
   /** The append item without its content-node sidecars, after their trees
    *  are stored in bounded staging requests (`hoistSessionContent`). Every
    *  writer that sends an append item calls it first. */
@@ -119,7 +123,7 @@ interface PendingRequest {
   readonly units: number
   readonly capture: boolean
   readonly resolve: (served: ProjectStateServed) => void
-  /** Set for a relay, which takes the state Worker's frame unread. */
+  /** Set for a relay, which takes the Worker's frame unread. */
   readonly relay: ((frame: ProjectStateResponseFrame) => void) | undefined
   readonly reject: (error: ProjectStateUnavailableError) => void
 }
@@ -142,6 +146,8 @@ export function createProjectStateClient(
   let available = true
   let closing: Promise<void> | undefined
   let idle: (() => void) | undefined
+  const itself: ProjectStateSender = { kind: "client" }
+  const writeOrder = createControlWriteOrder()
   const sessionListeners = new Set<(change: SessionMetadataChange) => void>()
   const storedListeners = new Set<(events: readonly StoredFact[]) => void>()
   const commitWindow = options.commitWindow ? createProjectStateCommitWindow() : undefined
@@ -336,14 +342,15 @@ export function createProjectStateClient(
   })
 
   function request(lane: ProjectStateLane, operation: ProjectStateControlOperation | ProjectStateExecutionOperation): Promise<ProjectStateResult> {
-    return dispatch(lane, operation, (served) => served.result)
+    return dispatch(itself, lane, operation, (served) => served.result)
   }
 
   /** Sends one request and answers `answer` of what was served, in the one
-   *  promise the caller holds. With `unread`, the state Worker's response
-   *  reaches it unread instead; answers this client gives itself still go
-   *  through `answer`. */
+   *  promise the caller holds. With `unread`, the Worker's response reaches
+   *  it unread instead; answers this client gives itself still go through
+   *  `answer`. */
   function dispatch<T>(
+    sender: ProjectStateSender,
     lane: ProjectStateLane,
     operation: ProjectStateControlOperation | ProjectStateExecutionOperation,
     answer: (served: ProjectStateServed) => T,
@@ -369,7 +376,9 @@ export function createProjectStateClient(
     }
     const id = nextId++
     const kind = operation.kind === "execution.operation" ? operation.operation.kind : operation.kind
-    const end = trackLoopSpan("project-state", `${outbound.lane}:${kind}`)
+    const endSpan = trackLoopSpan("project-state", `${outbound.lane}:${kind}`)
+    const { behindWrite, answered } = writeOrder.sent(sender, outbound)
+    const end = (): void => { endSpan(); answered() }
     return new Promise<T>((resolve, reject) => {
       pending.set(id, {
         ...admission, lane: outbound.lane, capture: operation === CAPTURE,
@@ -380,8 +389,9 @@ export function createProjectStateClient(
       total.items += admission.units
       total.bytes += admission.bytes
       try {
-        transport.send(outbound, encoded)
-        if (outbound.lane === "control") freshness?.sentControl(id)
+        transport.send(outbound, encoded, behindWrite)
+        // The read Worker can answer a read, and its answer states no head.
+        if (outbound.lane === "control" && !isProjectStateRead(outbound.operation)) freshness?.sentControl(id)
       } catch (error) {
         pending.delete(id)
         total.items -= admission.units
@@ -428,8 +438,8 @@ export function createProjectStateClient(
     let upper = upperPosition
     // Only the store holds fold evidence, so a page that asks for it never
     // comes from the window. Only a read the window could answer pays for
-    // the barrier; any other read lets the state Worker capture its ceiling
-    // in the same request.
+    // the barrier; any other read lets the store capture its ceiling in the
+    // same request.
     const windowed = evidence === undefined ? commitWindow : undefined
     if (upper === undefined && windowed?.mayAnswerPage(query, afterPosition)) upper = await capturePosition()
     const local = upper === undefined ? undefined : windowed?.page(query, upper, afterPosition)
@@ -540,7 +550,7 @@ export function createProjectStateClient(
     },
     control: (operation) => request("control", operation),
     execution: (operation) => request("execution", operation),
-    relay: (lane, operation, id) => dispatch(lane, operation,
+    relay: (lane, operation, id, peer) => dispatch(peer, lane, operation,
       (served) => encodeProjectStateResponse({ id, ...served }),
       (frame) => readdressProjectStateResponse(frame, id)),
     capturePosition,
@@ -608,7 +618,7 @@ export function createProjectStateClient(
       return result.range
     },
     async readSlice(query, tolerant = false) {
-      // The state Worker answers only bounded probes, so a query that names
+      // One request answers only a bounded probe, so a query that names
       // no limit or positions reads its pages through one captured position.
       if (query.limit === undefined && query.positions === undefined) return readCapturedSlice(query, tolerant)
       if (commitWindow?.maySlice(query)) {
@@ -653,11 +663,14 @@ export class ProjectStateRefusedError extends StateRequestNotServedError {
   }
 }
 
-function stateReadError(result: ProjectStateResult): Error {
+/** The error of a response that is not the result its request asks for. */
+function stateError(result: ProjectStateResult, unexpected: string): Error {
   if (result.kind === "failed") return result.error
   if (result.kind === "refused") return new ProjectStateRefusedError(result.reason, result.message)
-  return new ProjectStateUnavailableError(`unexpected read response: ${result.kind}`)
+  return new ProjectStateUnavailableError(unexpected)
 }
+
+function stateReadError(result: ProjectStateResult): Error { return stateError(result, `unexpected read response: ${result.kind}`) }
 
 type MaintenanceResultKind = "maintenance" | "live-stagers" | "content-removed" | "facts-rewritten" | "pass-settled"
 
@@ -665,11 +678,7 @@ function isResultOf<Kind extends MaintenanceResultKind>(result: ProjectStateResu
   return result.kind === kind
 }
 
-function stateWriteError(result: ProjectStateResult, expected: "stored" | MaintenanceResultKind): Error {
-  if (result.kind === "failed") return result.error
-  if (result.kind === "refused") return new ProjectStateRefusedError(result.reason, result.message)
-  return new ProjectStateUnavailableError(`unexpected write response: expected ${expected}, received ${result.kind}`)
-}
+function stateWriteError(result: ProjectStateResult, expected: "stored" | MaintenanceResultKind): Error { return stateError(result, `unexpected write response: expected ${expected}, received ${result.kind}`) }
 
 /** Completes an append item's acknowledgement into the facts the store holds:
  *  each receipt names what the store assigned to the event the appender sent

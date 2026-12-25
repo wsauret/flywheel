@@ -29,6 +29,7 @@ import { readConversationPromptBaseline } from "./conversation-records/conversat
 import { buildSessionForkedFact } from "./metadata/session-fork-facts.js"
 import { contextUtilizationFromProjection, createBudgetProjection } from "./runtime-facts/budget-projection.js"
 import { createSessionLifecyclePublication } from "./publication/session-lifecycle-publication.js"
+import { ParentPublicationContendedError, SessionForkRefusal } from "./control/children/publication-refusals.js"
 import { listActiveSessionCandidateIds } from "./metadata/session-metadata-projection.js"
 import type { SessionLifecycleState } from "./metadata/types.js"
 import {
@@ -71,15 +72,6 @@ export type SessionManagerDeps = {
 export type SessionMetadataChange =
   | { kind: "changed"; sessionIds: readonly string[] }
   | { kind: "deleted"; sessionId: string }
-
-export class SessionForkRefusal extends Error {}
-
-/** A child publication lost every attempt to concurrent changes of a parent.
- *  The parent still exists and nothing was written, so a caller that holds
- *  accepted work keeps it for a later safe point instead of failing it. */
-export class ParentPublicationContendedError extends Error {
-  override readonly name = "ParentPublicationContendedError"
-}
 
 export interface SessionManager extends SessionMetadataReader {
   allocateId(): string

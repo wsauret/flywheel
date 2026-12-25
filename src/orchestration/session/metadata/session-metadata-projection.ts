@@ -111,6 +111,18 @@ export function sessionMetadataStateOf(state: PerSessionMetadataState, id: strin
   return Option.getOrUndefined(HashMap.get(state.bySession, id)) ?? initialState()
 }
 
+/** The kind of each session that the catalog fold over `reader` holds, and
+ *  `deleted` for one it holds as deleted. */
+export async function catalogSessionKinds(reader: AsyncEventReadSurface): Promise<Pick<ReadonlyMap<string, string>, "get">> {
+  const catalog = await createSessionMetadataProjection(reader).replay()
+  return {
+    get(id) {
+      const { sessions, deleted } = sessionMetadataStateOf(catalog, id)
+      return deleted[id] ? "deleted" : sessions[id]?.kind
+    },
+  }
+}
+
 function foldSessionEntries(state: PerSessionMetadataState, id: string, fold: (draft: SessionMetadataProjectionState) => SessionMetadataProjectionState): PerSessionMetadataState {
   return { bySession: HashMap.set(state.bySession, id, fold(draftState(sessionMetadataStateOf(state, id)))) }
 }

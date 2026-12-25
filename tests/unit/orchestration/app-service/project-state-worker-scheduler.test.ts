@@ -1,5 +1,5 @@
 import { describe, expect, test, spyOn } from "bun:test"
-import { createProjectStateScheduler, serveProjectStatePort } from "../../../../src/orchestration/app-service/project-state/worker/project-state-worker.js"
+import { createProjectStateScheduler, serveProjectStatePort } from "../../../../src/orchestration/app-service/project-state/worker/project-state-port.js"
 import { decodeProjectStateResponse, encodeProjectStateRequest, type ProjectStateRequest, type ProjectStateResult } from "../../../../src/orchestration/app-service/project-state/project-state-protocol.js"
 import { enqueue, served } from "./_project-state-worker-fixture.js"
 

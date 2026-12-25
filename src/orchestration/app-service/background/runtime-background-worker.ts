@@ -25,7 +25,7 @@ import { createConversationRecall } from "../../session/conversation-records/con
 import type { RecallInput, RecallResult } from "../../../protocol/transcript/conversation-recall.js"
 import { createTranscriptSearch, searchableSessions } from "../../session/conversation-records/transcript-search.js"
 import type { ChatSearchRequest, ChatSearchResult, TranscriptSearchRequest, TranscriptSearchResult } from "../../../protocol/transcript/transcript-protocol-types.js"
-import { createSessionMetadataProjection, sessionsFromProjection } from "../../session/metadata/session-metadata-projection.js"
+import { catalogSessionKinds, createSessionMetadataProjection, sessionsFromProjection } from "../../session/metadata/session-metadata-projection.js"
 import { acquireSessionSummaryIndex, type SessionSummaryIndex, type TotalsWanted } from "../../session/metadata/catalog/summary-index/session-summary-index.js"
 import { createRuntimeBackgroundOperations, createRuntimeBackgroundProjectMap } from "./runtime-background-projects.js"
 import type { RuntimeBackgroundSummaryResult } from "../../../protocol/rpc/runtime-protocol-schemas.js"
@@ -72,7 +72,7 @@ function openRuntimeBackgroundProject(projectRoot: string, { rebuildsSummaries, 
   let summaryIndex: SessionSummaryIndex | null = null
   const operations = createRuntimeBackgroundOperations("project")
   const projectionReader = asAsyncEventReadSurface(reader)
-  const readReport = readCounter && reportStoreReads({ counter: readCounter, reader: projectionReader, role: "history", projectRoot })
+  const readReport = readCounter && reportStoreReads({ counter: readCounter, sessionKinds: () => catalogSessionKinds(projectionReader), role: "history", projectRoot })
   const summaries = (): SessionSummaryIndex => {
     summaryIndex ??= acquireSessionSummaryIndex(resolveSessionSummaryDbFile(projectRoot), projectionReader, { rebuilds: rebuildsSummaries })
     return summaryIndex

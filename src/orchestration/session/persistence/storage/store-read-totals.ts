@@ -2,9 +2,7 @@ import { Schema } from "effect"
 import { DebugLog } from "../../../../infra/diagnostics/debug-log.js"
 import { Log } from "../../../../infra/diagnostics/log.js"
 import { recordBackgroundFailure } from "../../../../infra/diagnostics/operation-log.js"
-import type { AsyncEventReadSurface } from "../../../../infra/substrate/store/event-store-types.js"
 import { READ_AGE_LIMITS_MS, type ScopeReads, type StoreReadCounter } from "../../../../infra/diagnostics/store-read-counter.js"
-import { createSessionMetadataProjection, sessionMetadataStateOf, type PerSessionMetadataState } from "../../metadata/session-metadata-projection.js"
 
 const REPORT_INTERVAL_MS = 3_600_000
 
@@ -25,7 +23,7 @@ type KindReads = typeof KindReadsSchema.Type
 
 /** The payload of an `event_store.reads.counted` record. */
 export const StoreReadTotalsSchema = Schema.Struct({
-  role: Schema.Literals(["state", "history"]),
+  role: Schema.Literals(["state", "read", "history"]),
   /** The account's history Worker writes the records of every project to one log. */
   projectRoot: Schema.String,
   windowMs: Schema.Number,
@@ -74,11 +72,12 @@ function kindReads(scope: ScopeReads, isSession: boolean): KindReads {
   }
 }
 
+/** Names the kind of a session, or `deleted`, and nothing for a session it does not know. */
+export type SessionKinds = Pick<ReadonlyMap<string, string>, "get">
+
 /** A workflow run has no session metadata, so its aggregate names it. */
-function kindOf(metadata: PerSessionMetadataState, sessionId: string, scope: ScopeReads): string {
-  const { sessions, deleted } = sessionMetadataStateOf(metadata, sessionId)
-  if (deleted[sessionId]) return "deleted"
-  return sessions[sessionId]?.kind ?? (scope.aggregateFamilies.has("workflow") ? "workflow" : "unknown")
+function kindOf(kinds: SessionKinds, sessionId: string, scope: ScopeReads): string {
+  return kinds.get(sessionId) ?? (scope.aggregateFamilies.has("workflow") ? "workflow" : "unknown")
 }
 
 interface StoreReadReport {
@@ -87,30 +86,39 @@ interface StoreReadReport {
 }
 
 /** Writes what `counter` counted as one `event_store.reads.counted` record per hour that had reads, when a window
- *  reaches the session limit, and at close (ARCH-SUBSTRATE-058). `reader` is the owner's projection reader: its
- *  session list already holds the metadata fold that names each session's kind. The lookup is not counted. One that
- *  fails is recorded, and the next record holds the counts of its window. */
-export function reportStoreReads({ counter, reader, role, projectRoot }: Pick<StoreReadTotals, "role" | "projectRoot"> & {
+ *  reaches the session limit, and at close (ARCH-SUBSTRATE-058). `sessionKinds` looks up the named sessions: an
+ *  owner that lists sessions already holds the metadata fold that names each kind, and any other owner reads them.
+ *  The lookup is not counted. One that fails is recorded, and the next record holds the counts of its window. */
+export function reportStoreReads({ counter, sessionKinds, role, projectRoot }: Pick<StoreReadTotals, "role" | "projectRoot"> & {
   readonly counter: StoreReadCounter
-  readonly reader: AsyncEventReadSurface
+  readonly sessionKinds: (sessionIds: readonly string[]) => Promise<SessionKinds>
 }): StoreReadReport {
   async function report(): Promise<void> {
-    // Without a session read there is no kind to look up, and the window is taken in this same turn.
-    const metadata = counter.holdsSessions() ? await counter.uncounted(() => createSessionMetadataProjection(reader).replay()) : undefined
+    // A read can add a session during a lookup. The window is taken in the turn that finds no session unnamed.
+    const found = new Map<string, string | undefined>()
+    for (let unnamed = counter.sessionIds(); unnamed.length > 0; unnamed = counter.sessionIds().filter((id) => !found.has(id))) {
+      const sessionIds = unnamed
+      const kinds = await counter.uncounted(() => sessionKinds(sessionIds))
+      for (const id of sessionIds) found.set(id, kinds.get(id))
+    }
     const window = counter.take()
-    // Two reports can wait for the same lookup, such as the close and an hourly one; the first one takes the window.
     if (!window) return
     const totals = new Map<string, KindTotals>()
-    if (metadata) for (const [sessionId, scope] of window.sessions) addKindReads(totals, kindOf(metadata, sessionId, scope), kindReads(scope, true))
+    for (const [sessionId, scope] of window.sessions) addKindReads(totals, kindOf(found, sessionId, scope), kindReads(scope, true))
     if (window.workspace.families.size > 0) addKindReads(totals, "workspace", kindReads(window.workspace, false))
     const kinds = Object.fromEntries([...totals].map(([kind, total]) => [kind, { ...total, families: Object.fromEntries(total.families) }]))
     DebugLog.record({ type: "event_store.reads.counted", payload: { role, projectRoot, windowMs: window.windowMs, kinds } satisfies StoreReadTotals })
   }
-  const reportContained = (): Promise<void> => report().catch((error: unknown) => { recordBackgroundFailure(log, "store read report", { role, projectRoot }, error) })
+  let reported = Promise.resolve()
+  /** Reports run one at a time, so the report of the close ends last and no lookup outlives the store. */
+  const reportContained = (): Promise<void> => {
+    reported = reported.then(report).catch((error: unknown) => { recordBackgroundFailure(log, "store read report", { role, projectRoot }, error) })
+    return reported
+  }
   const timer = setInterval(() => { void reportContained() }, REPORT_INTERVAL_MS)
   timer.unref()
-  // The microtask keeps the report out of the read that filled the window.
-  counter.onSessionLimit = () => queueMicrotask(() => { void reportContained() })
+  // The report starts in a microtask, so the read that filled the window first counts all of its rows.
+  counter.onSessionLimit = () => { void reportContained() }
   const close = (): Promise<void> => {
     clearInterval(timer)
     counter.onSessionLimit = undefined

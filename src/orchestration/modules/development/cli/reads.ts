@@ -51,7 +51,7 @@ interface ByAge {
   readonly bytes: readonly number[]
 }
 
-/** The project's state Worker writes to the project's log. The account's history Worker serves every project and writes
+/** The project's state Worker and read Worker write to the project's log. The account's history Worker serves every project and writes
  *  to the account's log. */
 function readRecords({ projectRoot, accountHome }: Pick<StartupDirectories, "projectRoot" | "accountHome">) {
   const files = [...new Set([projectRoot, accountHome])].flatMap((home) => listDebugLogFiles(resolveDebugLogDirectory(home)))

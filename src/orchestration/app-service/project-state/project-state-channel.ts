@@ -203,8 +203,8 @@ async function serveRequest(
   peer: ProjectStatePeer,
   send: (message: ProjectStateChannelMessage) => void,
 ): Promise<void> {
-  // A relayed answer is the Worker's frame, head included, which the peer
-  // reads; an answer the account makes itself has no head, because the
+  // A relayed answer is the Worker's frame, with the head it has, which the
+  // peer reads; an answer the account makes itself has no head, because the
   // Worker read nothing for it.
   const refuse = (message: string): Uint8Array => encodeProjectStateResponse({ id: request.id, result: { kind: "refused", reason: "invalid", message } })
   try {
@@ -218,7 +218,7 @@ async function serveRequest(
         break
       case "execution.operation":
         response = peer.kind === "executor" && operation.projectId === peer.projectId && operation.generation === peer.generation
-          ? await state.relay("execution", operation, request.id)
+          ? await state.relay("execution", operation, request.id, peer)
           : refuse("Peer generation does not match its channel")
         break
       case "position.capture":
@@ -235,12 +235,12 @@ async function serveRequest(
       case "content.node":
       case "content.proven":
       case "content.range":
-        response = await state.relay("control", operation, request.id)
+        response = await state.relay("control", operation, request.id, peer)
         break
       default:
         response = peer.kind === "executor"
           ? refuse("Executor writes require their generation wrapper")
-          : await state.relay("control", operation, request.id)
+          : await state.relay("control", operation, request.id, peer)
     }
     send(response)
   } catch (cause) {

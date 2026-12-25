@@ -13,6 +13,7 @@ export const BINARY_ENTRIES = [
   "src/infra/providers/llm/models/models-document-worker.ts",
   "src/infra/providers/llm/usage/usage-authority-worker.ts",
   "src/infra/substrate/projection/projection-fold-worker.ts",
+  "src/orchestration/app-service/project-state/worker/project-state-read-worker.ts",
   "src/orchestration/app-service/projections/output/transcript-find-worker.ts",
   "src/orchestration/modules/code-mode/code-mode-invocation-worker.ts",
 ] as const;

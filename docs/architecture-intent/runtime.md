@@ -80,7 +80,7 @@ The account placement constructs and invokes no runners, providers, tools, or pr
 
 ## ARCH-RUNTIME-011: Auxiliary Workers are bounded owned resources, not runtimes
 
-Auxiliary Workers, such as history, maintenance, update installation, edit copies, model documents, Code Mode, fold cache writes, the profile Usage authority, log writes, and hard-exit timing, are owned resources inside one process lifetime. They are never agent runtimes or detached services, and none shares the primary write connection. One reviewed Worker construction authority and one registry of per-role generation budgets bound every role, so no restart path can create unbounded native handles. Filesystem and interpreter work run on these Workers so they never block the executor event loop.
+Auxiliary Workers, such as history, maintenance, update installation, edit copies, model documents, Code Mode, state reads, fold cache writes, the profile Usage authority, log writes, and hard-exit timing, are owned resources inside one process lifetime. They are never agent runtimes or detached services, and none shares the primary write connection. One reviewed Worker construction authority and one registry of per-role generation budgets bound every role, so no restart path can create unbounded native handles. Filesystem and interpreter work run on these Workers so they never block the executor event loop.
 Because: Each Worker retains a native resource for its lifetime on some platforms, so construction is a safety contract, not only retry policy.
 
 ## ARCH-RUNTIME-087: The owner of an operation prepares for the next action

@@ -5,7 +5,7 @@ import { Log } from "../../../infra/diagnostics/log.js"
 import type { AgentInputAnswer } from "../../../protocol/session/question-protocol-types.js"
 import { NO_COMPACTION_CONTEXT, type MutationResult, type FrontendMutation, type SessionTitlePatch } from "../../../protocol/runtime/app-service-types.js"
 import type { DiscardTransientOutcome, QuestionRefusal, QuestionSettlementOutcome, SendChatOutcome } from "../supervisor/runtime-supervisor-types.js"
-import { SessionForkRefusal } from "../../session/manager.js"
+import { SessionForkRefusal } from "../../session/control/children/publication-refusals.js"
 
 interface QuestionAnswers {
   [questionId: string]: AgentInputAnswer

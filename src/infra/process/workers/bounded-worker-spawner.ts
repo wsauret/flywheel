@@ -12,6 +12,7 @@ export const WORKER_GENERATION_BUDGETS = {
   "runtime-maintenance": 1,
   "project-state": 3,
   "project-state-standby": 1,
+  "project-state-reader": 1,
   "process-watchdog": 1,
   "hard-exit-clock": 1,
   "log-writer": 1,

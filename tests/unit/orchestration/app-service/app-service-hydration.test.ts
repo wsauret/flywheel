@@ -7,7 +7,7 @@ import type { FlywheelAppService } from "../../../../src/orchestration/app-servi
 import { createFlywheelAppService } from "../../../../src/orchestration/app-service/app-service.js"
 import { createFrontendProjection } from "../../../../src/orchestration/app-service/projections/frontend-projection.js"
 import { createRuntimeUiBus } from "../../../../src/orchestration/app-service/projections/runtime-ui-bus.js"
-import { SessionForkRefusal } from "../../../../src/orchestration/session/manager.js"
+import { SessionForkRefusal } from "../../../../src/orchestration/session/control/children/publication-refusals.js"
 import type { PromptSectionPreview } from "../../../../src/protocol/settings/prompt-sections.js"
 import { mockRunner } from "../../../fixtures/runtime-supervisor-fixtures.js"
 import type { Session } from "../../../../src/orchestration/session/metadata/schemas.js"

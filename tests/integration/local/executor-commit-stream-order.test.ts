@@ -1,10 +1,12 @@
 /**
  * The executor's commit window rests on one ordering promise of the real
  * stack: the state Worker sends the commit notification of every commit made
- * on its store connection before the response of any request that runs after
+ * on its store connection before its response to any request that runs after
  * it, and the account relays both to the executor in that order. A captured
  * position that the executor has heard through therefore proves that it heard
- * every such commit at or below it.
+ * every such commit at or below it. A page comes from the read Worker, whose
+ * answer can hold a commit that the executor has not heard yet, but never
+ * misses one that was announced or acknowledged before the request.
  *
  * The account side here is real: the project state Worker on its own thread,
  * served over the internal process channel by `serveProjectStateChannel`. The
@@ -39,6 +41,8 @@ interface ProbeResult {
   readonly outOfOrder: number
   readonly late: number
   readonly responses: number
+  readonly readWorkerPages: number
+  readonly stale: number
   readonly broadcast: readonly number[]
 }
 
@@ -100,6 +104,10 @@ test("every commit of the account's store connection reaches the executor in pos
     expect(result.responses).toBeGreaterThan(100)
     expect(result.outOfOrder).toBe(0)
     expect(result.late).toBe(0)
+    // Without this count the test passes when the read Worker never opens,
+    // because the state Worker then answers every page.
+    expect(result.readWorkerPages).toBeGreaterThan(0)
+    expect(result.stale).toBe(0)
     const foreignSet = new Set(foreignPositions)
     expect(foreignPositions.length).toBeGreaterThan(0)
     expect(result.broadcast.filter((position) => position > result.anchor)).toEqual(committed.filter((position) => !foreignSet.has(position)))

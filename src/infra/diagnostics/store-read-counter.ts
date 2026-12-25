@@ -58,8 +58,8 @@ export interface StoreReadCounter {
   /** Runs `read` without a count of the fact rows that it reads, for a read that only serves the report of the
    *  counts. Reads that run beside it still count. */
   uncounted<T>(read: () => Promise<T>): Promise<T>
-  /** Whether a read of this window returned a row that is filed under a session. */
-  holdsSessions(): boolean
+  /** The sessions under which this window files a row. */
+  sessionIds(): readonly string[]
   /** Ends the window. Undefined when it is empty; that window then continues. */
   take(): ReadWindow | undefined
   /** Called once in each window, when it reaches `READ_WINDOW_SESSION_LIMIT` sessions. It runs inside the read that
@@ -123,7 +123,7 @@ export function createStoreReadCounter(): StoreReadCounter {
     },
     content: (sessionId, kind, content) => add(sessionScope(sessionId).content[kind], content),
     uncounted: (read) => uncounted.run(true, read),
-    holdsSessions: () => sessions.size > 0,
+    sessionIds: () => [...sessions.keys()],
     take() {
       if (sessions.size === 0 && workspace.families.size === 0) return undefined
       const now = Date.now()

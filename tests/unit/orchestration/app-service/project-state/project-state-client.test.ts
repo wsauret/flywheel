@@ -85,6 +85,17 @@ describe("project state client", () => {
     } finally { db.close() }
   })
 
+  test("a proven request names only the nodes of its session that a fact proved", async () => {
+    const { client } = await fixture()
+    const stage = (text: string) => buildSessionContent(text, (nodes) => client.writer.stageSessionContentNodes("s", nodes))
+    const [proven, held] = [await stage("proven"), await stage("held")]
+    await client.writer.append({ aggregateId: "session:s", type: "test.fact", version: 1, actor: "flywheel", sessionId: "s", timestamp: 1,
+      payload: { part: { type: "image_reference", mediaType: "image/png", content: proven } } })
+    const missing = "0".repeat(64)
+    expect(await client.control({ kind: "content.proven", sessionId: "s", sha256s: [held.root, proven.root, missing] })).toEqual({ kind: "content.proven", sha256s: [proven.root] })
+    expect(await client.control({ kind: "content.proven", sessionId: "other", sha256s: [proven.root] })).toEqual({ kind: "content.proven", sha256s: [] })
+  })
+
   test("refuses an oversized evidence stage before sending it", async () => {
     const harness = transportHarness()
     const client = createProjectStateClient(harness.transport)
@@ -127,7 +138,7 @@ describe("project state client", () => {
     const frames: Uint8Array[] = []
     const client = createProjectStateClient({
       ...harness.transport,
-      send(request, encoded) { frames.push(encoded); harness.transport.send(request, encoded) },
+      send(request, encoded, behindWrite) { frames.push(encoded); harness.transport.send(request, encoded, behindWrite) },
     })
     const event: EventStoreAppend = {
       aggregateId: "session:s", sessionId: "s", type: "test.fact", version: 1, actor: "test", timestamp: 1,

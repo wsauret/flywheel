@@ -14,6 +14,7 @@ import {
 } from "../../../infra/substrate/store/event-store-types.js"
 import { ToolContentReferenceSchema } from "../../../infra/substrate/runtime-facts/tool-content.js"
 import { InvariantViolation } from "../../../infra/guards/invariant.js"
+import { isRecord } from "../../../infra/guards/record.js"
 import type { ProjectDirectories } from "../../../infra/platform/files/directory-authorities.js"
 import type { LiveContentStagers } from "../../../infra/substrate/content-lifetime/content-holds.js"
 import type { SessionMetadataChange } from "../../session/manager.js"
@@ -112,7 +113,7 @@ export interface ProjectStateContentNode {
   readonly value: SessionContentUnavailable | { readonly kind: "available"; readonly node: SessionContentNode }
 }
 
-/** The most nodes one `content.node` read names. */
+/** The most nodes one `content.node` or `content.proven` request names. */
 export const PROJECT_STATE_MAX_CONTENT_NODES = 4_096
 
 export type ProjectStateContentRow =
@@ -123,7 +124,9 @@ export type ProjectStateContentRow =
  *  after the request runs, then posts notifications through that position
  *  before sending the result. A result the Worker did not serve, such as a
  *  refusal for pressure, and a result that the account made itself carry no
- *  head. */
+ *  head. A result of the read Worker carries none either: its snapshot can
+ *  hold a commit whose notification the client has not heard yet, and a head
+ *  states that it heard every one (ARCH-SUBSTRATE-059). */
 export interface ProjectStateServed {
   readonly result: ProjectStateResult
   readonly head?: number
@@ -143,6 +146,25 @@ export interface ProjectStateWorkerInit {
   /** The one port of both request lanes, every response, every commit
    *  notification, and every startup step. Each request names its lane. */
   readonly port: MessagePort
+}
+
+/** What starts the read Worker, once the state Worker holds the store open. */
+export interface ProjectStateReadWorkerInit {
+  readonly flywheel: "state.read.init"
+  readonly projectRoot: string
+  readonly dbFile: string
+  /** The fact types of the installed modules that delete a session
+   *  (`installedConversationDeletionFacts`). The Worker loads no module catalog. */
+  readonly moduleDeletionFacts: readonly string[]
+  /** Each request and its response, as on the state Worker's port. */
+  readonly port: MessagePort
+}
+
+/** The read Worker holds its connection open and serves its port. */
+export const PROJECT_STATE_READER_READY = { flywheel: "state.read.ready" } as const
+
+export function isProjectStateReaderReady(value: unknown): boolean {
+  return isRecord(value) && value.flywheel === PROJECT_STATE_READER_READY.flywheel
 }
 
 export interface ProjectStateSessionChange {
@@ -459,7 +481,7 @@ const Payload = Schema.Record(Schema.String, Schema.Unknown)
 const InFlightRecordSchema = Schema.Struct({
   kind: Schema.String, key: Schema.String, raw: Schema.String,
 })
-/** A stored fact crosses the channel opaque: the state Worker built it from
+/** A stored fact crosses the channel opaque: its Worker built it from
  *  its own row, and the reader that consumes it decodes its body once with
  *  the fact family's schema (`parseProjectionFact`). */
 const StoredFactRow = Schema.declare((value: unknown): value is StoredFact => typeof value === "object" && value !== null && !("error" in value))

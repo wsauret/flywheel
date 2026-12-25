@@ -1,4 +1,6 @@
 import type { HistoryCorrection } from "../../session/conversation/tree/conversation-history-correction-pass.js"
+import { isProjectStateControlWrite } from "./project-state-operation.js"
+import type { ProjectStateRequest } from "./project-state-protocol.js"
 
 /** How long a barrier that some request in flight may still answer waits
  *  before it sends its own capture. */
@@ -30,6 +32,37 @@ export function deferredConversationGuards(correct: HistoryCorrection["corrected
   }
 }
 
+/** Who sends requests through a client: the client itself, or a peer whose
+ *  requests it relays. Its identity is the object, not its kind. */
+export interface ProjectStateSender {
+  readonly kind: "client" | "executor" | "maintenance"
+}
+
+/** Which senders have an unanswered write on the control lane. A sender's
+ *  requests on that lane take effect in the order sent, so a read behind its
+ *  own write may only go where the write went. */
+export function createControlWriteOrder() {
+  const unanswered = new Map<ProjectStateSender, number>()
+  return {
+    /** Counts one request of `sender`. `answered` is called once, when the
+     *  request settles in any way. */
+    sent(sender: ProjectStateSender, { lane, operation }: Pick<ProjectStateRequest, "lane" | "operation">) {
+      const before = unanswered.get(sender) ?? 0
+      const writes = lane === "control" && isProjectStateControlWrite(operation)
+      if (writes) unanswered.set(sender, before + 1)
+      return {
+        behindWrite: before > 0,
+        answered() {
+          if (!writes) return
+          const left = (unanswered.get(sender) ?? 0) - 1
+          if (left > 0) unanswered.set(sender, left)
+          else unanswered.delete(sender)
+        },
+      }
+    },
+  }
+}
+
 /** A reader waiting for its barrier. `mark` is the lowest id that a request
  *  sent after its call can have. */
 interface BarrierWaiter {
@@ -55,14 +88,15 @@ export interface ProjectStateRequestLiveness {
  *  when no such request is coming. It serves ARCH-SUBSTRATE-019.
  *
  *  It owns request causality and timing only: the client owns request
- *  liveness and reports each control request it sends and each response it
- *  receives, and the commit window stays the owner of the facts. */
+ *  liveness and reports each control request it sends to the state Worker and
+ *  each response it receives, and the commit window stays the owner of the facts. */
 export interface ProjectStateFreshness {
   /** Answers a committed position at least as new as every commit that
    *  completed before the call. Rejects when the capture sent for it fails
    *  or the client ends. */
   barrier(): Promise<number>
-  /** The client sent control request `id`. Ids grow with each send. */
+  /** The client sent control request `id`, which only the state Worker
+   *  answers. Ids grow with each send. */
   sentControl(id: number): void
   /** Request `id` was answered with `head`, after the client stopped
    *  counting it as pending. For a position capture, `capture` is the
@@ -79,7 +113,7 @@ export function createProjectStateFreshness(
   requestCapture: () => Promise<number>,
 ): ProjectStateFreshness {
   const waiters: BarrierWaiter[] = []
-  /** The id of the newest control request sent. The control lane is FIFO
+  /** The id of the newest such control request. The control lane is FIFO
    *  through the account and the Worker, so while it is in flight it will
    *  answer before a capture sent now would. */
   let newestControl = 0

@@ -110,6 +110,10 @@ function readSurfaceOf(store: EventStoreReadSurface): EventStoreReadSurface {
 }
 
 export interface EventStoreReader extends EventStoreReadSurface {
+  /** Runs `read` in one read transaction, so all its statements read one
+   *  committed state of the store. It does not nest, and any other read of
+   *  this connection that runs meanwhile reads the same state. */
+  snapshot<T>(read: () => Promise<T>): Promise<T>
   close(): void
 }
 
@@ -128,7 +132,21 @@ export function openReadonlyEventReader(filePath: string, { immutable = false, c
     // Cross-process courtesy: ride out a checkpoint or maintenance write lock
     // instead of failing the read immediately.
     db.exec("PRAGMA busy_timeout = 5000")
-    return { ...createSqliteEventReadSurface(db, counter), close: () => db.close() }
+    const begin = db.query("begin")
+    const commit = db.query("commit")
+    return {
+      ...createSqliteEventReadSurface(db, counter),
+      async snapshot(read) {
+        begin.run()
+        try {
+          return await read()
+        } finally {
+          // SQLite ends the transaction itself after some I/O faults.
+          if (db.inTransaction) commit.run()
+        }
+      },
+      close: () => db.close(),
+    }
   } catch (cause) {
     db.close()
     throw cause

@@ -3,6 +3,7 @@ import type { StoredFact } from "../../../infra/substrate/store/event-store-type
 import { terminateWorker } from "../../../infra/process/workers/worker-termination.js"
 import type { ProjectDirectories } from "../../../infra/platform/files/directory-authorities.js"
 import type { StartupReached } from "../../../protocol/runtime/startup-steps.js"
+import { installedConversationDeletionFacts } from "../../module-contract/module-catalog.js"
 import type { SessionMetadataChange } from "../../session/manager.js"
 import { createProjectStateClient, ProjectStateUnavailableError, type ProjectStateClient } from "./project-state-client.js"
 import {
@@ -12,9 +13,12 @@ import {
   type ProjectStateResponseFrame,
   type ProjectStateWorkerInit,
 } from "./project-state-protocol.js"
+import { isProjectStateRead } from "./project-state-operation.js"
+import { startProjectStateReader, type ProjectStateReader } from "./worker/project-state-reader.js"
 import type { ProjectStateStandby } from "./project-state-standby.js"
 
 /** One acquisition owns this budget. Close and join its client before acquiring a replacement.
+ *  Each acquisition owns the state Worker and the read Worker beside it (ARCH-SUBSTRATE-018).
  *  An acquisition first takes the account service's pre-started Worker, which
  *  spends none of this budget because the standby's own budget counted it. */
 export interface ProjectStateWorkerSpawner {
@@ -23,6 +27,7 @@ export interface ProjectStateWorkerSpawner {
 
 export function spawnProjectStateWorker(directories: ProjectDirectories, executionCwd: string, workerUrl: string | URL, onStartupStep?: (reached: StartupReached) => void, standby?: Pick<ProjectStateStandby, "take">, continues = false): ProjectStateWorkerSpawner {
   const spawn = createBoundedWorkerSpawner("project-state")
+  const moduleDeletionFacts = installedConversationDeletionFacts()
   let active = false
   const acquire = (): ProjectStateClient => {
     if (active) throw new WorkerRoleAlreadyLive("project-state")
@@ -39,8 +44,13 @@ export function spawnProjectStateWorker(directories: ProjectDirectories, executi
     const sessionListeners = new Set<(change: SessionMetadataChange) => void>()
     const storedListeners = new Set<(events: readonly StoredFact[]) => void>()
     const shutdown = Promise.withResolvers<Error | null>()
+    let reader: ProjectStateReader | undefined
     let lost = false
     let closeRequested = false
+    const sendToState = (encoded: Uint8Array): void => {
+      // oxlint-disable-next-line unicorn/require-post-message-target-origin -- boundary: MessagePort.postMessage has no target origin
+      channel.port1.postMessage(encoded, [encoded.buffer])
+    }
     const listen = (event: MessageEvent) => {
       const reached = decodeProjectStateStartupStep(event.data)
       if (reached) {
@@ -49,7 +59,13 @@ export function spawnProjectStateWorker(directories: ProjectDirectories, executi
       }
       const message = decodeProjectStateMessage(event.data)
       if (message?.kind === "response") {
-        for (const listener of listeners) if (!listener(message.frame)) notifyClose("invalid worker response")
+        if (!answered(message.frame)) notifyClose("invalid worker response")
+        // The state Worker holds the store open once it answers. A reader that
+        // opened during its open could fail it with a refused lock.
+        if (!lost) reader ??= startProjectStateReader({ projectRoot: directories.projectRoot, moduleDeletionFacts }, {
+          answered,
+          failed: (unanswered) => { if (!lost) for (const encoded of unanswered) sendToState(encoded) },
+        })
       } else if (message?.kind === "stored") for (const listener of storedListeners) listener(message.events)
       else if (message?.kind === "session-change") for (const listener of sessionListeners) listener(message.change)
       else notifyClose("invalid worker response")
@@ -66,6 +82,10 @@ export function spawnProjectStateWorker(directories: ProjectDirectories, executi
       else if (closed.error === null) notifyClose("worker closed")
       else notifyClose(closed.error.message, closed.error)
     })
+    /** Whether every listener could read the response. */
+    function answered(frame: ProjectStateResponseFrame): boolean {
+      return [...listeners].every((listener) => listener(frame))
+    }
     function notifyClose(reason: string, cause?: Error): void {
       lost = true
       shutdown.resolve(new ProjectStateUnavailableError(reason, cause))
@@ -81,9 +101,9 @@ export function spawnProjectStateWorker(directories: ProjectDirectories, executi
     }
     worker.postMessage(init, [channel.port2])
     return createProjectStateClient({
-      send(request, encoded) {
-        // oxlint-disable-next-line unicorn/require-post-message-target-origin -- boundary: MessagePort.postMessage has no target origin
-        channel.port1.postMessage(encoded, [encoded.buffer])
+      send(request, encoded, behindWrite) {
+        if (!behindWrite && isProjectStateRead(request.operation) && reader?.read(request.id, encoded)) return
+        sendToState(encoded)
       },
       onResponse(listener) {
         listeners.add(listener)
@@ -101,6 +121,9 @@ export function spawnProjectStateWorker(directories: ProjectDirectories, executi
       },
       async close() {
         try {
+          // The state Worker folds the log into the store as it closes, which
+          // needs the last open connection.
+          await reader?.close()
           if (!lost) {
             closeRequested = true
             // oxlint-disable-next-line unicorn/require-post-message-target-origin -- boundary: Bun Worker.postMessage has no target origin

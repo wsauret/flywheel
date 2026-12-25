@@ -3,13 +3,17 @@ import { expect, jest, spyOn, test } from "bun:test"
 import { Schema } from "effect"
 import { DebugLog, type DebugLogRecordInput } from "../../../../../../src/infra/diagnostics/debug-log.js"
 import { yieldToNextTask } from "../../../../../../src/infra/process/task-scheduling.js"
-import { asAsyncEventReadSurface, type EventStoreAppend } from "../../../../../../src/infra/substrate/store/event-store-types.js"
+import { asAsyncEventReadSurface, type EventStoreAppend, type EventStoreReadSurface } from "../../../../../../src/infra/substrate/store/event-store-types.js"
 import { createSqliteEventReadSurface } from "../../../../../../src/infra/substrate/store/sqlite-event-read-surface.js"
 import { createSqliteEventInserter } from "../../../../../../src/infra/substrate/store/sqlite-event-store-core.js"
 import { createStoreReadCounter, READ_WINDOW_SESSION_LIMIT } from "../../../../../../src/infra/diagnostics/store-read-counter.js"
 import { buildSessionMetadataAppend } from "../../../../../../src/orchestration/session/metadata/catalog/session-metadata-store.js"
 import { buildSessionCreatedFact } from "../../../../../../src/orchestration/session/metadata/session-metadata-facts.js"
-import { reportStoreReads, StoreReadTotalsSchema } from "../../../../../../src/orchestration/session/persistence/storage/store-read-totals.js"
+import { readSessionKinds } from "../../../../../../src/orchestration/session/metadata/session-kinds.js"
+import { catalogSessionKinds } from "../../../../../../src/orchestration/session/metadata/session-metadata-projection.js"
+import { installedConversationDeletionFacts } from "../../../../../../src/orchestration/module-contract/module-catalog.js"
+import { workflowDeletion } from "../../../../../../src/orchestration/modules/workflows/run-facts.js"
+import { reportStoreReads, StoreReadTotalsSchema, type SessionKinds } from "../../../../../../src/orchestration/session/persistence/storage/store-read-totals.js"
 import { FIXTURE_EXECUTION_CWD } from "../../../../../helpers/directories.js"
 import { countStateRequests } from "../../../../../helpers/state-requests.js"
 
@@ -27,8 +31,9 @@ function noted(sessionId: string, ageMs: number, aggregateId = `session:${sessio
   return { aggregateId, sessionId, type: "noted", version: 1, timestamp: Date.now() - ageMs, actor: "test", payload: {} }
 }
 
-/** A counted store of `facts`, the owner that reports its reads, and the records that the owner wrote. */
-function countedStore(facts: readonly EventStoreAppend[]) {
+/** A counted store of `facts`, the owner that reports its reads, and the records that the owner wrote. The owner names
+ *  sessions from the catalog, or with `namedBy`. */
+function countedStore(facts: readonly EventStoreAppend[], namedBy?: (store: EventStoreReadSurface, sessionIds: readonly string[]) => Promise<SessionKinds>) {
   const db = new Database(":memory:")
   createSqliteEventInserter(db).insertEventRows(facts.map((fact, index) => ({ ...fact, id: `event-${index}` })))
   const counter = createStoreReadCounter()
@@ -36,7 +41,7 @@ function countedStore(facts: readonly EventStoreAppend[]) {
   const requests = countStateRequests(asAsyncEventReadSurface(store))
   const records: DebugLogRecordInput[] = []
   const recorded = spyOn(DebugLog, "record").mockImplementation((input) => { if (input.type === "event_store.reads.counted") records.push(input) })
-  const owner = reportStoreReads({ counter, reader: requests.reader, role: "state", projectRoot: "/scratch/project" })
+  const owner = reportStoreReads({ counter, sessionKinds: (sessionIds) => namedBy?.(store, sessionIds) ?? catalogSessionKinds(requests.reader), role: "state", projectRoot: "/scratch/project" })
   return {
     db, store, requests, records, owner,
     /** The reads by session kind of each record. */
@@ -85,6 +90,30 @@ test("close writes one record of the reads by session kind, and no record of a w
   })
 })
 
+test("an owner without the session catalog names each kind as the catalog does, from the named sessions alone", async () => {
+  const damaged: EventStoreAppend = { ...created("damaged"), payload: { kind: "chat" } }
+  const deletion = (id: string) => buildSessionMetadataAppend(id, { type: "session.deleted", version: 1, actor: "flywheel", payload: { lastUpdated: "2026-01-01T00:00:00.000Z" } })
+  await using counted = countedStore([
+    created("chat"), created("child", "chat"), created("gone"), deletion("gone"), created("again"), deletion("again"), created("again"), damaged,
+    ...workflowDeletion("run", 0), created("stored-run"), ...workflowDeletion("stored-run", 0),
+    ...Array.from({ length: 600 }, (_, index) => created(`chat-${index}`)),
+  ])
+  const named = ["chat", "child", "gone", "again", "damaged", "missing", "run", "stored-run", ...Array.from({ length: 600 }, (_, index) => `chat-${index}`)]
+  const catalog = await catalogSessionKinds(counted.requests.reader)
+  const kinds = await readSessionKinds(counted.store, named, installedConversationDeletionFacts())
+  expect(named.map((id) => kinds.get(id))).toEqual(named.map((id) => catalog.get(id)))
+  expect(named.slice(0, 8).map((id) => kinds.get(id))).toEqual(["chat", "subagent", "deleted", "chat", undefined, undefined, "deleted", "deleted"])
+
+  // One row for the one session, whatever the store holds beside it.
+  let rows = 0
+  await readSessionKinds({ readTolerant(query) {
+    const facts = counted.store.readTolerant(query)
+    rows += facts.length
+    return facts
+  } }, ["chat"], installedConversationDeletionFacts())
+  expect(rows).toBe(1)
+})
+
 test("the lookup of the session kinds is not counted, and a read during it is", async () => {
   await using counted = countedStore([created("chat"), created("other"), noted("chat", 0)])
   const { reader } = counted.requests
@@ -107,6 +136,20 @@ test("the lookup of the session kinds is not counted, and a read during it is", 
     chat: { sessions: [1, 0, 0, 0, 0, 0, 0], ...family(1, 0, 0, 0, 0, 0, 0) },
     workspace: { sessions: [0, 0, 0, 0, 0, 0, 0], ...family(1, 0, 0, 0, 0, 0, 0) },
   }])
+})
+
+test("a session that a read adds during the lookup is named too", async () => {
+  const started = Promise.withResolvers<void>()
+  await using counted = countedStore([created("chat"), created("late"), noted("chat", 0), noted("late", 0)], (store, sessionIds) => {
+    started.resolve()
+    return readSessionKinds(store, sessionIds, [])
+  })
+  counted.store.read({ sessionId: "chat", types: ["noted"] })
+  const closing = counted.owner.close()
+  await started.promise
+  counted.store.read({ sessionId: "late", types: ["noted"] })
+  await closing
+  expect(counted.kinds()).toEqual([{ chat: { sessions: [2, 0, 0, 0, 0, 0, 0], ...family(2, 0, 0, 0, 0, 0, 0) } }])
 })
 
 test("a window that names no session looks up no kind", async () => {

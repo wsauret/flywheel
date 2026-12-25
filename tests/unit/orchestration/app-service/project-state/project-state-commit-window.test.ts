@@ -355,6 +355,7 @@ describe("commit window barrier", () => {
 
   const nextTask = () => new Promise<void>((resolve) => { setImmediate(resolve) })
   const count = (value: number): ProjectStateResult => ({ kind: "count", count: value })
+  const sequence: ProjectStateResult = { kind: "sequence", sequence: 1 }
 
   test("idle readers share one capture at the next task, which answers them without a head", async () => {
     const { client, answer, captures } = manual()
@@ -372,15 +373,30 @@ describe("commit window barrier", () => {
     }
   })
 
-  test("readers that a control request sent after their calls answers cost no capture", async () => {
+  test("readers that a state Worker request sent after their calls answers cost no capture", async () => {
     const { client, answer, captures } = manual()
     const { resolved, all } = readers(client, 5)
-    void client.control({ kind: "aggregate.count", aggregateId: "session:s" })
+    void client.control({ kind: "aggregate.sequence", aggregateId: "session:s" })
     await Bun.sleep(5)
     expect(captures()).toBe(0)
-    answer("aggregate.count", count(1), 3)
+    answer("aggregate.sequence", sequence, 3)
     await all
     expect(resolved).toEqual([3, 3, 3, 3, 3])
+  })
+
+  test("a stored read sent after the calls holds back no capture, because its answer can carry no head", async () => {
+    const { client, answer, captures } = manual()
+    const { resolved, all } = readers(client, 2)
+    const page = client.readPage({ aggregateId: "session:s" }, 9, 0)
+    await Bun.sleep(5)
+    expect(captures()).toBe(1)
+    // The snapshot of the read holds a commit whose broadcast is still on its way.
+    answer("facts.page", { kind: "facts", facts: [], contentRows: [], upperPosition: 9, continuationPosition: null, encodedBytes: 0 })
+    await page
+    expect(resolved).toEqual([])
+    answer("position.capture", { kind: "position", position: 7 }, 7)
+    await all
+    expect(resolved).toEqual([7, 7])
   })
 
   test("a burst while busy costs one capture after the deferral, and no answer to a request sent before the call serves it", async () => {
@@ -401,11 +417,11 @@ describe("commit window barrier", () => {
   test("a covering answer without a head leaves the readers waiting, and the capture follows", async () => {
     const { client, answer, captures } = manual()
     const { resolved, all } = readers(client, 2)
-    void client.control({ kind: "aggregate.count", aggregateId: "session:s" })
+    void client.control({ kind: "aggregate.sequence", aggregateId: "session:s" })
     await Bun.sleep(5)
     expect(captures()).toBe(0)
     // An answer the account made itself, such as a refusal for pressure.
-    answer("aggregate.count", { kind: "refused", reason: "pressure" })
+    answer("aggregate.sequence", { kind: "refused", reason: "pressure" })
     await nextTask()
     expect(resolved).toEqual([])
     expect(captures()).toBe(1)

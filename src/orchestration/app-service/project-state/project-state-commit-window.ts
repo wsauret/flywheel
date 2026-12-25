@@ -64,10 +64,10 @@ type ReanchorReason = "gap" | "unannounced" | "recency-bound"
  *
  *  The window is exact above its floor F: every fact committed at a position
  *  in (F, C] arrived, where C is the position it is complete through. The
- *  state Worker sends every commit notification before the response of any
+ *  state Worker sends every commit notification before its response to any
  *  request that runs after the commit, stamps each response with the head it
  *  read after those notifications, and the account relays notifications and
- *  responses in order. A head H that the window has reached (C >= H)
+ *  responses in order. A response of the read Worker carries no head. A head H that the window has reached (C >= H)
  *  therefore proves that no committed fact at or below H is missing. A fact
  *  above C + 1 is a gap and a head above C is a commit that was never
  *  broadcast, such as a write by another process on the same store: both
@@ -80,7 +80,7 @@ type ReanchorReason = "gap" | "unannounced" | "recency-bound"
  *  above the floor are dropped from the held suffix but stay in the recency
  *  index, which proves that a key did not move after a position. A degraded
  *  substitute and a fact over the size cap are indexed but not held, so a
- *  read whose range meets one goes to the state Worker.
+ *  read whose range meets one goes to the store.
  *
  *  A broadcast carries no tool content. The window also holds the content
  *  rows of the facts this executor appended, so a read of its own recent
@@ -113,7 +113,7 @@ export interface ProjectStateCommitWindow {
    *  through what it heard now, so a read that pays for a capture first
    *  almost always reads no page from the store. */
   mayAnswerPage(query: FactQuery, afterPosition: number): boolean
-  /** One page as the state Worker would answer it, or undefined when the
+  /** One page as the store would answer it, or undefined when the
    *  window cannot prove it complete. */
   page(query: FactQuery, upperPosition: number, afterPosition: number): { facts: StoredFact[]; continuationPosition: number | null } | undefined
   /** True when the window answers a bounded slice of `query` through what

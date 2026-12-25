@@ -64,6 +64,7 @@ const APPROVED_SPAWNER_SITES = [
   { role: "runtime-background", file: "src/orchestration/app-service/background/worker-background-client.ts", owner: "createProcessBackgroundClient", factory: "createBoundedWorkerSpawner" },
   { role: "project-state", file: "src/orchestration/app-service/project-state/project-state-worker-spawner.ts", owner: "spawnProjectStateWorker", factory: "createBoundedWorkerSpawner" },
   { role: "project-state-standby", file: "src/orchestration/app-service/project-state/project-state-standby.ts", owner: "startProjectStateStandby", factory: "createBoundedWorkerSpawner" },
+  { role: "project-state-reader", file: "src/orchestration/app-service/project-state/worker/project-state-reader.ts", owner: "startProjectStateReader", factory: "createBoundedWorkerSpawner" },
   { role: "update-installer", file: "src/orchestration/update/update-worker-installer.ts", owner: "runUpdateWorkerJob", factory: "createBoundedWorkerSpawner" },
 ] satisfies readonly ApprovedSpawnerSite[]
 const APPROVED_WORKER_CONSTRUCTOR_SITES = [
@@ -178,6 +179,7 @@ function messageChannelMaximum(file: string, owner: string | undefined, construc
   if (constructor !== "MessageChannel") return undefined
   if (file === "src/orchestration/app-service/background/runtime-maintenance-owner.ts" && owner === "runMaintenanceWorkerJob") return 2
   if (file === "src/orchestration/app-service/project-state/project-state-worker-spawner.ts" && owner === "spawnProjectStateWorker") return 2
+  if (file === "src/orchestration/app-service/project-state/worker/project-state-reader.ts" && owner === "startProjectStateReader") return 1
   if (file === "src/orchestration/update/update-worker-installer.ts" && owner === "runUpdateWorkerJob") return 1
   return undefined
 }

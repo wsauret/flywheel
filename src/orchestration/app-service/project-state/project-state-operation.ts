@@ -4,9 +4,9 @@ import type { ToolContentReference } from "../../../infra/substrate/runtime-fact
 import type { StaleHeldNode } from "../../session/persistence/storage/staged-content-sweep.js"
 import type { ProjectStateSessionCommand } from "./project-state-sessions.js"
 
-/** The operations a project state client asks of the state Worker, in their
- *  canonical in-memory shape. The request codec and the payload codec both
- *  read them, so they live below both. */
+/** The operations a project state client asks of the state Worker and the read
+ *  Worker, in their canonical in-memory shape. The request codec and the
+ *  payload codec both read them, so they live below both. */
 
 interface ProjectStateFactPageRequest {
   readonly kind: "facts.page"
@@ -75,6 +75,36 @@ export type ProjectStateControlOperation =
   /** Makes one conversation read corrected before its reader reads it
    *  (ARCH-SUBSTRATE-048); startup maintenance asks it of each candidate. */
   | { readonly kind: "history.correct"; readonly conversationId: string; readonly sessionId: string }
+
+const READ_KINDS = [
+  "facts.page", "facts.slice", "facts.latest-position", "facts.latest-payload", "facts.latest-by-types",
+  "in-flight.read", "in-flight.sessions", "aggregate.count", "content.page", "content.node", "content.range",
+] as const satisfies readonly ProjectStateControlOperation["kind"][]
+
+/** The questions that guard a later write, which only the state Worker
+ *  answers. */
+const GUARD_KINDS = [
+  "position.capture", "aggregate.sequence", "in-flight.profile", "content.proven",
+] as const satisfies readonly ProjectStateControlOperation["kind"][]
+
+/** A read of stored facts or content that guards no later write, so any
+ *  connection to the store may answer it. */
+export type ProjectStateReadOperation = Extract<ProjectStateControlOperation, { kind: (typeof READ_KINDS)[number] }>
+
+const readKinds: ReadonlySet<string> = new Set(READ_KINDS)
+const guardKinds: ReadonlySet<string> = new Set(GUARD_KINDS)
+
+export function isProjectStateRead(operation: ProjectStateOperation): operation is ProjectStateReadOperation {
+  return readKinds.has(operation.kind)
+}
+
+/** Whether a control request can commit what its sender asked for: every kind
+ *  but the reads, the questions that guard a later write, and a batch of
+ *  session reads. */
+export function isProjectStateControlWrite(operation: ProjectStateOperation): boolean {
+  if (operation.kind === "session.control") return operation.command.kind !== "session.read-batch"
+  return !readKinds.has(operation.kind) && !guardKinds.has(operation.kind)
+}
 
 export type ProjectStateExecutionOperation =
   | { readonly kind: "generation.admit"; readonly projectId: string; readonly generation: number }
