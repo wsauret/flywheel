@@ -31,7 +31,7 @@ import { snapshotSeeded } from "../transcript-store/output-transcript-cache-type
 import { BlockRenderer } from "../output-blocks/block-renderer.js"
 import type { RowProcessControls } from "../output-blocks/stop-affordance.js"
 import { toolRunDisclosureKey } from "../output-blocks/visible-output-blocks.js"
-import { toolRowBody } from "../output-blocks/tools/tool-row-body.js"
+import { callLineKey, toolRowBody } from "../output-blocks/tools/tool-row-body.js"
 import { createOutputWindowRenderDiagnostics } from "./output-window-diagnostics.js"
 import { createTranscriptWindowProjector, targetTimelineRow, type TranscriptWindowProjection } from "./output-window-projection.js"
 import { TranscriptViewport } from "./output-window-viewport.js"
@@ -266,13 +266,14 @@ export function OutputWindow(props: OutputWindowProps) {
     return within === undefined ? undefined : within + spot.line
   }
   /** The absolute index of the row that shows `entryId`. A row inside a
-   *  collapsed tool run shows only once the run opens, so this opens it. */
+   *  collapsed tool run or line shows only once both open, so this opens them. */
   function revealTimelineRow(entryId: string) {
     const target = untrack(() => targetTimelineRow(projection(), entryId))
     if (!target) return
     const { row, blockIndex } = target
     const member = row.kind === "toolRun" ? row.children.find(child => child.id === entryId) : undefined
     if (row.kind === "toolRun") transcript.setDisclosure(toolRunDisclosureKey(row), true)
+    if (member) transcript.setDisclosure(callLineKey(member), true)
     const tool = row.kind === "tool" ? row : member
     // A compact message or notice keeps its native identity but discloses
     // its content through the same row as a command.

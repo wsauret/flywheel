@@ -2,8 +2,8 @@
 
 import type { ToolStreamingText } from "@infra/substrate/events/output-blocks"
 import { toolGroupView } from "../../../../protocol/client/chat/transcript/transcript-model.js"
-import { foldReadRuns, type ReadRun } from "../../../../protocol/client/chat/transcript/tool-run-category.js"
-import { StyledText, bold as stBold, fg as stFg, type TextChunk } from "@opentui/core"
+import { foldCallRows, type CallLine } from "../../../../protocol/client/chat/transcript/tool-run-category.js"
+import { StyledText, fg as stFg, type TextChunk } from "@opentui/core"
 import { useTheme } from "@tui/context/theme"
 import { createMeasuredWidth } from "@tui/components/layout/create-measured-width.js"
 import { bindStyledTextContent } from "@tui/context/find/reactive-text.js"
@@ -12,11 +12,11 @@ import { useBlockDisclosure } from "@tui/context/transcript/block-disclosure.js"
 import { Key } from "@solid-primitives/keyed"
 import { batch, createMemo, Show } from "solid-js"
 import { BlockFrame, BLOCK_GUTTER_WIDTH } from "../block-frame.js"
+import { BlankVerticalBarBorder, TreeRailBorder } from "../border.js"
 import { useHeaderToggle } from "../use-body-toggle.js"
 import type { ToolRenderEntry } from "../tool-entry-helpers.js"
 import { ToolRow } from "./tool-row.js"
-import { truncateChunks } from "./tool-row-wrap.js"
-import { toolRowBody } from "./tool-row-body.js"
+import { callLineKey, toolRowBody } from "./tool-row-body.js"
 import type { RowProcessControls } from "../stop-affordance.js"
 import { toolRunDisclosureKey, type ToolRun } from "../visible-output-blocks.js"
 import { FindBlockScope } from "@tui/context/find/find-highlight.js"
@@ -33,8 +33,10 @@ interface ToolRunBlockProps {
   processControls?: RowProcessControls
 }
 
-function rowIdentity(row: ToolRenderEntry | ReadRun): string {
-  return row.kind === "readRun" ? row.id : row.disclosureId ?? blockIdentity(row)
+type CallRow = ToolRenderEntry | CallLine
+
+function rowIdentity(row: CallRow): string {
+  return row.kind === "callLine" ? row.id : row.disclosureId ?? blockIdentity(row)
 }
 
 /** The heading stays mounted as the group grows and settles. */
@@ -50,23 +52,19 @@ export function ToolRunBlock(props: ToolRunBlockProps) {
     choice: disclosure.disclosure(key()),
   }))
   const visibleMembers = createMemo(() => view().rows)
-  const visibleTools = createMemo(() => foldReadRuns(visibleMembers()))
+  const visibleRows = createMemo(() => foldCallRows(visibleMembers()))
   const open = () => view().open
   const keepOpen = () => disclosure.setDisclosure(key(), true)
-  // The first member opens the run on a click. Find or a prepend can leave
-  // another member open, and its original disclosure must still reveal it.
-  const readsOpen = (run: ReadRun) => run.members.some(member => disclosure.disclosure(toolRowBody(member, {}).key))
-  function closeCalls(calls: readonly ToolRenderEntry[]) {
-    for (const child of calls) {
-      const body = toolRowBody(child, {})
-      if (disclosure.disclosure(body.key)) disclosure.setDisclosure(body.key, false)
-    }
-  }
   const headerToggle = useHeaderToggle(() => props.block.children.length > 0, () => batch(() => {
     const closing = open()
     disclosure.setDisclosure(key(), !closing)
     if (closing) closeCalls(props.block.children)
   }))
+  function closeCalls(calls: readonly ToolRenderEntry[]) {
+    for (const call of calls) for (const choice of [callLineKey(call), toolRowBody(call, {}).key]) {
+      if (disclosure.disclosure(choice)) disclosure.setDisclosure(choice, false)
+    }
+  }
   const tally = createMemo(() => view().tally)
   const scriptInterrupted = () => props.block.status === "paused" && tally().interrupted === 0
   const headerContent = createMemo(() => {
@@ -85,87 +83,100 @@ export function ToolRunBlock(props: ToolRunBlockProps) {
   const rowWidth = useRowWidth()
   const measured = createMeasuredWidth(() => rowWidth.width() - BLOCK_GUTTER_WIDTH)
 
+  /** A call opened on its own, by Find, or before a page of older calls joined
+   *  its line keeps the line open, whichever member it is. */
+  const lineOpen = (line: CallLine) => line.members.some(member =>
+    disclosure.disclosure(callLineKey(member)) || disclosure.disclosure(toolRowBody(member, {}).key))
+
+  /** Each call holds the choice, so both parts stay open when a call in the middle fails. */
+  const keepLineOpen = (line: CallLine) => {
+    for (const member of line.members) disclosure.setDisclosure(callLineKey(member), true)
+  }
+
+  /** Rows on one tree rail. The calls of an open line are rows of their own on
+   *  an inner rail. */
+  function CallRows(list: { rows: readonly CallRow[]; width: number; onToggleOutput: (open: boolean) => void }) {
+    return <Key each={list.rows} by={rowIdentity}>
+      {(row, index) => {
+        const isLast = () => index() === list.rows.length - 1
+        const line = () => {
+          const current = row()
+          return current.kind === "callLine" ? current : undefined
+        }
+        const tool = (): ToolRenderEntry => {
+          const current = row()
+          // SAFETY: foldCallRows creates a line only for two or more members.
+          return current.kind === "callLine" ? current.members[0]! : current
+        }
+        const expanded = createMemo(() => {
+          const current = line()
+          return current !== undefined && lineOpen(current)
+        })
+        const toggle = (current: CallLine) => batch(() => {
+          if (expanded()) closeCalls(current.members)
+          else {
+            keepOpen()
+            if (current.reads) disclosure.setDisclosure(toolRowBody(tool(), {}).key, true)
+            else keepLineOpen(current)
+          }
+        })
+        const heading = () => {
+          const shared = line()
+          return shared && { shared, open: expanded(), toggle: () => toggle(shared) }
+        }
+        const previousShowsBody = () => {
+          const previous = list.rows[index() - 1]
+          if (previous === undefined) return false
+          if (previous.kind === "callLine") return lineOpen(previous)
+          const body = toolRowBody(previous, { streamingToolText: props.streamingToolText })
+          return body.inline || (body.expandable && disclosure.disclosure(body.key) === true)
+        }
+        return (
+          <>
+            <Show when={previousShowsBody()}>
+              <text fg={theme.textMuted} overflow="hidden" wrapMode="none">│</text>
+            </Show>
+            {/* Find counts the matches of a call in its own row, never in the heading of its line. */}
+            <FindBlockScope value={() => line() ? callLineKey(tool()) : rowIdentity(row())}>
+              <ToolRow tool={tool()} line={heading()} onToggleOutput={list.onToggleOutput}
+                streamingToolText={props.streamingToolText} onHydrateBody={props.onHydrateBody}
+                rowControls={props.processControls} availWidth={list.width}
+                interrupted={props.block.status === "paused"} hideStatusIcon padLeft={0}
+                connector={isLast() ? "└ " : "├ "} continuationConnector={isLast() ? undefined : "│"} />
+            </FindBlockScope>
+            <Show when={expanded() ? line() : undefined}>
+              {current => <Show when={current().reads} fallback={
+                <box border={["left"]} borderColor={theme.textMuted} customBorderChars={isLast() ? BlankVerticalBarBorder : TreeRailBorder} paddingLeft={1}>
+                  <CallRows rows={current().members} width={list.width - 2} onToggleOutput={opened => {
+                    // Closing the call that held the line open must not close the line around it.
+                    keepLineOpen(current())
+                    list.onToggleOutput(opened)
+                  }} />
+                </box>
+              }>
+                <Key each={current().members} by={rowIdentity}>
+                  {member => <FindBlockScope value={() => rowIdentity(member())}>
+                    <ToolRow tool={member()} readSection hideStatusIcon padLeft={0}
+                      streamingToolText={props.streamingToolText} onHydrateBody={props.onHydrateBody}
+                      availWidth={list.width} interrupted={props.block.status === "paused"}
+                      connector={isLast() ? "  " : "│ "} continuationConnector={isLast() ? undefined : "│"} />
+                  </FindBlockScope>}
+                </Key>
+              </Show>}
+            </Show>
+          </>
+        )
+      }}
+    </Key>
+  }
+
   return (
     <BlockFrame active={() => view().active}>
       <box flexDirection="column" ref={measured.ref}>
         <box selectable={false} {...headerToggle.handlers} backgroundColor={headerToggle.background()}>
           <text ref={bindStyledTextContent(headerContent)} overflow="hidden" wrapMode="none" />
         </box>
-        {/* A single call and its read group share an identity, but must not share a Show lifetime. */}
-        <Key each={visibleTools()} by={row => `${row.kind}:${rowIdentity(row)}`}>
-          {(child, index) => {
-            const isLast = () => index() === visibleTools().length - 1
-            const single = () => {
-              const row = child()
-              return row.kind === "tool" ? row : undefined
-            }
-            const reads = () => {
-              const row = child()
-              return row.kind === "readRun" ? row : undefined
-            }
-            const previousShowsBody = () => {
-              const previous = visibleTools()[index() - 1]
-              if (previous === undefined) return false
-              if (previous.kind === "readRun") return readsOpen(previous)
-              const body = toolRowBody(previous, { streamingToolText: props.streamingToolText })
-              return body.inline || (body.expandable && disclosure.disclosure(body.key) === true)
-            }
-            return (
-              <>
-                <Show when={previousShowsBody()}>
-                  <text fg={theme.textMuted} overflow="hidden" wrapMode="none">│</text>
-                </Show>
-                <Show when={single()}>{tool =>
-                  <FindBlockScope value={() => rowIdentity(tool())}>
-                    <ToolRow tool={tool()} onOpenOutput={keepOpen}
-                      streamingToolText={props.streamingToolText} onHydrateBody={props.onHydrateBody}
-                      rowControls={props.processControls} availWidth={measured.width()}
-                      interrupted={props.block.status === "paused"} hideStatusIcon padLeft={0}
-                      connector={isLast() ? "└ " : "├ "} continuationConnector={isLast() ? undefined : "│"} />
-                  </FindBlockScope>}
-                </Show>
-                <Show when={reads()}>{run => {
-                  const expanded = createMemo(() => readsOpen(run()))
-                  const toggle = useHeaderToggle(() => true, () => batch(() => {
-                    if (expanded()) closeCalls(run().members)
-                    else {
-                      keepOpen()
-                      // SAFETY: foldReadRuns creates a run only for two or more members.
-                      disclosure.setDisclosure(toolRowBody(run().members[0]!, {}).key, true)
-                    }
-                  }))
-                  const line = createMemo(() => {
-                    const live = run().status === "active"
-                    const lit = toggle.hovered()
-                    const branch = live || lit
-                      ? stBold(stFg(live ? theme.success : theme.primary)(isLast() && !(lit && expanded()) ? "┗ " : "┣ "))
-                      : stFg(theme.textMuted)(isLast() ? "└ " : "├ ")
-                    const { name, detail } = run().presentation
-                    const chevron = expanded() ? "▾" : "▸"
-                    const label = [branch, stFg(theme.chatCodeType)(`${name} `), stFg(lit ? theme.textBright : theme.text)(detail)]
-                    return new StyledText([
-                      ...truncateChunks(label, measured.width() - 2, stFg(theme.textMuted)("…")),
-                      stFg(theme.text)(" "), lit ? stBold(stFg(theme.primaryBright)(chevron)) : stFg(theme.primary)(chevron),
-                    ])
-                  })
-                  return <>
-                    <box {...toggle.handlers}><text ref={bindStyledTextContent(line)} wrapMode="none" /></box>
-                    <Show when={expanded()}>
-                      <Key each={run().members} by={member => rowIdentity(member)}>
-                        {member => <FindBlockScope value={() => rowIdentity(member())}>
-                          <ToolRow tool={member()} readSection hideStatusIcon padLeft={0}
-                            streamingToolText={props.streamingToolText} onHydrateBody={props.onHydrateBody}
-                            availWidth={measured.width()} interrupted={props.block.status === "paused"}
-                            connector={isLast() ? "  " : "│ "} continuationConnector={isLast() ? undefined : "│"} />
-                        </FindBlockScope>}
-                      </Key>
-                    </Show>
-                  </>
-                }}</Show>
-              </>
-            )
-          }}
-        </Key>
+        <CallRows rows={visibleRows()} width={measured.width()} onToggleOutput={opened => { if (opened) keepOpen() }} />
       </box>
     </BlockFrame>
   )

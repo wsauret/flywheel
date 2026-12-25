@@ -1,0 +1,141 @@
+import { describe, expect, it } from "bun:test"
+import { createSignal } from "solid-js"
+import { TextRenderable, type BaseRenderable } from "@opentui/core"
+import type { FrontendToolEntry } from "../../../../../../src/protocol/runtime/app-service-types.js"
+import { terminalTranscript, type ToolRun } from "../../../../../../src/tui/transcript/output-blocks/visible-output-blocks.js"
+import { captureToolRun, renderToolRun } from "./_tool-entry-render.js"
+
+type MountedToolRun = Awaited<ReturnType<typeof renderToolRun>>
+type SettledEntry = Extract<FrontendToolEntry, { readonly status: "completed" | "pending" | "streaming" | "interrupted" }>
+
+const query = (index: number, extra: Partial<SettledEntry> = {}): SettledEntry => ({
+  kind: "tool", id: `query-${index}`, name: "bash", action: "shell_exec", status: "completed", timestamp: 0,
+  presentation: { name: "Bash", summary: "Query the session's facts", detail: `sqlite3 facts ${index}` }, content: `result ${index}`, ...extra,
+})
+const failedQuery = (index: number, errorMessage: string): FrontendToolEntry => ({ ...query(index), status: "error", errorMessage })
+
+function toolRunOf(calls: readonly FrontendToolEntry[]): ToolRun {
+  const block = terminalTranscript(calls, false).timelineBlocks[0]
+  if (block?.kind !== "toolRun") throw new Error("expected a tool run")
+  return block
+}
+
+async function paint(result: MountedToolRun) {
+  await result.renderOnce()
+  return result.captureCharFrame()
+}
+
+/** Clicks a row, then moves the pointer off it, so the frame shows no hover. */
+async function clickAway(result: MountedToolRun, y: number) {
+  await result.mockMouse.click(8, y)
+  await result.mockMouse.moveTo(79, result.renderer.height - 1)
+  return paint(result)
+}
+
+function textNodes(node: BaseRenderable): TextRenderable[] {
+  return node instanceof TextRenderable ? [node] : node.getChildren().flatMap(textNodes)
+}
+
+const trimmed = (frame: string) => frame.trimEnd().split("\n").map(line => line.trim())
+
+// PI-INTERACTION-254
+describe("a line of repeated calls", () => {
+  it("counts repeated calls up in one row and opens to the single calls, which stay open as calls join", async () => {
+    const calls = Array.from({ length: 52 }, (_, index) => query(index))
+    const [run, publish] = createSignal(toolRunOf(calls.slice(0, 1)))
+    const result = await renderToolRun(run, { height: 80 })
+    const node = (label: string) => textNodes(result.renderer.root).find(text => text.plainText.includes(label))
+    try {
+      expect(trimmed(await paint(result))).toEqual(["• Ran a command ▾", "└ Bash Query the session's facts ▸"])
+      const single = node("Query the session's facts")
+      expect(single).toBeInstanceOf(TextRenderable)
+      for (const count of [2, 3, 50]) {
+        publish(toolRunOf(calls.slice(0, count)))
+        expect(trimmed(await paint(result))).toEqual([`• Ran ${count} commands ▾`, `└ Bash Query the session's facts ×${count} ▸`])
+        expect(node(`×${count}`)).toBe(single)
+      }
+      const open = trimmed(await clickAway(result, 1))
+      expect(open).toHaveLength(52)
+      expect(open.slice(1, 4)).toEqual(["└ Bash Query the session's facts ×50 ▾", "├ Bash Query the session's facts ▸", "├ Bash Query the session's facts ▸"])
+      expect(open.at(-1)).toBe("└ Bash Query the session's facts ▸")
+      publish(toolRunOf([...calls.slice(0, 51), { ...query(51), status: "pending" }]))
+      const grown = trimmed(await paint(result))
+      expect(grown).toHaveLength(54)
+      expect(grown[1]).toBe("┗ Bash Query the session's facts ×52 ▾")
+      expect(node("×52")).toBe(single)
+      const body = trimmed(await clickAway(result, 3))
+      expect(body.slice(3, 8)).toEqual(["├ Bash Query the session's facts ▾", "│ sqlite3 facts 1", "│ result 1", "│", "├ Bash Query the session's facts ▸"])
+      await clickAway(result, 3)
+      expect(trimmed(await clickAway(result, 1))).toEqual([expect.stringContaining("Ran 52 commands ▾"), "┗ Bash Query the session's facts ×52 ▸"])
+    } finally { result.renderer.destroy() }
+  })
+
+  it("keeps an opened call open when its line forms, and the line open when that call closes", async () => {
+    const [run, publish] = createSignal(toolRunOf([query(0)]))
+    const result = await renderToolRun(run)
+    try {
+      await result.renderOnce()
+      expect(await clickAway(result, 1)).toContain("result 0")
+      publish(toolRunOf([query(0), query(1), failedQuery(2, "Not found")]))
+      expect(trimmed(await paint(result))).toEqual([
+        "• Ran 3 commands (1 failed) ▾",
+        "├ Bash Query the session's facts ×2 ▾",
+        "│ ├ Bash Query the session's facts ▾", "│ │ sqlite3 facts 0", "│ │ result 0", "│ │",
+        "│ └ Bash Query the session's facts ▸",
+        "│",
+        "└ Bash Query the session's facts Not found ▸",
+      ])
+      expect(trimmed(await clickAway(result, 2)).slice(1, 4)).toEqual([
+        "├ Bash Query the session's facts ×2 ▾", "│ ├ Bash Query the session's facts ▸", "│ └ Bash Query the session's facts ▸",
+      ])
+    } finally { result.renderer.destroy() }
+  })
+
+  it("keeps both parts of an opened line open when a call in the middle fails", async () => {
+    const calls = (failed: FrontendToolEntry) => toolRunOf([query(0), query(1), failed, query(3), query(4)])
+    const [run, publish] = createSignal(calls(query(2, { status: "pending" })))
+    const result = await renderToolRun(run)
+    try {
+      await result.renderOnce()
+      await clickAway(result, 1)
+      publish(calls(failedQuery(2, "No such table")))
+      const single = "Bash Query the session's facts"
+      expect(trimmed(await paint(result))).toEqual([
+        "• Ran 5 commands (1 failed) ▾",
+        `├ ${single} ×2 ▾`, `│ ├ ${single} ▸`, `│ └ ${single} ▸`, "│",
+        `├ ${single} No such table ▸`,
+        `└ ${single} ×2 ▾`, `├ ${single} ▸`, `└ ${single} ▸`,
+      ])
+    } finally { result.renderer.destroy() }
+  })
+
+  it("keeps the count and the shared ending when the row is narrow", async () => {
+    const block = toolRunOf(["a", "b", "c"].map(id => query(0, {
+      id, name: "llm", presentation: { name: "Model Call", detail: `report on every session ${id} (gpt-6.2-sol)` },
+    })))
+    expect(await captureToolRun(block)).toContain("└ Model Call report on every session ×3 (gpt-6.2-sol) ▸")
+    const narrow = trimmed(await captureToolRun(block, undefined, 44))
+    expect(narrow).toHaveLength(2)
+    expect(narrow[1]).toMatch(/^└ Model Call r.*… ×3 \(gpt-6\.2-sol\) ▸$/)
+    expect(trimmed(await captureToolRun(block, undefined, 30))[1]).toMatch(/×3 \(.*… ▸$/)
+  })
+
+  it("offers the running call's control on a closed line, and on its own row in an open one", async () => {
+    const [run, publish] = createSignal(toolRunOf([query(0), query(1, { status: "pending" })]))
+    const detached: string[] = []
+    const result = await renderToolRun(run, { held: () => new Set(["query-1"]), onDetach: id => detached.push(id) })
+    try {
+      const line = trimmed(await paint(result))[1]
+      expect(line).toMatch(/^┗ Bash Query the session's facts ×2 ▸\s+detach$/)
+      const control = result.captureCharFrame().split("\n")[1]!.indexOf("detach")
+      await result.mockMouse.click(control, 1)
+      expect(detached).toEqual(["query-1"])
+      const open = trimmed(await clickAway(result, 1))
+      expect(open[1]).toBe("┗ Bash Query the session's facts ×2 ▾")
+      expect(open.at(-1)).toMatch(/detach$/)
+      publish(toolRunOf([query(0), query(1, { status: "interrupted" })]))
+      await clickAway(result, 1)
+      expect(trimmed(await paint(result))[1]).toBe("└ Bash Query the session's facts ×2 Interrupted ▸")
+    } finally { result.renderer.destroy() }
+  })
+})

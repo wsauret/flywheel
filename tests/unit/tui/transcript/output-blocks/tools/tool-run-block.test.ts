@@ -323,7 +323,7 @@ describe("ToolRunBlock", () => {
     let labelReads = 0
     const children = [first, exec("echo one"), ...["a.ts", "b.ts"].map(path => ({
       ...read(path), get linkUri() { labelReads++; return `file://${CWD}/${path}` },
-    })), exec("echo two"), exec("echo three", { content: "third result" })]
+    })), exec("ls two"), exec("echo three", { content: "third result" })]
     const [processorHeld, setProcessorHeld] = createSignal(new Set<string>())
     const [managed, setManaged] = createSignal(new Set(["watch"]))
     const stopped: string[] = []
@@ -339,7 +339,7 @@ describe("ToolRunBlock", () => {
       const lines = () => result.captureCharFrame().trimEnd().split("\n").map(line => line.trim())
       expect(lines()[0]).toContain("Ran 4 commands, used 2 tools ▾")
       expect(lines()[1]).toContain("Watch watch tests")
-      expect(lines().slice(2)).toEqual(["├ Bash echo one", "├ Read a.ts, b.ts ▸", "├ Bash echo two", "└ Bash echo three ▸"])
+      expect(lines().slice(2)).toEqual(["├ Bash echo one", "├ Read a.ts, b.ts ▸", "├ Bash ls two", "└ Bash echo three ▸"])
       if (mode === "output") await click(8, 5)
       if (mode === "reopened") {
         await click(8, 0)
@@ -409,19 +409,19 @@ describe("ToolRunBlock", () => {
     ["Computer use apps", row("computer", { action: "apps" }, "completed", { content: "two out" })],
   ] as const) {
     it(`keeps the ${header} header in place and adds one spacer below its disclosed output`, async () => {
-      const block = toolRun([exec("echo one"), entry, exec("echo three")], "completed")
+      const block = toolRun([exec("ls one"), entry, exec("date three")], "completed")
       const closed = (await renderToolRun(block)).split("\n")
       expect(closed[2]?.trim()).toBe(`├ ${header} ▸`)
       const frame = await renderToolRun(block, 2)
       expect(frame.split("\n").slice(0, 7).map((line) => line.trim())).toEqual([
-        "• Ran 3 commands ▾", "├ Bash echo one", `├ ${header} ▾`, "│ two out", "│", "└ Bash echo three", "",
+        "• Ran 3 commands ▾", "├ Bash ls one", `├ ${header} ▾`, "│ two out", "│", "└ Bash date three", "",
       ])
     })
   }
 
   it("puts one spacer line between two adjacent rows with disclosed output", async () => {
     const first = exec("echo one", { content: "one out" })
-    const second = exec("echo two", { content: "two out" })
+    const second = exec("ls two", { content: "two out" })
     const block = toolRun([first, second], "completed")
     const frame = await renderToolRun(block, undefined, 100, undefined, undefined, { [toolRowBody(first, {}).key]: true, [toolRowBody(second, {}).key]: true })
     expect(frame.split("\n").slice(0, 7).map((line) => line.trim())).toEqual([
@@ -429,7 +429,7 @@ describe("ToolRunBlock", () => {
       "├ Bash echo one ▾",
       "│ one out",
       "│",
-      "└ Bash echo two ▾",
+      "└ Bash ls two ▾",
       "two out",
       "",
     ])
@@ -602,18 +602,16 @@ describe("ToolRunBlock", () => {
     // The presentation boundary folds a command to one logical line, so only
     // width wraps a row, and a wrap under a middle command keeps the rail.
     const frame = await renderToolRun(toolRun([
-      exec("echo one"),
-      exec("echo start\necho end"),
+      exec("printf start\nprintf end"),
       exec(`echo ${"middle-argument ".repeat(8)}wrapped`),
-      exec("echo last"),
+      exec("ls last"),
     ], "completed"))
 
-    expect(frame).toContain("├ Bash echo one")
-    expect(frame).toContain("├ Bash echo start echo end")
-    expect(frame).not.toContain("│ echo end")
+    expect(frame).toContain("├ Bash printf start printf end")
+    expect(frame).not.toContain("│ printf end")
     expect(frame).toContain("├ Bash echo middle-argument")
     expect(frame).toMatch(/│ +middle-argument middle-argument middle-argument wrapped/)
-    expect(frame).toContain("└ Bash echo last")
+    expect(frame).toContain("└ Bash ls last")
   })
 
   it("keeps the continuation rail when trailing output spaces wrap", async () => {

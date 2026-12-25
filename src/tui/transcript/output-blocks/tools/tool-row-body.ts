@@ -41,6 +41,12 @@ export function disclosesAuthoredText(tool: ToolRenderEntry): boolean {
   return tool.invocationBody?.presentation === "disclosure" || (tool.invocationBodyOmittedBytes ?? 0) > 0
 }
 
+/** The block-disclosure key that opens the line a call shares, whichever line
+ *  that is. A call that was opened itself opens its line too. */
+export function callLineKey(tool: ToolRenderEntry): string {
+  return `${tool.disclosureId ?? blockIdentity(tool)}#line`
+}
+
 export function toolRowBody(tool: ToolRenderEntry, options: ToolRowBodyOptions): ToolRowBody {
   const hideOutput = options.hideOutput === true
   const disclosesInvocation = disclosesAuthoredText(tool)

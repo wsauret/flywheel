@@ -3,7 +3,7 @@ import { describe, test } from "node:test"
 
 import type { FrontendOutputBlock, FrontendToolEntry } from "../../../../../src/protocol/runtime/app-service-types.js"
 import type { StatusView } from "../../../../../src/protocol/session/status-protocol-types.js"
-import { foldReadRuns } from "../../../../../src/protocol/client/chat/transcript/tool-run-category.js"
+import { foldCallRows } from "../../../../../src/protocol/client/chat/transcript/tool-run-category.js"
 import { rendered } from "./blocks-render-loader-fixture.js"
 const { renderBlock, renderCompactRow, renderTurnFold, renderLocalMessage, tool } = rendered
 
@@ -370,7 +370,7 @@ describe("compact read rows", () => {
 
   test("a merged read run links each file it names when the host opens files", () => {
     const read = (id: string, path: string) => tool({ id, name: "read", action: "file_read", presentation: { name: "Read", detail: path }, linkUri: `file://${path}`, status: "completed", fileChangeKind: undefined })
-    const [run] = foldReadRuns([read("read-3", "/repo/a.ts:1-5"), read("read-4", "/repo/src/b.ts")])
+    const [run] = foldCallRows([read("read-3", "/repo/a.ts:1-5"), read("read-4", "/repo/src/b.ts")])
     if (run === undefined) throw new Error("expected one read run")
     const html = renderCompactRow(run, () => {})
     assert.match(html, /<button[^>]+class="tool-file-link"[^>]*>a\.ts<\/button>, <button[^>]+class="tool-file-link"[^>]*>b\.ts</)

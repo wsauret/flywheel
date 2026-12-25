@@ -1,5 +1,5 @@
 import type { RGBA, TextBufferRenderable, TextChunk } from "@opentui/core"
-import { type Accessor, createContext, createSignal, onCleanup, untrack, useContext } from "solid-js"
+import { type Accessor, createContext, createEffect, createSignal, on, onCleanup, untrack, useContext } from "solid-js"
 import type { FindMatcher, FindRange } from "../../../protocol/transcript/transcript-find.js"
 import { displayWidth } from "../../terminal/text.js"
 import { blendToward } from "../theme/color-contrast.js"
@@ -160,15 +160,20 @@ export function createFindHighlight(deps: FindHighlightDeps): FindHighlight {
     },
     track(el, blockId) {
       texts.set(el, { el, blockId, text: "" })
-      onCleanup(() => {
-        texts.delete(el)
+      // Folding calls can replace the selected text in this update, or turn it
+      // into the heading of their line. Repaint the same occurrence without
+      // moving the reader or reviving a closed Find.
+      const reselect = () => {
         const selected = untrack(current)
         if (selected?.el !== el) return
-        // Grouping reads can replace the selected text in this update. Repaint
-        // the same occurrence without moving the reader or reviving a closed Find.
         queueMicrotask(() => {
-          if (current() === selected) select(selected.target)
+          if (untrack(current) === selected) select(selected.target)
         })
+      }
+      createEffect(on(blockId, reselect, { defer: true }))
+      onCleanup(() => {
+        texts.delete(el)
+        reselect()
       })
     },
     locate,

@@ -1,12 +1,14 @@
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
-import type { FrontendOutputBlock } from "../../../../../../src/protocol/runtime/app-service-types.js"
+import type { FrontendOutputBlock, FrontendToolEntry } from "../../../../../../src/protocol/runtime/app-service-types.js"
 import { rendered } from "../blocks-render-loader-fixture.js"
 import { mountToolGroup } from "../../render-ownership-loader-fixture.js"
 import { reviewNoticeId } from "../../../../../../src/protocol/transcript/review-notice.js"
 import { mutationEvidenceFixture } from "../../../../../../tests/fixtures/mutation-evidence-fixture.js"
 
 const { renderGroup, tool } = rendered
+/** Lets two tools take turns, so that no calls share a line (PI-INTERACTION-254). */
+const separate = (calls: readonly FrontendToolEntry[]) => calls.map((call, index) => index % 2 ? call : { ...call, name: "status" })
 const textOf = (html: string) => html.replace(/<!--[\s\S]*?-->|<[^>]*>/g, "")
 
 describe("tool groups", () => {
@@ -224,7 +226,7 @@ describe("tool groups", () => {
 
   for (const [name, next] of Object.entries(groupBoundaries)) {
     test(`an untouched group closes after the last command finishes at this boundary: ${name}`, () => {
-      const calls = ["a", "b", "c", "d", "e"].map(id => bash(id))
+      const calls = separate(["a", "b", "c", "d", "e"].map(id => bash(id)))
       const mounted = mountToolGroup(calls.slice(0, 4))
       try {
         const first = mounted.details()[0]
@@ -254,7 +256,7 @@ describe("tool groups", () => {
 
   test("a background command delays automatic closure until it stops", () => {
     const launch = { ...bash("build"), background: true }
-    const rest = ["a", "b", "c", "d", "e"].map(id => bash(id))
+    const rest = separate(["a", "b", "c", "d", "e"].map(id => bash(id)))
     const running = { activeForegroundBashToolCallIds: [], processorHeldToolCallIds: [], activeBackgroundCommands: [{ id: "process", toolUseId: launch.id, description: "Build", startedAtMs: 0 }] }
     const mounted = mountToolGroup([launch])
     try {
@@ -281,11 +283,11 @@ describe("tool groups", () => {
 })
 
 test("running stretches show every call, then hide all children once settled", () => {
-  const calls = Array.from({ length: 6 }, (_, i) => tool({
+  const calls = separate(Array.from({ length: 6 }, (_, i) => tool({
     id: `call-${i}`, name: "bash", action: "shell_exec", fileChangeKind: undefined,
     presentation: { name: "Bash", detail: `unique-call-${i}` }, timestamp: 1000 + i * 1000,
     status: i === 5 ? "pending" : "completed",
-  }))
+  })))
   const live = renderGroup(calls, { now: 8000 })
   assert.match(live, /marker-dot live/)
   assert.match(live, /tool-group-head[^>]*aria-expanded="true"/)
@@ -310,7 +312,7 @@ test("running stretches show every call, then hide all children once settled", (
   assert.match(textOf(empty), /interrupted/i)
 })
 
-test("live groups fold consecutive reads and count every call", () => {
+test("live groups fold consecutive calls of one tool and count every call", () => {
   const batch = ["a", "b", "c", "d"].map(id => tool({
     id, name: "list", action: "list", presentation: { name: "List", detail: `folder-${id}` }, fileChangeKind: undefined, status: "completed",
   }))
@@ -318,7 +320,7 @@ test("live groups fold consecutive reads and count every call", () => {
     id, name: "read", action: "file_read", presentation: { name: "Read", detail: id }, fileChangeKind: undefined,
   }))
   const live = renderGroup([...batch, ...reads])
-  assert.match(textOf(live), /Used 7 tools.*folder-a.*folder-b.*folder-c.*folder-d.*Readx\.ts, y\.ts, z\.ts/)
+  assert.match(textOf(live), /Used 7 tools.*Listfolder-a\+3 more.*Readx\.ts, y\.ts, z\.ts/)
   assert.equal(textOf(live).match(/Read/g)?.length, 1)
   assert.doesNotMatch(live, /Show individual reads|Show compact reads/)
 })

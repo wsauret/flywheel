@@ -32,14 +32,14 @@ export function ToolOutcome(props: { entry: FrontendToolEntry; named: boolean })
  *  With `onOpenFile`, each file a read names is a link that opens it. */
 export function CompactToolRow(props: { row: RunRow; onOpenFile?: ((path: string, executionCwd: string | undefined) => void) | undefined; endOf?: (id: string) => number | undefined }) {
   const clock = useContext(TranscriptClock)
-  const timestamp = createMemo(() => props.row.kind === "readRun" ? props.row.members[0]!.timestamp : props.row.timestamp)
-  const identity = createMemo(() => blockIdentity(props.row.kind === "readRun" ? props.row.members.at(-1)! : props.row))
+  const timestamp = createMemo(() => props.row.kind === "callLine" ? props.row.members[0]!.timestamp : props.row.timestamp)
+  const identity = createMemo(() => blockIdentity(props.row.kind === "callLine" ? props.row.members.at(-1)! : props.row))
   const running = createMemo(() => props.row.status === "pending" || props.row.status === "streaming" || props.row.status === "active" || (clock?.running?.(identity()) ?? false))
   const end = createMemo(() => (props.endOf ?? clock?.end)?.(identity()))
   const exitCode = () => (props.row.kind === "tool" ? props.row.exitCode : undefined)
   const detail = createMemo(() => props.row.kind === "tool" ? toolRowDetail(props.row, running(), selectFileChangeBody(props.row, undefined))
     : props.row.presentation.detail)
-  const entries = createMemo(() => props.row.kind === "readRun" ? props.row.members : [props.row])
+  const entries = createMemo(() => props.row.kind === "callLine" ? props.row.members : [props.row])
   // The files a read row names, each with the path that opens it. A row that
   // is not a read of a file keeps its plain detail.
   const linkedFiles = createMemo(() => {
@@ -70,7 +70,7 @@ export function CompactToolRow(props: { row: RunRow; onOpenFile?: ((path: string
         <Show when={exitCode() !== undefined && exitCode() !== 0}><span class="exit-code">exit {exitCode()}</span></Show>
         <RowTime timestamp={timestamp()} running={running()} end={end()} inline />
       </div>
-      <Key each={entries()} by={blockIdentity}>{entry => <ToolOutcome entry={entry()} named={props.row.kind === "readRun"} />}</Key>
+      <Key each={entries()} by={blockIdentity}>{entry => <ToolOutcome entry={entry()} named={props.row.kind === "callLine"} />}</Key>
     </div>
   )
 }

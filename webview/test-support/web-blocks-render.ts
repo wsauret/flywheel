@@ -152,10 +152,10 @@ export function renderGroup(children: readonly FrontendOutputBlock[], options: R
       }
     }
   }
-  const presentation: Parameters<typeof ToolGroupBlock>[0]["presentation"] = (entry, key, run) => createToolPresentation({
+  const presentation: Parameters<typeof ToolGroupBlock>[0]["presentation"] = (entry, key, line) => createToolPresentation({
     get entry() { return entry() },
     get disclosureId() { return key() },
-    get readRun() { return run?.() },
+    get line() { return line?.() },
     sessionId: "session-1", disclosure,
     body: options.body, mutationEvidence: options.mutationEvidence,
     streaming: options.streaming, processStatus: processStatus(options),

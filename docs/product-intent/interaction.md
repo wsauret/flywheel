@@ -120,7 +120,7 @@ A script the agent runs through the code tool has no row of its own while it run
 
 ## PI-INTERACTION-241: A script's file work and web requests show as rows
 
-On every client, a script's file read, file write, file search and web request each show as a row under the script. A file write shows its change or its size. A web request shows its method, address, status and size, and never shows header values.
+On every client, a script's file read, file write, file search and web request each show as a row, or as part of one line for repeated calls (PI-INTERACTION-254), under the script. A file write shows its change or its size. A web request shows its method, address, status and size, and never shows header values.
 
 ## PI-INTERACTION-150: A subagent reads as one compact row
 
@@ -164,7 +164,11 @@ On every client, a tool group does not count a search command as failed when it 
 
 ## PI-INTERACTION-200: Tool groups collapse from their heading
 
-On every client, a group's heading opens or closes the group. On every client, consecutive reads of the same kind share one line. Other calls keep separate rows. A group starts open while it can grow or has work running. It collapses when finished unless the person opened it or opened a call in it. A group that the person opened or closed stays that way. Closed groups keep their live marker during work. Nested controls act independently. Searches and jumps reveal the target call. Closing the group closes its calls.
+On every client, a group's heading opens or closes the group. A group starts open while it can grow or has work running. It collapses when finished unless the person opened it or opened a call in it. A group that the person opened or closed stays that way. Closed groups keep their live marker during work. Nested controls act independently. Searches and jumps reveal the target call. Closing the group closes its calls.
+
+## PI-INTERACTION-254: Repeated calls share one line
+
+On every client, consecutive reads of the same kind share one line. Consecutive calls of one other tool share one line when two read the same or begin with the same words, or when four or more follow each other. The line states their count and what their rows share, counts up in place as calls arrive, and opens to the single calls. A failed call keeps its own row.
 
 ## PI-INTERACTION-201: Tool rows stay compact
 

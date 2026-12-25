@@ -126,6 +126,27 @@ describe("OutputWindow find landing", () => {
     } finally { result.renderer.destroy() }
   })
 
+  it("opens the line that holds a match, and keeps the match highlighted when its row becomes the line", async () => {
+    const query = (id: string, detail: string) => ({ kind: "tool", id, name: "bash", action: "shell_exec", presentation: { name: "Bash", detail },
+      status: "completed", timestamp: 1 }) as const
+    const { result, theme, land, publish } = await renderFind([query("one", "find needle")], 14, true)
+    const highlighted = () => result.captureSpans().lines.filter(line => line.spans.some(span => span.bg.equals(theme.warning)))
+      .map(line => line.spans.map(span => span.text).join("").trim())
+    try {
+      land("tool:one", 0)
+      await result.flush()
+      expect(highlighted()).toEqual(["└ Bash find needle"])
+      publish([query("one", "find needle"), query("two", "find needle")])
+      await result.renderOnce()
+      await result.renderOnce()
+      expect(result.captureCharFrame()).toContain("Bash find needle ×2 ▾")
+      expect(highlighted()).toEqual(["├ Bash find needle"])
+      land("tool:two", 0)
+      await result.flush()
+      expect(highlighted()).toEqual(["└ Bash find needle"])
+    } finally { result.renderer.destroy() }
+  })
+
   it("lands a hidden watch event match on its command's disclosed output", async () => {
     const watch = { processId: "p", lineCount: 1003 }
     const delivery = (id: string, message: string, lineCount: number): FrontendOutputBlock => ({

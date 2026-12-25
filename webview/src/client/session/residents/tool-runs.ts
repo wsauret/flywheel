@@ -1,7 +1,7 @@
 import type { FrontendOutputBlock, FrontendToolEntry } from "../../../../../src/protocol/runtime/app-service-types.js"
 import { blockIdentity } from "../../../../../src/protocol/transcript/block-identity.js"
 import { isSkillChangeEntry, reviewNoticeEntry } from "../../../../../src/protocol/transcript/notice-rows.js"
-import type { ReadRun } from "../../../../../src/protocol/client/chat/transcript/tool-run-category.js"
+import type { RunRow } from "../../../../../src/protocol/client/chat/transcript/tool-run-category.js"
 import type { StretchMember, ToolStretch, TranscriptModel } from "../../../../../src/protocol/client/chat/transcript/transcript-model.js"
 import type { StatusView } from "../../../../../src/protocol/session/status-protocol-types.js"
 import { foldTranscript, stretchKey, toolActivity, toolProcess } from "../../../../../src/protocol/client/chat/transcript/transcript-model.js"
@@ -94,11 +94,9 @@ export interface TranscriptView<Row extends TranscriptViewRow = TranscriptViewRo
 
 /** The key a transcript row renders under. A group borrows its stretch's
  *  identity, so it stays mounted as more calls join it. */
-export function rowIdentity(row: TranscriptViewRow | RunRowLike): string {
-  return row.kind === "toolGroup" || row.kind === "turnFold" || row.kind === "readRun" ? row.id : blockIdentity(row)
+export function rowIdentity(row: TranscriptViewRow | RunRow): string {
+  return row.kind === "toolGroup" || row.kind === "turnFold" || row.kind === "callLine" ? row.id : blockIdentity(row)
 }
-
-type RunRowLike = FrontendToolEntry | ReadRun
 
 /** The identities of the blocks a row renders, in order. */
 export function rowBlockIdentities(row: TranscriptViewRow): readonly string[] {

@@ -5,11 +5,11 @@ import type { FrontendToolEntry } from "../../../../../../src/protocol/runtime/a
 import { blockIdentity } from "../../../../../../src/protocol/transcript/block-identity.js"
 import { messageDisclosureEntry } from "../../../../../../src/protocol/client/chat/message-sender.js"
 import { toolGroupView } from "../../../../../../src/protocol/client/chat/transcript/transcript-model.js"
-import { foldReadRuns } from "../../../../../../src/protocol/client/chat/transcript/tool-run-category.js"
+import { foldCallRows } from "../../../../../../src/protocol/client/chat/transcript/tool-run-category.js"
 import { rowBlockIdentities, toolGroupKeys, type ToolGroup, type PresentedWebBlock } from "../../../../client/session/residents/tool-runs.js"
 import { type BlockProps, type createToolPresentation, type ToolProps, ToolRow } from "../blocks.js"
 import { Icon, ICONS } from "../../../controls/icons.js"
-import type { BlockDisclosure } from "../block-disclosure.js"
+import { callLineKey, type BlockDisclosure } from "../block-disclosure.js"
 import { BlockTime, RowTime } from "../../reading/row-time.js"
 
 /** The heading and keyed calls stay mounted as the group grows. */
@@ -21,7 +21,7 @@ export function ToolGroupBlock(props: {
   disclosure: BlockDisclosure
   processStatus?: BlockProps["processStatus"]
   row: (child: Accessor<PresentedWebBlock>, inlineTime?: boolean) => JSX.Element
-  presentation: (entry: Accessor<FrontendToolEntry>, key: Accessor<string>, run?: Accessor<ToolProps["readRun"]>) => ReturnType<typeof createToolPresentation>
+  presentation: (entry: Accessor<FrontendToolEntry>, key: Accessor<string>, line?: Accessor<ToolProps["line"]>) => ReturnType<typeof createToolPresentation>
 }) {
   // The key a group renders under changes when a window keys its stretch
   // afresh, so the person's choice is found under any key the group answers to.
@@ -41,24 +41,32 @@ export function ToolGroupBlock(props: {
   }))
   const open = () => view().open
   const rows = createMemo(() => view().rows)
+  const isOpen = (id: string) => props.disclosure.state(props.sessionId, id)().open
+  const close = (keys: readonly string[]) => {
+    for (const key of keys) if (isOpen(key)) props.disclosure.setOpen(props.sessionId, key, false)
+  }
   // Folding changes the headings, never the keyed list. A previously opened
-  // call or a Find landing on any member opens the whole run.
-  const runs = createMemo(() => {
-    const byMember = new Map<string, NonNullable<ToolProps["readRun"]>>()
-    for (const row of foldReadRuns(rows())) {
-      if (row.kind !== "readRun") continue
+  // call or a Find landing on any member opens the whole line.
+  const lines = createMemo(() => {
+    const byMember = new Map<string, NonNullable<ToolProps["line"]>>()
+    for (const row of foldCallRows(rows())) {
+      if (row.kind !== "callLine") continue
       const ids = row.members.map(blockIdentity)
-      const opened = createMemo(() => ids.some(id => props.disclosure.state(props.sessionId, id)().open))
-      const run = {
-        id: row.id, detail: row.presentation.detail, active: row.status === "active", open: opened,
+      const keys = ids.flatMap(id => [id, callLineKey(id)])
+      const lineOpen = createMemo(() => keys.some(isOpen))
+      // Each call holds the choice, so both parts stay open when a call in the middle fails.
+      const keepOpen = () => batch(() => {
+        for (const id of ids) props.disclosure.setOpen(props.sessionId, callLineKey(id), true)
+      })
+      const line = {
+        shared: row, open: lineOpen, keepOpen,
         toggle: () => batch(() => {
-          if (!opened()) return props.disclosure.setOpen(props.sessionId, row.id, true)
-          for (const id of ids) {
-            if (props.disclosure.state(props.sessionId, id)().open) props.disclosure.setOpen(props.sessionId, id, false)
-          }
+          if (lineOpen()) close(keys)
+          else if (row.reads) props.disclosure.setOpen(props.sessionId, row.id, true)
+          else keepOpen()
         }),
       }
-      for (const id of ids) byMember.set(id, run)
+      for (const id of ids) byMember.set(id, line)
     }
     return byMember
   })
@@ -75,10 +83,7 @@ export function ToolGroupBlock(props: {
       const closing = open()
       props.disclosure.setOpen(props.sessionId, choiceKey(), !closing)
       if (!closing) return
-      for (const member of props.group.members) {
-        const key = member.kind === "system" && member.watch ? `watch:${member.id}` : blockIdentity(member)
-        if (props.disclosure.state(props.sessionId, key)().open) props.disclosure.setOpen(props.sessionId, key, false)
-      }
+      close(props.group.members.flatMap(member => member.kind === "system" && member.watch ? [`watch:${member.id}`] : [blockIdentity(member), callLineKey(blockIdentity(member))]))
     })
   }
   return (
@@ -107,7 +112,7 @@ export function ToolGroupBlock(props: {
             })
             return <Show when={call()} fallback={props.row(row, true)}>{entry => {
               const key = () => blockIdentity(row())
-              const item = props.presentation(entry, key, () => runs().get(key()))
+              const item = props.presentation(entry, key, () => lines().get(key()))
               return <ToolRow entry={entry()} tool={item}
                 onOpenOutput={() => props.disclosure.setOpen(props.sessionId, choiceKey(), true)}
                 meta={<BlockTime block={row()} processStatus={props.processStatus} inline />} />

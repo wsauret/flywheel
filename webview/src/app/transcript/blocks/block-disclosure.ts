@@ -29,6 +29,11 @@ export interface BlockDisclosure {
 
 const initialState: BlockDisclosureState = { open: false, chosen: false }
 
+/** The key that opens the line a call shares, whichever line that is. */
+export function callLineKey(blockId: string): string {
+  return `${blockId}#line`
+}
+
 /** Reveal a landing one enclosing row at a time. Watch output has its own
  *  key even when the command currently occupies a group by itself. */
 export function revealBlock(disclosure: BlockDisclosure, session: string, row: TranscriptViewRow, blockId: string): void {
@@ -38,6 +43,7 @@ export function revealBlock(disclosure: BlockDisclosure, session: string, row: T
   if (row.kind === "turnFold") return open(row.id)
   if (row.kind === "toolGroup") open(disclosure.chosenKey(session, toolGroupKeys(row)) ?? row.id)
   const block = row.kind === "toolGroup" ? row.members.find(member => blockIdentity(member) === blockId) : row
+  if (row.kind === "toolGroup" && block?.kind === "tool") open(callLineKey(blockId))
   if (block?.kind === "tool" && block.watchCommand) open(blockId)
   if (block?.kind === "system" && block.watch) open(`watch:${block.id}`)
 }

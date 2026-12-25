@@ -4,7 +4,7 @@ import { canonicalize } from "../../../../infra/providers/canonical-name.js"
 import { fileName, readHeading, SKILL_ROW_NAMES, withoutSelector } from "../../../../infra/substrate/output/tools/tool-row-header.js"
 import type { FrontendOutputBlock, FrontendToolEntry } from "../../../runtime/app-service-types.js"
 import { blockIdentity } from "../../../transcript/block-identity.js"
-import { isShellMutationEntry, landedNothing } from "./file-change-body.js"
+import { isShellMutationEntry, landedNothing, rowHeadline } from "./file-change-body.js"
 import type { StretchMember } from "./transcript-model.js"
 import { isReviewNoticeEntry, isSkillChangeEntry, isStretchNoticeEntry } from "../../../transcript/notice-rows.js"
 import { skillChangePresentation } from "../../../transcript/review-notice.js"
@@ -91,61 +91,150 @@ export function readRowPath(tool: Pick<ReadEntry, "name" | "action" | "linkUri">
   return /^\/[A-Za-z]:/.test(path) ? path.slice(1) : path
 }
 
-/** Consecutive reads of one kind. Repeated targets retain separate members
- * and reveal their individual ranges when the row opens. */
-export interface ReadRun {
-  readonly kind: "readRun"
-  /** The first member's identity, so a single read and the run it grows into
+/** Consecutive calls of one tool on one line (PI-INTERACTION-254). A line of
+ *  reads names each target and opens every read together. A line of other
+ *  calls states their count and what their rows share, and opens to those rows. */
+export interface CallLine {
+  readonly kind: "callLine"
+  /** The first member's identity, so a single call and the line it grows into
    *  are one row for the life of the transcript. */
   readonly id: string
+  readonly reads: boolean
+  /** The tool's name, then the targets of the reads, the first words that the
+   *  rows share, or the first call's own text when they share none. */
   readonly presentation: { readonly name: string; readonly detail: string }
-  /** Active while a member still runs; the first member's error otherwise
+  /** `×50` after shared words, or `+3 more` after the first call's own text.
+   *  Absent for reads, which name every target. */
+  readonly count?: string
+  /** What every row ends with, such as the model in parentheses. */
+  readonly ending?: string
+  /** Active while a member still runs; the first read's error otherwise
    *  wins, then an interruption, then completed. */
   readonly status: "active" | "error" | "interrupted" | "completed"
   readonly errorMessage?: string
+  /** The only member that still runs. A closed line offers its controls. */
+  readonly running?: FrontendToolEntry
   readonly members: readonly FrontendToolEntry[]
 }
 
-export type RunRow = FrontendToolEntry | ReadRun
+export type RunRow = FrontendToolEntry | CallLine
 
-/** Folds consecutive reads in place. A message or notice breaks the sequence
- *  and keeps its native identity, as does a call that did not merge. */
-export function foldReadRuns<Entry extends FrontendOutputBlock>(children: readonly Entry[]): (Entry | ReadRun)[] {
-  const rows: (Entry | ReadRun)[] = []
-  for (let index = 0; index < children.length;) {
-    const first = children[index]
-    if (first === undefined) break
-    if (first.kind !== "tool" || !mergeableRead(first)) {
-      rows.push(first)
-      index += 1
-      continue
-    }
-    const members: FrontendToolEntry[] = []
-    for (let cursor = index; cursor < children.length; cursor += 1) {
-      const candidate = children[cursor]
-      if (candidate?.kind !== "tool" || !mergeableRead(candidate) || candidate.presentation.name !== first.presentation.name
-        || candidate.presentation.readKind !== first.presentation.readKind) break
-      members.push(candidate)
-    }
-    index += members.length
-    if (members.length === 1) {
-      rows.push(first)
-      continue
-    }
-    const failed = members.find((member) => member.status === "error")
-    const status = members.some((member) => member.status === "pending" || member.status === "streaming")
-      ? "active"
-      : failed !== undefined ? "error" : members.some((member) => member.status === "interrupted") ? "interrupted" : "completed"
-    rows.push({
-      kind: "readRun",
-      id: blockIdentity(first),
-      presentation: { name: first.presentation.name, detail: members.map(readSummaryLabel).join(", ") },
-      status,
-      ...(failed?.status === "error" ? { errorMessage: failed.errorMessage } : {}),
-      members,
-    })
+/** A message or a notice that a client shows as a call keeps its native
+ *  identity in `disclosureId`. It is not a call, so it never joins a line. */
+type FoldEntry = FrontendOutputBlock & { readonly disclosureId?: string }
+
+/** How many calls that share no first word stay separate before they fold. */
+const SEPARATE_CALLS = 3
+
+function callFailed(call: FrontendToolEntry): boolean {
+  return call.status === "error" || (call.exitCode !== undefined && call.exitCode !== 0 && !call.noMatch)
+}
+
+/** The tool that a call shares a line with, or undefined for a row of its own.
+ *  A failed or waiting call states its reason there (PI-INTERACTION-224), and
+ *  background work its state and Stop (PI-INTERACTION-149). */
+function lineTool(call: FrontendToolEntry): string | undefined {
+  const { name, readKind } = call.presentation
+  if (mergeableRead(call)) return `read:${name}:${readKind}`
+  if (callFailed(call) || call.status === "blocked" || call.background || call.watchCommand) return undefined
+  return `${call.name}:${name}`
+}
+
+/** A quoted or bracketed part is one word, so shared text never ends inside it. */
+const WORDS = /"[^"]*"|\([^()]*\)|\[[^[\]]*\]|\S+/g
+
+/** The text of a row on one line. The parentheses that end it are apart,
+ *  because a result adds them, such as the model that answered. */
+function rowText(call: FrontendToolEntry) {
+  const whole = rowHeadline(call.presentation).replace(/\s+/g, " ").trim()
+  const [, body = whole, result] = /^(.*\S) (\([^()]*\))$/.exec(whole) ?? []
+  return { whole, body, result }
+}
+
+function sharedWords(left: string, right: string): string {
+  const others = right.matchAll(WORDS)
+  let end = 0
+  for (const word of left.matchAll(WORDS)) {
+    if (others.next().value?.[0] !== word[0]) break
+    end = word.index + word[0].length
   }
-  return rows
+  return left.slice(0, end)
+}
+
+function sharedLastWords(texts: readonly string[]): string {
+  const [first = [], ...others] = texts.map(text => text.match(WORDS) ?? [])
+  let length = 0
+  while (length < first.length && others.every(words => words.at(-1 - length) === first.at(-1 - length))) length += 1
+  return first.slice(first.length - length).join(" ")
+}
+
+interface LineDraft {
+  readonly tool: string
+  readonly members: FrontendToolEntry[]
+  /** Every later call of the tool joins: reads, and calls that share no first word. */
+  readonly takesAll: boolean
+  /** What the rows share so far. Absent while no row has a text. */
+  shared: string | undefined
+}
+
+/** Adds a call when its row begins as the line's rows do. A text that still
+ *  arrives, from the call's input or its result, joins as far as it goes, so
+ *  the call does not show first as a row of its own. */
+function joinLine(line: LineDraft, call: FrontendToolEntry): boolean {
+  const { body } = rowText(call)
+  const unnamed = body === "" && (call.status === "pending" || (call.status === "streaming" && line.members.length > 1))
+  const arriving = body !== "" && call.status === "streaming" && line.shared?.startsWith(body)
+  if (!line.takesAll && !unnamed && !arriving) {
+    const shared = line.shared === undefined ? body : sharedWords(line.shared, body)
+    if (shared === "" && body !== line.shared) return false
+    line.shared = shared
+  }
+  line.members.push(call)
+  return true
+}
+
+function callLine({ members, takesAll, shared = "" }: LineDraft): CallLine {
+  // SAFETY: a draft starts with the call that opened it.
+  const first = members[0]!
+  const { name } = first.presentation
+  const running = members.filter(member => member.status === "pending" || member.status === "streaming")
+  const failed = members.find(member => member.status === "error")
+  const base = {
+    kind: "callLine", id: blockIdentity(first), members,
+    status: running.length > 0 ? "active" : failed ? "error" : members.some(member => member.status === "interrupted") ? "interrupted" : "completed",
+    ...(failed?.status === "error" ? { errorMessage: failed.errorMessage } : {}),
+    ...(running.length === 1 && running[0] ? { running: running[0] } : {}),
+  } as const
+  if (mergeableRead(first)) return { ...base, reads: true, presentation: { name, detail: members.map(readSummaryLabel).join(", ") } }
+  if (takesAll) return { ...base, reads: false, presentation: { name, detail: rowText(first).whole }, count: `+${members.length - 1} more` }
+  const texts = members.map(member => ({ ...rowText(member), completed: member.status === "completed" }))
+  const lastWords = sharedLastWords(texts.flatMap(({ body }) => body ? [body.slice(shared.length)] : []))
+  const results = new Set(texts.flatMap(({ result, completed }) => completed || result ? [result] : []))
+  const ending = [lastWords, results.size === 1 ? [...results][0] : undefined].filter(Boolean).join(" ")
+  return { ...base, reads: false, presentation: { name, detail: shared }, count: `×${members.length}`, ...(ending ? { ending } : {}) }
+}
+
+/** Folds consecutive calls of one tool in place, in the order they arrived. A
+ *  later call only joins the last line, so no earlier row moves, until a
+ *  fourth separate call folds the three before it. Every other entry keeps its
+ *  row and ends the line before it. */
+export function foldCallRows<Entry extends FoldEntry>(entries: readonly Entry[]): (Entry | CallLine)[] {
+  const rows: { readonly entry: Entry; readonly line?: LineDraft }[] = []
+  for (const entry of entries) {
+    const tool = entry.kind === "tool" && entry.disclosureId === undefined ? lineTool(entry) : undefined
+    if (entry.kind !== "tool" || tool === undefined) {
+      rows.push({ entry })
+      continue
+    }
+    const last = rows.at(-1)?.line
+    if (last?.tool === tool && joinLine(last, entry)) continue
+    const { body } = rowText(entry)
+    rows.push({ entry, line: { tool, members: [entry], takesAll: mergeableRead(entry), shared: body === "" && entry.status === "pending" ? undefined : body } })
+    const recent = rows.slice(-1 - SEPARATE_CALLS)
+    const calls = recent.flatMap(({ line }) => line?.tool === tool && line.members.length === 1 ? line.members : [])
+    if (calls.length > SEPARATE_CALLS) rows.splice(-calls.length, calls.length, { entry: recent[0]?.entry ?? entry, line: { tool, members: calls, takesAll: true, shared: undefined } })
+  }
+  return rows.map(({ entry, line }) => line && line.members.length > 1 ? callLine(line) : entry)
 }
 
 function count(n: number, one: string, many: string): string {
@@ -157,7 +246,7 @@ export function toolWorkCounts(rows: readonly FrontendToolEntry[]) {
   const children = rows.filter((row) => !isStretchNoticeEntry(row) || isSkillChangeEntry(row))
   const commands = children.filter((child) => child.action === "shell_exec" && !shellEdit(child)).length
   const tools = children.length - commands
-  const failed = children.filter((child) => child.status === "error" || (child.exitCode !== undefined && child.exitCode !== 0 && !child.noMatch)).length
+  const failed = children.filter(callFailed).length
   const interrupted = children.filter((child) => child.status === "interrupted").length
   return { commands, tools, failed, interrupted }
 }

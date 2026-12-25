@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test"
 import { contractReadRow, getToolDisplay, resolveToolRowPresentation } from "../../../../../../src/infra/substrate/output/tools/tool-display-registry.js"
-import { foldReadRuns, mergeableRead, readRowLabel, readRowPath, toolRunCategoryFor } from "../../../../../../src/protocol/client/chat/transcript/tool-run-category.js"
+import { foldCallRows, mergeableRead, readRowLabel, readRowPath, toolGroupSummaryParts, toolRunCategoryFor, type RunRow } from "../../../../../../src/protocol/client/chat/transcript/tool-run-category.js"
 import type { FrontendToolEntry } from "../../../../../../src/protocol/runtime/app-service-types.js"
 import type { ToolInput } from "../../../../../../src/infra/substrate/output/tools/detail-helpers.js"
 
@@ -54,7 +54,7 @@ describe("mergeableRead", () => {
 
   it("groups by the read operation, even when actions or tool names coincide", () => {
     const resource = { ...call("skill", { action: "resource", skill_id: "dev", path: "ref/example.md", offset: 20 }), linkUri: "file:///work/ref/example.md" }
-    const rows = foldReadRuns([
+    const rows = foldCallRows([
       call("skill", { action: "load", skill_id: "dev" }), call("skill", { action: "load", skill_id: "docs" }),
       resource, call("skill", { action: "resource", skill_id: "dev", path: "b.md" }),
       call("checkpoint_read", {}), call("checkpoint_read", { section: "nextStep" }),
@@ -62,7 +62,7 @@ describe("mergeableRead", () => {
       { ...call("code", {}), ...contractReadRow("code") }, { ...call("list", {}), ...contractReadRow("list") },
       call("read", { path: "src/a.ts:1-5" }), { ...call("read", { path: "src/a.ts", offset: 6 }), runCategoryOverride: "execute" },
     ])
-    expect(rows.map(row => row.kind === "readRun" ? row.presentation.detail : null)).toEqual([
+    expect(rows.map(row => row.kind === "callLine" ? row.presentation.detail : null)).toEqual([
       "dev, docs", "example.md, b.md", "Overview, Next step",
       "recent history, from 5, expand 7", "code tool contract, list tool contract", "a.ts, a.ts",
     ])
@@ -84,6 +84,122 @@ describe("mergeableRead", () => {
     expect(mergeableRead({ action: "file_read", presentation: { name: "Load Skill", detail: "" }, status: "completed" })).toBe(false)
     expect(mergeableRead({ action: "search", presentation: { name: "Search", detail: "" }, status: "streaming" })).toBe(false)
     expect(mergeableRead({ presentation: { name: "Read", detail: "a.ts" }, status: "completed" })).toBe(false)
+  })
+})
+
+describe("repeated calls", () => {
+  let calls = 0
+  /** A row as the projector builds it. `result` is what the call's result adds to its text. */
+  function call(name: string, input: ToolInput, status: "completed" | "pending" | "streaming" | "interrupted" = "completed", result?: string): FrontendToolEntry {
+    return {
+      kind: "tool", id: `call-${calls++}`, timestamp: 1, status, name, action: getToolDisplay(name).action,
+      ...resolveToolRowPresentation(name, input, "/work", result === undefined ? undefined : { targetDescription: result }),
+    }
+  }
+  const bash = (summary: string, status?: Parameters<typeof call>[2]) => call("bash", { summary, command: "true" }, status)
+  const model = (label: string, status?: Parameters<typeof call>[2]) => call("llm", { label }, status, status === "pending" ? undefined : "gpt-6.2-sol")
+  /** The text that a client shows for each row. */
+  const shown = (rows: readonly RunRow[]) => rows.map(row => row.kind === "callLine"
+    ? [row.presentation.name, row.presentation.detail, row.count, row.ending].filter(Boolean).join(" ")
+    : `${row.presentation.name} ${row.presentation.summary ?? row.presentation.detail}`.trim())
+  const texts = (entries: readonly FrontendToolEntry[]) => shown(foldCallRows(entries))
+
+  it("counts calls that read the same or begin with the same words from the second on", () => {
+    expect(texts(Array.from({ length: 50 }, () => bash("Query the session's facts")))).toEqual(["Bash Query the session's facts ×50"])
+    expect(texts([bash("Run the unit tests"), bash("Run the linter")])).toEqual(["Bash Run the ×2"])
+    expect(texts([bash("Run the unit tests"), bash("Runs differ")])).toEqual(["Bash Run the unit tests", "Bash Runs differ"])
+    expect(texts([call("list_sessions", {}), call("list_sessions", {})])).toEqual([`${call("list_sessions", {}).presentation.name} ×2`])
+  })
+
+  it("keeps a shared ending after the count while later calls still run", () => {
+    const answered = Array.from({ length: 207 }, (_, index) => model(`report ${index}x`))
+    expect(texts([...answered, model("report next", "pending")])).toEqual(["Model Call report ×208 (gpt-6.2-sol)"])
+    expect(texts([model("report", "completed"), model("report", "completed")])).toEqual(["Model Call report ×2 (gpt-6.2-sol)"])
+    expect(texts([bash("Deploy api to staging"), bash("Deploy web to staging")])).toEqual(["Bash Deploy ×2 to staging"])
+  })
+
+  it("never cuts a quoted or bracketed part in two", () => {
+    expect(texts([
+      call("fetch", { url: "https://one.dev/a" }, "completed", "200, 1 KB"), call("fetch", { url: "https://two.dev/b" }, "completed", "200, 9 KB"),
+    ])).toEqual(["Fetch GET ×2"])
+    expect(texts([call("search", { pattern: "read fold", path: "src" }), call("search", { pattern: "read run", path: "src" })])).toHaveLength(2)
+  })
+
+  it("keeps up to three calls that share nothing apart and folds them at the fourth", () => {
+    const mixed = [bash("Run the unit tests"), bash("Check types"), bash("List files"), bash("Commit"), bash("Commit"), bash("Push")]
+    expect(texts(mixed.slice(0, 3))).toEqual(["Bash Run the unit tests", "Bash Check types", "Bash List files"])
+    expect(texts(mixed.slice(0, 4))).toEqual(["Bash Run the unit tests +3 more"])
+    expect(texts(mixed)).toEqual(["Bash Run the unit tests +5 more"])
+  })
+
+  it("leaves a line that counts shared words as it is when other calls of the tool follow", () => {
+    const loop = [bash("Query facts"), bash("Query facts")]
+    const others = [bash("Check types"), bash("List files"), bash("Commit"), bash("Push")]
+    expect(texts([...loop, ...others.slice(0, 3)])).toEqual(["Bash Query facts ×2", "Bash Check types", "Bash List files", "Bash Commit"])
+    expect(texts([...loop, ...others])).toEqual(["Bash Query facts ×2", "Bash Check types +3 more"])
+  })
+
+  it("gives a failed or waiting call its own row between two lines", () => {
+    const query = () => bash("Query facts")
+    const { status: _status, ...open } = query()
+    for (const alone of [
+      { ...open, status: "error", errorMessage: "No such table" }, { ...open, status: "blocked", statusMessage: "Held" },
+      { ...query(), exitCode: 2 },
+    ] satisfies FrontendToolEntry[]) {
+      const rows = foldCallRows([query(), query(), alone, query(), query(), query()])
+      expect(shown(rows)).toEqual(["Bash Query facts ×2", "Bash Query facts", "Bash Query facts ×3"])
+      expect(rows[1]).toBe(alone)
+    }
+    expect(texts([query(), { ...query(), exitCode: 1, noMatch: true }])).toEqual(["Bash Query facts ×2"])
+  })
+
+  it("gives background work its own row, which holds its Stop", () => {
+    const query = () => bash("Serve the app")
+    expect(texts([query(), { ...query(), background: true }, query()])).toHaveLength(3)
+    expect(texts([query(), { ...query(), watchCommand: { processId: "p", lineCount: 1 } }])).toHaveLength(2)
+  })
+
+  it("ends a line at another tool, a message shown as a call, and a notice", () => {
+    const query = () => bash("Query facts")
+    expect(texts([query(), query(), call("list", { path: "src" }), query(), query()])).toEqual(["Bash Query facts ×2", expect.stringContaining("List"), "Bash Query facts ×2"])
+    const received = { ...query(), disclosureId: "userMessage:m" }
+    expect(foldCallRows([received, { ...received, id: "next" }])).toHaveLength(2)
+  })
+
+  it("keeps the first call's identity from its single row through every call that joins", () => {
+    const loop = Array.from({ length: 5 }, () => bash("Query facts"))
+    const lines = [2, 3, 5].map(length => foldCallRows(loop.slice(0, length))[0])
+    expect(lines.map(line => line?.id)).toEqual(Array.from({ length: 3 }, () => `tool:${loop[0]?.id}`))
+    const mixed = [bash("Check types"), bash("List files"), bash("Commit"), bash("Push")]
+    expect(foldCallRows(mixed)[0]?.id).toBe(`tool:${mixed[0]?.id}`)
+  })
+
+  it("runs while a call runs, then states an interruption", () => {
+    const line = (...entries: FrontendToolEntry[]) => {
+      const [row] = foldCallRows(entries)
+      if (row?.kind !== "callLine") throw new Error("expected one line")
+      return row
+    }
+    const running = bash("Query facts", "pending")
+    expect(line(bash("Query facts", "interrupted"), running)).toMatchObject({ status: "active", running })
+    expect(line(running, bash("Query facts", "streaming")).running).toBeUndefined()
+    expect(line(bash("Query facts"), bash("Query facts", "interrupted"))).toMatchObject({ status: "interrupted", count: "×2" })
+    expect(line(bash("Query facts"), bash("Query facts")).status).toBe("completed")
+  })
+
+  it("lets a call join before its text arrives, so no row shows first and then folds", () => {
+    expect(texts([call("llm", {}, "completed", "gpt-6.2-sol"), call("llm", {}, "pending")])).toEqual(["Model Call gpt-6.2-sol ×2"])
+    const typed = (command: string) => call("bash", { command }, "streaming")
+    const log = [call("bash", { command: "git log --oneline" }), call("bash", { command: "git log --oneline" })]
+    expect(texts([...log, typed("git lo")])).toEqual(["Bash git log --oneline ×3"])
+    expect(texts([...log, typed("git status --sho")])).toEqual(["Bash git ×3"])
+    expect(texts([...log, typed("")])).toEqual(["Bash git log --oneline ×3"])
+  })
+
+  it("does not change what the heading counts", () => {
+    const entries = [...Array.from({ length: 50 }, () => bash("Query facts")), model("report one"), model("report two")]
+    expect(texts(entries)).toHaveLength(2)
+    expect(toolGroupSummaryParts(entries).commands).toBe(52)
   })
 })
 

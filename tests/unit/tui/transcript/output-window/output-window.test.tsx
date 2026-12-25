@@ -266,7 +266,7 @@ describe("OutputWindow", () => {
     const { result, setCommand } = await renderWindow(transcriptOf([
       ranBash("first-process", "bun run first"),
       ranBash("target-process", "bun run target"),
-    ]), 12, 60)
+    ]), 20, 60)
     const theme = resolveTheme(flywheelTheme, "dark")
     // The detail splits into highlighted spans; its last word names the call.
     const background = (text: string) => result.captureSpans().lines
@@ -309,7 +309,7 @@ describe("OutputWindow", () => {
       expect(result.captureCharFrame()).toContain("Ran 2 commands ▸")
       expect(result.captureCharFrame()).not.toContain("bun run target")
       await land(1, "target-process")
-      expect(result.captureCharFrame()).toMatch(/Ran[^]*bun run first[^]*bun run target/)
+      expect(result.captureCharFrame()).toMatch(/Ran[^]*bun run ×2 ▾[^]*bun run first[^]*bun run target/)
       expect(background("target")?.equals(theme.backgroundElement)).toBe(true)
       expect(background("first")?.equals(theme.backgroundElement)).toBe(false)
       expect(heldTimers.size).toBe(1)

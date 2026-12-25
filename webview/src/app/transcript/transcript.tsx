@@ -576,12 +576,12 @@ export function Transcript(props: { readonly phoneSelection?: boolean; readonly 
     }
   }
   const blockRow = (block: Accessor<PresentedWebBlock>, inlineTime = false) => createComponent(Block, mergeProps(blockProps(block, inlineTime), { get block() { return block() } }))
-  const toolPresentation: Parameters<typeof ToolGroupBlock>[0]["presentation"] = (entry, key, run) => {
+  const toolPresentation: Parameters<typeof ToolGroupBlock>[0]["presentation"] = (entry, key, line) => {
     const inputs = blockProps(entry)
     return createToolPresentation(mergeProps(inputs, {
       get entry() { return entry() },
       get disclosureId() { return key() },
-      get readRun() { return run?.() },
+      get line() { return line?.() },
     }))
   }
 

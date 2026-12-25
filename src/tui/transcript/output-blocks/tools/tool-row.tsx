@@ -30,7 +30,7 @@ import { processControlChunks, processorWaitChunks, rowProcessControl, rowWaitsF
 import { LIVE_EXECUTION_OUTPUT_TAIL_LIMIT, tailExecutionOutputLines, type ToolRenderEntry } from "../tool-entry-helpers.js"
 import { syntaxBodyStyledText } from "@tui/components/syntax-code.js"
 import { disclosedCommand, fileChangeDetail, fileChangeHeading, isShellMutationRunning, rowPresentation, rowWritePolicy, selectFileChangeBody } from "../../../../protocol/client/chat/transcript/file-change-body.js"
-import { mergeableRead, readRowLabel, readSummaryLabel } from "../../../../protocol/client/chat/transcript/tool-run-category.js"
+import { mergeableRead, readRowLabel, readSummaryLabel, type CallLine } from "../../../../protocol/client/chat/transcript/tool-run-category.js"
 import { splitLines } from "../markdown/format-token.js"
 import { liveExecutionOutput, toolRowBody } from "./tool-row-body.js"
 import { createVisibleFetch } from "./visible-fetch.js"
@@ -44,6 +44,10 @@ interface ToolRowProps {
   tool: ToolRenderEntry
   /** The shared heading owns disclosure. This row only toggles its preview. */
   readSection?: boolean
+  /** The row heads a line of calls that `tool` opened. The same row shows the
+   *  single call before, so it updates in place as calls join. Its owner
+   *  renders the calls of an open line below it. */
+  line?: { readonly shared: CallLine; readonly open: boolean; readonly toggle: () => void }
   streamingToolText?: StreamingToolTextById
   interrupted?: boolean
   connector?: string
@@ -67,8 +71,8 @@ interface ToolRowProps {
    *  withheld (contentOmittedLines > 0): invoked with the row's durable block
    *  identity while the row is expanded. */
   onHydrateBody?: (blockId: string) => void
-  /** Keep the containing run open when a reader opens a call. */
-  onOpenOutput?: () => void
+  /** Keep the rows that contain a call open when a reader opens or closes it. */
+  onToggleOutput?: (open: boolean) => void
   rowControls?: RowProcessControls
   /** The call's process runs where this row offers no control of it, as in a
    *  subagent card that reads its child session's processes. */
@@ -80,13 +84,16 @@ export function ToolRow(props: ToolRowProps) {
   const { theme } = themeCtx
   const navigateUri = useNavigateUri()
   const renderer = useRenderer()
-  const isInterrupted = () => props.tool.status === "interrupted" || (props.interrupted === true && props.tool.status !== "completed" && props.tool.status !== "error" && props.tool.status !== "blocked")
+  const isInterrupted = () => props.line ? !props.line.shared.reads && (props.line.shared.status === "interrupted" || (props.interrupted === true && props.line.shared.status === "active"))
+    : props.tool.status === "interrupted" || (props.interrupted === true && props.tool.status !== "completed" && props.tool.status !== "error" && props.tool.status !== "blocked")
 
   const navigableLinkUri = createMemo(() => props.tool.linkUri?.startsWith("flywheel://") ? props.tool.linkUri : undefined)
   const action = createMemo(() => getToolDisplay(props.tool.name).action)
   const isWrite = () => props.tool.fileChangeKind === "create" || action() === "file_write"
-  const activeProcessControl = () => rowProcessControl(props.rowControls, props.tool.id)
-  const active = createMemo(() => props.live === true || toolActivity(props.tool, toolProcess(props.rowControls?.status(), props.tool.id)).active)
+  /** The call whose process the row controls. An open line leaves that to the rows below it. */
+  const controlled = () => props.line === undefined ? props.tool : props.line.open ? undefined : props.line.shared.running
+  const activeProcessControl = () => rowProcessControl(props.rowControls, controlled()?.id)
+  const active = createMemo(() => props.line ? props.line.shared.status === "active" : props.live === true || toolActivity(props.tool, toolProcess(props.rowControls?.status(), props.tool.id)).active)
   const runningLine = () => isShellMutationRunning(props.tool, active())
   // A row that shows its call's summary shows the command it hides when it opens (PI-INTERACTION-198).
   const command = createMemo(() => props.hideOutput ? undefined : disclosedCommand(props.tool))
@@ -96,8 +103,8 @@ export function ToolRow(props: ToolRowProps) {
   const rowBody = createMemo(() => toolRowBody(props.tool, { hideOutput: props.hideOutput, streamingToolText: props.streamingToolText }))
   const authored = createMemo(() => rowBody().disclosesInvocation)
   const liveOutput = createMemo(() => authored() ? undefined : liveExecutionOutput(props.tool, props.streamingToolText))
-  const hasInlineInvocationBody = createMemo(() => rowBody().inline)
-  const hasExpandableOutput = createMemo(() => rowBody().expandable)
+  const hasInlineInvocationBody = createMemo(() => props.line === undefined && rowBody().inline)
+  const hasExpandableOutput = createMemo(() => props.line === undefined && rowBody().expandable)
   const identity = createMemo(() => rowBody().identity)
   const outputKey = createMemo(() => rowBody().key)
   // Disclosure lives in the transcript-scoped store (see block-disclosure.ts):
@@ -105,12 +112,16 @@ export function ToolRow(props: ToolRowProps) {
   // output the user left disclosed.
   const disclosure = useBlockDisclosure()
   const reportWatch = useContext(WatchVisibilityContext)
-  const landingBackground = useLandingBackground(() => [props.tool.id])
+  const landingBackground = useLandingBackground(() => props.line === undefined ? [props.tool.id] : props.line.open ? [] : props.line.shared.members.map(member => member.id))
   const outputExpanded = () => props.readSection || (disclosure.disclosure(outputKey()) ?? !!props.tool.personShell)
   const contentKey = () => `${identity()}#content`
   const contentExpanded = () => disclosure.disclosure(contentKey()) === true
   const presentation = createMemo(() => {
     const tool = props.tool
+    if (props.line) {
+      const { presentation: shared, reads } = props.line.shared
+      return reads || tool.presentation.summary === undefined ? shared : { ...shared, summary: shared.detail }
+    }
     if (tool.watchCommand) return tool.presentation
     if (!mergeableRead(tool)) {
       const row = rowPresentation(tool, active())
@@ -170,10 +181,11 @@ export function ToolRow(props: ToolRowProps) {
   })
 
   const handleHeaderClick = () => {
+    if (props.line) return props.line.toggle()
     if (hasExpandableOutput()) {
       const open = !outputExpanded()
       batch(() => {
-        if (open) props.onOpenOutput?.()
+        props.onToggleOutput?.(open)
         disclosure.setDisclosure(outputKey(), open)
       })
       return
@@ -182,7 +194,7 @@ export function ToolRow(props: ToolRowProps) {
     if (uri && navigateUri) navigateUri(uri)
   }
 
-  const isClickable = () => !props.readSection && (hasExpandableOutput() || navigableLinkUri() != null)
+  const isClickable = () => props.line !== undefined || !props.readSection && (hasExpandableOutput() || navigableLinkUri() != null)
   // Nested rows light their connector. A standalone Watch has no connector
   // and uses the same background as the other top-level entries.
   const toggle = useUnifiedToggle(isClickable, handleHeaderClick, () => hasExpandableOutput() && outputExpanded(), (event) => controlAt(event) !== undefined || hitsDrawnContent(event))
@@ -203,16 +215,18 @@ export function ToolRow(props: ToolRowProps) {
   })
 
   const bodyChunks = createMemo(() => {
+    const line = props.line
     const chunks = toolBodyChunks({ ...props.tool, presentation: presentation() }, theme, {
+      line: line !== undefined,
       interrupted: isInterrupted(),
       active: active(),
       runningLine: runningLine(),
       // Inline invocation rows carry their chevron after the source body;
       // disclosure-only invocation rows use the ordinary header chevron.
-      expandable: !props.readSection && hasExpandableOutput() && !hasInlineInvocationBody(),
-      expanded: outputExpanded(),
+      expandable: line !== undefined || (!props.readSection && hasExpandableOutput() && !hasInlineInvocationBody()),
+      expanded: line?.open ?? outputExpanded(),
       hovered: toggle.hovered(),
-      linkUri: navigableLinkUri(),
+      linkUri: line ? undefined : navigableLinkUri(),
     }, compactMutationDetail())
     // Hover lights the plain-text chunks alongside the rail and chevron;
     // warnings, muted errors and shell highlights keep their colors.
@@ -257,16 +271,30 @@ export function ToolRow(props: ToolRowProps) {
     const rail = props.continuationConnector ?? (props.connector && toggle.hovered() ? "│" : undefined)
     return rail ? [railChunk(rail)] : []
   })
+  /** The count of a line, then what its rows end with. A narrow row cuts the
+   *  shared text first, then the ending, and never the count. */
+  const lineCountChunks = (room: number): TextChunk[] => {
+    const { count, ending } = props.line?.shared ?? {}
+    if (count === undefined) return []
+    const text = (part: string) => {
+      const chunk = stFg(toggle.hovered() ? theme.textBright : theme.text)(part)
+      return isInterrupted() ? stStrike(chunk) : chunk
+    }
+    const counted = text(bodyChunks().detail.length > 0 ? ` ${count}` : count)
+    return [counted, ...(ending ? truncateChunks([text(` ${ending}`)], Math.max(0, room - chunkDisplayWidth([counted])), stFg(theme.textMuted)("…")) : [])]
+  }
   const rowChunks = createMemo(() => {
     const avail = Math.max(0, props.availWidth - (props.padLeft ?? 1))
     const body = bodyChunks()
     const suffix = [...body.suffix]
-    if (!isInterrupted() && rowWaitsForProcessor(props.rowControls, props.tool)) suffix.push(...processorWaitChunks(theme))
+    const process = controlled()
+    if (!isInterrupted() && process && rowWaitsForProcessor(props.rowControls, process)) suffix.push(...processorWaitChunks(theme))
     const control = activeProcessControl()
     if (control !== undefined) suffix.push(...processControlChunks(theme, control.label))
     if (avail === 0) return []
-    const wrapped = isRefusedLaunchEntry(props.tool)
-      ? [...truncateChunks([...prefixChunks(), ...body.detail].map(singleLineChunk), avail - chunkDisplayWidth(suffix), stFg(theme.textMuted)("…")), ...suffix]
+    const count = lineCountChunks(avail - chunkDisplayWidth(prefixChunks()) - chunkDisplayWidth(suffix))
+    const wrapped = props.line || isRefusedLaunchEntry(props.tool)
+      ? [...truncateChunks([...prefixChunks(), ...body.detail].map(singleLineChunk), avail - chunkDisplayWidth(count) - chunkDisplayWidth(suffix), stFg(theme.textMuted)("…")), ...count, ...suffix]
       : wrapToolRowChunks(prefixChunks(), body.detail, avail, continuationChunks(), props.tool.runCategoryOverride === "execute" ? 2 : undefined, suffix)
     // When the hover rail continues below this row's first line (wrapped
     // continuation lines, or an expanded output body), a terminating corner
@@ -467,7 +495,7 @@ function singleLineChunk(chunk: TextChunk): TextChunk {
 function toolBodyChunks(
   tool: ToolRenderEntry,
   theme: TuiTheme,
-  state: { interrupted: boolean; active: boolean; runningLine: boolean; expandable: boolean; expanded: boolean; hovered: boolean; linkUri: string | undefined },
+  state: { line: boolean; interrupted: boolean; active: boolean; runningLine: boolean; expandable: boolean; expanded: boolean; hovered: boolean; linkUri: string | undefined },
   detailFallback: string | undefined,
 ) {
   // A running shell mutation's detail is a status line, and a summary shown in
@@ -488,7 +516,7 @@ function toolBodyChunks(
       ? theme.error : tool.exitCode === 0 ? theme.success : theme.textMuted
     status.push(stFg(color)(` ·\u00a0${label.replace(" ", "\u00a0")}`))
     if (tool.executionCwd) status.push(stFg(theme.textMuted)(` ·\u00a0${tool.executionCwd}`))
-  } else if (!watch?.outcome) {
+  } else if (!watch?.outcome && !state.line) {
     // The one line of a refused launch keeps its chevron whole, so its reason
     // joins the detail, which the width cuts (PI-INTERACTION-224).
     appendToolExitAndError(isRefusedLaunchEntry(tool) ? detail : status, tool, theme)

@@ -184,7 +184,7 @@
 .block.system.watch .watch-head-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .block.system.watch .watch-counts { flex: 0 0 auto; white-space: pre; margin-left: calc(-1 * var(--fw-s2)); }
 .tool-head [data-watch-tool] .watch-counts { flex: none; font-variant-numeric: tabular-nums; }
-.tool-head:has([data-watch-tool]) > .tool-actions { position: static; padding-left: 0; }
+.tool-head:is(.line-head, :has([data-watch-tool])) > .tool-actions { position: static; padding-left: 0; }
 .watch-outcome { padding-left: var(--fw-gutter); overflow-wrap: anywhere; font-size: var(--fw-text-sm); }
 .block.assistant::before,
 .block.system::before {
@@ -326,14 +326,16 @@ pre.code.tool-command { white-space: pre-wrap; overflow-wrap: anywhere; }
 .tool.compact .chevron { height: 1lh; }
 .tool.compact .tool-detail { white-space: nowrap; flex: 1; }
 .tool.compact .tool-detail:has(.tool-file-link) { overflow-x: auto; text-overflow: clip; }
-.group-body > .tool.read-continuation::before { height: 100%; }
-.group-body > .tool.read-continuation::after { content: none; }
-.read-continuation:not(.open) > .tool-head { display: none; }
-.read-continuation > .tool-head > .inline-time { position: absolute; right: 0; top: var(--fw-s1); background: var(--fw-bg); pointer-events: none; }
+.group-body > .tool:is(.line-continuation, .line-call)::before { height: 100%; }
+.group-body > .tool:is(.line-continuation, .line-call):not(:has(> .line-head))::after { content: none; }
+/* The calls of an open line sit one step inside its heading, and the rail passes them. */
+.tool.line-call > :not(.line-head) { margin-left: var(--fw-gutter); }
+.line-continuation:not(.open) > .tool-head { display: none; }
+.line-continuation > .tool-head > .inline-time { position: absolute; right: 0; top: var(--fw-s1); background: var(--fw-bg); pointer-events: none; }
 .file-heading .tool-title, .tool.compact .tool-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 60%; }
 /* A date and duration can consume an entire editor pane. */
 @container pane (width < 40rem) {
-  .file-heading > .tool-head > .inline-time, .tool.compact > .disclosure > .inline-time {
+  .file-heading > .tool-head > .inline-time, .line-head > .inline-time, .tool.compact > .disclosure > .inline-time {
     position: absolute;
     top: var(--fw-s1);
     right: 0;
@@ -342,8 +344,16 @@ pre.code.tool-command { white-space: pre-wrap; overflow-wrap: anywhere; }
   }
 }
 
+/* The heading of a line stays on one line. The shared text gives up its width first, and the count never does. */
+.line-head .tool-title, .line-head .line-ending { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.line-head .tool-detail { flex-shrink: 100000; }
+.line-count { flex: none; font-variant-numeric: tabular-nums; }
+.line-ending { color: color-mix(in srgb, var(--fw-fg) 75%, var(--fw-fg-muted)); font-family: var(--fw-font-mono); font-size: var(--fw-text-sm); }
+.line-ending.tool-summary { font-family: var(--fw-font); }
+
 .tool.execute-summary .disclosure, .tool.handoff .disclosure { align-items: flex-start; }
-.tool.execute-summary .tool-detail {
+.tool.execute-summary .chevron { height: 1lh; }
+.tool.execute-summary > .tool-head:not(.line-head) .tool-detail, .tool.compact.execute-summary .tool-detail {
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
@@ -569,7 +579,7 @@ pre.code.tool-command { white-space: pre-wrap; overflow-wrap: anywhere; }
       padding-inline-end: var(--fw-s1);
     }
     .group-body > .tool.chain::after { top: calc(var(--fw-s4) + 1px); bottom: 0; }
-    .group-body > .tool.chain:not(.read-continuation)::before { height: calc(var(--fw-s2) - 1px); }
+    .group-body > .tool.chain:not(.line-continuation, .line-call)::before { height: calc(var(--fw-s2) - 1px); }
     .group-body > .tool .tool-body { padding-inline-start: calc(var(--fw-gutter) - var(--fw-s1)); }
     .file-heading .tool-file-path { padding: 0; color: var(--fw-fg); }
     .file-heading .tool-body pre.code { margin-block: 0; padding: var(--fw-s2); }

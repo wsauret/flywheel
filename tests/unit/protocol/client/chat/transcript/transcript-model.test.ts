@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test"
 import type { FrontendOutputBlock, FrontendToolEntry } from "../../../../../../src/protocol/runtime/app-service-types.js"
 import type { ToolAction } from "../../../../../../src/infra/definitions/workflow/workflow-types.js"
-import { foldReadRuns, readRowLabel, toolGroupSummaryParts, toolRunCategoryFor } from "../../../../../../src/protocol/client/chat/transcript/tool-run-category.js"
+import { foldCallRows, readRowLabel, toolGroupSummaryParts, toolRunCategoryFor } from "../../../../../../src/protocol/client/chat/transcript/tool-run-category.js"
 import { closesToolStretch, foldTranscript, stretchKey, toolActivity, toolGroupView, waitsForProcessor, type TranscriptModel } from "../../../../../../src/protocol/client/chat/transcript/transcript-model.js"
 import { rowHeadline, rowPresentation } from "../../../../../../src/protocol/client/chat/transcript/file-change-body.js"
 import { OutputProjector } from "../../../../../../src/infra/substrate/output/projector/output-projector.js"
@@ -435,12 +435,12 @@ describe("toolGroupView", () => {
   })
 })
 
-describe("foldReadRuns", () => {
+describe("foldCallRows", () => {
   it("merges two or more consecutive reads by one tool into a row naming each file by its basename", () => {
-    const rows = foldReadRuns([read("r1", 100, "/p/a.ts:1-8"), read("r2", 110, "C:\\src\\b.ts:15+"), search("s1", 120), read("r3", 130, "/p/c.ts")])
-    expect(rows.map((row) => row.kind)).toEqual(["readRun", "tool", "tool"])
+    const rows = foldCallRows([read("r1", 100, "/p/a.ts:1-8"), read("r2", 110, "C:\\src\\b.ts:15+"), search("s1", 120), read("r3", 130, "/p/c.ts")])
+    expect(rows.map((row) => row.kind)).toEqual(["callLine", "tool", "tool"])
     const merged = rows[0]
-    if (merged?.kind !== "readRun") throw new Error("expected a merged read run")
+    if (merged?.kind !== "callLine") throw new Error("expected a merged read run")
     expect(merged.presentation).toEqual({ name: "read", detail: "a.ts, b.ts" })
     expect(merged.status).toBe("completed")
     expect(merged.members.map((member) => member.id)).toEqual(["r1", "r2"])
@@ -453,19 +453,19 @@ describe("foldReadRuns", () => {
     const file = read("r1", 120)
     const lookup = tool("r3", "read", "search", 140)
     const last = read("r4", 150)
-    const rows = foldReadRuns([unnamed, skill, { ...skill, id: "k3", presentation: { name: "skill", detail: "uat" } }, file, lookup, last])
-    expect(rows).toEqual([unnamed, expect.objectContaining({ kind: "readRun", presentation: { name: "skill", detail: "ship/guide, uat" } }), file, lookup, last])
+    const rows = foldCallRows([unnamed, skill, { ...skill, id: "k3", presentation: { name: "skill", detail: "uat" } }, file, lookup, last])
+    expect(rows).toEqual([unnamed, expect.objectContaining({ kind: "callLine", presentation: { name: "skill", detail: "ship/guide, uat" } }), file, lookup, last])
   })
   it("is active while a member still runs and carries the first error", () => {
-    const active = foldReadRuns([read("r1", 100, "/p/a.ts"), read("r2", 110, "/p/b.ts", "pending")])
-    expect(active[0]?.kind === "readRun" ? active[0].status : undefined).toBe("active")
-    const failed = foldReadRuns([read("r1", 100, "/p/a.ts", "error"), read("r2", 110, "/p/b.ts")])
-    expect(failed[0]).toMatchObject({ kind: "readRun", status: "error", errorMessage: "failed" })
+    const active = foldCallRows([read("r1", 100, "/p/a.ts"), read("r2", 110, "/p/b.ts", "pending")])
+    expect(active[0]?.kind === "callLine" ? active[0].status : undefined).toBe("active")
+    const failed = foldCallRows([read("r1", 100, "/p/a.ts", "error"), read("r2", 110, "/p/b.ts")])
+    expect(failed[0]).toMatchObject({ kind: "callLine", status: "error", errorMessage: "failed" })
   })
   it("folds an eager read before its filename arrives", () => {
     const eager: FrontendToolEntry = { ...tool("r3", "read", "file_read", 120, "streaming", "") }
-    const rows = foldReadRuns([read("r1", 100, "/p/a.ts"), read("r2", 110, "/p/b.ts"), eager])
+    const rows = foldCallRows([read("r1", 100, "/p/a.ts"), read("r2", 110, "/p/b.ts"), eager])
     expect(rows).toHaveLength(1)
-    expect(rows[0]).toMatchObject({ kind: "readRun", status: "active", presentation: { detail: "a.ts, b.ts, " } })
+    expect(rows[0]).toMatchObject({ kind: "callLine", status: "active", presentation: { detail: "a.ts, b.ts, " } })
   })
 })
