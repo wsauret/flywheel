@@ -173,6 +173,31 @@ export async function imageDimensions(base64: string): Promise<{ readonly width:
   }
 }
 
+/** The first column and the first row in which a pixel reaches the highest opacity of the picture, which is where a
+ *  window starts inside its transparent shadow. Both are 0 without an alpha channel. Undefined when sharp cannot load or
+ *  cannot read the bytes. */
+export async function firstOpaquePixel(bytes: Buffer): Promise<{ readonly left: number; readonly top: number } | undefined> {
+  const sharp = await loadSharp();
+  if (!sharp) return undefined;
+  try {
+    const { hasAlpha } = await sharp(bytes).metadata();
+    if (!hasAlpha) return { left: 0, top: 0 };
+    const { data, info: { width } } = await sharp(bytes).extractChannel("alpha").raw().toBuffer({ resolveWithObject: true });
+    // Nearly every window has fully opaque pixels, which a native search finds without a pass over millions of pixels.
+    const highest = data.includes(255) ? 255 : data.reduce((most, opacity) => Math.max(most, opacity), 0);
+    const top = Math.floor(data.indexOf(highest) / width);
+    let left = width;
+    // Only a column before the best one so far can improve it.
+    for (let row = top * width; row < data.length && left > 0; row += width) {
+      const column = data.subarray(row, row + left).indexOf(highest);
+      if (column >= 0) left = column;
+    }
+    return { left, top };
+  } catch {
+    return undefined;
+  }
+}
+
 interface Candidate { readonly data: Buffer; readonly mimeType: string; readonly width: number; readonly height: number }
 
 async function fitImage(sharp: SharpFactory, inputBuf: Buffer, maxBytes: number, base64?: string): Promise<ResizedImage | UnreadableImage> {

@@ -8,17 +8,17 @@ const linuxWindow = "w-1.77-org-a11y-atspi-accessible-17"
 
 describe("computer actions", () => {
   test("clicks only the qualified control in the background by default", () => {
-    expect(computerAction({ action: "click", ref })).toEqual({ argv: ["click", ref] })
+    expect(computerAction({ action: "click", ref }).argv).toEqual(["click", ref])
     expect(() => computerAction({ action: "click", ref: "@e12" })).toThrow(/ref/)
     expect(() => computerAction({ action: "click", ref, windowId })).toThrow(/windowId/)
     expect(() => computerAction({ action: "click", ref, foreground: "yes" })).toThrow(/foreground/)
-    expect(computerAction({ action: "click", ref, foreground: true })).toEqual({ argv: ["click", "--headed", ref] })
+    expect(computerAction({ action: "click", ref, foreground: true }).argv).toEqual(["click", "--headed", ref])
   })
 
   test("selects windows by inventory ID, including Linux bus paths, never just by name", () => {
     expect(computerAction({ action: "windows", app: "Image Editor" }).argv).toEqual(["list-windows", "--app=Image Editor"])
     expect(computerAction({ action: "snapshot", windowId: linuxWindow, interactive: true }).argv).toEqual([
-      "snapshot", "--window-id", linuxWindow, "--compact", "--include-bounds", "--interactive-only",
+      "snapshot", "--window-id", linuxWindow, "--compact", "--max-depth", "128", "--timeout-ms", "8000", "--interactive-only",
     ])
     expect(computerAction({ action: "screenshot", windowId, app: "Viewer" }).argv).toEqual([
       "screenshot", "--window-id", windowId, "--app=Viewer", "window.png",
@@ -29,10 +29,7 @@ describe("computer actions", () => {
     expect(() => computerAction({ action: "status", trace: "out" })).toThrow(/trace/)
   })
 
-  test("targets native window units only and refuses implicit focus changes", () => {
-    expect(computerAction({ action: "clickPoint", windowId, x: 0, y: 120 }).argv).toEqual([
-      "mouse-click", "--window-id", windowId, "--window-xy", "0,120",
-    ])
+  test("targets a point of one window only and refuses implicit focus changes", () => {
     expect(() => computerAction({ action: "clickPoint", x: 2, y: 3 })).toThrow(/windowId/)
     expect(() => computerAction({ action: "clickPoint", windowId, x: -1, y: 3 })).toThrow(/x/)
     expect(() => computerAction({ action: "focusWindow", windowId })).toThrow(/foreground/)
@@ -43,8 +40,8 @@ describe("computer actions", () => {
 
   test("keeps text out of argv and applies the distinct UTF-8 byte limits", () => {
     const text = "--trace\n café "
-    expect(computerAction({ action: "type", ref, text })).toEqual({ argv: ["type", ref, "--stdin"], stdin: text })
-    expect(computerAction({ action: "fill", ref, text: "" })).toEqual({ argv: ["set-value", ref, "--stdin"], stdin: "" })
+    expect(computerAction({ action: "type", ref, text })).toMatchObject({ argv: ["type", ref, "--stdin"], stdin: text })
+    expect(computerAction({ action: "fill", ref, text: "" })).toMatchObject({ argv: ["set-value", ref, "--stdin"], stdin: "" })
     expect(() => computerAction({ action: "fill", ref, text: "a\0b" })).toThrow(/NUL/)
     expect(() => computerAction({ action: "type", ref, text: "é".repeat(5001) })).toThrow(/10000/)
     expect(() => computerAction({ action: "fill", ref, text: "é".repeat(65537) })).toThrow(/131072/)

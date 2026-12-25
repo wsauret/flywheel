@@ -270,9 +270,10 @@ describe("runtime tool exposure contract", () => {
      *  the conversation, or can outlast a script states `directOnly`: from a script it would report success and do
      *  nothing, or be cut. A new tool fails here until one of these lists names it. */
     const everyCall = ["ask_user", "handoff", "change_directory", "code", "subagent", "workflow", "benchmark", "run_experiment", "init_experiment", "generate_image"];
-    const someCalls = new Map([["process.native", ["wait", "resume"]], ["message_session", ["wait: true"]], ["artifact", ["watch on: true"]], ["skill", ["child-run"]]]);
+    const someCalls = new Map([["process.native", ["wait", "resume"]], ["message_session", ["wait: true"]], ["artifact", ["watch on: true"]], ["skill", ["child-run"]],
+      ["computer", ["click", "focus", "check", "uncheck", "clickPoint", "type", "fill", "select", "scroll", "press", "focusWindow"]]]);
     const scriptable = [
-      "apply_patch", "bash", "checkpoint_decide", "checkpoint_read", "checkpoint_replace", "computer", "definition_overrides", "edit",
+      "apply_patch", "bash", "checkpoint_decide", "checkpoint_read", "checkpoint_replace", "definition_overrides", "edit",
       "ios_simulator", "list", "list_sessions", "log_experiment", "memory", "models", "papercut_dispose", "papercut_log", "read",
       "recall", "search", "skill_manage", "web", "write",
     ];

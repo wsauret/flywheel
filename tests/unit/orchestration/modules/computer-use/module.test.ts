@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test"
+import { describe, expect, spyOn, test } from "bun:test"
 import { join } from "node:path"
 import { callerToolGrant } from "../../../../../src/orchestration/agent-runtime/tools/dispatch/tool-exposure-planner.js"
 import { prepareToolCall, executePreparedTool } from "../../../../../src/orchestration/agent-runtime/tools/dispatch/tool-dispatch.js"
@@ -7,6 +7,7 @@ import { startModulePolicy } from "../../../../../src/orchestration/config/polic
 import { moduleProtocolRows } from "../../../../../src/orchestration/module-contract/module-catalog.js"
 import { composeRealmModuleSnapshot } from "../../../../../src/orchestration/module-contract/module-composition.js"
 import { decodeModuleState } from "../../../../../src/orchestration/config/module-descriptor.js"
+import * as assets from "../../../../../src/infra/platform/native-assets.js"
 import { computerUseModule } from "../../../../../src/orchestration/modules/computer-use/module.js"
 import { MODULE_PRESETS } from "../../../../../src/protocol/runtime/module-ids.js"
 import { temporaryDirectories } from "../../../../helpers/directories.js"
@@ -70,6 +71,23 @@ describe("Computer use", () => {
     }
     expect(capabilities.admissions).toEqual([])
     expect(calls).toHaveLength(0)
+  })
+
+  test("refuses an action beside another call of its message and lets a reading run there", async () => {
+    using _path = spyOn(assets, "agentDesktopPath").mockReturnValue("/scratch/automation/program")
+    const { run, calls } = fakeOwnedCommandRunner()
+    const tool = computerUseModule.runtime.create({ runOwnedCommand: run, capabilityAccess: capabilityAccessHolding(["computer-use"]) })
+    if (!tool) throw new Error("missing computer tool")
+    const shared = makeContext({ messageCallCount: () => 2 })
+    expect(await tool.execute({ action: "press", windowId: "w-42", key: "return" }, shared)).toEqual({
+      outcome: "error",
+      content: "Nothing was sent. An action must be the only call of its message, so that you see its effect before you choose the next one. Call it again alone.",
+    })
+    expect(calls).toHaveLength(0)
+    await tool.execute({ action: "windows" }, shared)
+    expect(calls).toHaveLength(1)
+    await tool.execute({ action: "press", windowId: "w-42", key: "return" }, makeContext({ messageCallCount: () => 1 }))
+    expect(calls.some(({ command }) => command[1] === "press")).toBe(true)
   })
 
   test("refuses a new desktop action on a request planned before a disable", async () => {

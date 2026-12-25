@@ -68,7 +68,7 @@ With a Claude sign-in other than a setup token, a person can ask Flywheel to bui
 
 ## PI-CAP-025: Computer use controls open apps
 
-From any client, an agent with Computer use can inspect and operate open apps on the computer serving the project. It works in the background unless the person explicitly requests foreground interaction. If an operation is unavailable, the agent explains why and what the person can do.
+From any client, an agent with Computer use can inspect and operate open apps on the computer serving the project. It takes one action at a time, and each action shows it what changed in the window before it chooses the next one. It works in the background unless the person explicitly requests foreground interaction. If an operation is unavailable, the agent explains why and what the person can do.
 
 ## PI-CAP-026: Computer use explains desktop access
 
