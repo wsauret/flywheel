@@ -1,0 +1,51 @@
+src/tui/hooks/create-launch-state.ts
+  s_e2ad13debb3f47::t_187705619aa619 8
+src/tui/hooks/create-tab-closer.ts
+  s_e2ad13debb3f47::t_ccf8f3af586089 8
+src/tui/hooks/create-tabs.ts
+  s_e2ad13debb3f47::t_9f529c2e4dfd5f 7
+src/tui/hooks/foreground/session-activation.ts
+  s_e2ad13debb3f47::t_9d33c0538a6f09 5
+src/tui/hooks/sessions/create-session-creator.ts
+  s_e2ad13debb3f47::t_16fd888f7a97f8 9
+src/tui/shell/shell-navigation.ts
+  s_e2ad13debb3f47::t_d8f728052d8015 14
+src/tui/shell/shell-places.ts
+  s_e2ad13debb3f47::t_ddde46631f47d3 8-9,26
+src/tui/shell/terminal/terminal-navigation.ts
+  s_e2ad13debb3f47::t_3d5da54176e533 3
+tests/helpers/terminal-places.ts
+  s_e2ad13debb3f47::t_6e00ce536312a7 2
+tests/unit/tui/chat-default-landing.test.ts
+  s_e2ad13debb3f47::t_c1f934a328c149 16
+tests/unit/tui/components/composer/prompt-area-draft.test.ts
+  s_e2ad13debb3f47::t_22e578dfaf04b2 13
+tests/unit/tui/hooks/create-launch-state.test.ts
+  s_e2ad13debb3f47::t_bb2eb2e7d3d9d1 6
+tests/unit/tui/hooks/create-tab-closer.test.ts
+  s_e2ad13debb3f47::t_49b1c191c8c6aa 7
+tests/unit/tui/hooks/create-tabs.test.ts
+  s_e2ad13debb3f47::t_d1fd7e1a182840 14
+tests/unit/tui/hooks/foreground/session-activation.test.ts
+  s_e2ad13debb3f47::t_de34b118ad098d 8
+tests/unit/tui/hooks/sessions/create-session-creator.test.ts
+  s_e2ad13debb3f47::t_8d7f66f163e021 8
+tests/unit/tui/terminal/terminal-places.test.ts
+  s_e2ad13debb3f47::t_c401ca9b74072a 4-5
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "b2c5a03c5d6ea5f27c3e17d209933cea0297066b",
+  "prompts": {},
+  "sessions": {
+    "s_e2ad13debb3f47": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "chat",
+        "model": "m1"
+      },
+      "human_author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
