@@ -147,17 +147,3 @@ export function trailingAlternatingMessage(messages: readonly ConversationMessag
   }
   return undefined;
 }
-
-/** The text of the labeled runtime notices after the last assistant message, in history order: the input of the next
- *  request that a route may deliver with the parked tool results. Empty when the tail holds none. */
-export function trailingRuntimeNotices(messages: readonly ConversationMessage[]): readonly string[] {
-  const notices: string[] = [];
-  for (let index = messages.length - 1; index >= 0; index -= 1) {
-    const message = messages[index];
-    if (message === undefined || message.kind === "assistant") break;
-    if (message.kind === "user" && message.runtimeNotice === true) {
-      notices.unshift(typeof message.content === "string" ? message.content : message.content.map((block) => block.type === "text" ? block.text : "").join(""));
-    }
-  }
-  return notices;
-}

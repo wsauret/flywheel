@@ -7,6 +7,7 @@ import { createEventStoreWriterLane } from "../../../../../src/infra/substrate/s
 import { asAsyncEventReadSurface, asAsyncEventWriter, type EventStoreAppend, type FactQuery, type LocalSqliteEventStore, type StoredFact } from "../../../../../src/infra/substrate/store/event-store-types.js"
 import { createSqliteEventStore } from "../../../../../src/infra/substrate/store/sqlite-event-store.js"
 import { tokenCountingPolicy } from "../../../../../src/orchestration/agent-runtime/compaction/token-counter.js"
+import { transportHistory } from "../../../../../src/orchestration/agent-runtime/llm/history/provider-history.js"
 import { renderSystemPrompt, SYSTEM_PROMPT_SEPARATOR } from "../../../../../src/orchestration/agent-runtime/llm/system-prompt-tiers.js"
 import { OPENAI_RESPONSES_TOOL_PRESENTATION } from "../../../../../src/orchestration/agent-runtime/llm/provider-description.js"
 import { FUNCTION_TOOL_PRESENTATION, type ProviderStreamEvent, type StreamOptions, type ToolPresentation } from "../../../../../src/orchestration/agent-runtime/llm/types.js"
@@ -136,7 +137,7 @@ test("the parts are what the model received, and their sizes add up to the heade
     const messages = [...partsOf(request, "added"), ...partsOf(request, "conversation")]
     expect(messages).toHaveLength(sent.messages.length)
     const shown = await Promise.all(sent.messages.map((_, index) => textOf(chat.view, request, `message:${index}`)))
-    expect(shown).toEqual(sent.messages.map(({ content }) => typeof content === "string" ? content : ""))
+    expect(shown).toEqual(transportHistory(sent.messages).map(({ content }) => typeof content === "string" ? content : ""))
     expect(partsOf(request, "conversation").map(({ name }) => name)).toEqual(["You"])
   } finally {
     await chat.close()
@@ -242,6 +243,30 @@ test("each text is masked as the transcript masks it, so only what the person ty
     expect(await textOf(chat.view, request, added?.id ?? "")).toBe("A script printed [redacted secret]")
     expect(await textOf(chat.view, request, "reasoning")).toBe("The key is [redacted secret]")
     expect(await textOf(chat.view, request, "part:AGENTS.md instructions")).toContain("Deploy with [redacted secret].")
+  } finally {
+    await chat.close()
+  }
+})
+
+test("a reminder keeps its name, and each text shows the tag as it was sent", async () => {
+  const chat = await chatOver([
+    { kind: "user", content: "Plan it", origin: "human" },
+    { kind: "user", content: '<system-reminder mode="plan" state="on">\nPlan first.\n</system-reminder>', origin: "system" },
+    { kind: "user", content: '<system-reminder prompt-part="AGENTS.md instructions">\nNew rules.\n</system-reminder>', origin: "system", framing: "turn-context" },
+    { kind: "assistant", content: "Planned." },
+  ])
+  try {
+    await chat.send("What is <system-reminder>?")
+    const request = await latest(chat.view)
+    const added = partsOf(request, "added")
+    const mode = added.find(({ name }) => name === "Mode reminder: plan")
+    const update = added.find(({ name }) => name === "Update of AGENTS.md instructions")
+    const question = partsOf(request, "conversation").at(-1)
+    expect(await textOf(chat.view, request, mode?.id ?? "")).toBe("<system-reminder>\nPlan first.\n</system-reminder>")
+    expect(await textOf(chat.view, request, update?.id ?? "")).toBe("<system-reminder>\nNew rules.\n</system-reminder>")
+    expect(question?.name).toBe("You")
+    expect(await textOf(chat.view, request, question?.id ?? "")).toBe("What is &lt;system-reminder>?")
+    expect(sum(request)).toBe(request.total)
   } finally {
     await chat.close()
   }

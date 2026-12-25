@@ -50,8 +50,10 @@ describe("session side questions", () => {
     f.source(source)
     await f.host.ask("what is happening?")
     await f.started
-    expect(f.runs[0]!.messages).toHaveLength(29)
-    expect(f.runs[0]!.messages.at(-2)).toEqual({
+    // The source with its closed call, then the reminder and the question, each as an entry of its own.
+    expect(f.runs[0]!.messages).toHaveLength(30)
+    expect(f.runs[0]!.messages.at(-1)).toEqual({ kind: "user", origin: "human", content: "what is happening?" })
+    expect(f.runs[0]!.messages.at(-3)).toEqual({
       kind: "toolResult", toolUseId: "live", content: [{ type: "text", text: "The main conversation has not received the result of this call yet, so a side question cannot read it." }],
     })
     expect(source).toEqual(before)

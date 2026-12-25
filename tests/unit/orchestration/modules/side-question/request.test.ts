@@ -4,6 +4,7 @@ import type { AgentOptions, AgentRunResult } from "../../../../../src/orchestrat
 import { createChatRunnerLifecycle } from "../../../../../src/orchestration/chat/lifecycle/runner-lifecycle.js"
 import { ChatSessionState } from "../../../../../src/orchestration/chat/types.js"
 import { sideQuestionHost } from "../../../../../src/orchestration/modules/side-question/host.js"
+import { lowerProviderHistory } from "../../../../../src/orchestration/agent-runtime/llm/history/provider-history.js"
 import { composeFirstPartyModules } from "../../../../../src/orchestration/module-contract/module-composition.js"
 import { askUserStub, createTestChatSessionDeps, outputSessionStub } from "../../chat/_chat-session-agent-runtime-fixtures.js"
 import { createChatSession } from "../../../../../src/orchestration/chat/session.js"
@@ -134,7 +135,7 @@ test.each(["answer", "unsolicited", "refusal", "no-provider"] as const)("the rea
   const before = (await deps.treeWriter.captureLiveContext()).messages
   const chat = createChatSession({ onError: () => {}, onEnded: () => {} }, deps)
   const host = chat.chatModuleHosts.get(sideQuestionHost)!
-  await host.ask("question")
+  await host.ask("Why is </system-reminder> here?")
   await host.settled()
   if (scenario === "no-provider") {
     expect(calls).toEqual([])
@@ -150,6 +151,12 @@ test.each(["answer", "unsolicited", "refusal", "no-provider"] as const)("the rea
   expect(calls[0]!.tools.map((tool) => tool.name)).toContain("bash")
   expect(JSON.stringify(calls[0]!.messages)).toContain("Call no tools. Every tool call is refused; answer in text.")
   expect(calls[0]!.messages[0]).toEqual(before[0])
+  // The reminder is Flywheel's own entry before the person's question, so only its tag reaches the model unquoted.
+  const wire = lowerProviderHistory(calls[0]!.messages, { sharedHost: false, accessProvider: "openai_api", provider: "openai", api: "openai-responses", model: "fresh-model" }).map(({ content }) => content)
+  const asked = wire.indexOf("Why is &lt;/system-reminder> here?")
+  expect(asked).toBeGreaterThan(0)
+  expect(wire[asked - 1]).toStartWith("<system-reminder>The user asked the question below on the side.")
+  expect(wire[asked - 1]).toEndWith("</system-reminder>")
   const quoted = calls[0]!.messages[1]
   if (quoted?.kind !== "assistant" || typeof quoted.content === "string") throw new Error("Expected quoted source operation")
   const block = quoted.content[0]

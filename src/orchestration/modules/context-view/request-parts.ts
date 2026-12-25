@@ -178,6 +178,9 @@ async function messageParts(recorded: readonly ConversationMessage[], moved: Mov
     if (message.kind === "user" && (message.origin === "system" || message.framing !== undefined)) return { group: "added", name: addedName(message) }
     return { group: "conversation", name: "You", typed: true }
   }
+  // The reminders go out without the attributes that name them, so the recorded entry names each part. The lowering
+  // keeps every user entry in its order and adds only a last one of its own.
+  const recordedUsers = recorded.filter((message) => message.kind === "user").values()
   return [
     ...reasoning.exists ? [{
       id: "reasoning", group: "conversation" as const, name: "Private reasoning", tokens: reasoningTokens, text: reasoning.text,
@@ -185,9 +188,10 @@ async function messageParts(recorded: readonly ConversationMessage[], moved: Mov
     }] : [],
     ...messages.flatMap((message, index): CountedPart[] => {
       const text = messageText(message)
+      const source = message.kind === "user" ? recordedUsers.next().value ?? message : message
       // An answer that holds private reasoning alone has no row of its own.
       return text === "" && message.kind === "assistant" ? [] : [{
-        id: `message:${index}`, ...named(message), tokens: counts[index]?.content ?? 0, text,
+        id: `message:${index}`, ...named(source), tokens: counts[index]?.content ?? 0, text,
         // The record does not state whether the model takes images, so the reason names both cases.
         ...holdsImage(message) ? { missing: { extent: "some", reason: "Each image label went out with the image itself, which this view does not show. A model that takes no images received a note in place of both." } } : {},
       }]

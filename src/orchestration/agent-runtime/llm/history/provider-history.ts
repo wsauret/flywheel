@@ -7,6 +7,7 @@ import type { PromptHistoryLowering } from "../../../session/runtime-facts/provi
 import { IMAGE_REMOVED, imagesReplaced } from "./image-limit.js";
 import { isSameProviderReplay, type LlmApi } from "../../../../infra/providers/llm/conversation/messages.js";
 import { maxImagesPerRequest } from "../../../../infra/providers/llm/models/model-compat.js";
+import { quoteAgentText, quoteReminderTags } from "../../../../infra/providers/llm/conversation/quoted-tags.js";
 import { isModelReminderOf } from "../../../../infra/providers/llm/runtime-reminder-format.js";
 import type { ContentBlock, ConversationMessage } from "../../../../infra/providers/llm/conversation/conversation-message.js";
 
@@ -50,34 +51,82 @@ function sessionMessageClosing(envelope: SessionMessageEnvelope, sessionId: stri
  *  the sender attached, and the closing line. Copied from omp
  *  `irc-incoming.md` and codex `InterAgentCommunication::body`. Every value
  *  comes from the stored entry, so a stored message lowers to the same bytes
- *  in every request. */
+ *  in every request. The tags of the element and of the words are quoted in
+ *  every value, so only what Flywheel attached stands in them. */
 function sessionMessageText(producer: SessionInputProducer, text: string): string {
   const { envelope } = producer;
   return [
     `<session_message from="${attribute(producer.sessionId)}" name="${attribute(envelope.name)}" relation="${envelope.relation}" waits="${envelope.waits}">`,
-    text,
-    ...(envelope.personWords ? ["<person_words>", envelope.personWords, "</person_words>"] : []),
+    quoteAgentText(text),
+    ...(envelope.personWords ? ["<person_words>", quoteAgentText(envelope.personWords), "</person_words>"] : []),
     "</session_message>",
     sessionMessageClosing(envelope, producer.sessionId),
   ].join("\n");
 }
 
-/** A user message as the provider reads it. A message from another session
- *  reads wrapped, the assignment of a launch that carries the words of the
- *  person reads between its heading and those words, and every other message
- *  reads as stored. */
-export function lowerUserMessage(message: Extract<ConversationMessage, { kind: "user" }>): Extract<ConversationMessage, { kind: "user" }> {
-  const producer = message.producer;
-  if (producer?.kind === "launch" && producer.personWords !== undefined) {
-    const { heading, personWords } = assignmentFrame(producer.personWords);
-    return { ...message, content: typeof message.content === "string"
-      ? [heading, message.content, personWords].join("\n\n")
-      : [{ type: "text", text: heading }, ...message.content, { type: "text", text: personWords }] };
+type UserMessage = Extract<ConversationMessage, { kind: "user" }>;
+
+/** `content` with each of its texts rewritten by `write`; images stay as they are. */
+function withTexts(content: UserMessage["content"], write: (text: string) => string): UserMessage["content"] {
+  if (typeof content === "string") return write(content);
+  return content.map((block) => block.type === "text" ? { ...block, text: write(block.text) } : block);
+}
+
+/** One reminder that ends its entry. The body runs to the last closing tag, so a closing tag that the body holds
+ *  cannot end the reminder early. */
+const REMINDER = /<system-reminder(?: [\w-]+="[^"\n]*")*>([\s\S]*)<\/system-reminder>(\s*)$/.source;
+const WHOLE_REMINDER = new RegExp(`^()${REMINDER}`);
+/** A tool notice can hold a narrowing statement after its own text (`commitToolNotice`). */
+const NOTICED_REMINDER = new RegExp(`^((?:[\\s\\S]*?\\n\\n)?)${REMINDER}`);
+
+/** The text of an entry that no other session wrote. Flywheel's own reminder goes out in the plain tag without the
+ *  attributes that history keeps for its readers, because the Claude engine escapes a tag with attributes. The entry's
+ *  recorded origin and framing decide whose text it is, never the text alone (ARCH-CONTEXT-053). */
+function ownText(message: UserMessage): UserMessage["content"] {
+  const { content, framing } = message;
+  // The shared host finds its own entries by their exact bytes (`hostedView`).
+  if (framing === "agent-host") return content;
+  if ((message.origin === "system" || framing !== undefined) && typeof content === "string") {
+    const [, notice, body, end] = (framing === "tool-notice" ? NOTICED_REMINDER : WHOLE_REMINDER).exec(content) ?? [];
+    if (body !== undefined) return `${notice}<system-reminder>${quoteReminderTags(body)}</system-reminder>${end}`;
+    if (framing === "tool-notice") return content;
   }
-  if (producer?.kind !== "session") return message;
+  return withTexts(content, quoteReminderTags);
+}
+
+/** A user message as the provider reads it. A message from another session reads wrapped, the assignment of a launch
+ *  that carries the words of the person reads between its heading and those words, and Flywheel's own reminder reads in
+ *  one plain tag. Every tag that only Flywheel writes reads quoted wherever another text holds it. */
+export function lowerUserMessage(message: UserMessage): UserMessage {
+  const producer = message.producer;
+  if (producer?.kind === "launch") {
+    const assignment = withTexts(message.content, quoteAgentText);
+    if (producer.personWords === undefined) return { ...message, content: assignment };
+    const { heading, personWords } = assignmentFrame(producer.personWords);
+    return { ...message, content: typeof assignment === "string"
+      ? [heading, assignment, personWords].join("\n\n")
+      : [{ type: "text", text: heading }, ...assignment, { type: "text", text: personWords }] };
+  }
+  if (producer?.kind !== "session") return { ...message, content: ownText(message) };
   if (typeof message.content === "string") return { ...message, content: sessionMessageText(producer, message.content) };
   const text = message.content.flatMap((block) => block.type === "text" ? [block.text] : []).join("\n");
   return { ...message, content: [{ type: "text", text: sessionMessageText(producer, text) }, ...message.content.filter((block) => block.type !== "text")] };
+}
+
+/** The text of the labeled runtime notices after the last assistant message, in history order and as the request words
+ *  them (`lowerUserMessage`): the input of the next request that a route may deliver with the parked tool results.
+ *  Empty when the tail holds none. */
+export function trailingRuntimeNotices(messages: readonly ConversationMessage[]): readonly string[] {
+  const notices: string[] = [];
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const message = messages[index];
+    if (message === undefined || message.kind === "assistant") break;
+    if (message.kind === "user" && message.runtimeNotice === true) {
+      const { content } = lowerUserMessage(message);
+      notices.unshift(typeof content === "string" ? content : content.map((block) => block.type === "text" ? block.text : "").join(""));
+    }
+  }
+  return notices;
 }
 
 /** The request that a provider history is lowered for: the access provider, provider, API, and model that it

@@ -51,7 +51,7 @@ describe("Claude plugin export", () => {
     expect(body).toContain("load the `flywheel:code-review` skill");
     expect(body).toContain("ELEGANCE:");
     expect(body).not.toMatch(/workflow/i);
-    for (const flywheelOnly of ["AGENTS.md", "memory", "session notes", "system turns", "# Working in Flywheel"]) expect(body).not.toContain(flywheelOnly);
+    for (const flywheelOnly of ["AGENTS.md", "memory", "session notes", "# Working in Flywheel"]) expect(body).not.toContain(flywheelOnly);
   });
 
   test("a persona agent gets the host tools for its Flywheel tools, its role's model, and its required skills", () => {

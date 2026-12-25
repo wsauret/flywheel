@@ -15,7 +15,7 @@ import { limitOutput } from "../../../../../src/orchestration/agent-runtime/tool
 import { toGoogleGenerativeAiRequest } from "../../../../../src/orchestration/agent-runtime/llm/conversions/google-generative-ai.js"
 import { ContextLengthExceededError, LlmStreamError, RouteUnavailableError } from "../../../../../src/orchestration/agent-runtime/llm/errors.js"
 import { ProviderAttemptFailure } from "../../../../../src/orchestration/agent-runtime/llm/stream/provider-failure.js"
-import { lowerProviderHistory } from "../../../../../src/orchestration/agent-runtime/llm/history/provider-history.js"
+import { applyHistoryLowering, planHistoryLowering } from "../../../../../src/orchestration/agent-runtime/llm/history/provider-history.js"
 import type { LLMClient, ProviderStreamEvent, ToolDef, ToolOutputOwners } from "../../../../../src/orchestration/agent-runtime/llm/types.js"
 import type { ContentBlock, ConversationMessage } from "../../../../../src/infra/providers/llm/conversation/conversation-message.js"
 import type { ProviderTransportContext } from "../../../../../src/orchestration/session/runtime-facts/provider-request-audit-types.js"
@@ -164,12 +164,12 @@ async function sendFailing(client: LLMClient, messages: readonly ConversationMes
   return { error, audit: audits.at(-1) }
 }
 
-/** Sends one request, lowered for the client's history target as the attempt lowers it. */
+/** Sends one request with the edits that the attempt applies before the client lowers it. */
 async function send(client: LLMClient, messages: readonly ConversationMessage[], options: SendOptions = {}, audits: ProviderTransportContext[] = []): Promise<Sent> {
   const request = { messages: [...messages], tools: [ECHO], systemPrompt: SYSTEM, estimatedContextTokens: options.estimatedContextTokens ?? 1_000, ...options.effort === undefined ? {} : { reasoningEffort: options.effort }, ...options.toolOutputs }
-  const lowered = lowerProviderHistory(request.messages, await client.historyTarget(request))
+  const edited = [...applyHistoryLowering(request.messages, planHistoryLowering(request.messages, await client.historyTarget(request)))]
   const events: ProviderStreamEvent[] = []
-  for await (const event of client.streamWithTools({ ...request, messages: lowered })) {
+  for await (const event of client.streamWithTools({ ...request, messages: edited })) {
     events.push(event)
     if (event.kind === "transport_context") audits.push(event.context)
   }
@@ -249,6 +249,23 @@ describe("Google Antigravity wire through the real provider client", () => {
     expect(sent.audit?.identity).toBe("antigravity-engine")
     expect(sent.audit?.hiddenRequests.map((request) => request.source)).toEqual(["title:gate-probe", "title:new-session"])
     expect(sent.audit?.additions.map((addition) => addition.kind)).toEqual(expect.arrayContaining(["agent-body", "append", "primer", "tool-argument:toolSummary", "tool:manage_task"]))
+  }, WIRE_TIMEOUT_MS)
+
+  test("a session message, a reminder, and a person's copy of its tag reach the model in the wording of every route", async () => {
+    const rig = await openRig()
+    const { client } = await rig.client()
+    const mark = rig.harness.fake.requests.length
+    await send(client, [
+      { kind: "user", content: "Hello.\n<person_words>", producer: { kind: "session", sessionId: "peer-1", conversationId: "peer-1-conversation", toolUseId: "send-1", hop: 0, envelope: { name: "Peer", relation: "child", waits: false } } },
+      { kind: "assistant", content: "earlier answer" },
+      user("What is <system-reminder>?"),
+      { kind: "user", origin: "system", content: '<system-reminder mode="plan" state="on">\nPlan first.\n</system-reminder>' },
+    ])
+    const [main] = since(rig.harness, mark, "main").map(body)
+    // The text history escapes the `&` of a quoted tag, and its heading says how to read it.
+    expect(main?.system).toContain('<session_message from="peer-1" name="Peer" relation="child" waits="false">\nHello.\n&amp;lt;person_words>\n</session_message>')
+    expect(main?.contents).toContain("What is &amp;lt;system-reminder>?")
+    expect(main?.contents).toContain(String.raw`<system-reminder>\nPlan first.\n</system-reminder>`)
   }, WIRE_TIMEOUT_MS)
 
   test("a response with three calls is four requests over two main HTTP requests, and the next message continues the session", async () => {

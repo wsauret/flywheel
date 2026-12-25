@@ -1,4 +1,5 @@
 import { assignmentFrame } from "../../../../infra/definitions/agent-assets/person-words.js"
+import { quoteAgentText } from "../../../../infra/providers/llm/conversation/quoted-tags.js"
 import type { ConversationEntry } from "../conversation-entry-types.js"
 import type { CommittedTree } from "../conversation-projection.js"
 import type { ContentBlock } from "../../../../infra/providers/llm/conversation/conversation-message.js"
@@ -41,7 +42,8 @@ export function recordedEntryBrief(tree: CommittedTree, entryId: string): Standi
 }
 
 /** The assignment that `parentSessionId` gave a child at launch, with the
- *  words of the person as the child first read them. A forked
+ *  words of the person as the child first read them, so the same tags are
+ *  quoted as in the launch itself (`lowerUserMessage`). A forked
  *  child also holds the launch entries of its parent's history, which name
  *  other parents, so the parent identifies the child's own assignment. */
 export function launchAssignmentBrief(tree: CommittedTree, parentSessionId: string): StandingBrief | undefined {
@@ -49,9 +51,11 @@ export function launchAssignmentBrief(tree: CommittedTree, parentSessionId: stri
     const producer = entry.kind === "message" && entry.message.kind === "user" ? entry.message.producer : undefined
     if (producer?.kind !== "launch" || producer.sessionId !== parentSessionId) continue
     const brief = userBrief(entry)
-    if (!brief || producer.personWords === undefined) return brief
+    if (!brief) return undefined
+    const assignment = quoteAgentText(brief.text)
+    if (producer.personWords === undefined) return { ...brief, text: assignment }
     const { heading, personWords } = assignmentFrame(producer.personWords)
-    return { ...brief, text: [heading, brief.text, personWords].join("\n\n") }
+    return { ...brief, text: [heading, assignment, personWords].join("\n\n") }
   }
   return undefined
 }
