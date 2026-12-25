@@ -17,48 +17,57 @@ const log = Log.create({ service: "cloned-project-state" })
 
 /** Makes the state of a project that another computer copied here ready for
  *  its first open. `directories.projectRoot` is the private folder that holds
- *  the copy, and nothing has served it. Every recorded folder where work runs
- *  moves through `moved`. Everything that the other computer was running or
- *  would continue ends as a person's interrupt ends it, so nothing here
- *  continues until a person asks. The other computer's running commands are
+ *  the copy, and nothing has served it. Everything that the other computer was
+ *  running or would continue ends as a person's interrupt ends it, so nothing
+ *  here continues until a person asks. Every recorded folder where work runs
+ *  moves through `moved`. The other computer's running commands are
  *  not here, so what hands them over goes. File changes and usage that were
  *  not settled stay for the first open, which knows the final folder.
  *  Answers how much work it interrupted. A second call finds nothing to do. */
 export async function settleClonedProjectState(directories: ProjectDirectories, moved: (folder: string) => string | undefined): Promise<number> {
   const prepared = prepareWorkspaceState(directories)
   try {
+    const { interrupted, unread } = await interruptCopiedWork(directories, prepared.dbFile)
+    // The folders move last. The machine's folders are no valid ones on
+    // Windows, so a session that names one cannot be read there.
     const relocated = relocateFactFolders(prepared.dbFile, moved)
-    const composition = projectStateComposition({ directories, dbFile: prepared.dbFile, executionCwd: directories.projectRoot, keepsOperations: true })
-    const runtime = ManagedRuntime.make(EventStoreLive(prepared.dbFile, composition.readSurface))
-    try {
-      const reader = await runtime.runPromise(EventReaderService)
-      const writer = await runtime.runPromise(EventStoreWriterService)
-      const lane = await runtime.runPromise(EventStoreWriterLaneService)
-      const { gate, manager, open } = composition.compose(reader, writer)
-      await dropHandovers(reader, writer)
-      // The repair names each cut as the runtime's own, as if the next start
-      // continued it. The interrupt then records over that cut.
-      gate.owe((await open(true)).owed)
-      lane.admitWritesThrough(gate.admission)
-      await gate.settle(gate.owed())
-      const waiting = (await readCapacityWaits(reader)).map(({ sessionId }) => sessionId)
-      // A run whose agents all wait is owed nothing itself, so only its agents name it.
-      const waitingRuns = (await Promise.all(waiting.map((id) => readSessionMetadata(reader, id)))).flatMap((session) => session?.kind === "workflow-agent" ? [session.workflowMembership.workflowId] : [])
-      const owed = (await listOwedWork(reader, gate.settle)).owed.map((work) => work.kind === "workflow" ? work.workflowId : work.sessionId)
-      let interrupted = 0
-      // A run ends before its agents, because an agent's own interrupt leaves its run uncut.
-      for (const id of new Set([...waitingRuns, ...waiting, ...owed])) {
-        if (await interruptOwedWork({ reader, writer, manager, settle: gate.settle, id, by: "person" })) interrupted += 1
-      }
-      const left = await listOwedWork(reader, gate.settle)
-      if (left.owed.length > 0 || (await readCapacityWaits(reader)).length > 0) throw new Error("Some work of the copied chats would continue on its own.")
-      log.info("a copied project's state is ready", { relocated, interrupted, unread: left.unread.length })
-      return interrupted
-    } finally {
-      await runtime.dispose()
-    }
+    log.info("a copied project's state is ready", { relocated, interrupted, unread })
+    return interrupted
   } finally {
     prepared.generation.release()
+  }
+}
+
+/** Ends all work in the copied store as a person's interrupt. Answers how much
+ *  it interrupted, and how many entries it could not read. */
+async function interruptCopiedWork(directories: ProjectDirectories, dbFile: string): Promise<{ readonly interrupted: number; readonly unread: number }> {
+  const composition = projectStateComposition({ directories, dbFile, executionCwd: directories.projectRoot, keepsOperations: true })
+  const runtime = ManagedRuntime.make(EventStoreLive(dbFile, composition.readSurface))
+  try {
+    const reader = await runtime.runPromise(EventReaderService)
+    const writer = await runtime.runPromise(EventStoreWriterService)
+    const lane = await runtime.runPromise(EventStoreWriterLaneService)
+    const { gate, manager, open } = composition.compose(reader, writer)
+    await dropHandovers(reader, writer)
+    // The repair names each cut as the runtime's own, as if the next start
+    // continued it. The interrupt then records over that cut.
+    gate.owe((await open(true)).owed)
+    lane.admitWritesThrough(gate.admission)
+    await gate.settle(gate.owed())
+    const waiting = (await readCapacityWaits(reader)).map(({ sessionId }) => sessionId)
+    // A run whose agents all wait is owed nothing itself, so only its agents name it.
+    const waitingRuns = (await Promise.all(waiting.map((id) => readSessionMetadata(reader, id)))).flatMap((session) => session?.kind === "workflow-agent" ? [session.workflowMembership.workflowId] : [])
+    const owed = (await listOwedWork(reader, gate.settle)).owed.map((work) => work.kind === "workflow" ? work.workflowId : work.sessionId)
+    let interrupted = 0
+    // A run ends before its agents, because an agent's own interrupt leaves its run uncut.
+    for (const id of new Set([...waitingRuns, ...waiting, ...owed])) {
+      if (await interruptOwedWork({ reader, writer, manager, settle: gate.settle, id, by: "person" })) interrupted += 1
+    }
+    const left = await listOwedWork(reader, gate.settle)
+    if (left.owed.length > 0 || (await readCapacityWaits(reader)).length > 0) throw new Error("Some work of the copied chats would continue on its own.")
+    return { interrupted, unread: left.unread.length }
+  } finally {
+    await runtime.dispose()
   }
 }
 

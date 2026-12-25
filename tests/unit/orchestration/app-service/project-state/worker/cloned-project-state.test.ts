@@ -2,7 +2,7 @@ import { Database } from "bun:sqlite"
 import { afterEach, expect, test } from "bun:test"
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { dirname, join } from "node:path"
+import { dirname, join, sep } from "node:path"
 
 import { createKeyedLanes } from "../../../../../../src/infra/async/ordered-lane.js"
 import { resolveEventStoreDbFile } from "../../../../../../src/infra/platform/files/paths.js"
@@ -152,22 +152,24 @@ test("folders where work runs move with the project, and text and other folders 
   const tree = await tryOpenConversationTree({ ...chat, store: reader, writer: store })
   if (!tree) throw new Error("missing tree")
   try { await tree.appendMessage({ kind: "user", origin: "human", content: `Look in ${projectRoot}/src.` }) } finally { tree.dispose() }
-  await store.append(buildChatExecutionDirectoryMoved(chat, `${projectRoot}/packages/app`))
+  await store.append(buildChatExecutionDirectoryMoved(chat, join(projectRoot, "packages", "app")))
 
   const directories = await copyOf(source)
-  const moved = (folder: string) => folder === projectRoot || folder.startsWith(`${projectRoot}/`) ? `/home/me/app${folder.slice(projectRoot.length)}` : undefined
-  await settleClonedProjectState(directories, moved)
+  const moved = (folder: string) => folder === projectRoot || folder.startsWith(projectRoot + sep) ? `/home/me/app${folder.slice(projectRoot.length).split(sep).join("/")}` : undefined
+  expect(await settleClonedProjectState(directories, moved)).toBeGreaterThan(0)
 
   const copy = createRuntimeEventStore(resolveEventStoreDbFile(directories.projectRoot))
   try {
     const copied = asAsyncEventReadSurface(copy)
     const payloads = async (type: string, sessionId?: string) => (await readCapturedFacts(copied, { types: [type], ...(sessionId ? { sessionId } : {}) })).map(({ payload }) => payload)
     expect(await payloads("session.created", chat.sessionId)).toMatchObject([{ executionCwd: "/home/me/app" }])
+    // A folder on the machine is no valid folder of a Windows computer, and the work there still rests.
+    expect(await readChatTurnEnd(copied, chat.conversationId)).toMatchObject({ recorded: true, end: { reason: "paused", pausedBy: "person" } })
     expect(await payloads("session.created", elsewhere)).toMatchObject([{ executionCwd: otherFolder }])
     expect(await payloads("child_run.created", child.sessionId)).toMatchObject([{ executionCwd: "/home/me/app" }])
     expect(await payloads("chat.execution_directory.moved")).toMatchObject([{ moves: [{ directory: "/home/me/app/packages/app" }] }])
     expect(await payloads("workflow.run.registered")).toMatchObject([{ settings: { executionCwd: "/home/me/app" } }])
-    expect(JSON.stringify(await payloads("chat.entries.appended", chat.sessionId))).toContain(`Look in ${projectRoot}/src.`)
+    expect(JSON.stringify(await payloads("chat.entries.appended", chat.sessionId))).toContain(JSON.stringify(`Look in ${projectRoot}/src.`))
     const records = (await payloads("workspace.facts.migrated")).filter((payload) => payload.migrationId === "cloned-project-folders")
     expect(records).toHaveLength(1)
   } finally {

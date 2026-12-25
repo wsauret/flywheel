@@ -1,11 +1,11 @@
 import { expect, test } from "bun:test"
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs"
-import { basename, dirname, join } from "node:path"
+import { basename, dirname, join, posix, sep } from "node:path"
 
 import type { OwnedCommandRunner } from "../../../../../src/infra/owned-command.js"
 import type { StartupDirectories } from "../../../../../src/infra/platform/files/directory-authorities.js"
 import { resolveEventStoreDbFile, resolveSavedWorkFile } from "../../../../../src/infra/platform/files/paths.js"
-import { asAsyncEventReadSurface } from "../../../../../src/infra/substrate/store/event-store-types.js"
+import { asAsyncEventReadSurface, readCapturedFacts } from "../../../../../src/infra/substrate/store/event-store-types.js"
 import { createRuntimeEventStore } from "../../../../../src/infra/substrate/store/sqlite-event-store.js"
 import { buildClone, clonePlan, planLines } from "../../../../../src/orchestration/modules/remote/cli/clone/machine-clone.js"
 import { effectiveProfile, readProfile } from "../../../../../src/orchestration/modules/remote/cli/profile-send.js"
@@ -14,8 +14,9 @@ import { createSessionManager } from "../../../../../src/orchestration/session/m
 import { SAVED_WORK_IN_FLIGHT_KIND, writeSavedWork } from "../../../../../src/orchestration/session/control/saved-work.js"
 import { prepareWorkspaceState } from "../../../../../src/orchestration/workspace-state/workspace-state.js"
 import { temporaryDirectories } from "../../../../helpers/directories.js"
+import { POSIX_FILE_MODES } from "../../../../helpers/posix-modes.js"
 import { savedScriptRow } from "../../agent-runtime/_command-handover-fixtures.js"
-import { loopbackHost } from "./_machine-loopback.js"
+import { loopbackHost, machineHome } from "./_machine-loopback.js"
 
 /** A clone of one project and its account (PI-REMOTE-047, PI-REMOTE-048):
  *  a real tree and store here, and the real receiver on the machine's side. */
@@ -83,7 +84,7 @@ async function laptop() {
 }
 
 function names(folder: string): string[] {
-  return readdirSync(folder, { recursive: true, encoding: "utf8" }).filter((path) => !path.startsWith(".flywheel")).sort()
+  return readdirSync(folder, { recursive: true, encoding: "utf8" }).filter((path) => !path.startsWith(".flywheel")).map((path) => path.split(sep).join("/")).sort()
 }
 
 /** Every entry of `folder` with its mode, size and time. */
@@ -97,7 +98,7 @@ function state(folder: string): readonly string[] {
 test("reading this computer's settings and profiles for a clone changes nothing here", async () => {
   const { directories, root } = await laptop()
   save(join(directories.userDataRoot, "auth", "profiles", "Work", "auth.json"), JSON.stringify({ exa: { type: "api_key", key: "fixture" } }))
-  save(join(directories.userDataRoot, "flywheel.toml"), `theme = "dark"\n[auth.project_profiles]\n"${root}" = "Work"\n`)
+  save(join(directories.userDataRoot, "flywheel.toml"), `theme = "dark"\n[auth.project_profiles]\n${JSON.stringify(root)} = "Work"\n`)
   const before = state(directories.userDataRoot)
   expect(effectiveProfile(directories, root).id).toBe("work")
   expect(readProfile(directories, "work")).toMatchObject({ displayName: "Work", providers: [{ providerId: "exa" }], models: { kind: "read" } })
@@ -106,7 +107,7 @@ test("reading this computer's settings and profiles for a clone changes nothing 
 
 test("the machine gets the project with its chats, private files and account files, and nothing else", async () => {
   const { accountHome, root, chat, input, warnings, directories } = await laptop()
-  const home = realpathSync(temporary("fw-box-"))
+  const home = machineHome(temporary("fw-box-"))
   const storeBefore = readFileSync(resolveEventStoreDbFile(root))
   const plan = await clonePlan({ root, label: "app" }, { home, exists: async (paths) => paths.map(() => false) }, input)
   expect(plan.profiles.map(({ id }) => id)).toEqual(["home", "work"])
@@ -117,13 +118,17 @@ test("the machine gets the project with its chats, private files and account fil
   const machine = loopbackHost(home)
   await sendExport(machine.host, sealed, { print: () => {} })
 
-  const app = join(home, "code", "app")
+  const app = posix.join(home, "code", "app")
   expect(warnings).toEqual([])
   expect(names(app)).toEqual([".env", ".git", ".git/HEAD", ".git/config", ".git/info", ".git/info/exclude", ".git/objects", ".git/refs", ".git/refs/heads", ".git/refs/heads/build", ".git/refs/heads/build/x", "link", "notes.txt", "run.sh", "src", "src/main.ts", "vendor", "vendor/kept.c"])
   expect(readFileSync(join(app, ".git", "config"), "utf8")).toBe("[remote \"origin\"]\n\turl = \"https://github.com/me/app.git\"\n")
-  expect(statSync(join(app, "run.sh")).mode & 0o777).toBe(0o755)
   expect(readFileSync(join(app, ".env"), "utf8")).toBe(`KEY=${home}/keys/app.p8\nCACHE=${app}/cache\n`)
-  for (const file of [join(app, ".env"), join(home, "keys", "app.p8"), join(home, ".aws", "config")]) expect(statSync(file).mode & 0o777).toBe(0o600)
+  expect(readFileSync(join(home, "keys", "app.p8"), "utf8")).toBe("PRIVATE KEY\n")
+  expect(readFileSync(join(home, ".aws", "config"), "utf8")).toBe("[profile dev]\n")
+  if (POSIX_FILE_MODES) {
+    expect(statSync(join(app, "run.sh")).mode & 0o777).toBe(0o755)
+    for (const file of [join(app, ".env"), join(home, "keys", "app.p8"), join(home, ".aws", "config")]) expect(statSync(file).mode & 0o777).toBe(0o600)
+  }
   expect(existsSync(join(home, ".aws", "credentials"))).toBe(false)
   expect(existsSync(join(home, ".flywheel", "memory", "USER.json"))).toBe(true)
   expect(readdirSync(join(app, ".flywheel", "sessions", chat))).toEqual(["note.md"])
@@ -131,8 +136,10 @@ test("the machine gets the project with its chats, private files and account fil
 
   const copy = createRuntimeEventStore(resolveEventStoreDbFile(app))
   try {
-    const session = await createSessionManager({ projectRoot: app, executionCwd: app, projectionReader: asAsyncEventReadSurface(copy), writer: copy }).read(chat)
-    expect(session).toMatchObject({ kind: "chat", executionCwd: app })
+    const copied = asAsyncEventReadSurface(copy)
+    expect((await readCapturedFacts(copied, { types: ["session.created"], sessionId: chat })).map(({ payload }) => payload)).toMatchObject([{ kind: "chat", executionCwd: app }])
+    // Only a POSIX computer takes the machine's folder for a valid one, and so reads the chat as the machine does.
+    if (sep === posix.sep) expect(await createSessionManager({ projectRoot: app, executionCwd: app, projectionReader: copied, writer: copy }).read(chat)).toMatchObject({ kind: "chat", executionCwd: app })
     expect(await copy.sessionsWithInFlight(SAVED_WORK_IN_FLIGHT_KIND)).toEqual([])
   } finally { await copy.close() }
   expect(readFileSync(resolveEventStoreDbFile(root)).equals(storeBefore)).toBe(true)
@@ -142,7 +149,7 @@ test("the machine gets the project with its chats, private files and account fil
 
 test("private files that nobody allowed stay here, and an existing folder on the machine stays as it is", async () => {
   const { root, accountHome, input, directories } = await laptop()
-  const home = realpathSync(temporary("fw-box-"))
+  const home = machineHome(temporary("fw-box-"))
   const withheld = await clonePlan({ root, label: "app" }, { home, exists: async () => [false] }, { ...input, privateFiles: false })
   expect(planLines(withheld, "box", undefined).join("\n")).toContain("stay here")
   await sendExport(loopbackHost(home).host, await buildClone(withheld, join(directories.userDataRoot, "uploads", "one"), input), { print: () => {} })
@@ -150,7 +157,7 @@ test("private files that nobody allowed stay here, and an existing folder on the
   expect(existsSync(join(home, "code", "app", ".env"))).toBe(false)
   expect(existsSync(join(home, "keys"))).toBe(false)
 
-  const other = realpathSync(temporary("fw-box-"))
+  const other = machineHome(temporary("fw-box-"))
   const occupied = await clonePlan({ root, label: "app" }, { home: other, exists: async () => [true] }, input)
   expect(planLines(occupied, "box", undefined).join("\n")).toContain("stays as it is")
   const result = await sendExport(loopbackHost(other).host, await buildClone(occupied, join(directories.userDataRoot, "uploads", "two"), input), { print: () => {} })
@@ -182,7 +189,7 @@ async function inGit(root: string, ...args: readonly string[]) {
 async function repository() {
   const accountHome = realpathSync(temporary("fw-laptop-"))
   const root = join(accountHome, "code", "app")
-  const home = realpathSync(temporary("fw-box-"))
+  const home = machineHome(temporary("fw-box-"))
   mkdirSync(root, { recursive: true })
   await inGit(root, "init", "-q")
   const warnings: string[] = []
@@ -198,7 +205,7 @@ async function repository() {
     await sendExport(loopbackHost(home).host, sealed, { print: () => {} })
     return sealed
   }
-  return { accountHome, root, home, app: join(home, "code", "app"), warnings, plan, send }
+  return { accountHome, root, home, app: posix.join(home, "code", "app"), warnings, plan, send }
 }
 
 test.each([true, false])("the private files that go are those that the plan showed, in every repository of the project (allowed: %p)", async (allowed) => {
@@ -223,7 +230,7 @@ test.each([true, false])("the private files that go are those that the plan show
   expect(planned.privatePaths.toSorted()).toEqual(shown.map((path) => join(root, path)))
   const lines = planLines(planned, "box", undefined)
   expect(lines.join("\n")).toContain("ignored files")
-  expect(lines.filter((line) => line.startsWith("    /")).map((line) => line.includes("/.flywheel/"))).toEqual([true, ...shown.slice(1).map(() => false)])
+  expect(lines.filter((line) => line.startsWith(`    ${root}`)).map((line) => line.includes(`${sep}.flywheel${sep}`))).toEqual([true, ...shown.slice(1).map(() => false)])
   save(join(root, ".env.late"), "TOKEN=late\n")
 
   const sealed = await send(planned)
@@ -232,7 +239,7 @@ test.each([true, false])("the private files that go are those that the plan show
   expect(existsSync(join(app, ".env.example")) && existsSync(join(app, "notes.txt"))).toBe(true)
   expect(shown.map((path) => existsSync(join(app, path)))).toEqual(shown.map(() => allowed))
   if (!allowed) return
-  expect(shown.map((path) => statSync(join(app, path)).mode & 0o777)).toEqual(shown.map(() => 0o600))
+  if (POSIX_FILE_MODES) expect(shown.map((path) => statSync(join(app, path)).mode & 0o777)).toEqual(shown.map(() => 0o600))
   expect(readFileSync(join(app, "build", ".env"), "utf8")).toBe(`CACHE=${app}/cache\n`)
   expect(readFileSync(join(app, "nested", ".env"), "utf8")).toBe(`KEY=${app}/nested/key.pem\n`)
 })
@@ -265,7 +272,7 @@ test("a private file behind a linked folder goes to its real place, AWS credenti
   expect(readFileSync(key, "utf8")).toBe("PRIVATE KEY\n".repeat(1000))
   expect(readFileSync(credentials, "utf8")).toBe("aws_secret\n")
   expect(readFileSync(join(home, "shared", "key.p8"), "utf8")).toBe("PRIVATE KEY\n".repeat(1000))
-  expect(statSync(join(home, "shared", "key.p8")).mode & 0o777).toBe(0o600)
+  if (POSIX_FILE_MODES) expect(statSync(join(home, "shared", "key.p8")).mode & 0o777).toBe(0o600)
   expect(readFileSync(join(app, ".env"), "utf8").split("\n").slice(0, 3)).toEqual([`KEY=${home}/shared/key.p8`, `NEAR=${home}/shared/key.p8`, `AWS_SHARED_CREDENTIALS_FILE=${home}/.aws/credentials`])
   expect(existsSync(join(home, ".aws", "credentials"))).toBe(false)
   expect(existsSync(join(home, "awslink"))).toBe(false)

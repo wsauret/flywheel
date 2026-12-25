@@ -14,7 +14,7 @@ import { settleClonedProjectState } from "../../../../app-service/project-state/
 import { chatProfiles, cloneRoot, cloneTree, isLocalState, privateFilesOf, stageTree } from "./clone-source.js"
 import type { MachineAccount, SentAccountProfile } from "../account/machine-account.js"
 import { removeExpired, removeExport, sealExport, stagedUnit, startExport, type SealedExport, type TransferUnit } from "./machine-export.js"
-import { accountFiles, environmentFiles, flywheelFiles, type SetupItem } from "../machine-files.js"
+import { accountFiles, environmentFiles, flywheelFiles, machinePath, type SetupItem } from "../machine-files.js"
 
 const log = Log.create({ service: "machine-clone" })
 const EVENT_STORE = "flywheel.sqlite"
@@ -67,8 +67,8 @@ export async function clonePlan(project: KnownProject, account: Pick<MachineAcco
   const { accountHome } = directories
   const root = cloneRoot(project.root)
   const { home } = account
-  const place = root.startsWith(accountHome + sep) ? join(home, relative(accountHome, root)) : join(accountProjectsDir(home), basename(root))
-  const target = { home, root: place, project: join(place, relative(root, project.root)) }
+  const place = root.startsWith(accountHome + sep) ? machinePath(home, relative(accountHome, root)) : machinePath(accountProjectsDir(home), basename(root))
+  const target = { home, root: place, project: machinePath(place, relative(root, project.root)) }
   const { continued } = input
   const occupied = continued ? !continued.units.some((unit) => unit.project) : (await account.exists([place]))[0] ?? false
   const reads = !occupied && continued === undefined
@@ -158,7 +158,7 @@ export async function buildClone(plan: ClonePlan, directory: string, { directori
         await settleClonedProjectState({ accountHome, userDataRoot: join(accountHome, FLYWHEEL_DIR_NAME), projectRoot: stagedProject }, (folder) => {
           if (folder !== root && !folder.startsWith(root + sep)) return undefined
           const path = relative(root, folder)
-          return existsSync(join(staged, path)) ? join(target.root, path) : undefined
+          return existsSync(join(staged, path)) ? machinePath(target.root, path) : undefined
         })
       }
     }

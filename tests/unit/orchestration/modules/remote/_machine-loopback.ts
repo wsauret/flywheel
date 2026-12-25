@@ -1,11 +1,16 @@
 import { Redacted } from "effect"
-import { mkdirSync } from "node:fs"
-import { join } from "node:path"
+import { mkdirSync, realpathSync } from "node:fs"
+import { join, sep } from "node:path"
 
 import { serveLaneFor } from "../../../../../src/infra/platform/cli-subprocess.js"
 import type { MachineSetupHost } from "../../../../../src/orchestration/module-contract/cli-contribution.js"
 import { ensureRemoteIdentity } from "../../../../../src/orchestration/modules/remote/pairing/remote-identity.js"
 import { receiveExport } from "../../../../../src/orchestration/modules/remote/cli/clone/machine-transfer.js"
+
+/** `folder` as the account home of a machine. A machine is always POSIX, so
+ *  its paths have `/`, also where this computer stands in for it on Windows.
+ *  Join paths below it with `posix.join`. */
+export const machineHome = (folder: string): string => realpathSync(folder).split(sep).join("/")
 
 /** A machine whose account home is `home`, reached without SSH: `--receive`
  *  runs the real receiver over the bytes that setup sends. `cutAfterParts`
