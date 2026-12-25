@@ -1,0 +1,202 @@
+docs/architecture-intent/substrate.md
+  h_4b47e9e4a8b456 132,136-139,142,231
+src/orchestration/app-service/project-state/project-state-client.ts
+  h_4b47e9e4a8b456 29,49,65-68,106-112,126,149-150,345,349-351,353,379-381,392-394,441-442,553,621,681
+  h_4b47e9e4a8b456 666-667,670,673-674
+src/orchestration/app-service/project-state/worker/project-state-read-worker.ts
+  h_4b47e9e4a8b456 1,2-9,10-12,13
+docs/architecture.md
+  h_4b47e9e4a8b456 67-71,75,97,107-108,367,392
+src/orchestration/app-service/mutations/chat-mutations.ts
+  h_4b47e9e4a8b456 8
+src/infra/substrate/store/sqlite-event-store.ts
+  h_4b47e9e4a8b456 120-123,142-156
+src/orchestration/app-service/background/runtime-background-worker.ts
+  h_4b47e9e4a8b456 28,75
+tests/unit/orchestration/session/session-manager-relationships.test.ts
+  h_4b47e9e4a8b456 8,13
+tests/unit/orchestration/app-service/app-service-hydration.test.ts
+  h_4b47e9e4a8b456 10
+tests/integration/local/project-lane-failure-recovery.test.ts
+  h_4b47e9e4a8b456 127-129
+src/orchestration/app-service/project-state/project-state-freshness.ts
+  h_4b47e9e4a8b456 2-3,35-65,91-92,98-99,116
+src/orchestration/session/control/children/child-session-publication.ts
+  h_4b47e9e4a8b456 22
+src/orchestration/app-service/project-state/project-state-commit-window.ts
+  h_4b47e9e4a8b456 67,70,83,116
+src/orchestration/app-service/project-state/worker/project-state-read-service.ts
+  h_4b47e9e4a8b456 1-15,16,17-45
+docs/architecture-intent/runtime.md
+  h_4b47e9e4a8b456 83,152,156-161,464-469
+src/orchestration/session/control/children/publication-refusals.ts
+  h_4b47e9e4a8b456 1-15
+src/orchestration/session/persistence/storage/store-read-totals.ts
+  h_4b47e9e4a8b456 26,75-77,79-80,89-92,94,97-103,107,112-117,120-121
+src/orchestration/app-service/project-state/project-state-operation.ts
+  h_4b47e9e4a8b456 7-9,79-108
+tests/unit/orchestration/app-service/project-state/project-state-reader.test.ts
+  h_4b47e9e4a8b456 1-16,17,18-365,366-388
+tests/unit/orchestration/app-service/project-state/project-state-sessions.test.ts
+  h_4b47e9e4a8b456 5-6
+scripts/check-worker-ownership.ts
+  h_4b47e9e4a8b456 56,57,69,184
+src/orchestration/session/metadata/session-kinds.ts
+  h_4b47e9e4a8b456 1-39
+src/infra/process/workers/bounded-worker-spawner.ts
+  h_4b47e9e4a8b456 15,19,20
+tests/integration/local/_executor-commit-stream-probe.ts
+  h_4b47e9e4a8b456 6-14,18-20,27,30-31,41-42,58-60,75,82-92,108
+src/orchestration/modules/development/cli/reads.ts
+  h_4b47e9e4a8b456 54
+src/orchestration/app-service/project-state/project-state-protocol.ts
+  h_4b47e9e4a8b456 17,116,127-129,151-169,484
+tests/unit/orchestration/app-service/project-state/project-state-client.test.ts
+  h_4b47e9e4a8b456 88-98,141
+tests/integration/local/executor-commit-stream-order.test.ts
+  h_4b47e9e4a8b456 4,7-9,44-45,107-110
+tests/unit/orchestration/app-service/project-state/project-state-commit-window.test.ts
+  h_4b47e9e4a8b456 358,376,379,382,387-401,420,424
+src/orchestration/workflow-host/lifecycle/launch-pipeline.ts
+  h_4b47e9e4a8b456 6-7
+tests/unit/orchestration/app-service/store-read-owners.test.ts
+  h_4b47e9e4a8b456 7,9,19-21,23,26,33-39,67,70-72,74,82-85
+tests/unit/orchestration/app-service/project-state/project-state-channel.test.ts
+  h_4b47e9e4a8b456 19
+tests/unit/orchestration/session/persistence/storage/store-read-totals.test.ts
+  h_4b47e9e4a8b456 6,12-16,34-36,44,93-116,141-154
+src/orchestration/app-service/project-state/project-state-channel.ts
+  h_4b47e9e4a8b456 206-207,221,238,243
+src/orchestration/app-service/project-state/worker/project-state-worker.ts
+  h_4b47e9e4a8b456 6,17,33,36-38,78,161,223,239,240,293
+src/orchestration/app-service/project-state/worker/project-state-port.ts
+  h_4b47e9e4a8b456 1-4,5,6-150,151-235,236,237-240,241-252,253,254-255,256,257-278,279-282,283-289,290,291-306,307,308
+src/orchestration/app-service/project-state/project-state-errors.ts
+  h_4b47e9e4a8b456 6
+src/orchestration/app-service/project-state/project-state-worker-spawner.ts
+  h_4b47e9e4a8b456 6,16-17,21,30,47,50-53,62-68,85-88,104-106,124-126
+src/orchestration/app-service/project-state/worker/project-state-reads.ts
+  h_4b47e9e4a8b456 1-111
+tests/unit/orchestration/session/session-manager-fork.test.ts
+  h_4b47e9e4a8b456 10-11
+src/infra/diagnostics/store-read-counter.ts
+  h_4b47e9e4a8b456 61-62,126
+src/orchestration/session/metadata/session-metadata-projection.ts
+  h_4b47e9e4a8b456 114-125
+tests/unit/orchestration/app-service/_project-state-worker-fixture.ts
+  h_4b47e9e4a8b456 4-5
+src/orchestration/session/manager.ts
+  h_4b47e9e4a8b456 32
+src/orchestration/app-service/project-state/worker/project-state-reader.ts
+  h_4b47e9e4a8b456 1-119
+scripts/binary-entries.ts
+  h_4b47e9e4a8b456 16,17
+src/cli/account-service/serve.ts
+  h_4b47e9e4a8b456 15,21,110-112,259,320,321,433,469-472,473-475,548,563,567-568
+src/infra/process/container/event-loop-priority.ts
+  h_4b47e9e4a8b456 8,11
+src/infra/process/workers/collector-raiser.ts
+  h_4b47e9e4a8b456 1-210
+src/orchestration/app-service/executor/execution/project-executor-main.ts
+  h_4b47e9e4a8b456 11,12,89,94,249-251,252,292-293,294-295
+tests/unit/cli/account-service/_serve-fixtures.ts
+  h_4b47e9e4a8b456 95
+tests/unit/cli/account-service/serve-admission.test.ts
+  h_4b47e9e4a8b456 109-133
+tests/unit/cli/account-service/serve-client-hold.test.ts
+  h_4b47e9e4a8b456 95
+tests/unit/cli/account-service/serve.test.ts
+  h_4b47e9e4a8b456 22,215,322,357-361,367,391-394,411,453
+tests/unit/infra/process/workers/collector-raiser.test.ts
+  h_4b47e9e4a8b456 1-291
+tests/unit/orchestration/app-service/project-executor-fatal.test.ts
+  h_4b47e9e4a8b456 6,7,58,143-157,178-193
+src/infra/diagnostics/diagnostics-registry.ts
+  h_4b47e9e4a8b456 104-112
+tests/unit/orchestration/app-service/project-state-worker-scheduler.test.ts
+  h_4b47e9e4a8b456 1-8,11-12,117,150-276
+tests/unit/orchestration/agent-runtime/tools/retained-file-edit-host.test.ts
+  h_4b47e9e4a8b456 6-8,23,37,48,59,73,86,104,129,147,162,173,185,189-194,196-197,199-200,202-216
+src/infra/process/locks/package-directory-lock.ts
+  h_4b47e9e4a8b456 15,71,89,102
+src/infra/platform/files/descriptor-directory/edit-publication.ts
+  h_4b47e9e4a8b456 1-88
+src/infra/update/service-start-record.ts
+  h_4b47e9e4a8b456 42,248
+src/orchestration/agent-runtime/tools/file-edits/file-edit-operation.ts
+  h_4b47e9e4a8b456 4,7,29-32,246,248,252,271-275,277-279
+tests/unit/infra/process/locks/publication-host.test.ts
+  h_4b47e9e4a8b456 1-352
+src/orchestration/modules/provider-google-antigravity/engine/engine-process.ts
+  h_4b47e9e4a8b456 163
+tests/unit/workflows/definitions/override-baselines.test.ts
+  h_4b47e9e4a8b456 103
+tests/unit/orchestration/agent-runtime/tools/edit/file-edit-operation.test.ts
+  h_4b47e9e4a8b456 6-8,25-26,45,47,197,224-239,259,293,306-346,357,359
+src/orchestration/app-service/account/web-serving/token-auth.ts
+  h_4b47e9e4a8b456 42
+src/orchestration/modules/learning/memory-store.ts
+  h_4b47e9e4a8b456 34,317-319,322,325-326,352,451
+scripts/check-diagnostics-registry.ts
+  h_4b47e9e4a8b456 36,40
+src/workflows/definitions/override-baselines.ts
+  h_4b47e9e4a8b456 73,166
+tests/unit/infra/providers/auth/auth-lock.test.ts
+  h_4b47e9e4a8b456 17,23,95-96,105,107,127,154,268,305,358,378
+tests/unit/orchestration/session/file-mutations/file-mutation-recovery.test.ts
+  h_4b47e9e4a8b456 275,290-292
+tests/unit/orchestration/modules/learning/memory-store.test.ts
+  h_4b47e9e4a8b456 1,9-12,535-558
+src/infra/process/locks/publication-worker.ts
+  h_4b47e9e4a8b456 1-9
+tests/unit/orchestration/app-service/account/projects/project-serving-lane.test.ts
+  h_4b47e9e4a8b456 8-9,261
+src/orchestration/modules/learning/migrations/markdown-memory.ts
+  h_4b47e9e4a8b456 8-9,53
+src/infra/providers/auth/store/locked-json-store.ts
+  h_4b47e9e4a8b456 14,137,139,158
+tests/unit/orchestration/workspace-state/workspace-state.test.ts
+  h_4b47e9e4a8b456 20-21,245
+src/orchestration/config/config-file.ts
+  h_4b47e9e4a8b456 24-25,179
+src/infra/process/locks/lock-steps.ts
+  h_4b47e9e4a8b456 1-506
+src/infra/platform/files/descriptor-directory/descriptor-directory-win32.ts
+  h_4b47e9e4a8b456 595-599
+src/infra/process/locks/publication-host.ts
+  h_4b47e9e4a8b456 1-127
+src/cli/commands/kill.ts
+  h_4b47e9e4a8b456 11-12,471
+src/infra/process/locks/publication-steps.ts
+  h_4b47e9e4a8b456 1-94
+src/infra/platform/files/descriptor-directory/descriptor-directory-contract.ts
+  h_4b47e9e4a8b456 104-108,112-119
+src/infra/platform/files/descriptor-directory/descriptor-directory-posix.ts
+  h_4b47e9e4a8b456 11,13,206-210,622-625,631-636
+src/infra/update/distribution/source-snapshot.ts
+  h_4b47e9e4a8b456 54-55,313,434,692
+src/infra/providers/auth/store/auth-profile-store.ts
+  h_4b47e9e4a8b456 108,260,396,456,501
+src/orchestration/agent-runtime/tools/file-edits/retained-file-edit-host.ts
+  h_4b47e9e4a8b456 1,3-4,7-8,34,142-147,149-152,158
+src/infra/platform/files/descriptor-directory/descriptor-directory-posix-errors.ts
+  h_4b47e9e4a8b456 1-29
+src/orchestration/modules/provider-claude-agent-sdk/engine/transcript.ts
+  h_4b47e9e4a8b456 6,333,394
+src/orchestration/workspace-state/project-state-lease.ts
+  h_4b47e9e4a8b456 2,71,76,92
+  h_4b47e9e4a8b456 3
+src/infra/process/locks/ownership-file-lock.ts
+  h_4b47e9e4a8b456 1-2,4-15,59-60,71,75-79,86-89,91,93,98-103,105-157,161-173,186,194,236-239,242-257,259-262
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "8b0daf242bf99cbaa6aa3fc085c1562be293ae2e",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
