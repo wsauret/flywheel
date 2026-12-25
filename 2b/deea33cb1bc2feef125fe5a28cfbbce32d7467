@@ -1,0 +1,123 @@
+webview/src/app/client-context.ts
+  h_4b47e9e4a8b456 5,112-117,123-124
+webview/src/host.ts
+  h_4b47e9e4a8b456 136-139,153-155,157-159
+webview/src/app/transcript/blocks/block-disclosure.ts
+  h_4b47e9e4a8b456 13-17,30-33,57-59,81-87,91-92,96-101
+webview/src/app/composer/composer-submission-fixture.tsx
+  h_4b47e9e4a8b456 218
+webview/src/client/reading/reading-state.ts
+  h_4b47e9e4a8b456 3,5-15,17-21,25,34-37,46-53,55,58-77,79-86,89-97,99,101-105,109-111,113-118,120-121,125-131,133,135-137
+webview/src/session-host-loader-fixture.ts
+  h_4b47e9e4a8b456 12-13,39-46
+src/protocol/client/chat/transcript/transcript-view.ts
+  h_4b47e9e4a8b456 67-68
+webview/phone/main.tsx
+  h_4b47e9e4a8b456 2,13,212,253-256
+webview/src/test-support/render-ownership-host-fixture.ts
+  h_4b47e9e4a8b456 319
+webview/src/app/transcript/transcript.tsx
+  h_4b47e9e4a8b456 8,22,33,67,73,119-124,128,159,161-164,166-172,174,182-185,187,191-192,194-196,198,200-204,208-209,225,233-238,247-254,264,266-268,273-280,303-316,318-319,324,327-335,351-374,381,390-391,404,406-410,421-427,438,442,461,463,476-480,493-495,497-499,504-510,512,515-517,521,531,552-553,619-623
+webview/src/app/client-context-fixture.ts
+  h_4b47e9e4a8b456 9,134
+webview/src/client/reading/shown-chat.ts
+  h_4b47e9e4a8b456 1-4,6,8,10,12,17-22
+webview/src/client/session/workspace/session-lanes.test.ts
+  h_4b47e9e4a8b456 13,152-159,162,164,212,219,222-231
+webview/src/client/reading/reading-state.test.ts
+  h_4b47e9e4a8b456 3-11,13-33,35-40,42-46,48-52,55-58,62,64-70
+docs/product-intent/interaction.md
+  h_4b47e9e4a8b456 817-820
+webview/src/client/session/session.ts
+  h_4b47e9e4a8b456 137-140,160-163,362,735-739
+webview/src/app/app-readiness-fixture.tsx
+  h_4b47e9e4a8b456 14,99
+src/protocol/transcript/transcript-protocol-types.ts
+  h_4b47e9e4a8b456 33-35
+tests/unit/tui/hooks/create-output-transcript-cache.test.ts
+  h_4b47e9e4a8b456 497-499
+webview/src/client/actions.ts
+  h_4b47e9e4a8b456 90,378
+webview/src/app/screens/screen-stack.ts
+  h_4b47e9e4a8b456 1,89-101,112-114,128,155-156,159-163,175,191-198,236,239,284,297,310-315,317-333
+webview/src/test-support/browser-storage-fixture.ts
+  h_4b47e9e4a8b456 43-64
+webview/src/app/app.tsx
+  h_4b47e9e4a8b456 10,122-125,152,298,440,463-470,477,490-493
+tests/unit/protocol/client/chat/transcript/transcript-store-history.test.ts
+  h_4b47e9e4a8b456 13,248,252-253,266,268,272,274-275
+src/protocol/client/host/host-contract.ts
+  h_4b47e9e4a8b456 78-80
+webview/src/app/screens/screen-stack.test.ts
+  h_4b47e9e4a8b456 6-7,530-583
+src/orchestration/modules/development/definitions/skills/webview-rendering/references/rules.md
+  h_4b47e9e4a8b456 202
+src/protocol/client/chat/transcript/transcript-store-paging.ts
+  h_4b47e9e4a8b456 137-148,150-161,392-395,401-405
+webview/src/app/transcript/transcript-window-ownership.test.ts
+  h_4b47e9e4a8b456 5-6,8,489-493,495-553,555-558,560-581,583
+webview/src/client/session/residents/session-residents.ts
+  h_4b47e9e4a8b456 96-97
+webview/src/app/transcript/render-ownership-fixture.ts
+  h_4b47e9e4a8b456 12,24,29-30,37-39,44,50-58,109,116,132-133,185-188,193-196
+tests/unit/protocol/client/chat/transcript/transcript-store-reload.test.ts
+  h_4b47e9e4a8b456 166-183
+webview/src/client/reading/reading-place.test.ts
+  h_4b47e9e4a8b456 1-134
+docs/product-intent/remote-access.md
+  h_4b47e9e4a8b456 55
+webview/src/modules/remote/push-registration.test.ts
+  h_4b47e9e4a8b456 13,83-106,261
+webview/phone/placement-client.ts
+  h_4b47e9e4a8b456 4,20-26,28-33,37,41-48,58
+webview/src/client/session/navigation/session-selection.test.ts
+  h_4b47e9e4a8b456 6,52,56-58,72,80
+webview/src/test-support/browser-history-fixture.ts
+  h_4b47e9e4a8b456 1,3-30,32-37
+webview/src/client/session/residents/tool-runs.test.ts
+  h_4b47e9e4a8b456 220-223
+webview/src/client/reading/reading-place.ts
+  h_4b47e9e4a8b456 1-112
+webview/phone/placement-client.test.ts
+  h_4b47e9e4a8b456 4,6-8,10-11,22-26,31-32,41,49,73-74,77-85,88-156
+webview/src/index.ts
+  h_4b47e9e4a8b456 8-9,30,44,76-77,95,100,103-112,144,149,170-174,202,239-240
+tests/unit/protocol/client/chat/transcript/_transcript-store-fixtures.ts
+  h_4b47e9e4a8b456 6-7,42-55,58,91-92
+docs/architecture.md
+  h_4b47e9e4a8b456 599
+webview/src/app/transcript/transcript-scroll.ts
+  h_4b47e9e4a8b456 3,101-103,108,130,141-183,396,400-401,403-404,408-412,414-416,419,424-428,430-432,435-444,447,449-450,454-478,484,488-489,501-504,517,519-520,524,526-527,544-546,556-559,569,571,573-580,582-585,588-592,595,601-603,608-609
+webview/src/app/transcript/reader-expansion-scroll.test.ts
+  h_4b47e9e4a8b456 67-115,241,259-261,271,280,286-335,337-338,340-344,347-349,351-354
+webview/src/client/input/input-reload-checkpoint.ts
+  h_4b47e9e4a8b456 2
+webview/src/client/session/residents/tool-runs.ts
+  h_4b47e9e4a8b456 118-119,129-130,139
+webview/src/client/session/residents/session-residency.test.ts
+  h_4b47e9e4a8b456 353,514-523,527-541
+webview/src/modules/remote/menu.test.ts
+  h_4b47e9e4a8b456 13,62
+src/protocol/client/chat/transcript/transcript-store.ts
+  h_4b47e9e4a8b456 12,105-106,209-211,240-241,358-359,432,441,454,464,468,543-544,677,798-799,820
+  h_4b47e9e4a8b456 271
+docs/architecture-intent/protocol.md
+  h_4b47e9e4a8b456 323,325-326,356-361
+tests/unit/protocol/client/chat/transcript/transcript-store-rejoin.test.ts
+  h_4b47e9e4a8b456 11-41,46-126,154-156,159-164,167-168,170-172
+webview/src/client/reading/reading-place-ownership.test.ts
+  h_4b47e9e4a8b456 1-564
+webview/src/client/session/session.test.ts
+  h_4b47e9e4a8b456 235
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "2bdeea33cb1bc2feef125fe5a28cfbbce32d7467",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
