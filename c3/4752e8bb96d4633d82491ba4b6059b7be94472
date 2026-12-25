@@ -1,0 +1,22 @@
+src/protocol/modules/reclaim-storage.ts
+  h_4b47e9e4a8b456 97-109
+src/tui/modules/reclaim-storage/surface.tsx
+  h_4b47e9e4a8b456 4,111
+tests/unit/tui/modules/reclaim-storage/surface.test.tsx
+  h_4b47e9e4a8b456 8-9,48,60,82-94
+webview/src/modules/reclaim-storage/sheet.test.ts
+  h_4b47e9e4a8b456 24,39-40,59-61
+webview/src/modules/reclaim-storage/sheet.tsx
+  h_4b47e9e4a8b456 2,110
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "c34752e8bb96d4633d82491ba4b6059b7be94472",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
