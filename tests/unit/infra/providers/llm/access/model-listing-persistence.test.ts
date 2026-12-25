@@ -3,7 +3,7 @@ import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AuthProfileStore, openExistingAuthProfileDirectory } from "../../../../../../src/infra/providers/auth/store/auth-profile-store.js";
-import { readSavedProviderModels, recordProviderModelRefusal, writeProviderModelCatalog } from "../../../../../../src/infra/providers/auth/provider-models/provider-model-catalog-store.js";
+import { readSavedProviderModels, recordProviderModelAccess, recordProviderModelRefusal, writeProviderModelCandidates, writeProviderModelCatalog } from "../../../../../../src/infra/providers/auth/provider-models/provider-model-catalog-store.js";
 import { createAccessProviderSelection, type AccessProviderDefinition } from "../../../../../../src/infra/providers/llm/access/access-provider.js";
 import { createModelListingClient } from "../../../../../../src/infra/providers/llm/access/model-listing.js";
 import { normalizeResolvedCatalogRows } from "../../../../../../src/infra/providers/llm/catalog/model-catalog-resolution.js";
@@ -414,6 +414,37 @@ test("an unreadable saved catalog file leaves the listing with its models.dev ca
     expect(catalogs.candidates.get(accessProviderAccountKey(ACCOUNT))?.visibleModels?.keys().toArray().sort()).toEqual(["narrowed", "refused", "whole"]);
   } finally {
     chmodSync(join(authDir, "provider-model-catalogs.json"), 0o600);
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("an audited account keeps serving the model that its saved audit proved while the saved rows of another provider are unreadable", async () => {
+  const root = mkdtempSync(join(tmpdir(), "flywheel-unreadable-neighbor-"));
+  const access = await new AuthProfileStore(root).create("default");
+  try {
+    const neighbor = provider(unusedFetch);
+    const audited: AccessProviderDefinition = {
+      ...neighbor,
+      id: "audited",
+      dynamicCatalog: { limits: TEST_CATALOG_LIMITS, extractRows: () => [], canonicalize: () => undefined, modelsDevCatalogIds: ["openai"], fetch: unusedFetch, probeAccess: async () => { throw new Error("cached-first must not probe"); } },
+    };
+    access.writeFile("auth.json", JSON.stringify(Object.fromEntries(["delayed", "audited"].map((id) => [id, { type: "api_key", key: "test-key", lineageId: LINEAGE }]))));
+    const profile = catalogProfile(access, [neighbor, audited]);
+    const account = { account: { kind: "singleton", providerId: "audited" }, lineage: LINEAGE } as const;
+    const rows = [{ modelId: "canonical", offerings: [{ wireModelId: "route", metadata: null, dataUse: "standard" as const }] }];
+    await writeProviderModelCandidates(profile, account, rows, ["canonical"], TEST_CATALOG_LIMITS);
+    await recordProviderModelAccess(profile, account, 1, "canonical", "route", "completed", TEST_CATALOG_LIMITS);
+    const document = JSON.parse(catalogBytes(access.authDirectory).toString("utf8"));
+    document.accounts.push({ account: ACCOUNT, lineage: LINEAGE, rows: rows.map((row) => ({ ...row, addedLater: true })) });
+    access.writeFile("provider-model-catalogs.json", JSON.stringify(document));
+
+    const client = createModelListingClient({ classifySlot: () => "metered", authDir: access.authDirectory, providers: createAccessProviderSelection([neighbor, audited]), modelsClient: modelsClient() });
+    const connected = { ...AUTH_NONE, providers: authProviders({ base: AUTH_NONE.providers, apiKeys: { delayed: "key", audited: "key" } }), credentialLineages: { delayed: LINEAGE, audited: LINEAGE } };
+    const { candidates } = await client.getModelCatalogs(connected, { mode: "cached-first" });
+    expect(candidates.get(accessProviderAccountKey(account.account))?.models?.keys().toArray()).toEqual(["canonical"]);
+    expect(candidates.get(accessProviderAccountKey(ACCOUNT))?.models).toBeNull();
+  } finally {
+    access.close();
     rmSync(root, { recursive: true, force: true });
   }
 });

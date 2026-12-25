@@ -12,17 +12,17 @@ const MAX_BYTES = 8 * 1024 * 1024;
 const MAX_ACCOUNTS = 128;
 const MAX_IDENTITY_BYTES = 1024;
 
-interface SavedProviderModelCatalog extends AccountLineage {
-  readonly rows: readonly CatalogCanonicalRow[];
-  readonly audit?: ProviderModelAudit;
-  readonly refusals?: SavedModelRefusals;
-}
-
 const VERSION = 6;
 
-interface CatalogDocument {
-  readonly version: typeof VERSION;
-  readonly accounts: readonly SavedProviderModelCatalog[];
+/** The document as the file holds it. An entry is decoded only when it is read, so a write puts back unchanged what
+ *  this build cannot read. */
+interface CatalogDocument extends UnknownObject {
+  readonly accounts: readonly unknown[];
+}
+
+/** One account entry whose account and lineage this build can read. `held` is the entry as the file holds it. */
+interface SavedEntry extends AccountLineage {
+  readonly held: UnknownObject;
 }
 
 /** What a served request proved that one account refuses for one wire model: the model itself, or every context
@@ -44,7 +44,8 @@ export function liveModelRefusals(refusals: SavedModelRefusals, now: number): Sa
   return Object.fromEntries(Object.entries(refusals).filter(([, refusal]) => Math.abs(now - refusal.at) < MODEL_REFUSAL_LIFETIME_MS));
 }
 
-/** Everything saved for one exact account lineage. `rows` is absent when no catalog is saved. */
+/** Everything saved for one exact account lineage. `rows` is absent when no catalog is saved. A part that this build
+ *  cannot read is absent too. */
 export interface SavedProviderModels {
   readonly rows: readonly CatalogCanonicalRow[] | undefined;
   readonly audit: ProviderModelAudit | undefined;
@@ -69,28 +70,43 @@ export interface CatalogProfile {
   readonly currentLineage: (account: AccessProviderAccountIdentity) => string | undefined;
 }
 
-function savedEntry(document: CatalogDocument | undefined, { account, lineage }: AccountLineage): SavedProviderModelCatalog | undefined {
+function savedEntry(document: CatalogDocument, { account, lineage }: AccountLineage): SavedEntry | undefined {
   const key = accessProviderAccountKey(account);
-  return document?.accounts.find((entry) => accessProviderAccountKey(entry.account) === key && entry.lineage === lineage);
+  return document.accounts.map(decodeEntry).find((entry) => entry !== undefined && accessProviderAccountKey(entry.account) === key && entry.lineage === lineage);
 }
 
-/** The entry fields that every rewrite of one account lineage keeps. */
-function keptEvidence(entry: SavedProviderModelCatalog | undefined): Pick<SavedProviderModelCatalog, "audit" | "refusals"> {
-  return { ...(entry?.audit === undefined ? {} : { audit: entry.audit }), ...(entry?.refusals === undefined ? {} : { refusals: entry.refusals }) };
+/** The entries of every other account, as the file holds them. */
+function otherEntries(document: CatalogDocument, account: AccessProviderAccountIdentity): readonly unknown[] {
+  const key = accessProviderAccountKey(account);
+  return document.accounts.filter((held) => {
+    const entry = decodeEntry(held);
+    return entry === undefined || accessProviderAccountKey(entry.account) !== key;
+  });
 }
 
-/** Reads the saved catalog, audit, and refusals of one exact account lineage with one read of the file.
- *  Malformed documents are ignored as a whole. */
+/** Decodes one part of an entry. An unreadable part is absent evidence, and a warning names it. */
+function readPart<Part>(access: AuthProfileAccess, { account, lineage, held }: SavedEntry, part: keyof SavedProviderModels, decode: (value: unknown) => Part | undefined): Part | undefined {
+  const value = held[part];
+  const decoded = value === undefined ? undefined : decode(value);
+  reportUnreadable([access.authDirectory, accessProviderAccountKey(account), lineage, part], value !== undefined && decoded === undefined,
+    "a part of the saved provider models is unreadable and treated as absent", { providerId: account.providerId, part });
+  return decoded;
+}
+
+/** Reads the saved catalog, audit, and refusals of one exact account lineage with one read of the file. */
 export function readSavedProviderModels(access: AuthProfileAccess, accountLineage: AccountLineage, limits: CatalogLimits): SavedProviderModels | undefined {
-  const entry = savedEntry(readDocument(access, limits), accountLineage);
+  const document = readDocument(access, limits);
+  const entry = document && savedEntry(document, accountLineage);
   if (entry === undefined) return undefined;
-  return { rows: entry.rows.length === 0 ? undefined : entry.rows, audit: entry.audit, refusals: entry.refusals ?? {} };
+  const rows = readPart(access, entry, "rows", (value) => decodeRows(value, limits));
+  return { rows: rows?.length === 0 ? undefined : rows, audit: readPart(access, entry, "audit", decodeAudit), refusals: readPart(access, entry, "refusals", decodeRefusals) ?? {} };
 }
 
 /** The model ids that any saved account catalog of the profile lists, for every account and lineage that it holds,
- *  also of an account that is signed out now. A malformed document lists none. */
+ *  also of an account that is signed out now. An unreadable document or catalog lists none. */
 export function savedProviderModelIds(access: AuthProfileAccess, limits: CatalogLimits): ReadonlySet<string> {
-  return new Set(readDocument(access, limits)?.accounts.flatMap((entry) => entry.rows.map((row) => row.modelId)));
+  const entries = readDocument(access, limits)?.accounts.flatMap((held) => decodeEntry(held) ?? []) ?? [];
+  return new Set(entries.flatMap((entry) => readPart(access, entry, "rows", (value) => decodeRows(value, limits)) ?? []).map((row) => row.modelId));
 }
 
 /** Replaces the candidate basis without resetting settled outcomes: a candidate that the basis adds with no outcome
@@ -104,9 +120,8 @@ export async function writeProviderModelCandidates({ access, currentLineage }: C
     if (currentLineage(account) !== lineage) return false;
     const document = readDocument(access, limits);
     if (!document) return false;
-    const key = accessProviderAccountKey(account);
     const saved = savedEntry(document, accountLineage);
-    const previous = saved?.audit;
+    const previous = saved && readPart(access, saved, "audit", decodeAudit);
     const basis = [...candidateIds].sort();
     const changed = previous === undefined || basis.length !== previous.candidateIds.length || basis.some((id, index) => id !== previous.candidateIds[index]);
     if ((changed || manual) && previous?.generation === Number.MAX_SAFE_INTEGER) return false;
@@ -115,7 +130,7 @@ export async function writeProviderModelCandidates({ access, currentLineage }: C
       ? previous.dueIds.includes(id)
       : outcomes[id] === undefined);
     const audit: ProviderModelAudit = { candidateIds: basis, dueIds, outcomes, generation: (previous?.generation ?? 0) + (changed || manual ? 1 : 0) };
-    return writeDocument(access, { version: VERSION, accounts: [...document.accounts.filter((entry) => accessProviderAccountKey(entry.account) !== key), { account, lineage, rows: validated.rows, ...keptEvidence(saved), audit }] }, limits);
+    return writeEntry(access, document, accountLineage, { rows: validated.rows, audit }, limits);
   });
 }
 
@@ -131,13 +146,14 @@ export async function recordProviderModelAccess({ access, currentLineage }: Cata
     const document = readDocument(access, limits);
     if (!document) return false;
     const entry = savedEntry(document, accountLineage);
-    const previous = entry?.audit?.outcomes[modelId];
-    const due = entry?.audit?.dueIds.includes(modelId) === true;
-    if (!entry?.audit || entry.audit.generation !== auditGeneration || (!due && previous !== "refused") || (outcome !== "completed" && outcome !== "refused")) return false;
-    const audit: ProviderModelAudit = { ...entry.audit, dueIds: entry.audit.dueIds.filter((id) => id !== modelId), outcomes: { ...entry.audit.outcomes, [modelId]: outcome } };
-    const { [wireModelId]: ended, ...kept } = entry.refusals ?? {};
+    const saved = entry && readPart(access, entry, "audit", decodeAudit);
+    if (entry === undefined || saved === undefined) return false;
+    const previous = saved.outcomes[modelId];
+    if (saved.generation !== auditGeneration || (!saved.dueIds.includes(modelId) && previous !== "refused") || (outcome !== "completed" && outcome !== "refused")) return false;
+    const audit: ProviderModelAudit = { ...saved, dueIds: saved.dueIds.filter((id) => id !== modelId), outcomes: { ...saved.outcomes, [modelId]: outcome } };
+    const { [wireModelId]: ended, ...kept } = readPart(access, entry, "refusals", decodeRefusals) ?? {};
     const refusals = previous === "refused" && outcome === "completed" && ended !== undefined ? { refusals: kept } : {};
-    return writeDocument(access, { version: VERSION, accounts: document.accounts.map((candidate) => candidate === entry ? { ...entry, audit, ...refusals } : candidate) }, limits);
+    return writeEntry(access, document, accountLineage, { audit, ...refusals }, limits);
   });
 }
 
@@ -155,19 +171,23 @@ export async function recordProviderModelRefusal({ access, currentLineage }: Cat
     const document = readDocument(access, limits);
     if (!document) return false;
     const entry = savedEntry(document, accountLineage);
-    const live = Object.entries(liveModelRefusals(entry?.refusals ?? {}, refusal.at)).filter(([id]) => id !== wireModelId);
+    const saved = entry && readPart(access, entry, "refusals", decodeRefusals);
+    const live = Object.entries(liveModelRefusals(saved ?? {}, refusal.at)).filter(([id]) => id !== wireModelId);
     const refusals: SavedModelRefusals = Object.fromEntries([...live.slice(-(MAX_CANDIDATES - 1)), [wireModelId, refusal]]);
-    const key = accessProviderAccountKey(account);
-    // An earlier credential lineage of the account can never be read again, so the new entry replaces it.
-    const accounts = document.accounts.filter((candidate) => accessProviderAccountKey(candidate.account) !== key);
-    return writeDocument(access, { version: VERSION, accounts: [...accounts, { account, lineage, rows: entry?.rows ?? [], ...keptEvidence(entry), refusals }] }, limits);
+    return writeEntry(access, document, accountLineage, { refusals }, limits);
   });
 }
 
-function writeDocument(access: AuthProfileAccess, document: CatalogDocument, limits: CatalogLimits): boolean {
-  if (document.accounts.length > MAX_ACCOUNTS) throw new Error("provider model catalog cache exceeds account limit");
-  const accounts = [...document.accounts].sort((left, right) => accessProviderAccountKey(left.account).localeCompare(accessProviderAccountKey(right.account)));
-  const encoded = JSON.stringify({ version: VERSION, accounts });
+/** Replaces the entry of one account. A part that `parts` does not name stays as the file holds it for the same
+ *  lineage. An earlier credential lineage of the account can never be read again, so the new entry replaces it. */
+function writeEntry(access: AuthProfileAccess, document: CatalogDocument, accountLineage: AccountLineage, parts: Partial<SavedProviderModels>, limits: CatalogLimits): boolean {
+  const { account, lineage } = accountLineage;
+  return writeAccounts(access, document, [...otherEntries(document, account), { account, lineage, rows: [], ...savedEntry(document, accountLineage)?.held, ...parts }], limits);
+}
+
+function writeAccounts(access: AuthProfileAccess, document: CatalogDocument, accounts: readonly unknown[], limits: CatalogLimits): boolean {
+  if (accounts.length > MAX_ACCOUNTS) throw new Error("provider model catalog cache exceeds account limit");
+  const encoded = JSON.stringify({ ...document, accounts });
   if (Buffer.byteLength(encoded) > Math.min(MAX_BYTES, limits.durableBytes)) throw new Error("provider model catalog cache exceeds durable byte limit");
   access.writeFile(FILE_NAME, encoded);
   return true;
@@ -185,12 +205,9 @@ export async function writeProviderModelCatalog(
   if (validated.kind !== "valid" || validated.rows.length === 0) return false;
   return access.withLock(() => {
     if (currentLineage(account) !== lineage) return false;
-    const current = readDocument(access, limits);
-    if (current === undefined) return false;
-    const key = accessProviderAccountKey(account);
-    const accounts = current.accounts.filter((entry) => accessProviderAccountKey(entry.account) !== key);
-    accounts.push({ account, lineage, rows: validated.rows, ...keptEvidence(savedEntry(current, accountLineage)) });
-    return writeDocument(access, { version: VERSION, accounts }, limits);
+    const document = readDocument(access, limits);
+    if (!document) return false;
+    return writeEntry(access, document, accountLineage, { rows: validated.rows }, limits);
   });
 }
 
@@ -203,46 +220,41 @@ export async function deleteProviderModelCatalog(
   const { account, lineage } = accountLineage;
   return access.withLock(() => {
     if (currentLineage(account) !== lineage) return false;
-    const current = readDocument(access, limits);
-    if (!current) return false;
-    const key = accessProviderAccountKey(account);
-    const accounts = current.accounts.filter((entry) => accessProviderAccountKey(entry.account) !== key || entry.lineage !== lineage);
-    if (accounts.length === current.accounts.length) return false;
+    const document = readDocument(access, limits);
+    if (!document || savedEntry(document, accountLineage) === undefined) return false;
+    const accounts = otherEntries(document, account);
     if (accounts.length === 0) access.removeFile(FILE_NAME);
-    else writeDocument(access, { version: VERSION, accounts }, limits);
+    else writeAccounts(access, document, accounts, limits);
     return true;
   });
 }
 
-function decode(bytes: Buffer | undefined, limits: CatalogLimits): CatalogDocument | undefined {
+function decodeDocument(bytes: Buffer | undefined): CatalogDocument | undefined {
   if (!bytes) return { version: VERSION, accounts: [] };
+  let value: unknown;
   try {
-    const value: unknown = JSON.parse(bytes.toString("utf8"));
-    if (!isObject(value)) return undefined;
-    // The catalog is a cache: a retired version holds nothing, and the next listing writes the file again.
-    if (typeof value.version === "number" && value.version < VERSION) return { version: VERSION, accounts: [] };
-    if (Object.keys(value).some((key) => key !== "version" && key !== "accounts") || value.version !== VERSION || !Array.isArray(value.accounts) || value.accounts.length > MAX_ACCOUNTS) return undefined;
-    const accounts: SavedProviderModelCatalog[] = [];
-    const identities = new Set<string>();
-    for (const raw of value.accounts) {
-      if (!isObject(raw) || Object.keys(raw).some((key) => !["account", "lineage", "rows", "audit", "refusals"].includes(key)) || !boundedIdentity(raw.lineage) || !Array.isArray(raw.rows)) return undefined;
-      const account = decodeAccount(raw.account);
-      if (!account) return undefined;
-      const validated = validateCanonicalRows(raw.rows.map((row: unknown) => isObject(row) ? withoutInventedOutputLimit(row) : row), limits);
-      if (validated.kind !== "valid" || (validated.rows.length === 0 && raw.audit === undefined && raw.refusals === undefined)) return undefined;
-      const audit = raw.audit === undefined ? undefined : decodeAudit(raw.audit);
-      if (raw.audit !== undefined && audit === undefined) return undefined;
-      const refusals = raw.refusals === undefined ? undefined : decodeRefusals(raw.refusals);
-      if (raw.refusals !== undefined && refusals === undefined) return undefined;
-      const identity = `${accessProviderAccountKey(account)}\0${raw.lineage}`;
-      if (identities.has(identity)) return undefined;
-      identities.add(identity);
-      accounts.push({ account, lineage: raw.lineage, rows: validated.rows, ...(audit ? { audit } : {}), ...(refusals ? { refusals } : {}) });
-    }
-    return { version: VERSION, accounts };
+    value = JSON.parse(bytes.toString("utf8"));
   } catch {
     return undefined;
   }
+  if (!isObject(value)) return undefined;
+  // The catalog is a cache: a retired version holds nothing, and the next listing writes the file again.
+  if (typeof value.version === "number" && value.version < VERSION) return { version: VERSION, accounts: [] };
+  if (value.version !== VERSION || !Array.isArray(value.accounts) || value.accounts.length > MAX_ACCOUNTS) return undefined;
+  return { ...value, accounts: value.accounts };
+}
+
+function decodeEntry(held: unknown): SavedEntry | undefined {
+  if (!isObject(held) || !boundedIdentity(held.lineage)) return undefined;
+  const account = decodeAccount(held.account);
+  return account && { account, lineage: held.lineage, held };
+}
+
+/** All rows of one account or none: a partial catalog would look like models that the account does not serve. */
+function decodeRows(value: unknown, limits: CatalogLimits): readonly CatalogCanonicalRow[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const validated = validateCanonicalRows(value.map((row: unknown) => isObject(row) ? withoutInventedOutputLimit(row) : row), limits);
+  return validated.kind === "valid" ? validated.rows : undefined;
 }
 
 /** The saved row without each output limit that no source states: an earlier build saved 4,096 there, and a request would
@@ -299,16 +311,36 @@ function decodeRefusal(value: unknown): SavedModelRefusal | undefined {
  *  it is said out loud: silence here once hid a whole profile's catalogs. */
 function readDocument(access: AuthProfileAccess, limits: CatalogLimits): CatalogDocument | undefined {
   let bytes: Buffer | undefined;
+  let oversized = false;
   try {
     bytes = access.readFile(FILE_NAME, Math.min(MAX_BYTES, limits.durableBytes));
   } catch (error) {
     if (!(error instanceof ContainedFileTooLargeError)) throw error;
-    log.warn("provider model catalog cache exceeds the size limit and is treated as absent");
-    return undefined;
+    oversized = true;
   }
-  const document = decode(bytes, limits);
-  if (document === undefined) log.warn("provider model catalog cache is unreadable and treated as absent", { bytes: bytes?.length ?? 0 });
+  const document = oversized ? undefined : decodeDocument(bytes);
+  reportUnreadable([access.authDirectory], document === undefined,
+    "provider model catalog cache is unreadable and treated as absent", { oversized, bytes: bytes?.length });
+  if (document !== undefined) {
+    const unidentified = document.accounts.filter((held) => decodeEntry(held) === undefined).length;
+    reportUnreadable([access.authDirectory, "account"], unidentified > 0,
+      "saved provider models name an account that this build cannot read, and its entry is treated as absent", { part: "account", entries: unidentified });
+  }
   return document;
+}
+
+/** The unreadable conditions that this process reported and that still last. */
+const reported = new Set<string>();
+
+/** Warns when a condition starts. Every read meets it again, so it is not reported again until a read finds it ended
+ *  (ARCH-RUNTIME-077). */
+function reportUnreadable(condition: readonly string[], unreadable: boolean, message: string, fields: UnknownObject): void {
+  const key = JSON.stringify(condition);
+  if (!unreadable) reported.delete(key);
+  else if (!reported.has(key)) {
+    reported.add(key);
+    log.warn(message, fields);
+  }
 }
 
 function decodeAccount(value: unknown): AccessProviderAccountIdentity | undefined {
