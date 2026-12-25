@@ -1,0 +1,69 @@
+src/orchestration/agent-runtime/request/usage/attempt-settlement.ts
+  h_4b47e9e4a8b456 19-20
+  h_4b47e9e4a8b456 4
+src/orchestration/session/persistence/chat-model-payer-facts.ts
+  h_4b47e9e4a8b456 1-25
+src/orchestration/agent-runtime/llm/routing/exhausted-chain.ts
+  h_4b47e9e4a8b456 1-2,5,34-46
+src/orchestration/session/persistence/session-fact-registry.ts
+  h_4b47e9e4a8b456 11,24
+src/orchestration/agent-runtime/loop/turn/assistant-turn-stream.ts
+  h_4b47e9e4a8b456 189
+src/orchestration/agent-runtime/llm/routing/failover-client.ts
+  h_4b47e9e4a8b456 42-47,72,109-110,217-218,229-233,373,375,483-484,486,519,642-646
+src/orchestration/session/control/messaging/model-payer-notices.ts
+  h_4b47e9e4a8b456 1-188
+src/orchestration/modules/image-generation/image-requests.ts
+  h_4b47e9e4a8b456 211
+src/orchestration/session/persistence/session-fact-writer.ts
+  h_4b47e9e4a8b456 12,23
+src/orchestration/agent-runtime/runner/factory.ts
+  h_4b47e9e4a8b456 119-120,216
+src/orchestration/agent-runtime/llm/routing/account-requests.ts
+  h_4b47e9e4a8b456 8,32-33,71,89
+tests/unit/orchestration/modules/image-generation/_image-requests-harness.ts
+  h_4b47e9e4a8b456 38,70
+src/orchestration/agent-runtime/types.ts
+  h_4b47e9e4a8b456 5,375-377
+src/orchestration/session/control/messaging/transcript-notice.ts
+  h_4b47e9e4a8b456 1-31
+src/orchestration/agent-runtime/llm/routing/client-factory.ts
+  h_4b47e9e4a8b456 351-354
+src/orchestration/agent-runtime/runner/workflow-deps.ts
+  h_4b47e9e4a8b456 208-210,290
+tests/unit/orchestration/modules/image-generation/image-requests.test.ts
+  h_4b47e9e4a8b456 36-39,41-42
+src/orchestration/app-service/executor/execution/project-execution-runtime.ts
+  h_4b47e9e4a8b456 23,360-361,442
+src/infra/substrate/store/fact-retention-registry.ts
+  h_4b47e9e4a8b456 80-81
+tests/unit/orchestration/agent-runtime/runner/runtime-assembly-model-payer.test.ts
+  h_4b47e9e4a8b456 1-90
+tests/unit/orchestration/session/control/messaging/model-payer-notices.test.ts
+  h_4b47e9e4a8b456 1-272
+src/orchestration/agent-runtime/llm/types.ts
+  h_4b47e9e4a8b456 3,719-720
+docs/product-intent/model-access.md
+  h_4b47e9e4a8b456 7,25-28
+src/orchestration/agent-runtime/request/usage/runtime-usage.ts
+  h_4b47e9e4a8b456 54,65
+src/orchestration/session/control/messaging/composer-returns.ts
+  h_4b47e9e4a8b456 10,62-68
+tests/unit/orchestration/agent-runtime/llm/routing/failover-client.test.ts
+  h_4b47e9e4a8b456 2,12,25,507-574
+src/orchestration/app-service/executor/execution/project-execution-ownership.ts
+  h_4b47e9e4a8b456 20
+src/infra/providers/llm/access/access-provider.ts
+  h_4b47e9e4a8b456 7,52-70
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "8a1039c8fe17d9b7b7de37a39570a17a80953a89",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
