@@ -1,0 +1,94 @@
+tests/unit/tui/components/notices/capacity-wait-notice.test.tsx
+  h_4b47e9e4a8b456 29-33
+src/orchestration/agent-runtime/llm/routing/provider-availability-types.ts
+  h_4b47e9e4a8b456 154-156,161-163,190-201,204-207,210-217,220-221
+tests/unit/orchestration/agent-resilience.test.ts
+  h_4b47e9e4a8b456 2,6,98-111
+src/orchestration/agent-runtime/llm/routing/serving-candidates.ts
+  h_4b47e9e4a8b456 7,19-32,60-64,87
+src/tui/components/notices/capacity-wait-notice.tsx
+  h_4b47e9e4a8b456 18-19
+tests/unit/orchestration/chat/lifecycle/chat-runner-lifecycle-capacity.test.ts
+  h_4b47e9e4a8b456 8,38,127-152
+docs/provider-terms.md
+  h_4b47e9e4a8b456 114
+src/orchestration/agent-runtime/llm/routing/exhausted-chain.ts
+  h_4b47e9e4a8b456 1-113
+tests/unit/orchestration/agent-runtime/llm/_provider-chain-harness.ts
+  h_4b47e9e4a8b456 6,40,80,114-119
+tests/unit/orchestration/agent-runtime/llm/routing/failover-client-outage.test.ts
+  h_4b47e9e4a8b456 277,279,282,317-331,333-349,451-491,495-496
+src/orchestration/modules/development/benchmark/persona/admission.ts
+  h_4b47e9e4a8b456 171-172
+tests/unit/orchestration/agent-runtime/llm/_provider-availability-harness.ts
+  h_4b47e9e4a8b456 40,43
+src/orchestration/app-service/auth/models/model-assignment-admission.ts
+  h_4b47e9e4a8b456 30,198-199,301,313,401
+src/orchestration/agent-runtime/llm/routing/provider-availability.ts
+  h_4b47e9e4a8b456 61-64,71,74-76,78,92-97,99-103,207-209,217-218,221,226-234,370-390,452,633,656-669,671
+src/orchestration/agent-runtime/llm/adapters/anthropic/anthropic.ts
+  h_4b47e9e4a8b456 308-310
+tests/unit/orchestration/agent-runtime/llm/routing/provider-availability-authority.test.ts
+  h_4b47e9e4a8b456 555-556,559
+tests/unit/orchestration/agent-runtime/llm/routing/provider-availability.test.ts
+  h_4b47e9e4a8b456 48,57-58
+docs/architecture.md
+  h_4b47e9e4a8b456 146,148
+tests/unit/orchestration/app-service/projections/session-detail-projection.test.ts
+  h_4b47e9e4a8b456 495-502
+src/orchestration/chat/lifecycle/runner-lifecycle.ts
+  h_4b47e9e4a8b456 319,713-717
+src/orchestration/chat/host-ports.ts
+  h_4b47e9e4a8b456 47-48
+src/orchestration/agent-runtime/runner/agent-resilience.ts
+  h_4b47e9e4a8b456 121-122
+tests/unit/orchestration/agent-runtime/llm/routing/failover-client-retry.test.ts
+  h_4b47e9e4a8b456 103-106,128-173,192
+tests/unit/orchestration/agent-runtime/llm/adapter-boundary-regressions.test.ts
+  h_4b47e9e4a8b456 171,179,182,188-189,191
+src/orchestration/chat/lifecycle/chat-capacity-wait.ts
+  h_4b47e9e4a8b456 2,5,7,32,36-39,41-71
+src/orchestration/agent-runtime/llm/stream/provider-failure.ts
+  h_4b47e9e4a8b456 6-7,162-169,172-188,207-209,292-294
+src/infra/providers/llm/access/availability-store.ts
+  h_4b47e9e4a8b456 8
+tests/unit/orchestration/agent-runtime/llm/routing/failover-client.test.ts
+  h_4b47e9e4a8b456 278,281
+src/protocol/runtime-liveness.ts
+  h_4b47e9e4a8b456 393-395,397
+tests/unit/orchestration/agent-runtime/llm/routing/failover-client-failover.test.ts
+  h_4b47e9e4a8b456 382,386-387,390-396
+tests/unit/orchestration/app-service/model-assignment-read-admission.test.ts
+  h_4b47e9e4a8b456 497-503
+src/orchestration/session/control/capacity-wait.ts
+  h_4b47e9e4a8b456 40-41,68,76
+src/orchestration/agent-runtime/llm/errors.ts
+  h_4b47e9e4a8b456 154-156
+src/orchestration/session/control/capacity-wait-cell.ts
+  h_4b47e9e4a8b456 20
+tests/unit/orchestration/agent-runtime/llm/routing/provider-availability-outage.test.ts
+  h_4b47e9e4a8b456 77-78,81,84,86,89,92,105,112-149
+tests/unit/orchestration/agent-runtime/llm/stream/provider-failure.test.ts
+  h_4b47e9e4a8b456 115-123
+src/orchestration/agent-runtime/llm/routing/failover-client.ts
+  h_4b47e9e4a8b456 8-11,24-26,38-40,52-53,62,64,67-69,137-139,152-167,172-173,224-227,230,249-253,268-276,332-333,395-399,412-416,421-429,450,452-454,471,518-542,568,626,683,693
+src/protocol/session/session-catalog-protocol-schemas.ts
+  h_4b47e9e4a8b456 16
+src/infra/substrate/events/session-notice.ts
+  h_4b47e9e4a8b456 40-41,47
+tests/unit/orchestration/agent-runtime/request-owned-fallback.test.ts
+  h_4b47e9e4a8b456 376-377
+src/infra/substrate/events/events.ts
+  h_4b47e9e4a8b456 60
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "d449843bdc4a9f188c519a76c64f605dd7bb319e",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
