@@ -197,7 +197,11 @@ test("SuperGrok lists models.dev candidates as pending, then admits only complet
   expect(readSavedProviderModels(access, { account, lineage }, DEFAULT_DYNAMIC_CATALOG_LIMITS)?.audit).toBeUndefined();
 });
 
-test("a manual SuperGrok recheck probes every candidate of the exact account, keeps prior successes through transient answers, restores refused models, and refuses a stale lineage", async () => {
+const secondAccount = { kind: "subscription", providerId: "supergrok", instanceId: "secondary" } as const;
+
+/** Two SuperGrok logins of one profile. `listingStatuses` answers `/models` per access token, 200 when absent, and
+ *  `statuses` answers a probe per model. */
+async function twoSuperGrokLogins() {
   const otherLineage = "0d5f4f7e-5a1c-4d3c-9d6f-2f0f0c1f6a11";
   const root = mkdtempSync(join(tmpdir(), "flywheel-supergrok-recheck-"));
   roots.push(root);
@@ -205,18 +209,19 @@ test("a manual SuperGrok recheck probes every candidate of the exact account, ke
   const writeAuth = (primaryLineage: string) => access.writeFile("auth.json", JSON.stringify({
     supergrok: [
       { id: "primary", identity: "person", lineageId: primaryLineage, credential: { type: "oauth", access: "xai-access", refresh: "xai-refresh", expires: 4_000_000_000_000 } },
-      { id: "secondary", identity: "other", lineageId: otherLineage, credential: { type: "oauth", access: "xai-other", refresh: "xai-other-refresh", expires: 4_000_000_000_000 } },
+      { id: secondAccount.instanceId, identity: "other", lineageId: otherLineage, credential: { type: "oauth", access: "xai-other", refresh: "xai-other-refresh", expires: 4_000_000_000_000 } },
     ],
   }));
   writeAuth(lineage);
   const document = modelsDevDocument();
   document.xai = { name: "xAI", npm: "@ai-sdk/xai", models: { "grok-ok": model("grok-ok"), "grok-paid": model("grok-paid"), "grok-flaky": model("grok-flaky") } };
   const statuses = new Map([["grok-ok", 200], ["grok-paid", 402], ["grok-flaky", 200]]);
+  const listingStatuses = new Map<string, number>();
   const probes: string[] = [];
   globalThis.fetch = Object.assign(async (input: string | URL | Request, init?: RequestInit) => {
     const url = String(input);
     if (url.includes("models.dev")) return Response.json(combinedModelsDevProviders(document));
-    if (url.endsWith("/models")) return Response.json({ data: [] });
+    if (url.endsWith("/models")) return Response.json({ data: [] }, { status: listingStatuses.get(new Headers(init?.headers).get("Authorization") ?? "") ?? 200 });
     const body: { model: string } = JSON.parse(String(init?.body));
     probes.push(`${new Headers(init?.headers).get("Authorization")}:${body.model}`);
     const status = statuses.get(body.model) ?? 500;
@@ -232,9 +237,35 @@ test("a manual SuperGrok recheck probes every candidate of the exact account, ke
     modelsClient,
     captureSubscriptions: () => new Map([["supergrok", [
       { instanceId: "primary", lineageId: lineage, credential: credential("xai-access") },
-      { instanceId: "secondary", lineageId: otherLineage, credential: credential("xai-other") },
+      { instanceId: secondAccount.instanceId, lineageId: otherLineage, credential: credential("xai-other") },
     ]]]),
   });
+  return { access, client, writeAuth, statuses, listingStatuses, probes };
+}
+
+test("a fresh listing of one exact account judges that account alone, and another login of the provider that cannot list keeps its checked models", async () => {
+  const { client, listingStatuses } = await twoSuperGrokLogins();
+  await client.getModelCatalogs(AUTH_NONE, { mode: "fresh" });
+  await client.getModelCatalogs(AUTH_NONE, { mode: "audit" });
+  const confirmFirst = async () => {
+    const { candidates } = await client.getModelCatalogs(AUTH_NONE, { mode: "fresh", freshAccount: account });
+    return [account, secondAccount].map((login) => {
+      const listed = candidates.get(accessProviderAccountKey(login));
+      return { models: listed?.models && [...listed.models.keys()].sort(), reason: listed?.outcome?.kind === "unavailable" ? listed.outcome.reason : undefined };
+    });
+  };
+  const checked = { models: ["grok-flaky", "grok-ok"], reason: undefined };
+
+  listingStatuses.set("Bearer xai-other", 503);
+  expect(await confirmFirst()).toEqual([checked, checked]);
+
+  listingStatuses.clear();
+  listingStatuses.set("Bearer xai-access", 503);
+  expect(await confirmFirst()).toEqual([{ models: null, reason: "discovery-failed" }, checked]);
+});
+
+test("a manual SuperGrok recheck probes every candidate of the exact account, keeps prior successes through transient answers, restores refused models, and refuses a stale lineage", async () => {
+  const { access, client, writeAuth, statuses, probes } = await twoSuperGrokLogins();
   const list = (mode: "fresh" | "audit", recheckAccount?: typeof account) => client.getModelCatalogs(AUTH_NONE, { mode, ...(recheckAccount === undefined ? {} : { recheckAccount }) });
   const audit = () => readSavedProviderModels(access, { account, lineage }, DEFAULT_DYNAMIC_CATALOG_LIMITS)?.audit;
 

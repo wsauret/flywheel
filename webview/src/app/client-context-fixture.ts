@@ -6,7 +6,7 @@ import type { RuntimeConnection } from "../../../src/protocol/client/runtime/con
 import { fakeLanes } from "../../../tests/helpers/fake-lanes.js"
 import { fakeRuntimeConnection } from "../test-support/runtime-connection-fixture.js"
 import { createClientActions, type ClientActions } from "../client/actions.js"
-import { createReadingPlace } from "../client/input/reading-place.js"
+import { createReadingPlaces } from "../client/reading/reading-place.js"
 import { createRuntimeSession, type RuntimeSession } from "../client/session/session.js"
 import type { PanelSettings } from "../client/session-settings.js"
 import { modulesView } from "../../../tests/helpers/runtime-views.js"
@@ -44,12 +44,13 @@ export function fakeClientActions(members: Partial<ClientActions> = {}, session:
 }
 
 /** The frame the real projection draws for a session that has read nothing
- *  yet, with `fields` in place of its own. */
+ *  yet, with `fields` in place of its own. Panel settings bring the
+ *  workspace's settings with them, as the real session's do. */
 export function fakeViewState(fields: Partial<ClientViewState> = {}): ClientViewState {
   const session = fakeRuntimeSession()
   const idle = createViewProjection()(session)
   session.dispose()
-  return { ...idle, ...fields }
+  return { ...idle, ...(fields.panelSettings === undefined ? {} : { settings: fields.panelSettings }), ...fields }
 }
 
 /** Settings as a runtime with one profile and no module, provider, or
@@ -130,7 +131,7 @@ export function fakeClient(members: Partial<ClientContextValue> = {}): ClientCon
     modules: [],
     markedBlock: () => undefined,
     markBlock: noop,
-    readingPlace: createReadingPlace(undefined),
+    readingPlaces: createReadingPlaces({ tab: undefined, shared: undefined }),
     residents: session,
     ...members,
   }

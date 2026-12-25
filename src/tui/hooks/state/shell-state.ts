@@ -229,7 +229,7 @@ export interface ShellSignals {
   /** Cumulative active time of the foreground session. Ticks while the
    *  active-clock anchor (streamingStartedAt) is set — streaming or parked
    *  waiting on subagents — and stays put when it is the user's turn. */
-  elapsed: Accessor<number>
+  elapsed: Accessor<number | undefined>
 }
 
 export interface ShellServices {

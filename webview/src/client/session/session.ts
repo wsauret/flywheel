@@ -85,10 +85,6 @@ export interface RuntimeSession extends SessionState, SessionInput {
    *  session the page does not keep. */
   memory(sessionId: string): SessionMemory | undefined
   readonly places: SessionPlaces
-  /** Hears each move off a shown session just before the pane changes, while
-   *  the pane still shows it, so a surface can leave its state in the
-   *  session's memory for the return. */
-  onLeave(listener: (sessionId: string, memory: SessionMemory) => void): () => void
   /** The messages this page sent that the runtime has not answered, for the
    *  next page however this one goes away. A message that itself starts a
    *  new chat stays out: it never goes out again by itself. */
@@ -138,6 +134,10 @@ export interface RuntimeSession extends SessionState, SessionInput {
   loadOlder(): Promise<boolean>
   /** Pages the shown window forwards from where it left the live end. */
   loadNewer(): Promise<boolean>
+  /** Reads the shown transcript around an absolute block index. Answers
+   *  `held` once the window holds it, `gone` when the transcript is too short
+   *  to have it, and `unread` when the read did not answer or `signal` withdrew it. */
+  loadAround(blockIndex: number, signal: AbortSignal): Promise<"held" | "gone" | "unread">
   /** Whether the shown chat reads the rest of its history in the background
    *  (`TranscriptStore.readAhead`). It applies to whichever chat is shown:
    *  a chat that stops showing stops reading ahead. */
@@ -157,8 +157,10 @@ export interface RuntimeSessionOptions {
    *  open that fails says why in the pane. The reload never shows another
    *  session on its way back. */
   readonly initialSessionId?: string
-  /** The row the first read of the addressed session should include. */
-  readonly initialBlockIndex?: number
+  /** The row that the first read of a session's transcript should include,
+   *  asked each time a session becomes resident. Undefined, or an undefined
+   *  answer, reads the live end. */
+  readonly initialBlockIndex?: (sessionId: string) => number | undefined
   // oxlint-disable-next-line anti-slop/no-unknown-parameters -- diagnostic sink: callers pass any caught value or context record for logging
   readonly onDiagnostic?: (message: string, detail?: unknown) => void
   /** The browser's notification surface. The page's own browser when absent. */
@@ -181,7 +183,6 @@ export function createRuntimeSession(options: RuntimeSessionOptions): RuntimeSes
   const commands = createCommandRoster()
   let workspaceSettings: WorkspaceReading | undefined
   let sessionId: string | undefined
-  const leaveListeners = new Set<(sessionId: string, memory: SessionMemory) => void>()
   let transportHealth: RuntimeTransportHealth = connection.health
   let initialSessionId = options.initialSessionId
   let git: GitView = { directories: {} }
@@ -350,7 +351,6 @@ export function createRuntimeSession(options: RuntimeSessionOptions): RuntimeSes
   function openTranscript(next: string | undefined, open: SessionMove = {}): void {
     restoredNewChat = false
     const left = shown
-    if (left !== undefined && left.id !== next) for (const listener of leaveListeners) listener(left.id, left.resident.memory)
     navigation.moved(next, open)
     sessionId = next
     readings.select(next)
@@ -359,7 +359,7 @@ export function createRuntimeSession(options: RuntimeSessionOptions): RuntimeSes
       const kept = residents.get(next) !== undefined
       const resident = residents.use(next, (lanes) => createResidentSession({
         connection, lanes, sessionId: next, roles,
-        initialBlockIndex: open.address && next === options.initialSessionId ? options.initialBlockIndex : undefined,
+        initialBlockIndex: options.initialBlockIndex?.(next),
         // A chat the runtime just created is empty, so its intro shows without a read.
         ...(open.created === true ? { knownEmpty: true } : {}),
         transcriptChanged(change, store) {
@@ -586,8 +586,9 @@ export function createRuntimeSession(options: RuntimeSessionOptions): RuntimeSes
     async recordCommandUse(name) {
       await connection.dispatch({ type: "command_usage.record", name })
     },
-    get budget() { return readings.budgetSummary(workspaceSettings?.compactionThreshold ?? 0) },
-    get settings() { return panelSettings() },
+    get budget() { return readings.budgetSummary(workspaceSettings?.compactionThreshold ?? 0, rowOf) },
+    get settings() { return workspaceSettings },
+    get panelSettings() { return panelSettings() },
     get update() { return statusViews.update },
     get gitAiAttribution() { return statusViews.gitAiAttribution },
     async refreshSettings(scope) { await Promise.all([refreshWorkspaceSettings(), refreshScope(scope, "seat")]) },
@@ -600,10 +601,6 @@ export function createRuntimeSession(options: RuntimeSessionOptions): RuntimeSes
     get modules() { return modules.views(visible()?.modules) },
     memory: (target) => residents.get(target)?.memory,
     places: holds.places,
-    onLeave(listener) {
-      leaveListeners.add(listener)
-      return () => { leaveListeners.delete(listener) }
-    },
     get notices() {
       const row = sessionId === undefined ? undefined : rowOf(sessionId)
       const moved = navigation.destination.notice
@@ -735,6 +732,11 @@ export function createRuntimeSession(options: RuntimeSessionOptions): RuntimeSes
     async loadNewer() {
       return await visible()?.transcript.loadNewer() ?? false
     },
+    async loadAround(blockIndex, signal) {
+      const transcript = visible()?.transcript
+      if (await transcript?.openAround({ blockIndex, signal }) !== undefined) return "held"
+      return transcript?.windowCurrent && !signal.aborted && blockIndex >= transcript.view.totalBlocks ? "gone" : "unread"
+    },
     readAhead(on) {
       readingAhead = on
       visible()?.transcript.readAhead(on)
@@ -767,7 +769,6 @@ export function createRuntimeSession(options: RuntimeSessionOptions): RuntimeSes
       modules.dispose()
       listeners.clear()
       transcriptListeners.clear()
-      leaveListeners.clear()
     },
   }
 }

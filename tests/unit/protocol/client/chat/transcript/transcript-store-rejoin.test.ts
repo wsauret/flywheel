@@ -8,11 +8,122 @@ import { RuntimeLaneLost } from "../../../../../../src/protocol/client/runtime/c
 import { blockIdentity } from "../../../../../../src/protocol/transcript/block-identity.js"
 import type { FrontendOutputBlock } from "../../../../../../src/protocol/runtime/app-service-types.js"
 import { LANE_BREAK } from "../../../../../helpers/fake-lanes.js"
-import { SESSION, textBlock, toolBlock, fakeConnection, deltaPatch, settle, type WindowSpec } from "./_transcript-store-fixtures.js"
+import { SESSION, blocks, textBlock, toolBlock, fakeConnection, historyWindow, deltaPatch, settle, type WindowSpec } from "./_transcript-store-fixtures.js"
+
+/** A phone reader in the middle of four pages, 420 to 899, over a runtime that
+ *  holds `rows` and can change them while the store is away. */
+async function pagedReader(maxResidentBlocks = 600) {
+  const rows = blocks(0, 900)
+  let position = 100
+  let held: Promise<void> | undefined
+  const fake = fakeConnection({
+    windows: [async (request) => { const served = historyWindow(rows, request, position); await held; return served }],
+    ranges: [660, 540, 420].map((start) => ({ blocks: blocks(start, 121), startBlockIndex: start, hasBefore: true })),
+  })
+  let visible = ["text:b600", "text:b601"]
+  const store = createTranscriptStore({
+    connection: fake.connection, sessionId: SESSION, recoveryMaxAttempts: 1, maxResidentBlocks,
+    reader: () => ({ following: false, blockIds: visible, nearby: ["text:b590", "text:b610"] }),
+  })
+  await settle()
+  while ((store.view.startBlockIndex ?? 0) > 420) assert.equal(await store.loadOlder(), true)
+  assert.equal(store.view.blocks.length, 480)
+  return {
+    fake, store, rows,
+    ids: () => store.view.blocks.map(blockIdentity),
+    /** Changes what the runtime holds, which only a later read serves. */
+    away(change: () => void) { change(); position += 100 },
+    hold(until: Promise<void>) { held = until },
+    scrollTo(...ids: string[]) { visible = ids },
+    rebase() { fake.emit({ type: "patch", patch: { cursor: outputCursor(SESSION), position: position + 1, prevPosition: position, payload: { kind: "runtime.invalidate", reason: "rebase" } } }) },
+    position: () => position,
+  }
+}
 
 // The reader's identities survive recovery; only following or explicit
 // navigation chooses the live end.
 describe("transcript store rejoin", () => {
+  for (const above of [0, 3]) test(`a reattach and then a rebase keep every loaded row of a reader in history, with ${above} rows written above the window`, async () => {
+    const { fake, store, rows, ids, away, rebase } = await pagedReader()
+    try {
+      const loaded = ids()
+      const generation = store.windowGeneration
+      const reasons: string[] = []
+      store.onChange((change) => { if (change.kind === "window") reasons.push(change.reason) })
+      for (const [pass, recover] of [fake.reconnect, rebase].entries()) {
+        away(() => {
+          rows.splice(20, 0, ...Array.from({ length: above }, (_, row) => textBlock(`above${pass}-${row}`)))
+          rows[rows.findIndex((block) => blockIdentity(block) === "text:b500")] = textBlock("b500", `changed ${pass}`)
+        })
+        const reads = fake.windowCalls
+        recover()
+        await settle()
+        assert.deepEqual(ids(), loaded)
+        assert.equal(store.view.startBlockIndex, 420 + above * (pass + 1))
+        assert.deepEqual(store.view.blocks[80], textBlock("b500", `changed ${pass}`))
+        assert.equal(store.windowGeneration, generation)
+        assert.equal(store.windowCurrent, true)
+        assert.equal(fake.windowCalls, reads + 1)
+      }
+      assert.deepEqual(reasons, ["merge", "merge"])
+    } finally { store.dispose() }
+  })
+
+  test("a reader who scrolls inside the window while the recovery reads is accepted without a second read", async () => {
+    const { fake, store, ids, hold, scrollTo } = await pagedReader()
+    const reading = Promise.withResolvers<void>()
+    try {
+      const loaded = ids()
+      const reads = fake.windowCalls
+      hold(reading.promise)
+      fake.reconnect()
+      await settle()
+      scrollTo("text:b480", "text:b481")
+      reading.resolve()
+      await settle()
+      assert.deepEqual(ids(), loaded)
+      assert.equal(store.windowCurrent, true)
+      assert.equal(fake.windowCalls, reads + 1)
+    } finally { store.dispose() }
+  })
+
+  // An unfinished message and a notice with a minted id exist only in the
+  // runtime that restarted, so either edge of the window can retire.
+  test("rows that a restart retires at the edges take no surviving row with them", async () => {
+    const { fake, store, rows, ids, away } = await pagedReader()
+    try {
+      const loaded = ids()
+      away(() => { rows.splice(898, 2); rows.splice(420, 1) })
+      fake.reconnect()
+      await settle()
+      assert.deepEqual(ids(), loaded.slice(1, -2))
+      assert.equal(store.view.startBlockIndex, 420)
+      assert.equal(store.windowCurrent, true)
+    } finally { store.dispose() }
+  })
+
+  test("a full window keeps its loaded rows, the rows written between them, and drains the output that arrived during the read", async () => {
+    const { fake, store, rows, ids, away, hold, position } = await pagedReader(480)
+    const reading = Promise.withResolvers<void>()
+    try {
+      const loaded = ids()
+      away(() => { rows.splice(450, 0, textBlock("between")) })
+      hold(reading.promise)
+      fake.reconnect()
+      await settle()
+      const live = position()
+      fake.emit({ type: "patch", patch: deltaPatch(live + 1, live, 901, textBlock("live")) })
+      fake.emit({ type: "patch", patch: { cursor: outputCursor(SESSION), position: live + 2, prevPosition: live + 1, payload: { kind: "output.delta", delta: {
+        visibleMessageCount: 902, blocks: [{ kind: "append-content", index: 601, blockId: "text:b600", contentOffset: 4, text: "!" }],
+      } } } })
+      reading.resolve()
+      await settle()
+      assert.deepEqual(ids(), [...loaded.slice(0, 30), "text:between", ...loaded.slice(30)])
+      assert.deepEqual(store.view.blocks[181], textBlock("b600", "b600!"))
+      assert.equal(store.view.hasNewer, true, "the live row past the full window waits as newer output")
+    } finally { store.dispose() }
+  })
+
   for (const revision of ["rebase", "truncate"] as const) test(`${revision} retains a finite protected span beyond the nominal resident bound`, async () => {
     const original = ["a", "b", "c", "d"].map((id) => textBlock(id))
     const rebased = [textBlock("a"), textBlock("inserted"), ...original.slice(1)]
@@ -40,30 +151,25 @@ describe("transcript store rejoin", () => {
     } finally { store.dispose() }
   })
 
-  test("a reader move during recovery never installs the old protected destination", async () => {
-    const pending = Promise.withResolvers<WindowSpec>()
-    const fake = fakeConnection({ windows: [
-      { blocks: [textBlock("a"), textBlock("b")], startBlockIndex: 0, totalBlocks: 2 }, pending.promise,
-      { blocks: [textBlock("b")], startBlockIndex: 4, totalBlocks: 30, hasAfter: true, snapshotPosition: 201,
-        membership: [{ blockId: "text:b", index: 4 }, { blockId: "text:a", index: 3 }] },
-    ] })
-    let reader = { following: true, blockIds: ["text:a"] }
-    const store = createTranscriptStore({ connection: fake.connection, sessionId: SESSION, reader: () => reader })
+  test("a reader who scrolls to a row that the recovery did not serve is read again, never presented without that row", async () => {
+    const { fake, store, rows, ids, away, hold, scrollTo } = await pagedReader()
+    const reading = Promise.withResolvers<void>()
     const adopted: string[][] = []
-    const stop = store.onChange((change) => { if (change.kind === "window") adopted.push(store.view.blocks.map(blockIdentity)) })
     try {
-      await settle()
-      reader = { following: false, blockIds: ["text:a"] }
+      const loaded = ids()
+      const reads = fake.windowCalls
+      store.onChange((change) => { if (change.kind === "window") adopted.push(ids()) })
+      // The whole named edge retires, so the read starts at the visible row.
+      away(() => { rows.splice(420, 8) })
+      hold(reading.promise)
       fake.reconnect()
       await settle()
-      reader = { following: false, blockIds: ["text:b"] }
-      pending.resolve({ blocks: [textBlock("a")], startBlockIndex: 3, totalBlocks: 30, hasAfter: true, snapshotPosition: 200,
-        membership: [{ blockId: "text:a", index: 3 }] })
+      scrollTo("text:b480")
+      reading.resolve()
       await settle()
-      assert.deepEqual(store.view.blocks, [textBlock("b")])
-      assert.equal(fake.windowCalls, 3)
-      assert.equal(adopted.length, 2, "the stale a-only response is not presented")
-    } finally { stop(); store.dispose() }
+      assert.deepEqual(adopted, [loaded.slice(60)])
+      assert.equal(fake.windowCalls, reads + 2)
+    } finally { store.dispose() }
   })
 
   for (const successor of [200, "final"] as const) test(`pending anchored settlement services its ${successor} successor`, async () => {

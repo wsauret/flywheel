@@ -9,7 +9,7 @@ import type { WebModuleClient } from "../../web-module-client.js"
 import { Markdown } from "./blocks/text/markdown-view.js"
 import type { FileChangeBody } from "../../../../src/protocol/client/chat/transcript/file-change-body.js"
 import { FileDiff } from "./blocks/text/file-diff.js"
-import { createElement, insert, textContent, nodes } from "../../test-support/render-ownership-host-fixture.js"
+import { createElement, insert, MemoryElement, textContent, nodes } from "../../test-support/render-ownership-host-fixture.js"
 import { ActivityStatus } from "./activity-status.js"
 import { Transcript } from "./transcript.js"
 import { FindBar } from "./reading/find-bar.js"
@@ -21,30 +21,41 @@ import { presentedBlock } from "../../client/session/residents/presented-block-f
 import { blockIdentity } from "../../../../src/protocol/transcript/block-identity.js"
 import { createUnreadWatches, type UnreadWatch } from "../../../../src/protocol/client/chat/transcript/transcript-store-paging.js"
 import type { MutationEvidenceReader } from "../../../../src/protocol/client/chat/transcript/mutation-evidence.js"
-import { ClientContext, type ClientContextValue } from "../client-context.js"
+import { ClientContext } from "../client-context.js"
 import type { ClientViewState } from "../../client/session/view-state.js"
 import type { TranscriptChange } from "../../../../src/protocol/client/chat/transcript/transcript-store.js"
 import { statusView } from "../../../../tests/helpers/runtime-views.js"
 import { fakeClient, fakeClientActions, fakePanelSettings, fakeRuntimeSession, fakeViewState } from "../client-context-fixture.js"
-import type { ReadingState } from "../../client/input/reading-state.js"
+import { createReadingPlaces, type ReadingPlaces } from "../../client/reading/reading-place.js"
+import type { ReadingState } from "../../client/reading/reading-state.js"
 import type { SessionMemory } from "../../client/session/residents/session-residents.js"
 import { agentGroupClient } from "./blocks/agents/agent-group-fixture.js"
 
 type HostNode = ReturnType<typeof createElement>
 
 /** Publishes resident frames through the production transcript and its row
- *  ownership. `restored` is the place a reload handed this mount. */
-export function mountToolGroup(initial: readonly FrontendOutputBlock[], restored?: ReadingState, showThinking = false, canOpenFiles = false, evidenceReader?: MutationEvidenceReader, find?: FakeConnectionScript) {
+ *  ownership. `restored` is the place a reload handed this mount, or the
+ *  places of the page, which two mounts share as pages of one browser do. */
+export function mountToolGroup(initial: readonly FrontendOutputBlock[], restored?: ReadingState | ReadingPlaces, showThinking = false, canOpenFiles = false, evidenceReader?: MutationEvidenceReader, find?: FakeConnectionScript) {
   const noop = () => {}
   const frames = new Map<number, FrameRequestCallback>()
   let frameId = 0
   const mutationCallbacks = new Map<() => void, Set<HostNode>>()
+  const resizes = new Set<() => void>()
   type HostRange = ReturnType<HostNode["ownerDocument"]["createRange"]>
   const highlights = new Map<string, Set<HostRange>>()
   const intersections = new Map<HostNode, (entries: { isIntersecting: boolean }[]) => void>()
   const shims = {
     getComputedStyle: () => ({ lineHeight: "20", scrollPaddingTop: "0px", scrollPaddingBottom: "80px" }),
-    ResizeObserver: class { observe() {} disconnect() {} },
+    ResizeObserver: class {
+      constructor(private readonly callback: () => void) {}
+      observe() { resizes.add(this.callback) }
+      disconnect() { resizes.delete(this.callback) }
+    },
+    Element: MemoryElement,
+    HTMLElement: MemoryElement,
+    // A press the tests send is no touch.
+    PointerEvent: class { readonly pointerType = "mouse" },
     IntersectionObserver: class {
       constructor(private readonly notify: (entries: { isIntersecting: boolean }[]) => void) {}
       observe(node: HostNode) { intersections.set(node, this.notify) }
@@ -95,16 +106,17 @@ export function mountToolGroup(initial: readonly FrontendOutputBlock[], restored
     const terminated: string[] = []
     let requestedPages = 0
     let requestedNewer = 0
+    const aroundRequests: { readonly index: number; readonly signal: AbortSignal; readonly settle: (answer: "held" | "gone" | "unread") => void }[] = []
     const actions = fakeClientActions({
       canOpenFiles, openFile: (path) => { openedFiles.push(path) }, working: () => false, hydrateBody: id => { hydrationRequests.push(id) }, hydrateGroup: noop, mutationEvidence: evidenceReader,
       openAround: async (_session, id, mode) => { watchRequests.push(id); return mode === "block" ? id : `tool:${id}` },
       detachBash: id => { detached.push(id) }, terminateBackground: (_session, id) => { terminated.push(id) },
       loadOlder: () => new Promise<boolean>(resolve => { pageRequests.push(resolve); requestedPages += 1 }), jumpToLatest: () => { jumps++ },
       loadNewer: () => new Promise<boolean>(resolve => { newerRequests.push(resolve); requestedNewer += 1 }),
+      loadAround: (index, signal) => new Promise(settle => { aroundRequests.push({ index, signal, settle }) }),
     })
     const memories = new Map<string, SessionMemory>()
     const residents = fakeRuntimeSession({
-      onLeave: () => noop,
       memory: (id) => {
         let memory = memories.get(id)
         if (memory === undefined) {
@@ -117,9 +129,8 @@ export function mountToolGroup(initial: readonly FrontendOutputBlock[], restored
         return memory
       },
     })
-    let readPlace: () => ReadingState | undefined = () => undefined
-    const readingPlace: ClientContextValue["readingPlace"] = { restored, track: (read) => { readPlace = read; return noop } }
-    const client = fakeClient({ state, actions, residents, readingPlace, attention, markedBlock, markBlock, connection: fakeRuntimeConnection(find) })
+    const readingPlaces = restored && "keep" in restored ? restored : createReadingPlaces({ tab: undefined, shared: undefined, adopted: restored })
+    const client = fakeClient({ state, actions, residents, readingPlaces, attention, markedBlock, markBlock, connection: fakeRuntimeConnection(find) })
     const root = createElement("root")
     let change: ((id: string, value: TranscriptChange) => void) | undefined
     insert(root, createComponent(ClientContext.Provider, {
@@ -171,12 +182,18 @@ export function mountToolGroup(initial: readonly FrontendOutputBlock[], restored
       /** The control that asks for earlier messages, when it shows. */
       loadControl: () => withClass("load-older")[0],
       laterControl: () => withClass("load-newer")[0],
-      /** The reading place a reload saves now. */
-      reading: () => readPlace(),
+      /** The reads around an index that the transcript asked for, oldest first. */
+      aroundRequests,
+      /** The reading place that the next page finds now. */
+      reading: () => readingPlaces.of(state().sessionId ?? ""),
       /** Reports a transcript mutation to its observers, as the browser does after a render. */
       mutate() {
         for (const notify of mutationCallbacks.keys()) notify()
       },
+      /** Reports a layout change that mutated nothing, such as a rotation. */
+      resize() { for (const notify of resizes) notify() },
+      /** Presses `node` as far as the transcript's own listener hears it. */
+      press(node: HostNode) { withClass("transcript")[0]?.dispatch("click", { target: node }) },
       /** Only observers of the containing pane receive its inert change. */
       setPaneInert(inert: boolean) {
         root.properties.inert = inert

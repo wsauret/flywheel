@@ -256,6 +256,21 @@ describe("OutputWindow", () => {
     } finally { result.renderer.destroy() }
   })
 
+  it("brings each named command of a group taller than the view into the frame", async () => {
+    const calls = Array.from({ length: 36 }, (_, index) => ({
+      ...pendingBash(`t${index}`), status: "completed" as const, presentation: { name: "Bash", detail: `cmd${index}x` },
+    }))
+    const { result, setCommand } = await renderWindow(transcriptOf([...calls, { kind: "text", id: "reply", content: "done", timestamp: 2 }]), 10, 80)
+    try {
+      for (const [index, target] of [25, 0].entries()) {
+        setCommand({ id: index + 1, type: "block", entryId: `t${target}` })
+        await Promise.resolve()
+        await result.renderOnce()
+        expect(result.captureCharFrame()).toContain(`cmd${target}x`)
+      }
+    } finally { result.renderer.destroy() }
+  })
+
   it("highlights only the landed call of a tool run until a later landing replaces it or three seconds pass", async () => {
     const ranBash = (id: string, command: string): FrontendOutputBlock => ({
       ...pendingBash(id),

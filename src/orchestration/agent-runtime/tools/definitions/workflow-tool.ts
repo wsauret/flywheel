@@ -167,12 +167,16 @@ function launchSource(requested: WorkflowCallSource, sessionDir: string | undefi
 }
 
 /** What the call result tells the launching agent about the model and
- *  effort that each agent starts on, and the persona that each runs as. */
-function agentModelsReport({ pairs, personas, unavailable = [] }: WorkflowAgentModels): string {
+ *  effort that each agent starts on, the persona that each runs as, and,
+ *  when the call passed images, the agents whose models get none of them. */
+function agentModelsReport({ pairs, personas, unavailable = [], withoutImageInput = [] }: WorkflowAgentModels, passedImages: boolean): string {
   const groups = pairs.map(({ model, effort, definitionIds }) => `${model}${effort === undefined ? "" : ` at ${effort} effort`} for ${definitionIds.join(", ")}`)
   const runAs = personas.map(({ persona, agentIds }) => `${agentIds.join(", ")} as ${persona}`)
   const pending = unavailable.map(({ definitionId, reason }) => `${definitionId}: ${reason === "access-pending" ? "model access is still being checked" : "no reachable model in this profile"}`)
-  return `${groups.length === 0 ? "" : ` The agents run on ${groups.join("; ")}.`}${pending.length === 0 ? "" : ` Model selection: ${pending.join("; ")}.`}${runAs.length === 0 ? "" : ` The agents run ${runAs.join("; ")}.`}`
+  const unseen = passedImages && withoutImageInput.length > 0
+    ? ` The images of this call do not reach these agents, because Flywheel sends no images to their models: ${withoutImageInput.join(", ")}. If their work needs the images, stop this workflow, set a model that takes images for these agents in the file, and launch it again.`
+    : ""
+  return `${groups.length === 0 ? "" : ` The agents run on ${groups.join("; ")}.`}${pending.length === 0 ? "" : ` Model selection: ${pending.join("; ")}.`}${runAs.length === 0 ? "" : ` The agents run ${runAs.join("; ")}.`}${unseen}`
 }
 
 
@@ -265,7 +269,7 @@ export function createWorkflowToolCore(deps: LaunchableWorkflowToolDeps): Workfl
         tool_use_id: toolUseId,
       }));
       return {
-        content: `Workflow started (workflow ${launch.workflowId}).${launch.workflowFile ? workflowFileReport(launch.workflowFile) : ""}${agentModelsReport(launch.stepModels)} Open this activity row to inspect it. The process tool takes this workflow id for its progress, an interrupt, a resume, or a stop. To add workflow direction, target this workflow id in message_session, with item or named-agent targets when needed. To answer one agent, use that agent's session id from workflow status. Completion or Cancel will settle this call and notify this chat once. Closing the viewer or interrupting this chat does not stop the workflow. Continue follow-up conversation in this chat; completed and canceled workflows are read-only.`,
+        content: `Workflow started (workflow ${launch.workflowId}).${launch.workflowFile ? workflowFileReport(launch.workflowFile) : ""}${agentModelsReport(launch.stepModels, images.attachments.length > 0)} Open this activity row to inspect it. The process tool takes this workflow id for its progress, an interrupt, a resume, or a stop. To add workflow direction, target this workflow id in message_session, with item or named-agent targets when needed. To answer one agent, use that agent's session id from workflow status. Completion or Cancel will settle this call and notify this chat once. Closing the viewer or interrupting this chat does not stop the workflow. Continue follow-up conversation in this chat; completed and canceled workflows are read-only.`,
         outcome: "ok",
         deferCompletion: true,
       };

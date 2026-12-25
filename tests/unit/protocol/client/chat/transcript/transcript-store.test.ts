@@ -7,6 +7,8 @@ import type { FrontendOutputBlock, FrontendToolEntry } from "../../../../../../s
 import { blockIdentity } from "../../../../../../src/protocol/transcript/block-identity.js"
 import { outputCursor } from "../../../../../../src/protocol/transcript/output-protocol-types.js"
 import { createTranscriptStore } from "../../../../../../src/protocol/client/chat/transcript/transcript-store.js"
+import { backgroundReads } from "../../../../../../src/protocol/client/runtime/background-reads.js"
+import { RuntimeLaneLost } from "../../../../../../src/protocol/client/runtime/connection-failures.js"
 import type { HydratedOutputBlockBody, HydratedOutputGroupChildrenBatch } from "../../../../../../src/protocol/transcript/transcript-protocol-types.js"
 import { SESSION, textBlock, toolBlock, fakeConnection, deltaPatch, settle, type WindowSpec } from "./_transcript-store-fixtures.js"
 
@@ -167,6 +169,86 @@ describe("transcript store", () => {
       assert.deepEqual(requested, ["userMessage:temporary", "userMessage:committed"])
       assert.deepEqual(diagnostics, [])
     } finally { store.dispose() }
+  })
+
+  describe("a body read that fails", () => {
+    const owner = { ...toolBlock("completed"), contentOmittedLines: 30 }
+    const body = { blockId: blockIdentity(owner), content: "full output" }
+    async function opened(failures: unknown[], maxResidentBlocks?: number) {
+      let reads = 0
+      const diagnostics: string[] = []
+      const fake = fakeConnection({ windows: [{ blocks: [owner], startBlockIndex: 0, totalBlocks: 1 }], body: async () => {
+        reads += 1
+        if (failures.length > 0) throw failures.shift()
+        return body
+      } })
+      const store = createTranscriptStore({ connection: fake.connection, sessionId: SESSION, maxResidentBlocks, onDiagnostic: (message) => diagnostics.push(message) })
+      await settle()
+      const hydration = store.hydrateBody(owner.id)
+      await settle()
+      return { fake, store, hydration, diagnostics, get reads() { return reads }, get failing() { return backgroundReads(fake.connection).failing } }
+    }
+
+    test("reads again after each backoff until the body arrives, with one record for the episode", async () => {
+      jest.useFakeTimers()
+      const row = await opened([new Error("runtime busy"), new Error("runtime busy")])
+      try {
+        assert.equal(row.reads, 1)
+        jest.advanceTimersByTime(250)
+        await settle()
+        assert.equal(row.reads, 2)
+        assert.equal(row.failing, true)
+        jest.advanceTimersByTime(500)
+        await row.hydration
+        assert.equal(row.reads, 3)
+        assert.deepEqual(row.store.view.bodies[owner.id], body)
+        assert.deepEqual(row.diagnostics, ["block body read failed"])
+        assert.equal(row.failing, false)
+        assert.equal(jest.getTimerCount(), 0)
+      } finally { row.store.dispose(); jest.useRealTimers() }
+    })
+
+    test("reads again on the next lane when its lane took it down, and records no failure", async () => {
+      const row = await opened([new RuntimeLaneLost(new Error("the lane the call ran on ended"))])
+      try {
+        assert.equal(row.reads, 1)
+        row.fake.reconnect()
+        await settle()
+        assert.equal(row.reads, 2)
+        assert.deepEqual(row.store.view.bodies[owner.id], body)
+        assert.deepEqual(row.diagnostics, [])
+        assert.equal(row.failing, false)
+      } finally { row.store.dispose() }
+    })
+
+    test("reads at once when the row asks again during the backoff", async () => {
+      jest.useFakeTimers()
+      const row = await opened([new Error("runtime busy")])
+      try {
+        await row.store.hydrateBody(owner.id)
+        await row.hydration
+        assert.equal(row.reads, 2)
+        assert.deepEqual(row.store.view.bodies[owner.id], body)
+        assert.equal(jest.getTimerCount(), 0)
+      } finally { row.store.dispose(); jest.useRealTimers() }
+    })
+
+    for (const end of ["disposed", "changed", "evicted"] as const) {
+      test(`stops reading and releases its timer and failure notice when its owner is ${end}`, async () => {
+        jest.useFakeTimers()
+        const row = await opened([new Error("runtime busy")], 1)
+        try {
+          assert.equal(row.failing, true)
+          if (end === "disposed") row.store.dispose()
+          else row.fake.emit({ type: "patch", patch: deltaPatch(101, 100, end === "evicted" ? 1 : 0, end === "evicted" ? textBlock("next") : { ...owner, content: "changed" }) })
+          await row.hydration
+          assert.equal(row.failing, false)
+          assert.equal(jest.getTimerCount(), 0)
+          assert.equal(row.reads, 1)
+          assert.deepEqual(row.store.view.bodies, {})
+        } finally { row.store.dispose(); jest.useRealTimers() }
+      })
+    }
   })
 
   test("global recovery keeps old content and does not duplicate delayed text already in the snapshot", async () => {

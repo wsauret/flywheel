@@ -127,7 +127,7 @@ test("a Fast switch saves the speed alone, expects the entry in force, and waits
   }
   const seat = { ...nordSettings, seatModel: "one", seatSessionId: "chat" }
   const actions = createClientActions({
-    connection, session: fakeRuntimeSession({ settings: seat, refreshSettings: async () => {} }),
+    connection, session: fakeRuntimeSession({ panelSettings: seat, refreshSettings: async () => {} }),
     capabilities: {} satisfies HostCapabilities, report: () => {}, captureSurfaceOpener: () => () => {},
   })
   const effort = actions.applySetting({ kind: "set-effort", effort: "high" })
@@ -208,7 +208,7 @@ function settingsActionsFixture(
   const connection: RuntimeConnection = { ...fakeConnection([]), dispatch }
   const session = fakeRuntimeSession({
     update: { revision: 1, autoInstall: { persisted: false, forcedOff: false, effective: false }, status: { kind: "idle" } },
-    get settings() {
+    get panelSettings() {
       return settings
     },
     async refreshSettings() {

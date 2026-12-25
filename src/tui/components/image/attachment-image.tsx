@@ -8,13 +8,15 @@ import { useAttachmentImages } from "@tui/context/attachment-images.js"
 /** Renders retained attachment bytes within cell bounds, scaled only for presentation.
  *  Without `pixels` the image takes no rows until its bytes decode. With the
  *  image's pixel size in `pixels`, it takes its fitted cells at once, also
- *  while `image` is not there yet, so nothing below it moves when it loads. */
+ *  while `image` is not there yet, so nothing below it moves when it loads.
+ *  `onError` reports bytes that the terminal cannot decode. */
 export function AttachmentImage(props: {
   image: UserMessageImage | undefined
   pixels?: { readonly width: number; readonly height: number }
   width: number
   height: number
   zoom?: number
+  onError?: () => void
 }) {
   const presentation = useAttachmentImages()
   const [source, setSource] = createSignal<Uint8Array>()
@@ -44,5 +46,6 @@ export function AttachmentImage(props: {
     fit="fit"
     protocol="auto"
     onLoad={() => setLoaded(true)}
+    onError={() => props.onError?.()}
   />
 }

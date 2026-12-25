@@ -1,13 +1,14 @@
 import { expect, test } from "bun:test"
 import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, statSync, symlinkSync, truncateSync, unlinkSync, writeFileSync } from "node:fs"
-import { join } from "node:path"
+import { join, posix } from "node:path"
 
 import { createAccountProjectRegistry } from "../../../../../src/orchestration/app-service/account/account-project-registry.js"
 import { readExport, sealExport, stagedUnit, startExport } from "../../../../../src/orchestration/modules/remote/cli/clone/machine-export.js"
 import { sendExport } from "../../../../../src/orchestration/modules/remote/cli/clone/machine-transfer.js"
 import { transferProgress } from "../../../../../src/orchestration/modules/remote/cli/clone/transfer-progress.js"
 import { temporaryDirectories } from "../../../../helpers/directories.js"
-import { loopbackHost } from "./_machine-loopback.js"
+import { POSIX_FILE_MODES } from "../../../../helpers/posix-modes.js"
+import { loopbackHost, machineHome } from "./_machine-loopback.js"
 
 /** The upload of a clone (PI-REMOTE-050), from a real export on this
  *  computer into a real account folder of the machine. */
@@ -17,7 +18,7 @@ const LARGE = Buffer.from(Array.from({ length: 5_000 }, (_, index) => index % 25
 
 function project() {
   const directory = join(realpathSync(temporary("fw-export-")), "export")
-  const home = realpathSync(temporary("fw-machine-"))
+  const home = machineHome(temporary("fw-machine-"))
   startExport(directory)
   const tree = stagedUnit(directory, 0)
   mkdirSync(join(tree, "src"), { recursive: true })
@@ -27,27 +28,36 @@ function project() {
   writeFileSync(join(tree, "empty"), "")
   symlinkSync("../outside", join(tree, "link"))
   writeFileSync(stagedUnit(directory, 1), "KEY=1\n", { mode: 0o600 })
-  const target = join(home, "code", "app")
+  const target = posix.join(home, "code", "app")
   const sealed = sealExport(directory, [
     { to: target, section: "Project files", project: { root: target, label: "app" } },
-    { to: join(home, ".config", "app.env"), section: "Private files" },
+    { to: posix.join(home, ".config", "app.env"), section: "Private files" },
   ], { partBytes: 1_000 })
   return { directory, home, target, sealed }
 }
 
 test("files arrive with their content, modes and links, the project is listed, and no copy stays", async () => {
   const { directory, home, target, sealed } = project()
+  // Windows keeps no modes, so from there each entry goes private to its owner, and a script can still run.
+  const staged = (path: string): number => statSync(join(directory, "tree", path)).mode & 0o777
+  const modes = POSIX_FILE_MODES
+    ? { "0": staged("0"), "0/empty": staged("0/empty"), "0/run.sh": 0o755, "0/src": staged("0/src"), "0/src/large.bin": 0o444, "1": 0o600 }
+    : { "0": 0o700, "0/empty": 0o600, "0/run.sh": 0o700, "0/src": 0o700, "0/src/large.bin": 0o600, "1": 0o600 }
+  const entries = new Map(sealed.parts.flatMap(({ pieces }) => pieces.map((piece) => [piece.path, "link" in piece ? piece.link : piece.mode])))
+  expect(Object.fromEntries(entries)).toEqual({ ...modes, "0/link": "../outside" })
   const machine = loopbackHost(home)
   const result = await sendExport(machine.host, sealed, { print: () => {} })
   expect(result).toEqual({ placement: expect.any(String), kept: [], failed: [] })
   expect(readFileSync(join(target, "src", "large.bin")).equals(LARGE)).toBe(true)
-  expect(statSync(join(target, "src", "large.bin")).mode & 0o777).toBe(0o444)
-  expect(statSync(join(target, "run.sh")).mode & 0o777).toBe(0o755)
   expect(readFileSync(join(target, "empty"), "utf8")).toBe("")
-  expect(readlinkSync(join(target, "link"))).toBe("../outside")
-  expect(statSync(join(home, ".config", "app.env")).mode & 0o777).toBe(0o600)
+  expect(readlinkSync(join(target, "link"))).toBe(join("..", "outside"))
+  if (POSIX_FILE_MODES) {
+    expect(statSync(join(target, "src", "large.bin")).mode & 0o777).toBe(0o444)
+    expect(statSync(join(target, "run.sh")).mode & 0o777).toBe(0o755)
+    expect(statSync(join(home, ".config", "app.env")).mode & 0o777).toBe(0o600)
+  }
   const registry = createAccountProjectRegistry({ userDataRoot: join(home, ".flywheel") })
-  try { expect(await registry.list()).toMatchObject([{ projectRoot: target, label: "app" }]) } finally { await registry.dispose() }
+  try { expect(await registry.list()).toMatchObject([{ projectRoot: realpathSync(target), label: "app" }]) } finally { await registry.dispose() }
   expect(existsSync(directory)).toBe(false)
   // Only what answers a run that lost this one's answers stays for a while.
   expect(existsSync(join(home, ".flywheel", "uploads", sealed.id, "tree"))).toBe(false)
@@ -86,7 +96,7 @@ test("a file that could not be put in its place waits for the next run, which se
   // A file where the folder must go blocks it, also for an administrator.
   writeFileSync(join(home, ".config"), "in the way")
   const blocked = await sendExport(loopbackHost(home).host, sealed, { print: () => {} })
-  expect(blocked).toEqual({ placement: expect.any(String), kept: [], failed: [join(home, ".config", "app.env")] })
+  expect(blocked).toEqual({ placement: expect.any(String), kept: [], failed: [posix.join(home, ".config", "app.env")] })
   unlinkSync(join(home, ".config"))
   const again = readExport(directory)
   if (!again) throw new Error("the export is gone")

@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { Redacted } from "effect"
 import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs"
-import { dirname, join } from "node:path"
+import { dirname, join, posix } from "node:path"
 
 import type { SetupClient } from "../../../../../src/orchestration/modules/remote/cli/machine-pairing.js"
 import { runMachineSetup, type MachineSetupDependencies } from "../../../../../src/orchestration/modules/remote/cli/machine-setup.js"
@@ -13,7 +13,7 @@ import type { RemoteSelection } from "../../../../../src/protocol/modules/remote
 import { DEFAULT_RELAY_URL, pairingCodeUrl, pairingRuntimeId, parsePairingCodeUrl, type Placement } from "../../../../../src/protocol/modules/remote/relay-protocol.js"
 import { RUNTIME_PROTOCOL_VERSION } from "../../../../../src/protocol/runtime-liveness.js"
 import { temporaryDirectories } from "../../../../helpers/directories.js"
-import { loopbackHost } from "./_machine-loopback.js"
+import { loopbackHost, machineHome } from "./_machine-loopback.js"
 
 /** `flywheel remote machines setup` on the person's own computer
  *  (PI-REMOTE-037, PI-REMOTE-039, PI-REMOTE-040). The relay client and the SSH run are fakes: the client
@@ -91,7 +91,7 @@ const KINDS = [["pair", "remote pair"], ["github", "gh auth"], ["github", "auth 
 /** The machine behind SSH, with its account home at `home`. It answers each
  *  command by what the command is for, and the real receiver takes uploads. */
 function fakeSsh(scripts: { readonly pair?: Script; readonly github?: Script; readonly inspect?: Script | ((placement: string) => Script); readonly tools?: Script; readonly home?: string; readonly cutAfterParts?: number } = {}) {
-  const home = scripts.home ?? realpathSync(temporary("fw-machine-"))
+  const home = scripts.home ?? machineHome(temporary("fw-machine-"))
   const loopback = loopbackHost(home, scripts.cutAfterParts === undefined ? {} : { cutAfterParts: scripts.cutAfterParts })
   const runs: { readonly kind: string; readonly command: readonly string[]; readonly env: SshCommand["env"]; readonly answers: string[]; ended: boolean }[] = []
   const runner: MachineSetupDependencies<SetupClient>["runSsh"] = async ({ words: command, env, stdin }, terminal) => {
@@ -323,7 +323,7 @@ describe("flywheel remote machines setup", () => {
     const args = ["--clone", "second", "--copy-env", "ssh", "box"]
     expect(await runMachineSetup(args, { ...deps, sendProfile: async () => { save(late, "TOKEN=late\n"); return true } })).toBe(1)
     expect(run.errors.filter((line) => line.startsWith(late))).toHaveLength(1)
-    expect(run.errors.at(-1)).toContain(join(ssh.home, "keys", "app.p8"))
+    expect(run.errors.at(-1)).toContain(posix.join(ssh.home, "keys", "app.p8"))
     expect(run.errors.at(-1)).toContain("run setup again")
 
     rmSync(join(ssh.home, "keys"))
@@ -398,9 +398,9 @@ describe("flywheel remote machines setup", () => {
   })
 
   test("with no terminal, --profile and --copy-env send that profile, the account files and the matching clone's private files before the tools run", async () => {
-    const home = realpathSync(temporary("fw-machine-"))
-    const root = join(home, "remote project")
-    const pkg = join(root, "nested")
+    const home = machineHome(temporary("fw-machine-"))
+    const root = posix.join(home, "remote project")
+    const pkg = posix.join(root, "nested")
     const inspect = { output: [JSON.stringify({ home, root: pkg, repositoryRoot: root, repository: "github.com/octocat/spoon-knife" })], status: 0 }
     const ssh = fakeSsh({ home, inspect })
     const run = setup(fakeClient({ machine: box({ projects: [placement("kept", "nested")] }) }), ssh, [], { interactive: false })
@@ -431,11 +431,10 @@ describe("flywheel remote machines setup", () => {
     expect(await runMachineSetup(["--profile", "Work", "--copy-env", "ssh", "box"], deps)).toBe(0)
     expect(run.sent).toEqual(["settings work", "profile work as work-there"])
     expect(ssh.kinds().slice(-2)).toEqual(["receive", "tools"])
-    expect(readFileSync(join(root, ".env"), "utf8")).toBe(`KEY='${join(home, "a key")}' # key\nTOKEN=/fixture-value//BcD/\nMISSING=${join(home, "missing")}\nDIR=${root}\n`)
+    expect(readFileSync(join(root, ".env"), "utf8")).toBe(`KEY='${home}/a key' # key\nTOKEN=/fixture-value//BcD/\nMISSING=${home}/missing\nDIR=${root}\n`)
     expect(readFileSync(join(root, "nested/.env.local"), "utf8")).toBe([
-      `KEY=${join(home, "a key")}`, `CONFIG=${join(root, ".env")}`, `PRIVATE=${join(root, "private.key")}`,
-      `FUTURE=${join(root, "new")}`, `CACHE=${join(home, "cache")}`, `DBT_PATH=${join(pkg, ".venv/bin/dbt")}`,
-      `DBT_LOG_PATH=${join(root, "logs")}`, `TRACKED=${join(root, "tracked")}`,
+      `KEY=${home}/a key`, `CONFIG=${root}/.env`, `PRIVATE=${root}/private.key`, `FUTURE=${root}/new`, `CACHE=${home}/cache`,
+      `DBT_PATH=${pkg}/.venv/bin/dbt`, `DBT_LOG_PATH=${root}/logs`, `TRACKED=${root}/tracked`,
     ].join("\n"))
     expect(readFileSync(join(root, "private.key"), "utf8")).toBe("fixture-private")
     expect(readFileSync(join(home, "a key"), "utf8")).toBe("fixture-key")

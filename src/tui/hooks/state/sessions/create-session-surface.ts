@@ -46,7 +46,8 @@ export interface SessionSurface {
   readonly activeBackgroundCommands: Accessor<readonly ActiveBackgroundCommandView[]>
   readonly sessionKind: Accessor<"chat" | "subagent" | "workflow-agent" | null>
   readonly sessionState: Accessor<SessionLifecycleState | null>
-  readonly elapsed: Accessor<number>
+  /** The time the session worked, or undefined while its status is not known. */
+  readonly elapsed: Accessor<number | undefined>
   readonly pageOutput: ForegroundOutputPager["pageForegroundOutput"]
 }
 

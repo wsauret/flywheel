@@ -94,6 +94,8 @@ interface PreparationRun {
   readonly audit?: AuditRun
   /** The admitted providers of a forced login listing; the live selection when absent. */
   readonly composition?: FirstPartyModuleComposition
+  /** The one exact account that a forced login listing confirms; every other account is listed as under `refresh`. */
+  readonly freshAccount?: AccessProviderAccountIdentity
   /** Scopes a `refresh` listing to these providers; every other provider reads its saved catalog. */
   readonly providerIds?: ReadonlySet<string>
 }
@@ -114,6 +116,9 @@ interface EligibilityPreparationOptions {
   readonly settled?: boolean
   /** A forced login listing retains its admitted providers; later background discovery uses the live selection. */
   readonly composition?: FirstPartyModuleComposition
+  /** The account that signs in, which a `fresh` run confirms. Every other account of the profile keeps its saved
+   *  models when it cannot be listed. */
+  readonly freshAccount?: AccessProviderAccountIdentity
 }
 
 /** Builds and publishes one profile-bound eligibility state. Saved catalogs
@@ -211,7 +216,7 @@ export function createEligibilityPreparation(deps: EligibilityPreparationDeps): 
       return reading === undefined ? { kind: "unavailable" } : { kind: "read", reading }
     } }
   }
-  const prepare = async (profile: EligibilityProfile, discoveryMode: ModelDiscoveryMode, signal: AbortSignal, { audit, composition: capturedComposition, providerIds }: PreparationRun = {}): Promise<ProviderModelEligibilityState> => {
+  const prepare = async (profile: EligibilityProfile, discoveryMode: ModelDiscoveryMode, signal: AbortSignal, { audit, composition: capturedComposition, freshAccount, providerIds }: PreparationRun = {}): Promise<ProviderModelEligibilityState> => {
     for (let attempt = 0; attempt < PROFILE_INPUT_PREPARATION_ATTEMPTS; attempt += 1) {
       signal.throwIfAborted()
       const initialState = deps.current(profile.id)
@@ -223,7 +228,7 @@ export function createEligibilityPreparation(deps: EligibilityPreparationDeps): 
       const composition = capturedComposition ?? deps.moduleSelection()
       const auth = await resolveAuth(profile, signal, composition)
       signal.throwIfAborted()
-      const resolved = await (deps.resolveCatalog ?? resolveProviderModelCatalog)({ userDataRoot: deps.userDataRoot, authDirectory: () => profile.directory, moduleSelection: () => composition, auth, discoveryMode, signal, ...(normalization === "read-only" ? { preferencePersistence: "read-only" } : {}), ...(deps.launcher === undefined ? {} : { launcher: deps.launcher }), ...(audit?.projection === undefined ? {} : { onAccessAudit: audit.projection.notify }), ...(audit?.recheck === undefined ? {} : { recheckAccount: audit.recheck }), ...(providerIds === undefined ? {} : { providerIds }) })
+      const resolved = await (deps.resolveCatalog ?? resolveProviderModelCatalog)({ userDataRoot: deps.userDataRoot, authDirectory: () => profile.directory, moduleSelection: () => composition, auth, discoveryMode, signal, ...(normalization === "read-only" ? { preferencePersistence: "read-only" } : {}), ...(deps.launcher === undefined ? {} : { launcher: deps.launcher }), ...(audit?.projection === undefined ? {} : { onAccessAudit: audit.projection.notify }), ...(audit?.recheck === undefined ? {} : { recheckAccount: audit.recheck }), ...(freshAccount === undefined ? {} : { freshAccount }), ...(providerIds === undefined ? {} : { providerIds }) })
       // Every projected result publishes before this final state, so an older view never replaces it.
       await audit?.projection?.settled()
       signal.throwIfAborted()
@@ -484,7 +489,7 @@ export function createEligibilityPreparation(deps: EligibilityPreparationDeps): 
     const execute = () => {
       controller.signal.throwIfAborted()
       if (discoveryMode !== "cached-first") cadence.admit(profile)
-      return prepare(profile, discoveryMode, controller.signal, options?.composition === undefined ? {} : { composition: options.composition })
+      return prepare(profile, discoveryMode, controller.signal, { composition: options?.composition, freshAccount: options?.freshAccount })
     }
     const operation = preceding === undefined ? execute() : preceding.then(execute, execute)
     controllers.set(operation, controller)

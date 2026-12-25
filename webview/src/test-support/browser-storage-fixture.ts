@@ -40,6 +40,28 @@ function browserStorage(records: Map<string, unknown>, values: Map<string, strin
   }
 }
 
+/** A browser storage in memory, which counts what it was asked. */
+export function memoryStorage(initial: Iterable<readonly [string, string]> = []) {
+  const values = new Map(initial)
+  let reads = 0
+  let writes = 0
+  return {
+    values,
+    /** How many values were read and written so far. */
+    reads: () => reads,
+    writes: () => writes,
+    get length() { return values.size },
+    key: (index: number) => [...values.keys()][index] ?? null,
+    getItem: (key: string) => { reads += 1; return values.get(key) ?? null },
+    setItem: (key: string, value: string) => { writes += 1; values.set(key, value) },
+    removeItem: (key: string) => { values.delete(key) },
+  }
+}
+
+const refuse = (): never => { throw new Error("blocked") }
+/** A storage that the browser blocks. */
+export const refusingStorage = { get length() { return refuse() }, key: refuse, getItem: refuse, setItem: refuse, removeItem: refuse }
+
 /** The part of IndexedDB, sessionStorage, and localStorage that saved input
  *  uses, in the browser's globals until it is disposed. It keeps a browser's
  *  order: the requests of a transaction succeed in the order they were made,

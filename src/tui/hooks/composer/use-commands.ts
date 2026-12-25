@@ -5,7 +5,7 @@ import { createAsyncReporter } from "../../context/toast-presenter.js"
 import type { ComposerSubmitResult, ShellPrompt } from "../../components/composer/composer-types.js"
 import type { ModuleSlots } from "../overlays/create-module-slots.js"
 import type { DraftCache } from "../../components/composer/create-draft-cache.js"
-import { personShellCommand } from "../../../protocol/client/chat/person-shell.js"
+import { personShellCommand, UNCONFIRMED_SHELL_COMMAND } from "../../../protocol/client/chat/person-shell.js"
 import type { ShellServices, ShellSignals } from "../state/shell-state.js"
 import type { OpenSettingsDestination } from "../../modals/settings/settings-destination.js"
 import { automaticDialogsEnabled } from "../overlays/questions/automatic-dialogs.js"
@@ -70,7 +70,7 @@ export function projectShellPrompt(deps: {
         if (result.ok) return sessionId
         services.showToast({ message: result.error, variant: "error" })
       } catch {
-        services.showToast({ message: "Could not confirm the command. Check the transcript before running it again.", variant: "warning" })
+        services.showToast({ message: UNCONFIRMED_SHELL_COMMAND, variant: "warning" })
       }
       return undefined
     },

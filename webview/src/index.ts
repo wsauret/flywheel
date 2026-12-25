@@ -5,7 +5,8 @@ import { HOST_CONTRACT_VERSION } from "../../src/protocol/client/host/host-contr
 import { App } from "./app/app.js"
 import { WEB_MODULES } from "./modules.js"
 import { createClientActions } from "./client/actions.js"
-import { createReadingPlace } from "./client/input/reading-place.js"
+import { browserReadingStorages, createReadingPlaces } from "./client/reading/reading-place.js"
+import { writeShownChat } from "./client/reading/shown-chat.js"
 import { createRuntimeSession } from "./client/session/session.js"
 import { observeInputDiagnostics } from "./client/input/input-diagnostics.js"
 import { installTouchActivation } from "./client/input/touch-activation.js"
@@ -26,7 +27,7 @@ import { prepareDocumentReplacement } from "./client/input/prepare-document-repl
 export function mountClient(root: HTMLElement, host: ClientHost): ClientHandle {
   const scope = () => typeof host.inputScope === "function" ? host.inputScope() : host.inputScope ?? location.origin
   const storage = host.inputStorage ?? browserInputReloadStorage(scope)
-  let mounted: MountedClient | undefined
+  let mounted: ClientHandle | undefined
   let disposed = false
   const commands: ClientCommand[] = []
   const exit = (checkpoint: InputReloadCheckpoint): void => {
@@ -40,13 +41,12 @@ export function mountClient(root: HTMLElement, host: ClientHost): ClientHandle {
       mounted?.dispose()
       // The host's opening address was a one-time request. Resume the
       // session the person left, not the one the original link named.
-      mounted = mountLoadedClient(root, { ...host, initialSessionId: undefined, initialAttention: undefined }, scope, storage, checkpoint, exit)
+      mounted = mountLoadedClient(root, { ...host, initialSessionId: undefined, initialAtNewest: undefined }, scope, storage, checkpoint, exit)
     }
     button.addEventListener("click", reopen)
     stage.append(button)
     root.replaceChildren(stage)
     mounted = {
-      savePlace() {},
       command(command) {
         // Background liveness checks must not undo Exit. A host action
         // such as opening a notification is an explicit request to return.
@@ -73,13 +73,8 @@ export function mountClient(root: HTMLElement, host: ClientHost): ClientHandle {
   }, () => {
     if (!disposed) root.textContent = "Flywheel could not restore this client's saved input. The saved data was kept. Reload this page to try again."
   })
-  // The one listener for a page going away, so the save always runs before
-  // the release: a release first would remove the save before it ran.
-  const onPageHide = (): void => {
-    mounted?.savePlace()
-    if (host.capabilities.releaseOnPageHide === true) handle.dispose()
-  }
-  addEventListener("pagehide", onPageHide)
+  const onPageHide = (): void => { handle.dispose() }
+  if (host.capabilities.releaseOnPageHide === true) addEventListener("pagehide", onPageHide)
   const handle: ClientHandle = {
     command(command) {
       if (disposed) return
@@ -97,24 +92,24 @@ export function mountClient(root: HTMLElement, host: ClientHost): ClientHandle {
   return handle
 }
 
-interface MountedClient extends ClientHandle {
-  savePlace(): void
-}
-
-function mountLoadedClient(root: HTMLElement, host: ClientHost, scope: () => string, storage: InputReloadStorage, checkpoint: InputReloadCheckpoint | undefined, exit: (saved: InputReloadCheckpoint) => void): MountedClient {
+function mountLoadedClient(root: HTMLElement, host: ClientHost, scope: () => string, storage: InputReloadStorage, checkpoint: InputReloadCheckpoint | undefined, exit: (saved: InputReloadCheckpoint) => void): ClientHandle {
   const diagnostic = host.onDiagnostic ?? (() => {})
   if (host.hostContract !== undefined && !(host.hostContract >= HOST_CONTRACT_VERSION)) {
     root.textContent = "This Flywheel host is older than the client the runtime serves. Update it to continue."
     diagnostic(`the host offers contract ${host.hostContract}; this client needs ${HOST_CONTRACT_VERSION}`)
-    return { command() {}, savePlace() {}, dispose() { root.textContent = "" } }
+    return { command() {}, dispose() { root.textContent = "" } }
   }
   // A runtime that refuses this build is answered by loading the client again
-  // through the host. The reader's place is saved first and restored by the
-  // mount that follows, so the reload shows as nothing but the page drawing
-  // again where it was.
-  const readingPlace = createReadingPlace(undefined, checkpoint?.reading)
-  const initialSessionId = host.initialSessionId ?? (checkpoint?.composer === undefined ? readingPlace.restored?.sessionId : checkpoint.composer.sessionId)
-  const saved = readingPlace.restored
+  // through the host, and the next mount opens on the same place, so the
+  // reload shows as nothing but the page drawing again where it was.
+  const readingPlaces = createReadingPlaces({ ...browserReadingStorages(), adopted: checkpoint?.reading, onDiagnostic: diagnostic })
+  // A host that reaches several projects names the chat its page starts on.
+  // The chat this tab read last can be one of another project there.
+  const reopened = readingPlaces.handedOver ?? (host.capabilities.remote === undefined ? readingPlaces.lastRead : undefined)
+  const initialSessionId = host.initialSessionId ?? (checkpoint?.composer === undefined ? reopened : checkpoint.composer.sessionId)
+  // The first read asks for the place, so a page that opens at the newest
+  // output follows it from the start.
+  if (host.initialAtNewest && host.initialSessionId !== undefined) readingPlaces.keep(host.initialSessionId, { following: true })
   let shownSession = () => initialSessionId
   const admission = createInputAdmission(root)
   const focus = createInputFocus(root, checkpoint?.focus)
@@ -146,11 +141,12 @@ function mountLoadedClient(root: HTMLElement, host: ClientHost, scope: () => str
     capture: () => {
       if (session.hasNewChatInput) throw new NewChatInputPending()
       const outbox = session.unsent()
+      const shown = shownSession()
       return {
         version: 1, scope: scope(),
         places: session.places.ids(),
         composer: composer?.capture() ?? pendingComposer,
-        reading: readingPlace.capture(shownSession()),
+        reading: shown === undefined ? undefined : readingPlaces.of(shown) ?? { sessionId: shown, following: true, open: [] },
         focus: focus.capture(),
         ...(outbox.length === 0 ? {} : { outbox }),
       }
@@ -171,7 +167,11 @@ function mountLoadedClient(root: HTMLElement, host: ClientHost, scope: () => str
   const stopTouchActivation = installTouchActivation(root)
   const session = createRuntimeSession({
     // Only a client that pages both ways can start inside the history.
-    initialBlockIndex: host.capabilities.remote && !host.initialAttention && saved && saved.sessionId === initialSessionId && !saved.following ? saved.top?.index : undefined,
+    initialBlockIndex(sessionId) {
+      if (host.capabilities.remote === undefined) return undefined
+      const place = readingPlaces.of(sessionId)
+      return place?.following === false ? place.top?.index : undefined
+    },
     initialNewChat: host.initialSessionId === undefined && checkpoint?.composer !== undefined && checkpoint.composer.sessionId === undefined,
     initialPlaces: checkpoint?.places ?? [],
     connection,
@@ -180,9 +180,6 @@ function mountLoadedClient(root: HTMLElement, host: ClientHost, scope: () => str
     ...(initialSessionId === undefined ? {} : { initialSessionId }),
   })
   shownSession = () => session.sessionId ?? initialSessionId
-  // The place is at least the session the page shows, or the one its address
-  // opens before the first attach, so a reload for a newer client lands there.
-  const savePlace = (): void => { readingPlace.save(session.sessionId ?? initialSessionId) }
   const commandListeners = new Set<(command: ClientCommand) => void>()
   const reports = new Set<(severity: "info" | "warning", message: string) => void>()
   const surfaceOpeners = new Set<CaptureSurfaceOpener>()
@@ -202,18 +199,7 @@ function mountLoadedClient(root: HTMLElement, host: ClientHost, scope: () => str
   // A page coming back to the foreground has usually had its socket closed
   // behind it, with or without a close event. The connection decides from the
   // lane's own evidence whether to reattach or leave a healthy lane alone.
-  // A hidden page can be discarded with no further event, so it saves the
-  // reader's place; `mountClient` saves it for an unloading page. A page that
-  // comes back drops it, because a later mount in the same page, such as the
-  // phone's for another project, must not open this project's session.
-  const onVisible = () => {
-    if (document.visibilityState !== "visible") {
-      savePlace()
-      return
-    }
-    readingPlace.forget()
-    connection.resume()
-  }
+  const onVisible = () => { if (document.visibilityState === "visible") connection.resume() }
   document.addEventListener("visibilitychange", onVisible)
 
   // The checkpoint carries the messages on their way to the next page
@@ -250,7 +236,8 @@ function mountLoadedClient(root: HTMLElement, host: ClientHost, scope: () => str
     session,
     connection,
     actions,
-    readingPlace,
+    readingPlaces,
+    onShownChat: (sessionId) => writeShownChat(scope(), sessionId),
     get inputCheckpoint() { return pendingComposer },
     onComposer: (handle) => { composer = handle; pendingComposer = undefined; keepOutbox() },
     onCommand: (listener) => {
@@ -278,7 +265,6 @@ function mountLoadedClient(root: HTMLElement, host: ClientHost, scope: () => str
   })
 
   return {
-    savePlace,
     command(command) {
       if (admission.held) return
       // The connection owns lane liveness, the same as for a page that comes

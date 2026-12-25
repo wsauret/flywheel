@@ -1,7 +1,7 @@
 import { Schema } from "effect"
 import { randomUUID } from "node:crypto"
-import { chmodSync, closeSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, readSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs"
-import { join } from "node:path"
+import { chmodSync, closeSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, readSync, renameSync, rmSync, statSync, writeFileSync, type Stats } from "node:fs"
+import { join, sep } from "node:path"
 
 /** What setup sends to a machine: a private folder on this computer that
  *  holds one snapshot of everything, which does not change once it is sealed
@@ -85,15 +85,15 @@ export function sealExport(directory: string, units: readonly TransferUnit[], op
     const path = relative === "" ? String(unit) : `${unit}/${relative}`
     const stat = lstatSync(file)
     const own = options.sectionOf?.(unit, relative) ?? section
-    const mode = stat.mode & 0o777
-    if (stat.isSymbolicLink()) add(own, { path, link: readlinkSync(file) }, 0)
+    if (stat.isSymbolicLink()) add(own, { path, link: readlinkSync(file).split(sep).join("/") }, 0)
     else if (stat.isDirectory()) {
-      add(own, { path, directory: true, mode }, 0)
+      add(own, { path, directory: true, mode: machineMode(file, stat) }, 0)
       for (const name of readdirSync(file).sort()) {
         const child = relative === "" ? name : `${relative}/${name}`
         if (!options.omits?.(unit, child)) visit(unit, child, own)
       }
     } else if (stat.isFile()) {
+      const mode = machineMode(file, stat)
       let offset = 0
       do {
         const length = Math.min(partBytes, stat.size - offset)
@@ -108,6 +108,26 @@ export function sealExport(directory: string, units: readonly TransferUnit[], op
   writeFileSync(pending, JSON.stringify(sealed), { mode: 0o600 })
   renameSync(pending, join(directory, MANIFEST))
   return { ...sealed, directory }
+}
+
+/** The mode that the staged entry at `file` gets on the machine. Windows keeps
+ *  no POSIX modes and reports every entry as open to all accounts. So from
+ *  there each entry is private to its owner, and a file that starts with `#!`
+ *  can run. */
+function machineMode(file: string, stat: Stats): number {
+  if (process.platform !== "win32") return stat.mode & 0o777
+  return stat.isDirectory() || startsAsScript(file) ? 0o700 : 0o600
+}
+
+function startsAsScript(file: string): boolean {
+  const start = Buffer.alloc(2)
+  const opened = openSync(file, "r")
+  try {
+    readSync(opened, start, 0, start.length, 0)
+  } finally {
+    closeSync(opened)
+  }
+  return start.toString("latin1") === "#!"
 }
 
 /** The sealed export at `directory`, or nothing when there is none that a

@@ -106,6 +106,29 @@ test("previews an unauthored persona seat with the same coded pair as its worker
   expect(resolveWorkflowAgentRole(worker, roles, "explorer")).toMatchObject({ model: "gpt-6.2-sol", effort: "low" })
 })
 
+test("lists the agents whose serving model has no image input, and not one whose model no account serves", async () => {
+  const workflow = loadedWorkflow({
+    id: "demo", name: "Demo", description: "Three agents.",
+    phases: [
+      { phase: "look", name: "Look", brief: "Look at the image.", model: "text-model" },
+      { phase: "scan", name: "Scan", brief: "Scan the image.", model: "image-model" },
+      { phase: "wait", name: "Wait", brief: "Wait for the model.", model: "lost-model" },
+    ],
+  })
+  const { eligibility, ...rest } = roleCapture(["text-model", "image-model"])
+  if (!eligibility) throw new Error("The capture must hold its eligibility")
+  const capture: ReturnType<typeof roleCapture> = { ...rest, eligibility: {
+    ...eligibility,
+    candidateOfferings: (candidate, model, allowTrainingRoutes) => eligibility.candidateOfferings(candidate, model, allowTrainingRoutes).map((offering) =>
+      model === "image-model" && offering.resolvedModelMetadata
+        ? { ...offering, resolvedModelMetadata: { ...offering.resolvedModelMetadata, modalities: { ...offering.resolvedModelMetadata.modalities, input: ["text", "image"] } } }
+        : offering),
+  } }
+  const bound = await bindWorkflowAgentModels({ workflow, resolvedAgents: resolveWorkflowAgents(workflow), userDataRoot: "/scratch", capture, personas: new Map() })
+  expect(bound.models.pairs.map(({ model }) => model)).toEqual(["text-model", "image-model", "lost-model"])
+  expect(bound.models.withoutImageInput).toEqual(["look"])
+})
+
 test("the viewer and request resolver follow the same live record, persona, brief, and workflow seats", async () => {
   const snapshot = { defaults: {}, overrides: {
     chat: { model: "chat-model", effort: "low" },

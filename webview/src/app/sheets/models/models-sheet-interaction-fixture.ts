@@ -32,7 +32,7 @@ export function mountModelsSheet(kind: "models" | "model" = "models", held: { au
       sessionId: "session-a",
       ...(held.auth ? {} : { authStatus: { snapshotPosition: 1, auth: auth(1) } }),
       defaultAuthStatus: { snapshotPosition: 1, auth: auth(1, held.differentProfiles) },
-      settings: fakePanelSettings({
+      panelSettings: fakePanelSettings({
         seatSlot: { kind: "role", roleId },
         ...(held.efforts ? { seatEfforts: [{ effort: "low", label: "Low", current: true, selectable: true }, { effort: "max", label: "Max", current: false, selectable: true }] } : {}),
       }),
@@ -153,7 +153,7 @@ export function mountModelsSheet(kind: "models" | "model" = "models", held: { au
       fastRow: () => nodes(root).find((node) => typeof node.properties.class === "string" && node.properties.class.split(" ").includes("fast-row")),
       /** Publishes a change of the seat in use, as another client or the serving route makes it. */
       async publishSeat(seat: Partial<PanelSeat>): Promise<void> {
-        setState((current) => ({ ...current, settings: { ...current.settings!, ...seat } }))
+        setState((current) => ({ ...current, panelSettings: { ...current.panelSettings!, ...seat } }))
         await tick()
       },
       rejectOptions(): void { pendingOptions.shift()?.reject(new Error("offline")) },

@@ -48,6 +48,14 @@ bun run engine:antigravity:prepare
 
 A build and the integration suite run this step themselves. Flywheel itself never downloads the CLI.
 
+Computer use runs `agent-desktop`, and agents drive web pages with `agent-browser`. The repository pins one release of each in `scripts/automation-pin.json`. To use them from source, run this command once, and again when that file changes. It downloads what is missing for your platform and verifies it:
+
+```bash
+bun run automation:prepare
+```
+
+A build runs this step itself. Flywheel itself never downloads these programs. If Flywheel already runs from source, run `bun run dev` again after this step, because a running Flywheel does not pick up programs that you prepare later.
+
 ## Find your way around
 
 - The section "Where New Code Lives" in [docs/architecture.md](docs/architecture.md#where-new-code-lives) tells you where each kind of code goes.
@@ -86,6 +94,7 @@ The full unit suite, lint, and the boundary check must pass before you open a pu
 - The unit suite has no runtime limit. A 600-second hang guard stops a run that never ends. If a healthy run on a slow machine reaches the guard, set `TEST_HANG_GUARD_SECONDS` to a larger value, such as `900`, which CI uses.
 - `bun run lint` runs oxlint only on the files that you changed since `origin/main` and the files that import them. It runs oxlint on every file when a lint rule or the oxlint version changed, when Git cannot find `origin/main`, and when you add `--all`, which CI does.
 - `bun run lint` runs a few of its steps at a time: half of the cores but one, at least 4 and at most 10. If your machine runs out of memory during lint, set `LINT_CONCURRENCY` to a smaller positive integer, and lint runs at most that many steps at a time. In PowerShell, run `$env:LINT_CONCURRENCY = "1"` first.
+- If you have a second machine with SSH and Docker, and the `docker` command on this one, `git config flywheel.computeHost <ssh host>` sends lint and unit test runs of more than 20 test files there, in a Linux copy of your working state. Add `--here` to keep one run on your machine, and use `bun run offload <command...>` to send any other command. When the host does not answer, tests and lint run on your machine.
 - Run `bun run lint:module-containment` after you change a module, a registry, or a protocol domain.
 - Run `bun run test:perf` after a change that can affect startup. A startup regression above 20% fails.
 - Run `bun run test:integration:no-api` only when unit tests and a focused script cannot prove the change. It needs no credentials.

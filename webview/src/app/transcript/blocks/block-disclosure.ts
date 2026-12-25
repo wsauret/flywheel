@@ -10,6 +10,11 @@ interface BlockDisclosureState {
   readonly chosen: boolean
 }
 
+interface BlockChoices {
+  readonly open: readonly string[]
+  readonly closed: readonly string[]
+}
+
 /** A reader's choices survive a reload. Without a choice a finished turn
  *  starts open, a growing group shows all calls, a generated picture shows and any other
  *  tool starts closed. */
@@ -22,9 +27,10 @@ export interface BlockDisclosure {
   chosenKey(sessionId: string, keys: Iterable<string>): string | undefined
   fileExpanded(sessionId: string, blockId: string, file: Pick<FileDiffFile, "id" | "path">, singleFile?: boolean): boolean
   setFileExpanded(sessionId: string, blockId: string, file: Pick<FileDiffFile, "id" | "path">, expanded: boolean, singleFile?: boolean): void
-  /** Every row and file key the reader chose open or closed in a session,
-   *  which a reload saves and hands back to `setOpen`. */
-  choices(sessionId: string): { readonly open: readonly string[]; readonly closed: readonly string[] }
+  /** Every row and file key the reader chose open or closed in a session. */
+  choices(sessionId: string): BlockChoices
+  /** Takes the saved choices of a session that opens. It reports none of them. */
+  adopt(sessionId: string, choices: { readonly open: readonly string[]; readonly closed?: readonly string[] | undefined }): void
 }
 
 const initialState: BlockDisclosureState = { open: false, chosen: false }
@@ -48,8 +54,9 @@ export function revealBlock(disclosure: BlockDisclosure, session: string, row: T
   if (block?.kind === "system" && block.watch) open(`watch:${block.id}`)
 }
 
-/** Owns row disclosure and file choice for the lifetime of one transcript. */
-export function createBlockDisclosure(): BlockDisclosure {
+/** Owns row disclosure and file choice for the lifetime of one transcript.
+ *  `onChoice` hears the session of each choice, after the choice holds. */
+export function createBlockDisclosure(onChoice: (sessionId: string) => void = () => {}): BlockDisclosure {
   const states = new Map<string, ReturnType<typeof createSignal<BlockDisclosureState>>>()
   const fileKeys = new Map<string, string>()
   const keyOf = (sessionId: string, blockId: string) => `${sessionId}\u0000${blockId}`
@@ -71,17 +78,27 @@ export function createBlockDisclosure(): BlockDisclosure {
     return created
   }
 
+  const choose = (sessionId: string, blockId: string, open: boolean | undefined) => {
+    entry(sessionId, blockId)[1](state => {
+      if (open === undefined) return initialState
+      return state.chosen && state.open === open ? state : { open, chosen: true }
+    })
+  }
+
   return {
     fileExpanded: (sessionId, blockId, file, singleFile) => entry(sessionId, fileKey(sessionId, blockId, file, singleFile))[0]().open,
     setFileExpanded: (sessionId, blockId, file, expanded, singleFile) => {
-      entry(sessionId, fileKey(sessionId, blockId, file, singleFile))[1]({ open: expanded, chosen: true })
+      choose(sessionId, fileKey(sessionId, blockId, file, singleFile), expanded)
+      onChoice(sessionId)
     },
     state: (sessionId, blockId) => entry(sessionId, blockId)[0],
     setOpen: (sessionId, blockId, open) => {
-      entry(sessionId, blockId)[1](state => {
-        if (open === undefined) return initialState
-        return state.chosen && state.open === open ? state : { open, chosen: true }
-      })
+      choose(sessionId, blockId, open)
+      onChoice(sessionId)
+    },
+    adopt: (sessionId, { open, closed }) => {
+      for (const key of open) choose(sessionId, key, true)
+      for (const key of closed ?? []) choose(sessionId, key, false)
     },
     chosenKey: (sessionId, keys) => {
       for (const key of keys) {

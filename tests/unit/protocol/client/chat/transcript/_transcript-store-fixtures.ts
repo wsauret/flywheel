@@ -3,7 +3,8 @@ import { blockIdentity } from "../../../../../../src/protocol/transcript/block-i
 import { outputCursor } from "../../../../../../src/protocol/transcript/output-protocol-types.js"
 import type { RuntimeUiPatch } from "../../../../../../src/protocol/runtime/runtime-ui-protocol-types.js"
 import type { RuntimeConnection } from "../../../../../../src/protocol/client/runtime/connection.js"
-import type { HydratedOutputBlockBody, HydratedOutputGroupChildrenBatch, OutputGroupChildrenCursor, OutputRangeAnchor, TranscriptUnavailable } from "../../../../../../src/protocol/transcript/transcript-protocol-types.js"
+import type { HydratedOutputBlockBody, HydratedOutputGroupChildrenBatch, OutputGroupChildrenCursor, OutputRangeAnchor, OutputRangeRequest, TranscriptUnavailable } from "../../../../../../src/protocol/transcript/transcript-protocol-types.js"
+import { threadHistoryRangeIndices } from "../../../../../../src/orchestration/session/conversation/transcript/branch-history-pagination.js"
 import { fakeLanes, LANE_BREAK } from "../../../../../helpers/fake-lanes.js"
 import { runtimeQuery } from "../../../../../helpers/runtime-dispatch.js"
 
@@ -38,9 +39,23 @@ export interface WindowSpec {
   unavailable?: TranscriptUnavailable
 }
 
+/** Answers a window read over `rows` by the runtime's own anchor rule, so a
+ *  recovery is served exactly the rows that its anchor asked for. */
+export function historyWindow(rows: readonly FrontendOutputBlock[], request: OutputRangeRequest, snapshotPosition: number): WindowSpec {
+  const indices = new Map(rows.map((block, index) => [blockIdentity(block), index]))
+  const page = threadHistoryRangeIndices({ blockCount: rows.length, indexOf: (id) => indices.get(id) ?? -1, indexOfEntry: () => -1 }, request.anchor, request.maxBlocks)
+  const start = page.indices[0] ?? 0
+  const end = start + page.indices.length
+  return {
+    blocks: rows.slice(start, end), startBlockIndex: start, totalBlocks: rows.length,
+    hasBefore: start > 0, hasAfter: end < rows.length, snapshotPosition,
+    ...(page.membership === undefined ? {} : { membership: page.membership }),
+  }
+}
+
 /** Scripted reads and a synchronous event lane expose reads racing live deltas. */
 export function fakeConnection(script: {
-  windows?: Array<WindowSpec | Promise<WindowSpec>>
+  windows?: Array<WindowSpec | Promise<WindowSpec> | ((request: OutputRangeRequest) => WindowSpec | Promise<WindowSpec>)>
   ranges?: Array<RangeSpec | Promise<RangeSpec>>
   body?: HydratedOutputBlockBody | ((blockId: string) => Promise<HydratedOutputBlockBody>)
   group?: (groupBlockIds: readonly string[]) => Promise<HydratedOutputGroupChildrenBatch>
@@ -73,7 +88,8 @@ export function fakeConnection(script: {
       calls.push("read outputWindow")
       const failure = script.windowFailures?.shift()
       if (failure !== undefined) { windowCalls += 1; throw failure }
-      const spec = await script.windows?.[Math.min(windowCalls++, (script.windows?.length ?? 1) - 1)]
+      const window = script.windows?.[Math.min(windowCalls++, (script.windows?.length ?? 1) - 1)]
+      const spec = await (typeof window === "function" ? window(read.request.range) : window)
       if (!spec) throw new Error("no window scripted")
       // The served anchor is the requested one, as the runtime echoes it,
       // unless the script says the window is the tail.

@@ -494,7 +494,9 @@ describe("createOutputTranscriptCache (one shared store per resident session)", 
       back.release()
       fake.invalidate("s1", "rebase")
       await flushRecovery()
-      expect(fake.outputWindowRequests().at(-1)?.request.range.anchor).toMatchObject({ kind: "residentSpan", blockIds: ["text:new500"] })
+      expect(fake.outputWindowRequests().at(-1)?.request.range.anchor).toMatchObject({ kind: "residentSpan", blockIds: expect.arrayContaining(["text:new500"]) })
+      cache.retain("s1")
+      expect(cache.visibleRange("s1")?.blocks.map(blockIdentity)).toEqual(blocks.slice(-1000).map(blockIdentity))
     })
   })
 

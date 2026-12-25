@@ -320,9 +320,10 @@ Not: Accepting another client's snapshot, a running read, or a workspace waterma
 
 A live tool result over the inline limit leaves its row with a line count. A collapsed tool input body leaves a byte count. Clients read both bodies on demand. User message rows and tool rows carry an image count. A tool row also names each image, and a question row carries each image's media type and size. A client reads image bytes on demand. A body whose identity has retired returns an explicit missing result that the client never keeps as a body. Long streaming text splits into bounded appends applied in order.
 
-## ARCH-PROTOCOL-060: Transcript recovery protects the reader's span
+## ARCH-PROTOCOL-060: Transcript recovery keeps the reader's window
 
-Before the shared store commits or trims a window, the client supplies whether the reader follows the live end and the identities of the visible blocks. Recovery for a reader away from the live end asks for that protected span. The runtime returns every surviving protected block in one contiguous interval at one snapshot position. Budgets and the resident bound trim surrounding rows, never the protected span. A page omission is not deletion evidence. An incomplete or failed response leaves the presentation non-current. Only authoritative absence retires a protected block.
+Before the shared store commits or trims a window, the client supplies whether the reader follows the live end and the identities of the visible blocks. Recovery for a reader away from the live end asks for the whole resident window. The runtime returns its surviving blocks in one contiguous interval at one snapshot position. No budget or resident bound trims that interval. Paging and trimming protect the visible blocks. A page omission is not deletion evidence. An incomplete or failed response leaves the presentation non-current. Only authoritative absence retires a block.
+Not: Recovering only the visible blocks, which takes away the loaded rows around the reader.
 
 ## ARCH-PROTOCOL-075: The terminal reads ahead through the transcript store
 
@@ -351,6 +352,12 @@ Not: A complete shell for each project, whose hidden copies compete for focus, t
 
 A client store reflects domain slices fed by the protocol, not component trees. A client effect's tracked reads are its input contract. An effect that writes a target never also tracks that target. Reconciliation is idempotent. A fresh but semantically equal object from a snapshot or patch is never new authority. Pure derivation is a memo, not an effect.
 Because: Runtime snapshots routinely republish unchanged meaning under fresh identity, and an effect that tracks its own target feeds back into itself.
+
+## ARCH-PROTOCOL-084: The web client stores each reading place as it changes
+
+One owner in the web client holds the reading place of every chat. It stores each change before the event that made the change returns, in the tab's storage and in storage that outlives the tab. A read never deletes a place. A restore that has not landed, an empty window, or a viewport that the browser clamped never replaces one.
+Because: A phone can end a visible page without any page event.
+Not: Saving the place only when the page hides or unloads.
 
 ## ARCH-PROTOCOL-064: Web styling values come from one token source
 

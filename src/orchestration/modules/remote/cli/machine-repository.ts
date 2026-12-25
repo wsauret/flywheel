@@ -1,5 +1,5 @@
 import { Option, Schema } from "effect"
-import { isAbsolute, sep } from "node:path"
+import { isAbsolute } from "node:path"
 
 import type { OwnedCommandRunner } from "../../../../infra/owned-command.js"
 import { serveLaneFor } from "../../../../infra/platform/cli-subprocess.js"
@@ -81,7 +81,7 @@ export async function machineProject(host: MachineSetupHost, placement: string):
   })
   try {
     if (await run.exited !== 0 || !project || !isAbsolute(project.root) || !isAbsolute(project.home)) throw new Error("Setup could not find the project directory on the machine.")
-    if (project.repositoryRoot && !(project.root === project.repositoryRoot || project.root.startsWith(project.repositoryRoot + sep))) throw new Error("The project is outside the machine's repository.")
+    if (project.repositoryRoot && !(project.root === project.repositoryRoot || project.root.startsWith(`${project.repositoryRoot}/`))) throw new Error("The project is outside the machine's repository.")
     return project
   } finally {
     await run.end()

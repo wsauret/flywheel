@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { offloadGate } from "./offload.js";
 import { enterValidationLane, sharedRunWorkers } from "./validation-lane.js";
 
 // A URL keeps its own separators and its leading slash, so `pathname` reads
@@ -11,10 +12,12 @@ const repoRoot = fileURLToPath(new URL("..", import.meta.url));
 mkdirSync(join(repoRoot, "node_modules/.cache"), { recursive: true });
 
 // `--all` goes to the linter step, which otherwise lints only the changed files.
-const args = process.argv.slice(2);
+// `--here` keeps a run on this machine that would go to the compute host.
+const here = process.argv.includes("--here");
+const args = process.argv.slice(2).filter((arg) => arg !== "--here");
 const unknownArg = args.find((arg) => arg !== "--all");
 if (unknownArg !== undefined) {
-  process.stderr.write(`lint-parallel: unknown argument "${unknownArg}"; the only argument is --all\n`);
+  process.stderr.write(`lint-parallel: unknown argument "${unknownArg}"; the arguments are --all and --here\n`);
   process.exit(1);
 }
 
@@ -40,6 +43,8 @@ if (concurrencyOverride !== "" && !/^[1-9][0-9]*$/.test(concurrencyOverride)) {
   process.exit(1);
 }
 const concurrency = concurrencyOverride === "" ? sharedRunWorkers() : Number(concurrencyOverride);
+
+if (!here) await offloadGate(repoRoot, ["bun", "run", "--silent", "lint", ...args]);
 
 const leaveLane = await enterValidationLane("lint", { kind: "shared" });
 const start = performance.now();

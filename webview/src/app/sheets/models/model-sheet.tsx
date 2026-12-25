@@ -36,7 +36,7 @@ export function ModelSheet() {
   }
   // The seat the panel's rows read: the running agent's during a workflow,
   // otherwise the chat's, so the sheet edits what the composer's pill names.
-  const slot = () => client.state().settings?.seatSlot ?? CHAT_SLOT
+  const slot = () => client.state().panelSettings?.seatSlot ?? CHAT_SLOT
   // A child names its seat as an agent's whichever slot serves it: a general
   // subagent, or a persona child after a session Chat edit, serves from chat.
   const inView = () => summaryOf(client.state(), client.state().sessionId)
@@ -47,8 +47,8 @@ export function ModelSheet() {
     return title === undefined ? KERNEL_COMMAND_NAMES.effort : `${KERNEL_COMMAND_NAMES.effort}: ${title}`
   }
   // The effort stops of the model in force, which the seat reading carries.
-  const effortStops = () => (client.state().settings?.seatEfforts ?? []).flatMap((entry) => (entry.selectable && entry.effort !== null ? [{ value: entry.effort, label: entry.label, current: entry.current }] : []))
-  const fast = () => client.state().settings?.seatSpeed === "fast"
+  const effortStops = () => (client.state().panelSettings?.seatEfforts ?? []).flatMap((entry) => (entry.selectable && entry.effort !== null ? [{ value: entry.effort, label: entry.label, current: entry.current }] : []))
+  const fast = () => client.state().panelSettings?.seatSpeed === "fast"
   const { profile, revision } = createModelCatalog(scope)
   const destination = () => {
     const profileOwned = isProfileModelRole(slot().roleId) && inView()?.kind !== "workflow-agent"
@@ -79,7 +79,7 @@ export function ModelSheet() {
   const seatKey = () => actionKey("model-seat", slot().roleId)
   /** The option row of the model in force, which says whether its route offers Fast. */
   const modelInForce = () => {
-    const model = client.state().settings?.seatModel ?? visible()?.assignment?.model
+    const model = client.state().panelSettings?.seatModel ?? visible()?.assignment?.model
     return visible()?.options.find((option) => option.model === model)
   }
   /** The model picked, while its effort is being chosen. */
@@ -157,7 +157,7 @@ export function ModelSheet() {
                   <SettingRow label="Effort" detail={agentSession() ? "How hard this agent's model tries" : "How hard this chat's model tries"}>
                     <SheetSegment label="Effort" value={effortStops().find((entry) => entry.current)?.value ?? ""} options={effortStops()}
                       working={client.actions.working(seatKey())}
-                      writing={(effort) => client.actions.working(settingKeys({ kind: "set-effort", effort }, client.state().settings).write)}
+                      writing={(effort) => client.actions.working(settingKeys({ kind: "set-effort", effort }, client.state().panelSettings).write)}
                       onChange={(effort) => changeSeat({ kind: "set-effort", effort })} />
                   </SettingRow>
                 </Show>

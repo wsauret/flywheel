@@ -316,6 +316,7 @@ function createNode(tag: string | undefined, text?: string): Node {
       const classes = selector.split(",").map(value => value.trim().replace(/^\./, ""))
       for (let node: Node | undefined = created; node; node = node.parent) {
         if (selector === "[inert]" && node.properties.inert === true) return node
+        if (selector === "[aria-expanded]" && node.properties["aria-expanded"] !== undefined) return node
         const own = typeof node.properties.class === "string" ? node.properties.class.split(" ") : []
         if (classes.some(name => own.includes(name))) return node
       }

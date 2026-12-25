@@ -350,7 +350,7 @@ test("a hidden resident whose chat is closed elsewhere keeps what it held and it
   const session = createRuntimeSession({ connection: fake.connection })
   try {
     await settle()
-    session.onLeave((sessionId) => { session.places.drafts.set(sessionId, { text: `draft for ${sessionId}`, attachments: [] }) })
+    for (const id of ["chat-0", "chat-1"]) session.places.drafts.set(id, { text: `draft for ${id}`, attachments: [] })
     await session.select("chat-1")
     await session.select("chat-2")
     await settle()
@@ -511,24 +511,36 @@ test("an ordinary body publication accounts for hidden evidence in the shared bu
   } finally { session.dispose() }
 })
 
-test("a move off a shown session asks the surfaces for their state while the pane still shows it, and the return finds it", async () => {
-  const fake = residentConnection(2)
-  const session = createRuntimeSession({ connection: fake.connection })
+test("a client that pages both ways reads each chat it opens around the place kept for it, also after eviction", async () => {
+  const fake = residentConnection(10)
+  const anchors: string[] = []
+  const query = recordedQuery((request) => {
+    if (request.type !== "outputWindow") return
+    const { anchor } = request.request.range
+    anchors.push(`${request.sessionId} ${anchor.kind}${anchor.kind === "atIndex" ? ` ${anchor.blockIndex}` : ""}`)
+  }, fake.connection.query)
+  const places = new Map([["chat-1", 40]])
+  const session = createRuntimeSession({ connection: { ...fake.connection, query }, initialBlockIndex: (id) => places.get(id) })
   try {
     await settle()
-    const left: string[] = []
-    session.onLeave((sessionId, memory) => {
-      left.push(`${sessionId} while showing ${session.sessionId}`)
-      memory.place = { reading: { sessionId, following: true, open: [] }, seenMessages: 1 }
-    })
     await session.select("chat-1")
-    assert.deepEqual(left, ["chat-0 while showing chat-0"])
-    assert.equal(session.memory("chat-0")?.place?.reading.sessionId, "chat-0")
-    assert.equal(session.memory("chat-1")?.place, undefined)
-    assert.equal(session.memory("never-shown"), undefined)
+    await settle()
+    assert.deepEqual(anchors, ["chat-0 tail", "chat-1 atIndex 40"])
+    // The reader moves on in the chat, then eight others take its place.
+    places.set("chat-1", 25)
+    for (let other = 2; other < 10; other += 1) await session.select(`chat-${other}`)
+    await settle()
+    assert.equal(session.memory("chat-1"), undefined)
+    anchors.length = 0
+    await session.select("chat-1")
+    await settle()
+    assert.deepEqual(anchors, ["chat-1 atIndex 25"])
+    await session.select("chat-9")
+    await session.select("chat-1")
+    await settle()
+    assert.deepEqual(anchors, ["chat-1 atIndex 25"], "a resident chat shows what it kept")
   } finally { session.dispose() }
 })
-
 test("only the shown chat reads its history ahead, the chat shown next takes over, and what it held pages back with no read", async () => {
   const fake = residentConnection(2, BODY_BYTES, true)
   const session = createRuntimeSession({ connection: fake.connection })

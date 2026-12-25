@@ -1,6 +1,6 @@
 import { Option, Redacted, Schema } from "effect"
 import { chmodSync, closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync, writeSync } from "node:fs"
-import { dirname, isAbsolute, join, normalize } from "node:path"
+import { dirname, isAbsolute, join, posix } from "node:path"
 
 import { errorMessage } from "../../../../../infra/diagnostics/error-message.js"
 import { Log } from "../../../../../infra/diagnostics/log.js"
@@ -205,7 +205,7 @@ function writePart(tree: string, content: Uint8Array): void {
   if (Option.isNone(pieces)) throw new Error("The upload is incomplete or unreadable.")
   let at = 4 + length
   for (const piece of pieces.value) {
-    if (normalize(piece.path) !== piece.path || isAbsolute(piece.path) || piece.path.startsWith("..")) throw new Error("The upload names a path outside its folder.")
+    if (posix.normalize(piece.path) !== piece.path || isAbsolute(piece.path) || piece.path.startsWith("..")) throw new Error("The upload names a path outside its folder.")
     const path = join(tree, piece.path)
     if ("directory" in piece) {
       // The folder must take its files, so the owner's own bits stay on.

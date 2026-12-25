@@ -53,6 +53,10 @@ describe("planRequestedTests", () => {
     expect(planRequestedTests(["--related=HEAD~2"], tmpdir()).relatedBase).toBe("HEAD~2");
   });
 
+  it("takes --here for the runner itself, so Bun never sees it", () => {
+    expect(planRequestedTests(["--here", "--bail"], tmpdir())).toEqual({ files: [], dirs: [], passThrough: ["--bail"], missing: [], here: true });
+  });
+
   it("requests the default suite with no arguments", () => {
     expect(planRequestedTests([], tmpdir())).toEqual({ files: [], dirs: [], passThrough: [], missing: [] });
   });

@@ -1,5 +1,5 @@
 import { Schema } from "effect"
-import { ReadingStateSchema } from "./reading-state.js"
+import { ReadingStateSchema } from "../reading/reading-state.js"
 import { attachmentKind } from "../../../../src/protocol/client/chat/attachments.js"
 
 const Attachment = Schema.Struct({

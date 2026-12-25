@@ -257,7 +257,7 @@ describe("bundled skill packages", () => {
   });
 
   it("ships Flywheel's own methods only in the development module, model-loadable", () => {
-    const ids = ["effect-lifecycle", "flywheel-design", "flywheel-uat", "ios-uat", "refactor-safety-net", "session-debugging", "skill-prompt-audit", "solid-reactivity", "tui-rendering", "typescript-bun", "vscode-uat", "webview-rendering", "webview-uat"];
+    const ids = ["compute-offload", "effect-lifecycle", "flywheel-design", "flywheel-uat", "ios-uat", "refactor-safety-net", "session-debugging", "skill-prompt-audit", "solid-reactivity", "tui-rendering", "typescript-bun", "vscode-uat", "webview-rendering", "webview-uat"];
 
     for (const id of ids) {
       const skill = development.get(id);

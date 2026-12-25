@@ -9,14 +9,14 @@ import type { OutputRangeAnchor, TranscriptUnavailable } from "../../../transcri
 import { cursorKey, type RuntimePosition } from "../../../runtime/runtime-ui-protocol-types.js"
 import { createCursorIntake, isLaneBreak, type CursorIntake } from "../../runtime/cursor-intake.js"
 import type { RuntimeConnection } from "../../runtime/connection.js"
-import { bodyId, boundedWindow, coversResidentSpan, detachedWindowFromRead, EMPTY_TRANSCRIPT_VIEW, showsNothingOfOutput, aroundAnchor, residentTarget, notifyWatchLines, pageSplice, protectedCut, protectedWindow, readerAccepts, recoveryAnchor, retainPayloads, rewrittenWindow, unchangedOwner, foldHydratedGroups, tailUpserts, totalAfterDelta, transcriptRangeRequest, unheldUserMessages, windowDelta, windowFromRead, withPage, type AroundTarget, type ReadWindow, type TranscriptPage, type WatchLineListener } from "./transcript-store-paging.js"
+import { bodyId, boundedWindow, coversResidentSpan, detachedWindowFromRead, EMPTY_TRANSCRIPT_VIEW, showsNothingOfOutput, aroundAnchor, residentTarget, notifyWatchLines, pageSplice, protectedCut, protectedWindow, readerAccepts, recoveredSpan, recoveryAnchor, retainPayloads, rewrittenWindow, unchangedOwner, foldHydratedGroups, tailUpserts, totalAfterDelta, transcriptRangeRequest, unheldUserMessages, windowDelta, windowFromRead, withPage, type AroundTarget, type ReadWindow, type TranscriptPage, type WatchLineListener } from "./transcript-store-paging.js"
 import { createTranscriptHistory, type PageLoadResult } from "./paging/history.js"
 import type { BlockReplacement, TranscriptReader, TranscriptStatus, TranscriptView } from "./transcript-view.js"
 import { readTranscriptGroupChildren } from "./paging/group-children.js"
 import { createEmptyRenderEpisodes } from "./transcript-empty-render.js"
 import { createMutationEvidenceReader, type MutationEvidenceReader } from "./mutation-evidence.js"
 import { retainTranscriptEvidence } from "./transcript-evidence-lifetime.js"
-import { readTranscriptWindow, type TranscriptRejoin } from "./transcript-window-read.js"
+import { readBlockBody, readTranscriptWindow, type BlockBodyRead, type TranscriptRejoin } from "./transcript-reads.js"
 import { createTranscriptSettlementRecovery } from "./transcript-settlement-recovery.js"
 
 /** One session's rendered transcript: a resident window over an absolute block
@@ -88,8 +88,11 @@ export interface TranscriptStore {
   /** Why the transcript is unavailable or could not be recovered, while
    *  `status` says which. */
   readonly unavailable: TranscriptUnavailable | undefined
-  /** Fetch one block's full body without delaying window reads. Overlapping
-   *  reads of the same owner share one promise; held bodies are not re-read. */
+  /** Fetch one block's full body without delaying window reads. A failed read
+   *  reads again by itself (PI-INTERACTION-063), so the promise resolves when
+   *  the body arrives, or when its block changes, leaves the window, or the
+   *  store is disposed. Overlapping reads of the same owner share one promise,
+   *  and asking again ends a backoff; held bodies are not re-read. */
   hydrateBody(blockId: string): Promise<void>
   /** Drops every fetched body, for a client that bounds what its hidden
    *  sessions keep. A row the person opened reads its body again when shown. */
@@ -99,8 +102,8 @@ export interface TranscriptStore {
   hydrateGroup(groupBlockId: string): Promise<void>
   /** Return to the live end after paging back far enough to detach. */
   jumpToLatest(): Promise<void>
-  /** Refresh the live end for a following reader, or recover the protected
-   * visible span in current coordinates for a reader in history. */
+  /** Refresh the live end for a following reader, or recover the whole
+   * resident window in current coordinates for a reader in history. */
   refresh(): Promise<void>
   /** A person opens the transcript. A ready store that shows blocks, or whose
    *  counts say the session has no output, shows what it holds and reads
@@ -203,7 +206,9 @@ export function createTranscriptStore(options: TranscriptStoreOptions): Resumabl
   const recoveryMaxAttempts = options.recoveryMaxAttempts ?? DEFAULT_RECOVERY_MAX_ATTEMPTS
   const cursor = outputCursor(options.sessionId)
   const listeners = new Set<(change: TranscriptChange) => void>()
-  let seedingAdopted: FrontendOutputBlock[] | undefined
+  /** Set while a read's seed drains: what the read delivers so far, and the
+   *  loaded rows that it recovered, which the drained output must not trim. */
+  let seeding: { readonly adopted: FrontendOutputBlock[]; readonly span: readonly string[] } | undefined
 
   let view: TranscriptView = EMPTY_TRANSCRIPT_VIEW
   let windowGeneration = 0
@@ -229,13 +234,15 @@ export function createTranscriptStore(options: TranscriptStoreOptions): Resumabl
   // read ends without a seed, unless live output stopped applying meanwhile.
   let parked: { readonly held: RuntimePosition; readonly applied: RuntimePosition | null } | undefined
   const cursorId = cursorKey(cursor)
-  const pendingBodies = new Map<string, { owner: FrontendOutputBlock; promise: Promise<void> }>()
+  const pendingBodies = new Map<string, { owner: FrontendOutputBlock; read: BlockBodyRead; promise: Promise<void> }>()
 
   const emit = (change: TranscriptChange): void => {
-    if (change.kind === "deltas" && seedingAdopted !== undefined) {
-      for (const { next } of change.replaced) seedingAdopted.push(next)
+    if (change.kind === "deltas" && seeding !== undefined) {
+      for (const { next } of change.replaced) seeding.adopted.push(next)
       return
     }
+    // A body read in its backoff ends with its owner, not when its timer fires.
+    for (const { owner, read } of pendingBodies.values()) if (!unchangedOwner(view, blockIndex, owner)) read.expedite()
     for (const listener of listeners) listener(change)
     // A live change can drop held history, so the walk refills it unasked.
     if (change.kind === "window" || change.kind === "status" || change.kind === "deltas") history.pump()
@@ -261,9 +268,13 @@ export function createTranscriptStore(options: TranscriptStoreOptions): Resumabl
   }
 
   const rangeRequest = (anchor: OutputRangeAnchor) => transcriptRangeRequest(anchor, pageBlocks, pageBytes, options.includeThinkingContent)
+  const queryWindow = (anchor: OutputRangeAnchor) => options.connection.query({ type: "outputWindow", sessionId: options.sessionId, request: { range: rangeRequest(anchor) } })
+  const lanes = {
+    lane: () => lane,
+    waitForLane: async (readLane: number) => { if (lane === readLane) await laneOpened.promise },
+  }
   const retried = <T>(read: () => Promise<T>) => readTranscriptWindow({
-    read, disposed: () => disposed, lane: () => lane,
-    waitForLane: async (readLane) => { if (lane === readLane) await laneOpened.promise },
+    read, disposed: () => disposed, ...lanes,
     backoff: recoveryBackoff, maxAttempts: recoveryMaxAttempts, onDiagnostic: options.onDiagnostic,
   })
   const queryRange = async (anchor: OutputRangeAnchor, readingAhead: boolean, signal: AbortSignal) => {
@@ -344,7 +355,8 @@ export function createTranscriptStore(options: TranscriptStoreOptions): Resumabl
     const rewritten = rewrites && rewrittenWindow(next, view, blockIndex, rewrites)
     if (rewritten) { view = rewritten; retainTranscriptEvidence(mutationEvidence, previous, view, rewrites); return 0 }
     const reader = protect ? options.reader?.() : undefined
-    const bounded = boundedWindow(next, view, blockIndex, maxResident, keep, protectedWindow(reader, next, page))
+    const span = settings.read ? recoveredSpan(settings.read) : seeding?.span ?? []
+    const bounded = boundedWindow(next, view, blockIndex, maxResident, keep, [...protectedWindow(reader, next, page), ...span])
     if (settings.read) history.snapshot(settings.read, next)
     else history.trim(next, bounded.droppedHead, bounded.view.blocks.length)
     // While detached the window shows no live output, so each crossing is the
@@ -417,7 +429,7 @@ export function createTranscriptStore(options: TranscriptStoreOptions): Resumabl
     const structural = before > 0 || delta.truncateTo !== undefined || droppedHead > 0 || displaced || draft.blocks.length !== view.blocks.length
     emit({ kind: "deltas", replaced, structural, streamingChanged })
     // A patch that a seed drains belongs to that read's render.
-    if (seedingAdopted === undefined) emptyRenders.note(view, "patch")
+    if (seeding === undefined) emptyRenders.note(view, "patch")
   }
 
   /** Reads an authoritative window, retrying failures on a bounded backoff.
@@ -426,7 +438,7 @@ export function createTranscriptStore(options: TranscriptStoreOptions): Resumabl
    *  the window stays and the next attach reads again. */
   async function readWindow(anchor: OutputRangeAnchor = { kind: "tail" }, purpose: "window" | "proof" = "window"): Promise<ReadWindow | undefined> {
     const settlementRecovery = anchor.kind === "tail" ? settlement.requestedBarrier : undefined
-    const result = await retried(() => options.connection.query({ type: "outputWindow", sessionId: options.sessionId, request: { range: rangeRequest(anchor) } }))
+    const result = await retried(() => queryWindow(anchor))
     if (result === undefined) return undefined
     if ("failure" in result) {
       if (purpose === "window") setStatus("recovery-failed", result.failure)
@@ -439,7 +451,7 @@ export function createTranscriptStore(options: TranscriptStoreOptions): Resumabl
       return undefined
     }
     if (anchor.kind === "residentSpan" && !coversResidentSpan(range, anchor)) {
-      setStatus("recovery-failed", { title: "Transcript could not be recovered", message: "Could not read the visible transcript span.", diagnostic: "Incomplete resident span coverage" })
+      setStatus("recovery-failed", { title: "Transcript could not be recovered", message: "Could not read the loaded part of the transcript.", diagnostic: "Incomplete resident span coverage" })
       return undefined
     }
     return { range, totalBlocks: snapshot.totalBlocks, visibleMessageCount: snapshot.visibleMessageCount, snapshotPosition: snapshot.snapshotPosition, settlementRecovery }
@@ -449,11 +461,11 @@ export function createTranscriptStore(options: TranscriptStoreOptions): Resumabl
    *  blocks and streaming state with the read, never as slots in the old window. */
   function publishSeededWindow(read: ReadWindow, reason: "install" | "around" | "merge"): void {
     const adopted = [...read.range.blocks]
-    seedingAdopted = adopted
+    seeding = { adopted, span: recoveredSpan(read) }
     try {
       intake.seed(read.snapshotPosition)
     } finally {
-      seedingAdopted = undefined
+      seeding = undefined
     }
     if (reason !== "merge") {
       windowGeneration += 1
@@ -528,8 +540,8 @@ export function createTranscriptStore(options: TranscriptStoreOptions): Resumabl
     if (view.appliedOutputPosition !== null) view = { ...view, appliedOutputPosition: null }
   }
 
-  /** Recovery follows exact visible identities whenever the reader is not
-   * following. Rebase changes coordinates, not subject lifetime. A newer
+  /** Recovery keeps the resident window by exact identity whenever the reader
+   * is not following. Rebase changes coordinates, not subject lifetime. A newer
    * recovery directive or reader destination invalidates a pending read.
    * Explicit latest intent survives queued paging and may replace history.
    *
@@ -662,7 +674,7 @@ export function createTranscriptStore(options: TranscriptStoreOptions): Resumabl
     }
   })
   let releaseWatch = (): void => {}
-  // Nothing reads before a lane opens. Later lanes recover the reading span
+  // Nothing reads before a lane opens. Later lanes recover the resident window
   // or live end according to the client's published intent. Each lane's
   // watch is taken before its read, so the output the read does not hold
   // follows it on the lane.
@@ -704,31 +716,32 @@ export function createTranscriptStore(options: TranscriptStoreOptions): Resumabl
     hydrateBody(blockId) {
       if (disposed || view.bodies[blockId] !== undefined) return Promise.resolve()
       const pending = pendingBodies.get(blockId)
-      if (pending !== undefined && unchangedOwner(view, blockIndex, pending.owner)) return pending.promise
+      if (pending !== undefined && unchangedOwner(view, blockIndex, pending.owner)) {
+        pending.read.expedite()
+        return pending.promise
+      }
+      pending?.read.dispose()
       const block = view.blocks.find((candidate) => bodyId(candidate) === blockId)
       if (!block) return Promise.resolve()
-      const request = (async () => {
+      const read = readBlockBody({
+        connection: options.connection, ...lanes,
         // The runtime resolves this through `blockIdentity` and throws when it
         // does not match, so the raw id has to be turned back into the
         // kind-prefixed form the block carries. The same mistake made paging a
         // silent no-op; here it made every hydration throw.
-        try {
-          const body = await options.connection.query({ type: "outputBlockBody", sessionId: options.sessionId, request: { blockId: blockIdentity(block) } })
-          // Live deltas can evict or replace the owner while the RPC is pending.
-          if (disposed || !unchangedOwner(view, blockIndex, block)) return
-          if (body.missing) {
-            await rejoin("attach")
-            return
-          }
+        query: () => options.connection.query({ type: "outputBlockBody", sessionId: options.sessionId, request: { blockId: blockIdentity(block) } }),
+        // Live deltas can evict or replace the owner while the read is pending.
+        owned: () => unchangedOwner(view, blockIndex, block),
+        adopt: (body) => {
+          if (body.missing) return rejoin("attach")
           view = { ...view, bodies: { ...view.bodies, [blockId]: body } }
           emit({ kind: "body", blockId })
-        } catch (cause) {
-          if (disposed || !unchangedOwner(view, blockIndex, block)) return
-          options.onDiagnostic?.("block body read failed", cause)
-        }
-      })().finally(() => { if (pendingBodies.get(blockId)?.promise === request) pendingBodies.delete(blockId) })
-      pendingBodies.set(blockId, { owner: block, promise: request })
-      return request
+        },
+        failed: (cause) => options.onDiagnostic?.("block body read failed", cause),
+      })
+      const promise = read.settled.finally(() => { if (pendingBodies.get(blockId)?.read === read) pendingBodies.delete(blockId) })
+      pendingBodies.set(blockId, { owner: block, read, promise })
+      return promise
     },
     releaseBodies() {
       mutationEvidence.release()
@@ -782,6 +795,8 @@ export function createTranscriptStore(options: TranscriptStoreOptions): Resumabl
       })
     },
     jumpToLatest: () => {
+      // The first read of a store that opens at the live end is the answer.
+      if (rejoinPending && windowGeneration === 0 && options.initialBlockIndex === undefined) return work
       history.cancelPageLoads()
       return rejoin("latest")
     },
@@ -802,11 +817,7 @@ export function createTranscriptStore(options: TranscriptStoreOptions): Resumabl
         history.cancelPageLoads()
         try {
           const settlementRecovery = settlement.requestedBarrier
-          const snapshot = await options.connection.query({
-            type: "outputWindow",
-            sessionId: options.sessionId,
-            request: { range: rangeRequest(aroundAnchor(id, mode)) },
-          })
+          const snapshot = await queryWindow(aroundAnchor(id, mode))
           if (disposed || signal?.aborted || snapshot.range.kind === "unavailable") return
           const range = snapshot.range
           const window = { range, totalBlocks: snapshot.totalBlocks, visibleMessageCount: snapshot.visibleMessageCount, snapshotPosition: snapshot.snapshotPosition, settlementRecovery }
@@ -833,6 +844,7 @@ export function createTranscriptStore(options: TranscriptStoreOptions): Resumabl
       disposed = true
       mutationEvidence.dispose()
       settlement.dispose()
+      for (const { read } of pendingBodies.values()) read.dispose()
       history.reset()
       stopLanes()
       releaseWatch()

@@ -345,17 +345,19 @@ const RAW_SNIPPET_MAX = 600;
 const FAULT_CONTEXT = 80;
 const FAULT_MARKER = "<<HERE>>";
 
-/** The model-facing reason for a refused call. The conversation stores the
- *  refused call as `{}`, so the message shows the part of the text that the
- *  model must fix: the start for a non-object value, the marked fault for
- *  invalid JSON, and the end for a cut text. */
+/** The model-facing reason for a refused tool call, or for an `llm()` answer
+ *  that cannot be read, so its words fit both. The conversation stores the
+ *  refused call as `{}`, and the retry of an `llm()` call does not hold the
+ *  earlier answer, so the message shows the part of the text that the model
+ *  must fix: the start for a non-object value, the marked fault for invalid
+ *  JSON, and the end for an unfinished text. */
 function describeRejectedArguments(raw: string, salvaged: SalvagedJson): string {
   switch (salvaged.kind) {
     case "complete":
-      return `the argument text parsed to ${describeJsonValue(salvaged.value)} instead of an object. Raw argument text received: ${rawSnippet(raw)}`;
+      return `the text parsed to ${describeJsonValue(salvaged.value)} instead of an object. Raw text received: ${rawSnippet(raw)}`;
     case "unfinished": {
       const tail = raw.length > 2 * FAULT_CONTEXT ? `…${raw.slice(-2 * FAULT_CONTEXT)}` : raw;
-      return `the argument text is incomplete JSON: it ends before the arguments are closed, so the call was cut off before its arguments were finished. The text has ${raw.length} characters and ends with: ${tail}`;
+      return `the text is incomplete JSON: it ends before its JSON value is closed, so it was cut off or not finished. The text has ${raw.length} characters and ends with: ${tail}`;
     }
     case "invalid": {
       const from = Math.max(0, salvaged.index - FAULT_CONTEXT);
@@ -363,7 +365,7 @@ function describeRejectedArguments(raw: string, salvaged: SalvagedJson): string 
       const before = `${from > 0 ? "…" : ""}${raw.slice(from, salvaged.index)}`;
       const after = `${raw.slice(salvaged.index, to)}${to < raw.length ? "…" : ""}`;
       const character = salvaged.index + 1;
-      return `the argument text is not valid JSON at character ${character} of ${raw.length}: ${salvaged.reason}. The text around it, with ${FAULT_MARKER} before character ${character}: ${before}${FAULT_MARKER}${after}`;
+      return `the text is not valid JSON at character ${character} of ${raw.length}: ${salvaged.reason}. The text around it, with ${FAULT_MARKER} before character ${character}: ${before}${FAULT_MARKER}${after}`;
     }
   }
 }

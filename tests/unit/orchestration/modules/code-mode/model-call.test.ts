@@ -75,13 +75,14 @@ describe("llm() in a script", () => {
   })
 
   it("asks again with the problems until the answer matches the schema, and gives the script the checked value", async () => {
-    const answers = ["it is a bug", "```json\n{\"kind\": \"chore\"}\n```", "{\"kind\": \"bug\"}"]
+    const answers = [`{"kind": "bug", "why": "the "save" button fails"}`, "```json\n{\"kind\": \"chore\"}\n```", "{\"kind\": \"bug\"}"]
     const fixture = open(() => answers.shift() ?? "")
     try {
       expect(await fixture.script(`return (await llm("Classify", { schema: ${SCHEMA} })).kind + "!"`)).toBe("bug!")
       expect(fixture.sent).toHaveLength(3)
       expect(fixture.sent[0]?.text).not.toContain("<problems>")
       expect(fixture.sent[1]?.text).toContain("the answer is not one JSON object")
+      expect(fixture.sent[1]?.text).toContain("unescaped quote inside a string")
       expect(fixture.sent[2]?.text).toContain("- kind:")
       expect(fixture.sent[2]?.text).toContain("Classify")
     } finally { await fixture.close() }

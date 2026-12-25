@@ -9,7 +9,14 @@ import {
 } from "./binary-native-assets.js";
 import { runningSourceSnapshot, sourceCheckout } from "../src/infra/platform/cli-subprocess.js";
 import { createProcessTemporaryDirectory } from "../src/infra/process/process-temporary-directory.js";
+import { holdHandoffScreen, leaveHandoffScreen, releaseHandoffScreen } from "../src/tui/terminal/handoff-screen.js";
 import type { runSourceCli } from "./source-cli.js";
+
+// After a restart the terminal is blank from this process's start. Staging and
+// the snapshot take seconds, and the CLI takes its own hold only after them, so
+// this entry holds the screen until then. The copy keeps the marker in the
+// environment for the CLI, whose snapshot has its own instance of the module.
+holdHandoffScreen({ ...process.env });
 
 // The checkout this entry belongs to, which holds the native assets whether
 // the entry runs from the checkout or from a snapshot of it.
@@ -41,8 +48,10 @@ const entry = runningSourceSnapshot() === undefined
 const scripts = entry === undefined || entry.kind === "failed" ? import.meta.dir : join(entry.root, "scripts");
 try {
   const source: { readonly runSourceCli: typeof runSourceCli } = await import(join(scripts, "source-cli.ts"));
+  releaseHandoffScreen();
   await source.runSourceCli(entry);
 } catch (error) {
+  leaveHandoffScreen();
   // A failure that rejects here never reached the CLI's own fatal path: the
   // snapshot's CLI could not be imported, such as source with a syntax
   // error. A service start refuses that snapshot here, from this entry's own

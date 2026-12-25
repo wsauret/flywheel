@@ -6,6 +6,7 @@ import type { ProviderConnectionCapture } from "../model-runtime-capture.js"
 import type { RoleSettings } from "../../../session/metadata/schemas.js"
 import type { ModelPair, WorkflowAgentModels } from "../../tools/definitions/workflow-launch.js"
 import { resolveSessionRoles } from "./session-roles.js"
+import { captureRoleCatalog } from "../../../config/models/role-resolution.js"
 import { personaRoleChain, resolveWorkflowAgentRole } from "../../../config/models/role-selection.js"
 
 interface BindWorkflowAgentModelsInput {
@@ -45,8 +46,12 @@ export async function bindWorkflowAgentModels(input: BindWorkflowAgentModelsInpu
     }
   }
   const resolved = await resolveSessionRoles({ defaults: roles, overrides: {} }, input.capture, input.userDataRoot, roleIds, undefined, agentPersonas)
+  const { plans } = captureRoleCatalog({
+    selection: input.capture.providers.selection, connection: input.capture.connection, eligibility: input.capture.eligibility, allowTrainingRoutes: input.capture.runtimeConfig.allowTrainingRoutes,
+  }, input.userDataRoot)
   const groups = new Map<string, ModelPair & { definitionIds: string[] }>()
   const unavailable: NonNullable<WorkflowAgentModels["unavailable"]>[number][] = []
+  const withoutImageInput: string[] = []
   const personas = new Map<string, string[]>()
   for (const agent of ordered) {
     const persona = agent.persona === undefined ? undefined : input.personas.get(agent.persona)
@@ -56,6 +61,8 @@ export async function bindWorkflowAgentModels(input: BindWorkflowAgentModelsInpu
       const group: ModelPair & { definitionIds: string[] } = groups.get(key) ?? { model: selected.model, effort: selected.effort, definitionIds: [] }
       group.definitionIds.push(agent.definitionId)
       groups.set(key, group)
+      const metadata = plans.get(selected.model)?.candidateAttributions[0]?.resolvedModelMetadata
+      if (metadata && !metadata.modalities.input.includes("image")) withoutImageInput.push(agent.definitionId)
     } else {
       unavailable.push({ definitionId: agent.definitionId, reason: input.capture.eligibility?.accessPending(input.capture.runtimeConfig.allowTrainingRoutes) ? "access-pending" : "no-selection" })
     }
@@ -66,6 +73,7 @@ export async function bindWorkflowAgentModels(input: BindWorkflowAgentModelsInpu
     models: {
       pairs: [...groups.values()], personas: [...personas].map(([persona, agentIds]) => ({ persona, agentIds })),
       ...(unavailable.length === 0 ? {} : { unavailable }),
+      ...(withoutImageInput.length === 0 ? {} : { withoutImageInput }),
     },
   }
 }

@@ -1,5 +1,5 @@
 import type { ContainedDirectory } from "../../infra/platform/files/descriptor-directory/descriptor-directory-contract.js"
-import { acquireLockSyncIn, liveSharedHoldersIn, registerSharedHolderIn, releaseLockIn, releaseSharedHolderIn, tryAcquireLockSyncIn, type LockHold, type SharedHold } from "../../infra/process/locks/ownership-file-lock.js"
+import { acquireLockSyncIn, liveSharedHoldersIn, LockRefusal, registerSharedHolderIn, releaseLockIn, releaseSharedHolderIn, tryAcquireLockSyncIn, type LockHold, type SharedHold } from "../../infra/process/locks/ownership-file-lock.js"
 
 /** One project's state generation is the workspace members that belong to one
  *  epoch: the event store, its sidecars, and the session tree. Every process
@@ -42,8 +42,9 @@ export interface ProjectStateGeneration extends ProjectStateLease {
 }
 
 /** Open the exclusive window over the state generation of the held `.flywheel`
- *  directory. Waits for any other window, and for any exclusive owner, to
- *  finish.
+ *  directory. Waits a short time for any other window, and for any exclusive
+ *  owner, to finish. When one does not, throws a `LockRefusal` that tells the
+ *  person to wait and try again.
  *
  *  Takes ownership of `flywheel`: the directory stays open for as long as any
  *  lease derived from this window is held, and is closed when the last one is
@@ -54,7 +55,9 @@ export function acquireProjectStateGeneration(flywheel: ContainedDirectory): Pro
     gate = acquireLockSyncIn(flywheel, GENERATION_GATE)
   } catch (err) {
     flywheel.close()
-    throw err
+    if (!(err instanceof LockRefusal && err.clearsItself)) throw err
+    // The lock's own message names the pid, which a person needs when the holder hangs.
+    throw new LockRefusal(`Another Flywheel process is opening this project or maintaining its store. Wait until it finishes, then try again. (${err.message})`, true)
   }
   let handedOver = false
   return {

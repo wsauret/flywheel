@@ -125,10 +125,10 @@ const LIST_V = { action: "list", url: URL_V };
 
 /** A version read of `version` as the engine runs it: the engine saves the page in its private folder, the parent of
  *  the run's working folder, and names the file on the first line of the tool result. */
-function versionRead(version: string, page = "<p>live</p>"): Step {
+function versionRead(version: string, page = "<p>live</p>", url = URL_V): Step {
   return {
     call: "Artifact",
-    input: { action: "read", url: URL_V, version },
+    input: { action: "read", url, version },
     result: { read: { ...fixtures.readVersion.result.read, bytes: Buffer.byteLength(page) } },
     text: (cwd) => {
       const saved = join(dirname(cwd), "projects", "page", "tool-results", `artifact-00000000-${version}-earlier.html`);
@@ -494,12 +494,12 @@ describe("the artifact tool's actions", () => {
     const login: ArtifactLogin = { accountId: "a", config: engineConfig() };
     const actions: unknown[] = [];
     const published = (version: string) => ({ ...fixtures.publishUpdate, url: URL_V, version });
-    const pagePublish = (version: string): Step => ({ call: "Artifact", input: (cwd) => ({ action: "publish", file_path: join(cwd, "design.html"), url: URL_V, force: true }), result: published(version) });
+    const pagePublish = (version: string, url: string | undefined): Step => ({ call: "Artifact", input: (cwd) => ({ action: "publish", file_path: join(cwd, "design.html"), url, force: true }), result: published(version) });
     // Each engine plays the calls that a well-behaved model makes for its action, and its own gate decides what runs.
     let live = LIVE;
     const engineSteps = (action: ArtifactAction): readonly Step[] => action.kind === "fetch"
-      ? [versionRead(action.version, `<p>version ${action.version}</p>`)]
-      : [{ call: "Artifact", input: LIST_V, result: { page_versions: { url: URL_V, rows: [{ id: live, current: true }] } } }, pagePublish("1796941000-aaaa")];
+      ? [versionRead(action.version, `<p>version ${action.version}</p>`, action.url)]
+      : [{ call: "Artifact", input: { action: "list", url: action.url }, result: { page_versions: { url: URL_V, rows: [{ id: live, current: true }] } } }, pagePublish("1796941000-aaaa", action.url)];
     const owners = new Map<string, ArtifactOwner>([[URL_V, { accountId: "a", version: EARLIER }]]);
     const guarded = createArtifactTool({ logins: [login], owners, run: (runLogin, action, signal) => {
       actions.push(action);
@@ -514,13 +514,15 @@ describe("the artifact tool's actions", () => {
     expect(readFileSync(livePath, "utf8")).toBe(`<p>version ${LIVE}</p>`);
     expect(owners.get(URL_V)).toEqual({ accountId: "a", version: LIVE });
 
-    const merged = await guarded.execute({ action: "publish", path: page, url: URL_V }, makeContext());
+    // A copied link names the same artifact, and the engine gets it with its share key.
+    const copied = `${URL_V}?sk=abc123#section`;
+    const merged = await guarded.execute({ action: "publish", path: page, url: copied }, makeContext());
     expect(merged).toMatchObject({ outcome: "ok", content: expect.stringContaining(`Published a new version of "Flywheel design probe.md" at ${URL_V} (version 1796941000-aaaa).`) });
     expect(owners.get(URL_V)).toEqual({ accountId: "a", version: "1796941000-aaaa" });
     expect(actions).toEqual([
       { kind: "publish", pagePath: page, url: URL_V, over: EARLIER },
       { kind: "fetch", url: URL_V, version: LIVE, livePath },
-      { kind: "publish", pagePath: page, url: URL_V, over: LIVE },
+      { kind: "publish", pagePath: page, url: copied, over: LIVE },
     ]);
 
     // After a restart the runner knows no version, so the first publish fetches the live page and publishes nothing.

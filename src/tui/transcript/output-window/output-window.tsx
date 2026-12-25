@@ -278,10 +278,13 @@ export function OutputWindow(props: OutputWindowProps) {
     // A compact message or notice keeps its native identity but discloses
     // its content through the same row as a command.
     if (tool && (tool.watchCommand || member?.disclosureId)) transcript.setDisclosure(toolRowBody(tool, {}).key, true)
+    // A call that shares its block with others can lie outside the view when
+    // the block is centred, so the landing centres the call's own heading.
+    const sharesBlock = row.kind === "toolRun" && row.children.length > 1
     return {
       ...target,
-      focus: tool?.watchCommand ? () => {
-        const header = mainScrollbox?.content.findDescendantById(`watch-row:${tool.id}`)
+      focus: tool && (tool.watchCommand || sharesBlock) ? () => {
+        const header = mainScrollbox?.content.findDescendantById(`call-row:${tool.id}`)
         return header && mountedRows.rowWithin(blockIndex, header)
       } : undefined,
     }

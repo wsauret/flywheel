@@ -121,6 +121,8 @@ describe("header readings", () => {
     expect(shown(["time"], { ...stopped, totalsUpdating: undefined })).toBe("3m 09s")
     expect(shown(["time"], { ...stopped, lifecycleState: "active" })).toBe("1m 00s")
     expect(shown(["time"], { lifecycleState: "inactive", totalsUpdating: true })).toBe("1m 00s")
+    const opened = sessionHeaderTime({ ...stopped, lifecycleState: "active" }, undefined)
+    expect(opened).toEqual({ elapsedMs: 189_000, elapsedUpdating: true })
     expect(shown(["token-speed"], stopped)).toBe("18 tok/s · totals updating")
     expect(shown(["token-speed"], stopped, used)).toBe("18 tok/s")
     expect(shown(["time", "token-speed", "context"], stopped)).toBe("3m 09s · totals updating · 18 tok/s · 24% ctx")

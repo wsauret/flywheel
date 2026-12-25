@@ -1,4 +1,5 @@
 import { mountClient } from "../src/index.js"
+import { browserNavigation } from "../src/app/screens/screen-stack.js"
 import { mountPerPlacement, type PlacementClient } from "./placement-client.js"
 import { createPushCapability } from "./push.js"
 import { computeKeyboardInset, isIosInstalledApp, isTap, keyboardMayBeOpen, revealDelta, shouldPinScroll, type ScreenPoint } from "./keyboard-inset.js"
@@ -9,7 +10,7 @@ import type { PhoneBootstrap } from "../../src/protocol/modules/remote/phone-boo
 import { decodeCurrentClient } from "../../src/protocol/modules/remote/relay-protocol.js"
 import { inputScopeOf, movePhoneSelectionState } from "./selection-state.js"
 import { needsYouTitle } from "../local/tab.js"
-import { sessionOf } from "../src/app/screens/screen-stack.js"
+import { readShownChat } from "../src/client/reading/shown-chat.js"
 import "../local/theme.css"
 import "./host-theme.css"
 
@@ -208,7 +209,7 @@ async function main(): Promise<void> {
       inputScope: () => inputScopeOf(relay.capability.snapshot().selected),
       socket: relay.socket,
       ...(sessionId === undefined ? {} : { initialSessionId: sessionId }),
-      ...(notification?.attention ? { initialAttention: true } : {}),
+      ...(notification === undefined ? {} : { initialAtNewest: true }),
       ...(root.dataset.clientIdentity === undefined ? {} : { clientIdentity: root.dataset.clientIdentity }),
       ...(root.dataset.hostContract === undefined ? {} : { hostContract: Number(root.dataset.hostContract) }),
       capabilities: {
@@ -249,7 +250,10 @@ async function main(): Promise<void> {
       // oxlint-disable-next-line no-console -- boundary: the browser console is the only diagnostics sink this page has
       onDiagnostic: (message, detail) => console.warn(message, detail),
     })
-  }, initialAddress, sessionOf(history.state))
+  }, {
+    navigation: browserNavigation(),
+    shownChat: () => readShownChat(inputScopeOf(relay.capability.snapshot().selected)),
+  }, initialAddress)
   installKeyboardInset(root)
   // A notification tapped while this page is open can arrive as a hash
   // change rather than a load.

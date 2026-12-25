@@ -814,6 +814,10 @@ On every client (terminal, desktop web, phone web, editor), a surface stays moun
 
 When content above the reader changes size or older history loads, the row the reader looks at stays at the same place on the screen. A list at its top stays at its top while its selected row stays in view, so a row that moves in above the selection, such as a chat that moves into Needs you, shows.
 
+## PI-INTERACTION-261: A chat opens where the reader left it
+
+In a browser, the phone app, and the editor, a chat opens at the row the reader last saw, with the same rows open. This holds after a reload, a client replacement, a page that the system ended without warning, and a visit to other chats, also when refreshes follow each other. A reader who was at the newest output returns to the newest output. A tapped notification, a search result, and the control that returns to the latest output show what they name instead. Two tabs on one chat each keep their own place across a reload.
+
 ## PI-INTERACTION-063: A background read that fails is not announced on its own
 
 When a client cannot read data for a surface in the background, the surface keeps what it shows and the client tries again by itself. Flywheel does not show a notice for each failed read. While such reads keep failing, one notice says in plain words that some views could not load and that Flywheel keeps trying, and it disappears once they load. A failed action that the person took still says why.

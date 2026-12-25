@@ -8,6 +8,7 @@ import type { CommandRoute } from "./commands/command-choices.js"
 import type { CaptureSurfaceOpener } from "../../../src/protocol/client/commands/surface-presentation.js"
 import type { FrontendMutation, ProtocolChatAttachment, SessionTitlePatch } from "../../../src/protocol/runtime/app-service-types.js"
 import type { LocalRecall, QueuedRecall } from "../../../src/protocol/client/chat/chat-submissions.js"
+import { UNCONFIRMED_SHELL_COMMAND } from "../../../src/protocol/client/chat/person-shell.js"
 import { routeSlashToken, UNKNOWN_COMMAND_NOTICE, type SlashRoute } from "../../../src/protocol/client/commands/slash-route.js"
 import { offCommandRefusal } from "../../../src/protocol/client/commands/off-command.js"
 import type { HostCapabilities } from "../host.js"
@@ -86,6 +87,7 @@ export interface ClientActions {
   sessionWorking(sessionId: string): boolean
   loadOlder(): Promise<boolean>
   loadNewer(): Promise<boolean>
+  loadAround: RuntimeSession["loadAround"]
   /** Whether the shown chat reads the rest of its history in the background. */
   readAhead(on: boolean): void
   jumpToLatest(): void
@@ -336,7 +338,10 @@ export function createClientActions(deps: ClientActionDeps): ClientActions {
           if (disconnected) throw new Error("The connection changed. Run the command again.")
           if (sessionId !== session.sessionId) throw new Error("The selected chat changed. Try again.")
         }
-        const result = await connection.dispatch({ type: "bash.run", sessionId, command })
+        // The catch below states that the action failed, which holds only
+        // before the send. After it, the host can have started the command.
+        const result = await connection.dispatch({ type: "bash.run", sessionId, command }).catch(() => undefined)
+        if (result === undefined) { deps.report("warning", UNCONFIRMED_SHELL_COMMAND); return }
         if (!result.ok) { deps.report("warning", result.error); return }
         return sessionId
       } catch (cause) { reportFailure(cause); return }
@@ -370,6 +375,7 @@ export function createClientActions(deps: ClientActionDeps): ClientActions {
       reportFailure(cause)
       return false
     })),
+    loadAround: (blockIndex, signal) => session.loadAround(blockIndex, signal),
     readAhead: (on) => session.readAhead(on),
     searchTranscripts: (request) => session.searchTranscripts(request),
     searchChats: (request, signal) => session.searchChats(request, signal),
@@ -445,7 +451,7 @@ export function createClientActions(deps: ClientActionDeps): ClientActions {
       return answer instanceof Promise ? join(key, () => recall(answer)) : say(answer)
     },
     applySetting(action) {
-      const { row, write } = settingKeys(action, session.settings)
+      const { row, write } = settingKeys(action, session.panelSettings)
       const sessionId = session.sessionId
       const scope = action.kind === "set-profile" ? action.scope
         : action.kind === "set-project-profile" || sessionId === undefined ? { kind: "defaults" } as const
@@ -457,7 +463,7 @@ export function createClientActions(deps: ClientActionDeps): ClientActions {
           // target. Request desktop permission inside the tap before awaiting.
           const permission = desktopPermissionRefusal(action, session.desktopNotifier)
           const refusal = permission && await permission
-          const current = session.settings
+          const current = session.panelSettings
           outcome = refusal ?? (write === settingKeys(action, current).write
             ? await applyInlineSetting(deps.connection, action, current, session.update?.autoInstall)
             : { kind: "notice", severity: "warning", message: "The setting's target changed. Check the selected chat and profile before trying again." })

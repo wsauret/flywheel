@@ -3,7 +3,7 @@ import { test } from "node:test"
 
 import { createRuntimeSession } from "../session.js"
 import { settle } from "../../../test-support/session-connection-fixture.js"
-import { saveReadingState } from "../../input/reading-state.js"
+import { memoryStorage } from "../../../test-support/browser-storage-fixture.js"
 import { Socket } from "effect/socket"
 import { Layer } from "effect"
 import { headlessClient } from "../../../session-host-loader-fixture.js"
@@ -49,17 +49,13 @@ test("restored workflow-agent selection resolves its root through detail without
 test("host initial selection overrides the reload place and resolves unlisted or missing ids through detail", async () => {
   const previousDocument = Object.getOwnPropertyDescriptor(globalThis, "document")
   const previousStorage = Object.getOwnPropertyDescriptor(globalThis, "sessionStorage")
-  const values = new Map<string, string>()
-  const storage = {
-    getItem: (key: string) => values.get(key) ?? null,
-    setItem: (key: string, value: string) => { values.set(key, value) },
-    removeItem: (key: string) => { values.delete(key) },
-  }
+  const storage = memoryStorage()
   Object.defineProperty(globalThis, "document", { configurable: true, value: { addEventListener() {}, removeEventListener() {} } })
   Object.defineProperty(globalThis, "sessionStorage", { configurable: true, value: storage })
   try {
-    for (const requested of ["cold-workflow", "deleted-chat", undefined]) {
-      saveReadingState(storage, { sessionId: "cold-subagent", following: false, top: { index: 584, offset: -7 }, open: [] })
+    for (const [requested, atNewest] of [["cold-workflow"], ["deleted-chat"], ["cold-subagent"], ["cold-subagent", true], [undefined]] as const) {
+      // The place that an earlier release left as its page went away.
+      storage.setItem("flywheel.client.reading-state", JSON.stringify({ v: 1, sessionId: "cold-subagent", following: false, top: { index: 584, offset: -7 }, open: [] }))
       const read = Promise.withResolvers<string>()
       const connection = selectionConnection([], undefined, async id => { read.resolve(id) })
       const anchors: unknown[] = []
@@ -73,7 +69,7 @@ test("host initial selection overrides the reload place and resolves unlisted or
           snapshot: () => ({ deviceLabel: "Phone", selected: undefined, pairing: { status: "idle" as const }, runtimes: [] }),
           onChange: () => () => {}, pair: async () => {}, setLabel: async () => {}, select() {}, forget: async () => {},
           createProject: async (runtimeId: string) => ({ runtimeId, placementId: "created" }),
-        } }, ...(requested === undefined ? {} : { initialSessionId: requested }),
+        } }, ...(requested === undefined ? {} : { initialSessionId: requested }), ...(atNewest ? { initialAtNewest: true as const } : {}),
       }
       const handle = headlessClient.mountForTest(host)
       try {
@@ -81,7 +77,7 @@ test("host initial selection overrides the reload place and resolves unlisted or
         const expected = requested === undefined ? "cold-subagent" : requested === "deleted-chat" ? "cold-chat" : requested
         await waitForSelection(headlessClient.session, expected)
         assert.equal(headlessClient.session.sessionId, expected)
-        assert.deepEqual(anchors[0], requested === undefined ? { kind: "atIndex", blockIndex: 584 } : { kind: "tail" })
+        assert.deepEqual(anchors[0], expected === "cold-subagent" && !atNewest ? { kind: "atIndex", blockIndex: 584 } : { kind: "tail" })
         assert.deepEqual(headlessClient.session.sessions.map(row => row.id), ["cold-chat"])
         if (requested) assert.equal(connection.detailReads[0], requested)
       } finally {

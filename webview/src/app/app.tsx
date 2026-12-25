@@ -7,7 +7,7 @@ import type { RuntimeConnection } from "../../../src/protocol/client/runtime/con
 import { createSurfaceOpener, type CaptureSurfaceOpener, type SurfaceOpening } from "../../../src/protocol/client/commands/surface-presentation.js"
 import type { ClientActions } from "../client/actions.js"
 import { actionKey } from "../client/action-key.js"
-import type { ReadingPlace } from "../client/input/reading-place.js"
+import type { ReadingPlaces } from "../client/reading/reading-place.js"
 import type { RuntimeSession } from "../client/session/session.js"
 import { createViewProjection, summaryOf } from "../client/session/view-state.js"
 import { followPresence } from "../client/session/navigation/presence.js"
@@ -119,7 +119,10 @@ export interface AppProps {
   readonly session: RuntimeSession
   readonly connection: RuntimeConnection
   readonly actions: ClientActions
-  readonly readingPlace: ReadingPlace
+  readonly readingPlaces: ReadingPlaces
+  /** Hears the chat on screen where the client has screens, or undefined for
+   *  the list. */
+  readonly onShownChat?: (sessionId: string | undefined) => void
   readonly onCommand: (listener: (command: ClientCommand) => void) => () => void
   readonly onReport: (listener: (severity: "info" | "warning", message: string) => void) => () => void
   readonly onCaptureSurfaceOpener: (listener: CaptureSurfaceOpener) => () => void
@@ -146,7 +149,7 @@ export function App(props: AppProps) {
   onMount(() => {
     createEffect(() => { const id = state().rootSessionId; composerReturns.own(id ? [id] : []) })
   })
-  const [attention, setAttention] = createSignal<{ readonly sessionId: string; readonly sequence: number } | undefined>(props.host.initialAttention && props.host.initialSessionId ? { sessionId: props.host.initialSessionId, sequence: 1 } : undefined)
+  const [attention, setAttention] = createSignal<{ readonly sessionId: string; readonly sequence: number } | undefined>(props.host.initialAtNewest && props.host.initialSessionId ? { sessionId: props.host.initialSessionId, sequence: 1 } : undefined)
   const keyboardDismissal = dismissKeyboardOutside()
   onCleanup(() => lifetime.abort())
   const projectFrame = createViewProjection()
@@ -292,6 +295,7 @@ export function App(props: AppProps) {
         selectSession: props.actions.selectSession,
         // The open chat's parent is known from the tap before its row is.
         parentSessionId: (sessionId) => sessionId === state().sessionId ? state().parentSessionId : summaryOf(state(), sessionId)?.parentSessionId,
+        shown: props.onShownChat,
       },
       appeared: () => { props.connection.appeared() },
     },
@@ -433,7 +437,7 @@ export function App(props: AppProps) {
     modules: props.modules,
     markedBlock,
     markBlock: setMarkedBlock,
-    readingPlace: props.readingPlace,
+    readingPlaces: props.readingPlaces,
     residents: props.session,
     sessionDetails: { get: props.session.sessionDetail, subscribe: props.session.subscribeSessionDetail },
     attention,
@@ -456,14 +460,21 @@ export function App(props: AppProps) {
     if (current) current.openChat(sessionId)
     else props.actions.selectSession(sessionId)
   }
+  /** Opens a session at its newest output, over the reader's place. The place
+   *  moves first, so the open already reads the live end, and a chat that is
+   *  on screen jumps there. */
+  const openAtNewest = (sessionId: string) => {
+    props.readingPlaces.keep(sessionId, { following: true })
+    openSession(sessionId)
+    setAttention((previous) => ({ sessionId, sequence: (previous?.sequence ?? 0) + 1 }))
+  }
   /** Opens the session that asks and brings its question into view, over
    *  any module place that covers its conversation. */
   const attendQuestion = (sessionId: string) => {
     closeSheet()
     setFinding(undefined)
     for (const client of clients) client.reveal?.(sessionId)
-    openSession(sessionId)
-    setAttention((previous) => ({ sessionId, sequence: (previous?.sequence ?? 0) + 1 }))
+    openAtNewest(sessionId)
   }
   createDesktopPager({ state, notifier: props.session.desktopNotifier, row: props.session.row, connection: props.connection, attend: attendQuestion })
   onCleanup(props.onCommand((command) => {
@@ -476,7 +487,10 @@ export function App(props: AppProps) {
       case "newSession": props.actions.newSession(); return
       // A host names a session by id, from an address or a palette; one the
       // runtime does not list is nothing to select, not a transcript to open.
-      case "selectSession": openSession(command.sessionId); return
+      case "selectSession":
+        if (command.atNewest) openAtNewest(command.sessionId)
+        else openSession(command.sessionId)
+        return
       case "attendQuestion": attendQuestion(command.sessionId); return
       case "compact": props.actions.compact(); return
       case "interrupt": props.actions.interrupt(); return

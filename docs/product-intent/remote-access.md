@@ -52,7 +52,7 @@ A paired phone that is slow to draw or on a slow link stays attached to its mach
 
 ## PI-REMOTE-008: Leaving or revisiting a session keeps the reader's place
 
-Switching away from the phone app and back keeps the chat's scroll position, opened rows, and loaded history on screen while the phone reattaches, and reattaching starts the moment the app returns. Switching between open sessions does not reload the app, and a recently shown session appears at once with its draft as left and no loading screen. Output that arrived while the reader was away appears in place. The selected session, the reader's place, and opened rows survive a runtime replacement and a switch between sessions of different runtime versions. The selected session survives the phone ending the page.
+Switching away from the phone app and back keeps the chat's scroll position, opened rows, and loaded history on screen while the phone reattaches, and reattaching starts the moment the app returns. Switching between open sessions does not reload the app, and a recently shown session appears at once with its draft as left and no loading screen. Output that arrived while the reader was away appears in place. The selected session, the reader's place, and opened rows survive a runtime replacement, a switch between sessions of different runtime versions, the phone ending the page, and an app relaunch.
 
 ## PI-REMOTE-043: A chat loads ahead of the reader
 

@@ -81,7 +81,7 @@ describe("AuthProfileManager", () => {
       mkdirSync(join(root, "auth", "profiles", directory), { recursive: true, mode: 0o700 });
       writeFileSync(join(root, "auth", "profiles", directory, "profile.json"), JSON.stringify({ displayName: "Day job" }));
       if (sticky !== undefined) writeFileSync(join(root, "auth", ".active-profile"), sticky);
-      if (bound !== "") writeFileSync(join(root, "flywheel.toml"), `[auth.project_profiles]\n"${projectRoot}" = "${bound}"\n`);
+      if (bound !== "") writeFileSync(join(root, "flywheel.toml"), `[auth.project_profiles]\n${JSON.stringify(projectRoot)} = "${bound}"\n`);
       const manager = new AuthProfileManager({ userDataRoot: root, projectRoot, env });
 
       expect(await manager.resolve()).toMatchObject({ id: "work", displayName: "Day job", source, directory: join(root, "auth", "profiles", directory) });

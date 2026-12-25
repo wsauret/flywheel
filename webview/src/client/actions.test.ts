@@ -4,6 +4,8 @@ import { createMemo, createRoot } from "solid-js"
 
 import type { FrontendMutation } from "../../../src/protocol/runtime/app-service-types.js"
 import type { RuntimeConnection } from "../../../src/protocol/client/runtime/connection.js"
+import { RuntimeLaneLost } from "../../../src/protocol/client/runtime/connection-failures.js"
+import { RuntimeProtocolError } from "../../../src/protocol/rpc/runtime-protocol-schemas.js"
 import { actionKey, controlActionKey } from "./action-key.js"
 import { createClientActions } from "./actions.js"
 import { createCommandRoster } from "./commands/command-choices.js"
@@ -147,6 +149,35 @@ describe("action owner", () => {
     assert.deepEqual(reports, [])
   })
 
+  test("a shell command whose dispatch rejects is reported as unconfirmed and is sent once", async () => {
+    const lost = [
+      new RuntimeLaneLost(new Error("the lane the call ran on ended")),
+      new RuntimeProtocolError({ kind: "internal", message: "project execution channel detached" }),
+    ]
+    for (const cause of lost) {
+      const sent: FrontendMutation[] = []
+      const { actions, reports } = actionsFixture({}, fakeRuntimeConnection({
+        onDispatch: (mutation) => { sent.push(mutation) },
+        mutations: { "bash.run": () => Promise.reject(cause) },
+      }))
+      try {
+        assert.equal(await actions.runShell("chat-1", "pwd"), undefined)
+        assert.deepEqual(sent, [{ type: "bash.run", sessionId: "chat-1", command: "pwd" }])
+        assert.deepEqual(reports, ["Could not confirm the command. Check the transcript before running it again."])
+      } finally { actions.dispose() }
+    }
+  })
+
+  test("a shell command that the host refuses reports only the host's words", async () => {
+    const { actions, reports } = actionsFixture({}, fakeRuntimeConnection({
+      mutations: { "bash.run": async () => ({ ok: false, error: "Shell unavailable" }) },
+    }))
+    try {
+      assert.equal(await actions.runShell("chat-1", "pwd"), undefined)
+      assert.deepEqual(reports, ["Shell unavailable"])
+    } finally { actions.dispose() }
+  })
+
   test("Stop joins calls for the same session without waking unrelated working readers", async () => {
     const gate = deferred()
     const stopped: string[] = []
@@ -248,7 +279,7 @@ describe("action owner", () => {
     // write must read the value the one before it left.
     let threshold = 50_000
     const { actions } = actionsFixture({
-      get settings() { return fakePanelSettings({ compactionThreshold: threshold }) },
+      get panelSettings() { return fakePanelSettings({ compactionThreshold: threshold }) },
       refreshSettings: async () => { threshold = writes.at(-1) ?? threshold },
     }, fakeRuntimeConnection({
       onDispatch: async (mutation) => {
@@ -304,7 +335,7 @@ describe("action owner", () => {
     const refreshed: unknown[] = []
     let tab = "first"
     const { actions } = actionsFixture({
-      get settings() { return fakePanelSettings({ seatSessionId: tab }) },
+      get panelSettings() { return fakePanelSettings({ seatSessionId: tab }) },
       refreshAuth: async (scope) => { refreshed.push(scope) },
       refreshSettings: async () => {},
     }, fakeRuntimeConnection({
@@ -327,7 +358,7 @@ describe("action owner", () => {
     const writes: FrontendMutation[] = []
     let settings = fakePanelSettings({ profileId: "first", seatSessionId: "one" })
     const { actions } = actionsFixture({
-      get settings() { return settings },
+      get panelSettings() { return settings },
       refreshSettings: async () => {},
     }, fakeRuntimeConnection({
       onDispatch: async (mutation) => { writes.push(mutation); await gate.promise },
@@ -349,7 +380,7 @@ describe("action owner", () => {
     const gate = deferred()
     const dispatched: FrontendMutation[] = []
     const { actions } = actionsFixture({
-      settings: fakePanelSettings({ persistentProcesses: { persisted: false, effective: false, forcedByCli: false } }),
+      panelSettings: fakePanelSettings({ persistentProcesses: { persisted: false, effective: false, forcedByCli: false } }),
       refreshSettings: async () => {},
     }, fakeRuntimeConnection({
       onDispatch: async (mutation) => { dispatched.push(mutation); await gate.promise },
@@ -547,7 +578,7 @@ describe("action owner", () => {
 
   test("a setting change before the settings are read says why and reads them, instead of doing nothing", async () => {
     let refreshes = 0
-    const { actions, reports } = actionsFixture({ settings: undefined, refreshSettings: async () => { refreshes += 1 } })
+    const { actions, reports } = actionsFixture({ panelSettings: undefined, refreshSettings: async () => { refreshes += 1 } })
     const outcome = await actions.applySetting({ kind: "set-workflow-mode", mode: "on" })
     const message = "Flywheel did not change that setting: it has not read the settings yet. Try again in a moment."
     assert.deepEqual(outcome, { kind: "notice", severity: "warning", message })

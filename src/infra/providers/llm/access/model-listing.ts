@@ -225,6 +225,10 @@ interface ModelListingRequest {
   readonly onAccessAudit?: AccessAuditProgressListener;
   /** Scopes an `audit` listing to that one exact account and marks it manual: every current candidate of the account is probed again, and no other account is probed. */
   readonly recheckAccount?: AccessProviderAccountIdentity;
+  /** The one exact account that a `fresh` listing confirms, such as the account that signs in. Every other account is
+   *  listed as under `refresh`, so one that cannot list keeps its saved models and access results. `fresh` applies to
+   *  every account when absent. */
+  readonly freshAccount?: AccessProviderAccountIdentity;
   /** Scopes a `fresh` or `refresh` listing to these providers; every other provider reads as it does under
    *  `cached-first`. Every provider when absent. */
   readonly providerIds?: ReadonlySet<AccessProviderId>;
@@ -246,7 +250,7 @@ interface ListingCandidateContext {
   readonly signal: AbortSignal;
 }
 
-/** What every candidate of one listing call shares. */
+/** What the candidates that one listing call lists in the same mode share. */
 interface ListingPass {
   readonly mode: ModelDiscoveryMode;
   readonly baselineForListing: ModelsDevBaselineForListing;
@@ -256,7 +260,8 @@ interface ListingPass {
 }
 /** `cached-first` reads saved evidence only. `fresh` (interactive) and `refresh`
  *  (owned) fetch the provider listing and record audit candidates, and probe
- *  nothing. `audit` fetches no listing and probes what saved audits leave due
+ *  nothing. When the fetch fails, `fresh` ignores the saved evidence and
+ *  `refresh` keeps it. `audit` fetches no listing and probes what saved audits leave due
  *  and every refused candidate again;
  *  every other provider reads as it does under `cached-first`. */
 export type ModelDiscoveryMode = "cached-first" | "refresh" | "fresh" | "audit";
@@ -611,8 +616,13 @@ export function createModelListingClient(options: ModelListingClientOptions): Mo
     };
     const scopedPass: ListingPass = { mode, baselineForListing, onAccessAudit: request.onAccessAudit, recheckAccount: request.recheckAccount, launcher: request.launcher };
     const savedPass: ListingPass = { ...scopedPass, mode: "cached-first" };
+    const refreshPass: ListingPass = { ...scopedPass, mode: "refresh" };
+    const freshKey = mode === "fresh" && request.freshAccount !== undefined ? accessProviderAccountKey(request.freshAccount) : undefined;
+    const passFor = (candidate: AccessProviderCandidate): ListingPass => {
+      if (request.providerIds !== undefined && !request.providerIds.has(candidate.providerId)) return savedPass;
+      return freshKey === undefined || accessProviderAccountKey(candidate) === freshKey ? scopedPass : refreshPass;
+    };
     for (const providerId of configured) {
-      const pass = request.providerIds === undefined || request.providerIds.has(providerId) ? scopedPass : savedPass;
       const custom = customProviderById(providerId);
       // An entry with no declared models lists its endpoint like any provider with a dynamic catalog.
       if (custom?.modelIds !== undefined) {
@@ -628,14 +638,14 @@ export function createModelListingClient(options: ModelListingClientOptions): Mo
         for (const instance of instances) {
           const candidate: AccessProviderCandidate = { kind: "subscription", providerId, instanceId: instance.instanceId, spendMode: "included" };
           tasks.push(async (signal) => {
-            const { listed, refusals } = await resolveCandidate(definition, auth, candidate, instance, signal, pass);
+            const { listed, refusals } = await resolveCandidate(definition, auth, candidate, instance, signal, passFor(candidate));
             return { providerId, candidate, result: listed, refusals };
           });
         }
       } else {
         const candidate: AccessProviderCandidate = { kind: "singleton", providerId, spendMode: options.providers.spendMode(providerId) };
         tasks.push(async (signal) => {
-          const { listed, refusals } = await resolveCandidate(definition, auth, candidate, undefined, signal, pass);
+          const { listed, refusals } = await resolveCandidate(definition, auth, candidate, undefined, signal, passFor(candidate));
           return { providerId, candidate, result: listed, refusals };
         });
       }

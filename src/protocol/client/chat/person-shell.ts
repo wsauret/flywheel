@@ -5,6 +5,9 @@ export function personShellCommand(text: string): string | undefined {
   return text.startsWith("! ") ? text.slice(2) : undefined
 }
 
+/** What a client says when the request to run a command fails without an answer: the command may already run, so nothing sends it again. */
+export const UNCONFIRMED_SHELL_COMMAND = "Could not confirm the command. Check the transcript before running it again."
+
 /** A launch can reach a client before live status. Only a recorded result proves it ended. */
 export function personShellStatus(tool: Pick<ToolEntry, "personShell" | "exitCode" | "endedAt">, running: boolean): string {
   const outcome = tool.personShell?.outcome

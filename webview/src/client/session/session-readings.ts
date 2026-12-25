@@ -169,13 +169,31 @@ export function createSessionReadings(options: {
       if (disposed || sessionId === undefined) return
       status.refresh([sessionId])
     },
-    /** Returns the selected session's known totals with the workspace threshold. */
-    budgetSummary(compactionThreshold: number): BudgetSummary | undefined {
-      const known = selected === undefined ? undefined : budgets.get(selected)
-      if (known === undefined) return undefined
-      if (known.totalsLoading) return { totalsLoading: true, compactionThreshold }
-      const { tokens, ...summary } = known
-      return { ...summary, totalTokens: tokens, compactionThreshold }
+    /** Returns the selected session's known totals with the workspace
+     *  threshold. The recorded totals of its row stand in until the live ones
+     *  land. `rowOf` can search the whole list, so it is called only while no
+     *  live totals are held. */
+    budgetSummary(compactionThreshold: number, rowOf: (sessionId: string) => SessionRow | undefined): BudgetSummary | undefined {
+      if (selected === undefined) return undefined
+      const known = budgets.get(selected)
+      if (known?.totalsLoading === false) {
+        const { tokens, ...summary } = known
+        return { ...summary, totalTokens: tokens, compactionThreshold }
+      }
+      const row = rowOf(selected)
+      if (row?.totalsLoading === false) return {
+        totalsLoading: false,
+        ...(row.totalsUpdating === undefined ? {} : { totalsUpdating: row.totalsUpdating }),
+        totalTokens: row.totalTokens,
+        cost: row.totalCost,
+        billedCost: row.totalBilledCost,
+        priceUnavailable: row.priceUnavailable,
+        contextPercent: row.contextPercent,
+        contextPromptTokens: row.contextPromptTokens,
+        ...(row.compactionTriggerTokens === undefined ? {} : { compactionTriggerTokens: row.compactionTriggerTokens }),
+        compactionThreshold,
+      }
+      return known && { totalsLoading: true, compactionThreshold }
     },
     dispose(): void {
       disposed = true

@@ -22,7 +22,7 @@ export function mountInstructions({ answer, narrow = false, noChat = false }: {
     const root = createElement("root")
     const [sheet, setSheet] = createSignal<Component>()
     const frame = (disabledPromptSections: readonly string[]) =>
-      fakeViewState({ ...(noChat ? {} : { sessionId: "agent", rootSessionId: "chat" }), settings: fakePanelSettings({ disabledPromptSections }) })
+      fakeViewState({ ...(noChat ? {} : { sessionId: "agent", rootSessionId: "chat" }), panelSettings: fakePanelSettings({ disabledPromptSections }) })
     const [state, setState] = createSignal(frame([]))
     const writes: InlineSettingAction[] = []
     const reads: string[] = []

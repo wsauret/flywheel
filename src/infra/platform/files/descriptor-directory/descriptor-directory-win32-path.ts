@@ -109,7 +109,7 @@ function openDirectoryPath(directoryPath: string, noFollow: boolean): string {
   const named = fs.lstatSync(absolute);
   if (noFollow && isReparse(named)) throw pathError(`the contained directory is a symlink or junction: ${absolute}`);
   const actual = fs.statSync(absolute);
-  if (!actual.isDirectory()) throw pathError(`the contained path is not a directory: ${absolute}`);
+  if (!actual.isDirectory()) throw Object.assign(pathError(`the contained path is not a directory: ${absolute}`), { code: "ENOTDIR" });
   return fs.realpathSync(absolute);
 }
 

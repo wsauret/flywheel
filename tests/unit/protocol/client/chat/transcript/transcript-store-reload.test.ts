@@ -3,7 +3,7 @@ import { describe, test } from "node:test"
 
 import { outputCursor } from "../../../../../../src/protocol/transcript/output-protocol-types.js"
 import { createTranscriptStore, type TranscriptChange } from "../../../../../../src/protocol/client/chat/transcript/transcript-store.js"
-import type { TranscriptRejoin } from "../../../../../../src/protocol/client/chat/transcript/transcript-window-read.js"
+import type { TranscriptRejoin } from "../../../../../../src/protocol/client/chat/transcript/transcript-reads.js"
 import { createChatSubmissions, adoptedBlocks, adoptionOf } from "../../../../../../src/protocol/client/chat/chat-submissions.js"
 import type { FrontendOutputBlock } from "../../../../../../src/protocol/runtime/app-service-types.js"
 import { SESSION, textBlock, fakeConnection, deltaPatch, settle, type WindowSpec } from "./_transcript-store-fixtures.js"
@@ -161,6 +161,24 @@ describe("one account per rejoin", () => {
       assert.equal(rejoins.length, 1)
       assert.deepEqual({ ...rejoins[0], queueWaitMs: 0, readMs: 0 }, { cause: "attach", outcome: "merged", queueWaitMs: 0, reads: 2, readMs: 0, heldPatches: 2 })
     } finally { store.dispose() }
+  })
+
+  test("a request for the latest output joins the first read of the live end, and replaces a first read of a saved place", async () => {
+    for (const initialBlockIndex of [undefined, 3]) {
+      const first = Promise.withResolvers<WindowSpec>()
+      const tail = { blocks: [textBlock("a")], startBlockIndex: 0, totalBlocks: 1 }
+      const fake = fakeConnection({ windows: [first.promise, tail] })
+      const store = createTranscriptStore({ connection: fake.connection, sessionId: SESSION, initialBlockIndex })
+      try {
+        await settle()
+        const jumping = store.jumpToLatest()
+        first.resolve(tail)
+        await jumping
+        await settle()
+        assert.equal(store.view.atTail, true)
+        assert.deepEqual(fake.windowAnchors, initialBlockIndex === undefined ? [{ kind: "tail" }] : [{ kind: "atIndex", blockIndex: 3 }, { kind: "tail" }])
+      } finally { store.dispose() }
+    }
   })
 
   test("a hold that overflows while the read runs reports the bound it reached", async () => {

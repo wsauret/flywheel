@@ -1,11 +1,10 @@
 import { createSignal } from "solid-js"
 import type { RuntimeConnection } from "../../../../../src/protocol/client/runtime/connection.js"
 import type { ResidentLanes } from "../../../../../src/protocol/client/session/residency.js"
-import type { ReadingState } from "../../input/reading-state.js"
 import { backgroundIndexState, createBackgroundIndexReadings, type BackgroundIndexState, type HeldBackgroundIndex } from "../../../../../src/protocol/client/work/background-index.js"
 import { createTranscriptStore, type TranscriptChange, type TranscriptStore } from "../../../../../src/protocol/client/chat/transcript/transcript-store.js"
 import { createUnreadWatches, type UnreadWatch, type WatchReading } from "../../../../../src/protocol/client/chat/transcript/transcript-store-paging.js"
-import { isNotableRejoin } from "../../../../../src/protocol/client/chat/transcript/transcript-window-read.js"
+import { isNotableRejoin } from "../../../../../src/protocol/client/chat/transcript/transcript-reads.js"
 import type { HydratedOutputBlockBody } from "../../../../../src/protocol/transcript/transcript-protocol-types.js"
 import type { StretchNotice } from "../../../../../src/protocol/transcript/notice-rows.js"
 import { CHAT_SLOT } from "./active-model.js"
@@ -65,9 +64,6 @@ export interface SessionMemory {
     readonly transcript: ReturnType<typeof createWebTranscript>
     readonly turnFolds: ReturnType<typeof createTurnFolds>
   }
-  /** The reader's place, and how many messages the reader had seen, so a
-   *  return counts only what arrived since as new. */
-  place?: { readonly reading: ReadingState; readonly seenMessages: number }
 }
 
 /** Everything a page keeps for one session it showed recently: the
@@ -97,7 +93,8 @@ export interface ResidentSessionOptions {
   readonly connection: Pick<RuntimeConnection, "query" | "dispatch" | "watchOutput" | "reportDiagnostic">
   readonly lanes: ResidentLanes
   readonly sessionId: string
-  readonly initialBlockIndex?: number
+  /** The row the first read should include, or undefined for the live end. */
+  readonly initialBlockIndex?: number | undefined
   readonly roles?: Pick<HeldRoles, "get" | "subscribe">
   /** The session was just created, so its transcript is empty. */
   readonly knownEmpty?: boolean

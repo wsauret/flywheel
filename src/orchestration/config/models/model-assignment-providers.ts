@@ -35,6 +35,8 @@ interface ProviderModelDeps {
   onAccessAudit?: AccessAuditProgressListener;
   /** Scopes an `audit` listing to one exact account and rechecks all its current candidates. */
   readonly recheckAccount?: AccessProviderAccountIdentity;
+  /** The one exact account that a `fresh` listing confirms; every other account is listed as under `refresh`. */
+  readonly freshAccount?: AccessProviderAccountIdentity;
   /** Scopes a `fresh` or `refresh` listing to these providers; every other provider reads its saved catalog. */
   readonly providerIds?: ReadonlySet<AccessProviderId>;
   readonly preferencePersistence?: "persist" | "read-only";
@@ -85,6 +87,7 @@ export async function resolveProviderModelCatalog(
     ...(deps.discoveryMode === undefined ? {} : { mode: deps.discoveryMode }),
     ...(deps.onAccessAudit === undefined ? {} : { onAccessAudit: deps.onAccessAudit }),
     ...(deps.recheckAccount === undefined ? {} : { recheckAccount: deps.recheckAccount }),
+    ...(deps.freshAccount === undefined ? {} : { freshAccount: deps.freshAccount }),
     ...(deps.providerIds === undefined ? {} : { providerIds: deps.providerIds }),
     ...(deps.launcher === undefined ? {} : { launcher: deps.launcher }),
   }));

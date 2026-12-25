@@ -217,5 +217,9 @@ describe("a row's place by absolute block index", () => {
     assert.equal(rowAtIndex(rows, blocks, 40, 90), rowIdentity(blocks[3]!))
     assert.equal(rowAtIndex(rows, blocks, 40, 39), undefined)
     assert.equal(rowAtIndex(rows, blocks, null, 40), undefined)
+    // A block that shows no row, with no row before it, takes the first row.
+    const hidden: FrontendOutputBlock = { kind: "thinking", id: "hidden", content: "Hidden", status: "completed", timestamp: 1 }
+    assert.equal(rowAtIndex(rows, [hidden, ...blocks], 39, 39), rowIdentity(blocks[0]!))
+    assert.equal(rowAtIndex([], [hidden], 39, 39), undefined)
   })
 })

@@ -1,9 +1,14 @@
 import { expect, test } from "bun:test"
 
 import type { ClientCommand } from "../../src/protocol/client/host/host-contract.js"
+import { createRoot, createSignal } from "solid-js"
 import { mountPerPlacement } from "./placement-client.js"
-import { sessionOf } from "../src/app/screens/screen-stack.js"
+import { inputScopeOf } from "./selection-state.js"
+import { createScreenStack, sessionOf, type HistoryEntryState, type ScreenStack } from "../src/app/screens/screen-stack.js"
+import { memoryNavigation } from "../src/test-support/browser-history-fixture.js"
 import { decodeInputReloadCheckpoint } from "../src/client/input/input-reload-checkpoint.js"
+import { readShownChat, writeShownChat } from "../src/client/reading/shown-chat.js"
+import { memoryStorage, refusingStorage } from "../src/test-support/browser-storage-fixture.js"
 import type { NotificationAddress } from "../../src/protocol/modules/remote/notification-address.js"
 
 test("input checkpoints belong to the selected runtime and placement, not the phone page or bundle", () => {
@@ -14,12 +19,17 @@ test("input checkpoints belong to the selected runtime and placement, not the ph
   expect(decodeInputReloadCheckpoint(saved, JSON.stringify(selected))?.composer?.active.text).toBe("windows draft")
 })
 
-/** A relay whose choices the test makes, and a record of every client mount. */
-function harness(address?: NotificationAddress, entrySessionId?: string) {
+const OPEN_CHAT = { flywheelScreen: "chat", flywheelSession: "kept" }
+
+/** A relay whose choices the test makes, a page on the history `entry` with
+ *  the chat `shown` last on screen, and a record of every client mount. */
+function harness({ address, entry, shown }: { readonly address?: NotificationAddress; readonly entry?: HistoryEntryState; readonly shown?: () => string | undefined } = {}) {
   let choose: (placementChanged: boolean) => void = () => {}
   const mounts: { readonly commands: ClientCommand[]; disposed: boolean; readonly initialSessionId?: string; readonly notification?: NotificationAddress }[] = []
   const selected: unknown[] = []
   let selectedKey = ""
+  const { navigation } = memoryNavigation()
+  if (entry !== undefined) navigation.replaceState(entry)
   const placement = mountPerPlacement(
     { capability: { select: (selection) => { selected.push(selection); const key = `${selection.runtimeId}:${selection.placementId}`; const changed = key !== selectedKey; selectedKey = key; choose(changed) } }, onSelectionChange(listener) { choose = listener; return () => {} } },
     (sessionId, notification) => {
@@ -28,15 +38,15 @@ function harness(address?: NotificationAddress, entrySessionId?: string) {
       mounts.push(mount)
       return { command: (command) => { mount.commands.push(command) }, dispose() { mount.disposed = true } }
     },
+    { navigation, shownChat: shown ?? (() => undefined) },
     address,
-    entrySessionId,
   )
   return { placement, mounts, selected, choose: (placementChanged: boolean) => choose(placementChanged) }
 }
 
 test("switching projects drops the notification session and reselecting keeps the new client and lane", () => {
   const address = { sessionId: "run-1", selection: { runtimeId: "studio", placementId: "project" }, attention: false }
-  const { placement, mounts, choose } = harness(address)
+  const { placement, mounts, choose } = harness({ address })
   const first = placement.handle
   choose(true)
   expect(mounts).toEqual([{ commands: [], disposed: true, initialSessionId: "run-1", notification: address }, { commands: [], disposed: false }])
@@ -60,19 +70,89 @@ test("an open app selects the notification project before delivering attention, 
   expect(h.mounts[1]).toEqual({ commands: [], disposed: false, initialSessionId: "chat", notification: address })
   h.placement.openAddress(address)
   expect(h.mounts[1]?.commands).toEqual([{ type: "ensureConnected" }, { type: "attendQuestion", sessionId: "chat" }])
+  h.placement.openAddress({ ...address, attention: false })
+  expect(h.mounts[1]?.commands.at(-1)).toEqual({ type: "selectSession", sessionId: "chat", atNewest: true })
 })
 
-test("a page that the phone ended reopens on the chat of its history entry, and only in its first client", () => {
-  const { mounts, choose } = harness(undefined, sessionOf({ flywheelScreen: "chat", flywheelSession: "kept" }))
-  choose(true)
-  // The entry is no notification, so it asks for no attention and a reload does not write it to the address.
-  expect(mounts).toEqual([{ commands: [], disposed: true, initialSessionId: "kept" }, { commands: [], disposed: false }])
-})
-
-test("a notification wins over the history entry, and an entry for the list or a new chat opens nothing", () => {
+test("a page opens on its notification's chat, else what its history entry names, else the chat last on screen", () => {
   const address = { sessionId: "chat", selection: { runtimeId: "studio", placementId: "project" }, attention: true }
-  expect(harness(address, "kept").mounts).toEqual([{ commands: [], disposed: false, initialSessionId: "chat", notification: address }])
-  for (const state of [null, { flywheelScreen: "sessions" }, { flywheelScreen: "chat" }]) {
-    expect(harness(undefined, sessionOf(state)).mounts).toEqual([{ commands: [], disposed: false }])
+  const shown = () => "last-shown"
+  // An entry is no notification, so it asks for no attention and a reload does not write it to the address.
+  expect(harness({ entry: OPEN_CHAT, shown }).mounts).toEqual([{ commands: [], disposed: false, initialSessionId: "kept" }])
+  expect(harness({ address, entry: OPEN_CHAT, shown }).mounts).toEqual([{ commands: [], disposed: false, initialSessionId: "chat", notification: address }])
+  for (const entry of [{ flywheelScreen: "sessions" }, { flywheelScreen: "chat" }]) expect(harness({ entry, shown }).mounts).toEqual([{ commands: [], disposed: false }])
+  expect(harness({ shown }).mounts).toEqual([{ commands: [], disposed: false, initialSessionId: "last-shown" }])
+  expect(harness().mounts).toEqual([{ commands: [], disposed: false }])
+})
+
+test("another project, or a notification, opens its own chat over the list, whatever entry the page stands on", () => {
+  const first = { runtimeId: "studio", placementId: "first" }
+  const second = { runtimeId: "studio", placementId: "second" }
+  for (const levels of [0, 2]) for (const opens of ["record", "notification", "list", "page"] as const) {
+    const history = memoryNavigation({ deferred: true })
+    history.navigation.replaceState({ flywheelScreen: "sessions" })
+    history.navigation.pushState(OPEN_CHAT)
+    // The levels that a workflow's agent view writes over its chat.
+    for (let level = 0; level < levels; level += 1) history.navigation.pushState({ ...OPEN_CHAT, flywheelPlace: { level }, flywheelDepth: level + 2 })
+    const shown = new Map<unknown, string | undefined>([[first, "kept"], [second, opens === "list" ? undefined : "recorded"]])
+    let selected = first
+    let choose: (placementChanged: boolean) => void = () => {}
+    const stacks: ScreenStack[] = []
+    const address = { sessionId: "addressed", selection: opens === "page" ? first : second, attention: false }
+    const placement = mountPerPlacement(
+      { capability: { select: (selection) => { const changed = selection !== selected; selected = selection; choose(changed) } }, onSelectionChange(listener) { choose = listener; return () => {} } },
+      (addressed) => createRoot((dispose) => {
+        const scope = selected
+        const [selectedSessionId, selectSession] = createSignal<string>()
+        stacks.push(createScreenStack(() => undefined, {
+          addressed, selectedSessionId, selectSession, parentSessionId: () => undefined,
+          shown: (sessionId) => { shown.set(scope, sessionId) },
+        }, history.navigation))
+        return { command() {}, dispose }
+      }),
+      { navigation: history.navigation, shownChat: () => shown.get(selected) },
+      opens === "page" ? address : undefined,
+    )
+    if (opens === "notification") placement.openAddress(address)
+    else if (opens !== "page") { selected = second; choose(true) }
+    const expected = opens === "record" ? "recorded" : opens === "list" ? undefined : "addressed"
+    const stack = stacks.at(-1)
+    const check = () => {
+      expect(stack?.screen()).toBe(expected === undefined ? "sessions" : "chat")
+      expect(shown.get(selected)).toBe(expected)
+      expect(sessionOf(history.navigation.state)).not.toBe("kept")
+    }
+    check()
+    history.settle()
+    check()
+    expect(sessionOf(history.navigation.state)).toBe(expected)
+    expect(stack?.canForward()).toBe(false)
+    expect(history.below()).toBe(expected === undefined ? 0 : 1)
+    stack?.back()
+    history.settle()
+    expect(stack?.screen()).toBe("sessions")
+    expect([history.below(), history.left()]).toEqual([0, false])
+    placement.handle.dispose()
+  }
+})
+
+test("the chat on screen is kept for each project, and a browser that refuses storage keeps none", () => {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, "localStorage")
+  const use = (value: typeof refusingStorage | ReturnType<typeof memoryStorage>) => { Object.defineProperty(globalThis, "localStorage", { configurable: true, value }) }
+  try {
+    use(memoryStorage())
+    const studio = inputScopeOf({ runtimeId: "studio", placementId: "project" })
+    const laptop = inputScopeOf({ runtimeId: "laptop", placementId: "project" })
+    writeShownChat(studio, "a")
+    writeShownChat(laptop, "b")
+    expect([readShownChat(studio), readShownChat(laptop)]).toEqual(["a", "b"])
+    writeShownChat(studio, undefined)
+    expect([readShownChat(studio), readShownChat(laptop)]).toEqual([undefined, "b"])
+    use(refusingStorage)
+    writeShownChat(studio, "a")
+    expect(readShownChat(studio)).toBeUndefined()
+  } finally {
+    if (previous) Object.defineProperty(globalThis, "localStorage", previous)
+    else Reflect.deleteProperty(globalThis, "localStorage")
   }
 })

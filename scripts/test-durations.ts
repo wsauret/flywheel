@@ -21,6 +21,7 @@
  * again on every later run.
  */
 
+import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, relative, resolve, sep } from "node:path";
@@ -128,7 +129,8 @@ export function readDurationRecord(path: string = durationRecordPath): DurationR
  *  the run: a read-only or full HOME gets one warning, the staging file is
  *  removed, and the next run plans from the previous record or by size. */
 export function writeDurationRecord(record: DurationRecord, path: string = durationRecordPath): void {
-  const staging = `${path}.${process.pid}.tmp`;
+  // Runs in separate containers share the record's folder and can have the same process id.
+  const staging = `${path}.${randomUUID()}.tmp`;
   try {
     mkdirSync(dirname(path), { recursive: true });
     writeFileSync(staging, `${JSON.stringify(Object.fromEntries(record), null, 2)}\n`);

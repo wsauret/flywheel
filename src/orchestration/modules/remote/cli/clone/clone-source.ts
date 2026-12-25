@@ -1,5 +1,5 @@
 import { copyFileSync, constants, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, statSync, symlinkSync, writeFileSync } from "node:fs"
-import { basename, dirname, join, relative, resolve, sep } from "node:path"
+import { basename, dirname, join, posix, relative, resolve, sep } from "node:path"
 
 import type { OwnedCommandRunner } from "../../../../../infra/owned-command.js"
 import { FLYWHEEL_DIR_NAME } from "../../../../../infra/platform/files/directory-authorities.js"
@@ -218,7 +218,7 @@ export async function stageTree(entries: readonly TreeEntry[], target: string, r
   // branch can be named config too, but no folder of branches holds these.
   const held = new Set(entries.map(({ path }) => path))
   for (const { path, source, kind } of entries) {
-    const isSettings = kind === "file" && /^config(\.worktree)?$/.test(basename(path)) && ["HEAD", "objects"].every((name) => held.has(join(dirname(path), name)))
+    const isSettings = kind === "file" && /^config(\.worktree)?$/.test(basename(path)) && ["HEAD", "objects"].every((name) => held.has(posix.join(dirname(path), name)))
     if (isSettings && existsSync(join(target, path))) await removeGitCredentials(join(target, path), source, run)
   }
 }

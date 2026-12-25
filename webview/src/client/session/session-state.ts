@@ -17,7 +17,7 @@ import type { TranscriptStore } from "../../../../src/protocol/client/chat/trans
 import type { ProviderSetup } from "../../../../src/protocol/client/providers/provider-setup.js"
 import type { LocalChatSubmission } from "../../../../src/protocol/client/chat/chat-submissions.js"
 import type { CommandRoster } from "../commands/command-choices.js"
-import type { PanelSettings } from "../session-settings.js"
+import type { PanelSettings, WorkspaceSettings } from "../session-settings.js"
 import type { DesktopNotifier } from "../notifications/desktop-notifier.js"
 import type { ModuleDomainViews } from "../domains/module-domain-views.js"
 import type { ActiveModel } from "./residents/active-model.js"
@@ -101,8 +101,13 @@ export interface SessionState {
   /** Spend and context pressure for the selected session, or undefined before
    *  the first turn has produced any. */
   readonly budget: BudgetSummary | undefined
-  /** The command panel's settings snapshot, or undefined before the first read. */
-  readonly settings: PanelSettings | undefined
+  /** The workspace's settings, or undefined before the first read. They hold
+   *  for every chat, so a move to another one never withdraws them. */
+  readonly settings: WorkspaceSettings | undefined
+  /** The command panel's settings snapshot: the workspace's settings with
+   *  those of the shown chat's login and seat, or undefined until that login
+   *  is read. */
+  readonly panelSettings: PanelSettings | undefined
   /** The runtime's update view, live on the workspace `updates` cursor, or
    *  undefined before the first read. */
   readonly update: UpdateStatusView | undefined

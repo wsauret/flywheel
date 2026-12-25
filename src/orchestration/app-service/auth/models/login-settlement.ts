@@ -11,7 +11,7 @@ const log = Log.create({ service: "auth-login-settlement" })
 
 interface LoginSettlementOptions {
   readonly resolveLoginProfile: (directory: string) => AuthProfileResolution | undefined
-  readonly prepareEligibility: (profile: AuthProfileResolution, options: { readonly mode: "fresh"; readonly signal?: AbortSignal; readonly composition?: FirstPartyModuleComposition }) => Promise<ProviderModelEligibilityState>
+  readonly prepareEligibility: (profile: AuthProfileResolution, options: { readonly mode: "fresh"; readonly freshAccount: AccessProviderAccountIdentity; readonly signal?: AbortSignal; readonly composition?: FirstPartyModuleComposition }) => Promise<ProviderModelEligibilityState>
   readonly moduleSelection: FirstPartyModuleSnapshot
   /** Starts a new subscription usage generation. */
   readonly refreshUsage: () => Promise<void>
@@ -28,7 +28,7 @@ export function createLoginSettlement(options: LoginSettlementOptions): (account
     if (profile === undefined) throw new Error("Auth settlement profile is no longer available")
     // A web-search credential serves no model, so it has no model catalog or subscription usage to settle.
     if (!isWebProviderId(account.providerId)) {
-      const state = await options.prepareEligibility(profile, { mode: "fresh", signal, composition })
+      const state = await options.prepareEligibility(profile, { mode: "fresh", freshAccount: account, signal, composition })
       signal?.throwIfAborted()
       requireLoginCatalog(state, account, composition ?? options.moduleSelection())
       // Usage captures its accounts per generation, so a credential stored after

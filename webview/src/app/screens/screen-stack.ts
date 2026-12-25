@@ -1,4 +1,4 @@
-import { batch, createEffect, createSignal, on, onCleanup, type Accessor } from "solid-js"
+import { batch, createEffect, createMemo, createSignal, on, onCleanup, type Accessor } from "solid-js"
 import type { ModuleRowAction } from "../../../../src/protocol/protocol-module.js"
 import type { SessionLink } from "../../client/session/navigation/session-navigation.js"
 
@@ -86,6 +86,19 @@ export function pushedOver<Entry extends object>(below: unknown, entry: Entry) {
   return { ...entry, [DEPTH_KEY]: depthOf(below) + 1 }
 }
 
+/** Whether a history entry is one that a screen stack wrote. */
+export function isScreenEntry(state: unknown): boolean {
+  return state instanceof Object && STATE_KEY in state
+}
+
+/** Takes the chat and the level out of the current entry before a page that
+ *  shows something else mounts on it, so that page inherits neither. The
+ *  entry keeps how far it sits above the list, and the page's stack returns
+ *  to the list from there. */
+export function releaseScreenEntry(navigation: Pick<ScreenStackNavigation, "state" | "replaceState">): void {
+  navigation.replaceState({ [STATE_KEY]: "sessions", [DEPTH_KEY]: depthOf(navigation.state) })
+}
+
 export interface ScreenStackSelection {
   /** The session the address the page loaded on names, such as a tapped
    *  notification's. The session owner opens it; a fresh page shows it on
@@ -96,6 +109,9 @@ export interface ScreenStackSelection {
    *  nothing for an open chat, another try for one whose open failed. */
   readonly selectSession: (sessionId: string, link?: SessionLink) => void
   readonly parentSessionId: (sessionId: string) => string | undefined
+  /** Hears the chat on screen at the start and at each change: undefined for
+   *  the list, and for a new chat that has no session yet. */
+  readonly shown?: (sessionId: string | undefined) => void
 }
 
 export interface ScreenStackNavigation {
@@ -109,7 +125,7 @@ export interface ScreenStackNavigation {
   removePopStateListener(listener: (event: { readonly state: unknown }) => void): void
 }
 
-function browserNavigation(): ScreenStackNavigation {
+export function browserNavigation(): ScreenStackNavigation {
   return {
     get state() { return history.state },
     replaceState: (state) => history.replaceState(state, ""),
@@ -136,21 +152,15 @@ export function createScreenStack(
   selection?: ScreenStackSelection,
   navigation: ScreenStackNavigation = browserNavigation(),
 ): ScreenStack {
-  // The base entry is the list. A fresh load claims the current entry for it,
-  // and a load on an address pushes that session's entry over it, so Back
-  // leaves it as it leaves any chat. A reload mid-stack finds the chat entry
-  // it pushed earlier and keeps it.
-  if (screenOf(navigation.state) === "sessions") {
-    navigation.replaceState({ [STATE_KEY]: "sessions" })
-    if (selection?.addressed !== undefined) navigation.pushState({ [STATE_KEY]: "chat", [SESSION_KEY]: selection.addressed })
-  }
-  const [screen, setScreen] = createSignal<Screen>(screenOf(navigation.state))
+  const addressed = selection?.addressed
+  const [screen, setScreen] = createSignal<Screen>(addressed === undefined ? screenOf(navigation.state) : "chat")
   const [canForward, setCanForward] = createSignal(false)
   const [dragX, setDragX] = createSignal<number | undefined>(undefined)
-  /** Where a return to the list ends: on the list, or with the stack's chat
-   *  entry for `sessionId` stood on it, which names no session while a new
-   *  chat is being created. `link` is what an open's tap knew. */
-  type Arrival = "list" | { readonly sessionId: string | undefined; readonly link?: SessionLink | undefined }
+  /** Where a return to the list ends: on the list, on what the page opened
+   *  on, or with the stack's chat entry for `sessionId` stood on the list,
+   *  which names no session while a new chat is being created. `link` is what
+   *  an open's tap knew. */
+  type Arrival = "list" | "opening" | { readonly sessionId: string | undefined; readonly link?: SessionLink | undefined }
   /** A return to the list that the stack started, from an entry `from`
    *  above it, until its pop lands on the list. While history still stands
    *  at `from`, each tap and selection of the person moves `to` and nothing
@@ -162,7 +172,7 @@ export function createScreenStack(
    *  function decides each. */
   type StackEvent =
     | { readonly kind: "open"; readonly sessionId: string | undefined; readonly link: SessionLink | undefined }
-    | { readonly kind: "selected"; readonly sessionId: string | undefined; readonly previous: string | undefined }
+    | { readonly kind: "selected"; readonly sessionId: string | undefined }
     | { readonly kind: "list" }
     | { readonly kind: "back" }
     | { readonly kind: "pop"; readonly state: unknown }
@@ -176,6 +186,14 @@ export function createScreenStack(
     const from = depthOf(navigation.state)
     returning = { from, to }
     navigation.go(-from)
+  }
+
+  /** Claims the current entry for the list, the base entry, and stands the
+   *  chat that the page's address names on it, so Back leaves that chat as it
+   *  leaves any other. The session owner selects it. */
+  function standOnList() {
+    navigation.replaceState({ [STATE_KEY]: "sessions" })
+    if (addressed !== undefined) navigation.pushState(chatEntry(addressed))
   }
 
   // One batch, so nothing that follows the screen and the selection, such as
@@ -215,13 +233,10 @@ export function createScreenStack(
         return
       }
       case "selected": {
-        const { sessionId, previous } = event
+        const { sessionId } = event
         if (screen() !== "chat" || sessionOf(navigation.state) === sessionId) return
         // The selection left any level the entry showed, so the stack writes
-        // its own chat entry with no level's key, on the list. A selection
-        // with no session (New chat, or nothing left to open) has moved only
-        // when one was selected before: a page mounts before its selection.
-        if (sessionId === undefined && previous === undefined) return
+        // its own chat entry with no level's key, on the list.
         if (depthOf(navigation.state) > 1) { leave({ sessionId }); return }
         navigation.replaceState(chatEntry(sessionId))
         setCanForward(false)
@@ -266,7 +281,7 @@ export function createScreenStack(
       // A level that rewrites its own entry, as an agent view does when a
       // reading names its session, selects the session that entry names
       // first; that is the level's answer, not the person's intent.
-      case "selected": if (depthOf(navigation.state) === at.from && event.sessionId !== sessionOf(navigation.state)) at.to = { sessionId: event.sessionId }; return
+      case "selected": if (screen() === "chat" && depthOf(navigation.state) === at.from && event.sessionId !== sessionOf(navigation.state)) at.to = { sessionId: event.sessionId }; return
       // Another traversal would go on past the list and out of the app.
       case "list":
       case "back": at.to = "list"; return
@@ -279,6 +294,7 @@ export function createScreenStack(
           setCanForward(true)
           return
         }
+        if (to === "opening") { standOnList(); return }
         navigation.pushState(chatEntry(to.sessionId))
         setCanForward(false)
         if (to.sessionId !== undefined && to.sessionId !== selection?.selectedSessionId()) selection?.selectSession(to.sessionId, to.link)
@@ -291,8 +307,30 @@ export function createScreenStack(
   const onPop = (event: { readonly state: unknown }) => batch(() => transition({ kind: "pop", state: event.state }))
   navigation.addPopStateListener(onPop)
   onCleanup(() => navigation.removePopStateListener(onPop))
+  // A reload mid-stack finds the chat entry it pushed earlier and keeps it.
+  // An entry that another page's chat was taken out of can sit above the list.
+  if (screenOf(navigation.state) === "sessions") {
+    if (depthOf(navigation.state) > 0) leave("opening")
+    else standOnList()
+  }
   if (selection !== undefined) {
-    createEffect(on(selection.selectedSessionId, (sessionId, previous) => transition({ kind: "selected", sessionId, previous })))
+    // A selection with no session (New chat, or nothing left to open) has
+    // moved only when one was selected before: a page mounts before its
+    // selection.
+    createEffect(on(selection.selectedSessionId, (sessionId, previous) => {
+      if (sessionId !== undefined || previous !== undefined) transition({ kind: "selected", sessionId })
+    }))
+    const { shown } = selection
+    if (shown !== undefined) {
+      // The address names the chat on screen until its session is selected,
+      // which waits for the runtime to answer.
+      const chat = createMemo(() => {
+        if (screen() !== "chat") return undefined
+        const opening = returning?.to === "opening" || sessionOf(navigation.state) === addressed
+        return selection.selectedSessionId() ?? (opening ? addressed : undefined)
+      })
+      createEffect(on(chat, (sessionId) => { shown(sessionId) }))
+    }
   }
   const openChat = (sessionId?: string, link?: SessionLink) => transition({ kind: "open", sessionId, link })
   const back = () => transition({ kind: "back" })

@@ -9,8 +9,8 @@ import type { ComposerCheckpoint, ComposerCheckpointSource } from "./client/inpu
 
 // Only transport and rendering are replaced. The mount, reading place, and
 // session owner run unchanged, so tests exercise the host-to-owner boundary.
-// The stand-in app reads the reader's place as the transcript does, from the
-// open session, following the tail with no rows opened.
+// The stand-in app keeps the reader's place as the transcript does, in each
+// session that opens, following the tail with no rows opened.
 const entrypoint = fileURLToPath(new URL("index.ts", import.meta.url))
 const build = await Bun.build({
   entrypoints: [entrypoint],
@@ -36,7 +36,14 @@ const build = await Bun.build({
             exit = props.exit
             onComposer = props.onComposer
             inputCheckpoint = props.inputCheckpoint
-            props.readingPlace.track(() => props.session.sessionId === undefined ? undefined : { sessionId: props.session.sessionId, following: true, open: [] })
+            let opened
+            const keep = () => {
+              if (props.session.sessionId === opened) return
+              opened = props.session.sessionId
+              if (opened !== undefined && props.readingPlaces.open(opened) === undefined) props.readingPlaces.keep(opened, { following: true })
+            }
+            keep()
+            props.session.onChange(keep)
           }
         `, loader: "js",
       }))

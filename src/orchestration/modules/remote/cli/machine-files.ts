@@ -1,5 +1,5 @@
 import { chmodSync, constants, copyFileSync, lstatSync, mkdirSync, readdirSync, realpathSync, writeFileSync } from "node:fs"
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path"
+import { dirname, isAbsolute, join, posix, relative, resolve, sep } from "node:path"
 import { parseEnv } from "node:util"
 
 import type { OwnedCommandRunner } from "../../../../infra/owned-command.js"
@@ -38,6 +38,12 @@ export interface ProjectFiles {
   readonly isPrivate: (path: string) => Promise<boolean>
 }
 
+/** Joins `parts` into a path on the machine. The machine is always POSIX, and
+ *  this computer can be Windows, so a part can have this computer's separator. */
+export function machinePath(...parts: readonly string[]): string {
+  return posix.join(...parts.map((part) => part.split(sep).join("/")))
+}
+
 /** Never replaces a file, so a wrong place loses nothing. */
 function writePrivate(at: string, data: Uint8Array): void {
   writeFileSync(at, data, { mode: 0o600, flag: "wx" })
@@ -65,9 +71,9 @@ export function accountFiles({ accountHome, userDataRoot }: StartupDirectories, 
   const files = [globalAgentsFile(accountHome), join(accountHome, ".aws", "config"),
     ...(lstatSync(personas, { throwIfNoEntry: false })?.isDirectory() ? readdirSync(personas).filter((name) => name.endsWith(".md")).map((name) => join(personas, name)) : [])]
   return files.flatMap((file) => {
-    const path = relative(accountHome, file)
+    const path = relative(accountHome, file).split(sep).join("/")
     const bytes = lstatSync(file, { throwIfNoEntry: false })?.isFile() ? readFileUnder(accountHome, path, { maxBytes: Number.MAX_SAFE_INTEGER }) : undefined
-    return bytes === undefined ? [] : [{ to: join(home, path), stage: (at: string) => { writePrivate(at, bytes) } }]
+    return bytes === undefined ? [] : [{ to: machinePath(home, path), stage: (at: string) => { writePrivate(at, bytes) } }]
   })
 }
 
@@ -87,7 +93,7 @@ export async function environmentFiles(directories: StartupDirectories, root: st
   }
   const placeOnMachine = (path: string): string | undefined => {
     const [inProject, inHome] = [pathIn(projectFolders, path), pathIn(homeFolders, path)]
-    return inProject !== undefined ? join(machine.root, inProject) : inHome !== undefined ? join(machine.home, inHome) : undefined
+    return inProject !== undefined ? machinePath(machine.root, inProject) : inHome !== undefined ? machinePath(machine.home, inHome) : undefined
   }
   const environments = new Set(project.environments)
   const named = new Map<string, PrivateFile>()
@@ -124,7 +130,7 @@ export async function environmentFiles(directories: StartupDirectories, root: st
         const target = replacements.get(value)
         return target === undefined ? line : `${key}${quote}${target}${quote}${suffix}`
       }))
-    files.push({ to: join(machine.root, path), source: join(root, path), path, bytes: rewritten.length, stage: (at) => { writePrivate(at, rewritten) } })
+    files.push({ to: machinePath(machine.root, path), source: join(root, path), path, bytes: rewritten.length, stage: (at) => { writePrivate(at, rewritten) } })
   }
   return [...files, ...named.values()]
 }
@@ -171,7 +177,7 @@ export function flywheelFiles(directories: StartupDirectories, home: string, pro
               const skill = readSkillPackageBytes(binding, "external")
               if (!skill) continue
               items.push({
-                to: join(destination, relative(local, dir), name),
+                to: machinePath(destination, relative(local, dir), name),
                 stage(at) {
                   for (const [path, { content, executable }] of skill) {
                     mkdirSync(join(at, dirname(path)), { recursive: true, mode: 0o700 })
@@ -193,7 +199,7 @@ export function flywheelFiles(directories: StartupDirectories, home: string, pro
     if (destination === undefined) continue
     try {
       const bytes = readFileUnder(local, path, { maxBytes: Number.MAX_SAFE_INTEGER })
-      if (bytes !== undefined) items.push({ to: join(destination, path), stage: (at) => { writePrivate(at, bytes) } })
+      if (bytes !== undefined) items.push({ to: machinePath(destination, path), stage: (at) => { writePrivate(at, bytes) } })
     } catch {
       error(`${join(local, path)}: could not read memory.`)
     }
