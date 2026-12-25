@@ -1,0 +1,40 @@
+docs/product-intent/capabilities.md
+  h_4b47e9e4a8b456 71
+src/orchestration/agent-runtime/tools/read/image-resize.ts
+  h_4b47e9e4a8b456 172-196
+src/orchestration/modules/computer-use/actions.ts
+  h_4b47e9e4a8b456 3,5,7,9,11-13,30-31,34-35,46-47,66-68,73,88-98,117-124,127-128,130,133-136,150,152-153,163,170
+src/orchestration/modules/computer-use/desktop.ts
+  h_4b47e9e4a8b456 8,10-13,15-66,70,74-77,79-216,218-220,222,224-228
+src/orchestration/modules/computer-use/output.ts
+  h_4b47e9e4a8b456 6,15,18,35,37,39,44,46-47,49,52,66,83,87,90,94,97-117,125-134,136-138,141-144,146,149-152,157,160-197,199-245,249-272,274-276,278-279
+src/orchestration/modules/computer-use/picture.ts
+  h_4b47e9e4a8b456 1-48
+src/orchestration/modules/computer-use/reading.ts
+  h_4b47e9e4a8b456 1-107
+src/orchestration/modules/computer-use/tool.ts
+  h_4b47e9e4a8b456 5,10-11,18-19,21,37-39
+tests/fixtures/modules/baseline.json
+  h_4b47e9e4a8b456 1162,1166
+tests/unit/orchestration/agent-runtime/tools/dispatch/tool-exposure-contract.test.ts
+  h_4b47e9e4a8b456 273-274,276
+tests/unit/orchestration/modules/computer-use/actions.test.ts
+  h_4b47e9e4a8b456 11,15,21,32,43-44
+tests/unit/orchestration/modules/computer-use/desktop.test.ts
+  h_4b47e9e4a8b456 2,9,12,17-20,25-69,73,82-212,217-224,226-227,229-230,237,240-246,248-249,251-253,264,269,273,275,279-283,288-290,294,296,300-303,305-306,310-334,336,338-341,348-396,401,407-430
+tests/unit/orchestration/modules/computer-use/module.test.ts
+  h_4b47e9e4a8b456 1,10,76-92
+tests/unit/orchestration/modules/computer-use/reading.test.ts
+  h_4b47e9e4a8b456 1-53
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "15b39bbadb30055824f4955315de6aa61c01b869",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
