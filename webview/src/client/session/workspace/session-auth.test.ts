@@ -28,6 +28,7 @@ test("the shown chat owns auth and profile settings across late reads, patches a
     },
     moduleSnapshot: () => ({ snapshotPosition: 0, capabilities: modulesView() }),
     configSnapshot: () => ({ snapshotPosition: 0, config: configView({
+      theme: "nord",
       profiles: { work: { gitAiAttribution: true, allowTrainingRoutes: true, providers: {}, roles: {} } },
     }) }),
   }, base.query)
@@ -38,8 +39,9 @@ test("the shown chat owns auth and profile settings across late reads, patches a
   try {
     await settle()
     assert.equal(session.sessionId, "cold-chat")
-    const current = () => session.settings
+    const current = () => session.panelSettings
     assert.equal(current(), undefined, "never show defaults while chat auth is pending")
+    assert.equal(session.settings?.theme, "nord", "what holds for every chat waits for no login")
     await session.select("cold-workflow")
     await settle()
     pending.resolve({ snapshotPosition: 0, auth: work })

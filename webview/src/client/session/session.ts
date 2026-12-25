@@ -586,8 +586,9 @@ export function createRuntimeSession(options: RuntimeSessionOptions): RuntimeSes
     async recordCommandUse(name) {
       await connection.dispatch({ type: "command_usage.record", name })
     },
-    get budget() { return readings.budgetSummary(workspaceSettings?.compactionThreshold ?? 0) },
-    get settings() { return panelSettings() },
+    get budget() { return readings.budgetSummary(workspaceSettings?.compactionThreshold ?? 0, rowOf) },
+    get settings() { return workspaceSettings },
+    get panelSettings() { return panelSettings() },
     get update() { return statusViews.update },
     get gitAiAttribution() { return statusViews.gitAiAttribution },
     async refreshSettings(scope) { await Promise.all([refreshWorkspaceSettings(), refreshScope(scope, "seat")]) },

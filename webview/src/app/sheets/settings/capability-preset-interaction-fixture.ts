@@ -99,7 +99,7 @@ export function mountCapabilityPreset(sheet: "settings" | "capabilities") {
     const update = { revision: 1, autoInstall: { persisted: true, effective: true, forcedOff: false }, status: { kind: "idle" } } as const
     const [updateStatus, publishUpdateStatus] = createSignal<typeof update | undefined>(update)
     const actions = createClientActions({
-      session: fakeRuntimeSession({ get update() { return updateStatus() }, get settings() { return settings }, refreshSettings: async () => { settings = written(settings) } }),
+      session: fakeRuntimeSession({ get update() { return updateStatus() }, get panelSettings() { return settings }, refreshSettings: async () => { settings = written(settings) } }),
       connection,
       capabilities: {},
       report: (_severity, message) => { reports.push(message) },
@@ -122,7 +122,7 @@ export function mountCapabilityPreset(sheet: "settings" | "capabilities") {
     const client = fakeClient({
       // The rows keep what they read at mount, as they do until the
       // runtime's next settings arrive.
-      state: () => ({ ...idle, update: updateStatus(), settings: shown(), gitAiAttribution: gitAiAttribution() }),
+      state: () => ({ ...idle, update: updateStatus(), panelSettings: shown(), gitAiAttribution: gitAiAttribution() }),
       actions,
       confirm(request: ConfirmRequest) {
         confirmations.push(request)

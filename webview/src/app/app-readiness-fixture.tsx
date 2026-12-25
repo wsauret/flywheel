@@ -80,7 +80,8 @@ export function createAppReadiness(options: { readonly phone?: boolean; readonly
     modules: options.phone ? { ...idle.modules, remote: { relayUrl: "wss://example.invalid", connection: "connected", devices: [], attachedClients: 1, pairing: null, lastError: null, pushPublicKey: "key", projects: [] } } : idle.modules,
     send: async (text) => { sent.push(text) },
     recordCommandUse: async name => { uses.push(name) },
-    get settings() { return fakePanelSettings({
+    get settings() { return this.panelSettings },
+    get panelSettings() { return fakePanelSettings({
       theme,
       moduleIds: options.moduleIds ?? (options.phone ? WEB_MODULES.filter((module: WebModule) => module.hostPresence).map(module => module.id) : []),
       compactionThreshold: 270_000,

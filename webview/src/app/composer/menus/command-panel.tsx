@@ -173,7 +173,7 @@ function buildGroups(deps: PanelDeps, settingRows: () => readonly InPlaceSetting
   // A shortcut supplies the position and current setting, not a second
   // route around the command's availability, invocation and usage count.
   const shortcuts = new Set<string>()
-  const settings = state.settings === undefined ? [] : settingRows().flatMap(entry => {
+  const settings = state.panelSettings === undefined ? [] : settingRows().flatMap(entry => {
     const row = settingRow(entry, client)
     const tokens = row.tokens
     if (!tokens) return [row]
@@ -291,7 +291,7 @@ export function createCommandPanel(deps: PanelDeps) {
   let moved = false
   const settingState = createSettingRowState(deps.client)
   const current = (): PanelSettings => {
-    const settings = deps.client.state().settings
+    const settings = deps.client.state().panelSettings
     if (settings === undefined) throw new Error("The command menu lists settings only once they are read")
     return settings
   }

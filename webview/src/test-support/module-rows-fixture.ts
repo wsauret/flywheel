@@ -17,7 +17,7 @@ export function renderIntroCard(modules: ModuleDomainViews, backend: { readonly 
   const invoked: string[] = []
   const view = fakeViewState({
     runtimeVersion: backend.runtimeVersion, runtimeBuildId: backend.runtimeBuildId, modules, activeModel: backend.activeModel,
-    settings: fakePanelSettings({ moduleIds: MODULE_IDS, showBuild: backend.showBuild ?? false, profile: { displayName: "", count: 1 } }),
+    panelSettings: fakePanelSettings({ moduleIds: MODULE_IDS, showBuild: backend.showBuild ?? false, profile: { displayName: "", count: 1 } }),
   })
   const client = fakeClient({ state: () => view, actions: fakeClientActions({ invokeCommand: (id: string) => { invoked.push(id) } }) })
   const html = renderToString(() => createComponent(ClientContext.Provider, {

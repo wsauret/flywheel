@@ -105,7 +105,7 @@ export async function mountChildCommandPanel(options: {
       return {
         ...view,
         ...(settingsLoaded() ? {
-          settings,
+          settings, panelSettings: settings,
           authStatus: { snapshotPosition: 1, auth: { ...authView([]), profile: { id: "personal", displayName: "Personal", source: "default", availableProfiles: [{ id: "personal", displayName: "Personal" }] } } },
           update: { revision: 1, autoInstall: { persisted: true, forcedOff: false, effective: true }, status: { kind: "installed", version: "1.0.0" } },
         } : {}),

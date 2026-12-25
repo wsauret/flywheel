@@ -50,7 +50,7 @@ function kernelSurfaces(client: ClientContextValue): KernelSurfaceTable {
     background: { open: () => client.openSheet("background"), listed: () => running() > 0, value: () => `${running()} running` },
     models: {
       open: (opening) => client.openSheet(opening?.target?.kind === "transcript-in-view" ? "model" : "models"),
-      value: (target) => (target?.kind === "transcript-in-view" ? client.state().settings?.seatModel : undefined),
+      value: (target) => (target?.kind === "transcript-in-view" ? client.state().panelSettings?.seatModel : undefined),
     },
     "provider-models": sheet("provider-models"),
     settings: { open: (opening) => client.openSheet(opening?.target?.kind === "place" ? SETTINGS_PLACES[opening.target.place] : "settings") },

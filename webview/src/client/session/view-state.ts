@@ -19,7 +19,7 @@ import type { GitView } from "../../../../src/protocol/git/git-protocol-types.js
 import type { UpdateStatusView } from "../../../../src/protocol/runtime/update-protocol-types.js"
 import { isWorkingStatus, type StatusView } from "../../../../src/protocol/session/status-protocol-types.js"
 import type { BackgroundIndexState } from "../../../../src/protocol/client/work/background-index.js"
-import type { PanelSettings } from "../session-settings.js"
+import type { PanelSettings, WorkspaceSettings } from "../session-settings.js"
 import type { DesktopPermission } from "../notifications/desktop-notifier.js"
 import type { BudgetSummary } from "../../../../src/protocol/client/host/host-contract.js"
 import type { ProviderSummary } from "../../../../src/protocol/client/providers/provider-summary.js"
@@ -49,8 +49,11 @@ export interface ClientViewState {
   readonly builtInCommands: readonly BuiltInCommandDescriptor[]
   readonly offCommands: readonly OffCommandDescriptor[]
   readonly budget?: BudgetSummary
-  /** The command panel's settings rows, absent until the first read lands. */
-  readonly settings?: PanelSettings
+  /** The workspace's settings, absent until the first read lands. A surface
+   *  that needs no login reads these, so it stays as it is while a chat opens. */
+  readonly settings?: WorkspaceSettings
+  /** The command panel's settings rows, absent until the login of the shown chat is read. */
+  readonly panelSettings?: PanelSettings
   /** Whether this browser lets the page show desktop notifications. */
   readonly desktopPermission: DesktopPermission
   /** The runtime's update view (ARCH-PROTOCOL-043): its status, including a waiting
@@ -378,6 +381,7 @@ function buildViewState(session: SessionState, lists: SessionSummaryLists, needs
     groups: transcript?.view.groups ?? {},
     ...(session.budget === undefined ? {} : { budget: session.budget }),
     ...(session.settings === undefined ? {} : { settings: session.settings }),
+    ...(session.panelSettings === undefined ? {} : { panelSettings: session.panelSettings }),
     desktopPermission: session.desktopNotifier.permission(),
     ...(session.update === undefined ? {} : { update: session.update }),
     ...(session.gitAiAttribution === undefined ? {} : { gitAiAttribution: session.gitAiAttribution }),

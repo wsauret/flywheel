@@ -99,7 +99,6 @@ export function IntroCard() {
 
 function IntroFacts() {
   const client = useClient()
-  const settings = () => client.state().settings
   const project = () => {
     const root = client.state().executionCwd ?? client.state().projectRoot
     return root === undefined ? undefined : lastSegment(root)
@@ -149,7 +148,7 @@ function IntroFacts() {
             </>
           )}
         </Show>
-        <Show when={cardProfileName(settings()?.profile)}>
+        <Show when={cardProfileName(client.state().panelSettings?.profile)}>
           {(profile) => (
             <>
               <dt>profile</dt>

@@ -56,7 +56,7 @@ export interface SettingRowState {
 }
 
 export function createSettingRowState(client: ClientContextValue): SettingRowState {
-  const settings = () => client.state().settings
+  const settings = () => client.state().panelSettings
   const [refusals, setRefusals] = createSignal<ReadonlyMap<SettingId, string>>(new Map())
   const record = (rowId: SettingId, outcome: SettingOutcome | undefined) => {
     setRefusals((current) => {
@@ -260,7 +260,7 @@ function hasKind<K extends SettingResult["kind"]>(item: Accessor<SettingResult>,
 function browserSettingParts(client: ClientContextValue, state: SettingRowState, current: () => PanelSettings, index: Accessor<boolean> = () => false) {
   const named = (id: SettingRowId) => settingCatalogRow(id)
   const profile = () => client.state().authStatus?.auth.profile
-  const settings = createMemo(() => client.state().settings)
+  const settings = createMemo(() => client.state().panelSettings)
   const profileName = createMemo(() => settings()?.profile.displayName)
   const projectName = createMemo(() => sessionLocationOf(client.state(), client.stack?.placement()?.project).project)
   const target = createMemo(() => client.state().sessionId ? "session" : "defaults")

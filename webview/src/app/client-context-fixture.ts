@@ -44,12 +44,13 @@ export function fakeClientActions(members: Partial<ClientActions> = {}, session:
 }
 
 /** The frame the real projection draws for a session that has read nothing
- *  yet, with `fields` in place of its own. */
+ *  yet, with `fields` in place of its own. Panel settings bring the
+ *  workspace's settings with them, as the real session's do. */
 export function fakeViewState(fields: Partial<ClientViewState> = {}): ClientViewState {
   const session = fakeRuntimeSession()
   const idle = createViewProjection()(session)
   session.dispose()
-  return { ...idle, ...fields }
+  return { ...idle, ...(fields.panelSettings === undefined ? {} : { settings: fields.panelSettings }), ...fields }
 }
 
 /** Settings as a runtime with one profile and no module, provider, or

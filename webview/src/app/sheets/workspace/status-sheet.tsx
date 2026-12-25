@@ -117,7 +117,7 @@ export function StatusSheet(props: { readonly docked?: boolean; readonly onClose
             <StatusRow label="Session" mark={updating() ? "totals updating" : undefined} detail={sessionFacts()} value={sessionId().slice(0, 8)} detailBusy={sessionFactsBusy()} copy={sessionId()} />
           )}
         </Show>
-        <Show when={state().settings?.seatModel}>{(model) => <StatusRow label="Model" value={model()} onClick={() => client.openSheet("model")} />}</Show>
+        <Show when={state().panelSettings?.seatModel}>{(model) => <StatusRow label="Model" value={model()} onClick={() => client.openSheet("model")} />}</Show>
         <Show when={roleFacts()}>{(roles) => <StatusRow label="Roles" detail={roles()} onClick={() => client.openSheet("models")} />}</Show>
         <Show when={scopedBudget()}>
           {(budget) => <StatusRow label="Context" mark={updating() ? "updating" : undefined} value={contextReading(budget())} valueBusy={budget().totalsLoading} />}

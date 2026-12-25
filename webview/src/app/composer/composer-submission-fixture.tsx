@@ -100,7 +100,7 @@ export function mountComposerSubmission(options: { readonly inputScope?: string;
     subscribeRoleAssignments: (sessionId) => { roleSubscriptions.push(sessionId); return () => {} },
     subscribeStatus: () => () => {},
     projectRoot: "/work/store", projectShell: "Bash", executionCwd: "/work/store",
-    settings: fakePanelSettings({ moduleIds: ["bash"], compactionThreshold: 270_000, workflowMode: "ask" }),
+    panelSettings: fakePanelSettings({ moduleIds: ["bash"], compactionThreshold: 270_000, workflowMode: "ask" }),
     ...(options.activeModel === undefined ? {} : { activeModel: options.activeModel }),
   }))
   /** A selected workflow child, which no catalog lists (ARCH-PROTOCOL-048), with a
@@ -388,7 +388,7 @@ export function mountComposerSubmission(options: { readonly inputScope?: string;
       selected: () => rows().filter((node) => node.properties["aria-selected"] === true).map(label),
       sections: () => nodes(root).filter((node) => node.properties.class === "panel-section").map(textContent),
       values: () => nodes(root).filter((node) => node.properties.class === "panel-value").map(textContent),
-      refresh: () => setState((current) => ({ ...current, settings: fakePanelSettings({ ...current.settings, compactionThreshold: 300_000 }) })),
+      refresh: () => setState((current) => ({ ...current, panelSettings: fakePanelSettings({ ...current.panelSettings, compactionThreshold: 300_000 }) })),
       interrupts,
       interruptTargets,
       interruptCommand: () => { if (client.state().interruptible) actions.interrupt() },

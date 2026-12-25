@@ -449,7 +449,7 @@ export function createClientActions(deps: ClientActionDeps): ClientActions {
       return answer instanceof Promise ? join(key, () => recall(answer)) : say(answer)
     },
     applySetting(action) {
-      const { row, write } = settingKeys(action, session.settings)
+      const { row, write } = settingKeys(action, session.panelSettings)
       const sessionId = session.sessionId
       const scope = action.kind === "set-profile" ? action.scope
         : action.kind === "set-project-profile" || sessionId === undefined ? { kind: "defaults" } as const
@@ -461,7 +461,7 @@ export function createClientActions(deps: ClientActionDeps): ClientActions {
           // target. Request desktop permission inside the tap before awaiting.
           const permission = desktopPermissionRefusal(action, session.desktopNotifier)
           const refusal = permission && await permission
-          const current = session.settings
+          const current = session.panelSettings
           outcome = refusal ?? (write === settingKeys(action, current).write
             ? await applyInlineSetting(deps.connection, action, current, session.update?.autoInstall)
             : { kind: "notice", severity: "warning", message: "The setting's target changed. Check the selected chat and profile before trying again." })
