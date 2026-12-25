@@ -4,6 +4,7 @@ import { discardIfTransientForeground } from "../../../../../src/tui/hooks/foreg
 import { createDraftCache } from "../../../../../src/tui/components/composer/create-draft-cache.js"
 import { createForegroundSwitcher } from "../../../../../src/tui/hooks/foreground/create-foreground-switcher.js"
 import type { ForegroundTarget } from "../../../../../src/tui/hooks/state/shell-state.js"
+import { RuntimeLaneLost } from "../../../../../src/protocol/client/runtime/connection-failures.js"
 import type { FrontendMutation, MutationResult } from "../../../../../src/protocol/runtime/app-service-types.js"
 
 type DiscardAnswer = MutationResult<Extract<FrontendMutation, { readonly type: "session.discard_transient" }>>
@@ -79,5 +80,15 @@ describe("background foreground policy", () => {
 
     await discarding
     expect(discard.events).toEqual(["begin:new", "dispatch:new", "toast:transport ended", "settle:new:false"])
+  })
+
+  it("restores the tab without a notice when the discard is lost with its connection", async () => {
+    const discard = heldDiscard()
+    const discarding = discardIfTransientForeground(discard.deps, "new")
+    await discard.entered
+    discard.answer.reject(new RuntimeLaneLost(new Error("the lane the call ran on ended")))
+
+    await discarding
+    expect(discard.events).toEqual(["begin:new", "dispatch:new", "settle:new:false"])
   })
 })
