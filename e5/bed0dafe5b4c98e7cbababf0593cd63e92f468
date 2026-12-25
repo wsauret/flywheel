@@ -1,0 +1,72 @@
+src/protocol/client/work/session-time.ts
+  h_4b47e9e4a8b456 16-18,23-26,28,30,32
+src/tui/hooks/state/sessions/create-session-surface.ts
+  h_4b47e9e4a8b456 49-50
+src/tui/hooks/state/shell-state.ts
+  h_4b47e9e4a8b456 232
+tests/unit/protocol/client/session/header/header-composition.test.ts
+  h_4b47e9e4a8b456 124-125
+webview/src/app/app-readiness-fixture.tsx
+  h_4b47e9e4a8b456 83-84
+webview/src/app/client-context-fixture.ts
+  h_4b47e9e4a8b456 47-48,53
+webview/src/app/composer/composer-submission-fixture.tsx
+  h_4b47e9e4a8b456 103,391
+webview/src/app/composer/menus/command-panel-controls-fixture.tsx
+  h_4b47e9e4a8b456 108
+webview/src/app/composer/menus/command-panel.tsx
+  h_4b47e9e4a8b456 176,294
+webview/src/app/sheets/commands/surfaces.ts
+  h_4b47e9e4a8b456 53
+webview/src/app/sheets/models/model-sheet.tsx
+  h_4b47e9e4a8b456 39,50-51,82,160
+webview/src/app/sheets/models/models-sheet-interaction-fixture.ts
+  h_4b47e9e4a8b456 35,156
+webview/src/app/sheets/settings/capabilities-sheet.tsx
+  h_4b47e9e4a8b456 10
+webview/src/app/sheets/settings/capability-preset-interaction-fixture.ts
+  h_4b47e9e4a8b456 102,125
+webview/src/app/sheets/settings/instructions/built-in-instructions-fixture.tsx
+  h_4b47e9e4a8b456 25
+webview/src/app/sheets/settings/setting-rows.tsx
+  h_4b47e9e4a8b456 59,263
+webview/src/app/sheets/settings/settings-sheet.tsx
+  h_4b47e9e4a8b456 12
+webview/src/app/sheets/workspace/status-sheet.tsx
+  h_4b47e9e4a8b456 120
+webview/src/app/toolbar/readings/header-rows.test.ts
+  h_4b47e9e4a8b456 1-66
+webview/src/app/transcript/intro-card.tsx
+  h_4b47e9e4a8b456 151
+webview/src/client/actions.test.ts
+  h_4b47e9e4a8b456 282,338,361,383,581
+webview/src/client/actions.ts
+  h_4b47e9e4a8b456 452,464
+webview/src/client/session/session-readings.ts
+  h_4b47e9e4a8b456 172-196
+webview/src/client/session/session-state.ts
+  h_4b47e9e4a8b456 20,104-110
+webview/src/client/session/session.ts
+  h_4b47e9e4a8b456 589-591
+webview/src/client/session/view-state.ts
+  h_4b47e9e4a8b456 22,52-56,384
+webview/src/client/session/workspace/session-auth.test.ts
+  h_4b47e9e4a8b456 31,42,44
+webview/src/client/settings-actions.test.ts
+  h_4b47e9e4a8b456 130,211
+webview/src/modules/workflows/stability-fixture.tsx
+  h_4b47e9e4a8b456 317,320
+webview/src/test-support/module-rows-fixture.ts
+  h_4b47e9e4a8b456 20
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "e5bed0dafe5b4c98e7cbababf0593cd63e92f468",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
