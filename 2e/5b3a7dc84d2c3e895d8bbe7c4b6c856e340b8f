@@ -1,0 +1,24 @@
+src/protocol/client/chat/transcript/transcript-reads.ts
+  h_4b47e9e4a8b456 3-5,8-13,40,72-127
+src/protocol/client/chat/transcript/transcript-store.ts
+  h_4b47e9e4a8b456 19,91-95,235,242-243,269-272,274,715-719,722-723,728-732,735-740,845
+src/tui/transcript/transcript-store/create-output-transcript-cache.ts
+  h_4b47e9e4a8b456 12
+tests/unit/protocol/client/chat/transcript/transcript-store-reload.test.ts
+  h_4b47e9e4a8b456 6
+tests/unit/protocol/client/chat/transcript/transcript-store.test.ts
+  h_4b47e9e4a8b456 10-11,174-253
+webview/src/client/session/residents/session-residents.ts
+  h_4b47e9e4a8b456 8
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "2e5b3a7dc84d2c3e895d8bbe7c4b6c856e340b8f",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
