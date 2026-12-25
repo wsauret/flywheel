@@ -99,8 +99,6 @@ export async function runMaintain(argv: readonly string[], projectRoot: string, 
     }
   } catch (err) {
     console.error(errorMessage(err))
-    console.error("")
-    console.error(usage())
     process.exitCode = 1
   }
 }

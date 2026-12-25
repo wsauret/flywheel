@@ -99,4 +99,45 @@ describe("the generation epoch probe", () => {
     expect(() => prepareAndRelease(directories)).not.toThrow()
     expect(readEpoch(dbFile)).toBe(WORKSPACE_STATE_EPOCH)
   })
+
+  it("opens a store whose checkpoint was cut after its first page", () => {
+    const directories = makeWorkspace()
+    prepareAndRelease(directories)
+    const dbFile = resolveEventStoreDbFile(directories.projectRoot)
+    const members = ["", "-wal", "-shm"].map((suffix) => dbFile + suffix)
+    const db = new Database(dbFile)
+    let cut: Buffer[]
+    try {
+      db.exec("pragma journal_mode = wal; pragma wal_autocheckpoint = 0; create table probe (content text)")
+      const insert = db.prepare("insert into probe values (?)")
+      for (let row = 0; row < 200; row++) insert.run("x".repeat(4000))
+      insert.finalize()
+      cut = members.map((file) => fs.readFileSync(file))
+      db.exec("pragma wal_checkpoint(passive)")
+      // A checkpoint overwrites the main file page by page, so a cut one can
+      // leave the new first page over old pages, with the whole log beside it.
+      fs.readFileSync(dbFile).copy(cut[0]!, 0, 0, 4096)
+    } finally {
+      db.close()
+    }
+    for (const [index, file] of members.entries()) fs.writeFileSync(file, cut[index]!)
+
+    expect(() => prepareAndRelease(directories)).not.toThrow()
+    using reopened = new Database(dbFile)
+    expect(reopened.query("select count(*) as rows, min(length(content)) as shortest from probe").get()).toEqual({ rows: 200, shortest: 4000 })
+  })
+
+  it("still refuses a damaged store that has a log", () => {
+    const directories = makeWorkspace()
+    const dbFile = resolveEventStoreDbFile(directories.projectRoot)
+    fs.mkdirSync(path.dirname(dbFile))
+    const main = Buffer.alloc(8192, 7)
+    const log = Buffer.alloc(4152, 9)
+    fs.writeFileSync(dbFile, main)
+    fs.writeFileSync(`${dbFile}-wal`, log)
+
+    expect(() => prepareAndRelease(directories)).toThrow("event store could not be opened")
+    expect(fs.readFileSync(dbFile)).toEqual(main)
+    expect(fs.readFileSync(`${dbFile}-wal`)).toEqual(log)
+  })
 })

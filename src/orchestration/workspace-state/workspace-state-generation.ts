@@ -98,11 +98,18 @@ interface GenerationStamp {
 
 function readGenerationStamp(dbFile: string, hasWal: boolean, otherOwnersLive: boolean): GenerationStamp {
   // The epoch is stamped before WAL mode, and no writer removes the content
-  // column. Only a missing table or column can need an uncheckpointed upgrade.
-  // Bun's bundled SQLite on Linux and Windows reads a file: URI only with SQLITE_OPEN_URI;
-  // without it the URI is taken as a relative file name and the open fails.
-  const main = inspectStore(`${pathToFileURL(dbFile).href}?immutable=1`, sqlite.SQLITE_OPEN_READONLY | sqlite.SQLITE_OPEN_URI)
-  if (main.epoch !== WORKSPACE_STATE_EPOCH || main.contentSchema === "current" || !hasWal) return main
+  // column. So the main file alone answers, except in two states that need its
+  // log: a missing table or column can be an uncheckpointed upgrade, and a
+  // checkpoint that is running or was cut can leave a main file that is
+  // readable only with its log.
+  try {
+    // Bun's bundled SQLite on Linux and Windows reads a file: URI only with SQLITE_OPEN_URI;
+    // without it the URI is taken as a relative file name and the open fails.
+    const main = inspectStore(`${pathToFileURL(dbFile).href}?immutable=1`, sqlite.SQLITE_OPEN_READONLY | sqlite.SQLITE_OPEN_URI)
+    if (main.epoch !== WORKSPACE_STATE_EPOCH || main.contentSchema === "current" || !hasWal) return main
+  } catch (err) {
+    if (!hasWal) throw err
+  }
   // A live owner has already admitted the store. SQLite must coordinate with
   // its locks: closing an ordinary copy descriptor can release them on POSIX.
   if (otherOwnersLive) return inspectStore(dbFile)

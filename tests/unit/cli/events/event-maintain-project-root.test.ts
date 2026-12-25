@@ -13,6 +13,7 @@ import { runMaintain } from "../../../../src/cli/events/event-maintain.js"
 import { openExistingContainedDirectory } from "../../../../src/infra/platform/files/descriptor-directory.js"
 import { registerSharedHolderIn, releaseSharedHolderIn } from "../../../../src/infra/process/locks/ownership-file-lock.js"
 import { createSqliteEventStore } from "../../../../src/infra/substrate/store/sqlite-event-store.js"
+import { acquireProjectStateGeneration } from "../../../../src/orchestration/workspace-state/project-state-lease.js"
 import { WORKSPACE_STATE_EPOCH } from "../../../../src/orchestration/workspace-state/workspace-state-generation.js"
 
 const created: string[] = []
@@ -115,6 +116,23 @@ describe("flywheel maintain and a live runtime", () => {
       release()
     }
     expect(await runCapturing(["--vacuum", "--force"], root)).toEqual({ errors: [], exitCode: 0 })
+  })
+
+  test("says to wait while another process maintains the store", async () => {
+    const root = repository()
+    closedStore(root)
+    const flywheel = openExistingContainedDirectory(root, [".flywheel"])
+    if (!flywheel) throw new Error("expected the .flywheel directory")
+    const maintenance = acquireProjectStateGeneration(flywheel)
+    try {
+      using _wait = spyOn(Atomics, "wait").mockReturnValue("timed-out")
+      expect(await runCapturing(["--build-request-index"], root)).toEqual({
+        errors: [expect.stringMatching(/^Another Flywheel process is opening this project or maintaining its store\. Wait until it finishes, then try again\. \(.*pid \d+ holds it.*\)$/)],
+        exitCode: 1,
+      })
+    } finally {
+      maintenance.release()
+    }
   })
 
   test("refuses a rebuild while a program without a lease holds the store's exclusive lock", async () => {
