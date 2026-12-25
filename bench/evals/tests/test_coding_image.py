@@ -58,7 +58,8 @@ def context_inputs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Pat
 
     task_dir = tmp_path / "tasks"
     catalog: dict[str, dict] = {}
-    for index, slug in enumerate(SLUGS, 1):
+    deepswe, swe_rebench = "public.ecr.aws/d3j8x8q7/swe-bench-202605", "docker.io/swerebenchv2/owner__repo-1"
+    for index, (slug, image) in enumerate(zip(SLUGS, (deepswe, deepswe, swe_rebench), strict=True), 1):
         package = str(index) * 64
         package_dir = task_dir / slug / package
         files = {
@@ -75,7 +76,7 @@ def context_inputs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Pat
         catalog[slug] = {
             "base": "a" * 40,
             "package": f"sha256:{package}",
-            "image": f"public.ecr.aws/d3j8x8q7/swe-bench-202605@sha256:{package}",
+            "image": f"{image}@sha256:{package}",
             "agent_s": 5400,
             "verifier_s": 1800,
             "files": {name: hashlib.sha256(content.encode()).hexdigest() for name, content in files.items()},
@@ -166,30 +167,49 @@ def test_coding_build_accepts_a_case_without_a_check(context_inputs: tuple[Path,
     assert tag.startswith(f"flywheel-coding:{slug}-")
 
 
-@pytest.mark.parametrize("rust", [True, False])
-def test_image_stages_the_rust_toolchain_only_for_a_rust_task(tmp_path: Path, rust: bool) -> None:
-    """Run the recipe's own staging commands. The base image gives every task a rustup, but only Rust tasks crates."""
-    root, toolchain = tmp_path / "root", tmp_path / "cases/example/toolchain"
-    toolchain.mkdir(parents=True)
-    for name in ("go/pkg", ".cargo/bin", ".rustup/toolchains", *([".cargo/registry"] if rust else [])):
-        (root / name).mkdir(parents=True)
+@pytest.mark.parametrize(
+    ("repository", "home", "rust"),
+    [("app", "root", False), ("app", "root", True), ("project", "workspace", False)],
+    ids=["deepswe", "deepswe-rust", "swe-rebench"],
+)
+def test_image_stages_the_repository_and_its_toolchain(tmp_path: Path, repository: str, home: str, rust: bool) -> None:
+    """Run the recipe's own staging commands on the layout of each source.
+
+    The DeepSWE base image gives every task a rustup, but only Rust tasks crates.
+    """
+    case = tmp_path / "opt/cases/example"
+    case.mkdir(parents=True)
+    for name in (
+        f"{repository}/.venv",
+        f"{home}/go/pkg",
+        f"{home}/.local/share/pnpm/store",
+        "root/.cargo/bin",
+        "root/.rustup/toolchains",
+        *(["root/.cargo/registry"] if rust else []),
+    ):
+        (tmp_path / name).mkdir(parents=True)
     recipe = (EVALS / "Dockerfile.coding").read_text().replace("\\\n", "")
-    steps = re.findall(r"if \[ -d /root/.*?; fi", recipe)
-    script = "\n".join(steps).replace("/root/", f"{root}/").replace("/opt/cases/", f"{tmp_path}/cases/")
+    steps = re.findall(r"^RUN (if \[ -d /project .*?) +&& chmod 0700", recipe, re.MULTILINE)
+    script = re.sub(r"(?<![\w}])/(app|project|root|workspace|opt)\b", rf"{tmp_path}/\1", *steps)
 
     subprocess.run(["sh", "-ec", script], env={"PATH": "/usr/bin:/bin", "CASE": "example"}, check=True)
 
-    staged = {path.relative_to(toolchain).as_posix() for path in toolchain.glob("*/*")}
+    assert (case / "app/.venv").is_dir()
+    assert not (tmp_path / "app").exists()
+    # Python environments of a SWE-rebench image hold absolute paths below /project.
+    link = tmp_path / "project"
+    assert (link.readlink() if link.is_symlink() else None) == (tmp_path / "app" if repository == "project" else None)
+    staged = {path.relative_to(case / "toolchain").as_posix() for path in (case / "toolchain").glob("*/*")}
     rust_homes = {"cargo/bin", "cargo/registry", "rustup/toolchains"}
-    assert staged == {"go/pkg"} | (rust_homes if rust else set())
-    assert (root / ".rustup").exists() is not rust
+    assert staged == {"go/pkg", "pnpm/store"} | (rust_homes if rust else set())
+    assert (tmp_path / "root/.rustup").exists() is not rust
 
 
-@pytest.mark.parametrize("mutation", ["replace", "link", "check"])
+@pytest.mark.parametrize("mutation", ["replace", "link", "check", "undigested-image", "unknown-registry"])
 def test_coding_build_refuses_bad_inputs(
     context_inputs: tuple[Path, Path, str, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mutation: str
 ) -> None:
-    """Reject modified input bytes and linked inputs, even when the link target matches the pin."""
+    """Reject modified bytes, a link even to matching bytes, and an image that no known source pins by digest."""
     builder, task_dir, baseline, _ = context_inputs
     path = task_dir / SLUGS[0] / ("1" * 64) / "tests/test.sh"
     if mutation == "replace":
@@ -198,6 +218,15 @@ def test_coding_build_refuses_bad_inputs(
     elif mutation == "check":
         (builder.parent / "coding_checks" / SLUGS[0] / "check.py").write_text("unexpected bytes")
         error = "hash mismatch.*check.py"
+    elif mutation in ("undigested-image", "unknown-registry"):
+        catalog = builder.parent / "coding_cases.json"
+        cases = json.loads(catalog.read_bytes())
+        cases[SLUGS[0]]["image"] = {
+            "undigested-image": "docker.io/swerebenchv2/owner__repo-1:v0.1.0",
+            "unknown-registry": f"ghcr.io/swerebenchv2/owner__repo-1@sha256:{'1' * 64}",
+        }[mutation]
+        catalog.write_text(json.dumps(cases))
+        error = "expected a digest-pinned task image"
     else:
         outside = tmp_path / "outside.sh"
         path.replace(outside)

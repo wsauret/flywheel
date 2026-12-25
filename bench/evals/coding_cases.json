@@ -905,5 +905,132 @@
     },
     "flaky_tests": [],
     "disputed_tests": []
+  },
+  "mrveiss__autobot-ai-19269": {
+    "base": "1893f881216471e4e47ed013b9f9a2ebce60fec4",
+    "package": "sha256:12dd479b0cf2e735c40e85d04cc2ce4fc898e3dc8f2a3e45361582c6d0073a2d",
+    "image": "docker.io/swerebenchv2/mrveiss__autobot-ai-19269@sha256:556683ea7c13ab0e510a1750db46fc4fca4e0775b9d599d178c33acc1978755d",
+    "agent_s": 3000,
+    "verifier_s": 3000,
+    "files": {
+      "instruction.md": "e62625780d0eff47f70faf7104031231480df5e928a0bdf70c807f7a780cbcbe",
+      "task.toml": "3a086853ea6443d910cec506231050df9e713accd506127f67689aa9783e3f9b",
+      "tests/build_command.sh": "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b",
+      "tests/config.json": "0b1f29f5a860b3c1f29c075a432facb857dc987fd9902d08a80edab2d5672f4b",
+      "tests/grader.py": "47cc9eaadf21e636323c360ec4fa786f0733ec9fd1d21ea5a5717ff9f8c4077c",
+      "tests/report.py": "f71390226c5c59be21923f81f39f69d96f8191480d3de95c0748fb00231ce31d",
+      "tests/strenum.py": "3d37e9eb04f13ebc267d2a974f8a6b91d9b95259ae0e253dab66b91d190a8b02",
+      "tests/swan.zip": "8a67f06ac661ad393e3528ee514e0e2255b17366ae05683f5d44eed01221d0b7",
+      "tests/swan_log_parsers.py": "ce8e558227eecada221e62dce2b110285ef4f35be62b2c7de79e9d951e6982b1",
+      "tests/test.patch": "f6ebb668beb8e8b1f709a40785e9c7dd6555bf90d22d81c63f521681a997441d",
+      "tests/test.sh": "f15d0ff2deb68b49fd97fd9127209dab4242588a5e06e34f19e26904efcac315",
+      "tests/test_command.sh": "4b78c3e5bbe3401e752f842a60d9f86f659112ab571b7dc17a9a28d4efdee9a5",
+      "tests/typing_extensions.py": "96f4a42cebd8be17d555d928a20ebce64c49e7ddf053b5a4adc2e45859a956f3"
+    },
+    "flaky_tests": [],
+    "disputed_tests": [
+      "autobot-backend.tests.api.test_agent_org_visibility_19246 test_a_member_cannot_escalate_to_a_platform_manager_and_nothing_is_written"
+    ]
+  },
+  "sam-dumont__immich-memories-2810": {
+    "base": "43568a6975cfbbc5ad7103c68bb5f7181753874a",
+    "package": "sha256:f999b4c5aa07fa30aa9f331ad3b95735cd56c0ed6ddefc742fe3c2fb43b9a62a",
+    "image": "docker.io/swerebenchv2/sam-dumont__immich-memories-2810@sha256:da3c2027bce44e111acf2f31704ea3b3713abb6ec85c1c6cceddf29cb65cb14c",
+    "agent_s": 3000,
+    "verifier_s": 3000,
+    "files": {
+      "instruction.md": "97b8c223d3d90c7435ea2da047d484611ce4f30f2b0bbd3a24049278c0f572b3",
+      "task.toml": "7d4758b19cc27eb97ec4ad62334971b42b773a77fb043e08b9299ef018a08f7d",
+      "tests/build_command.sh": "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b",
+      "tests/config.json": "9e826c16ae73d3a8d74f7dac6ce391bdad523d3baa910a71b92399cdedf09aeb",
+      "tests/grader.py": "47cc9eaadf21e636323c360ec4fa786f0733ec9fd1d21ea5a5717ff9f8c4077c",
+      "tests/report.py": "f71390226c5c59be21923f81f39f69d96f8191480d3de95c0748fb00231ce31d",
+      "tests/strenum.py": "3d37e9eb04f13ebc267d2a974f8a6b91d9b95259ae0e253dab66b91d190a8b02",
+      "tests/swan.zip": "8a67f06ac661ad393e3528ee514e0e2255b17366ae05683f5d44eed01221d0b7",
+      "tests/swan_log_parsers.py": "ce8e558227eecada221e62dce2b110285ef4f35be62b2c7de79e9d951e6982b1",
+      "tests/test.patch": "b69d4bd590379a970cfe966e4366d95db5524df221458cb5609b92dc6a85567d",
+      "tests/test.sh": "f15d0ff2deb68b49fd97fd9127209dab4242588a5e06e34f19e26904efcac315",
+      "tests/test_command.sh": "69419cda49af00ba92355ac8f8365b2a69618c6d11acc19018f1930166650732",
+      "tests/typing_extensions.py": "96f4a42cebd8be17d555d928a20ebce64c49e7ddf053b5a4adc2e45859a956f3"
+    },
+    "flaky_tests": [],
+    "disputed_tests": [
+      "tests.test_people_editor_suggestions.TestTheRosterOffersWhatTheTreeImplies test_a_cousin_is_offered_with_the_chain_it_follows",
+      "tests.test_people_kinship.TestTheReason test_each_suggestion_names_the_chain_it_follows"
+    ]
+  },
+  "roian6__apple-health-ai-bridge-111": {
+    "base": "e19c05a8edd46dc1839b958190d7a5d1fe639d0c",
+    "package": "sha256:a205058a38f83e9eb8501e5df016a0d4a69c39a9d2cd6ed3598ba2ad7ad9c364",
+    "image": "docker.io/swerebenchv2/roian6__apple-health-ai-bridge-111@sha256:f16178414686c6903dd5728aeb24e3199d54ae813c686d6169748a01c55369f8",
+    "agent_s": 3000,
+    "verifier_s": 3000,
+    "files": {
+      "instruction.md": "5d1d2790140f9702afe004fb05eae30d989bd8d6a76d4f1b5e9bddb5bf523a2b",
+      "task.toml": "197a03990760b8399d0567905da3bbce1eaed2db9d8bb1727276f23646286c36",
+      "tests/build_command.sh": "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b",
+      "tests/config.json": "b6721977ce7db8488410815d3f9fc3b151a5ce37fd81a525507a910f58f959d5",
+      "tests/grader.py": "47cc9eaadf21e636323c360ec4fa786f0733ec9fd1d21ea5a5717ff9f8c4077c",
+      "tests/report.py": "f71390226c5c59be21923f81f39f69d96f8191480d3de95c0748fb00231ce31d",
+      "tests/strenum.py": "3d37e9eb04f13ebc267d2a974f8a6b91d9b95259ae0e253dab66b91d190a8b02",
+      "tests/swan.zip": "8a67f06ac661ad393e3528ee514e0e2255b17366ae05683f5d44eed01221d0b7",
+      "tests/swan_log_parsers.py": "ce8e558227eecada221e62dce2b110285ef4f35be62b2c7de79e9d951e6982b1",
+      "tests/test.patch": "51cda1860cf3367217ea7ee8ea63b0a41248e60b9f02da11f392ebc921a616b6",
+      "tests/test.sh": "f15d0ff2deb68b49fd97fd9127209dab4242588a5e06e34f19e26904efcac315",
+      "tests/test_command.sh": "a2349d4c37e44466981e4949ce6a8ee093052a50dfed30055926301c2649b5f4",
+      "tests/typing_extensions.py": "96f4a42cebd8be17d555d928a20ebce64c49e7ddf053b5a4adc2e45859a956f3"
+    },
+    "flaky_tests": [],
+    "disputed_tests": []
+  },
+  "revive-lint__revive-1803": {
+    "base": "7783898c06b2085ada5af5140888af9932ef3829",
+    "package": "sha256:fd98e77800d1433e417f38979331e1d867305805ff3ea562f42f918c7c7e9e0c",
+    "image": "docker.io/swerebenchv2/revive-lint__revive-1803@sha256:aa6c042244d4d3300f8cff361548eeacf209a5275b98f9b7ea415c5d4ab9e51e",
+    "agent_s": 3000,
+    "verifier_s": 3000,
+    "files": {
+      "instruction.md": "971a4771eed6cde8672286a253cbdbcd9e50160e2cea6a6e5301bf8b36091968",
+      "task.toml": "5b8f49f119086915596af1474ec60b00307f4bf8e54917e210f576c7a7d674e1",
+      "tests/build_command.sh": "854004a0c269ca4993dad170dc3f7d6e996493547b7c6b5c5c83cf20d113b42a",
+      "tests/config.json": "e980eb3facea98d15628ab044b1a0c32c4a34edb2f818559d8a56c4ebd24b59b",
+      "tests/grader.py": "47cc9eaadf21e636323c360ec4fa786f0733ec9fd1d21ea5a5717ff9f8c4077c",
+      "tests/report.py": "f71390226c5c59be21923f81f39f69d96f8191480d3de95c0748fb00231ce31d",
+      "tests/strenum.py": "3d37e9eb04f13ebc267d2a974f8a6b91d9b95259ae0e253dab66b91d190a8b02",
+      "tests/swan.zip": "8a67f06ac661ad393e3528ee514e0e2255b17366ae05683f5d44eed01221d0b7",
+      "tests/swan_log_parsers.py": "ce8e558227eecada221e62dce2b110285ef4f35be62b2c7de79e9d951e6982b1",
+      "tests/test.patch": "16fa7c582f1cfeeec08af47f6bdc90a6fefecf68efcf5131906b916951dcecbc",
+      "tests/test.sh": "f15d0ff2deb68b49fd97fd9127209dab4242588a5e06e34f19e26904efcac315",
+      "tests/test_command.sh": "53f938fb458a1e4988cb0d74fb6ab90dc26424c5b3f61e4f49a4fe0ab02e261a",
+      "tests/typing_extensions.py": "96f4a42cebd8be17d555d928a20ebce64c49e7ddf053b5a4adc2e45859a956f3"
+    },
+    "flaky_tests": [],
+    "disputed_tests": []
+  },
+  "kensiosoftware__yulin-771": {
+    "base": "e3ef183c5bf4eb24694d5b9e8b4c8247c7f5ff75",
+    "package": "sha256:8d615a3b0d815ec2d7f31ef2f8ab568f87a5b0e77181384150e058293c651f3f",
+    "image": "docker.io/swerebenchv2/kensiosoftware__yulin-771@sha256:2129eb5428060cbc8e2bf9661dc2d3dfd27bb5ac70961c746197c68c87a996ac",
+    "agent_s": 3000,
+    "verifier_s": 3000,
+    "files": {
+      "instruction.md": "96e655b7773beee0b51df5f73d61a0fe41a75360718b1df3bb0364deeec1904c",
+      "task.toml": "c5574b885096e5cfcc838880253d43f67d661f21408ecbf9815eacb3bb989d9f",
+      "tests/build_command.sh": "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b",
+      "tests/config.json": "a0b0d3d198a7d07ccfbe88ce05a879fd385cb79a6c39e3fa9a09837dfc397b47",
+      "tests/grader.py": "47cc9eaadf21e636323c360ec4fa786f0733ec9fd1d21ea5a5717ff9f8c4077c",
+      "tests/report.py": "f71390226c5c59be21923f81f39f69d96f8191480d3de95c0748fb00231ce31d",
+      "tests/strenum.py": "3d37e9eb04f13ebc267d2a974f8a6b91d9b95259ae0e253dab66b91d190a8b02",
+      "tests/swan.zip": "8a67f06ac661ad393e3528ee514e0e2255b17366ae05683f5d44eed01221d0b7",
+      "tests/swan_log_parsers.py": "ce8e558227eecada221e62dce2b110285ef4f35be62b2c7de79e9d951e6982b1",
+      "tests/test.patch": "e7b5f3927320b16b8719197014980c05f12499ac12b38779c0207c8a19a1f88d",
+      "tests/test.sh": "f15d0ff2deb68b49fd97fd9127209dab4242588a5e06e34f19e26904efcac315",
+      "tests/test_command.sh": "03fa48670f14f1ab738cf867a83889f546d8d45abc4aee724ae3a85986f6b7eb",
+      "tests/typing_extensions.py": "96f4a42cebd8be17d555d928a20ebce64c49e7ddf053b5a4adc2e45859a956f3"
+    },
+    "flaky_tests": [],
+    "disputed_tests": [
+      "src/service/cloudformation/sam/sim-cfn-sam-simple-table.iso.test.ts SAM Serverless SimpleTable expansion &gt; refuses a key type CreateTable has no such attribute type for"
+    ]
   }
 }

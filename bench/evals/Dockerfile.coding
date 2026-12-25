@@ -8,7 +8,8 @@ ARG CASE
 USER root
 WORKDIR /opt/controller
 ENV PATH=/usr/local/go/bin:/usr/local/bin:$PATH
-RUN unlink /usr/local/bin/bun
+# Only some task images have a Bun. COPY would write through its link.
+RUN rm -f /usr/local/bin/bun
 COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
 RUN apt-get update && apt-get install -y --no-install-recommends libseccomp2 util-linux \
     && rm -r /var/lib/apt/lists/* \
@@ -20,9 +21,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends libseccomp2 uti
 
 COPY controller/bench/evals/pyproject.toml controller/bench/evals/uv.lock bench/evals/
 # Keep the evals environment off PATH. The task still uses its original Python and packages.
+# An image without a Python gets a managed one here, which its task does not see.
+ARG UV_PYTHON_INSTALL_DIR=/opt/python
 RUN --mount=from=uv,source=/uv,target=/usr/local/bin/uv \
     UV_PROJECT_ENVIRONMENT=/opt/evals uv sync --project bench/evals --locked --no-dev --no-cache \
-    --python "$(command -v python3)" --no-python-downloads --no-install-project
+    --python "$(command -v python3 || echo 3.13)" --no-install-project
 
 COPY packages/ /opt/
 # Share Bun's hardlink cache only among identical dependency and patch inputs.
@@ -37,21 +40,34 @@ COPY controller/ /opt/controller/
 COPY cases/ /opt/cases/
 
 # Both the subject and the verifier stage a fresh /app and toolchain. Editable installs keep pointing to /app.
-# The toolchain is what the task image downloaded into /root, which neither user can read.
+# SWE-rebench images hold the repository at /project, and their installs keep pointing there through a link.
+# The toolchain is what the task image downloaded into its home: /root, which neither user can read, or /workspace.
 # Every task image inherits rustup from its base. Only a Rust task has fetched crates, so only it pays for the copies.
-RUN mv /app "/opt/cases/$CASE/app" \
+RUN if [ -d /project ]; then mv /project /app && ln -s /app /project; fi \
+    && mv /app "/opt/cases/$CASE/app" \
     && mkdir "/opt/cases/$CASE/toolchain" \
-    && if [ -d /root/go ]; then mv /root/go "/opt/cases/$CASE/toolchain/go"; fi \
-    && if [ -d /root/.local/share/pnpm ]; then mv /root/.local/share/pnpm "/opt/cases/$CASE/toolchain/pnpm"; fi \
+    && for home in /root /workspace; do \
+      if [ -d "$home/go" ]; then mv "$home/go" "/opt/cases/$CASE/toolchain/go" || exit 1; fi; \
+      if [ -d "$home/.local/share/pnpm" ]; then \
+        mv "$home/.local/share/pnpm" "/opt/cases/$CASE/toolchain/pnpm" || exit 1; fi; \
+    done \
     && if [ -d /root/.cargo/registry ]; then mv /root/.cargo "/opt/cases/$CASE/toolchain/cargo" \
       && mv /root/.rustup "/opt/cases/$CASE/toolchain/rustup"; fi \
     && chmod 0700 /opt/cases /opt/controller /opt/treatments/* \
     && chmod 0711 /opt/treatments \
     && if [ -d /opt/controller/prompt-treatment ]; then chmod -R go-rwx /opt/controller/prompt-treatment; fi \
     && for dir in /opt/treatments/*; do install -d -o subject -g subject "$dir/node_modules/.cache" || exit 1; done
+# Corepack finds the cached pnpm only through a variable that the phases do not get, and downloads it otherwise.
+# pnpm 11 also reinstalls before it runs a script, because the install names /project. The verifier has no network.
+RUN if [ -d /workspace/.cache/node/corepack ]; then \
+      pnpm=$(readlink -f /usr/local/bin/pnpm) && rm /usr/local/bin/pnpm \
+      && printf '%s\n' '#!/bin/sh' \
+        'export COREPACK_HOME=/workspace/.cache/node/corepack pnpm_config_verify_deps_before_run=false' \
+        "exec node $pnpm \"\$@\"" > /usr/local/bin/pnpm \
+      && chmod 0755 /usr/local/bin/pnpm; fi
 RUN --mount=from=uv,source=/uv,target=/usr/local/bin/uv \
     UV_PROJECT_ENVIRONMENT=/opt/evals uv sync --project bench/evals --locked --no-dev --no-cache \
-    --python "$(command -v python3)" --no-python-downloads --no-editable
+    --python "$(command -v python3 || echo 3.13)" --no-editable
 
 ENV CODING_WORKER=1 PAIRED_EVALS_SUITE=/opt/controller/bench/evals/suites/coding.py
 ENTRYPOINT ["/opt/evals/bin/evals"]
