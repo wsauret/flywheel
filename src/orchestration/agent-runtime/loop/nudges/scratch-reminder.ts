@@ -24,10 +24,11 @@ import { SCRATCH_ENTRY_LIMIT_BYTES } from "../../../session/persistence/storage/
 
 const log = Log.create({ service: "agent-loop" });
 
-// Windows can stamp a newly created directory with the previous system clock
-// tick, behind Date.now(). Include that tick at a turn boundary. Keep the
-// original file times for detecting subsequent changes.
-const fileClockLagMs = process.platform === "win32" ? 16 : 0;
+// Windows and Linux can stamp a new entry with the previous system clock tick,
+// behind Date.now(): up to 16 ms on Windows, and up to 10 ms on Linux. Include
+// that tick at a turn boundary. Keep the original file times for detecting
+// subsequent changes.
+const fileClockLagMs = process.platform === "darwin" ? 0 : 16;
 
 interface ScratchReminder {
   /** Measures each top-level entry of the scratch folder that the turn wrote,
