@@ -1,0 +1,20 @@
+src/orchestration/app-service/projections/output/transcript-projection-cache.ts
+  h_4b47e9e4a8b456 23,540-542,569-571
+tests/unit/orchestration/session/session-fork-evidence.test.ts
+  h_4b47e9e4a8b456 14,215,237-241,244,253-254
+src/infra/substrate/store/fact-retention-registry.ts
+  h_4b47e9e4a8b456 150-151
+src/orchestration/session-store/duration.ts
+  h_4b47e9e4a8b456 5,68,73-90,114-125
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "18c8d2f83f4ae577a36799873f18510c7bb848fe",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
