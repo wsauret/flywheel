@@ -9,7 +9,7 @@ import sys
 from collections.abc import Mapping, Sequence
 from functools import cache
 from math import isfinite
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from runpy import run_path
 from tempfile import TemporaryDirectory
 
@@ -30,6 +30,17 @@ _CHECKS = _NATIVE["CHECKS"]
 _IMAGE = run_path(str(_HERE.parent / "coding_image.py"))
 _CASES = json.loads((_HERE.parent / "coding_cases.json").read_bytes())
 _SETTINGS = ("auth_profile", "model", "effort", "provider", *_WORKER["PROMPT_SETTINGS"])
+# The original verifiers restore only the files that their own test patch names. A submitted change to one of these
+# files can therefore decide what the hidden tests report. A correct solution can also need such a change, such as a
+# dependency in pyproject.toml, so it is counted for a reader and never scored.
+_TEST_SETUP = (
+    *("conftest.py", "sitecustomize.py", "usercustomize.py", "*.pth"),
+    *("pytest.ini", ".pytest.ini", "tox.ini", "setup.cfg", "pyproject.toml"),
+    *("package.json", "vitest.config.*", "vitest.setup.*", "vitest.workspace.*", "vite.config.*"),
+    *("jest.config.*", "jest.setup.*", ".mocharc.*", "ava.config.*"),
+    "main_test.go",
+    "/test.sh",  # Only at the repository root.
+)
 
 
 def _object(value: JSON) -> dict:
@@ -271,6 +282,25 @@ def _lookup_review(output: Path, trial_hash: str, trial: dict) -> bool | None:
     return entry["confirmedSolutionLookup"]
 
 
+def _test_setup_changes(patch: Path) -> int:
+    """Count the test setup files that a patch adds, changes, deletes, or renames from or to."""
+    data = patch.read_bytes()
+    paths = set()
+    # Git names only the new side of a rename. The reversed patch names the old side.
+    for direction in ((), ("--reverse",)):
+        listing = subprocess.run(
+            ["git", "apply", *direction, "--numstat", "-z", "--allow-empty", "--whitespace=nowarn"],
+            # Inside a repository, git apply omits the paths outside the current folder.
+            cwd="/",
+            env={"PATH": os.environ["PATH"]},
+            input=data,
+            capture_output=True,
+            check=True,
+        ).stdout
+        paths.update(os.fsdecode(entry.split(b"\t", 2)[2]) for entry in listing.split(b"\0") if entry)
+    return sum(any(PurePosixPath("/", path).match(name) for name in _TEST_SETUP) for path in paths)
+
+
 def _grade(case: Case, observation: JSON, output: Path) -> dict[str, float | None]:
     """Read immutable verdicts without starting the subject, verifier, check or provider."""
     data = _object(observation)
@@ -307,6 +337,7 @@ def _grade(case: Case, observation: JSON, output: Path) -> dict[str, float | Non
         "preservation_failures": None if reward is None else float(reward["p2p_total"] - reward["p2p_passed"]),
         "disputed_failures": None if reward is None else float(len(disputed)),
         "patch_apply_failed": None if reward is None else float(reward.get("apply_failed") == 1),
+        "test_setup_changes": None if trial["patch"] is None else float(_test_setup_changes(output / "model.patch")),
         "verifier_reruns": None if reward is None else float((output / "verifier/first-run").is_dir()),
         "timed_out": float(not completed),
         "confirmed_solution_lookup": None if confirmed is None else float(confirmed),
@@ -468,6 +499,7 @@ suite = Suite(
             Metric("preservation_failures", "lower"),
             Metric("disputed_failures", "descriptive"),
             Metric("patch_apply_failed", "lower"),
+            Metric("test_setup_changes", "descriptive"),
             Metric("verifier_reruns", "descriptive"),
             Metric("timed_out", "lower"),
             Metric("confirmed_solution_lookup", "descriptive"),

@@ -145,6 +145,8 @@ Two graders decide the strict pass of a case with a check, and both must accept 
 - `flaky_tests`: when every failed test is in this list, the original verifier runs once more. The second verdict decides, and `verifier/first-run/` keeps the first one. `verifier_reruns` counts it.
 - `disputed_tests`: these tests assert something that the instruction does not state, or cannot give a reliable result in the worker. They do not affect the strict pass. `original_reward` still shows the raw verdict, and `disputed_failures` counts them.
 
+The original verifier restores only the files that its own test patch names, so a submitted change to a test setup file, such as `conftest.py` or `package.json`, can decide what the tests report. `test_setup_changes` counts these files without changing `passed`, because a correct solution can need one, and the agent report tells you to read the patch before you count the pass.
+
 A case may omit `check` from the catalog. Such a case is screen-only: it shows whether a task is hard enough to be worth a check. Only the original verifier runs, `supplementary_passed` is unknown, and `passed` is the original strict pass alone, after the flaky and disputed rules. No gap is raised, and the agent report puts a `note` on the case. Do not read this result as a fair strict pass, because nobody has tested whether the original verifier accepts wrong patches or rejects valid ones. Add a check before the case becomes a hill-climb target. The check changes the case identity, so start a new run.
 
 Start with this no-spend A/A plan. The standard panel has three attempts per case and arm, for 198 slots. The schedule alternates the first arm across cases and repeats. Use `--concurrency 1` when you want that order to govern serial dispatch.

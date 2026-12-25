@@ -350,6 +350,34 @@ def test_disputed_tests_excuse_only_the_count_that_they_explain(tmp_path: Path) 
     assert trials[mixed]["failures"]["original_tests"] == {"f2p": [disputed], "p2p": ["keep.test"]}
 
 
+def test_test_setup_change_asks_for_a_patch_review_also_after_a_pass(tmp_path: Path) -> None:
+    """A pass with a changed test setup file keeps its status, but tells the reader to read the patch first."""
+    flagged, clean, missed = "case:candidate:1", "case:candidate:2", "other:candidate:1"
+    run = tmp_path / "setup"
+    comparison, rows, grade = panel(
+        run,
+        ["case", "other"],
+        outcomes={
+            flagged: {"test_setup_changes": 2},
+            clean: {"test_setup_changes": 0},
+            missed: {"feature_failures": 1, "test_setup_changes": 1},
+        },
+    )
+    generate(run, comparison, rows, grade)
+    trials = {
+        trial["key"]: trial
+        for path in (run / "report/cases").glob("*.json")
+        for trial in json.loads(path.read_text())["trials"]
+    }
+    assert (trials[flagged]["status"], trials[flagged]["causes"]) == ("passed", [])
+    assert trials[flagged]["metrics"]["patch"]["test_setup_changes"] == 2
+    [review] = trials[flagged]["next_checks"]
+    assert "Read the committed patch before you count a pass" in review
+    assert trials[clean]["next_checks"] == []
+    assert trials[missed]["causes"] == ["feature_failures"]
+    assert len(trials[missed]["next_checks"]) == 2 and review in trials[missed]["next_checks"]
+
+
 def test_case_without_a_check_is_marked_as_an_original_grade(tmp_path: Path) -> None:
     """The index and the case detail tell the next agent which passes no supplementary check confirmed."""
     suites = tmp_path / "evals/suites"

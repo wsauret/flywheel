@@ -30,6 +30,7 @@ PATCH = frozenset(
         "preservation_failures",
         "disputed_failures",
         "patch_apply_failed",
+        "test_setup_changes",
     }
 )
 ACCEPTANCE = frozenset({"acceptance_score", "acceptance_resolved"})
@@ -500,6 +501,10 @@ def _trial(
     ]
     if status in ("missing", "duplicated", "drifted", "ungraded"):
         next_checks = [NEXT_CHECKS[status]]
+    if (values.get("test_setup_changes") or 0) > 0:
+        next_checks.append(
+            "Read the committed patch before you count a pass: it changes test setup files, which can decide what the original tests report."
+        )
     if prompt and prompt["original_project_rule_available"]:
         next_checks.append(
             "Check the tool trace for reads of the original instruction file before attributing this result."
