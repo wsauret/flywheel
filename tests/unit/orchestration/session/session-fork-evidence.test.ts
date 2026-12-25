@@ -11,6 +11,7 @@ import { ConversationTree } from "../../../../src/orchestration/session/conversa
 import { ConversationTreeStorage } from "../../../../src/orchestration/session/conversation/tree/conversation-tree-storage"
 import { createSessionManager } from "../../../../src/orchestration/session/manager"
 import { readToolExecution } from "../../../../src/orchestration/session/runtime-facts/tool-execution-projection"
+import { recordSessionDuration } from "../../../../src/orchestration/session-store/duration"
 import { childRunCreated } from "../../../helpers/subagent-runs"
 import { cleanupTmpRoot, makeDepsWithStore, makeTmpDir } from "./_session-manager-fixtures"
 
@@ -211,7 +212,7 @@ describe("the subagent cards of a fork", () => {
     const settle = async (child: string, status: "completed" | "partial" | "failed", activeMs: number, childRunId = child) => {
       const result = JSON.stringify({ summary: `Handoff of ${childRunId}.` })
       await work(child, "subagent.completed", 6, { childRunId, status, isError: status === "failed", durationMs: 25, totalTokens: 30, toolUses: 5, result, resultBytes: result.length, resultSha256: "sha", resultPreview: result, publications: [] })
-      await work(child, "session.duration.recorded", 1, { accumulatedActiveMs: activeMs })
+      await recordSessionDuration(chat.reader, writer, child, activeMs)
     }
     const dispatch = async (child: string) => {
       await chat.input(child, "subagent", { persona: "explorer", description: `Goal of ${child}` })
@@ -233,8 +234,14 @@ describe("the subagent cards of a fork", () => {
       await chat.answer(child)
     }
     await chat.dispatch("running")
+    await recordSessionDuration(chat.reader, chat.writer, "running", 2_000)
+    // The turn that runs at the fork point has no time record yet.
+    for (const [type, timestamp] of [["model.requested", 10_000], ["model.response_received", 13_000]] as const) {
+      await chat.writer.append({ aggregateId: "session:running", sessionId: "running", timestamp, type, version: 1, actor: "flywheel", payload: {} })
+    }
     await chat.dispatch("paused")
     await chat.work("paused", "subagent.paused", 1, { childRunId: "paused", pausedBy: "person" })
+    await recordSessionDuration(chat.reader, chat.writer, "paused", 4_000)
     await chat.save("done", "cut", "lost", "running", "paused")
     const shown = await cards(sourceSessionId)
     expect(shown.get("done")).toMatchObject({ status: "completed", summary: "Handoff of done", model: "test-model", totalToolCount: 1, totalTokens: 30, duration: 9_000, linkUri: "flywheel://session/done" })
@@ -243,8 +250,8 @@ describe("the subagent cards of a fork", () => {
     const copied = await cards(forkId)
     for (const child of ["done", "cut", "lost"]) expect(copied.get(child)).toEqual(shown.get(child)!)
     // Neither call had settled, so the fork shows the work until the fork point and nothing live.
-    for (const child of ["running", "paused"]) {
-      expect(copied.get(child)).toMatchObject({ status: "interrupted", model: "test-model", totalToolCount: 1, linkUri: `flywheel://session/${child}`, children: [] })
+    for (const [child, duration] of [["running", 5_000], ["paused", 4_000]] as const) {
+      expect(copied.get(child)).toMatchObject({ status: "interrupted", model: "test-model", totalToolCount: 1, duration, linkUri: `flywheel://session/${child}`, children: [] })
       expect(copied.get(child)).not.toHaveProperty("pausedBy")
     }
 

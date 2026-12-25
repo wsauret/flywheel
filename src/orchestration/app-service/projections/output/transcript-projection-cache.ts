@@ -20,6 +20,7 @@ import { projectToolUse, runFigures } from "../../../session/conversation/transc
 import { newestCall } from "../../../../infra/substrate/output/newest-call.js"
 import { readSessionDurationsFromReader, type SessionDurationProjectionState } from "../../../session/runtime-facts/session-duration-projection.js"
 import { createMicrotaskBatch, type MicrotaskBatch } from "../../../../infra/async/microtask-batch.js"
+import { readActiveMsAt } from "../../../session-store/duration.js"
 import { releaseConversationTreeProjection } from "../../../session/conversation/conversation-projection.js"
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
 import { Log } from "../../../../infra/diagnostics/log.js"
@@ -536,7 +537,9 @@ export function createTranscriptProjectionCache(deps: TranscriptProjectionCacheD
     let group: AnyBlock = block
     let atInterrupt: StoredBlock["atInterrupt"]
     const source = meta.sources.get(toolUseId)
-    const subagentRun = source?.toolName === "subagent" ? summaries.get(toolUseId) : undefined
+    // A forked chat holds no record of a call that had not settled at the fork
+    // point, so the card that it copied has no source.
+    const subagentRun = block.containerKind === "subagent" && (source?.toolName ?? "subagent") === "subagent" ? summaries.get(toolUseId) : undefined
     const input = source && subagentRun ? (await meta.readChild(source)).tool.input : undefined
     // A workflow's launch is acknowledged at once, and no runtime event tells
     // the parent's builder what the workflow does next. The card states the
@@ -563,7 +566,9 @@ export function createTranscriptProjectionCache(deps: TranscriptProjectionCacheD
     if (!isAgentInFlight(group.status)) {
       const linkUri = group.linkUri
       if (summaries.linking(linkUri).latest !== run) return { block: await nameSessions(unit, group) }
-      const duration = (await unit.durations(childSessionId, run?.through)).accumulatedActiveMs
+      const duration = run?.through !== undefined && group.status === "interrupted"
+        ? await readActiveMsAt(projectionReader, childSessionId, run.through)
+        : (await unit.durations(childSessionId, run?.through)).accumulatedActiveMs
       return { block: await nameSessions(unit, duration > 0 ? { ...group, duration } : group) }
     }
     const child = deps.sessionStore.get(childSessionId)

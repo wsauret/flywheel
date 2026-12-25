@@ -147,9 +147,9 @@ const FACT_FAMILY_GROUPS: readonly FactFamilyGroup[] = [
     "budget.process.started": HISTORY,
     "agent.error.observed": HISTORY,
     "agent.rate_limit.observed": HISTORY,
+    // One row for each ended episode: a forked chat reads the time that a copied card's child had at the fork point.
+    "session.duration.recorded": HISTORY,
 
-    // Replace-only cells in the log: one live value, superseded rows pruned.
-    "session.duration.recorded": REPLACE_LATEST,
     // Disposable prefix cache retired by the shared background summary index.
     "session.stats.snapshotted": RETIRED,
     // Historical families removed from current schemas remain explicitly
