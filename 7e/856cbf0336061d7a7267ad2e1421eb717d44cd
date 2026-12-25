@@ -1,0 +1,18 @@
+src/infra/providers/auth/provider-models/provider-model-catalog-store.ts
+  h_4b47e9e4a8b456 17-25,47-48,73-79,81-84,87-93,96,98-99,101-102,106,108-109,124,133,149-154,156,174-175,177,181-190,208-210,223-225,227,232,234,236,240-257,314,319-327,332-345
+tests/unit/infra/providers/auth/provider-models/provider-model-catalog-store.test.ts
+  h_4b47e9e4a8b456 1,6-7,125,142-210,215-217
+tests/unit/infra/providers/llm/access/model-listing-persistence.test.ts
+  h_4b47e9e4a8b456 6,420-450
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "7e856cbf0336061d7a7267ad2e1421eb717d44cd",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
