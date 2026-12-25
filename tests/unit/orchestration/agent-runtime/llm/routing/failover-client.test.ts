@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { candidateProviderId, type AccessProviderCandidate, type AccessProviderId } from "../../../../../../src/infra/providers/llm/access/access-provider.js";
+import { candidateProviderId, type AccessProviderCandidate, type AccessProviderId, type ServedRequest } from "../../../../../../src/infra/providers/llm/access/access-provider.js";
 import { AllCandidatesExhaustedError, ContentRefusedError, QuotaExhaustedError, LlmStreamError } from "../../../../../../src/orchestration/agent-runtime/llm/errors.js";
 import { classifyProviderFailure, isFailoverFailure, normalizeProviderAttemptFailure } from "../../../../../../src/orchestration/agent-runtime/llm/stream/provider-failure.js";
 import { candidateReadiness } from "../../../../../../src/orchestration/agent-runtime/llm/routing/failover-client.js";
@@ -9,6 +9,7 @@ import {
   preparedRequest,
   requestEvents,
   executeStream,
+  failoverFailure,
   fakeAvailability,
   fakeClient,
   run,
@@ -21,6 +22,7 @@ import {
   singletonCandidate,
   subscriptionCandidate,
 } from "../_provider-chain-harness.js";
+import type { AdmittedModelRequestExecution } from "../../../../../../src/orchestration/agent-runtime/llm/types.js";
 
 describe("automatic provider chain resolution", () => {
   test("runs the admitted immutable candidates in exact order", async () => {
@@ -500,5 +502,73 @@ describe("the login of the chat tree's shared host", () => {
     const request = await client.admitRequest();
     expect(request.candidateAttributions.map(({ candidate }) => [candidate.kind === "subscription" ? candidate.instanceId : "", candidate.spendMode]))
       .toEqual([["login-b", "included"], ["login-a", "included"], ["login-b", "automatic"], ["login-a", "automatic"]]);
+  });
+});
+
+/** Who pays is the person's concern, so the walk reports the route that served (PI-MODEL-114). */
+describe("the report of the route that served", () => {
+  const RESET = Date.now() + 60 * 60_000;
+  const paidMode = (candidate: AccessProviderCandidate): AccessProviderCandidate => candidate.kind === "subscription" ? { ...candidate, spendMode: "prepaid" } : candidate;
+  const report = async (client: ReturnType<typeof chain>, execute?: (provider: AccessProviderId) => AdmittedModelRequestExecution<string>) => {
+    const reports: ServedRequest[] = [];
+    const settled = (await client.admitRequest()).run<string>({
+      prepare: preparedRequest,
+      execute: async ({ attempt }) => execute?.(attempt.accessProvider) ?? { kind: "success", value: attempt.accessProvider },
+      onServed: (served) => { reports.push(served); },
+    });
+    return { reports, answer: await settled.catch((error: unknown) => error) };
+  };
+
+  test("names the serving route and each passed candidate with its reason and stated reset", async () => {
+    const before = Date.now();
+    const subscription = subscriptionCandidate("chatgpt");
+    const { reports } = await report(chain({
+      candidates: [subscription, paidMode(subscription), singletonCandidate("openai_api")],
+      availability: fakeAvailability({ chatGpt: { exhaustedAtMs: before, resetsAtMs: RESET, hold: { kind: "usage_limit", stated: true } } }).availability,
+    }));
+    expect(reports).toEqual([{
+      model: "gpt-5.5",
+      attribution: expect.objectContaining({ candidate: singletonCandidate("openai_api") }),
+      passed: [{ candidate: subscription, reason: "spent", untilMs: RESET }, { candidate: paidMode(subscription), reason: "unavailable" }],
+      chosenAtMs: expect.any(Number),
+    }]);
+    expect(reports[0]!.chosenAtMs).toBeGreaterThanOrEqual(before);
+    expect(reports[0]!.chosenAtMs).toBeLessThanOrEqual(Date.now());
+  });
+
+  test("names a candidate that failed inside the request, one behind the others, and one that another request rechecks", async () => {
+    const rejected = failoverFailure(Object.assign(new Error("insufficient_quota"), { status: 402 }));
+    const failed = await report(chain({ availability: fakeAvailability({}).availability }), (provider) => provider === "chatgpt" ? { kind: "provider_failure", failure: rejected } : { kind: "success", value: provider });
+    expect(failed.reports.map(({ passed }) => passed)).toEqual([[{ candidate: subscriptionCandidate("chatgpt"), reason: "spent" }]]);
+
+    const throttled = fakeAvailability({});
+    throttled.availability.markRateLimited(subscriptionCandidate("chatgpt"), RESET);
+    const limited = await report(chain({ availability: throttled.availability }));
+    expect(limited.reports.map(({ passed }) => passed)).toEqual([[{ candidate: subscriptionCandidate("chatgpt"), reason: "rate_limited", untilMs: RESET }]]);
+
+    const rechecked = fakeAvailability({ chatGpt: { exhaustedAtMs: 0, resetsAtMs: 1, hold: { kind: "usage_limit", stated: true } } });
+    rechecked.availability.claimQuotaProbe(subscriptionCandidate("chatgpt"));
+    const pending = await report(chain({ availability: rechecked.availability }));
+    expect(pending.reports.map(({ passed }) => passed)).toEqual([[{ candidate: subscriptionCandidate("chatgpt"), reason: "unavailable" }]]);
+  });
+
+  test("reports the subscription account that served, by its label, and nothing passed", async () => {
+    const { reports } = await report(chain({ availability: fakeAvailability({}).availability, accountLabel: (candidate) => candidate.kind === "subscription" ? "person@example.com" : undefined }));
+    expect(reports).toEqual([{ model: "gpt-5.5", attribution: expect.objectContaining({ candidate: subscriptionCandidate("chatgpt") }), accountLabel: "person@example.com", passed: [], chosenAtMs: expect.any(Number) }]);
+  });
+
+  test("stays silent for a request that no route served, a preparation, and a plan", async () => {
+    const refused = await report(chain({ availability: fakeAvailability({}).availability }), () => ({ kind: "provider_failure", failure: failoverFailure(Object.assign(new Error("insufficient_quota"), { status: 402 })) }));
+    expect(refused.answer).toBeInstanceOf(AllCandidatesExhaustedError);
+    expect(refused.reports).toEqual([]);
+
+    const reports: ServedRequest[] = [];
+    const request = { prepare: preparedRequest, onServed: (served: ServedRequest) => { reports.push(served); } };
+    const client = chain({ availability: fakeAvailability({}).availability });
+    const admitted = await client.admitRequest();
+    await admitted.prepare(request);
+    await admitted.plannedAttempt();
+    await client.plannedAttempt();
+    expect(reports).toEqual([]);
   });
 });

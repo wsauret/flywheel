@@ -4,7 +4,7 @@ This document states the current intended experience for authentication, authori
 
 ## PI-MODEL-001: Invisible automatic provider failover
 
-Automatic provider failover is invisible while an eligible, authorized fallback exists. Flywheel tries candidates in resolution order within the same turn and tool call, preserves completed work, and attributes usage and cost to each attempt. It passes over a candidate only when its quota or credits are spent, or its account lacks the model or the model's extended window. It asks a candidate with a recent rate limit or outage last (PI-MODEL-111) and leaves one that keeps failing (PI-MODEL-060). It reports a terminal quota failure only after every candidate in every authorized spend class has run out or is ineligible.
+Automatic provider failover is invisible while an eligible, authorized fallback exists, except for the paid-key line (PI-MODEL-114). Flywheel tries candidates in resolution order within the same turn and tool call, preserves completed work, and attributes usage and cost to each attempt. It passes over a candidate only when its quota or credits are spent, or its account lacks the model or its extended window. It asks a candidate with a recent rate limit or outage last (PI-MODEL-111) and leaves one that keeps failing (PI-MODEL-060). It reports a quota failure only after every authorized candidate is spent or ineligible.
 
 ## PI-MODEL-058: Failover order spends expiring included quota first
 
@@ -21,6 +21,10 @@ Flywheel retries a candidate that drops the connection, throttles, or reports ov
 ## PI-MODEL-111: Trouble in one chat never stops another chat
 
 When a provider rate limits one request, or answers it with an outage, other requests use their other routes first for a while. This never holds back a request that has no other route, so another chat, a subagent, or a person's new message still reaches the provider. A rate limit concerns only the account that met it, and an outage concerns the whole provider. Only a failure the provider stated has this effect, never a lost connection. The time starts short and grows only while the trouble lasts.
+
+## PI-MODEL-114: A chat says when a paid key takes over a model
+
+When a paid key starts to serve a model that a subscription served in the chat, or was passed over for, the chat shows one line. The line names the model, the key's provider, and why no subscription serves it. Another line says when a subscription serves the model again, once no paid request ran for ten minutes. Each change gives one line, also when many agents of the chat move together. The allowed paid use of a subscription counts as the subscription. The line asks nothing, delays no request, and reaches no model.
 
 ## PI-MODEL-083: A response whose reasoning repeats itself is resampled
 

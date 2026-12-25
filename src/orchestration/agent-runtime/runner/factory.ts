@@ -116,6 +116,8 @@ export function createAgentRuntime(deps: {
   captureSubscriptionAdmission?: CaptureSubscriptionAdmission;
   acquireUsageSettlementAuthority?: (profile: { readonly profileDir: string; readonly profileId: string }) => Promise<import("../../session/history/usage-settlement.js").UsageSettlementAuthorityLease>;
   usageAuthority?: UsageAuthorityGeneration;
+  /** Learns which route served each request that a run of this runtime charges to its profile. */
+  observeServed?: NonNullable<AgentOptions["usageProfile"]>["observeServed"];
   gitAiAttribution?: RuntimeToolSurfaces["gitAiAttribution"];
   streamingEditValidation?: StreamingEditValidationService;
   authConditions?: Pick<AuthConditionOwner, "snapshot" | "observeMutation">;
@@ -211,6 +213,7 @@ export function createAgentRuntime(deps: {
   const usageProfile: AgentOptions["usageProfile"] = usageAuthority === undefined || profileId === undefined || acquireUsageSettlementAuthority === undefined ? undefined : {
         profileId,
         authorityIncarnation: usageAuthority.authorityIncarnation,
+        ...(deps.observeServed ? { observeServed: deps.observeServed } : {}),
         acquireAuthority: async (requestedProfileId: string) => {
           if (requestedProfileId !== profileId) throw new Error(`Usage settlement profile mismatch: expected ${profileId}, received ${requestedProfileId}`)
           const lease = await acquireUsageSettlementAuthority({ profileDir: deps.authDirectory(), profileId: requestedProfileId })

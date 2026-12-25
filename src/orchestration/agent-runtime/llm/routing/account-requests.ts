@@ -5,7 +5,7 @@
  * walk the same chain client on the same binding (`bindAccounts`).
  */
 
-import type { AccessProviderCandidate } from "../../../../infra/providers/llm/access/access-provider.js";
+import type { AccessProviderCandidate, ServedRequest } from "../../../../infra/providers/llm/access/access-provider.js";
 import type { ModelFamily } from "../../../../infra/providers/llm/models/model-family.js";
 import type { AdmittedModelRequestExecution, RequestKind, ServingAttribution } from "../types.js";
 import { bindAccounts, candidateCredentialLineage, connectionForCandidate, keepOneAccountOfFixedProviders, type AccountBinding, type EffectiveProviderConnection } from "./client-factory.js";
@@ -29,6 +29,8 @@ interface AccountRequest<Client, T> {
   /** Makes one wire attempt on one connected account and states how it settled. An error that it throws ends the
    *  request under its own name. */
   readonly execute: (serving: ServingAttribution, client: Client) => Promise<AdmittedModelRequestExecution<T>>;
+  /** Learns once, after the answer, which account served the request (`AdmittedModelRequestRun.onServed`). */
+  readonly onServed?: ((served: ServedRequest) => void) | undefined;
 }
 
 /** The accounts at one moment. The request that it runs spends exactly these credentials. */
@@ -66,7 +68,7 @@ export function createAccountRequests({ connection: captureConnection, requestAd
       const connection = captureConnection();
       return {
         candidates: providers.selection.candidates(connection),
-        async run<Client, T>({ model, family, routes, signal, execute }: AccountRequest<Client, T>): Promise<T> {
+        async run<Client, T>({ model, family, routes, signal, execute, onServed }: AccountRequest<Client, T>): Promise<T> {
           const connects = new Map(routes.map(({ candidate, connect }) => [candidate, connect]));
           const candidateAttributions = keepOneAccountOfFixedProviders(
             routes.map(({ candidate }) => Object.freeze({ candidate, wireModelId: model, dataUse: "standard" as const })),
@@ -84,6 +86,7 @@ export function createAccountRequests({ connection: captureConnection, requestAd
           });
           return (await client.admitRequest()).run<T>({
             signal,
+            ...(onServed === undefined ? {} : { onServed }),
             // One revision serves every account, so nothing is prepared for a candidate.
             prepare: () => undefined,
             execute: ({ attempt, client: connected }) => execute(attempt, connected),

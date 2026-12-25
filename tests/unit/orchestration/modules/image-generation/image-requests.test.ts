@@ -33,8 +33,13 @@ describe("image requests through the admission walk", () => {
       lostConnection("ECONNREFUSED"),
       lostConnection("ENOTFOUND"),
     ]) {
-      const { generate, sent, settled, observed } = imageRequests({ chatgpt: async () => { throw refusal; }, openai_api: async () => PICTURE });
+      const served: string[] = [];
+      const { generate, sent, settled, observed } = imageRequests({ chatgpt: async () => { throw refusal; }, openai_api: async () => PICTURE }, {}, {
+        onServed: ({ model, attribution, passed }) => { served.push([model, attribution.candidate.providerId, "after", ...passed.map(({ candidate }) => `${candidate.providerId}:${candidate.spendMode}`)].join(" ")); },
+      });
       expect(await generate()).toBe(PICTURE);
+      // The chat can say that the key pays (PI-MODEL-114).
+      expect(served).toEqual(["gpt-image-2 openai_api after chatgpt:included chatgpt:prepaid chatgpt:automatic"]);
       expect(sent).toEqual(["chatgpt", "openai_api"]);
       expect(settled).toMatchObject([{ model: "gpt-image-2", spendMode: "direct_api", classification: "real_spend", coverage: "complete", tokens: { input: 12, output: 300 }, price: { kind: "unavailable" } }]);
       // One failed attempt corroborates no outage, so other sessions keep the provider.

@@ -8,6 +8,7 @@ import { ConversationTreeFactSchemas } from "../conversation/conversation-facts.
 import { AgentInputFactSchemas } from "../agent-input/agent-input-facts.js"
 import { ChatTurnStopFactSchemas } from "./chat-turn-stop-facts.js"
 import { ChatReadReceiptFactSchemas } from "./chat-read-receipt-facts.js"
+import { ChatModelPayerFactSchemas } from "./chat-model-payer-facts.js"
 import { ProviderRequestAuditFactSchemas } from "../runtime-facts/provider-request-audit-facts.js"
 import { ConversationCheckpointFactSchemas } from "./conversation-checkpoint-facts.js"
 import { ConversationRolePickFactSchemas } from "./conversation-role-pick-facts.js"
@@ -20,6 +21,7 @@ const FACT_MODULES = [
   AgentInputFactSchemas,
   ChatTurnStopFactSchemas,
   ChatReadReceiptFactSchemas,
+  ChatModelPayerFactSchemas,
   FileMutationFactSchemas,
   SessionForkFactSchemas,
   SessionMetadataFactSchemas,
