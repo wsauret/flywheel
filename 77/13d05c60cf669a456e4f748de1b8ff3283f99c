@@ -1,0 +1,128 @@
+docs/architecture.md
+  h_4b47e9e4a8b456 234,368
+src/cli/events/event-search.ts
+  h_4b47e9e4a8b456 233-234
+src/infra/definitions/definition-resolution.ts
+  h_4b47e9e4a8b456 54-61
+src/infra/substrate/session-content-schema.ts
+  h_4b47e9e4a8b456 27-33
+src/infra/substrate/stored-images.ts
+  h_4b47e9e4a8b456 2,159,168,197-203
+src/orchestration/agent-runtime/llm/provider-request-audit.ts
+  h_4b47e9e4a8b456 13-14,79-80,124,136,138-139,153-163,167,198,201
+src/orchestration/agent-runtime/loop/agent-loop.ts
+  h_4b47e9e4a8b456 427
+src/orchestration/agent-runtime/loop/budget-exhaust.ts
+  h_4b47e9e4a8b456 130,247
+src/orchestration/agent-runtime/loop/closure/agent-loop-closure.ts
+  h_4b47e9e4a8b456 97-98,100-101,104
+src/orchestration/agent-runtime/loop/provider-request-audit-reconstruction.ts
+  h_4b47e9e4a8b456 7,11-13,19,75-78,86,93-94,98,106-116,143-170,190-191
+src/orchestration/agent-runtime/loop/reply-nudge.ts
+  h_4b47e9e4a8b456 11
+src/orchestration/agent-runtime/loop/turn/assistant-turn-attempt.ts
+  h_4b47e9e4a8b456 76-78,452
+src/orchestration/agent-runtime/loop/turn/assistant-turn-stream.ts
+  h_4b47e9e4a8b456 176,178,190-191,224
+src/orchestration/agent-runtime/loop/turn/request-preparation.ts
+  h_4b47e9e4a8b456 72,182
+src/orchestration/agent-runtime/request/runtime-conversation.ts
+  h_4b47e9e4a8b456 6,20-21,60-62,69-70,72,100
+src/orchestration/agent-runtime/types.ts
+  h_4b47e9e4a8b456 60,141-143
+src/orchestration/app-service/definitions/definition-overrides/system-prompt-notice.ts
+  h_4b47e9e4a8b456 1-15
+src/orchestration/app-service/executor/execution/project-execution-runtime.ts
+  h_4b47e9e4a8b456 79,378
+src/orchestration/chat/tree-writer.ts
+  h_4b47e9e4a8b456 13,224,230,558,568,570,639
+src/orchestration/module-contract/module-agent-tasks.ts
+  h_4b47e9e4a8b456 19
+src/orchestration/modules/code-mode/model-call.ts
+  h_4b47e9e4a8b456 14,125
+src/orchestration/modules/learning/review/chat-curation.ts
+  h_4b47e9e4a8b456 86
+src/orchestration/modules/learning/review/chat-review-spawn.ts
+  h_4b47e9e4a8b456 42,64
+src/orchestration/modules/learning/review/learning-review-runner.ts
+  h_4b47e9e4a8b456 11,15,17,78-85,89,120-121,228,278-279,305-306,309-311,315-321,324
+src/orchestration/modules/side-question/host.ts
+  h_4b47e9e4a8b456 11-12,18-19,37,54,57,106-107,117
+src/orchestration/modules/side-question/request.ts
+  h_4b47e9e4a8b456 15,52
+src/orchestration/modules/subagents/execution/publication-reminder.ts
+  h_4b47e9e4a8b456 32,66-71
+src/orchestration/session/conversation/tree/conversation-tree-context.ts
+  h_4b47e9e4a8b456 72-83
+src/orchestration/session/conversation/tree/conversation-tree-writer.ts
+  h_4b47e9e4a8b456 7,142,505
+src/orchestration/session/conversation/tree/conversation-tree.ts
+  h_4b47e9e4a8b456 16,93,207,226,228-233,239,242,246,254
+src/orchestration/session/diagnostics/provider-request-audit-projection.ts
+  h_4b47e9e4a8b456 118
+src/orchestration/session/diagnostics/provider-request-audit-recorder.ts
+  h_4b47e9e4a8b456 84
+src/orchestration/session/diagnostics/request-history.ts
+  h_4b47e9e4a8b456 1-90
+src/orchestration/session/runtime-facts/provider-request-audit-facts.ts
+  h_4b47e9e4a8b456 3,16-17,32-33
+src/orchestration/session/runtime-facts/provider-request-audit-types.ts
+  h_4b47e9e4a8b456 7,188-189,221-235,318-319,321-322,418,420-421
+src/protocol/modules/definition-overrides.ts
+  h_4b47e9e4a8b456 2,74-77
+src/workflows/definitions/override-baselines.ts
+  h_4b47e9e4a8b456 51-59,141,153-154,163
+tests/integration/orchestration/agent-runtime/streaming-tools.test.ts
+  h_4b47e9e4a8b456 442
+tests/unit/orchestration/agent-runtime/loop/agent-loop-reply-nudge.test.ts
+  h_4b47e9e4a8b456 397
+tests/unit/orchestration/agent-runtime/loop/own-request-reconstruction.test.ts
+  h_4b47e9e4a8b456 1-235
+tests/unit/orchestration/agent-runtime/subagent/_fixtures.ts
+  h_4b47e9e4a8b456 37,339,452,454
+tests/unit/orchestration/agent-runtime/tree-host-key.test.ts
+  h_4b47e9e4a8b456 144,170,242
+tests/unit/orchestration/app-service/executor/execution/project-execution-runtime.test.ts
+  h_4b47e9e4a8b456 28,53,64,170-191
+tests/unit/orchestration/app-service/headless/headless-run.test.ts
+  h_4b47e9e4a8b456 79
+tests/unit/orchestration/chat/_chat-session-agent-runtime-fixtures.ts
+  h_4b47e9e4a8b456 19,35-39,120,125-126
+tests/unit/orchestration/chat/chat-controls.test.ts
+  h_4b47e9e4a8b456 123
+tests/unit/orchestration/chat/chat-session-agent-runtime-resume.test.ts
+  h_4b47e9e4a8b456 611
+tests/unit/orchestration/modules/code-mode/_model-call-fixtures.ts
+  h_4b47e9e4a8b456 14,150-159
+tests/unit/orchestration/modules/code-mode/model-call.test.ts
+  h_4b47e9e4a8b456 57-68,249
+tests/unit/orchestration/modules/learning/review/learning-review-runner.test.ts
+  h_4b47e9e4a8b456 9-11,69,88-89,92-94,96
+tests/unit/orchestration/modules/side-question/host.test.ts
+  h_4b47e9e4a8b456 4,19,168
+tests/unit/orchestration/modules/side-question/protocol.test.ts
+  h_4b47e9e4a8b456 12,42,130,269
+tests/unit/orchestration/modules/side-question/request.test.ts
+  h_4b47e9e4a8b456 41,66,134,167
+tests/unit/orchestration/modules/subagents/ship.test.ts
+  h_4b47e9e4a8b456 70-88,100-101
+tests/unit/orchestration/session/conversation-tree-context.test.ts
+  h_4b47e9e4a8b456 374
+tests/unit/orchestration/session/session-save-point-writer.test.ts
+  h_4b47e9e4a8b456 49,53-54,69,71-72,78,84,101
+tests/unit/orchestration/session/transcript-auxiliary-cursors.test.ts
+  h_4b47e9e4a8b456 56
+tests/unit/workflows/definitions/override-baselines.test.ts
+  h_4b47e9e4a8b456 132-154
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "7713d05c60cf669a456e4f748de1b8ff3283f99c",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
