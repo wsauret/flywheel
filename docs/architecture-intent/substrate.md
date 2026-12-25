@@ -141,6 +141,14 @@ A read that the executor answers from its local window of committed facts is nev
 
 The session-summary index, the conversation full-text index, and the projection fold cache are separate rebuildable databases derived from primary facts, which remain the only authority, and each belongs to its store's state generation. None adds an index to the primary store or work to the primary append path. The one exception is the primary store's request-id lookup index, which an existing store builds only while closed and exclusively owned. Index replay is bounded, yields between pages, and never blocks the reads that their Worker serves, and malformed history degrades only its own session's scope.
 
+## ARCH-SUBSTRATE-061: The primary store keeps its index by session and type
+
+The primary store keeps its index by session and type. Statements that pin no index read through it, and a release up to v0.1.7 builds it again at its next start.
+
+Because: Without it, an unpinned read by session and type scans the whole fact table.
+
+Not: Removing it for the space that it takes.
+
 ## ARCH-SUBSTRATE-053: A summary rebuild has one owner, which serves open sessions first
 
 While the session-summary index rebuilds, the account's history Worker alone replays the whole history. It also answers for open sessions, the one in front first, without a wait for that replay. The same fold runs over only the facts of that session and its counted descendants, so its totals equal those of the finished index. These scoped totals are held in memory, advance with new facts, and end with the rebuild. An executor folds a session itself only when its own result needs exact totals.
@@ -161,6 +169,14 @@ Not: A second byte owner for session content, or a separate lifecycle store.
 Content that commits before a fact proves it carries a hold in the hold store, written in the same commit. The append whose proof reads the content retires the hold. A hold is live while the executor generation that staged it is served, and staging the same content again renews it. Idle reclaim removes content whose hold is no longer live and that no other hold of its session names. Content that lost its facts, or that predates holds, is removed only by the whole-store scan of an exclusive store owner.
 
 Not: Reference counts, or a scan of history beside a live project.
+
+## ARCH-SUBSTRATE-063: Session content is compressed one row at a time
+
+The session content store holds each content as its exact text or as one self-contained compressed frame of that text, whichever is smaller by a set margin. One seam at the store's statements compresses and restores. Every hash, size, budget, and reader states text, and no statement reads inside stored content. Existing content is compressed in idle reclaim steps and in the Reclaim storage run, never at project open.
+
+Because: Readers already verify the hash of the exact text, so a wrong frame cannot pass as content.
+
+Not: A shared dictionary, which makes every row depend on one stored value.
 
 ## ARCH-SUBSTRATE-055: Text that sessions share has one project-wide owner
 
@@ -197,6 +213,14 @@ A whole-store rebuild copies the store into a new file in the same directory and
 Because: A rebuild in place needs free space for two copies of the live data.
 
 Not: Renaming the old store aside first, which leaves a moment with no store.
+
+## ARCH-SUBSTRATE-062: A write-ahead log returns to a stated size
+
+Every Flywheel SQLite store states one size limit for its write-ahead log, so on each platform the log file returns to at most that size when the log starts over. A reader that holds a snapshot still lets the log grow until it ends.
+
+Because: Without a stated limit, the log file keeps its peak size on Linux and Windows while the store is open.
+
+Not: A truncating checkpoint while the project is idle, which stops writes for the whole busy wait while a reader holds the log.
 
 ## ARCH-SUBSTRATE-058: Reads of stored history are counted in memory
 

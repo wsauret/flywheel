@@ -346,7 +346,7 @@ A workflow's launching call stays pending while the workflow runs or has interru
 
 ## PI-INTERACTION-088: Deleting a chat deletes the work it owns
 
-Deleting a parent chat stops and deletes its workflows, their agent sessions, and its other owned child sessions, including nested descendants and workflows whose agents have not started. Independent forks remain intact. Deleting a session removes it and its owned work from every client.
+Deleting a parent chat stops and deletes its workflows, their agent sessions, and its other owned child sessions, including nested descendants and workflows whose agents have not started. Independent forks remain intact, and their subagent cards keep the figures and the result that they showed at the fork. Deleting a session removes it and its owned work from every client.
 
 ## PI-INTERACTION-228: A deleted chat is erased from the disk
 
@@ -956,7 +956,7 @@ When a person quits the terminal while a chat of its tabs works or runs backgrou
 
 ## PI-INTERACTION-181: The service gives back store space while a project is idle
 
-While a project runs no work, the Flywheel service erases deleted chats and deletes stored values that newer values replaced or that no record names. It stores repeated prompt text once and gives the freed space back to the disk, a little at a time. When work starts, it stops at once, so work never waits on it.
+While a project runs no work, the Flywheel service erases deleted chats and deletes stored values that newer values replaced or that no record names. It stores repeated prompt text once, compresses stored tool output, and gives the freed space back to the disk, a little at a time. When work starts, it stops at once, so work never waits on it.
 
 ## PI-INTERACTION-230: An older store is rebuilt once while nobody uses the project
 
