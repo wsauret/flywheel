@@ -12,7 +12,7 @@ import type { ShellRuntime, ShellRuntimeClient } from "../../../../../../../src/
 import { commandOutputOps, mutationSpawnProbe, makeMockOps, makeMockOwnedProcess, type MergeFileFake, type OwnedExit } from "../_bash-fixtures.js";
 import { capabilityAccessHolding, createRecordingFileMutationStore, makeContext } from "../../_fixtures.js";
 import { createBackgroundWorkRegistry, type BackgroundWorkRegistry, type SettledProjectMutation } from "../../../../../../../src/orchestration/session/control/background-work/background-work.js";
-import { createForegroundBashHoldController } from "../../../../../../../src/orchestration/session/control/background-work/foreground-bash-hold.js";
+import { createForegroundBashHoldController, type ForegroundBashHoldController } from "../../../../../../../src/orchestration/session/control/background-work/foreground-bash-hold.js";
 import { backgroundLogPath } from "../../../../../../helpers/background-log-path.js";
 import { asAsyncEventReadSurface, asAsyncEventWriter } from "../../../../../../../src/infra/substrate/store/event-store-types.js";
 import { resolveEventStoreDbFile } from "../../../../../../../src/infra/platform/files/paths.js";
@@ -54,13 +54,13 @@ export function bashMutationHarness(createDirectory: (prefix: string) => string)
     return root;
   }
 
-  async function runMutation(root: string, mutate: (cwd: string) => void, input: { readonly command?: string; readonly cwd?: string; readonly background?: boolean; readonly persist_after_exit?: boolean; readonly timeout?: number } = {}, overrides: BashCallOverrides = {}, launch: { readonly make?: () => OwnedProcess; readonly mergeFile?: MergeFileFake } = {}) {
+  async function runMutation(root: string, mutate: (cwd: string) => void, input: { readonly command?: string; readonly cwd?: string; readonly background?: boolean; readonly persist_after_exit?: boolean; readonly timeout?: number } = {}, overrides: BashCallOverrides = {}, launch: { readonly make?: () => OwnedProcess; readonly mergeFile?: MergeFileFake; readonly hold?: ForegroundBashHoldController } = {}) {
     const { shell = caseShell(), ...context } = overrides;
     const scripts: string[] = [];
     const store = createRecordingFileMutationStore();
     const spawn = mutationSpawnProbe(mutate, launch.make, launch.mergeFile);
     // The command prints `mock output` to its log, which managed execution reads as its output.
-    const def = createBashDefinition({ shell, foregroundBashHold: createForegroundBashHoldController(() => {}), operations: commandOutputOps("mock output\n", {
+    const def = createBashDefinition({ shell, foregroundBashHold: launch.hold ?? createForegroundBashHoldController(() => {}), operations: commandOutputOps("mock output\n", {
       ensureDir: (dir) => { fs.mkdirSync(dir, { recursive: true }); },
       async writeScript(_path, content) { scripts.push(content); return content.length; },
     }) });

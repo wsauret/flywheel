@@ -1,9 +1,10 @@
-import { beforeAll, expect, it } from "bun:test";
+import { beforeAll, expect, it, spyOn } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { Schema } from "effect";
 import { readMutationEvidenceFiles } from "../../../../../../../src/infra/substrate/file-mutations/mutation-evidence.js";
 import { MutationEvidenceSchema } from "../../../../../../../src/infra/substrate/file-mutations/mutation-evidence-schema.js";
+import { DebugLog } from "../../../../../../../src/infra/diagnostics/debug-log.js";
 import { asRecord } from "../../../../../../../src/infra/guards/record.js";
 import { loadBashParser } from "../../../../../../../src/orchestration/agent-runtime/tools/bash/policy/bash-parser.js";
 import { temporaryDirectories } from "../../../../../../helpers/directories.js";
@@ -11,6 +12,7 @@ import { bashMutationHarness, settled } from "./_bash-mutations-harness.js";
 import { createRecordingFileMutationStore } from "../../_fixtures.js";
 import { makeMockOwnedProcess, type OwnedExit } from "../_bash-fixtures.js";
 import { readSessionContentRange } from "../../../../../../../src/infra/substrate/session-content.js";
+import { createForegroundBashHoldController } from "../../../../../../../src/orchestration/session/control/background-work/foreground-bash-hold.js";
 import { MAX_BEFORE_IMAGE_FILE_BYTES } from "../../../../../../../src/orchestration/agent-runtime/tools/bash/private-copy/bash-session-observation.js";
 
 const createDirectory = temporaryDirectories();
@@ -292,6 +294,7 @@ it.each(["foreground", "managed"] as const)("keeps %s many-file reports bounded 
   expect(typeof text).toBe("string");
   expect(JSON.stringify(text).length).toBeLessThan(20 * 1024);
   expect(text).toContain("and 37 more not-applied files");
+  expect(text).toContain("file-000.txt (the project also changed it, and the merge tool failed)");
   let offset: number | null = 0;
   const entries = [];
   while (offset !== null) {
@@ -305,26 +308,138 @@ it.each(["foreground", "managed"] as const)("keeps %s many-file reports bounded 
   expect(fs.readFileSync(path.join(root, "file-039.txt"), "utf8")).toBe("project\n");
 });
 
-it.each(["interrupted", "uncertain"] as const)("retains only the settled prefix when publication is %s", async state => {
-  const root = project([["a.txt", "old a\n"], ["b.txt", "old b\n"], ["c.txt", "old c\n"]]);
-  const store = createRecordingFileMutationStore();
-  const controller = new AbortController();
+const CUT_REPORT = "The command was interrupted while its changes were being applied, so the remaining changes were discarded.";
+const EXITED: OwnedExit = { code: 0, signal: null, statusOf: "payload", ownership: "surrendered" };
+
+/** The recorder's fact writer, which runs `act` once the first file of a landing is durably settled. */
+function actingAfterFirstFile(store: ReturnType<typeof createRecordingFileMutationStore>, act: () => void | Promise<void>) {
   let settlements = 0;
-  const writer = {
+  return {
     ...store.writer,
     transaction: async (run: () => void) => {
-      if (++settlements === 2 && state === "uncertain") throw new Error("settlement unavailable");
       await store.writer.transaction(run);
-      if (settlements === 1 && state === "interrupted") controller.abort();
+      if (++settlements === 1) await act();
     },
   };
+}
+
+const LANDING_FILES = ["a.txt", "b.txt", "c.txt"] as const;
+const landingProject = (): string => project(LANDING_FILES.map(name => [name, "old\n"] as const));
+const editLandingFiles = (cwd: string): void => { for (const name of LANDING_FILES) fs.writeFileSync(path.join(cwd, name), "new\n"); };
+const landedFiles = (root: string): string[] => LANDING_FILES.filter(name => fs.readFileSync(path.join(root, name), "utf8") === "new\n");
+
+it.each(["interrupted by its turn", "interrupted by the runtime", "uncertain"] as const)("retains only the settled prefix when publication is %s", async state => {
+  const root = project([["a.txt", "old a\n"], ["b.txt", "old b\n"], ["c.txt", "old c\n"], ["d/z.txt", "old z\n"]]);
+  const store = createRecordingFileMutationStore();
+  const controller = new AbortController();
+  const interrupted = state !== "uncertain";
+  let settlements = 0;
+  const writer = interrupted ? actingAfterFirstFile(store, () => controller.abort()) : {
+    ...store.writer,
+    transaction: async (run: () => void) => {
+      if (++settlements === 2) throw new Error("settlement unavailable");
+      await store.writer.transaction(run);
+    },
+  };
+  using record = spyOn(DebugLog, "record");
   const { result } = await runMutation(root, cwd => {
     for (const name of ["a", "b", "c"]) fs.writeFileSync(path.join(cwd, `${name}.txt`), `new ${name}\n`);
-  }, {}, { sessionEventWriter: writer, backgroundSignal: controller.signal });
-  expect(mutationOf(result.details)).toMatchObject({ applied: 1, notApplied: state === "interrupted" ? 2 : 1 });
-  const page = await readMutationEvidenceFiles(mutationOf(result.details), 0, 100, store.readContentNode);
-  if (page.kind !== "available") throw new Error("evidence unavailable");
-  expect(page.files.filter(entry => entry.kind === "applied").map(entry => entry.kind === "applied" && entry.file.displayPath)).toEqual(["a.txt"]);
+    fs.rmSync(path.join(cwd, "d"), { recursive: true });
+  }, {}, { sessionEventWriter: writer, ...(state === "interrupted by its turn" ? { signal: controller.signal } : { backgroundSignal: controller.signal }) });
   expect(store.changes.map(change => change.displayPath)).toEqual(["a.txt"]);
   expect(fs.readFileSync(path.join(root, "c.txt"), "utf8")).toBe("old c\n");
+  const evidence = mutationOf(result.details);
+  expect(evidence).toMatchObject({ applied: 1, notApplied: interrupted ? 3 : 2 });
+  // The removed directory still holds the file whose deletion did not land.
+  expect(fs.existsSync(path.join(root, "d/z.txt"))).toBe(true);
+  expect(evidence.removedDirectories ?? 0).toBe(0);
+  expect(result.content).not.toContain("Removed directory");
+  const page = await readMutationEvidenceFiles(evidence, 0, 100, store.readContentNode);
+  if (page.kind !== "available") throw new Error("evidence unavailable");
+  expect(page.files.filter(entry => entry.kind === "applied").map(entry => entry.kind === "applied" && entry.file.displayPath)).toEqual(["a.txt"]);
+  const remaining = page.files.flatMap(entry => entry.kind === "not_applied" ? [[entry.path, entry.reason]] : []);
+  const landing = record.mock.calls.map(([entry]) => entry).find(entry => entry.type === "agent.bash.mutation.applied");
+  if (interrupted) {
+    expect(result.outcome).toBe("ok");
+    expect(remaining).toEqual(["b.txt", "c.txt", path.join("d", "z.txt")].map(name => [name, "the command was interrupted"]));
+    expect(result.content).toContain(`Applied to the project:\nUpdated a.txt\nNot applied to the project: b.txt (the command was interrupted), c.txt (the command was interrupted), ${path.join("d", "z.txt")} (the command was interrupted). ${CUT_REPORT}`);
+    expect(result.content).not.toMatch(/the project also changed|Publication stopped|Not applied: |Make these changes again/);
+    expect(landing?.payload).toMatchObject({ files: 1, notApplied: 3, status: "interrupted", fate: "discarded" });
+  } else {
+    expect(remaining).toEqual(["c.txt", path.join("d", "z.txt")].map(name => [name, "publication stopped before this file"]));
+    expect(result.content).toContain("Publication stopped: b.txt was applied, but it is not durably recorded: settlement unavailable");
+    expect(result.content).not.toContain(CUT_REPORT);
+    expect(landing?.payload).toMatchObject({ status: "uncertain" });
+  }
+});
+
+it("lands nothing when the turn is interrupted after the command exited and before its landing", async () => {
+  const root = landingProject();
+  const controller = new AbortController();
+  const exit = Promise.withResolvers<OwnedExit>();
+  // The landing waits for the end of stderr, so the interrupt falls between the exit and the landing.
+  const stderr = Promise.withResolvers<void>();
+  const { result, store } = await runMutation(root, cwd => {
+    editLandingFiles(cwd);
+    exit.resolve(EXITED);
+    setTimeout(() => { controller.abort(); stderr.resolve(); }, 20);
+  }, {}, { signal: controller.signal }, {
+    make: () => makeMockOwnedProcess({ exited: exit.promise, stderr: new ReadableStream({ async start(stream) { await stderr.promise; stream.close(); } }) }),
+  });
+  expect(landedFiles(root)).toEqual([]);
+  expect(store.facts).toEqual([]);
+  // The command exited by itself, so its outcome stays.
+  expect(result.outcome).toBe("ok");
+  expect(result.content).toContain("The command was interrupted, so its changes to project files were discarded.");
+});
+
+it.each(["signal", "backgroundSignal"] as const)("reports the interrupt, not a failed merge tool, when %s aborts during a merge", async source => {
+  const root = landingProject();
+  const controller = new AbortController();
+  const { result } = await runMutation(root, cwd => {
+    editLandingFiles(cwd);
+    for (const name of ["b.txt", "c.txt"]) fs.writeFileSync(path.join(root, name), "theirs\n");
+  }, {}, { [source]: controller.signal }, { mergeFile: () => { controller.abort(); return 143; } });
+  expect(landedFiles(root)).toEqual(["a.txt"]);
+  expect(fs.readFileSync(path.join(root, "b.txt"), "utf8")).toBe("theirs\n");
+  expect(result.content).toContain(`Not applied to the project: b.txt (the command was interrupted), c.txt (the command was interrupted). ${CUT_REPORT}`);
+  expect(result.content).not.toMatch(/the merge tool failed|Publication stopped|abort/i);
+});
+
+it.each([["a Stop", ["a.txt"]], ["an interrupt of the turn", [...LANDING_FILES]]] as const)("lands the right files of a background command after %s during its landing", async (cause, landed) => {
+  const root = landingProject();
+  const store = createRecordingFileMutationStore();
+  const controller = new AbortController();
+  const exit = Promise.withResolvers<OwnedExit>();
+  let stopped = false;
+  const run = await runManagedMutation(root, editLandingFiles, { background: true }, exit.promise, {
+    signal: controller.signal,
+    sessionEventWriter: actingAfterFirstFile(store, () => {
+      if (cause === "a Stop") stopped = run.registry.terminate("bash-1");
+      else controller.abort();
+    }),
+  });
+  exit.resolve(EXITED);
+  await settled(run.registry);
+  expect(stopped).toBe(cause === "a Stop");
+  expect(landedFiles(root)).toEqual([...landed]);
+  expect(run.recorded[0]!.mutation.mutationEvidence).toMatchObject({ applied: landed.length, notApplied: LANDING_FILES.length - landed.length });
+  expect(run.notifications.join("\n").includes(CUT_REPORT)).toBe(cause === "a Stop");
+});
+
+it("lands every file of a command whose hold a planned replacement released before it interrupted the turn", async () => {
+  const root = landingProject();
+  const store = createRecordingFileMutationStore();
+  const controller = new AbortController();
+  const hold = createForegroundBashHoldController(() => {});
+  const { result } = await runMutation(root, editLandingFiles, {}, {
+    signal: controller.signal,
+    sessionEventWriter: actingAfterFirstFile(store, async () => {
+      await hold.transferForReplacement();
+      controller.abort();
+    }),
+  }, { hold });
+  expect(controller.signal.aborted).toBe(true);
+  expect(landedFiles(root)).toEqual([...LANDING_FILES]);
+  expect(mutationOf(result.details)).toMatchObject({ applied: 3, notApplied: 0 });
 });

@@ -89,6 +89,15 @@ const TRANSFER_REASONS = {
   replacement: "because the runtime was replaced",
 } as const satisfies { readonly [reason in "runtime_cap" | ForegroundBashReleaseReason]: string };
 
+/** The settlement of an exited command that its tool call still holds. An
+ *  interrupt of the turn cuts the command's landing until `turnOwnership` ends. */
+function settleHeldCommand(managed: ManagedCommand, turn: AbortSignal | undefined, turnOwnership: AbortController): ManagedCommand["settlement"] {
+  const interruptLanding = (): void => { void managed.interrupt(); };
+  if (turn?.aborted && !turnOwnership.signal.aborted) interruptLanding();
+  else turn?.addEventListener("abort", interruptLanding, { once: true, signal: turnOwnership.signal });
+  return managed.settlement.finally(() => turnOwnership.abort());
+}
+
 /** Runs one command as a managed process. A foreground call holds the turn
  *  until the command exits, reaches the runtime cap when it has one, the user
  *  detaches it, a planned replacement moves it, or the turn aborts; a command
@@ -159,8 +168,9 @@ export async function runManagedShell(options: ManagedShellExecutionOptions & Ex
     serverLaunch: options.serverLaunch,
     statusSource: options.statusSource,
     platform,
-    // The landing outlives the turn that launched the command, so only the
-    // background-work lifetime cancels it.
+    // The landing can outlive the turn that launched the command, so this is
+    // the background-work lifetime. The turn cuts the landing of a command
+    // that its call still holds through `managed.interrupt`.
     ...(context.backgroundSignal ?? context.disposalSignal ? { landingSignal: context.backgroundSignal ?? context.disposalSignal } : {}),
   });
   if (!foreground || !foregroundHold) await managed.track();
@@ -168,6 +178,11 @@ export async function runManagedShell(options: ManagedShellExecutionOptions & Ex
   if (options.watch) watchLog.info("watch started", { processId, ...(timeoutSec === undefined ? {} : { deadlineMs: Math.round(timeoutSec * 1000) }) });
   let releaseReason: keyof typeof TRANSFER_REASONS | undefined;
   if (foreground) {
+    // A Detach or a planned update that releases the hold owns the call from
+    // then on, also while an exited command lands. A later interrupt of the
+    // turn, which a planned update always sends, must not cut that landing.
+    const turnOwnership = new AbortController();
+    void foregroundHold?.released.then(() => turnOwnership.abort());
     let capTimer: ReturnType<typeof setTimeout> | undefined;
     let abortHandler: (() => void) | undefined;
     const clearTransferWait = (): void => {
@@ -208,7 +223,7 @@ export async function runManagedShell(options: ManagedShellExecutionOptions & Ex
       return withLanding({ content: "The bash invocation was interrupted before it transferred to the background.", outcome: "interrupted" }, (await managed.settlement).landing);
     }
     if (first === "exited") {
-      const settled = await managed.settlement;
+      const settled = await settleHeldCommand(managed, context.signal, turnOwnership);
       const foregroundOutput = settled.output.foreground;
       onForegroundSettled?.({ foreground: foregroundOutput, executionOutputTail: settledLandingOutput(settled.output.executionOutputTail, settled.landing) });
       if (!managed.isTracked()) await releaseSpool(foregroundOutput.kind === "bounded");

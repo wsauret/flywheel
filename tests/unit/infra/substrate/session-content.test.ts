@@ -162,8 +162,9 @@ describe("session content", () => {
     expect(formatFileSamples({ total: 5, samples: ["applied.ts", "refused.ts"] }, { kind: "mixed", audience: "client" }))
       .toBe("applied.ts, refused.ts, and 3 more files (expand this result)")
     expect(formatNotAppliedFiles(summarizeNotAppliedFiles(refusals.slice(0, 1))))
-      .toBe("Not applied, because the project also changed these files: blocked-0 (the project changed it)")
+      .toBe("Not applied to the project: blocked-0 (the project changed it)")
     expect(summarizeNotAppliedFiles([{ path: "x".repeat(10_000), reason: "changed" }])).toEqual({ total: 1, samples: [] })
+    expect(formatNotAppliedFiles({ total: 2851, samples: [] }, "client")).toBe("Not applied to the project: 2851 files (expand this result)")
     const largePath = { ...file, displayPath: "\"".repeat(5000) }
     const bounded = await buildMutationEvidence([{ kind: "applied", file: largePath }], content.stage)
     expect(bounded.samples).toEqual([])

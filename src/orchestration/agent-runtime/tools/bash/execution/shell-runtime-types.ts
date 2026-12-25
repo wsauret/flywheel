@@ -92,10 +92,9 @@ export type ManagedShellExecutionOptions = ShellCommandHold & {
 
 /** How a command that ran in a private project copy ended. */
 export interface ProjectMutationSettlement {
-  /** A person, an agent, or runtime teardown stopped the command, so its changes are discarded. */
-  readonly interrupted: boolean;
-  /** Cancels publication: the background-work signal, because the landing outlives the turn that launched the command. */
-  readonly signal: AbortSignal | undefined;
+  /** Aborts when a person, an agent, or runtime teardown ends the command. An abort before the landing discards every
+   *  change, and one during the landing stops it before the next file and keeps the files that already landed. */
+  readonly signal: AbortSignal;
   /** The command's settled output, where a write the mutation guard denied shows; empty when none was captured. */
   readonly output: string;
 }

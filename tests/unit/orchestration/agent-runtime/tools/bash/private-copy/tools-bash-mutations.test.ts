@@ -175,7 +175,7 @@ describe("bash tool: mutation commands", () => {
       fs.writeFileSync(path.join(root, "img.bin"), new Uint8Array([0x00, 0x03, 0x04]));
     });
 
-    const notApplied = [{ path: "edited.txt", reason: "the project deleted it" }, { path: "gone.txt", reason: "the command deleted it" }, { path: "img.bin", reason: "binary files are not merged" }];
+    const notApplied = [{ path: "edited.txt", reason: "the project deleted it" }, { path: "gone.txt", reason: "the command deleted it, but the project changed it" }, { path: "img.bin", reason: "the project also changed it, and binary files are not merged" }];
     expect(fs.existsSync(path.join(root, "edited.txt"))).toBe(false);
     expect(fs.readFileSync(path.join(root, "gone.txt"), "utf8")).toBe("still here\n");
     expect([...fs.readFileSync(path.join(root, "img.bin"))]).toEqual([0x00, 0x03, 0x04]);
@@ -484,7 +484,7 @@ describe("bash tool: mutation commands", () => {
     expect(fs.readFileSync(path.join(root, "b.txt"), "utf8")).toBe("P\n2\nC\n");
     expect(fs.readFileSync(path.join(root, "c.txt"), "utf8")).toBe("<<<<<<< project\ntheirs\n=======\nmine\n>>>>>>> command\n");
     expect(fs.readFileSync(path.join(root, "gone.txt"), "utf8")).toBe("still here\n");
-    const notApplied = [{ path: "gone.txt", reason: "the command deleted it" }];
+    const notApplied = [{ path: "gone.txt", reason: "the command deleted it, but the project changed it" }];
     expect(run.recorded.map(({ mutation }) => mutation.mutationEvidence)).toEqual([expect.objectContaining({ applied: 2, conflictMarkers: 1, notApplied: 1, samples: [{ kind: "applied", path: "b.txt" }, { kind: "applied", path: "c.txt", conflictMarkers: true }, { kind: "not_applied", ...notApplied[0] }] })]);
     expect(run.recorded).toEqual(unhanded.recorded.map(record => ({ ...record, mutation: { mutationEvidence: { ...record.mutation.mutationEvidence!, manifest: expect.objectContaining({ entries: record.mutation.mutationEvidence!.manifest.entries, root: expect.any(String) }) } } })));
     for (const notification of [...run.notifications, unhanded.notifications[0]]) {
@@ -567,7 +567,7 @@ describe("bash tool: mutation commands", () => {
     exit.resolve({ code: 0, signal: null, statusOf: "payload", ownership: "surrendered" });
     await settled(run.registry);
 
-    const notApplied = [{ path: "b.txt", reason: "the command deleted it" }];
+    const notApplied = [{ path: "b.txt", reason: "the command deleted it, but the project changed it" }];
     expect(fs.readFileSync(path.join(root, "a.txt"), "utf8")).toBe("mine a\n");
     expect(fs.readFileSync(path.join(root, "b.txt"), "utf8")).toBe("theirs\n");
     expect(run.recorded.map(({ mutation }) => mutation.mutationEvidence)).toEqual([expect.objectContaining({ applied: 1, notApplied: 1, samples: [{ kind: "applied", path: "a.txt" }, { kind: "not_applied", ...notApplied[0] }] })]);

@@ -14,6 +14,7 @@ import type { PrivateCopy, ProjectMutationLanding } from "./shell-runtime-types.
 import { createStderrTail, drainStderr, silentFailureStderr } from "./shell-stderr.js";
 import { armUnheldDeadline, NEVER_HELD, ranMs, type ProcessorTime } from "./processor-claims.js";
 import { Log } from "../../../../../infra/diagnostics/log.js";
+import { mergeAbortSignals } from "../../../../../infra/timing/abort.js";
 import { watchEndKey } from "../../../../../infra/substrate/events/watch-notices.js";
 import { formatWatchEnded } from "../../../../session/control/background-work/background-work-notifications.js";
 import { createWatchStream, type WatchLimiterState, type WatchOverLimit } from "./watch-stream.js";
@@ -107,8 +108,9 @@ interface ManagedCommandInput {
   /** Present for a command that runs in a private project copy, which lands
    *  once the command exits, before its result or completion exists. */
   readonly privateCopy?: PrivateCopy;
-  /** Cancels the landing. The landing outlives the turn that launched the
-   *  command, so this is the background-work lifetime. */
+  /** Cancels the landing beside this command's own interrupt and stop. The
+   *  landing can outlive the turn that launched the command, so this is the
+   *  background-work lifetime. */
   readonly landingSignal?: AbortSignal;
   /** Present for a watch: each complete line of the log reaches the agent as
    *  an event while the command runs (PI-AGENT-136). */
@@ -189,8 +191,9 @@ export interface ManagedCommand {
   stderrTail(): string;
   isTracked(): boolean;
   /** Ends a command its tool call still holds, for a turn that was
-   *  interrupted, and resolves once it has exited. Its landing, if any,
-   *  discards its changes. */
+   *  interrupted, and resolves once it has exited. Before the command's
+   *  landing it discards every change, and during the landing it stops it
+   *  before the next file. */
   interrupt(): Promise<void>;
   /** Registers the command with its registry once. A registry that refuses
    *  it leaves nothing to own the command, so the command ends first. */
@@ -200,8 +203,8 @@ export interface ManagedCommand {
    *  and nothing here kills the command, lands or deletes its copy, or
    *  publishes its completion. */
   handOver(request: CommandHandover): Promise<HandoverAnswer>;
-  /** Ends a tracked command as the runtime does. Its landing, if any,
-   *  discards its changes. */
+  /** Ends a tracked command as the runtime does, with the effect on its
+   *  landing that `interrupt` has. */
   stop(): void;
   /** Gives the running command to the presence another host in this process
    *  builds, and answers its container: the deadline, the tail, the landing,
@@ -273,11 +276,13 @@ function commandExit(end: Extract<ManagedCommandEnd, { kind: "exited" }>): Comma
 export function startManagedCommand(input: ManagedCommandInput): ManagedCommand {
   const { source, processId, description, logPath, startedAtMs, deadlineAtMs, registry, heldTime = NEVER_HELD } = input;
   const owned = "owned" in source ? source.owned : undefined;
-  // Set before every termination Flywheel requests for its own reasons (an
-  // interrupt, a stop, teardown, a refused registration), so the landing that
-  // follows the exit discards the command's edits. A hard deadline is not an
+  // Aborted before every termination Flywheel requests for its own reasons (an
+  // interrupt, a stop, teardown, a refused registration), so the landing
+  // discards every edit that has not landed. A hard deadline is not an
   // interrupt: its partial edits land, as a foreground timeout's do.
-  let interrupted = false;
+  const interruption = new AbortController();
+  // Set at the command's exit. An interrupt after it has only the landing left to cut.
+  let commandExited = false;
   let stoppedBy: BackgroundKillSource | undefined;
   // Set once another presence holds the command, in this process or in a
   // later build, so this one lands nothing either.
@@ -431,6 +436,7 @@ export function startManagedCommand(input: ManagedCommandInput): ManagedCommand 
     : source.observed;
   const settlement = (async (): Promise<ManagedSettlement> => {
     const end = await ended;
+    commandExited = true;
     clearDeadline();
     // A launch that died before the script ran leaves its reason on the
     // parent-side stderr, which can still be in the pipe after the exit.
@@ -444,7 +450,8 @@ export function startManagedCommand(input: ManagedCommandInput): ManagedCommand 
     // A command whose own exit no one recorded ended with a runtime that
     // died, as a crash ends one, so its changes are discarded as an
     // interrupt's are.
-    const landing = released ? undefined : await input.privateCopy?.land({ interrupted: interrupted || end.kind !== "exited", signal: input.landingSignal, output: shellObservation(description, output.foreground, true).text });
+    if (end.kind !== "exited") interruption.abort();
+    const landing = released ? undefined : await input.privateCopy?.land({ signal: mergeAbortSignals(interruption.signal, input.landingSignal), output: shellObservation(description, output.foreground, true).text });
     const displayOutput = settledLandingOutput(output.executionOutputTail, landing);
     if (!released && displayOutput !== output.executionOutputTail) emitTail?.(displayOutput);
     return { end, output, durationMs: ranMs(startedAtMs, heldTime, endedAtMs), evidence, ...(landing ? { landing } : {}) };
@@ -606,7 +613,7 @@ export function startManagedCommand(input: ManagedCommandInput): ManagedCommand 
           // owned one is this host's to stop and to hand over.
           ...(owned ? { kill: { run: (killedBy: BackgroundKillSource) => {
             stoppedBy = killedBy;
-            interrupted = true;
+            interruption.abort();
             if (watch !== undefined && watchOverLimit === undefined) log.info("watch stopped", { processId, stoppedBy: killedBy });
             watchHalted = true;
             wakeHoldWait?.();
@@ -618,7 +625,7 @@ export function startManagedCommand(input: ManagedCommandInput): ManagedCommand 
         });
         tracked = true;
       } catch (error) {
-        interrupted = true;
+        interruption.abort();
         stopTailer();
         if (owned) {
           try {
@@ -645,8 +652,8 @@ export function startManagedCommand(input: ManagedCommandInput): ManagedCommand 
       return answer;
     },
     async interrupt() {
-      interrupted = true;
-      if (!owned) return;
+      interruption.abort();
+      if (!owned || commandExited) return;
       try {
         await owned.terminate();
       } finally {

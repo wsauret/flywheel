@@ -64,12 +64,12 @@ export async function rebaseChange(change: CopyChange, context: RebaseContext): 
     if (error instanceof ContainedPathError) return notApplied("it is no longer a regular file");
     throw error;
   }
-  if (change.after === undefined) return theirs === undefined ? { kind: "present" } : notApplied("the command deleted it");
+  if (change.after === undefined) return theirs === undefined ? { kind: "present" } : notApplied("the command deleted it, but the project changed it");
   if (theirs === undefined && change.expected.kind === "file") return notApplied("the project deleted it");
   const project = theirs ?? EMPTY;
   const basePath = change.expected.kind === "file" ? join(context.baseRoot, change.path) : join(context.scratch, "empty");
   const base = change.expected.kind === "file" ? readFileSync(basePath) : EMPTY;
-  if ([base, project, change.after].some(bytes => bytes.subarray(0, BINARY_PROBE_BYTES).includes(0))) return notApplied("binary files are not merged");
+  if ([base, project, change.after].some(bytes => bytes.subarray(0, BINARY_PROBE_BYTES).includes(0))) return notApplied("the project also changed it, and binary files are not merged");
 
   mkdirSync(context.scratch, { recursive: true });
   const projectPath = join(context.scratch, "project");
@@ -83,7 +83,7 @@ export async function rebaseChange(change: CopyChange, context: RebaseContext): 
   if (merge.exitCode === null || merge.exitCode < 0 || merge.exitCode > 127) {
     // Git names only the scratch files and their labels, never a project path or its content.
     log.debug("git merge-file failed", { exitCode: merge.exitCode, stderr: merge.stderr.trim() });
-    return notApplied("the merge tool failed");
+    return notApplied("the project also changed it, and the merge tool failed");
   }
   const merged = readFileSync(projectPath);
   if (theirs !== undefined && merged.equals(theirs)) return { kind: "present" };

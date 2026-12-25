@@ -126,7 +126,7 @@ export function repositoryHarness() {
           const recordBeforeLanding = readFileSync(join(home, "copy.json"))
           const aBeforeLanding = readFileSync(join(isolated.context.executionCwd, "a.txt"))
           const landing = options.handover || options.legacy ? handedOverPrivateCopy({ home, context, spawnOwned: generation.spawnOwned, pool }) : isolated.privateCopy
-          const landed = await landing.land({ interrupted: options.interrupted ?? false, signal: undefined, output: executed.stdout + executed.stderr })
+          const landed = await landing.land({ signal: options.interrupted ? AbortSignal.abort() : new AbortController().signal, output: executed.stdout + executed.stderr })
           if (landed.report.includes("None of the command's changes were applied")) {
             expect(readFileSync(join(home, "copy.json"))).toEqual(recordBeforeLanding)
             expect(readFileSync(join(isolated.context.executionCwd, "a.txt"))).toEqual(aBeforeLanding)

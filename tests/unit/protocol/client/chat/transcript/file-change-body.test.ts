@@ -84,7 +84,7 @@ describe("file change body protocol", () => {
     ], async () => {})
     expect(summary).toMatchObject({ applied: 2, retainedFiles: 1, omissions: 2, added: 2, conflictMarkers: 1, notApplied: 1 })
     expect(conflictMarkersNotice(summary)).toBe("Flywheel added conflict markers where the project changed the same lines as the command: long.ts")
-    expect(notAppliedNotice(summary)).toBe("Not applied, because the project also changed these files: blocked (changed)")
+    expect(notAppliedNotice(summary)).toBe("Not applied to the project: blocked (changed)")
   })
 
   it("states the files a change does not list as part of all its files, also when a removed directory already counts them", async () => {
@@ -122,9 +122,9 @@ describe("file change body protocol", () => {
   })
 
   it("uses identical small notices and bounded shared remainders", () => {
-    expect(notAppliedNotice({ ...evidence, notApplied: 1, samples: [{ kind: "not_applied", path: "a.bin", reason: "binary files are not merged" }] })).toBe("Not applied, because the project also changed these files: a.bin (binary files are not merged)")
+    expect(notAppliedNotice({ ...evidence, notApplied: 1, samples: [{ kind: "not_applied", path: "a.bin", reason: "binary files are not merged" }] })).toBe("Not applied to the project: a.bin (binary files are not merged)")
     expect(conflictMarkersNotice({ ...evidence, conflictMarkers: 1, samples: [{ kind: "applied", path: "a.ts", conflictMarkers: true }] })).toBe("Flywheel added conflict markers where the project changed the same lines as the command: a.ts")
-    expect(notAppliedNotice({ ...evidence, notApplied: 5000, samples: [0, 1, 2].map(index => ({ kind: "not_applied", path: `${index}.ts`, reason: "changed" })) })).toBe("Not applied, because the project also changed these files: 0.ts (changed), 1.ts (changed), 2.ts (changed), and 4997 more not-applied files (expand this result)")
+    expect(notAppliedNotice({ ...evidence, notApplied: 5000, samples: [0, 1, 2].map(index => ({ kind: "not_applied", path: `${index}.ts`, reason: "changed" })) })).toBe("Not applied to the project: 0.ts (changed), 1.ts (changed), 2.ts (changed), and 4997 more not-applied files (expand this result)")
     expect(conflictMarkersNotice({ ...evidence, conflictMarkers: 5000, samples: [0, 1, 2].map(index => ({ kind: "applied", path: `${index}.ts`, conflictMarkers: true })) })).toBe("Flywheel added conflict markers where the project changed the same lines as the command: 0.ts, 1.ts, 2.ts, and 4997 more files")
   })
   // PI-INTERACTION-198: the header shows the summary in place of the detail, and opening shows the detail.

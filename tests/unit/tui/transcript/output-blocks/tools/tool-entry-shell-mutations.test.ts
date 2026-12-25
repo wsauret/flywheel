@@ -168,7 +168,7 @@ describe("shell mutation card", () => {
       // Both notices wrap at the card width, even inside a path, so the lines join without spaces before the match.
       const joined = (from: number) => folded.slice(from, from + 2).join("").replace(/\s+/g, "")
       const conflict = folded.findIndex((line) => line.includes("Flywheel added conflict markers"))
-      const refused = folded.findIndex((line) => line.includes("Not applied, because the project also changed these files:"))
+      const refused = folded.findIndex((line) => line.includes("Not applied to the project:"))
       expect(joined(conflict)).toContain("wheretheprojectchangedthesamelinesasthecommand:src/a.ts")
       expect(joined(refused)).toContain("src/c.bin(binaryfilesarenotmerged)")
       expect(spanColor(result, "Flywheel added conflict markers")?.equals(theme.warning)).toBe(true)

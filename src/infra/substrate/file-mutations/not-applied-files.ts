@@ -1,8 +1,8 @@
 import type { MutationEvidence } from "./mutation-evidence.js";
 
 /** A file whose change a mutating command made but Flywheel kept out of the
- *  project, with the plain reason a reader sees, such as "binary files are not
- *  merged". The project file stays as it was. */
+ *  project, with the plain reason a reader sees, such as "the project deleted
+ *  it". The project file stays as it was. */
 export interface NotAppliedFile {
   readonly path: string;
   readonly reason: string;
@@ -22,9 +22,10 @@ export interface FileSamplesSummary {
 export function formatFileSamples(summary: FileSamplesSummary, options: { kind?: "changed" | "not-applied" | "mixed"; audience?: "model" | "client" } = {}): string {
   const listed = summary.samples.join(", ");
   const remainder = summary.total - summary.samples.length;
+  if (remainder === 0) return listed;
   const destination = options.audience === "client" && (options.kind === "not-applied" || options.kind === "mixed") ? " (expand this result)" : "";
-  const kind = options.kind === "not-applied" ? "not-applied " : "";
-  return remainder === 0 ? listed : `${listed}${listed ? ", " : ""}and ${remainder} more ${kind}file${remainder === 1 ? "" : "s"}${destination}`;
+  const files = `file${remainder === 1 ? "" : "s"}${destination}`;
+  return listed ? `${listed}, and ${remainder} more ${options.kind === "not-applied" ? "not-applied " : ""}${files}` : `${remainder} ${files}`;
 }
 
 /** The changed items a one-line summary of `evidence` names: each removed directory once, in
@@ -68,8 +69,8 @@ export function summarizeNotAppliedFiles(files: readonly NotAppliedFile[], maxBy
   return summary;
 }
 
-/** Preserve the small-list notice wording. Samples are display metadata, not Undo authority. */
+/** Each file's reason states its cause, because the notice does not. Samples are display metadata, not Undo authority. */
 export function formatNotAppliedFiles(summary: NotAppliedFilesSummary, audience: "model" | "client" = "model"): string {
-  return `Not applied, because the project also changed these files: ${formatFileSamples({ total: summary.total, samples: summary.samples.map(file => `${file.path} (${file.reason})`) }, { kind: "not-applied", audience })}`;
+  return `Not applied to the project: ${formatFileSamples({ total: summary.total, samples: summary.samples.map(file => `${file.path} (${file.reason})`) }, { kind: "not-applied", audience })}`;
 }
 
