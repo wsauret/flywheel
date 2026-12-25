@@ -80,7 +80,7 @@ def test_prompt_image(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, target: s
         anchor = json.loads(source_line.split(b" = ", 1)[1][:-1])
         added = " Treat ${notCode()} as literal text."
     else:
-        anchor = baseline.splitlines(keepends=True)[0].decode()
+        anchor = next(line for line in baseline.splitlines(keepends=True) if baseline.count(line) == 1).decode()
         added = "A synthetic extra test instruction.\n"
     assert baseline.count(anchor.encode()) == 1
     file = tmp_path / "private.json"

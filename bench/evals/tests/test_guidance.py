@@ -5,6 +5,7 @@ native campaign writes, and the recorded events and diff that its scorer reads. 
 """
 
 import asyncio
+import fcntl
 import hashlib
 import json
 import os
@@ -848,6 +849,9 @@ def test_worker_requires_matching_pin_and_secret(
             execute_request(suite, selector, trial.artifacts)
     monkeypatch.setenv("FLYWHEEL_AUTH_SNAPSHOT", json.dumps(snapshot))
     capfd.readouterr()
+    # capfd captures in a file. On Linux the worker's own handle and the inherited one have separate positions in it, so
+    # without append they overwrite each other. The log of a real worker is a pipe.
+    fcntl.fcntl(1, fcntl.F_SETFL, fcntl.fcntl(1, fcntl.F_GETFL) | os.O_APPEND)
     result = execute_request(suite, selector, trial.artifacts)
     assert result["billed_usd"] == 0 and result["equivalent_usd"] == 0.25
     assert "synthetic-secret" not in str(result) + str(selector)
