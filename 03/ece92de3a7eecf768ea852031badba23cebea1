@@ -1,0 +1,18 @@
+docs/architecture.md
+  h_4b47e9e4a8b456 291,346-347
+src/infra/platform/files/sqlite-durability.ts
+  h_4b47e9e4a8b456 6-7,25-33,37
+tests/unit/infra/platform/files/sqlite-durability.test.ts
+  h_4b47e9e4a8b456 3,16-20,90-117
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "03ece92de3a7eecf768ea852031badba23cebea1",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
