@@ -1,0 +1,26 @@
+src/infra/providers/llm/access/model-listing.ts
+  h_4b47e9e4a8b456 228-231,253,263-264,619-624,641,648
+src/orchestration/app-service/auth/models/eligibility-preparation.ts
+  h_4b47e9e4a8b456 97-98,119-121,219,231,492
+src/orchestration/app-service/auth/models/login-settlement.ts
+  h_4b47e9e4a8b456 14,31
+src/orchestration/config/models/model-assignment-providers.ts
+  h_4b47e9e4a8b456 38-39,90
+tests/unit/infra/providers/llm/access/model-listing-supergrok.test.ts
+  h_4b47e9e4a8b456 200-204,212,219,224,240,243-268
+tests/unit/orchestration/app-service/auth/models/login-settlement.test.ts
+  h_4b47e9e4a8b456 22,27,54
+tests/unit/orchestration/app-service/eligibility-preparation-settlement.test.ts
+  h_4b47e9e4a8b456 89,92,108-109,114-115
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "170185dbecee1af5f1517751d1a54a27968ec6d0",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
