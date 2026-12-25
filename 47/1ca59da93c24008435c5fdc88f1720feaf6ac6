@@ -1,0 +1,63 @@
+docs/architecture-intent/substrate.md
+  h_4b47e9e4a8b456 140-144
+src/orchestration/app-service/project-state/worker/command-folds.ts
+  h_4b47e9e4a8b456 1-31,33-59,61-77
+  h_4b47e9e4a8b456 32,60
+tests/unit/orchestration/app-service/_project-state-worker-fixture.ts
+  h_4b47e9e4a8b456 50,103
+src/infra/substrate/projection/projection-fold-cache.ts
+  h_4b47e9e4a8b456 332-333
+  h_4b47e9e4a8b456 37-39,72-78,313,315-323,325-331,334-338,709-711,713,718-721,725-726,731-768,774-777,782,800
+src/orchestration/module-contract/module-seams.ts
+  h_4b47e9e4a8b456 1,78-79
+tests/unit/orchestration/app-service/project-state/worker/_project-state-recovery-lane-fixture.ts
+  h_4b47e9e4a8b456 108
+tests/unit/orchestration/app-service/project-state/worker/command-folds.test.ts
+  h_4b47e9e4a8b456 1-308
+tests/unit/infra/substrate/projection/projection-fold-cache.test.ts
+  h_4b47e9e4a8b456 125,594,637,684
+  h_4b47e9e4a8b456 9,152,290-295,311,362,395,407,414,496
+src/orchestration/app-service/project-state/worker/project-state-port.ts
+  h_4b47e9e4a8b456 35-42,63-64,84-101,108-113,133-136,171-185,188-189
+src/orchestration/modules/workflows/runs/run-record.ts
+  h_4b47e9e4a8b456 8,50-51,54,62-69
+src/orchestration/session/metadata/session-metadata-projection.ts
+  h_4b47e9e4a8b456 56,214-215
+src/orchestration/modules/workflows.ts
+  h_4b47e9e4a8b456 31,217
+tests/unit/orchestration/app-service/_served-project-state-fixture.ts
+  h_4b47e9e4a8b456 56
+src/orchestration/app-service/project-state/worker/project-state-worker.ts
+  h_4b47e9e4a8b456 38,69-70,224-225,228-235,238-240,308-319,342,369
+tests/unit/orchestration/app-service/project-state/project-execution-state.test.ts
+  h_4b47e9e4a8b456 54
+src/infra/substrate/projection/event-projection.ts
+  h_4b47e9e4a8b456 16,176-182,208-211,294-303,349-350,353,415,448-453,471,484-487,497-498,529,558-561,567-570,572-573,575-578
+  h_4b47e9e4a8b456 153-160,234-236,254-255,274,281-293,351-352,436,447,455-458,571,574
+tests/unit/infra/substrate/projection/event-projection-steps.test.ts
+  h_4b47e9e4a8b456 1-2,5-8,10-110,203-208,210-216,218-224,226-237
+  h_4b47e9e4a8b456 3-4,9,111-202,209,217,225
+src/orchestration/modules/workflows/history/final-cards.ts
+  h_4b47e9e4a8b456 110
+  h_4b47e9e4a8b456 3
+src/orchestration/session/metadata/workflow-membership.ts
+  h_4b47e9e4a8b456 24-27,29-30,51-59
+tests/unit/orchestration/app-service/project-state-worker-scheduler.test.ts
+  h_4b47e9e4a8b456 278-347
+  h_4b47e9e4a8b456 276-277
+docs/architecture.md
+  h_4b47e9e4a8b456 97
+tests/unit/infra/substrate/projection/projection-fold-cache-families.test.ts
+  h_4b47e9e4a8b456 113-114,116
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "471ca59da93c24008435c5fdc88f1720feaf6ac6",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
