@@ -1,0 +1,84 @@
+docs/architecture.md
+  h_4b47e9e4a8b456 602
+src/tui/child-viewer/child-session-body.tsx
+  h_4b47e9e4a8b456 11,48-49,154,171
+src/tui/child-viewer/child-session-viewer.tsx
+  h_4b47e9e4a8b456 12,77,165,193-195,256
+src/tui/components/composer/frame/composer-border-layout.ts
+  h_4b47e9e4a8b456 46-47,74,116-119,136
+src/tui/components/modal/help/modal-help-shortcuts.ts
+  h_4b47e9e4a8b456 103-105,133
+src/tui/hooks/composer/create-composer-border-layout.ts
+  h_4b47e9e4a8b456 102
+src/tui/shell/create-keyboard-handler.ts
+  h_4b47e9e4a8b456 13,41,55,94,183,188,192-196
+src/tui/shell/shell-composer.tsx
+  h_4b47e9e4a8b456 28,39,89
+src/tui/shell/terminal/project-shell.tsx
+  h_4b47e9e4a8b456 44,157-158,331
+src/tui/shell/terminal/terminal-shell.tsx
+  h_4b47e9e4a8b456 115,186-187
+src/tui/terminal/keymap/keymap.ts
+  h_4b47e9e4a8b456 40
+src/tui/transcript/output-blocks/agents/workflow-card.tsx
+  h_4b47e9e4a8b456 3,14,475-479,481
+src/tui/transcript/output-blocks/messages/thinking-block.tsx
+  h_4b47e9e4a8b456 78,81
+src/tui/transcript/output-blocks/messages/user-message-block.tsx
+  h_4b47e9e4a8b456 92
+src/tui/transcript/output-blocks/tools/diff-preview.tsx
+  h_4b47e9e4a8b456 256,477
+src/tui/transcript/output-blocks/tools/tool-entry.tsx
+  h_4b47e9e4a8b456 315-317,324-325
+src/tui/transcript/output-blocks/tools/tool-row.tsx
+  h_4b47e9e4a8b456 202,381,441,471
+src/tui/transcript/output-blocks/tools/tool-run-block.tsx
+  h_4b47e9e4a8b456 62
+src/tui/transcript/output-blocks/use-body-toggle.ts
+  h_4b47e9e4a8b456 1,4,7,13-14,19-30,33-35,58-60,66-72,81,112,115-121,132-133,144-145,156-157
+src/tui/transcript/output-window/create-output-scroll-controller.ts
+  h_4b47e9e4a8b456 27,89-97,105,109,131-135,246,328,429,468,564,600-614,788-802,887-888
+src/tui/transcript/output-window/output-window-scroll.ts
+  h_4b47e9e4a8b456 5,8,74-75,78-79,81-83,87,98-103,129-160,375-376,489
+src/tui/transcript/output-window/output-window.tsx
+  h_4b47e9e4a8b456 4,21,26,88-89,223-250,400,415,555
+src/tui/transcript/row-selection.ts
+  h_4b47e9e4a8b456 1-284
+src/workflows/docs/keys.md
+  h_4b47e9e4a8b456 81-82,127
+tests/unit/tui/child-viewer/child-session-viewer.test.tsx
+  h_4b47e9e4a8b456 17,115-135
+tests/unit/tui/components/composer/frame/prompt-border-fixtures.ts
+  h_4b47e9e4a8b456 31
+tests/unit/tui/components/composer/frame/prompt-border-layout.test.ts
+  h_4b47e9e4a8b456 19-27
+tests/unit/tui/components/modal/help/modal-help-shortcuts.test.ts
+  h_4b47e9e4a8b456 11,29
+tests/unit/tui/components/modal/help/modal-help.test.ts
+  h_4b47e9e4a8b456 81-82
+tests/unit/tui/components/workflow-card-inline.test.tsx
+  h_4b47e9e4a8b456 3,12,190-207
+tests/unit/tui/hooks/composer/create-composer-border-layout.test.ts
+  h_4b47e9e4a8b456 72-73
+tests/unit/tui/shell/keyboard-handler.test.ts
+  h_4b47e9e4a8b456 30,302-344
+tests/unit/tui/shell/terminal/terminal-shell.test.tsx
+  h_4b47e9e4a8b456 36,286-315
+tests/unit/tui/terminal/keymap/keymap.test.ts
+  h_4b47e9e4a8b456 54
+tests/unit/tui/transcript/output-window/output-window-row-selection.test.tsx
+  h_4b47e9e4a8b456 1-330
+tests/unit/tui/transcript/output-window/output-window-scroll.test.ts
+  h_4b47e9e4a8b456 3,6,8,49-50,54,101,108,119-128,130,132-135
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "06110e092a74e6991a6bda3b2390809073335a72",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
