@@ -47,7 +47,7 @@ export async function fixture(
   }) => Promise<void>) | undefined = undefined,
   rejectFullMetadataReads = false,
   continuesAtOpen = false,
-  options: { readonly commitWindow?: boolean } = {},
+  options: { readonly commitWindow?: boolean; readonly commandFolds?: Parameters<typeof createProjectStateService>[0]["commandFolds"] } = {},
 ) {
   const directory = mkdtempSync(join(tmpdir(), "state-worker-"))
   const path = join(directory, "events.sqlite")
@@ -100,6 +100,7 @@ export async function fixture(
     removeStagedContentStep: (nodes) => removeStagedContentStep(path, nodes),
     sharePromptText: sharedPromptTextWriter(path),
     sessions,
+    commandFolds: options.commandFolds ?? async function* () {},
     notifySessionChange: (change) => { for (const listener of sessionListeners) listener(change) },
     onStored: store.onStored,
     notifyStored: (events) => {

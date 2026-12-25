@@ -53,7 +53,7 @@ export function storedDeletionFacts() {
 /** The one workspace catalog: every session's metadata, for listing. A
  *  catch-up copies only the sessions its facts change, and a reader of a few
  *  sessions reads them through `sessionMetadataStateOf`. */
-export function createSessionMetadataProjection(reader: AsyncEventReadSurface): EventProjection<PerSessionMetadataState> {
+export function createSessionMetadataProjection(reader: AsyncEventReadSurface): PositionedEventProjection<PerSessionMetadataState> {
   return heldProjection(reader, "session-metadata", () => {
     const { moduleTypes } = storedDeletionFacts()
     return createEventProjection(reader, {
@@ -211,7 +211,8 @@ export async function recoverSessionMetadata(reader: AsyncEventReadSurface, sess
   return sessionMetadataStateOf(await recoverableMetadataProjection(reader).replay(), sessionId).sessions[sessionId] ?? null
 }
 
-function recoverableMetadataProjection(reader: AsyncEventReadSurface) {
+/** Every session's fields that survive the strict metadata boundary. */
+export function recoverableMetadataProjection(reader: AsyncEventReadSurface): PositionedEventProjection<PerSessionMetadataState> {
   return heldProjection(reader, "session-metadata-recovery", () => createEventProjection(reader, {
     name: "session-metadata-recovery",
     factTypes: SESSION_METADATA_FACT_TYPES,

@@ -35,6 +35,7 @@ import type { WorkerSelf } from "../../../../infra/process/workers/bun-worker-rp
 import { CAPACITY_WAIT_IN_FLIGHT_KIND } from "../../../session/control/capacity-wait-cell.js"
 import { createProjectStateScheduler, runProjectStatePort } from "./project-state-port.js"
 import { createProjectStateReads } from "./project-state-reads.js"
+import { commandFolds, prepareCommandFolds, type CommandFold } from "./command-folds.js"
 import { boundFact } from "../../../session/history/bounded-evidence.js"
 
 type GenerationRecovery = Extract<ProjectStateOperation, { kind: "generation.recover" }>
@@ -65,6 +66,8 @@ export interface ProjectStateServicePorts {
   /** Moves the inline prompt text of planned facts to the shared text store. */
   readonly sharePromptText: FactPassWriter
   readonly sessions: ProjectStateSessionsService
+  /** The held folds that `sessions` and the repairs replay, to prepare after the first answer. */
+  commandFolds(): AsyncIterable<CommandFold>
   /** The one owner of this store's conversation corrections (ARCH-SUBSTRATE-048). */
   readonly historyCorrection: HistoryCorrection
   notifySessionChange(change: SessionMetadataChange): void
@@ -218,11 +221,23 @@ export function createProjectStateService(ports: ProjectStateServicePorts) {
     }
   }
   scheduleRepairs()
+  const answered = Promise.withResolvers<void>()
+  const prepared = answered.promise.then(() => prepareCommandFolds(ports.commandFolds(), scheduler.whileIdle))
   let closing: Promise<void> | undefined
   return {
-    enqueue: scheduler.enqueue,
+    /** Settles when the preparation of the command folds ends, at the latest
+     *  before the close of the state ports. Never rejects. */
+    prepared,
+    enqueue(...request: Parameters<typeof scheduler.enqueue>): Promise<ProjectStateServed> {
+      const served = scheduler.enqueue(...request)
+      void served.then(() => { answered.resolve() })
+      return served
+    },
     close(): Promise<void> {
       closing ??= scheduler.close().then(async () => {
+        // A service that no request reached ends its preparation here, before the first step.
+        answered.resolve()
+        await prepared
         notificationFailures.end()
         unsubscribeSessions()
         try {
@@ -290,8 +305,18 @@ async function createWorkerProjectStateService(init: ProjectStateWorkerInit) {
     gate.owe((await owners.open(init.continues)).owed)
     writerLane.admitWritesThrough(gate.admission)
     const promptTextWriter = async () => (await import("../../../workspace-state/migrations/shared-prompt-text.js")).sharedPromptTextWriter(ownedPreparation.dbFile)
-    const readReport = reportStoreReads({ counter: readCounter, sessionKinds: () => catalogSessionKinds(projectionReader), role: "state", projectRoot: init.directories.projectRoot })
-    return createProjectStateService({
+    const readReport = reportStoreReads({
+      counter: readCounter,
+      // A replay of the cold catalog here runs outside the queue, and a step
+      // that needs the same fold would hold the queue until that replay ends.
+      sessionKinds: async () => {
+        await service.prepared
+        return catalogSessionKinds(projectionReader)
+      },
+      role: "state",
+      projectRoot: init.directories.projectRoot,
+    })
+    const service = createProjectStateService({
       reader,
       recover: async () => { gate.owe((await owners.claim(true)).owed) },
       owedRecoveries: gate.owed,
@@ -314,6 +339,7 @@ async function createWorkerProjectStateService(init: ProjectStateWorkerInit) {
         settle: async (examined) => (await promptTextWriter()).settle(examined),
       },
       sessions: owners.sessions,
+      commandFolds: () => commandFolds(projectionReader),
       historyCorrection,
       onStored: store.onStored,
       notifyStored: (events) => {
@@ -340,6 +366,7 @@ async function createWorkerProjectStateService(init: ProjectStateWorkerInit) {
         }
       },
     })
+    return service
   } catch (error) {
     try {
       await runtime?.dispose()

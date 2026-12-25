@@ -13,7 +13,7 @@ import { foldCacheSlot, type FoldCacheSlot } from "./projection-fold-cache.js"
 import type { CachedFold } from "./projection-fold-file.js"
 import { openProjectionPages, ProjectionPageError, type ProjectionPages } from "./projection-pages.js"
 import { createReadQueue } from "./read-queue.js"
-import { yieldToNextTask } from "../../process/task-scheduling.js"
+import { runToCompletion, yieldToNextTask } from "../../process/task-scheduling.js"
 import { NO_CONTENT, type ContentResolver } from "../runtime-facts/tool-content.js"
 
 interface ProjectionSeed<S> { state: S; position: number }
@@ -150,6 +150,14 @@ export function bindHeldKey<P extends object>(projection: P, key: string): void 
   heldKeyBinders.get(projection)?.(key)
 }
 
+/** What one step of a fold did. */
+interface FoldStep<S extends object> {
+  /** It read and folded one page, or it restored one unit of the saved fold and read nothing. */
+  readonly work: "page" | "restore"
+  /** The fold, once it reaches the position committed when the step read its page. */
+  readonly state: S | undefined
+}
+
 export interface PositionedEventProjection<S extends object> extends EventProjection<S> {
   /** Captured read ceiling, including facts outside the filter. */
   getReadPosition(): number
@@ -165,6 +173,13 @@ export interface PositionedEventProjection<S extends object> extends EventProjec
    *  position to `upperPosition`. A projection with a reset boundary can
    *  still read that boundary after a failed fold. */
   foldRead(pages: readonly ProjectionPage[], upperPosition: number): Promise<S>
+  /** Runs one bounded step after every earlier queued operation: it restores
+   *  one unit of the saved fold, or once none is left, reads and folds at most
+   *  one page. An owner that prepares a long fold runs other work between two
+   *  steps. A `replay` at any time restores the units and folds the pages that
+   *  are left. The steps restore a saved fold before the page that proves it,
+   *  so they can restore a stale one in vain, but never use it. */
+  foldPage(): Promise<FoldStep<S>>
 }
 
 /** Serves supplied pages to a catch-up. A retry from an earlier position,
@@ -190,6 +205,10 @@ export function createEventProjection<S extends object>(
   // commit in position order, so a read through a committed position is complete.
   let readPosition = 0
   let state = definition.initialState()
+  // True while `state` is the draft of a step that no reader holds, so the
+  // next step folds into it. A copy for each step would cost the whole state
+  // for each page.
+  let stepOwnsState = false
   let initialized = false
   // With `foldsPushedFacts`: the seq through which every fact of the aggregate
   // has been folded or proved irrelevant. Undefined until a read or a push proves one.
@@ -212,7 +231,9 @@ export function createEventProjection<S extends object>(
   let cache: FoldCacheSlot | undefined
   let pagesKey: string | undefined
   let savedPages: ProjectionPages | undefined
-  let cachedFold: CachedFold | undefined
+  // The saved fold until a page proves or refuses it. Its state is set once
+  // the steps have restored every unit.
+  let cachedFold: { readonly entry: CachedFold; readonly units: Generator<void, S | undefined>; state: S | undefined } | undefined
   let generation: number | undefined
 
   async function initialize(): Promise<void> {
@@ -230,7 +251,8 @@ export function createEventProjection<S extends object>(
         readPosition = savedPages.readPosition
       }
     } else {
-      cachedFold = cache?.load()
+      const entry = cache?.load()
+      if (cache && entry) cachedFold = { entry, units: cache.restore<S>(entry), state: undefined }
     }
     if (boundary) {
       let reset: number | undefined
@@ -249,12 +271,35 @@ export function createEventProjection<S extends object>(
       }
     }
     // A fold that a newer root supersedes is history this projection discards.
-    if (cachedFold && cachedFold.position < position) cachedFold = undefined
+    if (cachedFold && cachedFold.entry.position < position) cachedFold = undefined
     initialized = true
   }
 
   const readStoredPage: PageSource = (upperPosition, afterPosition, evidence) =>
     reader.readPage(scope, upperPosition, afterPosition, tolerant, content, evidence)
+
+  /** Restores one unit of the saved fold. False when none is left. */
+  function restoreUnit(): boolean {
+    if (!cachedFold || cachedFold.state) return false
+    const unit = cachedFold.units.next()
+    if (!unit.done) return true
+    // An entry that does not decode is discarded, so the fold starts from the first page.
+    if (unit.value) cachedFold.state = unit.value
+    else cachedFold = undefined
+    return true
+  }
+
+  // True when the last step ran a unit of the restore, and so read no page.
+  let stepRestored = false
+  // The end of its own page is the ceiling of a step's catch-up, so the
+  // step ends there with every fact through that position read.
+  let committedAtStep = 0
+  const readStepPage: PageSource = async (upperPosition, afterPosition, evidence) => {
+    const page = await readStoredPage(upperPosition, afterPosition, evidence)
+    committedAtStep = page.upperPosition
+    const end = page.continuationPosition
+    return end === null ? page : { ...page, upperPosition: end, continuationPosition: null }
+  }
 
   const requestSave = (): void => {
     reads.run(saveFold).catch((error: unknown) => log.debug("projection fold save failed", { projection, error: errorMessage(error) }))
@@ -301,6 +346,11 @@ export function createEventProjection<S extends object>(
 
   async function advance(pushedPosition: number | undefined, readNextPage: PageSource): Promise<S> {
     await initialize()
+    const step = readNextPage === readStepPage
+    if (step) {
+      stepRestored = restoreUnit()
+      if (stepRestored) return state
+    } else stepOwnsState = false
     let upperPosition = pushedPosition
     if (upperPosition !== undefined && upperPosition <= readPosition) return state
     const start = performance.now()
@@ -362,7 +412,7 @@ export function createEventProjection<S extends object>(
           readThrough = entry.position
           continue
         }
-        folded ??= definition.draft ? definition.draft(state) : state
+        folded ??= definition.draft && !stepOwnsState ? definition.draft(state) : state
         if (entry instanceof CorruptEventRowError) {
           // Supplied pages can hold a damaged row that this projection's own
           // strict read would refuse, so the fold refuses it the same way.
@@ -383,7 +433,7 @@ export function createEventProjection<S extends object>(
       while (true) {
         try {
           const fold = proving ? cachedFold : undefined
-          const page = await readNextPage(upperPosition, fold?.readPosition ?? afterPosition, proving ? { anchorAt: fold?.readPosition ?? readPosition } : undefined)
+          const page = await readNextPage(upperPosition, fold?.entry.readPosition ?? afterPosition, proving ? { anchorAt: fold?.entry.readPosition ?? readPosition } : undefined)
           upperPosition ??= page.upperPosition
           if (proving) {
             proving = false
@@ -394,13 +444,18 @@ export function createEventProjection<S extends object>(
             // can neither prove a fold nor let one be saved.
             if (!evidence) cache = undefined
             if (fold) {
-              const adopted = evidence && cache?.adopt<S>(fold, evidence)
-              if (!adopted) continue
+              const adopted = evidence && cache?.proves(fold.entry, evidence) ? fold.state ?? runToCompletion(fold.units) : undefined
+              if (!adopted) {
+                // The fold starts again below the page that refused the entry.
+                // A step has read its one page, so the next step starts it.
+                if (step) return state
+                continue
+              }
               state = adopted
-              position = fold.position
-              foldedPosition = fold.position
-              readPosition = fold.readPosition
-              readThrough = fold.readPosition
+              position = fold.entry.position
+              foldedPosition = fold.entry.position
+              readPosition = fold.entry.readPosition
+              readThrough = fold.entry.readPosition
             }
           }
           if (upperPosition <= readPosition) return state
@@ -413,6 +468,7 @@ export function createEventProjection<S extends object>(
           afterPosition = page.continuationPosition
         } catch (error) {
           if (!boundary || !await resetAfterFailure(boundary)) throw error
+          if (step) return state
           afterPosition = foldedPosition
           continue
         }
@@ -425,7 +481,10 @@ export function createEventProjection<S extends object>(
       })
       throw error
     } finally {
-      if (folded) state = folded
+      if (folded) {
+        state = folded
+        stepOwnsState = step
+      }
       position = foldedPosition
       readPosition = readThrough
     }
@@ -435,7 +494,8 @@ export function createEventProjection<S extends object>(
     if (count > 0) cache?.folded(count, foldMs, requestSave)
     if (count > 0 && savedPages && definition.pages) savedPages.save(position, readPosition, definition.pages.snapshot(state))
     if (fromPosition === 0 && count >= FULL_REPLAY_NOTABLE_EVENTS) log.info("projection catch-up done", { ...fields, durationMs: elapsed, fullReplay: true })
-    else logCompletion(log, "projection catch-up done", fields, { durationMs: elapsed, slowMs: SLOW_CATCHUP_MS })
+    // The owner of the steps records them as one unit of work.
+    else logCompletion(log, "projection catch-up done", fields, { durationMs: elapsed, slowMs: step ? Number.POSITIVE_INFINITY : SLOW_CATCHUP_MS })
     return state
   }
 
@@ -466,6 +526,7 @@ export function createEventProjection<S extends object>(
     // the write path, so any other fact must not cost a read.
     const events = "position" in input ? [input] : input
     return reads.run(async () => {
+      stepOwnsState = false
       retireFailedPages()
       if (definition.foldsPushedFacts) {
         await initialize()
@@ -494,12 +555,27 @@ export function createEventProjection<S extends object>(
   }
 
   const api: PositionedEventProjection<S> = {
-    getState: () => state,
+    getState: () => {
+      stepOwnsState = false
+      return state
+    },
     getPosition: () => position,
     getReadPosition: () => readPosition,
     replay: reads.read,
     apply,
     foldRead: (pages, upperPosition) => reads.run(() => catchUpToPosition(upperPosition, suppliedPages(pages, upperPosition))),
+    async foldPage() {
+      let step: FoldStep<S> = { work: "restore", state: undefined }
+      await reads.run(async () => {
+        await catchUpToPosition(undefined, readStepPage)
+        if (stepRestored) return state
+        const current = readPosition >= committedAtStep
+        if (current) stepOwnsState = false
+        step = { work: "page", state: current ? state : undefined }
+        return state
+      })
+      return step
+    },
   }
   heldKeyBinders.set(api, (key) => {
     if (definition.aggregatePrefix !== undefined) return

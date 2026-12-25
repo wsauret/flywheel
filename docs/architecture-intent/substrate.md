@@ -137,6 +137,11 @@ Not: A second writer connection for maintenance or for the executor.
 
 A read that the read Worker serves observes every commit acknowledged or announced before its request was sent, from one snapshot. Its answer carries no store head. The read Worker opens the store after the state Worker and closes before it.
 
+## ARCH-SUBSTRATE-060: The state Worker prepares its command folds in slices
+
+After it opens, the state Worker brings the folds that its commands read current in the background, one bounded page per queue turn, and a waiting client operation runs first.
+Because: A command that replayed a cold fold inside the queue held every commit and command behind it for up to 11.4 seconds.
+
 ## ARCH-SUBSTRATE-019: A local read is never older than the store at the call
 
 A read that the executor answers from its local window of committed facts is never older than a read of the store at the time of the call. A foreign commit, a notification gap, or a detached transport re-anchors the window, a read that the window cannot answer exactly goes to the store, and a closed transport ends the window.

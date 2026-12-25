@@ -6,6 +6,7 @@ import { join } from "node:path"
 import { Equal, HashMap, HashSet, Option } from "effect"
 import { Log } from "../../../../../src/infra/diagnostics/log.js"
 import { WORKER_GENERATION_BUDGETS } from "../../../../../src/infra/process/workers/bounded-worker-spawner.js"
+import { runToCompletion } from "../../../../../src/infra/process/task-scheduling.js"
 import { createEventProjection } from "../../../../../src/infra/substrate/projection/event-projection.js"
 import { asAsyncEventReadSurface, type AsyncEventReadSurface, type EventStoreAppend, type FactQuery, type StoredFact } from "../../../../../src/infra/substrate/store/event-store-types.js"
 import { attachProjectionFoldCache, openProjectionFoldCache, writesOnWorker, type FoldCacheSlot, type FoldSavePolicy } from "../../../../../src/infra/substrate/projection/projection-fold-cache.js"
@@ -121,7 +122,7 @@ test("an entry bound to a format version serves every build of that version and 
   }
   expect(await saveAt(slotOf("build-a", 1), { at: 1 })).toBe(true)
   const nextBuild = slotOf("build-b", 1)
-  expect(nextBuild.adopt(nextBuild.load()!, evidenceAt(1))).toEqual({ at: 1 })
+  expect(restoredFrom(nextBuild)).toEqual({ at: 1 })
   expect(slotOf("build-b", 2).load()).toBeUndefined()
   // A slot with no version never reads an entry bound to one.
   expect(cacheSlot(path, "build-a").load()).toBeUndefined()
@@ -148,7 +149,7 @@ test("a cache file of an older format is a miss, and its first write empties it 
   const reopened = new Database(path, { readonly: true })
   expect(reopened.query<{ user_version: number }, []>("pragma user_version").get()?.user_version).toBe(3)
   reopened.close()
-  expect(slot.adopt(slot.load()!, evidenceAt(1))).toEqual({ at: 1 })
+  expect(restoredFrom(slot)).toEqual({ at: 1 })
   const pages = () => cache.pages!("executor", KEY, 1, "tally:a")
   pages().save(1, async () => function* (writer) { return writer.put({ at: 1 }, []) })
   await published.promise
@@ -286,6 +287,12 @@ function saveAt<S extends object>(slot: FoldCacheSlot, state: S, readPosition = 
   return slot.save({ state, position: readPosition, readPosition, generation: 0, evidence: evidenceAt(readPosition), contended })
 }
 
+/** The state that a projection restores from the stored entry. */
+function restoredFrom<S extends object>(slot: FoldCacheSlot, readPosition = 1): S | undefined {
+  const fold = slot.load()!
+  return slot.proves(fold, evidenceAt(readPosition)) ? runToCompletion(slot.restore<S>(fold)) : undefined
+}
+
 /** HashMap and HashSet entries in one order, so that two equal collections
  *  built in different orders compare equal. */
 const sortedEntries = (collection: Iterable<unknown>): string[] => Array.from(collection, (entry) => JSON.stringify(entry)).sort()
@@ -301,7 +308,7 @@ test("Effect collections, shared references, and an own __proto__ key survive th
   opened.push(cache)
   const slot = cache.slot("executor", KEY)
   expect(await saveAt(slot, state)).toBe(true)
-  const restored = slot.adopt<typeof state>(slot.load()!, evidenceAt(1))!
+  const restored = restoredFrom<typeof state>(slot)!
   expect(restored.views).toEqual(views)
   expect(restored.views[0]!.buffer).toBe(restored.views[1]!.buffer)
   expect(Equal.equals(HashSet.make("x", "y"), restored.set)).toBe(true)
@@ -352,7 +359,7 @@ test("a state that spans many slices round-trips exactly, with every container k
   }
   const slot = cacheSlot()
   expect(await saveAt(slot, state)).toBe(true)
-  const restored = slot.adopt<typeof state>(slot.load()!, evidenceAt(1))!
+  const restored = restoredFrom<typeof state>(slot)!
   const comparable = (value: typeof state) => ({
     ...value,
     hashMap: sortedEntries(HashMap.map(value.hashMap, (entry) => ({ index: entry.index, set: sortedEntries(entry.set) }))),
@@ -385,7 +392,7 @@ test("a save yields to the event loop between the slices that it walks", async (
     compress.mockRestore()
   }
   expect(walkedIn.size).toBeGreaterThan(5)
-  expect(slot.adopt<{ rows: object }>(slot.load()!, evidenceAt(1))?.rows).toEqual(target)
+  expect(restoredFrom<{ rows: object }>(slot)?.rows).toEqual(target)
 })
 
 test("a contended save gives up between slices without writing, and a later save writes", async () => {
@@ -397,14 +404,14 @@ test("a contended save gives up between slices without writing, and a later save
   expect(slot.load()).toBeUndefined()
   expect(slot.accepts()).toBe(true)
   expect(await saveAt(slot, state)).toBe(true)
-  expect(slot.adopt(slot.load()!, evidenceAt(1))).toEqual(state)
+  expect(restoredFrom(slot)).toEqual(state)
 
   // A save of one slice holds the lane for no longer than a fold would.
   asked = 0
   const single = cacheSlot()
   expect(await saveAt(single, { at: 1 }, 1, () => { asked += 1; return true })).toBe(true)
   expect(asked).toBe(0)
-  expect(single.adopt(single.load()!, evidenceAt(1))).toEqual({ at: 1 })
+  expect(restoredFrom(single)).toEqual({ at: 1 })
 })
 
 test.each([
@@ -486,7 +493,7 @@ test("a state is refused for its build when its compressed bytes pass the cap, a
   const slot = cacheSlot()
   expect(await saveAt(slot, { text })).toBe(true)
   expect(slot.load()!.bytes.byteLength).toBeLessThan(1024 * 1024)
-  expect(slot.adopt<{ text: string }>(slot.load()!, evidenceAt(1))?.text).toBe(text)
+  expect(restoredFrom<{ text: string }>(slot)?.text).toBe(text)
 })
 
 test("a write never moves a fold of the same build back, and reports that it wrote nothing", async () => {
@@ -584,7 +591,7 @@ test("a thread whose host does the writes only reads the file", async () => {
     const slot = cache.slot("executor", KEY)
     const fold = slot.load()
     expect(fold?.readPosition).toBe(path === copied ? 1 : undefined)
-    if (fold) expect(slot.adopt(fold, { ...evidenceAt(1), generation: 1 })).toBeUndefined()
+    if (fold) expect(slot.proves(fold, { ...evidenceAt(1), generation: 1 })).toBe(false)
     expect(await saveAt(slot, { at: 2 }, 2)).toBe(false)
     await cache.close()
   }
@@ -627,7 +634,7 @@ test.each([
     other.exec("commit")
     expect(await saving).toBe(true)
   } finally { other.close() }
-  expect(slot.adopt(slot.load()!, evidenceAt(2))).toEqual({ at: 2 })
+  expect(restoredFrom(slot, 2)).toEqual({ at: 2 })
 })
 
 test.each([
@@ -674,6 +681,6 @@ test("a Worker that ends is replaced, and a cache that spent its Workers still r
   expect(warn).not.toHaveBeenCalled()
   expect(await saveAt(slot, { at: 9 }, 9)).toBe(false)
   expect(await saveAt(slot, { at: 9 }, 9)).toBe(false)
-  expect(slot.adopt(slot.load()!, evidenceAt(budget))).toEqual({ at: budget })
+  expect(restoredFrom(slot, budget)).toEqual({ at: budget })
   expect(warn.mock.calls).toEqual([["projection fold cache failed", { operation: "saveFold", error: expect.stringContaining("exhausted") }]])
 })

@@ -105,6 +105,7 @@ export function serveRecovery({ store, manager }: ReturnType<typeof laneFixture>
     pruneSupersededEvents: unexpected, pruneSupersededKeyedEvents: unexpected,
     eraseDeletedSessionsStep: unexpected, pruneSupersededStep: unexpected, incrementalVacuumStep: unexpected, sweepableContentOpen: unexpected, removeStagedContentStep: unexpected, sharePromptText: { rewrite: unexpected, settle: unexpected },
     sessions: createProjectStateSessionsService(manager),
+    async *commandFolds() {},
     historyCorrection: { corrected: async () => "clean" },
     notifySessionChange: () => {},
     onStored: store.onStored,

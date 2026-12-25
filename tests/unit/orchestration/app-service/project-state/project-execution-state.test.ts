@@ -51,6 +51,7 @@ function fixture() {
       settle: () => { throw new Error("unexpected move of prompt text") },
     },
     sessions,
+    async *commandFolds() {},
     notifySessionChange: (change) => receiveChange?.(change),
     onStored: store.onStored,
     notifyStored(events) {

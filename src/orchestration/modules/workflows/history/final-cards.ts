@@ -1,5 +1,6 @@
 import { Log } from "../../../../infra/diagnostics/log.js"
 import { durationMs } from "../../../../infra/diagnostics/operation-log.js"
+import { runToCompletion } from "../../../../infra/process/task-scheduling.js"
 import { foldCacheSlot } from "../../../../infra/substrate/projection/projection-fold-cache.js"
 import type { AsyncEventStateReadSurface, FoldAnchor, FoldEvidence } from "../../../../infra/substrate/store/event-store-types.js"
 import type { StoppedBy } from "../../../../protocol/runtime/app-service-types.js"
@@ -106,7 +107,7 @@ export function createFinalCards(reader: AsyncEventStateReadSurface, watch: Aggr
       const fold = slot?.load()
       if (slot === undefined || fold === undefined) return { kind: "none" }
       const evidence = await evidenceOf(scope, head)
-      const state = evidence && slot.adopt<FinalCardState>(fold, evidence)
+      const state = evidence && slot.proves(fold, evidence) ? runToCompletion(slot.restore<FinalCardState>(fold)) : undefined
       return state && state.stop === stopped ? accept(childId, state, scope) : { kind: "none" }
     },
 

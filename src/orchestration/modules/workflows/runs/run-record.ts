@@ -5,7 +5,7 @@ import { InvariantViolation } from "../../../../infra/guards/invariant.js"
 import { createPushFedView } from "../../../../infra/substrate/projection/push-fed-view.js"
 import type { WorkflowPlacements } from "../../../module-contract/module-seams.js"
 import { workflowRunOwner } from "../../../module-contract/module-catalog.js"
-import { heldProjection } from "../../../../infra/substrate/projection/projection-registry.js"
+import { heldProjection, pinHeldProjection } from "../../../../infra/substrate/projection/projection-registry.js"
 import { factTypes } from "../../../../infra/substrate/facts/event-registry.js"
 import { readRunDefinitionLineage } from "../../../../workflows/run/definition-provenance-projection.js"
 import { readWorkflowInputSeed } from "../../../../workflows/context-bundle/context-recovery.js"
@@ -47,14 +47,24 @@ const WORKFLOW_COMPLETED = "workflow.completed"
 const RUN_INDEX_FACT_TYPES = [...factTypes(WorkflowRunFactSchemas), WORKFLOW_COMPLETED]
 const RUN_INDEX_FACT_TYPE_SET: ReadonlySet<string> = new Set(RUN_INDEX_FACT_TYPES)
 
+const runIndexKey = (workflowId = "all") => `workflow-runs:${workflowId}`
+
 /** The run index of one workflow, or of every workflow without an id. */
 function runIndex(reader: AsyncEventReadSurface, workflowId?: string) {
-  return heldProjection(reader, `workflow-runs:${workflowId ?? "all"}`, () => createEventProjection(reader, {
+  return heldProjection(reader, runIndexKey(workflowId), () => createEventProjection(reader, {
     name: "workflow-runs",
     ...(workflowId === undefined ? {} : { aggregateId: `workflow:${workflowId}` }),
     factTypes: RUN_INDEX_FACT_TYPES,
     ...RUN_INDEX_FOLD,
   }))
+}
+
+/** The index of every run, kept for the reader's life. The indexes of single
+ *  workflows share its family, so reads of many workflows would evict it, and
+ *  its next read would fold every run again. */
+export function heldRunIndex(reader: AsyncEventReadSurface) {
+  pinHeldProjection(reader, runIndexKey())
+  return runIndex(reader)
 }
 
 /** One run that a parent session launched, as the index of every run holds it. */

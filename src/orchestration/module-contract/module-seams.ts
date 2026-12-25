@@ -1,3 +1,4 @@
+import type { PositionedEventProjection } from "../../infra/substrate/projection/event-projection.js"
 import type { ProjectDirectories, StartupDirectories } from "../../infra/platform/files/directory-authorities.js"
 import type { LauncherScope } from "../../infra/process-supervisor.js"
 import type { AsyncEventReadSurface, AsyncEventStateReadSurface, AsyncEventWriter, EventPayload, EventStoreAppend, GuardedEventStoreAppend, StoredFact } from "../../infra/substrate/store/event-store-types.js"
@@ -74,6 +75,8 @@ export interface ModuleWorkflowRuns {
   state(input: WorkflowWorkTarget): Promise<SessionListState>
   /** Where the workflows of `reader` sit in the session tree. */
   placements(reader: AsyncEventReadSurface): WorkflowPlacements
+  /** The held fold behind every `create` read that names no single workflow, kept for the reader's life. */
+  index(reader: AsyncEventReadSurface): Pick<PositionedEventProjection<object>, "foldPage">
   readonly accounting: {
     readonly factTypes: readonly string[]
     /** The workflow's aggregate and the session that launched it, or null for
