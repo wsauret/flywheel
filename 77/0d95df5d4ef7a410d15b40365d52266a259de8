@@ -1,0 +1,60 @@
+scripts/build-binary.ts
+  h_4b47e9e4a8b456 7,9,36,58-59,163-164,342-350
+scripts/trial-folder.ts
+  h_4b47e9e4a8b456 1-36
+src/cli/account-service/serve-retirement.ts
+  h_4b47e9e4a8b456 35-36,67-70
+src/cli/account-service/serve.ts
+  h_4b47e9e4a8b456 33,69-71,400,592
+src/cli/account-service/trial.ts
+  h_4b47e9e4a8b456 1-138
+src/cli/startup/startup.ts
+  h_4b47e9e4a8b456 26,150-155
+src/infra/platform/cli-subprocess.ts
+  h_4b47e9e4a8b456 31-37,45-47,49-57
+src/infra/platform/files/paths.ts
+  h_4b47e9e4a8b456 41-44,172-175,185-187,190-191
+src/infra/substrate/store/sqlite-event-store-core.ts
+  h_4b47e9e4a8b456 14,363
+src/orchestration/agent-runtime/request/prompt/prompt-baseline.ts
+  h_4b47e9e4a8b456 10,151-152,154
+src/orchestration/app-service/account/account-service-runtime.ts
+  h_4b47e9e4a8b456 412
+src/orchestration/app-service/account/installation/account-service-installation.ts
+  h_4b47e9e4a8b456 105-107,133
+src/orchestration/app-service/account/installation/account-service-registration.ts
+  h_4b47e9e4a8b456 42-44
+src/orchestration/app-service/account/serve-lifetime.ts
+  h_4b47e9e4a8b456 10-14
+src/orchestration/app-service/runtime-executable.ts
+  h_4b47e9e4a8b456 4,79-80,86
+src/orchestration/app-service/runtime/project-serving-lane.ts
+  h_4b47e9e4a8b456 17,22-28,42,57-65,156,158-163,165,168,175,180,182,203,206,231,233,253-255,270,301
+src/orchestration/modules/remote/pairing/remote-pairing-exchange.ts
+  h_4b47e9e4a8b456 29-31,34
+src/orchestration/modules/remote/remote-pairing-store.ts
+  h_4b47e9e4a8b456 4-5,25-27,29-35,39,41,128
+src/orchestration/workspace-state/migrations/shared-prompt-text.ts
+  h_4b47e9e4a8b456 13,51-55
+src/protocol/client/runtime/copy/runtime-fault-copy.ts
+  h_4b47e9e4a8b456 78-83
+src/protocol/installation.ts
+  h_4b47e9e4a8b456 3,12-14,17
+src/protocol/runtime/serve-handshake.ts
+  h_4b47e9e4a8b456 227
+src/workflows/definitions/installer.ts
+  h_4b47e9e4a8b456 8,19-20,22
+vscode/src/runtime/supervisor.ts
+  h_4b47e9e4a8b456 71,74-76
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "770d95df5d4ef7a410d15b40365d52266a259de8",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
