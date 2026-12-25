@@ -59,7 +59,8 @@ const entry = (label: string, body: string): string => `<system-reminder prompt-
 const replaced = (label: string, text: string): string => entry(label, `This replaces the "${label}" part of your system prompt.\n\n${text}`)
 const removed = (label: string): string => entry(label, `The "${label}" part of your system prompt no longer applies.`)
 const restored = (label: string): string => entry(label, `The "${label}" part of your system prompt is current again. Earlier updates to it no longer apply.`)
-const catalog = (...lines: string[]): string => entry("skill catalog", [`These entries of the "skill catalog" part of your system prompt changed. A "+" line is a new entry, a "~" line replaces the entry with its id, and a "-" line names an entry that was removed.`, ...lines].join("\n"))
+const catalog = (...lines: string[]): string => catalogEntry("Installed skills:", ...lines)
+const catalogEntry = (...lines: string[]): string => entry("skill catalog", [`These entries of the "skill catalog" part of your system prompt changed. A "+" line is a new entry, a "~" line replaces the entry with its id, and a "-" line names an entry that was removed.`, ...lines].join("\n"))
 
 /** A history that counts the messages that a walk over it visits. */
 class VisitedHistory extends Array<ConversationMessage> {
@@ -100,17 +101,20 @@ describe("a conversation's fixed system prompt", () => {
     expect(third).toEqual({ prompt: first.prompt, entries: [] })
   })
 
-  it("states the heading of a catalog that the prompt does not hold with its first lines, and only then", async () => {
+  it("states the heading of a catalog with each entry that brings text, because the heading says what the text is", async () => {
     const chat = conversation()
     chat.history.push(person("first"))
     await chat.request({ ...OPENING, skills: [] })
     const added = await chat.request({ ...OPENING, skills: [["team:review", "Review a diff"]] })
     const changed = await chat.request({ ...OPENING, skills: [["team:review", "Review a plan"]] })
+    await chat.request({ ...OPENING, skills: [["team:review", "Review a plan"], ["ship", "Publish work"]] })
+    const fewer = await chat.request({ ...OPENING, skills: [["team:review", "Review a plan"]] })
     const none = await chat.request({ ...OPENING, skills: [] })
 
-    expect(added.entries).toEqual([catalog("Installed skills:", "+ team:review: Review a diff")])
+    expect(added.entries).toEqual([catalog("+ team:review: Review a diff")])
     expect(changed.entries).toEqual([catalog("~ team:review: Review a plan")])
-    expect(none.entries).toEqual([catalog("- team:review")])
+    expect(fewer.entries).toEqual([catalogEntry("- ship")])
+    expect(none.entries).toEqual([catalogEntry("- team:review")])
   })
 
   it("states a removed part, and that a part is current again when it returns to the prompt's text", async () => {

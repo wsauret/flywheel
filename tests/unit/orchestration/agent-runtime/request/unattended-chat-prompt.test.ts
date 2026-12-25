@@ -100,9 +100,9 @@ async function request(purpose: AgentPurpose, { withoutChildren = false, enginee
 
 /** The skill ids of a system prompt's catalog, in order. */
 function catalog(parts: readonly { readonly text: string }[]): string[] {
-  const after = parts.map((part) => part.text).join("\n").split("Installed skills:\n")[1] ?? "";
+  const after = parts.map((part) => part.text).join("\n").split("Installed skills. ")[1] ?? "";
   const ids: string[] = [];
-  for (const row of after.split("\n")) {
+  for (const row of after.split("\n").slice(1)) {
     const id = /^- ([a-z0-9-]+): /.exec(row)?.[1];
     if (!id) break;
     ids.push(id);

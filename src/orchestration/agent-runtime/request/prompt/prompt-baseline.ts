@@ -28,7 +28,8 @@ export interface PromptBaselineStore {
 const MARKER = /^<system-reminder prompt-part="([^"\n]+)">\n/;
 const END = "\n</system-reminder>";
 
-/** The label of the prompt part that `content` updates, or undefined for text that is no update entry. */
+/** The label of the prompt part that the `turn-context` entry `content` updates, or undefined for an entry that is no
+ *  update. */
 export const promptUpdateLabel = (content: string): string | undefined => MARKER.exec(content)?.[1];
 
 const replacedHeading = (label: string): string => `This replaces the "${label}" part of your system prompt.\n\n`;
@@ -100,8 +101,8 @@ function replaceUpdate(label: string, fixed: string | undefined, current: string
 }
 
 /** The body of the entry that brings a `catalog` part from the lines that the model holds to its `current` lines, or
- *  undefined when the model holds them. The first entry of a part that the prompt does not hold also states the part's
- *  heading, which says what the lines are. */
+ *  undefined when the model holds them. An entry that brings text states the part's heading again, because the
+ *  heading says what the text is: without it, a model obeys third-party text that it reads inside Flywheel's reminder. */
 function catalogUpdate(label: string, fixed: string | undefined, current: string | undefined, stated: Stated | undefined): string | undefined {
   if (stated === undefined && current === fixed) return undefined;
   const held = catalogLines(fixed === undefined ? undefined : redactSecrets(fixed));
@@ -112,12 +113,11 @@ function catalogUpdate(label: string, fixed: string | undefined, current: string
     }
   }
   const next = catalogLines(current === undefined ? undefined : redactSecrets(current));
-  const lines = [
-    ...[...next].flatMap(([id, line]) => held.get(id) === undefined ? [`+ ${line}`] : held.get(id) === line ? [] : [`~ ${line}`]),
-    ...[...held.keys()].flatMap((id) => next.has(id) ? [] : [`- ${id}`]),
-  ];
-  const heading = fixed === undefined && stated === undefined && current !== undefined ? [current.slice(0, current.indexOf("\n"))] : [];
-  return lines.length === 0 ? undefined : [catalogHeading(label), ...heading, ...lines].join("\n");
+  const written = [...next].flatMap(([id, line]) => held.get(id) === undefined ? [`+ ${line}`] : held.get(id) === line ? [] : [`~ ${line}`]);
+  const removed = [...held.keys()].flatMap((id) => next.has(id) ? [] : [`- ${id}`]);
+  if (written.length === 0 && removed.length === 0) return undefined;
+  const heading = current === undefined || written.length === 0 ? [] : [current.slice(0, current.indexOf("\n"))];
+  return [catalogHeading(label), ...heading, ...written, ...removed].join("\n");
 }
 
 // ── The fixed prompt ─────────────────────────────────────────────
