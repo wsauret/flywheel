@@ -5,7 +5,7 @@ import { join, resolve } from "node:path"
 import type { StoredFact } from "../../src/infra/substrate/store/event-store-types.js"
 import { configureSqliteEventStore } from "../../src/infra/substrate/store/sqlite-event-store-core.js"
 import { resolveEventStoreDbFile } from "../../src/infra/platform/files/paths.js"
-import { WORKSPACE_STATE_EPOCH } from "../../src/orchestration/workspace-state/workspace-state-generation.js"
+import { CREATED_STATE_EPOCH } from "../../src/orchestration/workspace-state/workspace-state-generation.js"
 
 export const SESSION_SUMMARY_FIXTURE_FACT_TYPES = [
   "budget.process.started",
@@ -124,7 +124,7 @@ export function createSessionSummaryHistoryFixture(projectRoot: string): Session
         )
         position++
       }
-      db.exec(`pragma user_version = ${WORKSPACE_STATE_EPOCH}`)
+      db.exec(`pragma user_version = ${CREATED_STATE_EPOCH}`)
     }).immediate()
   } finally {
     db.close()

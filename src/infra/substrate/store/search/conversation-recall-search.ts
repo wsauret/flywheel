@@ -1,5 +1,5 @@
 import type { Database } from "bun:sqlite"
-import { CONVERSATION_FTS_TABLE } from "./conversation-fts.js"
+import { CONVERSATION_FTS_TABLE } from "../conversation-fts.js"
 
 /** The words of a ranked conversation's snippet. A session list shows it on one line, so the window stays short and
  *  `conversationSnippet` starts it `CONVERSATION_SNIPPET_LEAD` words before the first match; a 32-token window put a

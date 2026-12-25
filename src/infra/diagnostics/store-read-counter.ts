@@ -12,8 +12,9 @@ export const READ_WINDOW_SESSION_LIMIT = 1_000
 
 interface ReadTotal {
   rows: number
-  /** The length of the stored text, which is its byte count except for characters outside ASCII. Real history
-   *  measured 0.1% more bytes, and an exact count makes the counter three times as slow on every read. */
+  /** For content rows, the exact bytes of their texts, which the store holds beside each text. For fact rows, the
+   *  length of the stored payload, which is its byte count except for characters outside ASCII. Real history measured
+   *  0.1% more bytes, and an exact count makes the counter three times as slow on every read. */
   bytes: number
 }
 
@@ -54,7 +55,8 @@ interface CountedRow {
 export interface StoreReadCounter {
   /** `scoped` files each row under its session: the read named an aggregate or a session. */
   facts(rows: readonly CountedRow[], scoped: boolean): void
-  content(sessionId: string, kind: keyof ScopeReads["content"], content: string): void
+  /** `bytes` is the size of the row's text, whichever form the store holds. */
+  content(sessionId: string, kind: keyof ScopeReads["content"], bytes: number): void
   /** Runs `read` without a count of the fact rows that it reads, for a read that only serves the report of the
    *  counts. Reads that run beside it still count. */
   uncounted<T>(read: () => Promise<T>): Promise<T>
@@ -71,9 +73,9 @@ function emptyScope(): ScopeReads {
   return { families: new Map(), content: { text: { rows: 0, bytes: 0 }, node: { rows: 0, bytes: 0 } }, aggregateFamilies: new Set(), newestLimitMs: Infinity }
 }
 
-function add(total: ReadTotal, text: string): void {
+function add(total: ReadTotal, bytes: number): void {
   total.rows += 1
-  total.bytes += text.length
+  total.bytes += bytes
 }
 
 export function createStoreReadCounter(): StoreReadCounter {
@@ -115,13 +117,13 @@ export function createStoreReadCounter(): StoreReadCounter {
         previous = row
         for (const age of ages) {
           if (now - row.timestamp >= age.limitMs) continue
-          add(age, row.payload)
+          add(age, row.payload.length)
           if (age.limitMs < scope.newestLimitMs) scope.newestLimitMs = age.limitMs
           break
         }
       }
     },
-    content: (sessionId, kind, content) => add(sessionScope(sessionId).content[kind], content),
+    content: (sessionId, kind, bytes) => add(sessionScope(sessionId).content[kind], bytes),
     uncounted: (read) => uncounted.run(true, read),
     sessionIds: () => [...sessions.keys()],
     take() {

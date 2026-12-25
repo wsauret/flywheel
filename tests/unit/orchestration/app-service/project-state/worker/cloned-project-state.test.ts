@@ -23,7 +23,7 @@ import { tryOpenConversationTree } from "../../../../../../src/orchestration/ses
 import { SAVED_WORK_IN_FLIGHT_KIND, writeSavedWork } from "../../../../../../src/orchestration/session/control/saved-work.js"
 import { USAGE_SETTLEMENT_IN_FLIGHT_KIND } from "../../../../../../src/orchestration/session/history/usage-settlement.js"
 import { buildChatExecutionDirectoryMoved } from "./_cloned-project-fixture.js"
-import { WORKSPACE_STATE_EPOCH } from "../../../../../../src/orchestration/workspace-state/workspace-state-generation.js"
+import { CREATED_STATE_EPOCH } from "../../../../../../src/orchestration/workspace-state/workspace-state-generation.js"
 import { testDirectories } from "../../../../../helpers/directories.js"
 import { resumeDispatch } from "../../../../../fixtures/runtime-supervisor-fixtures.js"
 import { openProjectState } from "../../../../../helpers/project-recovery.js"
@@ -47,7 +47,7 @@ async function copyOf(source: ReturnType<typeof laneFixture>) {
   await snapshotEventStore(resolveEventStoreDbFile(source.directories.projectRoot), dbFile)
   // The fixture opens a bare store. A served project's store carries its epoch.
   using db = new Database(dbFile)
-  db.exec(`pragma user_version = ${WORKSPACE_STATE_EPOCH}`)
+  db.exec(`pragma user_version = ${CREATED_STATE_EPOCH}`)
   return testDirectories(projectRoot)
 }
 

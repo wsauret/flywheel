@@ -10,8 +10,9 @@ import * as fs from "node:fs"
 import * as os from "node:os"
 import * as path from "node:path"
 import { resolveEventStoreDbFile } from "../../../../src/infra/platform/files/paths.js"
+import { createSqliteEventInserter } from "../../../../src/infra/substrate/store/sqlite-event-store-core.js"
 import { prepareWorkspaceState } from "../../../../src/orchestration/workspace-state/workspace-state.js"
-import { WORKSPACE_STATE_EPOCH } from "../../../../src/orchestration/workspace-state/workspace-state-generation.js"
+import { CREATED_STATE_EPOCH } from "../../../../src/orchestration/workspace-state/workspace-state-generation.js"
 import { testDirectories } from "../../../helpers/directories.js"
 import type { ProjectDirectories } from "../../../../src/infra/platform/files/directory-authorities.js"
 
@@ -31,6 +32,24 @@ function prepareAndRelease(directories: ProjectDirectories): void {
   prepareWorkspaceState(directories).generation.release()
 }
 
+/** A project whose store was cut with a log: the main file states `epoch`, and
+ *  `write` runs in WAL mode. */
+function stoppedStore(epoch: number, write: (db: Database) => void) {
+  const directories = makeWorkspace()
+  const dbFile = resolveEventStoreDbFile(directories.projectRoot)
+  fs.mkdirSync(path.dirname(dbFile))
+  const source = path.join(directories.projectRoot, "source.sqlite")
+  const db = new Database(source)
+  try {
+    db.exec(`pragma user_version = ${epoch}; pragma journal_mode = wal`)
+    write(db)
+    for (const suffix of ["", "-wal", "-shm"]) fs.copyFileSync(source + suffix, dbFile + suffix)
+  } finally {
+    db.close()
+  }
+  return { directories, dbFile }
+}
+
 function readEpoch(dbFile: string): number {
   const db = new Database(dbFile, { readonly: true })
   try {
@@ -42,27 +61,30 @@ function readEpoch(dbFile: string): number {
 }
 
 describe("the generation epoch probe", () => {
-  it.each([false, true])("classifies a tool content table whose current column exists only in WAL: %s", (current) => {
-    const directories = makeWorkspace()
-    const dbFile = resolveEventStoreDbFile(directories.projectRoot)
-    fs.mkdirSync(path.dirname(dbFile))
-    const source = path.join(directories.projectRoot, "source.sqlite")
-    const db = new Database(source)
-    try {
-      db.exec(`pragma user_version = ${WORKSPACE_STATE_EPOCH}; pragma journal_mode = wal`)
+  // The epoch of the main file, and the epoch that the log states.
+  it.each([[2, 2], [3, 3], [2, 3]].flatMap(([main, log]) => [false, true].map((current) => ({ main: main!, log: log!, current }))))("classifies a store of epoch $main, and $log in its log, whose current tool content column exists only in the log: $current", ({ main, log, current }) => {
+    const { directories, dbFile } = stoppedStore(main, (db) => {
       db.exec("create table tool_content(session_id text, sha256 text, content text, bytes integer, primary key(session_id, sha256))")
       if (current) db.exec("alter table tool_content add column session_content_node integer not null default 0")
-      for (const suffix of ["", "-wal", "-shm"]) fs.copyFileSync(source + suffix, dbFile + suffix)
-    } finally {
-      db.close()
-    }
+      db.exec(`pragma user_version = ${log}`)
+    })
     if (current) {
       expect(() => prepareAndRelease(directories)).not.toThrow()
+      expect(readEpoch(dbFile)).toBe(log)
     } else {
       const before = fs.readFileSync(`${dbFile}-shm`)
       expect(() => prepareAndRelease(directories)).toThrow("Move the .flywheel folder")
       expect(fs.readFileSync(`${dbFile}-shm`)).toEqual(before)
     }
+  })
+
+  it("opens a store whose main file is whole and whose log alone raised the epoch", () => {
+    const { directories, dbFile } = stoppedStore(2, (db) => {
+      createSqliteEventInserter(db)
+      db.exec("pragma wal_checkpoint(truncate); pragma user_version = 3")
+    })
+    expect(() => prepareAndRelease(directories)).not.toThrow()
+    expect(readEpoch(dbFile)).toBe(3)
   })
 
   it("classifies a WAL store whose stale shm blocks a readonly open instead of refusing the workspace", () => {
@@ -97,7 +119,7 @@ describe("the generation epoch probe", () => {
     // Admission reads the main file without opening stale sidecars. The
     // first write-capable open of the admitted store can then recover them.
     expect(() => prepareAndRelease(directories)).not.toThrow()
-    expect(readEpoch(dbFile)).toBe(WORKSPACE_STATE_EPOCH)
+    expect(readEpoch(dbFile)).toBe(CREATED_STATE_EPOCH)
   })
 
   it("opens a store whose checkpoint was cut after its first page", () => {

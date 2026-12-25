@@ -11,7 +11,7 @@ import {
   recallSnippet,
   typedWordIsPrefix,
   type RankedRecallRow,
-} from "../../../infra/substrate/store/conversation-recall-search.js"
+} from "../../../infra/substrate/store/search/conversation-recall-search.js"
 import {
   parseRecallTime,
   recallUntilExclusive,

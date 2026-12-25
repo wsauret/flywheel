@@ -4,7 +4,7 @@ import * as os from "node:os"
 import * as path from "node:path"
 
 import { contentEvidence } from "../../../src/infra/substrate/runtime-facts/content-evidence"
-import { searchConversationRecall } from "../../../src/infra/substrate/store/conversation-recall-search"
+import { searchConversationRecall } from "../../../src/infra/substrate/store/search/conversation-recall-search"
 import { asAsyncEventReadSurface, type LocalSqliteEventStore } from "../../../src/infra/substrate/store/event-store-types"
 import { acquireConversationSearchIndex } from "../../../src/infra/substrate/store/conversation-fts"
 import { createSqliteEventStore } from "../../../src/infra/substrate/store/sqlite-event-store"

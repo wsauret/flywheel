@@ -9,14 +9,16 @@ import type { StoreReadCounter } from "../../diagnostics/store-read-counter.js"
 import { readSessionContentTextSync } from "../session-content.js"
 import { namesSharedText } from "../runtime-facts/shared-text/shared-text-facts.js"
 import { sharedTextRestorer } from "../runtime-facts/shared-text/shared-text-store.js"
+import { contentReader } from "./packed-content.js"
 // The typed read surface is the single definition of how the event substrate is
 // read. Every store connection (writable or read-only) builds its query side
 // from here, so a SQL / ORDER-BY / index change can't silently diverge the
 // live and replay read paths. Every fact leaves here in the version that
 // readers know, with its shared text restored and verified (ARCH-SUBSTRATE-055).
 // `counter` counts each fact row and content row that it returns
-// (ARCH-SUBSTRATE-058). A fact row counts as it is stored. A shared text does
-// not count: it belongs to no session, so its reads say nothing about what the
+// (ARCH-SUBSTRATE-058). A fact row counts as it is stored, and a content row
+// with the bytes of its text (ARCH-SUBSTRATE-063). A shared text does not
+// count: it belongs to no session, so its reads say nothing about what the
 // history of a session still serves.
 export function createSqliteEventReadSurface(db: Database, counter?: StoreReadCounter): EventStoreReadSurface {
   interface SqlParameters { [name: string]: string | number }
@@ -196,9 +198,7 @@ export function createSqliteEventReadSurface(db: Database, counter?: StoreReadCo
     "select * from event indexed by event_aggregate_type_position_idx where aggregate_id = $aggregateId and type = $type order by position desc limit 1",
   )
 
-  const selectToolContent = db.query<{ content: string }, { $sessionId: string; $sha256: string }>(
-    "select content from tool_content where session_id = $sessionId and sha256 = $sha256",
-  )
+  const readContent = contentReader(db)
 
   const restore = sharedTextRestorer(db)
 
@@ -215,20 +215,18 @@ export function createSqliteEventReadSurface(db: Database, counter?: StoreReadCo
   }
 
   function resolveToolContent(sessionId: string, sha256: string): string | null {
-    const row = selectToolContent.get({ $sessionId: sessionId, $sha256: sha256 })
+    const row = readContent(sessionId, sha256)
     if (!row) return null
-    counter?.content(sessionId, "text", row.content)
-    return row.content
+    counter?.content(sessionId, "text", row.bytes)
+    return row.text
   }
 
   // oxlint-disable-next-line anti-slop/no-unknown-returns -- boundary: preserve malformed immutable storage values for shared validation and unavailable-evidence results.
   function readSessionContentNode(sessionId: string, sha256: string): unknown | null {
-    const row = db.query<{ content: string } | null, { $sessionId: string; $sha256: string }>(
-      "select content from tool_content where session_id = $sessionId and sha256 = $sha256 and session_content_node = 1",
-    ).get({ $sessionId: sessionId, $sha256: sha256 })
-    if (!row) return null
-    counter?.content(sessionId, "node", row.content)
-    try { return JSON.parse(row.content) } catch { return row.content }
+    const row = readContent(sessionId, sha256)
+    if (!row?.node) return null
+    counter?.content(sessionId, "node", row.bytes)
+    try { return JSON.parse(row.text) } catch { return row.text }
   }
 
   function readInFlight(sessionId: string, kind: string | readonly string[], keyPrefix?: string): InFlightRecord[] {

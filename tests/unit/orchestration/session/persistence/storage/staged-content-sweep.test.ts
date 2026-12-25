@@ -10,6 +10,7 @@ import { createRuntimeEventStore, type RuntimeEventStore } from "../../../../../
 import { admitStagedContentSweep, removeStagedContentStep, sweepStagedContent, type StagedContentWriter } from "../../../../../../src/orchestration/session/persistence/storage/staged-content-sweep"
 import { acquireProjectStateGeneration, type SharedProjectStateLease } from "../../../../../../src/orchestration/workspace-state/project-state-lease"
 import { temporaryDirectories } from "../../../../../helpers/directories"
+import { contentForms, DAMAGED_CONTENT, storeFrames } from "../../../../../helpers/stored-content"
 
 const temporaryDirectory = temporaryDirectories()
 let projectRoot: string
@@ -86,7 +87,7 @@ describe("the sweep of staged content", () => {
     expect(recorded.payloads).toHaveLength(1)
   })
 
-  test("keeps what an in-flight cell or live staged content reaches through other held nodes", async () => {
+  test.each(["text", "blob"])("keeps what an in-flight cell or live staged content reaches through other held nodes that are stored as %s", async (form) => {
     // As a file-mutation plan: a cell names a manifest, whose records name the tree of each item.
     const item = planSessionContent(longText("item"))
     const plan: SessionContentNodeRow[] = [...item.nodes]
@@ -96,6 +97,11 @@ describe("the sweep of staged content", () => {
     await stage([...plan, ...named.nodes.slice(0, -1), ...unnamed], 1)
     await stage(named.nodes.slice(-1), 2)
     await store.putInFlight("s", "file.mutation", "operation", { plan: manifest })
+    {
+      using db = new Database(dbPath)
+      if (form === "blob") storeFrames(db)
+      expect(new Set(contentForms(db).map((row) => row.form))).toEqual(new Set([form]))
+    }
 
     expect((await sweep()).nodes).toBe(unnamed.length)
     expect(isStored([...plan, ...named.nodes])).toEqual(all([...plan, ...named.nodes]))
@@ -104,6 +110,29 @@ describe("the sweep of staged content", () => {
     await store.dropInFlight("s", "file.mutation", "operation")
     await sweep(writer({ liveContentStagers: async () => ({ open: store.openId, generations: [3] }) }))
     expect(isStored([...plan, ...named.nodes])).toEqual(none([...plan, ...named.nodes]))
+  })
+
+  test.each(DAMAGED_CONTENT)("over a named index that holds %s removes no node of its session, and an unnamed one blocks nothing", async (_name, damaged) => {
+    using recorded = recordedSweeps()
+    const named = planSessionContent(longText("named by a cell"))
+    const unnamed = planSessionContent(longText("unnamed"))
+    const kept = [...named.nodes, ...unnamed.nodes].map(({ sha256 }) => sha256)
+    await stage([...named.nodes, ...unnamed.nodes], 1)
+    await stage(unnamed.nodes, 1, "other")
+    await store.putInFlight("s", "file.mutation", "operation", { plan: named.reference })
+    using db = new Database(dbPath)
+    const damage = db.query("update tool_content set content = ? where session_id = ? and sha256 = ?")
+    damage.run(damaged, "s", named.reference.root)
+    damage.run(damaged, "other", unnamed.reference.root)
+
+    expect((await sweep()).nodes).toBe(unnamed.nodes.length)
+    expect(contentForms(db).map(({ sha256 }) => sha256).sort()).toEqual(kept.sort())
+    expect(recorded.payloads).toEqual([expect.objectContaining({ nodes: unnamed.nodes.length, sessions: 1, damagedSessions: 1, complete: true })])
+
+    // Nothing names the damaged index any more, so what it held is in no doubt.
+    await store.dropInFlight("s", "file.mutation", "operation")
+    expect((await sweep()).nodes).toBe(kept.length)
+    expect(contentForms(db)).toEqual([])
   })
 
   test("keeps content that was staged again or proven after the plan, and records only the sessions that lost content", async () => {

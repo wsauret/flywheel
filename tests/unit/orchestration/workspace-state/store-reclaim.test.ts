@@ -19,6 +19,7 @@ import { withEventStore } from "../../../../src/infra/substrate/store/with-event
 import { createSessionManager } from "../../../../src/orchestration/session/manager.js"
 import { finalizeTestSessionDeletion } from "../session/_session-manager-fixtures.js"
 import { promptFixed, section, sharedTextOf, storeInline } from "../../../helpers/shared-prompt-facts.js"
+import { contentForms, storeFrames } from "../../../helpers/stored-content.js"
 import { POSIX_FILE_MODES } from "../../../helpers/posix-modes.js"
 import { canonicalTestDirectory, temporaryDirectories, testDirectories } from "../../../helpers/directories.js"
 
@@ -174,6 +175,32 @@ describe("the rebuild", () => {
     expect(await reclaimStoreExclusively(projectRoot)).toMatchObject({ outcome: { kind: "reclaimed" }, sharedPrompts: { rows: 0 } })
     expect(stored()).toEqual(shared)
     expect(await promptsOf()).toBe(before)
+  })
+
+  test("keeps state generation 3, and each frame of a content that a fact names", async () => {
+    const { projectRoot, dbPath } = olderProject()
+    const named = planSessionContent("an image that a fact names ".repeat(20_000))
+    await withEventStore(projectRoot, (store) => {
+      store.stageSessionContentNodes("kept", named.nodes)
+      store.append({ aggregateId: "session:kept", sessionId: "kept", type: "test.named", version: 1, actor: "flywheel", timestamp: 1, payload: { part: { type: "image_reference", mediaType: "image/png", content: named.reference } } })
+    })
+    const stored = () => {
+      using db = new Database(dbPath)
+      return { epoch: db.query("pragma user_version").get(), forms: contentForms(db) }
+    }
+    {
+      using db = new Database(dbPath)
+      storeFrames(db)
+      db.exec("pragma user_version = 3")
+    }
+    expect(named.nodes.length).toBeGreaterThan(1)
+
+    expect((await reclaimStoreExclusively(projectRoot)).outcome.kind).toBe("reclaimed")
+
+    expect(stored()).toEqual({ epoch: { user_version: 3 }, forms: named.nodes.map(({ sha256 }) => ({ sha256, form: "blob" })) })
+    await withEventStore(projectRoot, (store) => {
+      expect(store.toolContent.resolveSessionContent("kept", named.reference)).toBe("an image that a fact names ".repeat(20_000))
+    })
   })
 
   test("rebuilds a store that is in incremental mode already", async () => {

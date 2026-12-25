@@ -964,7 +964,7 @@ When a person quits the terminal while a chat of its tabs works or runs backgrou
 
 ## PI-INTERACTION-181: The service gives back store space while a project is idle
 
-While a project runs no work, the Flywheel service erases deleted chats and deletes stored values that newer values replaced or that no record names. It stores repeated prompt text once, compresses stored tool output, and gives the freed space back to the disk, a little at a time. When work starts, it stops at once, so work never waits on it.
+While a project runs no work, the Flywheel service erases deleted chats and deletes stored values that newer values replaced or that no record names. It stores repeated prompt text once and gives the freed space back to the disk, a little at a time. When work starts, it stops at once, so work never waits on it.
 
 ## PI-INTERACTION-230: An older store is rebuilt once while nobody uses the project
 

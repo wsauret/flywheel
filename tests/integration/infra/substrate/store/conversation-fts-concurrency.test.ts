@@ -6,7 +6,7 @@ import * as path from "node:path"
 
 import { acquireConversationSearchIndex, CONVERSATION_FTS_TABLE } from "../../../../../src/infra/substrate/store/conversation-fts.js"
 import type { AsyncEventReadSurface } from "../../../../../src/infra/substrate/store/event-store-types.js"
-import { countConversationRecall, searchConversationRecall } from "../../../../../src/infra/substrate/store/conversation-recall-search.js"
+import { countConversationRecall, searchConversationRecall } from "../../../../../src/infra/substrate/store/search/conversation-recall-search.js"
 
 const CHILD = path.resolve(import.meta.dir, "../../../../fixtures/conversation-fts-concurrent-owner.ts")
 const directories: string[] = []

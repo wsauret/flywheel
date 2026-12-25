@@ -6,6 +6,7 @@ import { hydrateToolContentFact } from "../tool-content-hydration.js"
 import { sharedTextRestorer } from "../../runtime-facts/shared-text/shared-text-store.js"
 import { heapPop, heapPush } from "./binary-heap.js"
 import { hasRequestIndex, REQUEST_ID_EXPRESSION } from "../sqlite-event-store-core.js"
+import { contentReader } from "../packed-content.js"
 import type { EventScanFilter } from "../../../diagnostics/event-scan-filter.js"
 
 export interface EventTypeSummary {
@@ -58,11 +59,9 @@ export function openEventSearch(dbPath: string): EventSearchConnection | null {
   const db = new Database(dbPath, { readonly: true })
   const indexesRequests = hasRequestIndex(db)
   const restore = sharedTextRestorer(db)
+  const readContent = contentReader(db)
   const toolContent = {
-    resolve: (sessionId: string, sha256: string): string | null =>
-      db.query<{ content: string }, [string, string]>(
-        "select content from tool_content where session_id = ? and sha256 = ?",
-      ).get(sessionId, sha256)?.content ?? null,
+    resolve: (sessionId: string, sha256: string): string | null => readContent(sessionId, sha256)?.text ?? null,
     // Search prints a stored image as its reference, which is the evidence a
     // debugger needs, and never reads its bytes, so a missing image tree
     // cannot end a search.
