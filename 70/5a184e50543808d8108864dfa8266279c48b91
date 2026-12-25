@@ -1,0 +1,22 @@
+src/infra/diagnostics/diagnostics-registry.ts
+  h_4b47e9e4a8b456 107-115
+src/orchestration/app-service/project-state/worker/project-state-port.ts
+  h_4b47e9e4a8b456 5,151-235,237-240,253,256,279-282,290,307
+src/orchestration/app-service/project-state/worker/project-state-read-service.ts
+  h_4b47e9e4a8b456 16
+src/orchestration/app-service/project-state/worker/project-state-worker.ts
+  h_4b47e9e4a8b456 240
+tests/unit/orchestration/app-service/project-state-worker-scheduler.test.ts
+  h_4b47e9e4a8b456 1-8,11-12,117,150-276
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "705a184e50543808d8108864dfa8266279c48b91",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
