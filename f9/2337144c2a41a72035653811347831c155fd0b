@@ -1,0 +1,30 @@
+src/tui/transcript/output-blocks/tools/tool-row.tsx
+  h_4b47e9e4a8b456 164-165,437-439,460,468
+src/tui/transcript/output-window/output-window.tsx
+  h_4b47e9e4a8b456 281-283,286-287
+tests/unit/tui/transcript/output-blocks/tools/tool-run-block.test.ts
+  h_4b47e9e4a8b456 120,132,154
+tests/unit/tui/transcript/output-window/output-window.test.tsx
+  h_4b47e9e4a8b456 259-273
+webview/src/app/transcript/blocks/find-landing.tsx
+  h_4b47e9e4a8b456 43-51,113-115,139-146,149-151
+webview/src/app/transcript/transcript-scroll.test.ts
+  h_4b47e9e4a8b456 133-135,159-175
+webview/src/app/transcript/transcript-scroll.ts
+  h_4b47e9e4a8b456 569-571
+webview/src/app/transcript/transcript-window-ownership.test.ts
+  h_4b47e9e4a8b456 38-46,94
+webview/src/client/session/residents/tool-runs.ts
+  h_4b47e9e4a8b456 108-110
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "f92337144c2a41a72035653811347831c155fd0b",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}

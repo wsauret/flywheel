@@ -1,0 +1,20 @@
+src/protocol/client/chat/person-shell.ts
+  h_4b47e9e4a8b456 8-10
+src/tui/hooks/composer/use-commands.ts
+  h_4b47e9e4a8b456 8,73
+webview/src/client/actions.test.ts
+  h_4b47e9e4a8b456 7-8,152-180
+webview/src/client/actions.ts
+  h_4b47e9e4a8b456 11,340-343
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "90426ef2412c4a8c0009bd720af98877a762c6e0",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}

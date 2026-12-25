@@ -1,0 +1,20 @@
+scripts/dev.ts
+  h_4b47e9e4a8b456 12,15-20,51,54
+src/tui/terminal/exit.ts
+  h_4b47e9e4a8b456 11,103-106,129-131
+src/tui/terminal/handoff-screen.ts
+  h_4b47e9e4a8b456 2-4,38-52,68-71,75-79,84-86,90,93-95,99
+tests/unit/tui/terminal/exit.test.ts
+  h_4b47e9e4a8b456 2,4,9-17,97-144
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "c6d64b063aed4b037a94afa3c97d5bc91f8b6d1e",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
