@@ -1,0 +1,14 @@
+tests/unit/infra/process/workers/collector-raiser.test.ts
+  h_4b47e9e4a8b456 12-13,15,157-173,182-183,190-194,196,206,208-210,268-270,277,279-283,289,292,297-300
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "dadbbc924194bb9f98b1f8e26454b3df1544271f",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
