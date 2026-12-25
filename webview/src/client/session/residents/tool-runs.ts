@@ -105,9 +105,9 @@ export function rowBlockIdentities(row: TranscriptViewRow): readonly string[] {
 }
 
 /** The rendered row that holds a block, named by the key the row renders
- *  under. A command's card renders inside its stretch's group, so a landing
- *  that names the command's block lands on the group. Nothing while no
- *  resident row holds the block. */
+ *  under. A command's card renders inside its stretch's group, so the row of
+ *  a command's block is the group, and a landing then finds the command
+ *  inside it. Nothing while no resident row holds the block. */
 export function rowHolding(rows: readonly TranscriptViewRow[], blockId: string): string | undefined {
   const row = rows.find((candidate) => rowBlockIdentities(candidate).includes(blockId))
   return row === undefined ? undefined : rowIdentity(row)

@@ -566,8 +566,9 @@ interface BlockLandingOptions {
   readonly rows: () => readonly TranscriptViewRow[]
   /** Reveals a collapsed row only while this landing is pending. */
   readonly reveal?: (row: TranscriptViewRow, blockId: string) => void
-  /** Brings the rendered row with this key to the middle of the view. It
-   *  answers false while no such row is in the document. */
+  /** Brings the named block, inside the rendered row with this key, to the
+   *  middle of the view. A block taller than the view shows from its top. It
+   *  answers false while the block is not rendered. */
   readonly center: (rowId: string, blockId: string) => boolean
 }
 

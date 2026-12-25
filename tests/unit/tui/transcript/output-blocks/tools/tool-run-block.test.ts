@@ -117,7 +117,7 @@ describe("ToolRunBlock", () => {
       expect(reopened).toContain("Watch Follow log · 1 line ▸")
       expect(reopened).toContain("stop")
       expect(spanContaining(result.captureSpans(), "┗")?.fg.equals(theme.success)).toBe(true)
-      const header = result.renderer.root.findDescendantById("watch-row:call")
+      const header = result.renderer.root.findDescendantById("call-row:call")
       expect(header?.y).toBe(1)
       await result.mockMouse.click(8, 1)
       await result.mockMouse.moveTo(79, 31)
@@ -129,7 +129,7 @@ describe("ToolRunBlock", () => {
       setCount(3)
       setEnded(true)
       const done = await paint(result)
-      expect(result.renderer.root.findDescendantById("watch-row:call")).toBe(header)
+      expect(result.renderer.root.findDescendantById("call-row:call")).toBe(header)
       expect(done).toContain("Watch Follow log · 3 lines · 2 dropped · Stopped")
       expect(done).not.toContain("stop")
       expect(done).not.toContain("●")
@@ -151,7 +151,7 @@ describe("ToolRunBlock", () => {
         const status = spanContaining(result.captureSpans(), marker)!
         expect(status.fg.equals(theme.success)).toBe(true)
         expect(status.attributes & (TextAttributes.BLINK | TextAttributes.BOLD)).toBe(marker === "●" ? TextAttributes.BLINK : TextAttributes.BOLD)
-        const header = result.renderer.root.findDescendantById("watch-row:call")
+        const header = result.renderer.root.findDescendantById("call-row:call")
         if (!header) throw new Error("Missing watch header")
         expect(await clickRow(result, header.y)).toContain("new output")
       } finally { result.renderer.destroy() }

@@ -40,6 +40,15 @@ function renderedMatch(row: HTMLElement, source: Target["context"]) {
   }
 }
 
+/** The heights that Find and the composer cover in the transcript view. */
+function coveredHeights(scroller: HTMLElement) {
+  const style = getComputedStyle(scroller)
+  return {
+    top: Number(style.scrollPaddingTop.replace("px", "")),
+    bottom: Number(style.scrollPaddingBottom.replace("px", "")),
+  }
+}
+
 /** A move opens only the enclosing disclosures. A page or disclosure can
  * paint after openAround resolves; the reader retries on its DOM mutation. */
 export function createFindLanding(deps: {
@@ -101,9 +110,9 @@ export function createFindLanding(deps: {
           // Removing the excerpt moves the output up before we center it.
           const rect = hadExcerpt ? spot.range.getClientRects()[0] ?? spot.rect : spot.rect
           const pane = scroller.getBoundingClientRect()
-          const style = getComputedStyle(scroller)
-          const top = pane.top + Number(style.scrollPaddingTop.replace("px", ""))
-          const bottom = pane.bottom - Number(style.scrollPaddingBottom.replace("px", ""))
+          const covered = coveredHeights(scroller)
+          const top = pane.top + covered.top
+          const bottom = pane.bottom - covered.bottom
           scroller.scrollBy({ top: (rect.top + rect.bottom - top - bottom) / 2, behavior: "instant" })
           return true
         }
@@ -127,12 +136,19 @@ export function createFindLanding(deps: {
         }
       } else {
         const block = untrack(deps.blocks).find(entry => blockIdentity(entry) === blockId)
-        const target = block?.kind === "tool" && block.watchCommand
-          ? [...row.querySelectorAll<HTMLElement>("[data-watch-tool]")].find(header => header.dataset.watchTool === block.id)
-          : row
+        const callInGroup = () => {
+          const call = row.querySelector<HTMLElement>(`[data-find-block="${CSS.escape(blockId)}"]`)
+          // A call has no height until its group and its shared line paint open.
+          return call?.offsetHeight ? call : undefined
+        }
+        const target = block?.kind !== "tool" ? row
+          : block.watchCommand ? [...row.querySelectorAll<HTMLElement>("[data-watch-tool]")].find(header => header.dataset.watchTool === block.id)
+          : rowId === blockId ? row : callInGroup()
         if (!target) return false
         deps.onLand()
-        target.scrollIntoView({ block: "center", behavior: "instant" })
+        const covered = coveredHeights(scroller)
+        const room = scroller.clientHeight - covered.top - covered.bottom
+        target.scrollIntoView({ block: target.offsetHeight > room ? "start" : "center", behavior: "instant" })
       }
       deps.rememberReaderAnchor()
       return true

@@ -161,8 +161,8 @@ export function ToolRow(props: ToolRowProps) {
   // can strip an already-expanded row's body down to a wire-omitted count
   // (e.g. the tool completes and the durable view replaces the live block),
   // and an expanded row must always show its lines. setBlockBody clears the
-  // count, so a successful fetch never refires; a failed one retries on the
-  // next toggle. A person's command carries its latest lines, so only a
+  // count, so a successful fetch never refires; the store reads a failed one
+  // again by itself. A person's command carries its latest lines, so only a
   // deliberate expansion reads the rest.
   createEffect(() => {
     visibleFetch.hold(undefined)
@@ -434,6 +434,9 @@ export function ToolRow(props: ToolRowProps) {
     event.stopPropagation()
     control.dispatch()
   }
+  /** Names the heading a landing brings into view. The heading of a shared line
+   *  has none, because its call has a row of its own below it. */
+  const headingId = () => props.line ? undefined : `call-row:${props.tool.id}`
   return (
     <box
       flexDirection="column"
@@ -454,7 +457,7 @@ export function ToolRow(props: ToolRowProps) {
             }
           }}>
             <text
-              id={props.tool.watchCommand ? `watch-row:${props.tool.id}` : undefined}
+              id={headingId()}
               ref={(el) => { rowText = el; bindStyledTextContent(rowContent)(el) }}
               wrapMode="word"
             />
@@ -462,7 +465,7 @@ export function ToolRow(props: ToolRowProps) {
         }
       >
         <box paddingLeft={props.padLeft ?? 1}>
-          <text ref={bindSelectableStyledTextContent(invocationRowContent)} wrapMode="word" />
+          <text id={headingId()} ref={bindSelectableStyledTextContent(invocationRowContent)} wrapMode="word" />
         </box>
       </Show>
       <Show when={hasExpandableOutput() && outputExpanded()}>

@@ -130,6 +130,9 @@ describe("landing on a marked block", () => {
     const middle: FrontendOutputBlock = { kind: "text", id: "middle", content: "middle", timestamp: 100 }
     const mounted = mountToolGroup([tail])
     try {
+      const viewport = mounted.viewport()
+      assert.ok(viewport)
+      viewport.clientHeight = 400
       mounted.publish({ startBlockIndex: 2 })
       mounted.markBlock("text:middle")
       mounted.markBlock(undefined)
@@ -151,6 +154,23 @@ describe("landing on a marked block", () => {
       delete row.properties.scrolledIntoView
       mounted.mutate()
       assert.equal(row.properties.scrolledIntoView, undefined)
+    } finally { mounted.dispose() }
+  })
+
+  // PI-INTERACTION-094
+  test("a row taller than the room above the composer lands from its top and a shorter one in the middle", () => {
+    const mounted = mountToolGroup([old, tail])
+    try {
+      const viewport = mounted.viewport()
+      const row = mounted.rows().find(candidate => candidate.id === "text:old")?.node
+      assert.ok(viewport && row)
+      // The composer covers 80 pixels, so 320 are free.
+      viewport.clientHeight = 400
+      for (const [height, block] of [[330, "start"], [300, "center"]] as const) {
+        row.properties.rectHeight = height
+        mounted.markBlock("text:old")
+        assert.deepEqual(row.properties.scrolledIntoView, { block, behavior: "instant" })
+      }
     } finally { mounted.dispose() }
   })
 })

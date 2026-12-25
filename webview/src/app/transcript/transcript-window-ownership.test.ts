@@ -35,7 +35,15 @@ describe("a window that opened inside a turn", () => {
       assert.equal(mounted.foldOpen(), true)
       assert.equal(mounted.groupOpen(), true)
       assert.match(mounted.text(), /third/)
-      assert.deepEqual(groupOf(mounted)?.node.properties.scrolledIntoView, { block: "center", behavior: "instant" })
+      const viewport = mounted.viewport()
+      const call = mounted.elements().find(node => node.properties["data-find-block"] === "tool:third")
+      assert.ok(viewport && call)
+      assert.equal(call.properties.scrolledIntoView, undefined, "a call without a height is not in view yet")
+      viewport.clientHeight = 400
+      call.properties.rectHeight = 20
+      mounted.mutate()
+      assert.deepEqual(call.properties.scrolledIntoView, { block: "center", behavior: "instant" })
+      assert.equal(groupOf(mounted)?.node.properties.scrolledIntoView, undefined, "the landing names the call, not its group")
       mounted.toggle()
       mounted.publish({ blocks: [...whole] })
       assert.equal(mounted.groupOpen(), false, "an old mark is not an instruction to reopen")
@@ -83,6 +91,7 @@ describe("a window that opened inside a turn", () => {
       const viewport = mounted.viewport()
       assert.ok(viewport)
       viewport.properties.rectHeight = 400
+      viewport.clientHeight = 400
       const scroll = viewport.properties.onScroll
       if (typeof scroll !== "function") throw new TypeError("Missing scroll handler")
       mounted.receiveWatch("second", 12, 2)
