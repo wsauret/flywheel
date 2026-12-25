@@ -34,6 +34,9 @@ const MAX_FOLD_BYTES = 8 * 1024 * 1024
 /** The values that one slice of an encoding walks and serializes on the
  *  folding thread before the save yields: about 5 ms on a fast core. */
 const SLICE_VALUES = 12_000
+/** The entries that one unit of a decoding puts in a container that spans
+ *  slices: at most about 2 ms on a fast core, for a hash set. */
+const BUILD_ENTRIES = 2_000
 /** Folds that read this many facts since the last save, or spent this long
  *  reducing them, are worth saving so that the next process does not repeat
  *  them. The time counts reducing only, never the reads and yields between
@@ -66,9 +69,13 @@ interface FoldToSave {
 export interface FoldCacheSlot {
   /** The stored entry of this slot's code identity or version, or undefined. */
   load(): CachedFold | undefined
-  /** The stored state when `evidence`, read at the entry's read position,
-   *  proves the entry current, or undefined after it discards the entry. */
-  adopt<S extends object>(fold: CachedFold, evidence: FoldEvidence): S | undefined
+  /** Whether `evidence`, read at the entry's read position, proves the entry
+   *  current. An entry that it does not prove is discarded. */
+  proves(fold: CachedFold, evidence: FoldEvidence): boolean
+  /** Decodes the stored state in bounded units, with a `yield` between two of
+   *  them, and returns it, or undefined after it discards an entry that does
+   *  not decode. Only a state whose entry `proves` accepted may be used. */
+  restore<S extends object>(fold: CachedFold): Generator<void, S | undefined>
   /** Counts a fold of `facts` facts that spent `foldMs` reducing them. Once
    *  the folds since the last save are worth saving, it runs `save` after
    *  the slot has folded nothing for the quiet period. Closing the cache
@@ -303,22 +310,32 @@ export function openProjectionFoldCache(path: string, codeIdentity: string | nul
         if (fold) log.debug("projection fold loaded", { key, role, bytes: fold.bytes.byteLength, durationMs: durationMs(start) })
         return fold
       },
-      adopt<S extends object>(fold: CachedFold, evidence: FoldEvidence): S | undefined {
+      proves(fold, evidence) {
         const stale = staleReason(fold, evidence)
-        if (stale) {
-          decide({ decision: "stale", role, key, reason: stale })
-          discard(fold.readPosition)
-          return undefined
-        }
-        const start = performance.now()
+        if (!stale) return true
+        decide({ decision: "stale", role, key, reason: stale })
+        discard(fold.readPosition)
+        return false
+      },
+      *restore<S extends object>(fold: CachedFold): Generator<void, S | undefined> {
+        const units = decodeFoldState(fold.bytes)
+        // Other work can run between two units, so only the units count.
+        let decodeMs = 0
         try {
-          const state = decodeFoldState(fold.bytes)
-          log.debug("projection fold restored", { key, role, bytes: fold.bytes.byteLength, decodeMs: durationMs(start), readPosition: fold.readPosition })
-          // SAFETY: the role and key name one projection, whose own state
-          // this entry encoded, and the code identity or the owner's format
-          // version names how it was computed.
-          // oxlint-disable-next-line typescript/consistent-type-assertions -- boundary: decoded bytes of a state this slot's projection saved
-          return state as S
+          for (;;) {
+            const start = performance.now()
+            const unit = units.next()
+            decodeMs += performance.now() - start
+            if (unit.done) {
+              log.debug("projection fold restored", { key, role, bytes: fold.bytes.byteLength, decodeMs: Math.round(decodeMs * 10) / 10, readPosition: fold.readPosition })
+              // SAFETY: the role and key name one projection, whose own state
+              // this entry encoded, and the code identity or the owner's format
+              // version names how it was computed.
+              // oxlint-disable-next-line typescript/consistent-type-assertions -- boundary: decoded bytes of a state this slot's projection saved
+              return unit.value as S
+            }
+            yield
+          }
         } catch (error) {
           decide({ decision: "stale", role, key, reason: `undecodable: ${errorMessage(error)}` })
           discard(fold.readPosition)
@@ -689,45 +706,80 @@ async function encodeFoldState(fold: FoldToSave, stop: () => boolean): Promise<E
   return { bytes: Buffer.concat(compressed), slices: compressed.length }
 }
 
-function pairsOf(items: readonly unknown[]): [unknown, unknown][] {
-  const pairs: [unknown, unknown][] = []
-  for (let index = 0; index < items.length; index += 2) pairs.push([items[index], items[index + 1]])
-  return pairs
-}
-
-/** Replaces the top entries of `stack` with the container that `code` builds of them. */
-function pushRebuilt(stack: unknown[], code: number, count: number): void {
+/** Replaces the top entries of `stack` with the container that `code` builds of them.
+ *  @yields {void} Between two runs of BUILD_ENTRIES entries. */
+function* pushRebuilt(stack: unknown[], code: number, count: number): Generator<void, void> {
   const items = stack.splice(stack.length - (KEYED.has(code) ? 2 * count : count))
+  const startsRun = (entry: number): boolean => entry > 0 && entry % BUILD_ENTRIES === 0
   switch (code) {
     case ARRAY: stack.push(items); return
     case RECORD: {
       const record: { [key: string]: unknown } = {}
-      for (let index = 0; index < items.length; index += 2) {
-        const key = items[index]
+      for (let entry = 0; entry < count; entry += 1) {
+        if (startsRun(entry)) yield
+        const key = items[2 * entry]
+        const value = items[2 * entry + 1]
         if (typeof key !== "string") throw new TypeError("a record key is not a string")
         // A data property even for the key `__proto__`, which JSON.parse
         // makes an own key and which an assignment would make the prototype.
-        if (key === "__proto__") Object.defineProperty(record, key, { value: items[index + 1], writable: true, enumerable: true, configurable: true })
-        else record[key] = items[index + 1]
+        if (key === "__proto__") Object.defineProperty(record, key, { value, writable: true, enumerable: true, configurable: true })
+        else record[key] = value
       }
       stack.push(record)
       return
     }
-    case MAP: stack.push(new Map(pairsOf(items))); return
-    case SET: stack.push(new Set(items)); return
-    case HASH_MAP: stack.push(HashMap.fromIterable(pairsOf(items))); return
-    case HASH_SET: stack.push(HashSet.fromIterable(items)); return
+    case MAP: {
+      const map = new Map<unknown, unknown>()
+      for (let entry = 0; entry < count; entry += 1) {
+        if (startsRun(entry)) yield
+        map.set(items[2 * entry], items[2 * entry + 1])
+      }
+      stack.push(map)
+      return
+    }
+    case SET: {
+      const set = new Set<unknown>()
+      for (let entry = 0; entry < count; entry += 1) {
+        if (startsRun(entry)) yield
+        set.add(items[entry])
+      }
+      stack.push(set)
+      return
+    }
+    case HASH_MAP: {
+      // Changed in place until it is complete, which costs a third of
+      // `HashMap.fromIterable`: that copies a path for each entry.
+      const map = HashMap.beginMutation(HashMap.empty<unknown, unknown>())
+      for (let entry = 0; entry < count; entry += 1) {
+        if (startsRun(entry)) yield
+        HashMap.set(map, items[2 * entry], items[2 * entry + 1])
+      }
+      stack.push(HashMap.endMutation(map))
+      return
+    }
+    case HASH_SET: {
+      let set = HashSet.empty<unknown>()
+      for (let entry = 0; entry < count; entry += 1) {
+        if (startsRun(entry)) yield
+        set = HashSet.add(set, items[entry])
+      }
+      stack.push(set)
+      return
+    }
     default: throw new Error(`unknown build code ${code}`)
   }
 }
 
 /** The state that `encodeFoldState` encoded, with every reference that it
- *  shared within a slice shared. */
-function decodeFoldState(bytes: Uint8Array): object {
+ *  shared within a slice shared.
+ *  @yields {void} Between two bounded units: the decompression, each slice, and
+ *  each further run of entries of a container that a slice completes. */
+function* decodeFoldState(bytes: Uint8Array): Generator<void, object> {
   const stream = Bun.zstdDecompressSync(bytes)
   const view = new DataView(stream.buffer, stream.byteOffset, stream.byteLength)
   const stack: unknown[] = []
   for (let at = 0; at < stream.byteLength;) {
+    yield
     const length = view.getUint32(at, true)
     const slice: unknown = deserialize(stream.subarray(at + 4, at + 4 + length))
     at += 4 + length
@@ -745,7 +797,7 @@ function decodeFoldState(bytes: Uint8Array): object {
         taken += count
       } else {
         if ((KEYED.has(code) ? 2 * count : count) > stack.length) throw new Error("a container takes more entries than the stack holds")
-        pushRebuilt(stack, code, count)
+        yield* pushRebuilt(stack, code, count)
       }
     }
   }

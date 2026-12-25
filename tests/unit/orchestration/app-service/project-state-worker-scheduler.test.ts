@@ -274,3 +274,74 @@ describe("project state request records", () => {
     ])
   })
 })
+
+describe("work while the scheduler is idle", () => {
+  const capture = { kind: "position.capture" } as const
+  const admit = { kind: "generation.admit", projectId: "p", generation: 1 } as const
+
+  test("runs a step only while neither lane holds work, and every operation that waits runs before the next step", async () => {
+    const order: string[] = []
+    const scheduler = createProjectStateScheduler(async (operation) => { order.push(operation.kind); return { result: { kind: "ok" } } })
+    const operations: Promise<unknown>[] = []
+    let steps = 0
+    const finished = scheduler.whileIdle(async () => {
+      order.push(`step ${++steps}`)
+      if (steps === 1) {
+        // Two operations of each lane, and the Worker's own task, arrive while the first step runs.
+        operations.push(enqueue(scheduler, "control", capture), enqueue(scheduler, "control", capture),
+          enqueue(scheduler, "execution", admit), enqueue(scheduler, "execution", admit),
+          scheduler.schedule("execution", async () => { order.push("own task") }))
+      }
+      return steps === 3
+    })
+    // The slot starts in a later task, so an answer that is due now goes out first.
+    expect(order).toEqual([])
+    expect(await finished).toBe(true)
+    await Promise.all(operations)
+    expect(order).toEqual([
+      "step 1", "position.capture", "generation.admit", "position.capture", "generation.admit", "own task", "step 2", "step 3",
+    ])
+    await scheduler.close()
+  })
+
+  test.each([
+    { ends: "with more steps left", outcome: async () => false, settles: "false" },
+    { ends: "as the last step", outcome: async () => true, settles: "true" },
+    { ends: "with a failure", outcome: async () => { throw new Error("damaged page") }, settles: "damaged page" },
+  ])("a close joins a step that ends $ends, starts no other, and settles the work after that step", async ({ outcome, settles }) => {
+    const order: string[] = []
+    const entered = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    const scheduler = createProjectStateScheduler(async () => ({ result: { kind: "ok" } }))
+    const settled = scheduler.whileIdle(async () => {
+      order.push("step")
+      entered.resolve()
+      await release.promise
+      order.push("step ended")
+      return outcome()
+    }).then(String, (error: Error) => error.message).then((result) => { order.push(result) })
+    await entered.promise
+    const closed = scheduler.close().then(() => { order.push("closed") })
+    // A result that did not wait for the step settles in this turn.
+    await new Promise<void>((resolve) => { setImmediate(resolve) })
+    release.resolve()
+    await Promise.all([settled, closed])
+    expect(order).toEqual(["step", "step ended", settles, "closed"])
+  })
+
+  test("a close settles work that waits for its next step at once, and refuses later work", async () => {
+    const release = Promise.withResolvers<void>()
+    const scheduler = createProjectStateScheduler(async () => { await release.promise; return { result: { kind: "ok" } } })
+    let steps = 0
+    const step = async () => { steps += 1; return true }
+    const operation = enqueue(scheduler, "control", capture)
+    const waiting = scheduler.whileIdle(step)
+    const closed = scheduler.close()
+    // The operation still runs, so only the close can settle the work.
+    expect(await waiting).toBe(false)
+    release.resolve()
+    await Promise.all([operation, closed])
+    expect(await scheduler.whileIdle(step)).toBe(false)
+    expect(steps).toBe(0)
+  })
+})

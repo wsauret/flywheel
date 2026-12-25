@@ -21,16 +21,13 @@ interface MembershipIndex {
 
 const NO_MEMBERS: readonly WorkflowMember[] = []
 
-/** Derived reverse membership, indexed by workflow: every card, total, and
- *  start reads one workflow's members after each change, so a read costs the
- *  members of that workflow, never a scan of the project's members.
- *  Tombstoning a session removes it from live lookup without changing its
- *  creation fact. Every build folds the same facts the same, so a new build
- *  reuses the saved fold: change `foldVersion` with any change to this fold
- *  or to how `reduceSessionMetadataEvent` decodes `session.created` or
+/** The one held fold that every membership read of `reader` replays. Every
+ *  build folds the same facts the same, so a new build reuses the saved fold:
+ *  change `foldVersion` with any change to this fold or to how
+ *  `reduceSessionMetadataEvent` decodes `session.created` or
  *  `session.deleted`. */
-export function workflowMembershipReader(reader: AsyncEventReadSurface) {
-  const projection = heldProjection(reader, "workflow-membership", () => createEventProjection(reader, {
+export function workflowMembershipProjection(reader: AsyncEventReadSurface) {
+  return heldProjection(reader, "workflow-membership", () => createEventProjection(reader, {
     name: "workflow-membership",
     factTypes: ["session.created", "session.deleted"],
     foldVersion: 3,
@@ -51,6 +48,15 @@ export function workflowMembershipReader(reader: AsyncEventReadSurface) {
     },
     reduceCorruptRow: (state, corrupt) => remove(state, corrupt.sessionId),
   }))
+}
+
+/** Derived reverse membership, indexed by workflow: every card, total, and
+ *  start reads one workflow's members after each change, so a read costs the
+ *  members of that workflow, never a scan of the project's members.
+ *  Tombstoning a session removes it from live lookup without changing its
+ *  creation fact. */
+export function workflowMembershipReader(reader: AsyncEventReadSurface) {
+  const projection = workflowMembershipProjection(reader)
   return {
     /** The workflow's members. The same array answers until a membership fact of the workflow folds. */
     async list(workflowId: string): Promise<readonly WorkflowMember[]> {

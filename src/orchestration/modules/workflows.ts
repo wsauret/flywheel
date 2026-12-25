@@ -28,7 +28,7 @@ import { workflowWorkControl, workflowWorkState } from "./workflows/child-sessio
 import { parseProjectionFact } from "../../infra/substrate/projection/event-projection.js"
 import { parseSessionRuntimeFact } from "../../infra/substrate/runtime-facts/runtime-fact-parser.js"
 import { WorkflowRunFactSchemas, type WorkflowRunFact } from "../../workflows/run/run-facts.js"
-import { createWorkflowPlacements, createWorkflowRunReader, createWorkflowSettingsReader } from "./workflows/runs/run-record.js"
+import { createWorkflowPlacements, createWorkflowRunReader, createWorkflowSettingsReader, heldRunIndex } from "./workflows/runs/run-record.js"
 import { createWorkflowRunWriter, workflowRegistration, startedWorkflowAttempt, workflowAccounting, workflowDeletion, workflowSettlement, workflowCutAppend, workflowIsDeleted } from "./workflows/run-facts.js"
 import { settleWorkflowDeletion } from "./workflows/deletion.js"
 import { createWorkflowHosts } from "./workflows/host-collection.js"
@@ -214,7 +214,7 @@ export const workflowsModule = {
   contributions: [
     { domain: "workflowRuns", id: "runs", value: {
       protocolServices: workflowProtocolServices, cut: workflowCutAppend, deleted: workflowIsDeleted, settles: workflowSettlement,
-      state: workflowWorkState, work: workflowWorkControl, deletion: workflowDeletion, settleDeletion: settleWorkflowDeletion, accounting: workflowAccounting, placements: createWorkflowPlacements, hosts: createWorkflowHosts, settings: createWorkflowSettingsReader, create: createWorkflowRunReader, writer: createWorkflowRunWriter, registration: workflowRegistration, startedAttempt: startedWorkflowAttempt, agentTitle: readWorkflowAgentSessionTitle,
+      state: workflowWorkState, work: workflowWorkControl, deletion: workflowDeletion, settleDeletion: settleWorkflowDeletion, accounting: workflowAccounting, placements: createWorkflowPlacements, index: heldRunIndex, hosts: createWorkflowHosts, settings: createWorkflowSettingsReader, create: createWorkflowRunReader, writer: createWorkflowRunWriter, registration: workflowRegistration, startedAttempt: startedWorkflowAttempt, agentTitle: readWorkflowAgentSessionTitle,
       roleChanges: (facts) => [...new Set(facts.filter((fact) => fact.type === "workflow.run.settings.updated").map((fact) => fact.aggregateId.slice("workflow:".length)))],
     } },
     { domain: "questionDecisions", id: "workflow-launch", value: {

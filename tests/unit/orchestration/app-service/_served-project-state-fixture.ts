@@ -53,6 +53,7 @@ export function servedProjectState(directories: ProjectDirectories, options: Ser
     removeStagedContentStep: maintenance ? (nodes) => removeStagedContentStep(dbFile, nodes) : unexpected("sweep of staged content"),
     sharePromptText: maintenance ? sharedPromptTextWriter(dbFile) : { rewrite: unexpected("move of prompt text"), settle: unexpected("move of prompt text") },
     sessions: createProjectStateSessionsService(createSessionManager({ projectRoot: directories.projectRoot, executionCwd: directories.projectRoot, store, writer: store })),
+    async *commandFolds() {},
     notifySessionChange: (change) => changed?.(change),
     onStored: store.onStored,
     notifyStored: (events) => stored?.(events),

@@ -32,6 +32,14 @@ interface LaneQueues {
   readonly execution: QueueEntry[]
 }
 
+/** Work that runs one step at a time while neither lane holds work. */
+interface IdleWork {
+  /** One bounded step; answers whether it was the last. */
+  step(): Promise<boolean>
+  finish(completed: boolean): void
+  fail(error: unknown): void
+}
+
 interface LaneTotals {
   readonly control: { items: number; bytes: number }
   readonly execution: { items: number; bytes: number }
@@ -52,6 +60,8 @@ export function createProjectStateScheduler(
     control: { items: 0, bytes: 0 },
     execution: { items: 0, bytes: 0 },
   }
+  /** The idle work that waits for its next step; unset while a step runs. */
+  let idleWork: IdleWork | undefined
   let running = false
   let closing = false
   let lastLane: ProjectStateLane = "execution"
@@ -71,13 +81,36 @@ export function createProjectStateScheduler(
     return queues[lane].length > 0 || background[lane].length > 0
   }
 
+  async function runIdleStep(work: IdleWork): Promise<void> {
+    idleWork = undefined
+    try {
+      if (await work.step()) work.finish(true)
+      else if (closing) work.finish(false)
+      else idleWork = work
+    } catch (error) {
+      work.fail(error)
+    }
+  }
+
+  /** Lets the port deliver new requests before the next item is selected. The
+   *  yield is an immediate, not a timer: Bun clamps a zero timer to about one
+   *  millisecond, which capped a backlog near a thousand requests per second
+   *  while the worker sat mostly idle. Port messages still arrive between
+   *  transactions. */
+  const yieldToPort = () => new Promise<void>((resolve) => { setImmediate(resolve) })
+
   async function drain(): Promise<void> {
     if (running) return
     running = true
     try {
       for (;;) {
         const lane = nextLane()
-        if (!lane) return
+        if (!lane) {
+          if (!idleWork) return
+          await runIdleStep(idleWork)
+          await yieldToPort()
+          continue
+        }
         lastLane = lane
         const entry = queues[lane].shift() ?? background[lane].shift()
         if (!entry) throw new Error(`project state ${lane} queue became empty before drain`)
@@ -97,15 +130,10 @@ export function createProjectStateScheduler(
         }
         entry.onServed?.({ queueWaitMs: Math.round((startedAt - entry.queuedAt) * 10) / 10, serviceMs: durationMs(startedAt) })
         entry.resolve(served)
-        // With work still queued, let the port deliver new requests before
-        // selecting another transaction. With none, there is nothing to
-        // select: the drain ends and the next request starts it again at once.
-        // The yield is an immediate, not a timer: Bun clamps a zero timer to
-        // about one millisecond, which capped a backlog near a thousand
-        // requests per second while the worker sat mostly idle. Port messages
-        // still arrive between transactions.
-        if (!holdsWork("control") && !holdsWork("execution")) return
-        await new Promise<void>((resolve) => { setImmediate(resolve) })
+        // With no work left there is nothing to select: the drain ends and the
+        // next request starts it again at once.
+        if (!holdsWork("control") && !holdsWork("execution") && !idleWork) return
+        await yieldToPort()
       }
     } finally {
       running = false
@@ -140,8 +168,25 @@ export function createProjectStateScheduler(
     schedule(lane: ProjectStateLane, run: () => Promise<void>): Promise<ProjectStateServed> {
       return closing ? closed() : push(background[lane], { work: { kind: "task", run }, admission: { bytes: 0, units: 0 } })
     },
+    /** Runs `step` again and again until it answers true, each time only when
+     *  neither lane holds work: every operation and every task of the Worker
+     *  that waits runs before the next step, so each waits for at most the one
+     *  step that runs. The first step runs in a later task. Resolves to
+     *  whether the last step ran: a close starts no other step, and the result
+     *  settles after the step that runs, or at once when none does. Rejects
+     *  with the failure of a step, which also ends the work. One such work
+     *  runs at a time. */
+    whileIdle(step: () => Promise<boolean>): Promise<boolean> {
+      if (closing) return Promise.resolve(false)
+      return new Promise<boolean>((finish, fail) => {
+        idleWork = { step, finish, fail }
+        setImmediate(() => { void drain() })
+      })
+    },
     close(): Promise<void> {
       closing = true
+      idleWork?.finish(false)
+      idleWork = undefined
       if (!running) joined.resolve()
       return joined.promise
     },

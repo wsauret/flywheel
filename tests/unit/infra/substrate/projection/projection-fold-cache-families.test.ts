@@ -110,9 +110,10 @@ const families: Family[] = [
     name: "session placement (Effect HashMap)",
     seed: async (store, root) => { await createStoredSession(minimalSession({ label: "chat" }), root, undefined, store) },
     after: async (store, root) => { await createStoredSession(minimalSession({ label: "later chat" }), root, undefined, store); return [] },
-    read: (reader) => createSessionPlacementProjection(reader).replay(),
+    // Two equal hash maps that were built in different ways differ in their nodes, so their entries compare them.
+    read: async (reader) => Object.fromEntries((await createSessionPlacementProjection(reader).replay()).bySession),
   },
-  { name: "session metadata", seed: () => {}, read: (reader) => createSessionMetadataProjection(reader).replay() },
+  { name: "session metadata", seed: () => {}, read: async (reader) => Object.fromEntries((await createSessionMetadataProjection(reader).replay()).bySession) },
   {
     // Enough members that the fold spans several encoded slices.
     name: "workflow membership",
