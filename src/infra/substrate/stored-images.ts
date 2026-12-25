@@ -1,5 +1,5 @@
 import { Result, Schema } from "effect"
-import { SessionContentReferenceSchema, ToolStateReferenceSchema } from "./session-content-schema.js"
+import { SessionContentReferenceSchema, StoredMessageReferenceSchema, ToolStateReferenceSchema } from "./session-content-schema.js"
 import { planSessionContent, stageSessionContentBatches, type SessionContentNodeRow, type SessionContentReference } from "./session-content.js"
 import type { ChatAttachment } from "./events/chat-input.js"
 import { isRecord } from "../guards/record.js"
@@ -156,6 +156,7 @@ export async function stageStoredAttachments(
 }
 
 const decodeStoredImage = Schema.decodeUnknownResult(StoredImagePartSchema, { onExcessProperty: "error" })
+const decodeStoredMessage = Schema.decodeUnknownResult(StoredMessageReferenceSchema, { onExcessProperty: "error" })
 const decodeToolState = Schema.decodeUnknownResult(ToolStateReferenceSchema, { onExcessProperty: "error" })
 const decodeStoredAttachment = Schema.decodeUnknownResult(StoredAttachmentSchema, { onExcessProperty: "error" })
 
@@ -164,7 +165,7 @@ const decodeStoredAttachment = Schema.decodeUnknownResult(StoredAttachmentSchema
 export const isStoredAttachment = (value: unknown): value is StoredAttachment => Result.isSuccess(decodeStoredAttachment(value))
 
 /** Every session content reference that `payload` holds at a stored
- *  position: a stored image, tool state, or attachment. This is the
+ *  position: a stored image, message, tool state, or attachment. This is the
  *  one finder of such references: the writer proves them, and a remote
  *  reader fetches their trees. A model's `tool_use` input is never a stored
  *  position, so a value there of the reference shape is never found. */
@@ -190,6 +191,13 @@ export function sessionContentReferencesIn(payload: unknown): SessionContentRefe
       const image = decodeStoredImage(value)
       if (Result.isSuccess(image)) {
         found.push(image.success.content)
+        return
+      }
+    }
+    if (value.type === "message_reference") {
+      const message = decodeStoredMessage(value)
+      if (Result.isSuccess(message)) {
+        found.push(message.success.content)
         return
       }
     }

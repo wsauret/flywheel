@@ -424,7 +424,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
                 const prepared = capturedSurface.prepareAttempt(attempt);
                 const outgoing = requestContext.variant(prepared);
                 return {
-                  messages: outgoing.messages, prepared,
+                  messages: outgoing.messages, history: preparation.messages, prepared,
                   toolHistoryProjection: outgoing.toolHistoryProjection,
                   messageCount: outgoing.messages.length, estimatedContextTokens: outgoing.snapshot.messageTokens + prepared.attemptStaticTokens,
                   imageLimitCut: preparation.imageLimitCut,

@@ -12,7 +12,7 @@ export function createChatSideQuestions(input: ChatModuleHostInput) {
   const { deps, background, emit } = input
   return createSideQuestionHost({
     signal: background.signal,
-    capture: () => deps.treeWriter.captureRawLiveMessages(),
+    capture: () => deps.treeWriter.captureLiveContext(),
     run: async (request: SideQuestionRun) => {
       const role = (await deps.resolveRoles()).get("chat")
       const signal = mergeAbortSignals(background.signal, request.signal)
@@ -49,6 +49,7 @@ export function createChatSideQuestions(input: ChatModuleHostInput) {
             providerSessionKey: request.id,
             historyProjection: "context-only",
             priorMessages: request.messages,
+            continues: request.continues,
             requestAccounting: { owner: { kind: "session", sessionId: deps.sessionId }, streamId: request.id, writer: deps.infra.sessionEventWriter, reader: deps.infra.projectionReader },
           },
           lifecycle: { kind: "one-shot", signal },

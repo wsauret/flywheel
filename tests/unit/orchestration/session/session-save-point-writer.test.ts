@@ -46,12 +46,12 @@ describe("raw live conversation capture", () => {
         await resume.promise;
       },
     });
-    const capture = capturedTree.captureRawLiveMessages();
+    const capture = capturedTree.captureLiveContext();
     await reached.promise;
     await writer.enqueueMessage(toolResultMessage("running", "finished after capture"));
     resume.resolve();
-    expect(await capture).toEqual([userMessage("main question"), assistantToolUseMessage("running")]);
-    expect(await tree.captureRawLiveMessages()).toHaveLength(3);
+    expect((await capture).messages).toEqual([userMessage("main question"), assistantToolUseMessage("running")]);
+    expect((await tree.captureLiveContext()).messages).toHaveLength(3);
     expect(writer.pendingCount()).toBe(2);
   });
 
@@ -66,20 +66,22 @@ describe("raw live conversation capture", () => {
     await writer.flushSavePoint(new Set(["finished", "running"]));
     await writer.enqueueMessage(result);
     const before = await readEntries(tree);
-    const snapshot = await writer.captureRawLiveMessages();
+    const { messages: snapshot, committed } = await writer.captureLiveContext();
     expect(snapshot).toEqual([user, calls, result]);
+    // The held result is no part of what the conversation's leaf rebuilds to.
+    expect(committed).toMatchObject({ leafEntryId: await tree.getLeafId(), count: 2 });
     expect(await tree.captureCommittedForkMessages()).toEqual([user]);
     expect(await readEntries(tree)).toEqual(before);
     expect(writer.pendingCount()).toBe(1);
     await writer.enqueueMessage(toolResultMessage("running", "later result"));
     expect(snapshot).toEqual([user, calls, result]);
-    expect(await tree.captureRawLiveMessages()).toHaveLength(4);
+    expect((await tree.captureLiveContext()).messages).toHaveLength(4);
     const capturedCalls = snapshot[1];
     if (capturedCalls?.kind !== "assistant" || typeof capturedCalls.content === "string") throw new Error("expected captured calls");
     const capturedCall = capturedCalls.content[0];
     if (capturedCall?.type !== "tool_use") throw new Error("expected a captured tool call");
     capturedCall.input = { changed: true };
-    expect((await tree.captureRawLiveMessages())[1]).toEqual(calls);
+    expect(((await tree.captureLiveContext()).messages)[1]).toEqual(calls);
   });
 
   it("captures pending user and assistant history through the chat dependency port after compaction", async () => {
@@ -96,7 +98,7 @@ describe("raw live conversation capture", () => {
     controller.beginTurn();
     await controller.recordCanonicalMessage(userMessage("held question"));
     await controller.recordCanonicalMessage(assistantMessage("held answer"));
-    const snapshot = await controller.captureRawLiveMessages();
+    const snapshot = (await controller.captureLiveContext()).messages;
     expect(snapshot).toEqual([userMessage("compacted context"), userMessage("held question"), assistantMessage("held answer")]);
     expect(await controller.captureCommittedForkMessages()).toEqual([userMessage("compacted context")]);
     await controller.dispose();

@@ -51,6 +51,14 @@ export function resolveDefinitionCandidates<T>(
   return { family, id, target, candidates, ...(selected ? { selected } : {}), diagnostics };
 }
 
+/** What a person's copy of the system prompt changes, in one sentence that names its readers, because a chat with a
+ *  person opens with its own text (PI-AGENT-186). Undefined for every other definition. */
+export function systemPromptOverrideEffect({ family, id, path }: { readonly family: DefinitionFamily; readonly id: string; readonly path: string }): string | undefined {
+  return family === "system-prompt" && id === "system-prompt"
+    ? `${path} replaces the opening text of subagents, workflow agents, and unattended runs. A chat does not use it.`
+    : undefined;
+}
+
 const loggedMaskingDiagnostics = new Set<string>();
 
 /** True once for each exact winning and displaced content pair in this process. */

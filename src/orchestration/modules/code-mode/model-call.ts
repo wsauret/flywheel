@@ -12,6 +12,7 @@ import { toScriptValue } from "../../agent-runtime/tools/results/script-value.js
 import type { DispatchedToolContext, RuntimeTool, ToolResult } from "../../agent-runtime/tools/types.js"
 import { failureTerminal, type RoleHold, type RunnableAgentOptions } from "../../agent-runtime/types.js"
 import { SCRIPT_MODEL_CALL_ROLE_ID } from "../../config/roles.js"
+import { redactMessage } from "../../session/conversation/redact-message.js"
 import type { ConversationDedup } from "../../session/diagnostics/provider-request-audit-recorder.js"
 
 const log = Log.create({ service: "code-mode" })
@@ -122,7 +123,7 @@ export function createScriptModelCall(services: ModuleRuntimeServices): RuntimeT
         lifecycle: { kind: "one-shot", ...(signal ? { signal } : {}) },
         conversation: {
           kind: "replay",
-          priorMessages: [{ kind: "user", content, origin: "system" }],
+          priorMessages: [redactMessage({ kind: "user", content, origin: "system" }, false)],
           providerSessionKey: streamId,
           ...(sessionId && writer && reader ? { sessionId, requestAccounting: { owner: { kind: "session", sessionId }, streamId, parentToolUseId: toolUseId, writer, reader, dedup } } : {}),
         },

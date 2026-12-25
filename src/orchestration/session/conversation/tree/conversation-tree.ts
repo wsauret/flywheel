@@ -13,7 +13,7 @@ import { InvariantViolation } from "../../../../infra/guards/invariant.js";
 import type { ConversationTreeProjectionState, ConversationTreeTranscriptEntry } from "../conversation-projection.js";
 import type { BranchSummaryEntry, CompactionEntry, MessageEntry, ConversationEntry } from "../conversation-entry-types.js";
 import type { BranchEvidence } from "../indexes/branch-evidence.js";
-import { buildCommittedForkMessagesWork, buildSessionContextWork, reconstructRawSessionMessages, type BuildSessionContextOptions, type SessionContext } from "./conversation-tree-context.js";
+import { buildCommittedForkMessagesWork, buildSessionContextWork, countModelMessages, reconstructRawSessionMessages, type BuildSessionContextOptions, type ConversationCapture } from "./conversation-tree-context.js";
 import { abandonedExchangeResults } from "./conversation-history-correction.js";
 
 
@@ -90,7 +90,7 @@ function branchHasUserMessage(state: Pick<ConversationTreeProjectionState, "leaf
 }
 
 export class ConversationTree {
-  private cachedContext: SessionContext | null = null;
+  private cachedContext: ConversationCapture | null = null;
   private cachedBranchLeaf: string | null | undefined = undefined;
   constructor(private readonly storage: ConversationTreeStorage, private readonly scheduling?: TaskSliceScheduling) {}
 
@@ -204,7 +204,7 @@ export class ConversationTree {
     return this.storage.getBranchTail(decides);
   }
 
-  buildContext(options?: { allowAssistantTail?: boolean }): Promise<SessionContext> {
+  buildContext(options?: { allowAssistantTail?: boolean }): Promise<ConversationCapture> {
     return recoverProjectionPages(async () => {
       const input = await this.storage.captureGuardedInput();
       const { leafId, pending } = input;
@@ -223,22 +223,27 @@ export class ConversationTree {
     });
   }
 
-  private *contextWork(input: ConversationInputCapture, options?: BuildSessionContextOptions): Generator<void, SessionContext> {
+  private *contextWork(input: ConversationInputCapture, options?: BuildSessionContextOptions): Generator<void, ConversationCapture> {
     const branch = yield* this.storage.transcriptWork(input, true);
-    return yield* buildSessionContextWork([...branch, ...input.pending], options);
+    const { messages } = yield* buildSessionContextWork([...branch, ...input.pending], options);
+    return this.captured(input, messages);
+  }
+
+  private captured({ leafId, pending }: ConversationInputCapture, messages: ConversationMessage[]): ConversationCapture {
+    return { messages, committed: { conversationId: this.storage.getConversationId(), leafEntryId: leafId, count: messages.length - countModelMessages(pending) } };
   }
 
   /** Captures current model history, including held turn entries, before
    * adjacency repair. Unresolved tool calls remain unresolved. The detached
    * copy respects compaction and never flushes or changes the source tree. */
-  captureRawLiveMessages(): Promise<ConversationMessage[]> {
+  captureLiveContext(): Promise<ConversationCapture> {
     return recoverProjectionPages(async () => {
       const input = await this.storage.captureInput();
-      return runInTaskSlices("conversation:raw-live-messages", this.rawLiveMessagesWork(input), this.scheduling);
+      return runInTaskSlices("conversation:live-context", this.liveContextWork(input), this.scheduling);
     });
   }
 
-  private *rawLiveMessagesWork(input: ConversationInputCapture): Generator<void, ConversationMessage[]> {
+  private *liveContextWork(input: ConversationInputCapture): Generator<void, ConversationCapture> {
     const branch = yield* this.storage.transcriptWork(input, true);
     const messages = yield* reconstructRawSessionMessages([...branch, ...input.pending]);
     const captured: ConversationMessage[] = [];
@@ -246,7 +251,7 @@ export class ConversationTree {
       yield;
       captured.push(structuredClone(message));
     }
-    return captured;
+    return this.captured(input, captured);
   }
 
   captureCommittedForkMessages(): Promise<ConversationMessage[]> {

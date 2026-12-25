@@ -53,7 +53,7 @@ describe("transcript auxiliary cursor readers", () => {
       await tree.appendMessage({ kind: "system", content, displayOnly: true }, id)
       expect(await isEmptyChat(chat, reader)).toBe(false)
       expect(await durableBranchHasUserMessage(options)).toBe(true)
-      expect(await tree.captureRawLiveMessages()).toEqual([])
+      expect((await tree.captureLiveContext()).messages).toEqual([])
       appendSessionFact(sessionId, { type: "tool.background_command.recorded", version: 1, actor: "flywheel", payload: { ...command, state: "running" } })
       await tree.appendMessages(Array.from({ length: later }, () => ({ kind: "system" as const, content: "after", displayOnly: true })))
       const history = await projection.read()

@@ -69,7 +69,7 @@ export interface RequestPreparationSinks {
 
 /** What a request's attempt input carries that its candidate and history do not decide. */
 type AttemptValues = Omit<AssistantAttemptInput,
-  "messages" | "prepareAttempt" | "toolHistoryProjection" | "messageCount" | "estimatedContextTokens" | "imageLimitCut" | "toolOutputs" | "readConversationImages">;
+  "messages" | "history" | "prepareAttempt" | "toolHistoryProjection" | "messageCount" | "estimatedContextTokens" | "imageLimitCut" | "toolOutputs" | "readConversationImages">;
 
 /** The committed tree retains images from before a reset.
  * @yields {ImagePart} Each image in a saved user message or tool result, including those omitted from the request. */
@@ -179,7 +179,7 @@ export async function openRequestPreparation(inputs: RequestInputs, sinks: Reque
           input: {
             ...values,
             ...(readConversationImages ? { readConversationImages } : {}),
-            messages: outbound.messages, prepareAttempt: requestContext.prepare,
+            messages: outbound.messages, history: preparation.messages, prepareAttempt: requestContext.prepare,
             toolHistoryProjection: outbound.toolHistoryProjection,
             imageLimitCut: preparation.imageLimitCut, toolOutputs: preparation.toolOutputs,
             messageCount: outbound.messages.length, estimatedContextTokens: requestContext.anchor.estimate(),

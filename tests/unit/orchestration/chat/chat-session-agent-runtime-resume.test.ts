@@ -608,7 +608,7 @@ describe("chat session with agent runtime — interrupt + resume", () => {
         done: done.promise,
         send(text: string) {
           sends.push(text)
-          if (index === 0 && (options.conversation.kind === "durable-tree" || options.conversation.kind === "ephemeral")) {
+          if (index === 0 && options.conversation.kind === "durable-tree") {
             options.conversation.append({ kind: "assistant", content: "idle reply" })
           }
           options.lifecycle.onTurnEnded?.({ handoffWritten: false, turnCount: 1 })

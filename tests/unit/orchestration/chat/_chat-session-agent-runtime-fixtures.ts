@@ -16,6 +16,7 @@ import { newTestRunner } from "../../../helpers/agent-runner.js"
 import { asModelClient } from "../agent-runtime/_model-client"
 import { createConversationTree, tryOpenConversationTree } from "../../../../src/orchestration/session/conversation/tree/conversation-tree-handle"
 import { interruptedTurnMessage, turnEndEntryId, turnEndOfEntry, type TurnEnd } from "../../../../src/orchestration/session/conversation/turn-end-record"
+import type { ConversationCapture } from "../../../../src/orchestration/session/conversation/tree/conversation-tree-context.js"
 import { redactMessage } from "../../../../src/orchestration/session/conversation/redact-message.js"
 import type { ResolvedRoles } from "../../../../src/orchestration/config/roles"
 import { composeFirstPartyModules } from "../../../../src/orchestration/module-contract/module-composition.js"
@@ -30,6 +31,11 @@ import { capabilityAccessHolding } from "../agent-runtime/tools/_fixtures"
 import { authProviders } from "../../../helpers/auth-context.js"
 import { planEveryCapability } from "../../../helpers/attempt-brief.js"
 import { discardingSessionFactWriter } from "../../../helpers/event-writer-doubles.js"
+
+/** The live context of a fake conversation, of which no store holds a message. */
+export function uncommittedContext(messages: ConversationMessage[]): ConversationCapture {
+  return { messages, committed: { conversationId: "memory", leafEntryId: null, count: 0 } }
+}
 
 export function makeMemoryTreeWriter(): ConversationTreeWriterController {
   // Production-shaped mock: durably mirrors the chat-tree-writer contract by
@@ -111,13 +117,13 @@ export function makeMemoryTreeWriter(): ConversationTreeWriterController {
     async buildContext() {
       // Production hoists displayOnly onto the entry and filters it before the
       // rebuild; mirror that here so a marker leaking into context is caught.
-      return { messages: messages.filter((m) => !("displayOnly" in m && m.displayOnly)).map((m) => ({ ...m })) }
+      return uncommittedContext(messages.filter((m) => !("displayOnly" in m && m.displayOnly)).map((m) => ({ ...m })))
     },
     async captureCommittedForkMessages() {
       return messages.filter((m) => !("displayOnly" in m && m.displayOnly)).map((m) => ({ ...m }))
     },
-    async captureRawLiveMessages() {
-      return structuredClone(messages.filter((m) => !("displayOnly" in m && m.displayOnly)))
+    async captureLiveContext() {
+      return uncommittedContext(structuredClone(messages.filter((m) => !("displayOnly" in m && m.displayOnly))))
     },
     async recordCompaction(input) {
       entryId += 1

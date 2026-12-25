@@ -25,6 +25,7 @@ import { testCapabilityModules } from "../../../../../helpers/request-tool-surfa
 import { servedProjectState } from "../../_served-project-state-fixture.js"
 import { ACCOUNT_UPDATES_ONLY } from "../../../../../../src/orchestration/app-service/mutations/settings-mutations.js"
 import { unusedChildSessionControl } from "../../../../../helpers/child-session-control.js"
+import type { NotificationEpisodeInput } from "../../../../../../src/infra/substrate/events/notification-episode.js"
 import { AuthProfileManager } from "../../../../../../src/orchestration/auth/auth-profile-manager.js"
 
 function fixture() {
@@ -49,7 +50,7 @@ function fixture() {
 // waits for that boot owns this deadline instead of Bun's 5 s default.
 const WORKER_BOOT_TEST_TIMEOUT_MS = 60_000
 
-function composeExecution(f: ReturnType<typeof fixture>, persistent: ReturnType<typeof createPersistentProcessManager>) {
+function composeExecution(f: ReturnType<typeof fixture>, persistent: ReturnType<typeof createPersistentProcessManager>, notify?: (episode: NotificationEpisodeInput) => Promise<void>) {
   return createProjectExecutionRuntime({
     ...f.paths, state: f.state, accountPid: process.pid,
     workerUrl: new URL("../../../../../../src/cli/composition/worker-entry.ts", import.meta.url).href,
@@ -60,6 +61,7 @@ function composeExecution(f: ReturnType<typeof fixture>, persistent: ReturnType<
       close: async () => ({ settled: true }),
     },
     persistentProcesses: persistent.client(), allowPersistentProcesses: false,
+    ...(notify ? { notify } : {}),
   })
 }
 
@@ -160,6 +162,28 @@ test("execution composition opens no primary state connection and no usage datab
     fetchProbe.mockRestore()
     probe.mockRestore()
     await composition?.dispose({ clientsHold: false })
+    persistent.releaseAll()
+    await f.close()
+  }
+}, WORKER_BOOT_TEST_TIMEOUT_MS)
+
+test("a system prompt file of the person raises one notice, and none when the project opens again", async () => {
+  const f = fixture()
+  const promptFile = join(f.paths.userDataRoot, "system-prompt.md")
+  writeFileSync(promptFile, "You are a careful agent.")
+  writeFileSync(join(f.paths.userDataRoot, "engineering-doctrine.md"), "Keep it small.")
+  const raised: unknown[] = []
+  const persistent = createPersistentProcessManager()
+  try {
+    for (let open = 0; open < 2; open += 1) {
+      const composition = await composeExecution(f, persistent, async (episode) => { if (episode.type === "raise" && episode.occurrence.sourceId.startsWith("system-prompt-file:")) raised.push(episode.occurrence) })
+      await composition.dispose({ clientsHold: false })
+    }
+    expect(raised).toEqual([expect.objectContaining({
+      title: "Your system prompt file is in use", severity: "warning",
+      message: `${promptFile} replaces the opening text of subagents, workflow agents, and unattended runs. A chat does not use it.`,
+    })])
+  } finally {
     persistent.releaseAll()
     await f.close()
   }

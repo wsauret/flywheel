@@ -10,6 +10,8 @@ import {
   type ConversationDedup,
   type ProviderRequestAuditContext,
 } from "../../session/diagnostics/provider-request-audit-recorder.js";
+import { planRequestHistory, requestHistorySource, type RequestHistorySource } from "../../session/diagnostics/request-history.js";
+import { stageSessionContentBatches } from "../../../infra/substrate/session-content.js";
 import type { ProviderRequestAuditFact } from "../../session/runtime-facts/provider-request-audit-facts.js";
 import {
   providerRequestAuditOptions,
@@ -74,6 +76,8 @@ export interface ProviderRequestAuditWriter {
     /** The durable conversation-tree leaf that `messages` were assembled from (`captureTreeLeaf`). Absent for a
      *  conversation that has no durable tree. */
     treeLeafEntryId?: string | null;
+    /** The canonical history of a request without a durable tree, before the projections that `messages` went through. */
+    history?: readonly ConversationMessage[];
   }): ProviderRequestAuditHandle | Promise<ProviderRequestAuditHandle>;
   /** Reads the durable conversation-tree leaf that a request's history ends at. A request reads it once when it
    *  assembles its messages and records it for every attempt that sends them, because an attempt's own partial can
@@ -117,7 +121,7 @@ interface ProviderRequestAuditWriterDeps {
   /** Session tag for raw stream diagnostics. */
   sessionId?: string;
   /** Durable owner for session-backed audit facts. */
-  writer?: Pick<SessionFactWriter, "record" | "recordBatch">;
+  writer?: Pick<SessionFactWriter, "record" | "recordBatch" | "stageSessionContentNodes">;
   identity: ProviderRequestIdentity;
   /** The register that this writer shares with other writers of the same owner. Absent: the writer keeps its own. */
   dedup?: ConversationDedup;
@@ -129,9 +133,10 @@ interface ProviderRequestAuditWriterDeps {
   /** Resolves the durable conversation-tree leaf (`captureTreeLeaf`), recorded
    *  as the Tier-1 tree pointer so the reconstruction helper can
    *  historical-fold the exact history. Injected by the orchestration layer
-   *  that owns the tree (chat, workflow worker). Absent for subagents; they
-   *  record Tier-1 metadata only. */
+   *  that owns the tree (chat, workflow worker, subagent). */
   resolveTreeLeafEntryId?: () => Promise<string | null>;
+  /** The conversation that the first request continues from, for requests that no conversation holds. */
+  historySource?: RequestHistorySource;
 }
 
 export function createProviderRequestAuditWriter(
@@ -145,9 +150,21 @@ export function createProviderRequestAuditWriter(
   };
   const starts = new Map<string, number>();
   const dedup: ConversationDedup = deps.dedup ?? {};
+  let historySource = deps.historySource;
+
+  /** Keeps the messages of `history` that nothing keeps yet, and returns where each of its messages is kept. The
+   *  content is durable before the request's facts name it. */
+  async function keepHistory(history: readonly ConversationMessage[] | undefined) {
+    const { writer } = deps;
+    if (!writer || !history) return undefined;
+    const { parts, nodes } = planRequestHistory(history, historySource);
+    await stageSessionContentBatches(nodes, (batch) => writer.stageSessionContentNodes(batch));
+    return parts;
+  }
 
   async function recordRequest(input: Parameters<ProviderRequestAuditWriter["recordRequest"]>[0]): Promise<ProviderRequestAuditHandle> {
     const auditOptions = providerRequestAuditOptions(input.providerOptions);
+    const messageParts = await keepHistory(input.history);
     const requestId = await recordProviderRequest(audit, {
       requestId: input.requestId,
       identity: deps.identity,
@@ -178,8 +195,10 @@ export function createProviderRequestAuditWriter(
       ...(input.toolHistoryProjection ? { toolHistoryProjection: input.toolHistoryProjection } : {}),
       ...(input.historyLowering ? { historyLowering: input.historyLowering } : {}),
       ...(input.treeLeafEntryId === undefined ? {} : { treeLeafEntryId: input.treeLeafEntryId }),
+      ...(messageParts ? { messageParts } : {}),
       ...(deps.parentToolUseId ? { parentToolUseId: deps.parentToolUseId } : {}),
     }, dedup);
+    if (messageParts && input.history) historySource = requestHistorySource(requestId, input.history);
     starts.set(requestId, performance.now());
     return { requestId, turn: input.turn };
   }

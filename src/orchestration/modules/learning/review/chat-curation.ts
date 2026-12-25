@@ -83,7 +83,7 @@ export function createChatMemoryCuration(input: ChatModuleHostInput): ChatMemory
       signal: background.signal,
       onBudgetEvent: usageAccounting.observe,
       captureProviderConnection: deps.captureProviderConnection,
-      treeRootSessionId: sessionId,
+      chat: { sessionId, writer: deps.infra.sessionEventWriter, reader: deps.infra.projectionReader },
     })
     const request = executionCurationRequest(execution)
     const outcome = await curateMemory({

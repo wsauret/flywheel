@@ -6,6 +6,9 @@ import { composeRealmModuleSnapshot } from "../../../../../../src/orchestration/
 import { FUNCTION_TOOL_PRESENTATION, type ProviderStreamEvent, type ServingAttempt } from "../../../../../../src/orchestration/agent-runtime/llm/types.js";
 import { publishSkillRevision, type BundledSkillPackage } from "../../../../../../src/workflows/skills/skill-schema.js";
 
+import { createRuntimeEvent } from "../../../../../../src/infra/substrate/runtime-facts/runtime-event-factory.js";
+import { asAsyncEventReadSurface } from "../../../../../../src/infra/substrate/store/event-store-types.js";
+import { createSessionFactWriter, emptyEventReader } from "../../../chat/_chat-session-agent-runtime-fixtures.js";
 import { testProviderRegistry } from "../../../../../helpers/provider-authority.js";
 import { withRequestAdmission } from "../../../agent-runtime/_model-client.js";
 import { testRuntimeConfigCapture } from "../../../../../helpers/request-tool-surface.js";
@@ -63,7 +66,7 @@ function execution({
     userDataRoot: "/user",
     accountHome: "/home",
     executionCwd: "/project/worktree",
-    treeRootSessionId: "root-chat",
+    chat: { sessionId: "root-chat", writer: createSessionFactWriter("root-chat"), reader: asAsyncEventReadSurface(emptyEventReader()) },
     moduleSelection: composeRealmModuleSnapshot({ moduleIds: [] }),
     ...(auditBudget === undefined ? {} : { auditBudget }),
     captureProviderConnection: async () => {
@@ -82,13 +85,15 @@ function execution({
               children += 1;
               requested.push({ model: options.model, effort: typeof options.effort === "string" ? options.effort : undefined });
               const prompt = options.purpose.kind === "learning-review-audit" ? options.purpose.prompt : undefined;
-              prompts.push({ system: prompt?.kind === "literal" ? prompt.systemPrompt : "", user: "" });
+              const instruction = options.conversation.kind === "replay" ? options.conversation.priorMessages[0]?.content : undefined;
+              prompts.push({ system: prompt?.kind === "literal" ? prompt.systemPrompt : "", user: typeof instruction === "string" ? instruction : "" });
               signals.push(options.lifecycle.signal);
               toolSelections.push({ toolNames: options.toolNames, toolProfile: options.toolProfile, treeRootSessionId: options.treeRootSessionId });
-              if (preamble !== undefined && options.conversation.kind === "ephemeral") options.conversation.append({ kind: "assistant", content: preamble });
-              if (options.conversation.kind === "ephemeral") options.conversation.append({ kind: "assistant", content: output });
+              for (const text of preamble === undefined ? [output] : [preamble, output]) {
+                options.onEvent(createRuntimeEvent("model.assistant_message.recorded", { message: { content: [{ type: "text", text }] } }));
+              }
               return {
-                send: (message) => { const last = prompts.at(-1); if (last) last.user = typeof message === "string" ? message : ""; },
+                send: () => undefined,
                 abort: () => undefined,
                 done: Promise.resolve(failChild === "transient-once" && children === 1
                   ? { servedRequests: 0, durationMs: 1, terminal: { kind: "transient_disconnect" as const, message: "disconnected" } }

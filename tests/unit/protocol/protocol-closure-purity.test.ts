@@ -112,6 +112,9 @@ describe("protocol package closure", () => {
       .filter((file) => !roots.has(file))
       .map((file) => relative(SRC, file).replaceAll("\\", "/"))
       .toSorted()).toEqual([
+        // Reviewed: the status row and the runtime's notice say what a system prompt file changes in one sentence. The
+        // file has no import that runs.
+        "infra/definitions/definition-resolution.ts",
         "infra/definitions/learning/skill-id.ts",
         "infra/definitions/workflow/session-workflow-membership.ts",
         "infra/definitions/workflow/workflow-identifiers.ts",

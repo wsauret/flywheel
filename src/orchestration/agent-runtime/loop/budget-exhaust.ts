@@ -127,6 +127,7 @@ interface BudgetExhaustionInput {
 
 interface PreparedBudgetExhaustionRequest {
   readonly messages: ConversationMessage[];
+  readonly history?: AssistantAttemptInput["history"];
   readonly prepared: PreparedRequestAttempt;
   readonly toolHistoryProjection: PromptToolHistoryProjection | undefined;
   readonly messageCount: number;
@@ -243,6 +244,7 @@ async function attemptExhaustionTurn(input: ExhaustionStreamInput & BudgetReques
       return { input: {
         interactionProfile: input.interactionProfile,
         messages: outgoing.messages,
+        history: outgoing.history,
         prepareAttempt: () => outgoing.prepared,
         reasoningEffort: EXHAUSTION_EFFORT,
         signal: input.signal,

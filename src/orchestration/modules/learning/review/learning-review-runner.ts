@@ -8,11 +8,13 @@ import type { StartupDirectories } from "../../../../infra/platform/files/direct
 import type { ModelSpeed } from "../../../../infra/providers/llm/models/model-speed.js";
 import type { ProviderRequestOptions } from "../../../../infra/providers/llm/access/provider-options.js";
 import type { RuntimeEvent } from "../../../../infra/substrate/runtime-facts/runtime-event-types.js";
+import type { AsyncEventStateReadSurface } from "../../../../infra/substrate/store/event-store-types.js";
 import type { SkillRegistryRevision } from "../../../../workflows/skills/skill-schema.js";
 import { resolveModelInteractionProfile, type ModelInteractionProfile } from "../../../agent-runtime/request/prompt/model-interaction-profile.js";
 import type { CaptureProviderConnection } from "../../../agent-runtime/request/model-runtime-capture.js";
-import type { AgentFactory, AgentRunTerminal } from "../../../agent-runtime/types.js";
+import type { AgentDurableFacts, AgentFactory, AgentRunTerminal } from "../../../agent-runtime/types.js";
 import { createAgentGeneration } from "../../../agent-runtime/runner/turn-host/host.js";
+import type { SessionFactWriter } from "../../../session/persistence/session-fact-writer.js";
 
 import { verifySkillSemanticAudit } from "../skills/skill-semantic-audit.js";
 import type { ServingAttempt } from "../../../agent-runtime/llm/types.js";
@@ -73,10 +75,18 @@ interface LearningReviewModelSetting {
 /** The directories a review child runs in. */
 type LearningReviewRoots = Pick<StartupDirectories, "projectRoot" | "userDataRoot" | "accountHome" | "executionCwd">;
 
+/** The chat that a review belongs to. The agent host of its tree serves the review's requests, and its session records
+ *  them. */
+interface LearningReviewChat {
+  readonly sessionId: string;
+  readonly writer: SessionFactWriter;
+  readonly reader: AsyncEventStateReadSurface;
+}
+
 interface LearningReviewChildRequest extends Omit<LearningReviewOneShotRequest, "onAttempt">, LearningReviewModelSetting, LearningReviewRoots {
   readonly onAttempt?: () => void;
   readonly interactionProfile: ModelInteractionProfile;
-  readonly treeRootSessionId?: string;
+  readonly chat: LearningReviewChat | undefined;
   readonly signal?: AbortSignal;
   readonly onBudgetEvent?: (event: RuntimeEvent) => void;
 }
@@ -107,9 +117,8 @@ export function createLearningReviewExecution(deps: Partial<LearningReviewModelS
   readonly onBudgetEvent?: (event: RuntimeEvent) => void;
   readonly captureProviderConnection: CaptureProviderConnection;
   readonly resolveRoles?: RoleResolver;
-  /** The root session of the chat tree whose review this is, whose agent host
-   *  serves the review's audit children. */
-  readonly treeRootSessionId?: string;
+  /** Absent for a command-line run, which has no chat to record its requests in. */
+  readonly chat?: LearningReviewChat;
   /** How many candidates this run may audit. Each one still gets its own fresh
    *  isolated child (ARCH-LEARNING-015); the budget bounds how many content-adding
    *  writes a run can make, not how much one judgment sees. A turn-end review
@@ -216,7 +225,7 @@ export function createLearningReviewExecution(deps: Partial<LearningReviewModelS
         userDataRoot: deps.userDataRoot,
         accountHome: deps.accountHome,
         executionCwd: deps.executionCwd,
-        ...(deps.treeRootSessionId === undefined ? {} : { treeRootSessionId: deps.treeRootSessionId }),
+        chat: deps.chat,
         systemPrompt,
         instruction,
         signal: effectiveSignal,
@@ -266,6 +275,8 @@ export function createLearningReviewExecution(deps: Partial<LearningReviewModelS
 
 function createOneShotChild(createRunner: AgentFactory, captureProviderConnection: CaptureProviderConnection) {
   return async (request: LearningReviewChildRequest): Promise<{ readonly output: string; readonly turns: number }> => {
+    const { chat } = request;
+    const durableFacts: AgentDurableFacts = chat ? { sessionEventWriter: chat.writer, sessionEventReader: chat.reader } : {};
     let output = "";
     let turns = 0;
     const result = await createAgentGeneration({ createRunner }).runTurn({
@@ -291,22 +302,26 @@ function createOneShotChild(createRunner: AgentFactory, captureProviderConnectio
         // so it belongs in HOST_SPLIT_EXCEPTIONS
         // (provider-claude-agent-sdk/agent-host/host-registry.ts) with its
         // reason.
-        ...(request.treeRootSessionId === undefined ? {} : { treeRootSessionId: request.treeRootSessionId }),
+        ...(chat ? { treeRootSessionId: chat.sessionId } : {}),
+        ...durableFacts,
         maxLLMCalls: 1,
         conversation: {
-          kind: "ephemeral",
-          append: (message) => {
-            if (message.kind !== "assistant") return;
-            turns += 1;
-            output = typeof message.content === "string" ? message.content : message.content.filter((block) => block.type === "text").map((block) => block.text).join("");
-          },
+          kind: "replay",
+          ...(chat ? { sessionId: chat.sessionId } : {}),
+          priorMessages: [{ kind: "user", content: request.instruction, origin: "system" }],
         },
         lifecycle: { kind: "one-shot", signal: request.signal },
         captureProviderConnection,
-        onEvent: (event) => { request.onBudgetEvent?.(event); },
+        onEvent: (event) => {
+          if (event.type === "model.assistant_message.recorded") {
+            turns += 1;
+            output = event.data.message?.content?.flatMap((block) => block.type === "text" ? [block.text] : []).join("") ?? "";
+          }
+          request.onBudgetEvent?.(event);
+        },
         };
       },
-      message: request.instruction,
+      message: "",
       resilience: { signal: request.signal },
     });
     if (result.terminal.kind !== "completed") throw new LearningReviewRequestError(result.terminal);

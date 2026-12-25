@@ -38,7 +38,7 @@ test("an attached side host outlives turns, streams through the shared fold, and
   lifecycle.enqueueInput("main task")
   await started[0]!.promise
   const parent = runners[0]!.options
-  const parentMessages = await deps.treeWriter.captureRawLiveMessages()
+  const parentMessages = (await deps.treeWriter.captureLiveContext()).messages
   const sideId = await host.ask("side question")
   await started[1]!.promise
   const side = runners[1]!.options
@@ -63,7 +63,7 @@ test("an attached side host outlives turns, streams through the shared fold, and
   side.onEvent({ type: "model.assistant_message.recorded", data: { message: { content: [{ type: "text", text: "final answer" }] } } })
   expect(host.snapshot().current?.answer).toBe("final answer")
   expect(parentOutput).toEqual([])
-  expect(await deps.treeWriter.captureRawLiveMessages()).toEqual(parentMessages)
+  expect((await deps.treeWriter.captureLiveContext()).messages).toEqual(parentMessages)
   expect(await host.stop(sideId)).toBe(true)
   expect(parent.lifecycle.signal?.aborted).not.toBe(true)
   expect(lifecycle.turnRunning).toBe(true)
@@ -131,7 +131,7 @@ test.each(["answer", "unsolicited", "refusal", "no-provider"] as const)("the rea
   await deps.treeWriter.recordCanonicalMessage({
     kind: "assistant", incomplete: true, content: [{ type: "tool_use", id: "live-call", name: "bash", input: { command: "parent command" } }],
   })
-  const before = await deps.treeWriter.captureRawLiveMessages()
+  const before = (await deps.treeWriter.captureLiveContext()).messages
   const chat = createChatSession({ onError: () => {}, onEnded: () => {} }, deps)
   const host = chat.chatModuleHosts.get(sideQuestionHost)!
   await host.ask("question")
@@ -164,6 +164,6 @@ test.each(["answer", "unsolicited", "refusal", "no-provider"] as const)("the rea
     expect(host.snapshot().current?.state).toBe("error")
     expect(host.snapshot().current?.error).toContain("returned no answer")
   } else expect(host.snapshot().exchanges[0]?.answer).toBe("one answer")
-  expect(await deps.treeWriter.captureRawLiveMessages()).toEqual(before)
+  expect((await deps.treeWriter.captureLiveContext()).messages).toEqual(before)
   await chat.dispose()
 })

@@ -141,7 +141,7 @@ interface Kind {
   /** The session identity that names the tree, for an agent with a session of its own; else the side call names it. */
   readonly ownSession?: boolean
   readonly options?: (surfaces: { readonly background: ReturnType<typeof createBackgroundExecutionOwner> }) => AgentOptionsOverride<RunnableAgentOptions>
-  readonly conversation: "durable" | "replay" | "context-only" | "ephemeral" | "stateless"
+  readonly conversation: "durable" | "replay" | "context-only" | "stateless"
 }
 
 const SUBAGENT_GRANT = ["read", "search", "list", "handoff", "checkpoint_read", "checkpoint_replace", "checkpoint_decide"]
@@ -167,7 +167,7 @@ const KINDS = new Map<string, Kind>(Object.entries({
   "chat title": { purpose: SESSION_TITLE_PURPOSE, model: "claude-haiku-5-5", effort: "low", conversation: "stateless", options: () => ({ memorySnapshot: null }) },
   "workflow title": { purpose: SESSION_TITLE_PURPOSE, model: "claude-sonnet-5-5", effort: "medium", conversation: "stateless", options: () => ({ memorySnapshot: null }) },
   "chat learning review": { purpose: { kind: "chat-learning-review", review: { reviewRunId: "chat-review" } }, model: "claude-sonnet-5-5", effort: "high", conversation: "replay", options: ({ background }) => ({ runtimeSurfaces: { background }, maxLLMCalls: 8 }) },
-  "learning-review audit": { purpose: { kind: "learning-review-audit", prompt: { kind: "literal", systemPrompt: "Audit the candidate." } }, model: "claude-haiku-5-5", effort: "medium", conversation: "ephemeral", options: () => ({ maxLLMCalls: 1 }) },
+  "learning-review audit": { purpose: { kind: "learning-review-audit", prompt: { kind: "literal", systemPrompt: "Audit the candidate." } }, model: "claude-haiku-5-5", effort: "medium", conversation: "replay", options: () => ({ maxLLMCalls: 1 }) },
   "script model call": { purpose: { kind: "script-model-call", prompt: { kind: "literal", systemPrompt: "Answer the task." } }, model: "claude-haiku-5-5", effort: "low", conversation: "replay", options: () => ({ maxLLMCalls: 1 }) },
   "side question": { purpose: { kind: "chat-side-call" }, model: "claude-opus-5-5", effort: "high", conversation: "context-only" },
 } satisfies { readonly [name: string]: Kind }))
@@ -182,7 +182,6 @@ function conversationOf(kind: Kind["conversation"], sessionId: string): AgentOpt
     }
     case "replay": return { kind: "replay", providerSessionKey: sessionId, priorMessages: [task] }
     case "context-only": return { kind: "replay", providerSessionKey: sessionId, historyProjection: "context-only", priorMessages: [task] }
-    case "ephemeral": return { kind: "ephemeral", append: () => {} }
     case "stateless": return { kind: "stateless" }
   }
 }
@@ -240,7 +239,7 @@ async function hostPlace(name: string, cwd: string, variation: Variation = {}): 
       createRunner: () => { throw new Error("unused in this test") },
       providerSessionLifetime: { providerSessionKey: sessionId, scope },
     })
-    await runAgentLoop({ ...assembled, instruction: kind.conversation === "stateless" || kind.conversation === "ephemeral" ? "Do the task." : null }).catch(() => undefined)
+    await runAgentLoop({ ...assembled, instruction: kind.conversation === "stateless" ? "Do the task." : null }).catch(() => undefined)
   } finally {
     await Effect.runPromise(Scope.close(scope, Exit.void))
     await background.close()

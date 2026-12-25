@@ -4,6 +4,7 @@ import { Log } from "../../../../infra/diagnostics/log.js";
 import { createOrderedLane } from "../../../../infra/async/ordered-lane.js";
 import type { ConversationMessage } from "../../../../infra/providers/llm/conversation/conversation-message.js";
 import type { ConversationTree } from "./conversation-tree.js";
+import type { ConversationCapture } from "./conversation-tree-context.js";
 import type { ConversationEntry } from "../conversation-entry-types.js";
 import { notRunToolResult } from "./conversation-history-correction.js";
 import type { QueuedUserInputCell, QueuedUserInputCommitResult } from "../queued-user-inputs.js";
@@ -138,7 +139,7 @@ export interface ConversationTreeWriter {
   pendingCount(): number;
   /** Detached current context, including held messages and unresolved calls.
    * Does not flush, repair adjacency, or run recovery. */
-  captureRawLiveMessages(): Promise<ConversationMessage[]>;
+  captureLiveContext(): Promise<ConversationCapture>;
 }
 
 
@@ -501,6 +502,6 @@ function isDisplayOnly(entry: ConversationEntry): boolean {
     settleSuspendedTurn,
     flushSavePoint,
     pendingCount: () => pending.length,
-    captureRawLiveMessages: () => tree.captureRawLiveMessages(),
+    captureLiveContext: () => tree.captureLiveContext(),
   };
 }

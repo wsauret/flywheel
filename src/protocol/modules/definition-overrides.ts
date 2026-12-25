@@ -1,4 +1,5 @@
 import { Schema } from "effect"
+import { systemPromptOverrideEffect } from "../../infra/definitions/definition-resolution.js"
 import { defineProtocolDomain, defineProtocolModule, type ModuleRow } from "../protocol-module.js"
 import type { RuntimePosition } from "../runtime/runtime-ui-protocol-types.js"
 
@@ -70,12 +71,10 @@ function plural(count: number, noun: string): string {
   return `${count} ${noun}${count === 1 ? "" : "s"}`
 }
 
-/** Which copy overrides a definition, in one line. An override of the system prompt names its readers, because a chat
- *  with a person opens with its own text. */
-function overrideLine({ family, id, layer, path }: RuntimeDefinitionOverride): string {
-  return family === "system-prompt" && id === "system-prompt"
-    ? `${path} replaces the opening text of subagents, workflow agents, and unattended runs. A chat does not use it.`
-    : `${family} ${id} overridden by the ${layer} copy at ${path}`
+/** Which copy overrides a definition, in one line. */
+function overrideLine(override: RuntimeDefinitionOverride): string {
+  const { family, id, layer, path } = override
+  return systemPromptOverrideEffect(override) ?? `${family} ${id} overridden by the ${layer} copy at ${path}`
 }
 
 /** The status row: what is overridden, what waits for review, and what the

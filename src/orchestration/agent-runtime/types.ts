@@ -57,7 +57,7 @@ import type { WorkflowsMode } from "../../protocol/runtime/module-protocol-types
 import type { GitAiAttributionService } from "./git-ai-attribution-service.js";
 import type { StreamingEditValidationService } from "./tools/edit/streaming-edit-validation.js";
 import type { ChildSessionAuthority } from "../module-contract/module-seams.js";
-import type { SessionContext } from "../session/conversation/tree/conversation-tree-context.js";
+import type { ConversationCapture, SessionContext } from "../session/conversation/tree/conversation-tree-context.js";
 import type { ShellRuntimeClient } from "./tools/bash/execution/shell-runtime-types.js";
 
 import type { SessionMessaging } from "../session/control/messaging/session-messaging.js";
@@ -141,6 +141,9 @@ export type AgentConversation =
       /** Quotes historical tool calls and results as context data for a tool-free replay.
        * This changes history presentation only and grants no execution authority. */
       readonly historyProjection?: "context-only";
+      /** The conversation that the replay was taken from. The record of a request names it for each of its messages in
+       * `priorMessages`, by identity, and keeps every other message itself. */
+      readonly continues?: ConversationCapture;
     } & (
       | { readonly sessionId?: string; readonly requestAccounting?: never }
       | {
@@ -159,7 +162,6 @@ export type AgentConversation =
           };
         }
     )
-  | { readonly kind: "ephemeral"; readonly append: (message: ConversationMessage) => void | Promise<void> }
   | { readonly kind: "stateless" };
 
 export interface ChildConversation {
