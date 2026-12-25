@@ -47,7 +47,6 @@ CASES = {
     "onedump-dump-encryption-pipeline",
     "pebble-durability-wait-apis",
     "python-statemachine-state-data-scoping",
-    "revive-lint__revive-1803",
     "roian6__apple-health-ai-bridge-111",
     "sam-dumont__immich-memories-2810",
     "scc-bounded-memory-spilling",

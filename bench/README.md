@@ -112,7 +112,7 @@ The coding and guidance workers report trial stages and tool activity from the m
 
 ### Coding diagnostic panel
 
-The `flywheel-coding` suite has 33 pinned tasks from two public sets: 28 from DeepSWE 1.1 and 5 from SWE-rebench November 2026. Fourteen are screen-only: nine from DeepSWE and all five from SWE-rebench. The other 19 have a supplementary check. The status of each of these 19 cases comes from repeated trials of current Flywheel on DeepSeek V4.1 Flash high. A number shows the strict passes over the trials.
+The `flywheel-coding` suite has 32 pinned tasks from two public sets: 28 from DeepSWE 1.1 and 4 from SWE-rebench November 2026. Thirteen are screen-only: nine from DeepSWE and all four from SWE-rebench. The other 19 have a supplementary check. The status of each of these 19 cases comes from repeated trials of current Flywheel on DeepSeek V4.1 Flash high. A number shows the strict passes over the trials.
 
 Over ten trials, 1 to 6 passes make a hill-climb target, 7 is held in reserve, 8 or more make a regression case, and 0 is too hard. A regression case detects the loss of behavior that current Flywheel has. `helm-array-merge-strategies` is currently too hard to show movement, so it is held in reserve. The `helm-array-merge-strategies` and `ipython-session-bundle-replay` numbers are regrades of saved patches with the current checks.
 
@@ -149,7 +149,7 @@ The original verifier restores only the files that its own test patch names, so 
 
 A case may omit `check` from the catalog. Such a case is screen-only: it shows whether a task is hard enough to be worth a check. Only the original verifier runs, `supplementary_passed` is unknown, and `passed` is the original strict pass alone, after the flaky and disputed rules. No gap is raised, and the agent report puts a `note` on the case. Do not read this result as a fair strict pass, because nobody has tested whether the original verifier accepts wrong patches or rejects valid ones. Add a check before the case becomes a hill-climb target. The check changes the case identity, so start a new run.
 
-Start with this no-spend A/A plan. The standard panel has three attempts per case and arm, for 198 slots. The schedule alternates the first arm across cases and repeats. Use `--concurrency 1` when you want that order to govern serial dispatch.
+Start with this no-spend A/A plan. The standard panel has three attempts per case and arm, for 192 slots. The schedule alternates the first arm across cases and repeats. Use `--concurrency 1` when you want that order to govern serial dispatch.
 
 ```bash
 baseline=$(git rev-parse HEAD)
@@ -194,10 +194,10 @@ For integrity review, consult `lookup-events.jsonl` and note the evidence for a 
 
 #### SWE-rebench packages
 
-The five cases whose IDs have the form `<owner>__<repository>-<number>` come from the public Harbor dataset `ibragim-badertdinov/swe-rebench-11-2026`. The catalog pins revision 1 of each. Download that revision, then convert it into the layout of `TASK_DIR`:
+The four cases whose IDs have the form `<owner>__<repository>-<number>` come from the public Harbor dataset `ibragim-badertdinov/swe-rebench-11-2026`. The catalog pins revision 1 of each. Download that revision, then convert it into the layout of `TASK_DIR`:
 
 ```bash
-case=revive-lint__revive-1803
+case=roian6__apple-health-ai-bridge-111
 harbor download "ibragim-badertdinov/$case@1" --export --output-dir "$DOWNLOADS"
 python3 -I bench/evals/swe_rebench/convert.py "$DOWNLOADS/$case" --task-dir "$TASK_DIR" --grader "$GRADER"
 ```
@@ -206,7 +206,7 @@ python3 -I bench/evals/swe_rebench/convert.py "$DOWNLOADS/$case" --task-dir "$TA
 
 The package keeps its original instruction, hidden tests, build command, test command, and log parser. One wrapper in [`evals/swe_rebench`](evals/swe_rebench/) runs them for every case and gives the result to the DeepSWE grader. The only change to a package's own commands moves their report files from `/tmp` to the verifier's temporary directory, because the subject can write to `/tmp`. A test that the log does not name counts as failed. The image build moves the repository from `/project` to `/app` and leaves a link.
 
-To add another task of this set, pass `--base COMMIT` with the commit that its image holds at `/project`. Read the instruction and the hidden tests, and list in `disputed_tests` each test that asserts something the instruction does not state. After a change to the wrapper, convert all cases again and commit the new entries. The set states no license for its packaging, so do not commit an instruction, a test, or a patch.
+To add another task of this set, pass `--base COMMIT` with the commit that its image holds at `/project`. Read the instruction and the hidden tests, and list in `disputed_tests` each test that asserts something the instruction does not state. Leave out a task when one test holds both stated and unstated assertions, because `disputed_tests` cannot separate them. `revive-lint__revive-1803` is left out for this reason. After a change to the wrapper, convert all cases again and commit the new entries. The set states no license for its packaging, so do not commit an instruction, a test, or a patch.
 
 ## Coding benchmark menu
 
