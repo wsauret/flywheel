@@ -1,0 +1,20 @@
+tests/unit/orchestration/app-service/account/projects/session-auto-delete.test.ts
+  h_4b47e9e4a8b456 126,254
+tests/unit/orchestration/app-service/executor/execution/executor-command-handover.test.ts
+  h_4b47e9e4a8b456 172
+tests/unit/orchestration/app-service/project-state/project-execution-state.test.ts
+  h_4b47e9e4a8b456 143
+tests/unit/orchestration/app-service/runtime-supervisor-reactivation-reopen.test.ts
+  h_4b47e9e4a8b456 200
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "4cb21d13557eae7e9bbad6718d442a293a0ea1be",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
