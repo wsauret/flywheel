@@ -1,5 +1,6 @@
 import type { MouseEvent, ScrollBoxRenderable } from "@opentui/core"
 import { type Accessor, batch, createMemo, onCleanup, untrack } from "solid-js"
+import type { ScrollPreserveChannel } from "../../context/transcript/scroll-preserve.js"
 import type { HeightIndex } from "./create-height-index.js"
 import type { LoadPageResult, TranscriptSnapshot, TranscriptViewportPaging } from "../transcript-store/output-transcript-cache-types.js"
 import { blockIdentity } from "../../../protocol/transcript/block-identity.js"
@@ -8,6 +9,7 @@ import { createScrollFightMonitor } from "./output-window-scroll-anomalies.js"
 import type { TranscriptWindowProjection } from "./output-window-projection.js"
 import {
   anchorAtOffset,
+  centredTop,
   createViewport,
   createScrollSteps,
   createSnapshotHeightIndex,
@@ -23,6 +25,7 @@ import {
   upstreamCorrectionRows,
   windowGeometry,
 } from "./output-window-scroll.js"
+import { createRowHold } from "./output-window-row-hold.js"
 import { type WheelProfile, wheelProfileFor } from "./output-window-wheel.js"
 import { createSelectionAutoScroll, type TranscriptSelectionAutoScroll } from "./transcript-selection-auto-scroll.js"
 import { followBaseline, nextTranscriptFollow, type TranscriptFollowEvent } from "./transcript-follow.js"
@@ -32,12 +35,6 @@ import { followBaseline, nextTranscriptFollow, type TranscriptFollowEvent } from
 // scrollTop is never interpreted as intent. Explicit input paths update intent;
 // each frame either pins the tail, compensates the anchor for upstream extent
 // changes, or reasserts the authoritative offset over layout nudges.
-
-/** The offset that puts the middle of a block of `height` rows at `top` in the
- *  middle of the viewport. A block taller than the viewport shows from its top. */
-function centredTop(top: number, height: number, viewportRows: number): number {
-  return height >= viewportRows ? top : top - Math.floor((viewportRows - height) / 2)
-}
 
 export interface OutputScrollControllerDeps {
   readonly snapshot: Accessor<TranscriptSnapshot | undefined>
@@ -73,7 +70,7 @@ export interface OutputScrollControllerDeps {
   readonly now?: () => number
 }
 
-export interface OutputScrollController {
+export interface OutputScrollController extends ScrollPreserveChannel {
   readonly heightIndex: Accessor<HeightIndex>
   readonly heightIndexRecord: Accessor<import("./output-window-scroll.js").TranscriptHeightIndexRecord>
   readonly viewport: Accessor<{ readonly scrollTop: number; readonly viewportRows: number; readonly dragging: boolean }>
@@ -87,7 +84,6 @@ export interface OutputScrollController {
    *  block's layout; undefined centres the block. */
   readonly toBlock: (blockIndex: number, focus?: () => number | undefined) => void
   readonly wheel: (event: MouseEvent) => void
-  readonly preserveScroll: (mutate: () => void) => void
   readonly selectionAutoScroll: TranscriptSelectionAutoScroll
   readonly returnToLatestBaseline: Accessor<number | undefined>
   readonly returnToLatest: () => void
@@ -188,6 +184,7 @@ export function createOutputScrollController(deps: OutputScrollControllerDeps): 
   const state = restored ?? freshScrollState()
   deps.slot.scroll = state
   const [follow, setFollow] = state.follow
+  const rowHold = createRowHold(deps.mountedRows, state, () => untrack(follow).kind === "detached" ? el?.viewport.height : undefined)
   /** The only writer of the follow mode. */
   function transition(event: TranscriptFollowEvent): void {
     setFollow(nextTranscriptFollow(untrack(follow), event, untrack(deps.transcript.visibleMessageCount)))
@@ -287,6 +284,8 @@ export function createOutputScrollController(deps: OutputScrollControllerDeps): 
   }
 
   function captureAnchor(snap: TranscriptSnapshot | undefined): void {
+    // A new reading position ends a hold that waits to place the old one.
+    rowHold.clear()
     state.anchor = anchorAtOffset(state.offset, untrack(heightIndex), snap ? windowGeometry(snap) : undefined, leadingRows())
     state.anchorIdentity = identityAt(snap, state.anchor.blockIndex)
     if (state.anchor.kind === "block") captureReadingText(state.anchor.blockIndex, state.offset)
@@ -473,7 +472,9 @@ export function createOutputScrollController(deps: OutputScrollControllerDeps): 
     // Release it on input before following any output added this frame.
     const sameTail = follow().kind === "following" && pinnedEnd === snap.window.endBlockIndex
     if (sameTail) state.offset = maxScrollTop(e)
-    readingOnLayout = sameTail || resolveMountedReadingAnchor()
+    const held = rowHold.take(!sameTail && follow().kind === "detached")
+    repositioned ||= held
+    readingOnLayout = sameTail || held || resolveMountedReadingAnchor()
     placed = readingOnLayout || placed
 
     const leading = leadingRows()
@@ -884,6 +885,8 @@ export function createOutputScrollController(deps: OutputScrollControllerDeps): 
     toBlock,
     wheel,
     preserveScroll,
+    holdRow: rowHold.holdRow,
+    standIn: rowHold.standIn,
     selectionAutoScroll: selection,
     returnToLatestBaseline,
     returnToLatest,

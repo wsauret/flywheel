@@ -109,7 +109,7 @@ describe("terminal read rows", () => {
 
   it("reveals wrapped search output beyond 20 displayed rows and remembers expansion through folding", async () => {
     const call = entry("search", { path: "src", pattern: "match" })
-    const result = await renderToolRun(runOf({ ...call, content: `${"x".repeat(1700)}END` }), { tailCanGrow: false })
+    const result = await renderToolRun(runOf({ ...call, content: `${"x".repeat(1690)}END` }), { tailCanGrow: false })
     try {
       await result.renderOnce()
       await result.mockMouse.click(4, 0)

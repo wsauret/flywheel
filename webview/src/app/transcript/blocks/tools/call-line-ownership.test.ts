@@ -113,3 +113,240 @@ test("a closed line offers the control of the one call that runs, and a jump ope
     assert.equal(controls()[0]?.closest(".tool")?.properties["data-find-block"], "tool:query-1")
   } finally { mounted.dispose() }
 })
+
+// PI-INTERACTION-139
+test("a closed line of a script's shell calls keeps the place of its control between two calls", () => {
+  const script = (extra: Partial<RunningEntry> = {}) => query(9, { id: "script", name: "code", status: "pending", presentation: { name: "Code", detail: "for (const step of steps)" }, ...extra })
+  const calls = [query(0), query(1)]
+  const status = (held: readonly string[]) => ({ activeForegroundBashToolCallIds: held, processorHeldToolCallIds: [], activeBackgroundCommands: [] })
+  const mounted = mountToolGroup([script(), ...calls])
+  const controls = () => mounted.elements().filter(node => String(node.properties.class).split(" ").includes("tool-action"))
+  try {
+    const [reserved, ...others] = controls()
+    assert.ok(reserved)
+    assert.deepEqual(others, [])
+    assert.equal(reserved.properties.class, "tool-action reserved")
+    assert.equal(reserved.textContent, "Detach", "the place is as wide as the control")
+    assert.equal(reserved.parent?.properties.class, "tool-actions")
+    assert.deepEqual([reserved.properties.disabled, reserved.properties["aria-hidden"], reserved.properties.onClick], [true, "true", undefined])
+    mounted.publish({ blocks: [script(), ...calls, query(2, { status: "pending" })], processStatus: status(["query-2"]) })
+    assert.deepEqual(controls().map(node => [node.properties.class, node.textContent, node.properties.disabled]), [["tool-action", "Detach", undefined]])
+    mounted.publish({ blocks: [script(), ...calls, query(2)], processStatus: status([]) })
+    assert.equal(controls()[0]?.properties.class, "tool-action reserved")
+    toggleChild(mounted)
+    assert.deepEqual(controls(), [], "an open line leaves the controls to its calls")
+    toggleChild(mounted)
+    mounted.publish({ blocks: [script({ status: "completed", showsCalls: true }), ...calls, query(2)] })
+    assert.deepEqual(controls(), [], "no call can join after the script ends")
+  } finally { mounted.dispose() }
+})
+
+const isClosedContinuation = (classes: unknown) => typeof classes === "object" && classes !== null
+  && "line-continuation" in classes && classes["line-continuation"] === true && !("open" in classes && classes.open === true)
+
+/** A reader away from the tail with a view of 400 px and a transcript row at `rowTop` that holds
+ *  a group 8 px below its top. Each call is a row of 23 px, the first one 30 px below the top of
+ *  the group. */
+async function mountReader(blocks: readonly FrontendToolEntry[], open: readonly string[] = [], rowTop = 40) {
+  const mounted = mountToolGroup([INTRO, ...blocks], { sessionId: "render-ownership", following: false, top: { index: 0, offset: 0 }, open: [...open] })
+  for (let turn = 0; turn < 20; turn += 1) await Promise.resolve()
+  const viewport = mounted.viewport()
+  const [above, group] = mounted.rows().map(row => row.node)
+  assert.ok(viewport && above && group)
+  Object.assign(viewport, { scrollHeight: 5000, clientHeight: 400 })
+  viewport.properties.rectHeight = 400
+  Object.assign(above.properties, { rectTop: -200, rectHeight: rowTop + 190 })
+  Object.assign(group.properties, { rectTop: rowTop, rectHeight: 600 })
+  const call = (id: string) => {
+    const node = mounted.elements().find(element => element.properties["data-find-block"] === `tool:${id}`)
+    assert.ok(node)
+    return node
+  }
+  /** Lays the calls out one under the other, each as high as the rows it shows and its
+   *  opened output, which the 22 px of a failure's reason come above. A call that a closed
+   *  line hides has no height. `groupRow` is where the group's row is on screen. */
+  const layOut = (ids: readonly string[], outputs: { readonly [id: string]: number } = {}, groupRow = rowTop) => {
+    let top = 30
+    for (const id of ids) {
+      const hidden = isClosedContinuation(call(id).properties.classList)
+      const heads = hidden ? [] : call(id).children.filter(node => String(node.properties.class).split(" ").includes("tool-head"))
+      for (const [index, head] of heads.entries()) Object.assign(head.properties, { offsetTop: index * 23, rectTop: groupRow + 8 + top + index * 23, rectHeight: 23 })
+      const outputTop = heads.length * 23 + (outputs[id] && call(id).children.some(node => node.properties.class === "tool-error") ? 22 : 0)
+      const output = call(id).children.find(node => node.properties.class === "tool-body")
+      if (output) output.properties.offsetTop = outputTop
+      const height = outputTop + (outputs[id] ?? 0)
+      Object.assign(call(id).properties, { offsetTop: top, rectTop: groupRow + 8 + top, rectHeight: height })
+      top += height
+    }
+  }
+  const scroll = viewport.properties.onScroll
+  if (typeof scroll !== "function") throw new TypeError("Missing scroll handler")
+  return { mounted, viewport, call, layOut, scroll }
+}
+
+const INTRO = { kind: "text", id: "intro", content: "Intro", timestamp: 0 } as const
+const step = (id: string, extra: Partial<RunningEntry> = {}) => query(0, { id, presentation: { name: "Bash", detail: `${id} step` }, ...extra })
+const script = step("script", { name: "code", status: "pending" })
+const calls = ["alpha", "beta", "gamma"].map(id => step(id))
+const failed = (call: FrontendToolEntry): FrontendToolEntry => ({ ...call, status: "error", errorMessage: "No such table" })
+/** A fourth unlike call, which folds the three calls into a line. */
+const FOLDED = [INTRO, script, ...calls, step("delta", { status: "pending" })]
+
+// PI-INTERACTION-098, PI-INTERACTION-254
+test("a line that forms around an opened call puts its heading above the calls that a reader has in view", async () => {
+  const { mounted, viewport, call, layOut, scroll } = await mountReader([script, ...calls], ["tool:gamma"])
+  try {
+    layOut(["alpha", "beta", "gamma"])
+    viewport.scrollTop = 500
+    scroll()
+    const rows = ["beta", "gamma"].map(call)
+    mounted.publish({ blocks: FOLDED })
+    assert.match(call("alpha").textContent, /alpha step\+3 more.*alpha step/, "the heading and the call's own row")
+    assert.deepEqual(["beta", "gamma"].map(call), rows, "the calls stay mounted")
+    layOut(["alpha", "beta", "gamma", "delta"])
+    mounted.mutate()
+    assert.equal(viewport.scrollTop, 523, "the first call's own row, and every call after it, keeps its place on screen")
+    mounted.publish({ blocks: [...FOLDED.slice(0, -1), failed(step("delta"))] })
+    assert.doesNotMatch(mounted.text(), /\+3 more/)
+    assert.deepEqual(["beta", "gamma"].map(call), rows)
+    layOut(["alpha", "beta", "gamma", "delta"])
+    mounted.mutate()
+    assert.equal(viewport.scrollTop, 500, "the calls keep their place when the heading leaves again")
+  } finally { mounted.dispose() }
+})
+
+test("a line that forms around an opened call below the view leaves the reader's page where it is", async () => {
+  // The first call starts 3 px under the bottom edge.
+  const { mounted, viewport, call, layOut, scroll } = await mountReader([script, ...calls], ["tool:gamma"], 365)
+  try {
+    layOut(["alpha", "beta", "gamma"])
+    viewport.scrollTop = 500
+    scroll()
+    mounted.publish({ blocks: FOLDED })
+    assert.match(call("alpha").textContent, /alpha step\+3 more.*alpha step/)
+    layOut(["alpha", "beta", "gamma", "delta"])
+    mounted.mutate()
+    assert.equal(viewport.scrollTop, 500)
+  } finally { mounted.dispose() }
+})
+
+test("a line that dissolves around an opened call gives its heading's place back without moving the output", async () => {
+  // The reader is inside the opened output, whose heading is above the view.
+  const { mounted, viewport, call, layOut, scroll } = await mountReader([query(0)], ["tool:query-0"], -100)
+  try {
+    layOut(["query-0"], { "query-0": 300 })
+    viewport.scrollTop = 500
+    scroll()
+    mounted.publish({ blocks: [INTRO, query(0), query(1, { status: "pending" })] })
+    layOut(["query-0", "query-1"], { "query-0": 300 })
+    mounted.mutate()
+    assert.equal(viewport.scrollTop, 523, "the line forms above the output")
+    const body = mounted.elements().find(node => node.properties.class === "tool-body")
+    layOut(["query-0", "query-1"], { "query-0": 300 })
+    scroll()
+    mounted.publish({ blocks: [INTRO, query(0), failed(query(1))] })
+    assert.doesNotMatch(mounted.text(), /×2/)
+    assert.ok(body && call("query-0").children.includes(body), "the output stays mounted")
+    layOut(["query-0", "query-1"], { "query-0": 300 })
+    mounted.mutate()
+    assert.equal(viewport.scrollTop, 500, "the output keeps its place on screen")
+  } finally { mounted.dispose() }
+})
+
+test("a line that forms while the browser cut the reader's offset brings the reader back to the output", async () => {
+  const { mounted, viewport, layOut, scroll } = await mountReader([query(0)], ["tool:query-0"], -100)
+  try {
+    layOut(["query-0"], { "query-0": 300 })
+    viewport.scrollTop = 500
+    scroll()
+    const saved = mounted.reading()?.top
+    // Content below shrinks, so the browser cuts the offset to the new end, 80 px up.
+    Object.assign(viewport, { scrollHeight: 820, scrollTop: 420 })
+    const [, group] = mounted.rows().map(row => row.node)
+    Object.assign(group?.properties ?? {}, { rectTop: -20 })
+    layOut(["query-0"], { "query-0": 300 }, -20)
+    mounted.publish({ blocks: [INTRO, query(0), query(1, { status: "pending" })] })
+    layOut(["query-0", "query-1"], { "query-0": 300 }, -20)
+    // The host does not cut an offset, so the correction shows where the reader is.
+    mounted.mutate()
+    assert.equal(viewport.scrollTop, 523, "the reader's own offset, below the heading that joined")
+    assert.deepEqual(saved, { index: 1, offset: -100 })
+  } finally { mounted.dispose() }
+})
+
+test("a call that gets its own row leaves an opened output above it where the reader has it", async () => {
+  const repeated = [query(0), query(1), query(2, { status: "pending" }), query(3), query(4)]
+  const ids = repeated.map(call => call.id)
+  const { mounted, viewport, layOut, scroll } = await mountReader(repeated, ["tool:query-0", ...ids.map(id => `tool:${id}#line`)])
+  try {
+    layOut(ids, { "query-0": 100 })
+    viewport.scrollTop = 500
+    scroll()
+    mounted.publish({ blocks: [INTRO, ...repeated.map((call, index) => index === 2 ? failed(call) : call)] })
+    assert.match(mounted.text(), /×2.*No such table.*×2/)
+    layOut(ids, { "query-0": 100 })
+    mounted.mutate()
+    assert.equal(viewport.scrollTop, 500)
+  } finally { mounted.dispose() }
+})
+test("an opened call that fails leaves its line, and its output stays where the reader has it", async () => {
+  const running = [query(0, { status: "pending" }), query(1), query(2)]
+  const ids = running.map(call => call.id)
+  const { mounted, viewport, layOut, scroll } = await mountReader(running, ["tool:query-0", ...ids.map(id => `tool:${id}#line`)], -100)
+  try {
+    layOut(ids, { "query-0": 300 })
+    viewport.scrollTop = 500
+    scroll()
+    mounted.publish({ blocks: [INTRO, failed(query(0)), query(1), query(2)] })
+    assert.match(mounted.text(), /No such table.*×2/)
+    layOut(ids, { "query-0": 300 })
+    mounted.mutate()
+    assert.equal(viewport.scrollTop, 499, "the heading of 23 px left and the reason of 22 px came, both above the output")
+  } finally { mounted.dispose() }
+})
+for (const [id, rowTop, scrollTop] of [["beta", -64, 477], ["gamma", -87, 454]] as const) {
+  test(`a line that hides the reader's top row, ${id}, when it forms closed puts its heading there`, async () => {
+    const { mounted, viewport, call, layOut, scroll } = await mountReader([script, ...calls], [], rowTop)
+    try {
+      layOut(["alpha", "beta", "gamma"])
+      viewport.scrollTop = 500
+      scroll()
+      mounted.publish({ blocks: FOLDED })
+      assert.equal(childButtons(mounted).length, 1, "the line stays closed")
+      assert.match(call("alpha").textContent, /alpha step\+3 more/)
+      layOut(["alpha", "beta", "gamma", "delta"])
+      mounted.mutate()
+      assert.equal(viewport.scrollTop, scrollTop, "the heading takes the place that the hidden call had on screen")
+    } finally { mounted.dispose() }
+  })
+}
+
+for (const [place, rowTop] of [["in view", 40], ["at the top edge", -45]] as const) test(`a line ${place} that the reader opens grows under its heading and leaves the view where it is`, async () => {
+  const { mounted, viewport, layOut, scroll } = await mountReader([query(0), query(1)], [], rowTop)
+  // The page's click listeners ask what kind of node and of event they got: the
+  // listener that hides revealed times, and then the one that notes a disclosure.
+  // The host gives every element one class, which stands for `Element` here.
+  const shims = { Element: Object.getPrototypeOf(viewport).constructor, HTMLElement: EventTarget, PointerEvent: Event }
+  const originals = Object.keys(shims).map(name => [name, Object.getOwnPropertyDescriptor(globalThis, name)] as const)
+  for (const [name, value] of Object.entries(shims)) Object.defineProperty(globalThis, name, { configurable: true, value })
+  try {
+    layOut(["query-0", "query-1"])
+    viewport.scrollTop = 500
+    scroll()
+    const heading = childButtons(mounted)[0]
+    assert.ok(heading)
+    // The page hears the click before the heading does.
+    viewport.dispatch("click", { target: heading })
+    toggleChild(mounted)
+    assert.equal(childButtons(mounted).length, 3)
+    layOut(["query-0", "query-1"])
+    mounted.mutate()
+    assert.equal(viewport.scrollTop, 500)
+  } finally {
+    for (const [name, descriptor] of originals) {
+      if (descriptor) Object.defineProperty(globalThis, name, descriptor)
+      else Reflect.deleteProperty(globalThis, name)
+    }
+    mounted.dispose()
+  }
+})

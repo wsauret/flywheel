@@ -21,6 +21,8 @@ export function ToolGroupBlock(props: {
   disclosure: BlockDisclosure
   processStatus?: BlockProps["processStatus"]
   row: (child: Accessor<PresentedWebBlock>, inlineTime?: boolean) => JSX.Element
+  /** The heading of a line comes above the own row of `call`, or leaves it. */
+  onOwnRow?: (call: HTMLElement) => void
   presentation: (entry: Accessor<FrontendToolEntry>, key: Accessor<string>, line?: Accessor<ToolProps["line"]>) => ReturnType<typeof createToolPresentation>
 }) {
   // The key a group renders under changes when a window keys its stretch
@@ -49,7 +51,8 @@ export function ToolGroupBlock(props: {
   // call or a Find landing on any member opens the whole line.
   const lines = createMemo(() => {
     const byMember = new Map<string, NonNullable<ToolProps["line"]>>()
-    for (const row of foldCallRows(rows())) {
+    const folded = foldCallRows(rows())
+    for (const row of folded) {
       if (row.kind !== "callLine") continue
       const ids = row.members.map(blockIdentity)
       const keys = ids.flatMap(id => [id, callLineKey(id)])
@@ -60,6 +63,7 @@ export function ToolGroupBlock(props: {
       })
       const line = {
         shared: row, open: lineOpen, keepOpen,
+        awaitsCall: () => props.group.status === "active" && row === folded.at(-1),
         toggle: () => batch(() => {
           if (lineOpen()) close(keys)
           else if (row.reads) props.disclosure.setOpen(props.sessionId, row.id, true)
@@ -113,7 +117,7 @@ export function ToolGroupBlock(props: {
             return <Show when={call()} fallback={props.row(row, true)}>{entry => {
               const key = () => blockIdentity(row())
               const item = props.presentation(entry, key, () => lines().get(key()))
-              return <ToolRow entry={entry()} tool={item}
+              return <ToolRow entry={entry()} tool={item} onOwnRow={props.onOwnRow}
                 onOpenOutput={() => props.disclosure.setOpen(props.sessionId, choiceKey(), true)}
                 meta={<BlockTime block={row()} processStatus={props.processStatus} inline />} />
             }}</Show>

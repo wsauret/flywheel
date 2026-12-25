@@ -1,4 +1,4 @@
-import { batch, createMemo, For, Match, Show, Switch, useContext, type JSX } from "solid-js"
+import { batch, createComputed, createMemo, For, Match, on, Show, Switch, useContext, type JSX } from "solid-js"
 import { Key } from "@solid-primitives/keyed"
 
 import { useClientExtensions } from "../../client-extensions.js"
@@ -350,6 +350,8 @@ interface SharedLine {
   readonly toggle: () => void
   /** Keeps the line open while the reader closes the call that opened it. */
   readonly keepOpen: () => void
+  /** The script's next call can join the line. */
+  readonly awaitsCall: () => boolean
 }
 
 export interface ToolProps extends Pick<BlockProps,
@@ -376,7 +378,14 @@ export function ToolRow(props: {
   tool: ReturnType<typeof createToolPresentation>
   meta?: JSX.Element
   onOpenOutput?: () => void
+  /** The heading of the call's line comes above the call's own row, or leaves
+   *  it. `call` is still laid out as it was before. */
+  onOwnRow?: (call: HTMLElement) => void
 }) {
+  let call: HTMLElement | undefined
+  const ownRow = createMemo(() => props.tool.lineCall() && props.tool.heading.line() !== undefined)
+  // A computation runs before the page changes, and not when the call itself leaves.
+  createComputed(on(ownRow, () => { if (call) props.onOwnRow?.(call) }, { defer: true }))
   const head = (heading: ReturnType<typeof createToolPresentation>["heading"]) =>
     <div class="tool-head" classList={{ "line-head": heading.line() !== undefined }} data-expansion-pending={(props.tool.continuation() && heading.expansionPending()) || undefined}>
       <Show when={!props.tool.continuation()}>
@@ -394,11 +403,11 @@ export function ToolRow(props: {
       {heading.actions}
     </div>
   return (
-    <div class="block tool chain" data-find-block={blockIdentity(props.entry)}
+    <div class="block tool chain" ref={element => { call = element }} data-find-block={blockIdentity(props.entry)}
       classList={{ open: props.tool.open(), [`status-${props.entry.status}`]: true, "execute-summary": props.entry.runCategoryOverride === "execute" && !props.tool.fileHeading(),
         "line-continuation": props.tool.continuation(), "line-call": props.tool.lineCall(), "file-heading": props.tool.fileHeading(), handoff: props.entry.action === "handoff_write" }}>
       {head(props.tool.heading)}
-      <Show when={props.tool.lineCall() && props.tool.heading.line()}>{head(props.tool.ownHeading)}</Show>
+      <Show when={ownRow()}>{head(props.tool.ownHeading)}</Show>
       {props.tool.notices}
       {props.tool.body}
     </div>
@@ -538,14 +547,16 @@ export function createToolPresentation(props: ToolProps) {
         <Show when={interrupted()}><span>Interrupted</span></Show>
       </>
     },
-    /** An open line leaves the controls to the rows of its calls, and a closed one offers those of the one that runs. */
+    /** An open line leaves the controls to the rows of its calls, and a closed one offers those of the one that runs.
+     *  A closed line of a script's shell calls keeps the place of Detach also between two of them. */
     get actions() {
       const controlled = () => {
         const shared = line()
         if (shared) return shared.open() ? undefined : shared.shared.running
         return continuation() ? undefined : props.entry
       }
-      return <Show when={controlled()}>{entry => <ProcessActions {...props} entry={entry()} />}</Show>
+      const reserved = () => { const shared = line(); return shared !== undefined && !shared.open() && shared.awaitsCall() && props.entry.action === "shell_exec" }
+      return <ProcessActions {...props} call={controlled()} reserved={reserved()} />
     },
   })
   const heading = createHeading(() => headsLine() ? props.line : undefined)

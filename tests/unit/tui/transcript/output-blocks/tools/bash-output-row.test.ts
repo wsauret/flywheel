@@ -21,7 +21,7 @@ async function renderBashBlock(tool: ToolEntry = {
   content: "line one\nline two",
   timestamp: Date.now(),
 }) {
-  const [{ BlockRenderer }, { ThemeProvider }, { ScrollPreserveProvider }, { BlockDisclosureProvider, createBlockDisclosureChannel }] = await Promise.all([
+  const [{ BlockRenderer }, { ThemeProvider }, { plainScroll, ScrollPreserveProvider }, { BlockDisclosureProvider, createBlockDisclosureChannel }] = await Promise.all([
     import("../../../../../../src/tui/transcript/output-blocks/block-renderer.js"),
     import("../../../../../../src/tui/context/theme.js"),
     import("../../../../../../src/tui/context/transcript/scroll-preserve.js"),
@@ -33,7 +33,7 @@ async function renderBashBlock(tool: ToolEntry = {
       value: createBlockDisclosureChannel(),
       get children() {
         return createComponent(ScrollPreserveProvider, {
-          value: (fn: () => void) => fn(),
+          value: plainScroll,
           get children() {
             return createComponent(ThemeProvider, {
               mode: "dark",

@@ -374,7 +374,7 @@ export function OutputWindow(props: OutputWindowProps) {
     <WatchFindContext.Provider value={watchHit}>
     <WatchVisibilityContext.Provider value={paintedWatch}>
     <RowWidthProvider value={{ width: rowWidth, report: setRowWidth }}>
-    <ScrollPreserveProvider value={scroll.preserveScroll}>
+    <ScrollPreserveProvider value={scroll}>
     <TranscriptViewportHeightProvider value={transcriptRows}>
     <LandingTargetProvider value={markedTarget}>
     <FindHighlightProvider value={findHighlight}>

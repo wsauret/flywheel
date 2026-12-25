@@ -332,6 +332,10 @@
 .group-body > .tool:is(.line-continuation, .line-call):not(:has(> .line-head))::after { content: none; }
 /* The calls of an open line sit one step inside its heading, and the rail passes them. */
 .tool.line-call > :not(.line-head) { margin-left: var(--fw-gutter); }
+/* A call outside a line leaves that step free at its right, so its text keeps its width when a line forms around it: a
+   row that wrapped anew above the reader would move the row that the reader is on (PI-INTERACTION-098). */
+.tool-group > .group-body > .tool:not(.line-call) > :not(.tool-head),
+.tool-group > .group-body > .tool:not(.line-call) > .tool-head:not(.line-head) .tool-detail { margin-right: var(--fw-gutter); }
 .line-continuation:not(.open) > .tool-head { display: none; }
 .line-continuation > .tool-head > .inline-time { position: absolute; right: 0; top: var(--fw-s1); background: var(--fw-bg); pointer-events: none; }
 .file-heading .tool-title, .tool.compact .tool-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 60%; }
@@ -452,6 +456,7 @@
   white-space: nowrap;
 }
 .tool-action:hover { background: var(--fw-bg-raised-strong); border-color: var(--fw-focus); }
+.tool-action.reserved { visibility: hidden; }
 
 /* Keep Stop in flow, clear of the command, output and the timed block's own gutter. */
 .block.person-shell {

@@ -1,6 +1,6 @@
 import type { MouseEvent, Renderable } from "@opentui/core"
 import { useRenderer } from "@opentui/solid"
-import { usePreserveScroll } from "@tui/context/transcript/scroll-preserve.js"
+import { useScrollPreserve } from "@tui/context/transcript/scroll-preserve.js"
 import { hitsArea, hitsDrawnContent } from "@tui/terminal/content-hit.js"
 import { hasSelectedCells } from "@tui/terminal/selection.js"
 import { useHoverHighlight, type HoverHandlers, type HoverHighlightHook } from "../../components/controls/use-hover-highlight.js"
@@ -27,7 +27,7 @@ export interface ClickToggleHook extends Omit<HoverHighlightHook, "handlers"> {
  *  never sees it. */
 function useClickToggle(clickable: () => boolean, toggle: () => void, stopWhenInert: () => boolean, hitsContent: (event: MouseEvent) => boolean): ClickToggleHook {
   const renderer = useRenderer()
-  const preserveScroll = usePreserveScroll()
+  const { preserveScroll } = useScrollPreserve()
   let body: Renderable | undefined
   const hits = (event: MouseEvent) => hitsContent(event) || hitsArea(event, body)
   const hover = useHoverHighlight(clickable, hits)
