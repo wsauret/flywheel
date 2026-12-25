@@ -1,0 +1,40 @@
+AGENTS.md
+  h_4b47e9e4a8b456 67,74,120-121
+CONTRIBUTING.md
+  h_4b47e9e4a8b456 89
+package.json
+  h_4b47e9e4a8b456 103,115
+scripts/lint-parallel.ts
+  h_4b47e9e4a8b456 4,15-17,20,47-48
+scripts/offload.Dockerfile
+  h_4b47e9e4a8b456 1-23
+scripts/offload.ts
+  h_4b47e9e4a8b456 1-171
+scripts/readiness.ts
+  h_4b47e9e4a8b456 338,341
+scripts/test-durations.ts
+  h_4b47e9e4a8b456 24,132-133
+scripts/test-parallel.ts
+  h_4b47e9e4a8b456 5,90-91,109-110,460-465
+src/orchestration/modules/development/definitions/skills/compute-offload/SKILL.md
+  h_4b47e9e4a8b456 1-35
+tests/integration/scripts/offload.test.ts
+  h_4b47e9e4a8b456 1-43
+tests/unit/scripts/readiness.test.ts
+  h_4b47e9e4a8b456 160,195
+tests/unit/scripts/test-parallel.test.ts
+  h_4b47e9e4a8b456 56-59
+tests/unit/workflows/built-in-skills.test.ts
+  h_4b47e9e4a8b456 260
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "b36602cd13149fd2388f548599364b3c80cbb65c",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
