@@ -1,0 +1,107 @@
+src/orchestration/agent-runtime/tools/types.ts
+  h_4b47e9e4a8b456 265-273,484-487,503-505
+tests/unit/orchestration/agent-runtime/loop/tool-calls/agent-loop-call-preparation.test.ts
+  h_4b47e9e4a8b456 1-78
+src/orchestration/agent-runtime/tools/read/forwarded-images.ts
+  h_4b47e9e4a8b456 5,45,64,69
+src/orchestration/agent-runtime/request/prompt/system-prompt.ts
+  h_4b47e9e4a8b456 9
+src/orchestration/agent-runtime/tools/edit/file-edit-tool-adapter.ts
+  h_4b47e9e4a8b456 13,32,38,177
+src/orchestration/agent-runtime/tools/read/read-file.ts
+  h_4b47e9e4a8b456 8,59-60
+src/orchestration/agent-runtime/tools/dispatch/tool-dispatch.ts
+  h_4b47e9e4a8b456 27,31-32,68-70,72-73,90-92,123-125,128,139-140,256,264,277,288,296,317,334,341-344,358-373,395,438,451-453
+src/orchestration/agent-runtime/loop/turn/agent-loop-history.ts
+  h_4b47e9e4a8b456 2,102-109,121
+bench/search-benchmark.ts
+  h_4b47e9e4a8b456 101
+src/orchestration/agent-runtime/tools/dispatch/tool-exposure-planner.ts
+  h_4b47e9e4a8b456 334
+src/orchestration/agent-runtime/loop/turn/assistant-turn-stream.ts
+  h_4b47e9e4a8b456 13,101
+tests/unit/orchestration/modules/provider-claude-agent-sdk/agent-host/agent-bridge-first-host.test.ts
+  h_4b47e9e4a8b456 1-66
+src/orchestration/agent-runtime/tools/search/search.ts
+  h_4b47e9e4a8b456 8-9,14-15,172-178,399,407,446-447,543,545,548
+src/orchestration/agent-runtime/tools/files/tool-paths.ts
+  h_4b47e9e4a8b456 1-2,4-6,9,14-15,22-34,37-52,54-63,65-66,70-74,76-77,83,86,90,92,94-96,102-145,186-194,197-200,210-212,240,245,247,261,263,291,295,298,305,308-309,312-313,321-322,329,331-333,346,362,365-366,374,376,383,392,396-397,399,407,413-414,416,445,464,527-530,545,549,552-570,578,580,584-595,601,613,617-618,621,646,649-650,660,662-664
+tests/unit/orchestration/modules/experiments/guards/tool-execution-gate.test.ts
+  h_4b47e9e4a8b456 8,21,65,69,74,76-83,164-165,178-193
+tests/unit/orchestration/agent-runtime/tools/retained-file-edit-host.test.ts
+  h_4b47e9e4a8b456 15,17,28,31,39,42,50,53,61,65,75,79,88,91,109,113,118,123,131,140,150-164,167,177,179,187,189
+src/orchestration/agent-runtime/tools/search/list.ts
+  h_4b47e9e4a8b456 1,7,86,113,115
+src/orchestration/agent-runtime/loop/tool-calls/agent-loop-tools.ts
+  h_4b47e9e4a8b456 39,243,336
+src/orchestration/modules/provider-claude-agent-sdk/agent-host/agent-bridge.ts
+  h_4b47e9e4a8b456 2-3,9,140-143,220-238,243-244,263-265,268,285-291,294,296-299,301,443-446
+tests/unit/orchestration/agent-runtime/tools/edit/file-edit-operation.test.ts
+  h_4b47e9e4a8b456 1,5,71-84,86-96
+src/orchestration/agent-runtime/tools/edit/edit.ts
+  h_4b47e9e4a8b456 6,36
+tests/unit/orchestration/agent-runtime/tools/dispatch/tools-dispatch.test.ts
+  h_4b47e9e4a8b456 1,4,15,28-30,328,331,335,418,579-591,594-612,617,620-702
+  h_4b47e9e4a8b456 592-593,613-616,618-619
+src/orchestration/agent-runtime/tools/search/glob-files.ts
+  h_4b47e9e4a8b456 115
+src/orchestration/agent-runtime/tools/edit/streaming-edit-validation-worker.ts
+  h_4b47e9e4a8b456 29-32,34-36
+tests/unit/orchestration/agent-runtime/loop/turn/agent-loop-history.test.ts
+  h_4b47e9e4a8b456 2-3,20-21,30-71
+src/orchestration/agent-runtime/tools/file-edits/file-edit-operation.ts
+  h_4b47e9e4a8b456 7,85-87,131-135,137-142,144-155
+src/orchestration/agent-runtime/tools/edit/apply-patch.ts
+  h_4b47e9e4a8b456 9,101,107,120-121
+tests/unit/orchestration/session/file-mutation-recovery-fixture.ts
+  h_4b47e9e4a8b456 41,57-58,70,96,116-117
+src/orchestration/agent-runtime/tools/file-edits/retained-file-edit-host.ts
+  h_4b47e9e4a8b456 2,5-6,38,44,52-53,67-79,84-86,88-99,212-252
+src/orchestration/agent-runtime/tools/search/search-paths.ts
+  h_4b47e9e4a8b456 8,18-19,74,76,79,90,93-94,105,109,112-114,141,148,155,157-158,164,166,168
+tests/unit/orchestration/session/file-mutation-recovery-queues.test.ts
+  h_4b47e9e4a8b456 80
+tests/unit/orchestration/agent-runtime/tools/files/tool-paths.test.ts
+  h_4b47e9e4a8b456 6,8,11-14,25,29,34,37,40,42,45-48,50,53-54,57,63,66-94,337-341,345
+tests/unit/orchestration/modules/provider-claude-agent-sdk/agent-host/agent-bridge.test.ts
+  h_4b47e9e4a8b456 14,245-251
+src/orchestration/agent-runtime/tools/dispatch/nested-tool-dispatch.ts
+  h_4b47e9e4a8b456 22,249,379
+src/orchestration/agent-runtime/tools/files/script-file-call.ts
+  h_4b47e9e4a8b456 6,13,19,25,27
+src/infra/environment/env-detection.ts
+  h_4b47e9e4a8b456 10-11,80-85,88-102,104-106,109-118,133-136,144,150-151,154-162,166,174,183,189-200,203-219,221-238,243,276
+tests/unit/orchestration/agent-runtime/tools/dispatch/nested-tool-dispatch.test.ts
+  h_4b47e9e4a8b456 5-8,23-45
+tests/unit/orchestration/agent-runtime/tools/bash/private-copy/tools-bash-mutations.test.ts
+  h_4b47e9e4a8b456 198-199
+tests/unit/orchestration/session/file-mutations/file-mutation-recovery.test.ts
+  h_4b47e9e4a8b456 130,132,154,160,221,244
+src/orchestration/agent-runtime/tools/read/read.ts
+  h_4b47e9e4a8b456 8-9,14,16,74,93,148,301-302,304,323,450,511,680,685
+tests/unit/orchestration/agent-runtime/tools/search/tools-search-ranking.test.ts
+  h_4b47e9e4a8b456 36,42,49,55,60,64,72,80,83,108,117,120
+src/orchestration/agent-runtime/llm/history/runtime-reminders.ts
+  h_4b47e9e4a8b456 3,103-105,111,113
+src/orchestration/modules/image-generation/tool.ts
+  h_4b47e9e4a8b456 7-8,18,55,128-131,153,157,159,167,169,175,177,202,208
+tests/unit/infra/environment/env-detection.test.ts
+  h_4b47e9e4a8b456 1-2,7,46,49-70,180,184
+src/orchestration/modules/experiments/guards/tool-execution-gate.ts
+  h_4b47e9e4a8b456 9,11,49,59
+tests/unit/orchestration/modules/provider-claude-agent-sdk/agent-host/_hosted-agent-fixtures.ts
+  h_4b47e9e4a8b456 1-30
+src/orchestration/agent-runtime/tools/edit/write.ts
+  h_4b47e9e4a8b456 15,59,61,131
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "473d663794766b63829ac3e3e56b77261a787015",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
