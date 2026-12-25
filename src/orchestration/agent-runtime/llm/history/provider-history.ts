@@ -260,9 +260,16 @@ export function applyHistoryLowering<T extends readonly ConversationMessage[]>(h
  * conversion lowers through it, so lowering a history that the request's owner lowered already changes nothing more.
  */
 export function lowerProviderHistory(history: readonly ConversationMessage[], target: ProviderHistoryTarget): ConversationMessage[] {
+  return transportHistory(applyHistoryLowering(history, planHistoryLowering(history, target)));
+}
+
+/** The messages that a provider conversion reads from a history whose edits are applied, such as the messages that a
+ *  recorded request rebuilds to: without the notices that no provider gets, with each user message in its provider
+ *  wording, and with the instruction that continues a partial answer. */
+export function transportHistory(history: readonly ConversationMessage[]): ConversationMessage[] {
   const lowered: ConversationMessage[] = [];
 
-  for (const message of applyHistoryLowering(history, planHistoryLowering(history, target))) {
+  for (const message of history) {
     if (message.kind === "system") continue;
 
     const previous = lowered.at(-1);

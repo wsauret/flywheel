@@ -16,7 +16,7 @@ import { authStatusCursor } from "../../protocol/auth/auth-status-protocol-types
 import type { AuthStatusProjection } from "./auth/auth-status-projection.js"
 import { capabilitiesCursor } from "../../protocol/runtime/module-protocol-types.js"
 import { runtimeConfigCursor } from "../../protocol/settings/runtime-config-protocol-types.js"
-import { isProtocolModuleQuery, moduleMutationRefusal } from "../../protocol/modules.js"
+import { isProtocolBackgroundQuery, isProtocolModuleQuery, moduleMutationRefusal } from "../../protocol/modules.js"
 import type { ModuleProtocolRoutes } from "./module-protocol-host.js"
 import type { SessionDetailProjection } from "./projections/session-detail-projection.js"
 import type { ProjectFilesService } from "./projections/project-files.js"
@@ -221,6 +221,7 @@ export function createFlywheelAppService(deps: FlywheelAppServiceDeps): Flywheel
 
   function query<Q extends RuntimeQuery>(request: Q, options?: RuntimeQueryOptions): Promise<RuntimeQueryResult<Q>>
   async function query(request: RuntimeQuery, options: RuntimeQueryOptions = {}): Promise<RuntimeQueryResult<RuntimeQuery>> {
+    if (isProtocolBackgroundQuery(request)) return deps.backgroundLane.moduleQuery(request)
     if (isProtocolModuleQuery(request)) return deps.moduleProtocol.serve(request)
     switch (request.type) {
       case "mutationFiles": return (await deps.mutationEvidence()).files(request)

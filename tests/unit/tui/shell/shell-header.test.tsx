@@ -4,6 +4,7 @@ import { useKeyboard } from "@opentui/solid"
 import { createSignal } from "solid-js"
 import type { HeaderRow } from "../../../../src/protocol/client/session/header/header-composition.js"
 import type { ModuleRowAction } from "../../../../src/protocol/protocol-module.js"
+import { MODULE_IDS, type ModuleId } from "../../../../src/protocol/runtime/module-ids.js"
 import { KERNEL_COMMAND_NAMES } from "../../../../src/protocol/commands/command-names.js"
 import flywheelTheme from "../../../../src/protocol/settings/themes/flywheel.json" with { type: "json" }
 import { readingChunks } from "../../../../src/tui/components/chrome/reading-text.js"
@@ -42,6 +43,8 @@ async function renderHeader(options: {
   readonly drawn?: readonly HeaderRow[]
   /** The chat in front is new, so it has no usage to read. */
   readonly newChat?: boolean
+  /** The enabled modules that the runtime published. */
+  readonly modules?: readonly ModuleId[]
 } = {}) {
   const width = options.width ?? 100
   const chats = options.chats ?? 4
@@ -71,9 +74,9 @@ async function renderHeader(options: {
     openChat = shell.signals.setForegroundId
     const display = headerDisplay({
       columns: () => width - 2, openTabs: () => chats, settings: saved.settings,
-      signals: options.newChat === true
+      signals: { moduleSelection: () => options.modules && { moduleIds: options.modules }, ...options.newChat === true
         ? { budgetView: () => undefined, foregroundSummary: () => chatRow({ title: "New Chat" }) }
-        : { elapsed, foregroundId: front, budgetView: (id) => id === "chat-1" ? budget() : { ...budget(), contextPromptTokens: 162_000 } },
+        : { elapsed, foregroundId: front, budgetView: (id) => id === "chat-1" ? budget() : { ...budget(), contextPromptTokens: 162_000 } } },
     })
     const shown = options.drawn === undefined ? display : { ...display, drawn: () => options.drawn ?? [] }
     header = shown
@@ -204,6 +207,28 @@ describe("the terminal header", () => {
     const row = view.lines().findIndex((line) => line.includes("Compact now"))
     await view.click((view.lines()[row] ?? "").indexOf("Compact now"), row)
     expect(view.compactions()).toBe(2)
+  })
+
+  it("offers what the chat sends from the context explanation, by key and by press, only while a module has it", async () => {
+    const view = await renderHeader({ choice: ["context"], modules: MODULE_IDS })
+    const open = async () => { await view.click(view.text().indexOf("24% ctx")) }
+    await open()
+    await view.key("s")
+    expect(view.activated).toEqual([{ kind: "command", id: "context" }])
+    expect(view.popup()).toEqual([])
+    await open()
+    const row = view.lines().findIndex((line) => line.includes("Show what is sent"))
+    expect(view.lines()[row], "the two actions stand side by side").toMatch(/Compact now enter {2,}Show what is sent s/)
+    await view.click((view.lines()[row] ?? "").indexOf("Show what is sent"), row)
+    expect(view.activated).toHaveLength(2)
+    expect(view.compactions()).toBe(0)
+
+    const off = await renderHeader({ choice: ["context"], modules: [] })
+    await off.click(off.text().indexOf("24% ctx"))
+    expect(off.popup().join("\n")).toContain("Compact now")
+    expect(off.popup().join("\n")).not.toContain("Show what is sent")
+    await off.key("s")
+    expect(off.activated).toEqual([])
   })
 
   it("opens the amounts behind total value under the header, and they follow the usage", async () => {

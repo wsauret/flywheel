@@ -1,7 +1,10 @@
 import type { SurfacePlace } from "../../../protocol/commands/command-catalog-protocol-types.js"
+import type { PromptSectionSwitch } from "../../../protocol/settings/prompt-sections.js"
 
 export type SettingsDestination =
   | { readonly kind: "root" }
+  /** The switches of the built-in instructions on one of them, over the modal that asked, so that Back returns to it. */
+  | { readonly kind: "prompt-section"; readonly section: PromptSectionSwitch }
   | { readonly kind: "models" }
   | { readonly kind: "available-models" }
   | { readonly kind: "active-profile" }

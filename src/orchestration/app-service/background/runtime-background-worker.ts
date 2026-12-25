@@ -14,10 +14,10 @@ import { createSessionDetailReader } from "../projections/session-detail-project
 import { classifyRuntimeProtocolErrorKind, RuntimeBackgroundRpc, RuntimeProtocolError } from "../../../protocol/rpc/runtime-protocol-schemas.js"
 import { composeModuleBackgroundReaders } from "../module-protocol-host.js"
 import { installedConversationDeletionFacts, installedModules } from "../../module-contract/module-catalog.js"
-import { protocolBackgroundSchema } from "../../../protocol/modules.js"
+import { protocolBackgroundQueryResultSchema, protocolBackgroundSchema } from "../../../protocol/modules.js"
 import { createRuntimeBackgroundSnapshotProjector } from "./runtime-background-snapshot.js"
 import type { RuntimeSessionDetailResult } from "../../../protocol/session/session-detail-protocol-types.js"
-import type { ProtocolBackgroundDomain, ProtocolBackgroundSnapshot } from "../../../protocol/modules.js"
+import type { ProtocolBackgroundDomain, ProtocolBackgroundQuery, ProtocolBackgroundQueryResult, ProtocolBackgroundSnapshot } from "../../../protocol/modules.js"
 import { acquireConversationSearchIndex, type ConversationSearchIndex } from "../../../infra/substrate/store/conversation-fts.js"
 import { asAsyncEventReadSurface } from "../../../infra/substrate/store/event-store-types.js"
 import { resolveConversationSearchDbFile, resolveSessionSummaryDbFile } from "../../../infra/platform/files/paths.js"
@@ -59,6 +59,7 @@ interface RuntimeBackgroundProject {
   readonly waitForTotals: (sessionIds: readonly string[], wanted: TotalsWanted) => Promise<RuntimeBackgroundSummaryResult>
   readonly sessionDetail: (sessionId: string) => Promise<RuntimeSessionDetailResult>
   readonly moduleSnapshot: (domain: ProtocolBackgroundDomain, sessionId: string) => Promise<ProtocolBackgroundSnapshot<ProtocolBackgroundDomain>>
+  readonly moduleQuery: (query: ProtocolBackgroundQuery) => Promise<ProtocolBackgroundQueryResult<ProtocolBackgroundQuery["type"]>>
   readonly recall: (conversationId: string, contract: RecallInput) => Promise<RecallResult>
   readonly transcriptSearch: (request: TranscriptSearchRequest) => Promise<TranscriptSearchResult>
   readonly findChats: (request: ChatSearchRequest, signal: AbortSignal) => Promise<ChatSearchResult>
@@ -108,14 +109,15 @@ function openRuntimeBackgroundProject(projectRoot: string, { rebuildsSummaries, 
   // A Worker is its own module realm: nothing installs a catalog here, so the
   // readers come from the shipped catalog. That is complete because no module
   // the source entry adds declares a protocol domain.
-  const moduleSnapshotFor = composeModuleBackgroundReaders(installedModules(), reader, { projectRoot })
+  const moduleReaders = composeModuleBackgroundReaders(installedModules(), reader, { projectRoot })
   return {
     projectRoot,
     snapshot: () => operations.run(() => snapshotProjector.readImmediate()),
     sessionSummaryImmediate: (sessionIds) => operations.run(() => snapshotProjector.readImmediate(sessionIds)),
     waitForTotals: (sessionIds, wanted) => operations.run(() => snapshotProjector.waitForTotals(sessionIds, wanted)),
     sessionDetail: (sessionId) => operations.run(() => sessionDetail(sessionId)),
-    moduleSnapshot: (domain, sessionId) => operations.run(async () => Schema.encodeUnknownSync(protocolBackgroundSchema(domain))(await moduleSnapshotFor(domain, sessionId))),
+    moduleSnapshot: (domain, sessionId) => operations.run(async () => Schema.encodeUnknownSync(protocolBackgroundSchema(domain))(await moduleReaders.snapshot(domain, sessionId))),
+    moduleQuery: (query) => operations.run(async () => Schema.encodeUnknownSync(protocolBackgroundQueryResultSchema(query.type))(await moduleReaders.query(query))),
     recall: (conversationId, contract) => operations.run(() =>
       createConversationRecall({ store: projectionReader, index: index(), conversationId, sessions })(contract)),
     transcriptSearch: (request) => operations.run(() => transcriptSearch.search(request)),
@@ -165,6 +167,7 @@ export async function runRuntimeBackgroundWorker(worker: WorkerSelf, init: Runti
         // Encoded with the domain's own background codec, so the wire carries
         // exactly the declared shape.
         RuntimeBackgroundModuleSnapshot: ({ projectRoot, domain, sessionId }) => fromPromise(async () => projects.get(projectRoot).moduleSnapshot(domain, sessionId)),
+        RuntimeBackgroundModuleQuery: ({ projectRoot, query }) => fromPromise(async () => projects.get(projectRoot).moduleQuery(query)),
         RuntimeBackgroundRecall: ({ projectRoot, conversationId, contract }) => fromPromise(() => projects.get(projectRoot).recall(conversationId, contract)),
         RuntimeBackgroundTranscriptSearch: ({ projectRoot, request }) => fromPromise(() => projects.get(projectRoot).transcriptSearch(request)),
         RuntimeBackgroundChatSearch: ({ projectRoot, request }) => fromPromise((signal) => projects.get(projectRoot).findChats(request, signal)),

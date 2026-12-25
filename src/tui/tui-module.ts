@@ -96,6 +96,8 @@ export interface TuiControllerHost {
   readonly modal: Pick<ModalContext, "replace">
   readonly client: Pick<RuntimeClient, "query" | "dispatch">
   readonly foregroundId: Accessor<string | undefined>
+  /** The context reading that the header has for the foreground chat, in tokens. 0 while it has none. */
+  readonly contextTokens: Accessor<number>
   readonly auth: Accessor<RuntimeAuthView | undefined>
   readonly read: DomainReader
   readonly projectRoot: Accessor<string>

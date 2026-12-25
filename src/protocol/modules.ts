@@ -6,6 +6,7 @@ import { sideQuestionProtocol } from "./modules/side-question.js"
 import { subscriptionUsageProtocol } from "./modules/subscription-usage.js"
 import type { ModuleId } from "./runtime/module-ids.js"
 import type { Schema } from "effect"
+import { contextViewProtocol } from "./modules/context-view.js"
 import { definitionOverridesProtocol } from "./modules/definition-overrides.js"
 import { experimentsProtocol } from "./modules/experiments.js"
 import { githubStatusProtocol } from "./modules/github-status.js"
@@ -18,6 +19,7 @@ import { subagentsProtocol } from "./modules/subagents.js"
 import { workflowsProtocol } from "./modules/workflows.js"
 import {
   protocolBackgroundDomains,
+  protocolBackgroundQueries,
   protocolDomainNames,
   protocolDomains,
   type ModuleComposerStatus,
@@ -30,6 +32,7 @@ import {
   type ModuleRow,
   type ModuleRowSlot,
   type ModuleSettingsRow,
+  type ProtocolBackgroundQueryOf,
   type ProtocolDomainOf,
   type ProtocolDomainPatch,
   type ProtocolDomainQuery,
@@ -53,7 +56,7 @@ import {
  *  Its value-import closure is pure schema: the module homes name no
  *  orchestration path and reach no Bun API, which is what lets a Node-hosted
  *  editor extension and a browser hold the whole contract (ARCH-PROTOCOL-033). */
-export const PROTOCOL_MODULES = [bashProtocol, bugReportsProtocol, definitionOverridesProtocol, experimentsProtocol, githubStatusProtocol, mcpProtocol, papercutsProtocol, persistentProtocol, projectNotificationsProtocol, reclaimStorageProtocol, remoteProtocol, sideQuestionProtocol, subagentsProtocol, subscriptionUsageProtocol, workflowsProtocol] as const satisfies readonly ProtocolModule[]
+export const PROTOCOL_MODULES = [bashProtocol, bugReportsProtocol, contextViewProtocol, definitionOverridesProtocol, experimentsProtocol, githubStatusProtocol, mcpProtocol, papercutsProtocol, persistentProtocol, projectNotificationsProtocol, reclaimStorageProtocol, remoteProtocol, sideQuestionProtocol, subagentsProtocol, subscriptionUsageProtocol, workflowsProtocol] as const satisfies readonly ProtocolModule[]
 
 /** A contract the registry holds; the runtime serves no other. */
 export type ProtocolRegistryModule = (typeof PROTOCOL_MODULES)[number]
@@ -64,6 +67,7 @@ export type ProtocolModuleSessionDomain = Extract<ProtocolModuleDomain, { readon
 export type ProtocolModuleWorkspaceDomain = Extract<ProtocolModuleDomain, { readonly scope: "workspace" }>["domain"]
 export type ProtocolModuleWorkflowDomain = Extract<ProtocolModuleDomain, { readonly scope: "workflow" }>["domain"]
 type ProtocolModuleQueryDeclaration = ProtocolQueryOf<typeof PROTOCOL_MODULES>
+type ProtocolBackgroundQueryDeclaration = ProtocolBackgroundQueryOf<typeof PROTOCOL_MODULES>
 type ProtocolModuleMutationDeclaration = ProtocolMutationOf<typeof PROTOCOL_MODULES>
 /** Every read a module answers: each domain's snapshot and each module query. */
 export type ProtocolModuleQuery = ProtocolDomainQuery<ProtocolModuleDomain> | ProtocolQueryRequest<ProtocolModuleQueryDeclaration>
@@ -71,6 +75,9 @@ export type ProtocolModuleQueryType = ProtocolModuleQuery["type"]
 export type ProtocolModuleQueryResult<Type extends ProtocolModuleQueryType> =
   Type extends ProtocolModuleDomain["snapshot"]["query"] ? ProtocolDomainSnapshot<Extract<ProtocolModuleDomain, { readonly snapshot: { readonly query: Type } }>>
     : ProtocolQueryResult<Extract<ProtocolModuleQueryDeclaration, { readonly query: Type }>>
+/** A module query that a background Worker answers from durable history. */
+export type ProtocolBackgroundQuery = ProtocolQueryRequest<ProtocolBackgroundQueryDeclaration>
+export type ProtocolBackgroundQueryResult<Type extends ProtocolBackgroundQuery["type"]> = ProtocolQueryResult<Extract<ProtocolBackgroundQueryDeclaration, { readonly query: Type }>>
 export type ProtocolModuleMutation = ProtocolMutationRequest<ProtocolModuleMutationDeclaration>
 export type ProtocolModuleMutationType = ProtocolModuleMutation["type"]
 export type ProtocolModuleMutationResult<Type extends ProtocolModuleMutationType> = ProtocolMutationResult<Extract<ProtocolModuleMutationDeclaration, { readonly type: Type }>>
@@ -89,6 +96,8 @@ export const PROTOCOL_MODULE_MUTATIONS = protocolMutations(PROTOCOL_MODULES)
 const BACKGROUND_DOMAINS = protocolBackgroundDomains(PROTOCOL_MODULE_DOMAINS)
 export const PROTOCOL_BACKGROUND_DOMAINS: readonly ProtocolBackgroundDomain[] = BACKGROUND_DOMAINS.map((domain) => domain.domain)
 
+const BACKGROUND_QUERIES: ReadonlyMap<string, ProtocolBackgroundQueryDeclaration> = new Map(protocolBackgroundQueries(PROTOCOL_MODULES).map((query) => [query.query, query]))
+
 const DOMAINS_BY_NAME: ReadonlyMap<string, ProtocolModuleDomain> = new Map(PROTOCOL_MODULE_DOMAINS.map((domain) => [domain.domain, domain]))
 const READS_BY_QUERY: ReadonlySet<string> = new Set(PROTOCOL_MODULE_READS.map((read) => read.query))
 const MUTATIONS_BY_TYPE: ReadonlyMap<string, ProtocolModuleMutationDeclaration> = new Map(PROTOCOL_MODULE_MUTATIONS.map((mutation) => [mutation.type, mutation]))
@@ -99,6 +108,10 @@ export function isProtocolModuleDomain(domain: string): domain is ProtocolModule
 
 export function isProtocolModuleQuery(query: { readonly type: string }): query is ProtocolModuleQuery {
   return READS_BY_QUERY.has(query.type)
+}
+
+export function isProtocolBackgroundQuery(query: { readonly type: string }): query is ProtocolBackgroundQuery {
+  return BACKGROUND_QUERIES.has(query.type)
 }
 
 export function isProtocolModuleMutation(mutation: { readonly type: string }): mutation is ProtocolModuleMutation {
@@ -127,6 +140,7 @@ export function moduleMutationRefusal(mutation: { readonly type: string }, messa
 
 /** The wire codecs of every module read and mutation, typed by the unions the registry derives. */
 export const PROTOCOL_MODULE_QUERY_SCHEMAS: readonly Schema.Codec<ProtocolModuleQuery>[] = PROTOCOL_MODULE_READS.map((read) => protocolReadSchema<ProtocolModuleQuery>(read))
+export const PROTOCOL_BACKGROUND_QUERY_SCHEMAS: readonly Schema.Codec<ProtocolBackgroundQuery>[] = PROTOCOL_MODULE_READS.filter((read) => BACKGROUND_QUERIES.has(read.query)).map((read) => protocolReadSchema<ProtocolBackgroundQuery>(read))
 export const PROTOCOL_MODULE_MUTATION_SCHEMAS: readonly Schema.Codec<ProtocolModuleMutation>[] = PROTOCOL_MODULE_MUTATIONS.map((mutation) => protocolMutationSchema<ProtocolModuleMutation>(mutation))
 
 export function protocolDomain(domain: ProtocolModuleDomainName): ProtocolModuleDomain {
@@ -145,6 +159,16 @@ export function protocolBackgroundSchema<Domain extends ProtocolBackgroundDomain
   // SAFETY: the domain lookup above selected this codec; the registry erases its domain/type correlation.
   // oxlint-disable-next-line typescript/consistent-type-assertions -- boundary: registry correlation is erased by the domain lookup
   return erased as Schema.Codec<ProtocolBackgroundSnapshot<Domain>>
+}
+
+/** The codec the background Worker's answer to a query of `type` decodes with. */
+export function protocolBackgroundQueryResultSchema<Type extends ProtocolBackgroundQuery["type"]>(type: Type): Schema.Codec<ProtocolBackgroundQueryResult<Type>> {
+  const found = BACKGROUND_QUERIES.get(type)
+  if (!found) throw new Error(`No protocol module declares the background query ${type}`)
+  const erased: Schema.Codec<unknown> = found.result
+  // SAFETY: the declaration found under `type` declared this codec for that query's result; the lookup erases the per-query correlation.
+  // oxlint-disable-next-line typescript/consistent-type-assertions -- boundary: registry lookup by query discriminant
+  return erased as Schema.Codec<ProtocolBackgroundQueryResult<Type>>
 }
 
 /** The rows every enabled module contributes to one client slot, in registry

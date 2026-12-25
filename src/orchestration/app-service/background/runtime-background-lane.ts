@@ -8,14 +8,14 @@ import type { RuntimeQuery, RuntimeQueryResult } from "../../../protocol/runtime
 import type { RuntimeSessionDetailQuery, RuntimeSessionDetailResult } from "../../../protocol/session/session-detail-protocol-types.js"
 import type { RuntimeBackgroundSummaryResult } from "../../../protocol/rpc/runtime-protocol-schemas.js"
 import { RuntimeCallTimeout } from "../../../protocol/rpc/runtime-client-deadlines.js"
-import { PROTOCOL_BACKGROUND_DOMAINS, protocolDomain, type ProtocolBackgroundDomain, type ProtocolBackgroundSnapshot } from "../../../protocol/modules.js"
+import { isProtocolBackgroundQuery, PROTOCOL_BACKGROUND_DOMAINS, protocolDomain, type ProtocolBackgroundDomain, type ProtocolBackgroundSnapshot } from "../../../protocol/modules.js"
 import type { RuntimeBackgroundClient } from "./worker-background-client.js"
 import { createRuntimeBackgroundConversationSearch, type RuntimeBackgroundConversationSearch } from "./runtime-background-conversation-search.js"
 import { budgetViewsFromSummary, type RuntimeSummarySource } from "../projections/catalog/runtime-summary-read.js"
 
 /** A read-only optimization lane. Its results are unpositioned domain data;
  * the authoritative app-service bus publication boundary owns all positions. */
-export interface RuntimeBackgroundLane extends Pick<RuntimeBackgroundClient, "transcriptSearch" | "findChats">, RuntimeBackgroundConversationSearch, RuntimeSummarySource {
+export interface RuntimeBackgroundLane extends Pick<RuntimeBackgroundClient, "transcriptSearch" | "findChats" | "moduleQuery">, RuntimeBackgroundConversationSearch, RuntimeSummarySource {
   start(): void
   snapshot(): Promise<RuntimeBackgroundSummaryResult>
   sessionDetail(query: RuntimeSessionDetailQuery): Promise<RuntimeSessionDetailResult>
@@ -48,6 +48,7 @@ export async function serveRuntimeBackgroundQuery(
     case "budgetSnapshot": return { snapshotPosition, views: budgetViewsFromSummary(await history.sessionSummaryImmediate(request.sessionIds), request.sessionIds) }
     case "statusSnapshot": return { snapshotPosition, views: await Promise.all(request.sessionIds.map(async (sessionId) => ({ sessionId, view: (await history.sessionDetail({ sessionId })).view?.status ?? null }))) }
   }
+  if (isProtocolBackgroundQuery(request)) return history.moduleQuery(request)
   const domain = PROTOCOL_BACKGROUND_DOMAINS.find((name) => protocolDomain(name).snapshot.query === request.type)
   if (!domain) return undefined
   const ownerId = "sessionId" in request ? request.sessionId : "workflowId" in request ? request.workflowId : undefined
@@ -159,6 +160,7 @@ export function createRuntimeBackgroundLane(
     waitForTotals: (sessionIds, wanted) => ownedCall("runtime background wait for totals", { sessions: sessionIds.length, wanted }, (active) => active.waitForTotals(sessionIds, wanted), { failureLevel: "warn", summarize: (result) => ({ rows: result.rows.length, errors: result.errors.length }) }),
     sessionDetail: (query) => call("runtime background session detail", { sessionId: query.sessionId }, (active) => active.sessionDetail(query), { summarize: (result) => ({ view: result.view ? "present" : "null", source: result.view?.source, kind: result.view?.kind }) }),
     moduleSnapshot: (domain, sessionId) => call("runtime background module snapshot", { domain, sessionId }, (active) => active.moduleSnapshot(domain, sessionId)),
+    moduleQuery: (query) => call("runtime background module query", { query: query.type, sessionId: query.sessionId }, (active) => active.moduleQuery(query)),
     ...conversationSearch,
     transcriptSearch: (request) => call("runtime background transcript search", { sessionId: request.sessionId }, (active) => active.transcriptSearch(request)),
     findChats: (request, signal) => call("runtime background chat search", {}, (active) => active.findChats(request, signal), { summarize: (result) => ({ chats: result.chats.length }) }),

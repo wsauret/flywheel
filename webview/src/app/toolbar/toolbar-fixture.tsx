@@ -15,6 +15,7 @@ import type { PlacementLabels, ScreenStack } from "../screens/screen-stack.js"
 import { Toolbar } from "./toolbar.js"
 
 type FixtureNode = ReturnType<typeof createElement>
+type EnabledModules = ReturnType<typeof fakePanelSettings>["moduleIds"]
 
 const LOADING_BUDGET: BudgetSummary = { totalsLoading: true, compactionThreshold: 100_000 }
 
@@ -48,7 +49,7 @@ const isOut = (node: FixtureNode | undefined) => Object.entries(node?.properties
 /** Mounts the toolbar with `header` as the chosen readings and the module that owns Stats turned on. */
 export function mountToolbarBudget(layout: "wide" | "folded" | "phone" | "narrow" = "wide", header: readonly string[] = DEFAULT_HEADER) {
   return createRoot((dispose) => {
-    const withHeader = (ids: readonly string[]) => fakePanelSettings({ header: ids, moduleIds: ["github-status", "subscription-usage"] })
+    const withHeader = (ids: readonly string[], moduleIds: EnabledModules = ["github-status", "subscription-usage"]) => fakePanelSettings({ header: ids, moduleIds })
     const [current, setCurrent] = createSignal(frame({ settings: withHeader(header) }))
     const root = createElement("root")
     let compactions = 0
@@ -127,6 +128,7 @@ export function mountToolbarBudget(layout: "wide" | "folded" | "phone" | "narrow
         reads = 0
         return () => reads
       },
+      setModules(moduleIds: EnabledModules) { setCurrent((value) => ({ ...value, settings: withHeader(header, moduleIds) })) },
       setHeader(ids: readonly string[]) { setCurrent((value) => ({ ...value, settings: withHeader(ids) })) },
       async answerSetting(saved: boolean) { answerSetting(saved); await settle() },
       /** Gives the name and the readings `width` to share. A character is 8 wide. */
@@ -169,6 +171,8 @@ export function mountToolbarBudget(layout: "wide" | "folded" | "phone" | "narrow
       lines: (node: FixtureNode) => nodes(node).filter(({ tag, children }) => tag !== undefined && children.length > 0 && children.every((child) => child.tag === undefined)).map(textContent),
       /** A press that the whole page sees, such as one outside a popover. */
       pressOn: (target: FixtureNode = root) => { root.ownerDocument.dispatch("pointerdown", { target }) },
+      /** The button of an open explanation that says `words`. */
+      popoverButton: (words: string) => nodes(withClass(root, "toolbar-popover") ?? createElement("none")).find((node) => node.tag === "button" && textContent(node) === words),
       compactContext() {
         fire(nodes(root).find((node) => node.tag === "button" && textContent(node) === "Compact now"), "onClick")
       },

@@ -32,13 +32,19 @@ export function ShellHeader(props: {
     popup.close()
     void props.chat.compactConversation()
   }
+  const showContents = (): void => {
+    const id = props.header.contextContents()
+    if (id === undefined) return
+    popup.close()
+    props.activate({ kind: "command", id })
+  }
   const act = (action: HeaderReadingAction, left: number): void => {
     switch (action.kind) {
       case "context":
         // Opening it never starts compaction (PI-INTERACTION-020).
         popup.open(left, {
-          copy: () => props.header.contextCopy(), onEnter: compact,
-          body: (copy) => <ContextExplanation copy={copy()} compacting={compacting()} onCompact={compact} />,
+          copy: () => props.header.contextCopy(), keys: { return: compact, s: showContents },
+          body: (copy) => <ContextExplanation copy={copy()} compacting={compacting()} onCompact={compact} onShowContents={props.header.contextContents() === undefined ? undefined : showContents} />,
         })
         return
       case "total-value":

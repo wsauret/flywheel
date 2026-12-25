@@ -233,7 +233,7 @@
   text-align: left;
 }
 .toolbar-popover-detail { color: var(--fw-fg-muted); font-size: var(--fw-text-xs); font-variant-numeric: tabular-nums; }
-.toolbar-popover .primary { margin-top: var(--fw-s1); }
+.toolbar-popover-actions { display: flex; flex-wrap: wrap; gap: var(--fw-s2); margin-top: var(--fw-s1); }
 .toolbar-popover-amounts { display: grid; grid-template-columns: auto auto; gap: var(--fw-s1) var(--fw-s4); margin: 0; font-variant-numeric: tabular-nums; }
 .toolbar-popover-amounts dd { margin: 0; text-align: right; }
 .toolbar-more-list { align-items: stretch; gap: 0; padding: var(--fw-s1); min-width: min(16rem, calc(100% - 2 * var(--fw-s3))); }

@@ -9,7 +9,15 @@ function sha256(value: string): string {
   return createHash("sha256").update(value).digest("hex")
 }
 
-const USER_ROUTING_KEYS = new Set(["dispatchIds", "backgroundNotificationIds", "framing", "runtimeNotice"])
+/** The fields of a message that the audit leaves out, by the kind of the message. A user message's queue retirement
+ *  keys are neither provider content nor durable conversation data. Its request framing and its runtime-notice label
+ *  decide how a route sends it, not what it sends, and the reader labels entries that earlier builds wrote without
+ *  them, so an audit that those builds recorded still verifies. The evidence of a notice's file edits is for the
+ *  transcript, and the rebuilt history has none. */
+const UNSENT_FIELDS: ReadonlyMap<unknown, ReadonlySet<string>> = new Map([
+  ["user", new Set(["dispatchIds", "backgroundNotificationIds", "framing", "runtimeNotice"])],
+  ["system", new Set(["mutationEvidence"])],
+])
 
 function canonicalJson(value: unknown, messageRoot = false): string {
   if (value === null) return "null"
@@ -25,12 +33,8 @@ function canonicalJson(value: unknown, messageRoot = false): string {
   if (prototype !== Object.prototype && prototype !== null) throw new TypeError("unsupported JSON value: non-ordinary object")
 
   const entries = Object.entries(value)
-  // Queue retirement keys are neither provider content nor durable conversation data. Request framing and the
-  // runtime-notice label decide how a route sends a message, not what it sends, and the
-  // reader labels entries that earlier builds wrote without them, so an audit that those builds recorded still verifies.
-  const fields = messageRoot && "kind" in value && value.kind === "user"
-    ? entries.filter(([key]) => !USER_ROUTING_KEYS.has(key))
-    : entries
+  const unsent = messageRoot && "kind" in value ? UNSENT_FIELDS.get(value.kind) : undefined
+  const fields = unsent === undefined ? entries : entries.filter(([key]) => !unsent.has(key))
   return `{${fields
     .sort(([left], [right]) => left.localeCompare(right))
     .map(([key, item]) => `${JSON.stringify(key)}:${canonicalJson(item)}`)

@@ -54,6 +54,7 @@ class InThreadServerWorker extends InThreadWorker {
         }),
         RuntimeBackgroundQueueSnapshotBatch: unused,
         RuntimeBackgroundModuleSnapshot: unused,
+        RuntimeBackgroundModuleQuery: unused,
         RuntimeBackgroundReleaseProject: () => Effect.sync(() => { InThreadServerWorker.released.resolve() }),
         RuntimeBackgroundSweepBreadcrumbs: ({ projectRoot }) => Effect.sync(() => { InThreadServerWorker.sweptProjects.push(projectRoot) }),
         RuntimeBackgroundPrepareToolLibraries: () => {

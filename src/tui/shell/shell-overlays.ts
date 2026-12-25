@@ -75,6 +75,7 @@ export function createShellOverlays(deps: ShellOverlaysDeps) {
   const slots = createModuleSlots({
     modules: TUI_MODULES, intakes: signals.modules, foregroundId: signals.foregroundId, modal, showToast: toast.show, client: deps.appService, enabled: () => signals.moduleSelection()?.moduleIds, auth: signals.auth,
     answering: () => signals.runtimeHealth().kind !== "faulted",
+    contextTokens: deps.header.contextTokens,
     projectRoot: signals.projectRoot,
     clipboard: deps.clipboard,
     appVersion: deps.appVersion,
