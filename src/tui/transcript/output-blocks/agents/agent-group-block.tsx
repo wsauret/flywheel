@@ -57,7 +57,7 @@ function ChildActivityBlock(props: AgentGroupBlockProps) {
   const card = createMemo(() => { clock(); return subagentCard(props.block, { roles: role(), child: child(), now: Date.now(), timedHeader: true }) })
   const initializing = () => card().initializing
   const controls = useSubagentControls()
-  const heldChild = createMemo(() => initializing() || childCardFinal(props.block.status) ? undefined : sessionId())
+  const heldChild = createMemo(() => initializing() || props.block.copied || childCardFinal(props.block.status) ? undefined : sessionId())
   createEffect(on(heldChild, (id) => {
     if (id === undefined || controls === undefined) return
     const hold = controls.details.retain(id)
@@ -66,7 +66,7 @@ function ChildActivityBlock(props: AgentGroupBlockProps) {
   const row = () => { const id = heldChild(); return id === undefined ? undefined : controls?.details.view(id)?.row }
   const canOpen = () => !initializing() && sessionId() !== undefined && navigate !== undefined
   const action = useUnifiedToggle(() => canOpen(), () => { if (props.block.linkUri) navigate?.(props.block.linkUri) }, () => active(), (event) => controlAt(event) !== undefined || hitsDrawnContent(event))
-  const offered = () => subagentCardControls(row(), active(), props.sessionId)
+  const offered = () => subagentCardControls(row(), active())
   const stop = () => initializing() ? undefined : childProcessControl(props.processControls, props.block.toolUseId, props.block.label, sessionId() !== undefined, offered().stop)
     ?? (active() ? rowProcessControl(props.processControls, props.block.toolUseId) : undefined)
   const headerControls = createMemo(() => {

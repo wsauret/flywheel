@@ -4,7 +4,7 @@ import { Key } from "@solid-primitives/keyed"
 import type { FrontendOutputBlock } from "../../../../src/protocol/runtime/app-service-types.js"
 import type { WorkflowControl } from "../../../../src/protocol/client/work/session-controls.js"
 import { CHIT_SLOTS, workflowChits, type WorkflowUnitCounts } from "../../../../src/protocol/client/work/workflow/workflow-chits.js"
-import { workflowAgentOperations, workflowCardLines, workflowCardSettled, workflowCardTime, type WorkflowCardChoices, type WorkflowCardLine } from "../../../../src/protocol/client/work/workflow/workflow-card.js"
+import { workflowAgentOperations, workflowCardLines, workflowCardSettled, workflowCardTime, type WorkflowCardChoices, type WorkflowCardCopy, type WorkflowCardLine } from "../../../../src/protocol/client/work/workflow/workflow-card.js"
 import { workflowAgentGlyph, type WorkflowOutline } from "../../../../src/protocol/client/work/workflow/workflow-outline.js"
 import { workflowSeatRoleText } from "../../../../src/protocol/client/work/workflow/workflow-agent.js"
 import type { WorkflowAgentLive } from "../../../../src/protocol/session/workflow-view-protocol-types.js"
@@ -80,7 +80,7 @@ function lineAction(line: PhaseLine | AgentLine | CountedLine): WorkflowCardActi
   switch (line.kind) {
     case "phase": return line.toggles ? { kind: "phase", key: line.key } : line.agentNodeId === undefined ? undefined : agentAction({ ...line, agentNodeId: line.agentNodeId })
     case "agent": return agentAction(line)
-    case "counted": return { kind: "counted", key: line.phaseKey }
+    case "counted": return line.expands ? { kind: "counted", key: line.phaseKey } : undefined
   }
 }
 
@@ -195,7 +195,8 @@ function PhaseView(props: { readonly line: PhaseLine; readonly tree: readonly (A
   const renderEntry = (entry: Accessor<AgentLine | CountedLine>) => (
             <Switch>
               <Match when={counted(entry())}>
-                {(line) => <button type="button" class="workflow-card-agent workflow-card-counted last" {...treeItem(lineKey(line()), props.full, props.items)} onClick={(event) => props.act(event, line())}>
+                {(line) => <button type="button" class="workflow-card-agent workflow-card-counted last"
+                  aria-disabled={!line().expands || undefined} tabindex={line().expands ? 0 : -1} {...treeItem(lineKey(line()), props.full, props.items)} onClick={(event) => props.act(event, line())}>
                   <span class="workflow-card-branch" /><span class="workflow-card-more">{line().text}</span>
                 </button>}
               </Match>
@@ -207,7 +208,7 @@ function PhaseView(props: { readonly line: PhaseLine; readonly tree: readonly (A
                     aria-disabled={!acts() || undefined} tabindex={acts() ? 0 : -1}
                     title={agent().configures ? "Choose the model this agent starts with" : undefined}
                     {...treeItem(lineKey(agent()), props.full, props.items)}
-                    onClick={(event) => { if (acts()) props.act(event, agent()) }}>
+                    onClick={(event) => props.act(event, agent())}>
                     <AgentLineCells glyph={workflowAgentGlyph(agent().state)} label={agent().label} detail={agent().detail}
                       time={workflowCardTime(agent(), props.now())} full={props.full !== undefined}
                       detailLead={<Show when={props.full === undefined}><ServingModel sessionId={props.sessions.get(agent().agentNodeId)} roles={props.roles} cell={false} pending={agent().configures ? props.pendingModel(agent().agentNodeId) : undefined} /></Show>}
@@ -222,7 +223,7 @@ function PhaseView(props: { readonly line: PhaseLine; readonly tree: readonly (A
     <button type="button" class={`workflow-card-phase state-${props.line.state}`} aria-disabled={!opens() || undefined} tabindex={opens() ? 0 : -1}
       aria-expanded={props.line.toggles ? props.tree.some((entry) => entry.kind === "agent") : undefined} title={title()}
       {...treeItem(lineKey(props.line), props.full, props.items)}
-      onClick={(event) => { if (opens()) props.act(event, props.line) }}>{content()}</button>
+      onClick={(event) => props.act(event, props.line)}>{content()}</button>
     <Show when={props.tree.length > 0}>
       <div class="workflow-card-tree" role={props.full === undefined ? undefined : "group"}
         ref={(parent) => keyedRows(parent, () => props.tree, lineKey, renderEntry)} />
@@ -265,6 +266,8 @@ export function WorkflowCard(props: {
   readonly live: readonly WorkflowAgentLive[]
   readonly choices?: WorkflowCardChoices | undefined
   readonly notice?: string | undefined
+  /** Present on a forked chat's copy, whose lines at most open agents. */
+  readonly copy?: WorkflowCardCopy | undefined
   readonly now: Accessor<number>
   readonly sessions: ReadonlyMap<string, string>
   readonly roles: SessionReadingSource<RoleAssignmentView>
@@ -272,8 +275,8 @@ export function WorkflowCard(props: {
    *  node id, which a line asks for only while its agent `configures`. */
   readonly pendingModel?: (agentNodeId: string) => string | undefined
   /** Opens the workflow. The full-size card passes none, since the
-   *  workflow is open. */
-  readonly onOpen?: () => void
+   *  workflow is open, and neither does a card whose run is gone. */
+  readonly onOpen?: (() => void) | undefined
   readonly onAction: (action: WorkflowCardAction) => void
   readonly full?: WorkflowFullCard
 }) {
@@ -281,6 +284,7 @@ export function WorkflowCard(props: {
     status: props.status,
     live: props.live,
     notice: props.notice,
+    copy: props.copy,
     ...(props.choices === undefined ? {} : { choices: props.choices }),
     ...(props.full === undefined ? {} : { outline: props.full.outline }),
   }))
@@ -289,11 +293,14 @@ export function WorkflowCard(props: {
   // The element of each selectable line, so a key moves the focus with the
   // selection.
   const items = new Map<string, HTMLElement>()
+  /** Acts for a click on `line`. A line that acts on nothing leaves the click
+   *  to the card, which opens the workflow. */
   const act = (event: MouseEvent, line: PhaseLine | AgentLine | CountedLine): void => {
+    const action = lineAction(line)
+    if (action === undefined) return
     event.stopPropagation()
     props.full?.onSelect(lineKey(line))
-    const action = lineAction(line)
-    if (action !== undefined) props.onAction(action)
+    props.onAction(action)
   }
   /** Moves the selection to `key` and the focus with it. */
   const select = (key: string | undefined): void => {

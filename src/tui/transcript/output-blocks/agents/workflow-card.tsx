@@ -5,7 +5,7 @@ import { useRenderer } from "@opentui/solid"
 import { createMemo, Index } from "solid-js"
 import type { AgentGroupBlock, WorkflowAgentState, WorkflowCard } from "../../../../infra/substrate/events/output-blocks.js"
 import { CHIT_SLOTS } from "../../../../protocol/client/work/workflow/workflow-chits.js"
-import { workflowAgentOperations, workflowCardLines, workflowCardTime, type WorkflowCardBarPart, type WorkflowCardChoices, type WorkflowCardLine } from "../../../../protocol/client/work/workflow/workflow-card.js"
+import { workflowAgentOperations, workflowCardLines, workflowCardTime, type WorkflowCardBarPart, type WorkflowCardChoices, type WorkflowCardCopy, type WorkflowCardLine } from "../../../../protocol/client/work/workflow/workflow-card.js"
 import type { WorkflowOutline } from "../../../../protocol/client/work/workflow/workflow-outline.js"
 import { workflowSeatRoleText } from "../../../../protocol/client/work/workflow/workflow-agent.js"
 import type { SummaryPart } from "../../../../protocol/client/work/workflow/workflow-progress.js"
@@ -88,6 +88,8 @@ export interface WorkflowCardInput {
   readonly live: readonly WorkflowAgentLive[]
   readonly choices?: WorkflowCardChoices | undefined
   readonly notice?: string | undefined
+  /** Present on a forked chat's copy, whose lines at most open agents. */
+  readonly copy?: WorkflowCardCopy | undefined
   readonly width: number
   readonly now: number
   readonly hovered: boolean
@@ -225,7 +227,7 @@ function agentRow(line: AgentLine, layout: Layout, input: WorkflowCardInput, sho
 function countedRow(line: Extract<WorkflowCardLine, { readonly kind: "counted" }>, layout: Layout, theme: WorkflowCardTheme): WorkflowCardRow {
   return {
     key: `counted:${line.phaseKey}`,
-    action: { kind: "counted", key: line.phaseKey },
+    ...(line.expands ? { action: { kind: "counted", key: line.phaseKey } } : {}),
     content: (hovered) => fitChunks([stFg(theme.borderSubtle)(`${layout.indent}└ `), stFg(hovered ? theme.textBright : theme.textMuted)(line.text)], layout.inner),
   }
 }
@@ -258,7 +260,7 @@ export function workflowProgressChunks(parts: readonly WorkflowCardBarPart[], th
  *  {@link NARROW_WIDTH} the narrow form. Everything here is pure, so a test
  *  reads the exact styled cells the terminal draws. */
 function workflowCardRows(input: WorkflowCardInput): readonly WorkflowCardRow[] {
-  const lines = workflowCardLines(input.card, { status: input.status, live: input.live, notice: input.notice, ...(input.choices === undefined ? {} : { choices: input.choices }) })
+  const lines = workflowCardLines(input.card, { status: input.status, live: input.live, notice: input.notice, copy: input.copy, ...(input.choices === undefined ? {} : { choices: input.choices }) })
   if (isNarrowWorkflowCard(input.width)) return narrowRows(lines, input)
   const { theme } = input
   const width = Math.max(12, Math.min(CARD_MAX_WIDTH, input.width))

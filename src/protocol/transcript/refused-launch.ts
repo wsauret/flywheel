@@ -2,11 +2,12 @@ import { INITIALIZING_DESCRIPTION } from "../../infra/substrate/events/output-bl
 import type { FrontendOutputBlock, FrontendToolEntry } from "../runtime/app-service-types.js"
 
 /** A subagent or workflow launch that failed before any child existed. A card
- *  with a child link has a session to open, so it stays a card. */
+ *  with a child link has a session to open, so it stays a card. A forked
+ *  chat's copy states a run that existed, also once its link is gone. */
 type RefusedLaunch = Extract<FrontendOutputBlock, { kind: "agentGroup"; status: "error" }>
 
 export function isRefusedLaunch(block: FrontendOutputBlock): block is RefusedLaunch {
-  return block.kind === "agentGroup" && block.status === "error" && block.linkUri === undefined
+  return block.kind === "agentGroup" && block.status === "error" && block.linkUri === undefined && !block.copied
 }
 
 const REFUSED_LAUNCH_ROW = "refused_launch"

@@ -1,19 +1,40 @@
+import { Database } from "bun:sqlite"
 import { afterEach, describe, expect, it } from "bun:test"
+import { resolveEventStoreDbFile } from "../../../../src/infra/platform/files/paths"
+import type { AgentGroupBlock } from "../../../../src/infra/substrate/events/output-blocks"
 import { buildMutationEvidence, buildMutationFileEvidence, readMutationEvidenceFiles } from "../../../../src/infra/substrate/file-mutations/mutation-evidence"
 import { extractContent } from "../../../../src/infra/substrate/runtime-facts/tool-content"
 import { asAsyncEventReadSurface, asAsyncEventWriter, type StoredFact } from "../../../../src/infra/substrate/store/event-store-types"
 import { planStoredAttachment } from "../../../../src/infra/substrate/stored-images"
 import { createTranscriptProjectionCache } from "../../../../src/orchestration/app-service/projections/output/transcript-projection-cache"
 import { readSubagentParentRuns } from "../../../../src/orchestration/modules/subagents/history/subagent-history"
+import { buildSubagentPrompted } from "../../../../src/orchestration/modules/subagents/history/subagent-run-fact-writers"
+import { workflowCardLines } from "../../../../src/protocol/client/work/workflow/workflow-card"
+import { createWorkflowSettingsReader } from "../../../../src/orchestration/modules/workflows/runs/run-record"
 import { inspectAnsweredDecision } from "../../../../src/orchestration/session/agent-input/agent-input-decision"
 import { SessionTranscriptProjection } from "../../../../src/orchestration/session/conversation/transcript/transcript-projection"
 import { ConversationTree } from "../../../../src/orchestration/session/conversation/tree/conversation-tree"
 import { ConversationTreeStorage } from "../../../../src/orchestration/session/conversation/tree/conversation-tree-storage"
 import { createSessionManager } from "../../../../src/orchestration/session/manager"
+import { workflowMembershipReader } from "../../../../src/orchestration/session/metadata/workflow-membership"
+import { prepareSessionFactAppend } from "../../../../src/orchestration/session/persistence/session-fact-writer"
+import { eraseDeletedSessions, eraseDeletedSessionsStep } from "../../../../src/orchestration/session/persistence/storage/deleted-session-erase"
+import { createSessionToolSummaryReader } from "../../../../src/orchestration/session/runtime-facts/module-tool-history"
 import { readToolExecution } from "../../../../src/orchestration/session/runtime-facts/tool-execution-projection"
 import { recordSessionDuration } from "../../../../src/orchestration/session-store/duration"
 import { childRunCreated } from "../../../helpers/subagent-runs"
-import { cleanupTmpRoot, makeDepsWithStore, makeTmpDir } from "./_session-manager-fixtures"
+import { buildContextInputSeededFact } from "../../../../src/workflows/context-bundle/context-facts"
+import { buildWorkflowControlInitializedFact } from "../../../../src/workflows/control-facts/family"
+import { queueFactsForState } from "../../../../src/workflows/view/view-diff"
+import { pruneSupersededWorkflowViewFacts } from "../../../../src/workflows/view/view-store"
+import { parseWorkflowSessionFact } from "../../../../src/workflows/vm/facts/session-facts"
+import { replayWorkflowControl } from "../../../../src/workflows/vm/recovery/fact-fold"
+import { admissibleExecutionInput, prepareExecution } from "../../../../src/workflows/vm/transitions/attempt-transitions"
+import { flattenWorkflowView } from "../../../../src/workflows/vm/view/view-flatten"
+import { countStateRequests } from "../../../helpers/state-requests"
+import { usageFact } from "../../../fixtures/session-summary-history"
+import { wideBindings, wideControl } from "../../workflows/vm/_tree-fixtures"
+import { advanceTestWorkflow, cleanupTmpRoot, makeDepsWithStore, makeTmpDir } from "./_session-manager-fixtures"
 
 /** Records facts and messages in a chat, and reads the rows that a transcript of a chat shows. */
 async function recordedChat() {
@@ -24,8 +45,8 @@ async function recordedChat() {
   if (source?.kind !== "chat") throw new Error("expected chat")
   const reader = asAsyncEventReadSurface(store)
   const writer = asAsyncEventWriter(store)
-  const record = async (type: string, version: number, payload: StoredFact["payload"], actor = "flywheel") => {
-    await writer.append({ aggregateId: `session:${sourceSessionId}`, sessionId: sourceSessionId, timestamp: Date.now(), type, version, actor, payload })
+  const record = async (type: string, version: number, payload: StoredFact["payload"], actor = "flywheel", sessionId = sourceSessionId) => {
+    await writer.append({ aggregateId: `session:${sessionId}`, sessionId, timestamp: Date.now(), type, version, actor, payload })
   }
   const input = (toolUseId: string, toolName: string, toolInput: StoredFact["payload"], fields: StoredFact["payload"] = {}) => record("tool.input.completed", 2, {
     toolUseId, providerCallId: toolUseId, providerToolName: toolName, toolName, modelRequestId: "request", input: toolInput, inputBytes: 2, inputSha256: "sha", inputPreview: "{}",
@@ -55,11 +76,11 @@ async function recordedChat() {
       return await Promise.all(Array.from({ length: history.blockCount }, (_, index) => history.readBlock(index)))
     } finally { await projection.dispose() }
   }
-  /** The subagent cards that a client shows for `sessionId`, by call. */
-  const cards = async (sessionId: string) => {
+  /** The cards of child runs that a client shows for `sessionId`, by call. A new reader over the store folds each from its facts. */
+  const cards = async (sessionId: string, fresh = asAsyncEventReadSurface(store)) => {
     const session = await manager.read(sessionId)
     if (session?.kind !== "chat") throw new Error("expected chat")
-    const cache = createTranscriptProjectionCache({ reader, projectionReader: reader, sessionStore: { get: () => undefined }, projectRoot: deps.projectRoot })
+    const cache = createTranscriptProjectionCache({ reader: fresh, projectionReader: fresh, sessionStore: { get: () => undefined }, projectRoot: deps.projectRoot })
     try {
       const view = cache.createSessionReader(sessionId, deps.projectRoot, "session")
       const history = await view.readConversation(session.conversationId)
@@ -72,10 +93,19 @@ async function recordedChat() {
     const plan = await manager.admitDeletion(sessionId)
     for (const target of plan.targets) await manager.finalizeDeletionTarget(target)
   }
+  /** Erases what the deleted sessions recorded, as the project does when it runs no work. */
+  const erase = async () => {
+    // The newest row of the store always stays, so a row of a living chat goes last.
+    await record("tool.result.acknowledged", 1, { toolUseId: "after" }, "provider", await manager.createChat({ name: "Other" }))
+    expect((await eraseDeletedSessions(deps.projectRoot, async (ids) => eraseDeletedSessionsStep(resolveEventStoreDbFile(deps.projectRoot), ids, 1_000))).sessionsErased).toBeGreaterThan(0)
+  }
   /** The ids of the calls that any fact of `sessionId` names. */
   const callsNamedIn = (sessionId: string) => new Set(store.read({ aggregateId: `session:${sessionId}` }).flatMap(({ payload }) => typeof payload.toolUseId === "string" ? [payload.toolUseId] : []))
-  return { deps, store, manager, sourceSessionId, source, reader, writer, record, input, stage, exchange, rows, cards, remove, callsNamedIn }
+  return { deps, store, manager, sourceSessionId, source, reader, writer, record, input, stage, exchange, rows, cards, remove, erase, callsNamedIn }
 }
+
+/** `cards` as they show once their runs are gone. */
+const unlinked = (cards: ReadonlyMap<string, AgentGroupBlock>) => new Map([...cards].map(([id, { linkUri: _linkUri, ...card }]) => [id, card]))
 
 afterEach(cleanupTmpRoot)
 
@@ -197,13 +227,11 @@ describe("the subagent cards of a fork", () => {
   async function dispatchingChat() {
     const chat = await recordedChat()
     const { sourceSessionId, writer } = chat
-    const work = async (child: string, type: string, version: number, payload: StoredFact["payload"], actor = "flywheel") => {
-      await writer.append({ aggregateId: `session:${child}`, sessionId: child, timestamp: Date.now(), type, version, actor, payload })
-    }
-    const start = (child: string, childRunId = child) => writer.append({
-      ...childRunCreated({ childSessionId: child, childRunId, parentSessionId: sourceSessionId, parentToolCallId: child, description: `Goal of ${child}` }),
-      aggregateId: `session:${child}`, sessionId: child, timestamp: Date.now(),
-    })
+    const work = (child: string, type: string, version: number, payload: StoredFact["payload"], actor = "flywheel") => chat.record(type, version, payload, actor, child)
+    const run = (child: string, childRunId = child) => prepareSessionFactAppend(child, childRunCreated({
+      childSessionId: child, childRunId, parentSessionId: sourceSessionId, parentConversationId: chat.source.conversationId, parentToolCallId: child, description: `Goal of ${child}`,
+    }))
+    const start = (child: string, childRunId: string) => writer.append(run(child, childRunId))
     const operate = (child: string, toolUseId: string) => work(child, "tool.input.completed", 2, {
       toolUseId, providerCallId: toolUseId, providerToolName: "read", toolName: "read", modelRequestId: "request", input: { path: "a" }, inputBytes: 2, inputSha256: "sha", inputPreview: "{}",
       executionMode: "foreground", traceKind: "tool", childHasOwnViewport: false,
@@ -214,15 +242,24 @@ describe("the subagent cards of a fork", () => {
       await work(child, "subagent.completed", 6, { childRunId, status, isError: status === "failed", durationMs: 25, totalTokens: 30, toolUses: 5, result, resultBytes: result.length, resultSha256: "sha", resultPreview: result, publications: [] })
       await recordSessionDuration(chat.reader, writer, child, activeMs)
     }
-    const dispatch = async (child: string) => {
-      await chat.input(child, "subagent", { persona: "explorer", description: `Goal of ${child}` })
-      await chat.record("session.child.linked", 1, { childSessionId: child, lastUpdated: new Date().toISOString() })
-      await start(child)
+    const dispatch = async (child: string, fields: StoredFact["payload"] = {}) => {
+      await chat.input(child, "subagent", { persona: "explorer", description: `Goal of ${child}` }, fields)
+      await chat.manager.publishSubagent({
+        id: child, conversationId: `${child}-conversation`, description: `Goal of ${child}`, initialRoles: {}, assignment: "Go", runBinding: run(child),
+        launchedFrom: { parentSessionId: sourceSessionId, conversationId: chat.source.conversationId, toolUseId: child },
+        promptFact: prepareSessionFactAppend(child, buildSubagentPrompted({ childRunId: child, prompt: "Go", task: "Go", toolNames: ["read"] })),
+      })
       await operate(child, `${child}-read`)
+    }
+    /** The parent's Resume of a settled child, which starts the run `childRunId`. */
+    const resume = async (child: string, childRunId: string) => {
+      await chat.input(`resume-${child}`, "process", { action: "resume", process_id: child })
+      await start(child, childRunId)
+      await chat.record("tool.result.recorded", 3, { toolUseId: `resume-${child}`, outcome: "ok", contentPreview: JSON.stringify({ id: childRunId }) })
     }
     const answer = (child: string) => chat.record("tool.result.recorded", 3, { toolUseId: child, outcome: "ok" })
     const save = (...children: string[]) => chat.exchange(...children.map((id) => ({ id, name: "subagent", input: { persona: "explorer", description: `Goal of ${id}` } })))
-    return { ...chat, work, start, operate, settle, dispatch, answer, save }
+    return { ...chat, work, start, operate, settle, dispatch, resume, answer, save }
   }
 
   it("state what the source showed at the fork point, also in a fork of the fork, whatever the source's agents do later", async () => {
@@ -236,9 +273,8 @@ describe("the subagent cards of a fork", () => {
     await chat.dispatch("running")
     await recordSessionDuration(chat.reader, chat.writer, "running", 2_000)
     // The turn that runs at the fork point has no time record yet.
-    for (const [type, timestamp] of [["model.requested", 10_000], ["model.response_received", 13_000]] as const) {
-      await chat.writer.append({ aggregateId: "session:running", sessionId: "running", timestamp, type, version: 1, actor: "flywheel", payload: {} })
-    }
+    const requestedAt = Date.now() - 60_000
+    await chat.writer.append({ aggregateId: "session:running", sessionId: "running", timestamp: requestedAt, type: "model.requested", version: 1, actor: "flywheel", payload: {} })
     await chat.dispatch("paused")
     await chat.work("paused", "subagent.paused", 1, { childRunId: "paused", pausedBy: "person" })
     await recordSessionDuration(chat.reader, chat.writer, "paused", 4_000)
@@ -248,9 +284,10 @@ describe("the subagent cards of a fork", () => {
 
     const forkId = await manager.forkChat(sourceSessionId)
     const copied = await cards(forkId)
-    for (const child of ["done", "cut", "lost"]) expect(copied.get(child)).toEqual(shown.get(child)!)
+    for (const child of ["done", "cut", "lost"]) expect(copied.get(child)).toEqual({ ...shown.get(child)!, copied: true })
+    const forkedAt = chat.store.read({ aggregateId: `session:${forkId}`, types: ["session.forked"] })[0]!.timestamp
     // Neither call had settled, so the fork shows the work until the fork point and nothing live.
-    for (const [child, duration] of [["running", 5_000], ["paused", 4_000]] as const) {
+    for (const [child, duration] of [["running", 2_000 + forkedAt - requestedAt], ["paused", 4_000]] as const) {
       expect(copied.get(child)).toMatchObject({ status: "interrupted", model: "test-model", totalToolCount: 1, duration, linkUri: `flywheel://session/${child}`, children: [] })
       expect(copied.get(child)).not.toHaveProperty("pausedBy")
     }
@@ -274,23 +311,264 @@ describe("the subagent cards of a fork", () => {
     for (const id of [forkId, secondId]) expect((await readSubagentParentRuns(chat.reader, id)).callCount()).toBe(0)
   })
 
-  it("lose the figures and the link, and still show, once the source is deleted", async () => {
+  it("keep the rows of an agent that the source resumed, and the card of an agent that a script started", async () => {
+    const chat = await dispatchingChat()
+    await chat.dispatch("cut")
+    await chat.settle("cut", "partial", 9_000)
+    await chat.answer("cut")
+    await chat.resume("cut", "cut-again")
+    await chat.operate("cut", "cut-again-read")
+    await chat.settle("cut", "completed", 60_000, "cut-again")
+    await chat.input("script", "code", { input: "await agent({})" })
+    await chat.dispatch("scripted", { parentToolUseId: "script" })
+    await chat.settle("scripted", "completed", 7_000)
+    await chat.record("tool.result.recorded", 3, { toolUseId: "scripted", parentToolUseId: "script", outcome: "ok" })
+    await chat.record("tool.result.recorded", 3, { toolUseId: "script", outcome: "ok" })
+    await chat.exchange(
+      { id: "cut", name: "subagent", input: { persona: "explorer", description: "Goal of cut" } }, { id: "resume-cut", name: "process", input: { action: "resume", process_id: "cut" } },
+      { id: "script", name: "code", input: { input: "await agent({})" } },
+    )
+    const shown = await chat.cards(chat.sourceSessionId)
+    expect([...shown.keys()]).toEqual(["cut", "resume-cut"])
+    expect(shown.get("resume-cut")).toMatchObject({ status: "completed", summary: "Handoff of cut-again" })
+
+    const forkId = await chat.manager.forkChat(chat.sourceSessionId)
+    const copied = await chat.cards(forkId)
+    expect(copied).toEqual(new Map([...shown].map(([id, card]) => [id, { ...card, copied: true as const }])))
+    const summaries = createSessionToolSummaryReader(chat.reader, forkId)
+    expect((await summaries.replay()).summaries.get("scripted")).toMatchObject({ copied: true, status: "completed", summary: "Handoff of scripted", duration: 7_000 })
+    summaries.dispose()
+    expect(await chat.cards(await chat.manager.forkChat(forkId))).toEqual(copied)
+  })
+
+  it("leave out a card that does not read, and the fork still succeeds", async () => {
+    const chat = await dispatchingChat()
+    for (const child of ["done", "damaged"]) {
+      await chat.dispatch(child)
+      await chat.settle(child, "completed", 9_000)
+      await chat.answer(child)
+    }
+    await chat.save("done", "damaged")
+    using db = new Database(resolveEventStoreDbFile(chat.deps.projectRoot))
+    db.run("update event set payload = '{' where session_id = 'damaged' and type = 'tool.input.completed'")
+
+    const cards = await chat.cards(await chat.manager.forkChat(chat.sourceSessionId))
+    expect(cards.get("done")).toMatchObject({ copied: true, model: "test-model", summary: "Handoff of done" })
+    expect(cards.get("damaged")).toMatchObject({ status: "completed", description: "Goal of damaged", totalToolCount: 0 })
+    expect(cards.get("damaged")).not.toHaveProperty("copied")
+  })
+
+  it("lose only the link once the source is deleted and erased, also in a fork of the fork", async () => {
     const chat = await dispatchingChat()
     await chat.dispatch("done")
     await chat.settle("done", "completed", 9_000)
     await chat.answer("done")
-    await chat.save("done")
+    await chat.dispatch("running")
+    await chat.save("done", "running")
     const forkId = await chat.manager.forkChat(chat.sourceSessionId)
+    const copied = await chat.cards(forkId)
+    expect(copied.get("done")).toMatchObject({ linkUri: "flywheel://session/done", model: "test-model", summary: "Handoff of done", duration: 9_000, totalTokens: 30 })
     const secondId = await chat.manager.forkChat(forkId)
-    expect((await chat.cards(secondId)).get("done")).toMatchObject({ linkUri: "flywheel://session/done" })
 
     await chat.remove(chat.sourceSessionId)
+    for (const id of [forkId, secondId]) expect(await chat.cards(id)).toEqual(unlinked(copied))
+    await chat.erase()
+    expect(chat.store.read({ aggregateId: "session:done" }).map(({ type }) => type)).toEqual(["session.deleted"])
+    for (const id of [forkId, secondId, await chat.manager.forkChat(secondId)]) expect(await chat.cards(id)).toEqual(unlinked(copied))
+  })
 
-    for (const id of [forkId, secondId]) {
-      const card = (await chat.cards(id)).get("done")
-      expect(card).toMatchObject({ status: "completed", description: "Goal of done", totalToolCount: 0 })
-      expect(card).not.toHaveProperty("linkUri")
-      expect(card).not.toHaveProperty("model")
+  it("read nothing of the source, and nothing of an agent but whether it exists", async () => {
+    const chat = await dispatchingChat()
+    for (const child of ["done", "running"]) await chat.dispatch(child)
+    await chat.settle("done", "completed", 9_000)
+    await chat.answer("done")
+    await chat.save("done", "running")
+    const forkId = await chat.manager.forkChat(chat.sourceSessionId)
+    const counter = countStateRequests(chat.reader)
+    const read = () => counter.take().filter(({ aggregateId, query }) => {
+      const named = new Set([aggregateId, query?.sessionId, ...query?.aggregateIds ?? []].map((id) => id?.replace(/^\w+:/, "")))
+      return [chat.sourceSessionId, "done", "running"].some((id) => named.has(id))
+    }).map(({ aggregateId, query }) => [aggregateId, query?.types?.includes("session.deleted")] as const)
+    const summaries = createSessionToolSummaryReader(counter.reader, forkId)
+    const draw = async () => {
+      const { summaries: held, changedToolUseIds, measure } = await summaries.replay()
+      return { changed: [...changedToolUseIds], cards: await Promise.all([...held.values()].map((summary) => measure(summary))) }
     }
+    const { cards } = await draw()
+    expect(cards).toMatchObject([{ status: "completed" }, { status: "interrupted" }])
+    expect(read()).toEqual([])
+    await chat.operate("running", "later")
+    await chat.settle("running", "completed", 70_000)
+    expect(await draw()).toEqual({ changed: [], cards })
+    // Nor does a later replay read the chat's own records again.
+    expect(counter.take().filter(({ query }) => query?.types?.includes("tool.card.copied"))).toEqual([])
+    summaries.dispose()
+
+    await chat.cards(forkId, counter.reader)
+    const existence = read()
+    expect(new Set(existence.map(([aggregateId]) => aggregateId))).toEqual(new Set(["session:done", "session:running"]))
+    expect(existence.every(([, asksExistence]) => asksExistence)).toBe(true)
+  })
+})
+
+describe("the workflow cards of a fork", () => {
+  const FIRST = "input-mapped:node:1:item:1:phase:1:attempt:1"
+  const SECOND = "input-mapped:node:1:item:1:phase:2:attempt:1"
+  /** The agent that still works once a run was launched. */
+  const WORKING = "input-mapped:node:1:item:2:phase:1:attempt:1"
+
+  /** A chat that launched one workflow per call, each named after its call. */
+  async function launchingChat() {
+    const chat = await recordedChat()
+    const { manager, sourceSessionId, source, store, reader, writer } = chat
+    const title = (run: string) => `Goal of ${run}`
+    const launchInput = (run: string) => ({ source: { kind: "path", path: `${run}.workflow.yaml` }, summary: title(run), description: title(run) })
+    // Every run started ten minutes ago, so what its open interval counts until the fork shows.
+    const startedAt = Date.now() - 600_000
+    const at = (second: number) => startedAt + second * 1_000
+    const commit = (run: string, event: Parameters<typeof advanceTestWorkflow>[3], second: number) => advanceTestWorkflow(manager, store, run, event, at(second), wideBindings)
+    const agentOf = async (run: string, attemptId: string) => (await workflowMembershipReader(reader).attempt(run, attemptId))!.sessionId
+    const request = async (run: string, attemptId: string, second: number) => {
+      const sessionId = await agentOf(run, attemptId)
+      store.append({ aggregateId: `session:${sessionId}`, sessionId, timestamp: at(second), type: "model.requested", version: 1, actor: "flywheel", payload: {} })
+    }
+    const recordTime = async (run: string, attemptId: string, activeMs: number) => recordSessionDuration(reader, writer, await agentOf(run, attemptId), activeMs)
+    /** Starts an agent, which makes one request a second later. */
+    const start = async (run: string, attemptId: string, second: number) => {
+      await commit(run, { type: "ATTEMPT_STARTED", attemptId, conversationId: `${run}-${attemptId}` }, second)
+      await request(run, attemptId, second + 1)
+      const { position: _position, id: _id, seq: _seq, ...usage } = usageFact(0, await agentOf(run, attemptId), `${run}-${attemptId}-${second}`)
+      store.append(usage)
+    }
+    const settle = async (run: string, attemptId: string, second: number, activeMs: number, fails = false) => {
+      await recordTime(run, attemptId, activeMs)
+      const conversationId = `${run}-${attemptId}`
+      await commit(run, fails
+        ? { type: "ATTEMPT_FAILED", failure: { attemptId, conversationId, kind: "fatal", reason: "broke" } }
+        : { type: "ATTEMPT_SUCCEEDED", outcome: { attemptId, conversationId, handoff: { summary: "done" }, reassessment: null } }, second)
+    }
+    /** Launches a workflow of four lanes of two steps and a tail. Its first lane is done, and its second lane works since second 30. */
+    const launch = async (run: string) => {
+      await chat.input(run, "workflow", launchInput(run), { executionMode: "background", traceKind: "subagent", childHasOwnViewport: true })
+      const control = wideControl(4)
+      const compiled = parseWorkflowSessionFact({ type: "workflow.compiled", version: 11, actor: "flywheel", payload: {
+        workflowDefinitionId: "input-mapped", workflowName: "Name in the file", userRequestArtifactId: "user-request", userRequestSha256: "a".repeat(64),
+        definitionIds: [], skillIds: [], attempts: [], worstCaseAttempts: 8, verification: null, warnings: [],
+      } })
+      const queueFacts = queueFactsForState(null, flattenWorkflowView(control, wideBindings))
+      await manager.publishWorkflow({
+        id: run, description: title(run), workflowDefinitionId: "input-mapped", initialRoles: {},
+        launchedFrom: { parentSessionId: sourceSessionId, conversationId: source.conversationId, workflowDefinitionId: "input-mapped", toolUseId: run, description: title(run) },
+        facts: [compiled, buildContextInputSeededFact("input-mapped", "go"), buildWorkflowControlInitializedFact({ ...control, aggregateSeq: queueFacts.length + 2 }), ...queueFacts],
+      })
+      await commit(run, { type: "START" }, 0)
+      await start(run, FIRST, 10)
+      await settle(run, FIRST, 20, 8_000)
+      await start(run, SECOND, 20)
+      await start(run, WORKING, 30)
+      await settle(run, SECOND, 40, 15_000)
+    }
+    /** Interrupts the run at second 60, after its second lane worked for 12 seconds. */
+    const interrupt = async (run: string) => {
+      await recordTime(run, WORKING, 12_000)
+      await commit(run, { type: "ABORT", reason: "Interrupted" }, 60)
+    }
+    /** Runs the working agent and every agent left to its end, from `second` on. */
+    const finish = async (run: string, second: number, fails = false) => {
+      for (let now = second; ; now += 10) {
+        const control = replayWorkflowControl(store.read({ aggregateId: `workflow:${run}` }))
+        const running = control.attempts.find(({ state }) => state._tag === "running")?.id
+        const next = running ?? admissibleExecutionInput(prepareExecution(control).control)?.attemptId
+        if (next === undefined) return
+        if (running === undefined) await start(run, next, now)
+        await settle(run, next, now + 5, 90_000, fails)
+      }
+    }
+    const resume = (run: string, second: number) => commit(run, { type: "RESUME", readers: {} }, second)
+    /** Drops the superseded rows of the run's view, as the store does when a session closes. */
+    const reclaim = async (run: string) => expect(await pruneSupersededWorkflowViewFacts(reader, writer, run)).toBeGreaterThan(0)
+    const answer = (run: string, outcome: "ok" | "error" | "stopped") => chat.record("tool.result.recorded", 3, { toolUseId: run, outcome })
+    const save = (...runs: string[]) => chat.exchange(...runs.map((id) => ({ id, name: "workflow", input: launchInput(id) })))
+    /** The milliseconds from `second` to the fork that made `sessionId`. */
+    const untilFork = (sessionId: string, second: number) => store.read({ aggregateId: `session:${sessionId}`, types: ["session.forked"] })[0]!.timestamp - at(second)
+    return { ...chat, launch, agentOf, request, recordTime, interrupt, finish, resume, reclaim, answer, save, untilFork }
+  }
+  /** The line that a client draws for the agent of `attemptId`. */
+  const agentLine = (block: AgentGroupBlock | undefined, attemptId: string) => block?.card && workflowCardLines(block.card, { status: block.status, live: [] })
+    .find((line) => line.kind === "agent" && attemptId.startsWith(`${line.agentNodeId}:attempt:`))
+
+  it("state what the source showed at the fork point, also in a fork of the fork, whatever the source's workflows and the store do later", async () => {
+    const chat = await launchingChat()
+    const { manager, sourceSessionId, cards } = chat
+    for (const run of ["done", "canceled", "lost", "running", "paused"]) await chat.launch(run)
+    await chat.finish("done", 50)
+    await chat.answer("done", "ok")
+    await chat.answer("canceled", "stopped")
+    await chat.finish("lost", 50, true)
+    await chat.answer("lost", "error")
+    await chat.interrupt("paused")
+    // The agent worked 5 seconds, waited, and answers a long request at the fork point.
+    await chat.recordTime("running", WORKING, 5_000)
+    await chat.request("running", WORKING, 100)
+    await chat.save("done", "canceled", "lost", "running", "paused")
+    const shown = await cards(sourceSessionId)
+    expect(shown.get("done")).toMatchObject({ status: "completed", label: "Goal of done", linkUri: "flywheel://workflow/done", card: { done: 9, total: 9 } })
+    expect(shown.get("lost")).toMatchObject({ status: "error", card: { failed: 4 } })
+
+    const forkId = await manager.forkChat(sourceSessionId)
+    const copied = await cards(forkId)
+    for (const run of ["done", "canceled", "lost"]) expect(copied.get(run)).toEqual({ ...shown.get(run)!, copied: true })
+    // Neither run had ended, so the fork shows the progress until the fork point and nothing live.
+    for (const run of ["running", "paused"]) {
+      const block = copied.get(run)!
+      expect(block).toMatchObject({ status: "interrupted", label: `Goal of ${run}`, totalTokens: 330, linkUri: `flywheel://workflow/${run}`, card: { done: 2, total: 9 } })
+      expect(block).not.toHaveProperty("pausedBy")
+      expect(block).not.toHaveProperty("activeStartedAt")
+    }
+    expect(copied.get("paused")).toMatchObject({ duration: 50_000, card: shown.get("paused")!.card! })
+    expect(agentLine(copied.get("paused"), WORKING)).toMatchObject({ state: "parked", activeMs: 12_000 })
+    // The run and its agent worked on until the fork, which no fact of the run records.
+    expect(copied.get("running")!.duration).toBe(10_000 + chat.untilFork(forkId, 20))
+    expect(agentLine(copied.get("running"), WORKING)).toMatchObject({ state: "parked", activeMs: 5_000 + chat.untilFork(forkId, 100) })
+
+    // In the source, a run is launched, and the others go on to their end. The store then drops what they superseded.
+    await chat.launch("later")
+    for (const run of ["lost", "paused"]) await chat.resume(run, 200)
+    for (const run of ["lost", "running", "paused"]) {
+      await chat.finish(run, 210)
+      if (run !== "lost") await chat.answer(run, "ok")
+      await chat.reclaim(run)
+    }
+    expect((await cards(sourceSessionId)).get("running")).toMatchObject({ status: "completed", card: { done: 9 } })
+    expect(await cards(forkId)).toEqual(copied)
+
+    const secondId = await manager.forkChat(forkId)
+    expect(await cards(secondId)).toEqual(copied)
+    // What supervises, settles, and deletes a chat's workflows finds none in a fork.
+    const runs = createWorkflowSettingsReader(chat.reader)
+    for (const id of [forkId, secondId]) {
+      expect(await runs.listForParent(id)).toEqual([])
+      expect(await runs.listForDeletion(id)).toEqual([])
+    }
+  })
+
+  it("lose only the link once the run or the source is deleted and erased, also in a fork of the fork", async () => {
+    const chat = await launchingChat()
+    for (const run of ["done", "running"]) await chat.launch(run)
+    await chat.finish("done", 50)
+    await chat.answer("done", "ok")
+    await chat.save("done", "running")
+    const forkId = await chat.manager.forkChat(chat.sourceSessionId)
+    const secondId = await chat.manager.forkChat(forkId)
+    const copied = await chat.cards(secondId)
+    expect(copied.get("done")).toMatchObject({ linkUri: "flywheel://workflow/done", card: { done: 9 } })
+
+    chat.store.append({ aggregateId: "workflow:running", sessionId: "running", timestamp: Date.now(), type: "workflow.run.deleted", version: 1, actor: "flywheel", payload: { lastUpdated: new Date().toISOString() } })
+    expect(await chat.cards(forkId)).toEqual(new Map([["done", copied.get("done")!], ["running", unlinked(copied).get("running")!]]))
+
+    await chat.remove(chat.sourceSessionId)
+    for (const id of [forkId, secondId]) expect(await chat.cards(id)).toEqual(unlinked(copied))
+    await chat.erase()
+    for (const id of [forkId, secondId]) expect(await chat.cards(id)).toEqual(unlinked(copied))
   })
 })

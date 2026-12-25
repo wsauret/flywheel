@@ -93,8 +93,8 @@ export function createOutputProjection(deps: OutputProjectionDeps): OutputProjec
   // is, so only a change of this state refreshes the card. The card's clock
   // ticks in the client from the start time the card states.
   const agentClocks = new Map<string, { readonly workflowId: string; readonly running: boolean }>()
-  // The workflow cards below the runtime view that the clients read from
-  // history, by session and absolute index, each as the clients hold it. A
+  // The workflow cards and copied cards below the runtime view that the clients
+  // read from history, by session and absolute index, each as the clients hold it. A
   // card states its whole state from its workflow's summary, so the held
   // card is the base its refresh projects, and no refresh reads the history.
   const historyCardsBySession = new Map<string, Map<number, AgentGroupBlock>>()
@@ -431,30 +431,32 @@ export function createOutputProjection(deps: OutputProjectionDeps): OutputProjec
   })
   const unsubscribeLiveWork = deps.onLiveWorkChanged((key) => { showCuts([key.slice(key.indexOf(":") + 1)]) })
   // A client reads the blocks below the runtime view from history, and no
-  // drained change ships them again. Each workflow card such a read served is
-  // linked and held here, so it follows its workflow as a card of the view
-  // does. A change of the workflow can commit while the read projects the
-  // card, before this link exists, so each served card projects once more
-  // at once; it ships only when it differs from what the read served.
+  // drained change ships them again. Each workflow card such a read served, and
+  // each card that a forked chat copied, is linked and held here. So it follows
+  // its workflow, or loses its link with its run, as a card of the view does. A
+  // change of the run can commit while the read projects the card, before this
+  // link exists, so each served card projects once more at once; it ships only
+  // when it differs from what the read served.
   const unsubscribeServed = shipped.onServed((sessionId, range) => {
     const entry = deps.sessionStore.get(sessionId)
     if (!entry || range.kind !== "ok") return
     const start = range.window.startBlockIndex ?? 0
     const served: RowIndexes = new Map()
-    const workflowIds = new Set<string>()
+    const linkedIds = new Set<string>()
     for (const [offset, block] of range.blocks.entries()) {
       const index = start + offset
       if (index >= entry.outputSequenceStart) break
-      const workflowId = block.kind === "agentGroup" ? parseWorkflowLink(block.linkUri)?.workflowId : undefined
-      if (block.kind !== "agentGroup" || workflowId === undefined) continue
-      linkRow(parentsByChild, workflowId, sessionId, blockIdentity(block), index)
+      if (block.kind !== "agentGroup") continue
+      const linkedId = parseWorkflowLink(block.linkUri)?.workflowId ?? (block.copied ? parseSessionLink(block.linkUri)?.sessionId : undefined)
+      if (linkedId === undefined) continue
+      linkRow(parentsByChild, linkedId, sessionId, blockIdentity(block), index)
       let held = historyCardsBySession.get(sessionId)
       if (!held) { held = new Map(); historyCardsBySession.set(sessionId, held) }
       held.set(index, block)
       served.set(blockIdentity(block), index)
-      workflowIds.add(workflowId)
+      linkedIds.add(linkedId)
     }
-    showCuts(workflowIds)
+    showCuts(linkedIds)
     if (served.size > 0) schedule(sessionId, served)
   })
   return {

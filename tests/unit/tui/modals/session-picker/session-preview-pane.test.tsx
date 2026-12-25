@@ -220,7 +220,7 @@ describe("SessionPreviewPane", () => {
     }
   })
 
-  it("offers the controls of a running agent only for the chat that owns it", async () => {
+  it("offers the controls of a running agent, and none on a forked chat's copy of its card", async () => {
     const [{ SessionPreviewPane }, { ThemeProvider }, { TickPoolProvider }, { SubagentControlsProvider }] = await Promise.all([
       import("../../../../../src/tui/modals/session-picker/session-preview-pane.js"),
       import("../../../../../src/tui/context/theme.js"),
@@ -230,23 +230,23 @@ describe("SessionPreviewPane", () => {
     const child = viewerSurface("subagent").summary()!
     if (child.kind !== "subagent") throw new Error("expected a subagent row")
     const detail = detailView({ ...child, admittedActions: ["subagent.interrupt"] })
-    const [sessionId, setSessionId] = createSignal("parent")
-    const blocks: AnyBlock[] = [{
+    const card: AnyBlock = {
       kind: "agentGroup", containerKind: "subagent", id: "child", toolUseId: "tool-7", status: "active", label: "Explorer", description: "Trace", model: "model high",
       activity: { name: "Read", detail: "src/file.ts" }, totalToolCount: 1, duration: 7_000, children: [], timestamp: 1, linkUri: "flywheel://session/child",
-    }]
+    }
+    const [blocks, setBlocks] = createSignal<AnyBlock[]>([card])
     const rendered = await testRender(() => <TickPoolProvider><ThemeProvider mode="dark">
       <SubagentControlsProvider value={{
         details: { retain: () => ({ release() {} }), view: () => detail },
         client: { dispatch: () => { throw new Error("nothing was clicked") } }, report: (message) => { throw new Error(message) },
       }}>
-        <SessionPreviewPane preview={{ status: "ready", sessionId: sessionId(), blocks, streamingToolText: {} }} width={90} height={12} />
+        <SessionPreviewPane preview={{ status: "ready", sessionId: "chat", blocks: blocks(), streamingToolText: {} }} width={90} height={12} />
       </SubagentControlsProvider>
     </ThemeProvider></TickPoolProvider>, { width: 90, height: 12 })
     try {
       await rendered.renderOnce()
       expect(rendered.captureCharFrame()).toContain("interrupt")
-      setSessionId("fork")
+      setBlocks([{ ...card, status: "interrupted", copied: true }])
       await rendered.renderOnce()
       expect(rendered.captureCharFrame()).toContain("Explorer")
       expect(rendered.captureCharFrame()).not.toContain("interrupt")

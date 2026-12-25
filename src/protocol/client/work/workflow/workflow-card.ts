@@ -114,7 +114,8 @@ export function workflowCardSettled(status: CardStatus): boolean {
  *  header does. */
 export function workflowCardCut(status: CardStatus): string | undefined {
   switch (status) {
-    case "paused": return "interrupted"
+    case "paused":
+    case "interrupted": return "interrupted"
     case "stopped": return "canceled"
     case "cancelled": return "canceled by the parent"
     default: return undefined
@@ -521,7 +522,7 @@ export type WorkflowCardLine =
     readonly seat?: WorkflowAgentSeat
     readonly operations?: number
   }
-  | { readonly kind: "counted"; readonly phaseKey: string; readonly text: string }
+  | { readonly kind: "counted"; readonly phaseKey: string; readonly text: string; /** Whether a selection lists every agent. */ readonly expands: boolean }
   | ({ readonly kind: "bar" } & WorkflowCardBar)
 
 /** The states of a counted line in the order it names them, each with its
@@ -544,14 +545,14 @@ function countedText(more: NonNullable<CardPhase["agentsMore"]>, status: CardSta
   return [`+${more.count} more`, ...parts].join(" · ")
 }
 
-function phaseLine(phase: CardPhase, input: { readonly status: CardStatus; readonly live: ReadonlyMap<string, WorkflowAgentLive>; readonly choice: "expanded" | "folded" | undefined; readonly settled: boolean; readonly full: boolean; readonly outline: WorkflowPhase | undefined }): PhaseLine {
+function phaseLine(phase: CardPhase, input: { readonly status: CardStatus; readonly live: ReadonlyMap<string, WorkflowAgentLive>; readonly choice: "expanded" | "folded" | undefined; readonly settled: boolean; readonly full: boolean; readonly copy: WorkflowCardCopy | undefined; readonly outline: WorkflowPhase | undefined }): PhaseLine {
   const state = workflowCardDisplayState(phase.state, input.status)
   // A cut holds every agent that ran when it came.
   const units = phase.units === undefined || !cardCut(input.status) ? phase.units : { ...phase.units, running: 0, parked: phase.units.running + phase.units.parked }
   const chits = input.settled || units === undefined || phase.agentCount === undefined ? undefined : { ...units, total: phase.agentCount }
   const count = phase.agentCount === undefined || units === undefined || (input.full && chits === undefined) ? undefined : phase.agentCount === 0 ? "0 targets" : `${units.done}/${phase.agentCount}`
   const agent = phase.form === "single" ? phase.agents?.[0] : undefined
-  const toggles = phase.form !== "single" && (phase.agentCount ?? 0) > 0
+  const toggles = input.copy === undefined && phase.form !== "single" && (phase.agentCount ?? 0) > 0
   const own = agent?.attemptId === undefined || state !== "running" ? undefined : input.live.get(agent.attemptId)
   const activity = own?.activity
   const detail = phase.agentNames !== undefined ? undefined : phase.detail
@@ -577,10 +578,17 @@ function phaseLine(phase: CardPhase, input: { readonly status: CardStatus; reado
     ...(input.choice === undefined ? {} : { choice: input.choice }),
     toggles,
     ...(agent === undefined ? {} : { agentNodeId: agent.agentNodeId }),
-    opens: agent !== undefined && workflowAgentOpens(agent),
-    configures: !toggles && agent !== undefined && workflowAgentConfigures(agent, input.status),
+    opens: input.copy?.linked !== false && agent !== undefined && workflowAgentOpens(agent),
+    configures: input.copy === undefined && !toggles && agent !== undefined && workflowAgentConfigures(agent, input.status),
     ...(phase.form === "single" && input.outline?.agents[0]?.operations !== undefined ? { operations: input.outline.agents[0].operations } : {}),
   }
+}
+
+/** A forked chat's copy of a card. It states the fork (ARCH-SESSIONS-057), so
+ *  its lines expand and configure nothing, and they open an agent only while
+ *  the run still exists (`linked`). */
+export interface WorkflowCardCopy {
+  readonly linked: boolean
 }
 
 /** The lines both clients draw inside the card's box: one notice, the fold
@@ -595,7 +603,9 @@ export function workflowCardLines(card: WorkflowCard, input: {
   readonly notice?: string | undefined
   readonly choices?: WorkflowCardChoices
   readonly outline?: WorkflowOutline
+  readonly copy?: WorkflowCardCopy | undefined
 }): readonly WorkflowCardLine[] {
+  const { copy } = input
   const settled = workflowCardSettled(input.status)
   const cut = workflowCardCut(input.status)
   const live = new Map(input.live.map((entry) => [entry.attemptId, entry]))
@@ -605,7 +615,7 @@ export function workflowCardLines(card: WorkflowCard, input: {
   if (input.notice !== undefined && input.notice !== "") lines.push({ kind: "notice", text: input.notice })
   if (card.before > 0) lines.push({ kind: "fold", text: `✓ ${card.before} done`, tone: "done" })
   for (const phase of card.phases) {
-    lines.push(phaseLine(phase, { status: input.status, live, choice: input.choices?.phases.get(phase.key), settled, full: card.size === "full", outline: phases.get(phase.key) }))
+    lines.push(phaseLine(phase, { status: input.status, live, choice: input.choices?.phases.get(phase.key), settled, full: card.size === "full", copy, outline: phases.get(phase.key) }))
     if (phase.form === "single") continue
     const agents = phase.agents ?? []
     for (const [index, agent] of agents.entries()) {
@@ -622,13 +632,13 @@ export function workflowCardLines(card: WorkflowCard, input: {
         ...(detail === undefined ? {} : { detail }),
         ...activeTime(agent),
         last: index === agents.length - 1 && phase.agentsMore === undefined,
-        opens: workflowAgentOpens(agent),
-        configures: workflowAgentConfigures(agent, input.status),
+        opens: copy?.linked !== false && workflowAgentOpens(agent),
+        configures: copy === undefined && workflowAgentConfigures(agent, input.status),
         ...(outlined?.seat === undefined ? {} : { seat: outlined.seat }),
         ...(outlined?.operations === undefined ? {} : { operations: outlined.operations }),
       })
     }
-    if (phase.agentsMore !== undefined) lines.push({ kind: "counted", phaseKey: phase.key, text: countedText(phase.agentsMore, input.status) })
+    if (phase.agentsMore !== undefined) lines.push({ kind: "counted", phaseKey: phase.key, text: countedText(phase.agentsMore, input.status), expands: copy === undefined })
   }
   if (card.after > 0) lines.push({ kind: "fold", text: `○ ${card.after} more`, tone: "muted" })
   lines.push({ kind: "bar", ...workflowCardBar(card, input.status) })

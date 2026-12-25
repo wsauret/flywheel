@@ -31,9 +31,13 @@ export interface WorkflowCards extends WorkflowRoleReadings {
   interrupt(row: WorkflowDetail): void
   resume(row: WorkflowDetail): void
   restart(row: WorkflowDetail): void
+  /** Opens the run's full-size card over `chatSessionId`, the chat that shows
+   *  the card. A forked chat shows the cards of runs that another chat
+   *  launched. */
+  openRun(workflowId: string, chatSessionId: string | undefined): void
   /** Opens an agent's view over the chat that shows the card: an agent
    *  that runs follows its item, and one that settled stays pinned. */
-  openAgent(sessionId: string, agent: { readonly agentNodeId: string; readonly state: WorkflowAgentState }): void
+  openAgent(workflowId: string, agent: { readonly agentNodeId: string; readonly state: WorkflowAgentState }, chatSessionId: string | undefined): void
   /** Opens the run's model settings at the record of an agent that has not started. */
   configure(workflowId: string, agentNodeId: string): void
   /** The model settings that name what agents that have not started start with. */
@@ -57,7 +61,8 @@ export function createWorkflowCards(deps: {
   readonly client: Pick<RuntimeClient, "dispatch">
   /** Shows a refusal, or the info notice of a Resume that is starting. */
   readonly report: (notice: { readonly reason: string; readonly variant: ControlRefusal["variant"] | "info" }) => void
-  readonly openAgent: (sessionId: string, target: WorkflowAgentTarget) => void
+  readonly openRun: WorkflowCards["openRun"]
+  readonly openAgent: (workflowId: string, target: WorkflowAgentTarget, chatSessionId: string | undefined) => void
   readonly configure: (workflowId: string, agentNodeId: string) => void
   readonly models: WorkflowModelSettingsCache
 }): WorkflowCards {
@@ -89,7 +94,8 @@ export function createWorkflowCards(deps: {
     restart(row) {
       void deps.client.dispatch({ type: "workflow.restart", workflowId: row.workflowId }).then((result) => { if (!result.ok) deps.report({ reason: result.error, variant: "error" }) })
     },
-    openAgent: (sessionId, agent) => deps.openAgent(sessionId, workflowAgentOpenTarget(agent)),
+    openRun: deps.openRun,
+    openAgent: (workflowId, agent, chatSessionId) => deps.openAgent(workflowId, workflowAgentOpenTarget(agent), chatSessionId),
     configure: deps.configure,
     models: deps.models,
   }

@@ -104,20 +104,14 @@ function assignSubagentCards(
     const sameRun = nextAttempt !== undefined && nextAttempt >= 0 && attempts?.[nextAttempt]?.resumes.some((resume) => resume.toolUseId === laterResume?.toolUseId && resume.sameRun);
     const selected = nextAttempt !== undefined && nextAttempt >= 0
       ? Math.max(currentAttempt ?? 0, sameRun ? nextAttempt : nextAttempt - 1, 0)
-      : undefined;
-    let run = latest;
-    let identity = latest;
-    for (const [attemptIndex, attempt] of (attempts ?? []).entries()) {
-      if (attemptIndex === selected) run = attempt.summary;
-      identity = attempt.summary;
-    }
-    // The newest summary is a decorated copy of its last attempt. Compare
-    // the canonical attempt object so same-run Resume still transfers ownership.
-    if (run !== latest) identity = run;
-    const previousOwner = ownerByRun.get(identity);
+      : -1;
+    // The summary of a call with attempts is the card of the call. A row of
+    // such a call states an attempt, so a same-run Resume finds its owner.
+    const run = attempts?.at(selected)?.summary ?? latest;
+    const previousOwner = ownerByRun.get(run);
     if (previousOwner) assignments.set(previousOwner, { run, ownsRun: false });
     assignments.set(call.cardId, { run, ownsRun: true });
-    ownerByRun.set(identity, call.cardId);
+    ownerByRun.set(run, call.cardId);
   }
 
   return assignments;

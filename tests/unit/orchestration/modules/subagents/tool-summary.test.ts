@@ -9,8 +9,6 @@ import { resolveEventStoreDbFile } from "../../../../../src/infra/platform/files
 import { createSqliteEventStore } from "../../../../../src/infra/substrate/store/sqlite-event-store.js"
 import { composeFirstPartyModules } from "../../../../../src/orchestration/module-contract/module-composition.js"
 import { createSessionToolSummaryReader } from "../../../../../src/orchestration/session/runtime-facts/module-tool-history.js"
-import { createSessionManager } from "../../../../../src/orchestration/session/manager.js"
-import { buildSessionForkedFact } from "../../../../../src/orchestration/session/metadata/session-fork-facts.js"
 import { subagentsModule } from "../../../../../src/orchestration/modules/subagents.js"
 import { TreeBlockProjection } from "../../../../../src/orchestration/session/conversation/transcript/conversation-block-projection.js"
 import type { MessageEntry } from "../../../../../src/orchestration/session/conversation/conversation-entry-types.js"
@@ -249,52 +247,6 @@ test("a change costs the same requests, facts, aggregate ids, and members whatev
     return { requests: requests.length, facts: factsRead(requests), members }
   }
   expect(await resumeCost(64)).toEqual(await resumeCost(4))
-})
-
-test("a forked chat finds its source once, and a change costs the same however many cards it copied", async () => {
-  // A transcript replays the reader on every store change. A lookup of the
-  // source per card, or a catch-up of the source's runs per change, would
-  // make a forked chat cost more with each card that it copied.
-  const manager = createSessionManager({ projectRoot: directory, executionCwd: directory, store })
-  async function forkCost(copied: number) {
-    const source = await manager.createChat({ name: "Source" })
-    for (let index = 0; index < copied; index += 1) linkMeasuredChild(source, index)
-    const forked = (sourceSessionId: string, targetSessionId: string) => store.append({
-      ...buildSessionForkedFact({ sourceSessionId, targetSessionId, selection: { kind: "active_branch" }, sourceEventPrefixPosition: 0, copiedEntryCount: 1, publishedAt: "2026-01-01T00:00:00.000Z" }),
-      aggregateId: `session:${targetSessionId}`, sessionId: targetSessionId, timestamp: 10,
-    })
-    const middle = await manager.createChat({ name: "Fork" })
-    forked(source, middle)
-    const fork = await manager.createChat({ name: "Fork of the fork" })
-    forked(middle, fork)
-    const counter = countStateRequests(asAsyncEventReadSurface(store))
-    const reader = createSessionToolSummaryReader(counter.reader, fork, [subagentsModule])
-    const cost = async (change?: () => void) => {
-      change?.()
-      counter.take()
-      const { summaries } = await reader.replay()
-      const lookups = await entriesVisited(async () => { for (const toolUseId of ["toolu_0", "own"]) summaries.get(toolUseId) })
-      const requests = counter.take()
-      return { summaries, requests: requests.length, facts: factsRead(requests), lookups, ancestry: requests.filter(({ query }) => query?.types?.includes("session.forked")).length }
-    }
-    const { summaries, ...opened } = await cost()
-    expect(summaries.size).toBe(copied)
-    expect(summaries.get("toolu_0")).toMatchObject({ status: "interrupted", linkUri: `flywheel://session/${source}-child-0` })
-    const { summaries: _afterSource, ...sourceWorks } = await cost(() => { appendRun(`${source}-child-0`, source, { childRunId: `${source}-later`, toolUseId: "toolu_0" }) })
-    const { summaries: afterOwn, ...ownDispatch } = await cost(() => {
-      store.append({ aggregateId: `session:${fork}`, sessionId: fork, type: "session.child.linked", version: 1, actor: "flywheel", timestamp: 10, payload: { childSessionId: `${fork}-child`, lastUpdated: "2026-01-01T00:00:00.000Z" } })
-      appendRun(`${fork}-child`, fork, { childRunId: `${fork}-run`, toolUseId: "own" })
-    })
-    expect(afterOwn.get("own")).toMatchObject({ status: "active" })
-    expect(afterOwn.size).toBe(copied + 1)
-    return { opened: { requests: opened.requests, ancestry: opened.ancestry }, sourceWorks, ownDispatch }
-  }
-  await forkCost(1)
-  const few = await forkCost(3)
-  expect(few.opened.ancestry).toBe(1)
-  expect(few.sourceWorks).toMatchObject({ facts: 0, ancestry: 0 })
-  expect(few.ownDispatch).toMatchObject({ facts: 2, ancestry: 0 })
-  expect(await forkCost(30)).toEqual(few)
 })
 
 test("a disposed reader lets the measures it held be dropped, so a later measure reads the child's history again", async () => {

@@ -63,7 +63,8 @@ async function reopenCost(settled: number) {
   })
   opened.push(cache)
   const counter = countStateRequests({ ...asAsyncEventReadSurface(store) })
-  attachProjectionFoldCache([counter.reader], cache, "executor")
+  // Another placement, such as the state Worker that forks a chat, opens the same pages.
+  attachProjectionFoldCache([counter.reader], cache, "state")
   const summaries = createSessionToolSummaryReader(counter.reader, parent, [subagentsModule])
   const phase = async (work: () => Promise<void>) => {
     counter.take()

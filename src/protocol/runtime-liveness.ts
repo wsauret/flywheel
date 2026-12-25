@@ -418,8 +418,10 @@
  *  a `confirm-ended` attach states the person's word that the owners which
  *  that refusal named have ended. An older service rejects the attach, and an
  *  older client shows the refusal without its remedy.
+ *  Version 123: the card of a subagent or a workflow that a forked chat copied
+ *  carries `copied`. An older client rejects the field.
  */
-export const RUNTIME_PROTOCOL_VERSION = 122
+export const RUNTIME_PROTOCOL_VERSION = 123
 
 const RUNTIME_EVENT_HEARTBEAT_INTERVAL_MS = 5_000
 

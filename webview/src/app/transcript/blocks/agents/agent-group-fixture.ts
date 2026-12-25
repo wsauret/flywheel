@@ -8,8 +8,8 @@ import { detailView } from "../../../../../../tests/helpers/runtime-views.js"
 import { fakeClient, fakeClientActions } from "../../../client-context-fixture.js"
 import type { ConfirmRequest } from "../../../client-context.js"
 
-/** A real held-detail owner behind a scripted transport for mounted cards. The linked child belongs to `parentSessionId`. */
-export function agentGroupClient(admittedActions: readonly ("subagent.interrupt" | "subagent.resume")[], failDetail: boolean, parentSessionId: string) {
+/** A real held-detail owner behind a scripted transport for mounted cards. */
+export function agentGroupClient(admittedActions: readonly ("subagent.interrupt" | "subagent.resume")[], failDetail: boolean) {
   const mutations: FrontendMutation[] = []
   const failures: unknown[] = []
   const detailReads: string[] = []
@@ -20,7 +20,7 @@ export function agentGroupClient(admittedActions: readonly ("subagent.interrupt"
   const listeners = new Set<(event: FrontendEvent) => void>()
   const control = async (mutation: FrontendMutation) => { mutations.push(mutation); return { ok: true as const } }
   const row = (): ChildSessionRow => ({
-    id: "child", kind: "subagent", admittedActions: actions, parentSessionId,
+    id: "child", kind: "subagent", admittedActions: actions, parentSessionId: "render-ownership",
     title: "Child", shortTitle: "Child", lifecycleState: "active", notices: [],
     createdAt: "2026-01-01T00:00:00Z", lastUpdated: "2026-01-01T00:00:00Z",
     executionCwd: "/workspace", inputMode: { kind: "message" }, totalsLoading: true,

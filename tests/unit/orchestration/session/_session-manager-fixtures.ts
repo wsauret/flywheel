@@ -30,9 +30,8 @@ const testBindings = (ids: readonly string[]) => testResolvedAgents(ids.map((id)
 
 /** Commits one control transition with the companion facts the runtime publishes.
  *  One clock read stamps the commit, as in the runtime, so durations derived
- *  across its facts never depend on when each was mapped. */
-export async function advanceTestWorkflow(manager: SessionManager, store: EventStoreReadSurface, workflowId: string, event: Parameters<typeof transitionDecodedWorkflow>[1], timestamp = Date.now()): Promise<void> {
-  const bindings = testBindings([TEST_BINDING_ID, LATER_BINDING_ID]);
+ *  across its facts never depend on when each was mapped. `bindings` are the resolved agents of the run. */
+export async function advanceTestWorkflow(manager: SessionManager, store: EventStoreReadSurface, workflowId: string, event: Parameters<typeof transitionDecodedWorkflow>[1], timestamp = Date.now(), bindings: Parameters<typeof composeWorkflowCompanions>[1]["resolvedAgents"] = testBindings([TEST_BINDING_ID, LATER_BINDING_ID])): Promise<void> {
   const facts = store.read({ aggregateId: `workflow:${workflowId}` });
   const control = replayWorkflowControl(facts);
   const result = composeWorkflowCompanions(transitionDecodedWorkflow(replayDecodedWorkflow(control), event), {

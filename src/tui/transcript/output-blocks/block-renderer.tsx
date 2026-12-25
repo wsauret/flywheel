@@ -38,7 +38,7 @@ export interface BlockRendererProps {
   processControls?: RowProcessControls
   roleView?: (sessionId: string) => RoleAssignmentView | undefined
   /** The session whose transcript holds the row, for reads such as a
-   *  question's images and for the controls that it has over its children. */
+   *  question's images and for the return from a run that its card opened. */
   sessionId?: string | undefined
   /** What a child session waits on, such as "Waiting on parent", for its card. */
   childStatus?: (sessionId: string) => ChildCardStatus

@@ -126,12 +126,13 @@ export function attachProjectionFoldCache(readers: readonly AsyncEventReadSurfac
 }
 
 /** The cache entry of the projection held for `key` over `reader`, bound to
- *  `version` when given (see `ProjectionFoldCache.slot`), or undefined when
- *  no cache is attached to the reader. */
-export function foldCacheSlot(reader: AsyncEventReadSurface, key: string, version?: number): FoldCacheSlot | undefined {
+ *  `version` when given (see `ProjectionFoldCache.slot`), in the reader's
+ *  placement, or in `placement` for a state that is the same in every
+ *  placement, or undefined when no cache is attached to the reader. */
+export function foldCacheSlot(reader: AsyncEventReadSurface, key: string, version?: number, placement?: string): FoldCacheSlot | undefined {
   const attachment = attachments.get(reader)
   if (version === undefined && attachment?.cache.codeIdentity === null) return undefined
-  return attachment?.cache.slot(attachment.role, key, version)
+  return attachment?.cache.slot(placement ?? attachment.role, key, version)
 }
 
 /** The page tree of `key` over `reader` in the reader's placement, or in

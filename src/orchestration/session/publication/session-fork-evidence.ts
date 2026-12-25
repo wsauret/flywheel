@@ -15,6 +15,7 @@ import type { ConversationEntry } from "../conversation/conversation-entry-types
 import { sessionContentNodeReader } from "../conversation/tree/conversation-tree-fork.js"
 import { parseStoredSessionRuntimeFact } from "../runtime-facts/session-runtime-event-types.js"
 import { TOOL_EVIDENCE_FACT_TYPES, type ToolEvidenceFact } from "../runtime-facts/tool-execution-projection.js"
+import { forkedCards } from "./session-fork-cards.js"
 
 const log = Log.create({ service: "session.fork-evidence" })
 
@@ -33,6 +34,8 @@ export interface ForkEvidenceCopy {
   readonly conversationId: string
   /** The entries that the fork's conversation holds. */
   readonly entries: readonly ConversationEntry[]
+  /** The time of the fork. */
+  readonly at: number
 }
 
 /** What the source recorded of one call, or of the question that one call asked. */
@@ -48,7 +51,8 @@ interface Recorded {
 }
 
 /** Copies the recorded evidence of the calls and questions on a copied branch into its unpublished fork, so the fork
- *  reads as its source does (PI-INTERACTION-023), also after the source is deleted.
+ *  reads as its source does (PI-INTERACTION-023), also after the source is deleted. It also records what the cards of
+ *  those calls state (`forkedCards`).
  *
  *  Only settled work is evidence. A call without a result and a command that still runs belong to the source, so they
  *  leave nothing, and neither do the calls that a script of that kind made. A question loses the decision that it
@@ -60,12 +64,14 @@ interface Recorded {
  *  (ARCH-SESSIONS-042). A fact that does not read is left out, as the source's own transcript leaves it out. Rejects
  *  when content that a fact references is missing or damaged. */
 export async function copyForkEvidence(copy: ForkEvidenceCopy): Promise<void> {
-  const facts = settledOnBranch(await readRecorded(copy), copy.entries)
+  const { facts, toolUseIds } = onBranch(await readRecorded(copy), copy.entries)
   const readNode = sessionContentNodeReader(copy.reader, copy.sourceSessionId)
   for (const batch of appendBatches(facts)) {
     const content = await copy.reader.contentFor(batch)
     await copy.writer.appendBatch(await Promise.all(batch.map((fact) => withContent(fact, copy.sessionId, content, readNode))))
   }
+  const cards = await forkedCards({ ...copy, toolUseIds })
+  if (cards.length > 0) await copy.writer.appendBatch(cards)
 }
 
 interface RecordedEvidence {
@@ -163,24 +169,34 @@ function recordQuestion(questions: Map<string, Recorded>, event: StoredFact, fac
   question.facts.push(event)
 }
 
-/** The facts of the settled calls and questions that `entries` hold, and of the calls that those calls made, in the
- *  order that the source recorded them. */
-function settledOnBranch({ calls, questions }: RecordedEvidence, entries: readonly ConversationEntry[]): StoredFact[] {
+interface BranchEvidence {
+  /** The facts of the settled calls and questions, in the order that the source recorded them. */
+  readonly facts: readonly StoredFact[]
+  /** Every call, settled or not, in the order that the source recorded them. */
+  readonly toolUseIds: ReadonlySet<string>
+}
+
+/** The evidence of the calls and questions that `entries` hold, and of the calls that those calls made. */
+function onBranch({ calls, questions }: RecordedEvidence, entries: readonly ConversationEntry[]): BranchEvidence {
   // A command that the person typed has the id of its entry.
-  const branch = new Set(entries.map(({ id }) => id))
+  const entryIds = new Set(entries.map(({ id }) => id))
+  const called = new Set<string>()
   for (const entry of entries) {
     if (entry.kind !== "message" || entry.message.kind !== "assistant" || typeof entry.message.content === "string") continue
-    for (const block of entry.message.content) if (block.type === "tool_use") branch.add(block.id)
+    for (const block of entry.message.content) if (block.type === "tool_use") called.add(block.id)
   }
-  const onBranch = (toolUseId: string): boolean => {
-    if (branch.has(toolUseId)) return true
+  const holds = (toolUseId: string): boolean => {
+    if (called.has(toolUseId) || entryIds.has(toolUseId)) return true
     const call = calls.get(toolUseId)
-    if (call?.anchorEntryId !== undefined) return branch.has(call.anchorEntryId)
+    if (call?.anchorEntryId !== undefined) return entryIds.has(call.anchorEntryId)
     const parent = call?.parentToolUseId === undefined ? undefined : calls.get(call.parentToolUseId)
     return parent !== undefined && isEvidence(parent)
   }
-  const isEvidence = ({ toolUseId, settled, running }: Recorded): boolean => settled && !running && onBranch(toolUseId)
-  return [...calls.values(), ...questions.values()].filter(isEvidence).flatMap(({ facts }) => facts).sort((left, right) => left.position - right.position)
+  const isEvidence = ({ toolUseId, settled, running }: Recorded): boolean => settled && !running && holds(toolUseId)
+  return {
+    facts: [...calls.values(), ...questions.values()].filter(isEvidence).flatMap(({ facts }) => facts).sort((left, right) => left.position - right.position),
+    toolUseIds: new Set([...[...calls.keys()].filter(holds), ...called]),
+  }
 }
 
 function* appendBatches(facts: readonly StoredFact[]): Generator<StoredFact[]> {

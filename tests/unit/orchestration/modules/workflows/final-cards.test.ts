@@ -125,7 +125,8 @@ describe("final workflow cards", () => {
       store.close()
       store = createSqliteEventStore(resolveEventStoreDbFile(root))
       const counter = countStateRequests(asAsyncEventReadSurface(store))
-      attachProjectionFoldCache([counter.reader], nextBuild, "test")
+      // Another placement, such as the state Worker that forks a chat, finds the same entries.
+      attachProjectionFoldCache([counter.reader], nextBuild, "other")
       const reopened = await createWorkflowToolSummaryReader(counter.reader, parent).replay()
       // The stored entry of the same format version is proven with no read of any member's history.
       expect(reopened.summaries.get(first!)).toEqual(full!)

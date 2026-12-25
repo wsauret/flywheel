@@ -19,11 +19,9 @@ export interface ChildMeasure {
 export interface ChildMeasureReader {
   /** The measure of `childSessionId` before the fact `completionEventId`, or
    *  through its newest committed fact when its history holds no such fact.
-   *  A run without a completion that a forked chat reads through the position
-   *  `through` is measured through that position, whatever its child did later.
    *  Reads of different children catch up concurrently. Rejects with the
    *  row's error when the child's history holds a row this build cannot decode. */
-  read(childSessionId: string, completionEventId: string | undefined, through?: number): Promise<ChildMeasure>
+  read(childSessionId: string, completionEventId: string | undefined): Promise<ChildMeasure>
   /** Lets the registry drop the folds this reader measured. Idempotent. A
    *  read after it measures without holding the fold. */
   dispose(): void
@@ -81,11 +79,10 @@ export function createChildMeasureReader(reader: AsyncEventReadSurface): ChildMe
   const releases = new Map<string, () => void>()
   let disposed = false
   return {
-    async read(childSessionId, completionEventId, through) {
-      const bound = completionEventId === undefined ? through : undefined
-      const key = `subagent-measure:${childSessionId}${bound === undefined ? "" : `@${bound}`}`
+    async read(childSessionId, completionEventId) {
+      const key = `subagent-measure:${childSessionId}`
       if (!disposed && !releases.has(key)) releases.set(key, pinHeldProjection(reader, key))
-      const projection = heldProjection(reader, key, () => createEventProjection(bound === undefined ? reader : readerThrough(reader, bound), { name: key, aggregateId: `session:${childSessionId}`, ...CHILD_MEASURE_FOLD }))
+      const projection = heldProjection(reader, key, () => createEventProjection(reader, { name: key, aggregateId: `session:${childSessionId}`, ...CHILD_MEASURE_FOLD }))
       return measureBefore(await projection.replay(), completionEventId)
     },
     dispose() {
@@ -93,14 +90,6 @@ export function createChildMeasureReader(reader: AsyncEventReadSurface): ChildMe
       for (const release of releases.values()) release()
       releases.clear()
     },
-  }
-}
-
-/** `reader` as its store stood at `position`. */
-function readerThrough(reader: AsyncEventReadSurface, position: number): AsyncEventReadSurface {
-  return {
-    capturePosition: async () => position,
-    readPage: (query, upperPosition = position, ...rest) => reader.readPage(query, Math.min(upperPosition, position), ...rest),
   }
 }
 
