@@ -48,6 +48,14 @@ bun run engine:antigravity:prepare
 
 A build and the integration suite run this step themselves. Flywheel itself never downloads the CLI.
 
+Computer use runs `agent-desktop`, and agents drive web pages with `agent-browser`. The repository pins one release of each in `scripts/automation-pin.json`. To use them from source, run this command once, and again when that file changes. It downloads what is missing for your platform and verifies it:
+
+```bash
+bun run automation:prepare
+```
+
+A build runs this step itself. Flywheel itself never downloads these programs. If Flywheel already runs from source, run `bun run dev` again after this step, because a running Flywheel does not pick up programs that you prepare later.
+
 ## Find your way around
 
 - The section "Where New Code Lives" in [docs/architecture.md](docs/architecture.md#where-new-code-lives) tells you where each kind of code goes.
