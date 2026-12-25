@@ -1,0 +1,24 @@
+docs/product-intent/agent-methods.md
+  h_4b47e9e4a8b456 131
+src/orchestration/modules/bash/definitions/skills/ship/SKILL.md
+  h_4b47e9e4a8b456 40,55
+src/orchestration/modules/subagents/execution/publication-reminder.ts
+  h_4b47e9e4a8b456 6,24-25,35,40-42,84
+src/orchestration/modules/subagents/execution/publication.ts
+  h_4b47e9e4a8b456 2-3,18,22-25,52-67,69,71-77,91,94-95,97,100,103-107,109,112,114-116,118,125,132-133,135,144-146,149-153,156-165,167-170,172-175,178-184,188-189,193
+src/workflows/agents/personas/ship.md
+  h_4b47e9e4a8b456 24
+tests/unit/orchestration/modules/subagents/ship.test.ts
+  h_4b47e9e4a8b456 2-3,5,10-11,27,32-34,36-46,48-49,53-59,135-145,151-154,157-159,161,165-166,171-188,191-223,233,245-261,263,267-268,270-274
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "a968d1bec7cc5af5eccc5f553398a920cd99a4fd",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
