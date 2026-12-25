@@ -1,0 +1,168 @@
+src/cli/commands/auth.ts
+  h_4b47e9e4a8b456 1,3,26-28,56-57,127-128,177,182-205,250-251,253-264,277,280-286,288,328-332,335-340
+src/cli/subcommands.ts
+  h_4b47e9e4a8b456 145-146,156,176
+src/infra/providers/llm/access/model-listing.ts
+  h_4b47e9e4a8b456 13,20-21,37-50,620
+src/infra/providers/llm/catalog/provider-model-info.ts
+  h_4b47e9e4a8b456 2,243-264
+src/infra/providers/llm/custom-provider-registry.ts
+  h_4b47e9e4a8b456 2,25-36,42,44,52-55,58-59,89
+src/infra/providers/llm/models/model-family.ts
+  h_4b47e9e4a8b456 2,53-56
+src/orchestration/agent-runtime/llm/adapters/openai/openai-responses.ts
+  h_4b47e9e4a8b456 7,22-23,27
+src/orchestration/agent-runtime/llm/adapters/openai/openai.ts
+  h_4b47e9e4a8b456 31,52-53,85,105
+src/orchestration/agent-runtime/llm/custom-provider-modules.ts
+  h_4b47e9e4a8b456 5-8,16-17,25-27,45-53,57,62-93,96,108,112,114,118-121,147-174,177,182,193-199,201-202,208-209,215,222-229
+src/orchestration/agent-runtime/llm/provider-description.ts
+  h_4b47e9e4a8b456 50-51,71
+src/orchestration/app-service/app-service.ts
+  h_4b47e9e4a8b456 270
+src/orchestration/app-service/auth/auth-status-projection.ts
+  h_4b47e9e4a8b456 145
+src/orchestration/app-service/auth/login/auth-mutations.ts
+  h_4b47e9e4a8b456 7,23-24,60-61
+src/orchestration/app-service/auth/login/server-setup.ts
+  h_4b47e9e4a8b456 1-3,5,8-11,13-14,20,30-35,41-43,45-58,61-67,70-85,88,91,93,95-96,99-100,103-110,118-121,127-136,154-157,159,163-170,173-175,177-182,185-186,206-224,253-264,270,274,280,284,287,330-340,348,351-353,355,360,363-364
+src/orchestration/app-service/executor/execution/project-execution-runtime.ts
+  h_4b47e9e4a8b456 39,610-618
+src/orchestration/app-service/mutations/mutation-handler.ts
+  h_4b47e9e4a8b456 35
+src/orchestration/auth/auth-actions.ts
+  h_4b47e9e4a8b456 9,568-569,624-632,639,670-671,675
+src/orchestration/config/config-assignment.ts
+  h_4b47e9e4a8b456 295,301,307-309,311-314,319-321
+src/orchestration/config/custom-providers.ts
+  h_4b47e9e4a8b456 2,5,64,66-67,82,96-98,104-111
+src/orchestration/config/models/model-assignment-controller.ts
+  h_4b47e9e4a8b456 4,30,337-338
+src/orchestration/config/models/model-assignments.ts
+  h_4b47e9e4a8b456 23,211,302-305
+src/orchestration/config/models/role-resolution.ts
+  h_4b47e9e4a8b456 4-5,183,255,264-273
+src/orchestration/config/schema/setting-definitions.ts
+  h_4b47e9e4a8b456 6-7,205-209,212-213,216
+src/orchestration/modules/remote/cli/account/settings-adoption.ts
+  h_4b47e9e4a8b456 188-194,197
+src/protocol/auth/auth-login-protocol-types.ts
+  h_4b47e9e4a8b456 2,77-81,84-88,91-94,96-97,100-103,105,108-109,113
+src/protocol/auth/auth-status-protocol-schemas.ts
+  h_4b47e9e4a8b456 4,9,59-64
+src/protocol/auth/auth-status-protocol-types.ts
+  h_4b47e9e4a8b456 3,82-83,92-102
+src/protocol/client/auth/provider-account-copy.ts
+  h_4b47e9e4a8b456 114-118
+src/protocol/client/auth/server-copy.ts
+  h_4b47e9e4a8b456 1,3-7,13,16-18,20-25
+src/protocol/client/host/editor-protocol-coverage.ts
+  h_4b47e9e4a8b456 60-61
+src/protocol/rpc/runtime-client-deadlines.ts
+  h_4b47e9e4a8b456 45
+src/protocol/rpc/runtime-dispatch-result-schemas.ts
+  h_4b47e9e4a8b456 3,45-46,48,68
+src/protocol/rpc/runtime-protocol-schemas.ts
+  h_4b47e9e4a8b456 30,32,320-321,373-374,426,558,588
+src/protocol/runtime-liveness.ts
+  h_4b47e9e4a8b456 400-403
+src/protocol/runtime/app-service-types.ts
+  h_4b47e9e4a8b456 54,106,154,504-506,563
+src/tui/components/modal/modal-copy.ts
+  h_4b47e9e4a8b456 78,108
+src/tui/hooks/overlays/create-modals.tsx
+  h_4b47e9e4a8b456 450-452
+src/tui/hooks/overlays/modals/auth/auth-modal-types.ts
+  h_4b47e9e4a8b456 9,69-72
+src/tui/hooks/overlays/modals/auth/dialogs/auth-modal-server.ts
+  h_4b47e9e4a8b456 1,4-5,7-8,11-17,19-25,27-32,35,38-45,50-53,56-58,63,68-69,71-72,74,80,84-95,97-105,108,110-112,114-116,119-130,136,138,144,163-165,167-173,175-180,187-189,193,195-199,202
+src/tui/hooks/overlays/modals/auth/use-auth-modal.ts
+  h_4b47e9e4a8b456 16,30,234,438,521,556,566,574-575,596,640
+src/tui/modals/auth/auth-list-footer.ts
+  h_4b47e9e4a8b456 26,29,35,44
+src/tui/modals/auth/auth-modal-options.ts
+  h_4b47e9e4a8b456 3,28-29,37-45,60-61,141,166
+src/tui/modals/auth/auth-modal.tsx
+  h_4b47e9e4a8b456 11,21-22,42-45,79,83,135,170,213,216,260-264,266,271,320-323
+src/tui/modals/auth/server-dialog.tsx
+  h_4b47e9e4a8b456 4-5,10,14-18,22-26,29-35,39-40,43-44,52-90
+src/tui/terminal/keymap/text-entry.ts
+  h_4b47e9e4a8b456 156-161
+src/workflows/docs/cli.md
+  h_4b47e9e4a8b456 67-68
+src/workflows/docs/configuration.md
+  h_4b47e9e4a8b456 147-161,198,221-235,239,243,251-265,404-418,455,478-492,496,500,508-522
+src/workflows/docs/custom-providers.md
+  h_4b47e9e4a8b456 3,14-20,22-23,25,27,29,31,33,35-40,43-46,49,53,94,112-114,118-136,172,174,177-179,183,193
+tests/helpers/auth-mutation-doubles.ts
+  h_4b47e9e4a8b456 8,27
+tests/unit/cli/commands/cli-auth-server.test.ts
+  h_4b47e9e4a8b456 2-3,6,8-9,22-25,30-34,44-50,59-75,78,84-85,89,92,96-97,100-150,163-164,166-167
+tests/unit/cli/commands/cli-auth.test.ts
+  h_4b47e9e4a8b456 11,103,170-171
+tests/unit/infra/providers/llm/access/model-listing-custom-provider.test.ts
+  h_4b47e9e4a8b456 27,71,119-141,195-197,201
+tests/unit/infra/providers/llm/catalog/provider-model-info.test.ts
+  h_4b47e9e4a8b456 4,86-111
+tests/unit/infra/providers/llm/custom-provider-registry.test.ts
+  h_4b47e9e4a8b456 2,17-19,54-55
+tests/unit/orchestration/app-service/auth/headless/benchmark-auth-file.test.ts
+  h_4b47e9e4a8b456 58
+tests/unit/orchestration/app-service/auth/login/server-setup.test.ts
+  h_4b47e9e4a8b456 2,7-8,22-33,36-37,43-49,51,54-60,63-67,69,71,74-75,89-90,97,99,136,141,184-209,211-218,220,223-282,294
+tests/unit/orchestration/app-service/auth/models/eligibility-preparation-config-providers.test.ts
+  h_4b47e9e4a8b456 57-58,156
+tests/unit/orchestration/app-service/executor/execution/project-execution-runtime.test.ts
+  h_4b47e9e4a8b456 4,226,237-261
+tests/unit/orchestration/app-service/held-profile-revisions.test.ts
+  h_4b47e9e4a8b456 189
+tests/unit/orchestration/config/config-models-roles.test.ts
+  h_4b47e9e4a8b456 17,249-271
+tests/unit/orchestration/config/custom-provider-composition.test.ts
+  h_4b47e9e4a8b456 2,19-23,35-37,55-57,131-135,137,140-143,147,151-159,163-205,219,230,234-237,241-251
+tests/unit/orchestration/config/custom-providers-config.test.ts
+  h_4b47e9e4a8b456 3,20,24,32-37,44,87
+tests/unit/orchestration/config/models/role-model-defaults.test.ts
+  h_4b47e9e4a8b456 11-12,149-161
+tests/unit/orchestration/module-contract/module-composition-identity.test.ts
+  h_4b47e9e4a8b456 43
+tests/unit/orchestration/modules/remote/settings-adoption.test.ts
+  h_4b47e9e4a8b456 23,61
+tests/unit/orchestration/modules/synthetic-provider.test.ts
+  h_4b47e9e4a8b456 10,87
+tests/unit/protocol/auth/server-protocol.test.ts
+  h_4b47e9e4a8b456 2,6,8,10-13,18-25,29,31
+tests/unit/tui/modals/auth/auth-modal-options.test.ts
+  h_4b47e9e4a8b456 50,55-56
+tests/unit/tui/modals/auth/auth-modal-server-render.test.tsx
+  h_4b47e9e4a8b456 1-137
+tests/unit/tui/modals/auth/auth-modal-server.test.ts
+  h_4b47e9e4a8b456 2,5,9,14-18,21,24-25,37,43,48-49,51-52,54,56,59,61-65,67,74,76,79,82,85-86,88,95,97,103,110,113,117,122-123,126,128,139,142,146,148,159,162-275
+webview/src/app/sheets/providers/provider-view-model.test.ts
+  h_4b47e9e4a8b456 55
+webview/src/app/sheets/providers/provider-view-model.ts
+  h_4b47e9e4a8b456 4,40,51-52,55-57,122-124,131,133,139
+webview/src/app/sheets/providers/providers-sheet-interaction-fixture.ts
+  h_4b47e9e4a8b456 135,137-138,173,192-193,285,290
+webview/src/app/sheets/providers/providers-sheet.tsx
+  h_4b47e9e4a8b456 6,15-16,97-100,118,352,354,356-357,385,388,393,398-403,405,407,429-441,445-446,515
+webview/src/app/sheets/providers/server-panel.test.ts
+  h_4b47e9e4a8b456 1-204
+webview/src/app/sheets/providers/server-panel.tsx
+  h_4b47e9e4a8b456 1-2,4-5,9-12,15-25,28-31,34-39,42,45-46,52-64,66,69-70,72-74,76-77,79-92,94,98,101-127
+webview/src/client/action-key.ts
+  h_4b47e9e4a8b456 12
+webview/src/styles/providers.css
+  h_4b47e9e4a8b456 99-111
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "d41fffaf807c43c5d39e2bdb65a7cfba4113f540",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
