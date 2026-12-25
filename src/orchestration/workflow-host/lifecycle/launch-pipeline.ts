@@ -179,6 +179,7 @@ export function createWorkflowLaunchPipeline(
         workflow,
         description: intent.description,
         inheritedIntent: await readInheritedCheckpointIntent(projectionReader, parentSessionId, parentConversationId),
+        ...(origin.personWords === undefined ? {} : { personWords: origin.personWords }),
         deps: workflowDeps,
         authProfileId: auth.profile.persistedId,
         projectRoot,

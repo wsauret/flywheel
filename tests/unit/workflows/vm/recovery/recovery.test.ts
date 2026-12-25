@@ -131,6 +131,7 @@ describe("semantic workflow recovery basis", () => {
     // A launch with images before they were stored as references recorded version 4.
     ["4", { type: "context.input.seeded", version: 4, actor: "flywheel", payload: { workflowDefinitionId: "recovery", userRequest: "Original task", input: { ticket: 7 }, attachments: [{ marker: "[Image #1]", mediaType: "image/png", data: "iVBORw0KGgo=" }] } } satisfies WorkflowContextFact, []],
     ["5", buildContextInputSeededFact("recovery", "Original task", { ticket: 7 }, undefined, [storedImage.stored]), storedImage.nodes],
+    ["6", buildContextInputSeededFact("recovery", "Original task", { ticket: 7 }, undefined, [storedImage.stored], "Fix login."), storedImage.nodes],
   ])("keeps the version %s seed of the launch in the recovery batch", async (version, seed, nodes: readonly SessionContentNodeRow[]) => {
     expect(String(seed.version)).toBe(version)
     const { reader } = history(seed, nodes)

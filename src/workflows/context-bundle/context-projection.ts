@@ -85,9 +85,11 @@ function reduceContextEvent(state: ContextProjectionState, event: StoredFact, to
   ]
   switch (fact.type) {
     case "context.input.seeded":
-      state.accumulator.seedInput(fact.version === 5
-        ? { ...fact.payload, attachments: hydrate(fact.payload.attachments), timestamp: event.timestamp }
-        : { ...fact.payload, timestamp: event.timestamp })
+      if (fact.version === 5) state.accumulator.seedInput({ ...fact.payload, attachments: hydrate(fact.payload.attachments), timestamp: event.timestamp })
+      else if (fact.version === 6) {
+        const { attachments, ...payload } = fact.payload
+        state.accumulator.seedInput({ ...payload, ...(attachments === undefined ? {} : { attachments: hydrate(attachments) }), timestamp: event.timestamp })
+      } else state.accumulator.seedInput({ ...fact.payload, timestamp: event.timestamp })
       break
     case "context.accumulated":
       state.accumulator.accumulate(fact.payload.entry, fact.payload.scope)

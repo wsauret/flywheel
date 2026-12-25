@@ -18,7 +18,9 @@ interface AgentLoopToolContextInput {
   contextAdmission: NonNullable<ToolContext["contextAdmission"]>
   turnHasVisibleText: NonNullable<ToolContext["turnHasVisibleText"]>
   turnHop: NonNullable<ToolContext["turnHop"]>
-  conversationHistory: NonNullable<ToolContext["conversationHistory"]>
+  /** The loop's model-visible history, which the prompt of a request reads. */
+  conversationHistory: () => readonly ConversationMessage[]
+  committedTree: ToolContext["committedTree"]
   chargeModelRequest: NonNullable<ToolContext["chargeModelRequest"]>
 }
 
@@ -40,7 +42,7 @@ function toolNameMap(registrationIdentities: ReadonlyMap<string, string>): ToolN
 }
 
 export function createAgentLoopToolContext(input: AgentLoopToolContextInput): AgentLoopToolContext {
-  const { options, signal, handoff, snapshotConversation, contextAdmission, turnHasVisibleText, turnHop, conversationHistory, chargeModelRequest } = input
+  const { options, signal, handoff, snapshotConversation, contextAdmission, turnHasVisibleText, turnHop, conversationHistory, committedTree, chargeModelRequest } = input
   const surface = options.tools
   const toolContext: ToolContext = {
     persistentProcesses: options.persistentProcesses,
@@ -64,7 +66,7 @@ export function createAgentLoopToolContext(input: AgentLoopToolContextInput): Ag
     contextAdmission,
     turnHasVisibleText,
     turnHop,
-    conversationHistory,
+    committedTree,
     chargeModelRequest,
     // Read from the request in flight, not captured. Grants use logical tool
     // identities even when the provider receives a contract-specific adapter,

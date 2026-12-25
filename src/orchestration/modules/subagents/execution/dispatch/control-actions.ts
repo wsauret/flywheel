@@ -54,6 +54,8 @@ export interface SubagentContext {
   availableTools?: ReadonlySet<string>
   artifactScopeId: string
   snapshotConversation?: () => Promise<ConversationMessage[]>
+  /** The dispatcher's held conversation, whose words of the person a launch carries. */
+  committedTree?: ToolContext["committedTree"]
   contextAdmission?: ContextAdmission
   capabilityAccess?: CapabilityAccess
   /** The dispatcher's agent check, for the text of a refusal that only it reads. */

@@ -23,7 +23,7 @@ import type { SessionFactWriter } from "../../../../../src/orchestration/session
 import type { ChildSessionAuthority } from "../../../../../src/orchestration/module-contract/module-seams.js";
 import { parseSubagentRunFact } from "../../../../../src/orchestration/modules/subagents/facts.js";
 import { asAsyncEventReadSurface } from "../../../../../src/infra/substrate/store/event-store-types.js";
-import { createConversationTreeProjection } from "../../../../../src/orchestration/session/conversation/conversation-projection.js";
+import { createConversationTreeProjection, type CommittedTree } from "../../../../../src/orchestration/session/conversation/conversation-projection.js";
 import { inMemoryEventReader } from "../../../../helpers/in-memory-event-reader.js";
 import { roleCapture } from "../../../../helpers/role-capture.js";
 import { canonicalModelId } from "../../../../../src/infra/providers/model-id.js";
@@ -74,6 +74,7 @@ export interface SubagentContext {
   toolUseId?: string;
   availableTools?: ReadonlySet<string>;
   snapshotConversation?: () => Promise<ConversationMessage[]>;
+  committedTree?: () => Promise<CommittedTree>;
   capabilityAccess?: CapabilityAccess;
   capabilities?: CapabilityCheck;
 }

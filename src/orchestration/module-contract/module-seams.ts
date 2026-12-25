@@ -487,6 +487,10 @@ interface PublishChildSessionExecution {
    *  forwarded, which its conversation starts with as a message from the
    *  parent. */
   readonly assignment: ChatInputLike
+  /** The approved intent that the parent inherited (PI-AGENT-092). */
+  readonly inheritedIntent?: string
+  /** Everything the person said that the parent holds (PI-AGENT-187). */
+  readonly personWords?: string
 }
 
 export interface ChildSessionConversation extends ChildConversation {

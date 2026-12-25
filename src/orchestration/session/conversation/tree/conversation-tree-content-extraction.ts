@@ -23,7 +23,7 @@ export function extractTreeFactStorage(fact: InlineConversationTreeFact): Stored
   if (fact.type !== "chat.entries.appended" && fact.type !== "chat.entries.corrected") return { fact, contentRows: [], sessionContentNodes: [] }
   const nodes: SessionContentNodeRow[] = []
   const entries = fact.payload.entries.map((entry) => storeEntryImages(entry, nodes))
-  const version = nodes.length && fact.type === "chat.entries.appended" ? 9 : fact.version
+  const version = nodes.length && fact.type === "chat.entries.appended" ? Math.max(9, fact.version) : fact.version
   const stored = parseConversationTreeFact({ ...fact, version, payload: { ...fact.payload, entries } })
   return { ...extractTreeFactContent(stored), sessionContentNodes: [...new Map(nodes.map(node => [node.sha256, node])).values()] }
 }

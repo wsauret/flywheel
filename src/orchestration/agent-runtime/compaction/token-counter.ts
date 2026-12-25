@@ -20,7 +20,7 @@ import type { ContentBlock, ConversationMessage } from "../../../infra/providers
 import { modelFamilyApi, type LlmApi } from "../../../infra/providers/llm/conversation/messages.js";
 import type { LlmToolOutputPart } from "../../../infra/providers/llm/tool-output-part-schema.js";
 import { keepsEarlierTurnReasoning } from "../../../infra/providers/llm/models/model-compat.js";
-import { deliberationReplays, type DeliberationReplay } from "../llm/history/provider-history.js";
+import { deliberationReplays, lowerUserMessage, type DeliberationReplay } from "../llm/history/provider-history.js";
 import { isProgressUpdate } from "../../../infra/providers/llm/anthropic-narration.js";
 import type { AccessProviderId } from "../../../infra/providers/llm/access/access-provider.js";
 import { assertNever } from "../../../infra/guards/assert-never.js";
@@ -292,7 +292,9 @@ function currentTurnStart(messages: ReadonlyArray<ConversationMessage>): number 
   return input && !toolResult ? messages.length : start;
 }
 
-function estimateVisibleTokens(message: ConversationMessage, policy: TokenCountingPolicy): number {
+/** Counts the text that the request sends, which holds the words of the person that a stored producer carries. */
+function estimateVisibleTokens(stored: ConversationMessage, policy: TokenCountingPolicy): number {
+  const message = stored.kind === "user" ? lowerUserMessage(stored) : stored;
   if (policy.kind === "heuristic") return estimateMessageTokens(message, policy.imageTokens);
   if (message.kind !== "toolResult") return estimateContentTokens(message.content, policy);
   let tokens = 0;

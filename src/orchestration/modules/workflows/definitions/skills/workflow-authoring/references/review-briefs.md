@@ -7,7 +7,7 @@ A review brief wires the phase: what it reviews, against which intent, with whic
 
 ## Wiring checklist
 
-- **Intent.** Keep approved Design intent and Decisions in the conversation checkpoint; the runtime carries them to reviewers read-only. Send later intent changes under the same heading. Pass implementation deviations through the preceding handoff or `reads: [<implement phase>]`; use `description` for a separate review workflow.
+- **Intent.** Keep approved Design intent and Decisions in the conversation checkpoint; the runtime carries them and the person's words to every reviewer read-only, also to one that a coordinator starts. Send later intent changes under the same heading. Pass implementation deviations through the preceding handoff or `reads: [<implement phase>]`; use `description` for a separate review workflow.
 - **Authorities.** Name binding paths under PROJECT CONTEXT PATHS in `description`. Reviewers read that list, not a new authority search. Forward a spec's `consulted` list with `reads: [<spec phase>]` and tell the coordinator to pass it under that heading.
 - **Parent.** Name corrections that would change the Design intent or an explicit choice of the person, and evidence that the intent cannot hold. A reviewer tags these contradictions as findings. A refine phase does not integrate them or leave them as final open questions: it asks the parent and waits.
 - **Individual reviewer.** Use `persona: reviewer-code-<lens>` for code or `persona: reviewer-plan-<lens>` for a plan. Never mix families. Their `code-review-method` or `plan-review` owns read-only evidence, location format, severity, unsettled claims, and results. State only the target and output contract. Never give an individual reviewer `code-review`, which dispatches reviewers. Refer to the Review shape and `examples/lens-review.workflow.yaml`. A `reviewer-uat` observes a running change and refuses a plan.
@@ -25,8 +25,8 @@ A review brief wires the phase: what it reviews, against which intent, with whic
 phases:
   - phase: refine
     brief: >-
-      Review the plan at the path in the request with the composed method.
-      Keep the approved intent in your checkpoint and pass the PROJECT CONTEXT PATHS to each reviewer.
+      Review the plan at the path in the launch description with the composed method.
+      Pass the PROJECT CONTEXT PATHS to each reviewer. Each reviewer inherits the approved design intent as you do.
       Integrate the accepted findings into that file and write no other file.
       With no findings and no unresolved claims, leave the plan unchanged.
       When an accepted correction would change the Design intent or an explicit choice of the person,

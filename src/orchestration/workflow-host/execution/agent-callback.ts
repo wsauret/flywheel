@@ -34,6 +34,8 @@ import { createUnattendedRecovery } from "../../agent-runtime/runner/unattended-
 import { capacityWaitAuthority } from "../../session/control/capacity-wait.js"
 import { workerOutcome } from "../attempt/worker-outcome.js"
 import { HandoffCorrectionExhausted } from "../../agent-runtime/handoff-correction-exhausted.js"
+import type { WorkflowRequest } from "../../../workflows/context-bundle/context.js"
+import { requestPersonWords } from "../../../workflows/context-bundle/workflow-request.js"
 import { HandoffInvalidError } from "../../../workflows/context-bundle/handoff-errors.js"
 import { workflowAgentSubagents } from "../../../workflows/agents/subagent-reachability.js"
 import { createBackgroundExecutionOwner, type BackgroundExecutionOwner } from "../../agent-runtime/background-execution/background-execution-owner.js"
@@ -176,7 +178,7 @@ interface WorkerCallbackControls {
   emitToAgent(attemptId: string): EmitFn | undefined
   releaseForegroundBash(toolUseId: string): boolean
   transferForegroundForReplacement(): Promise<void>
-  worker: (attempt: AttemptRow, brief: ComposeAttemptBrief, signal?: AbortSignal, conversationId?: string, onToolUses?: (count: number) => void, inheritedIntent?: string, turnBudget?: TurnBudget) => Promise<AgentOutput>
+  worker: (attempt: AttemptRow, brief: ComposeAttemptBrief, signal?: AbortSignal, conversationId?: string, onToolUses?: (count: number) => void, request?: WorkflowRequest, turnBudget?: TurnBudget) => Promise<AgentOutput>
   continueMemberMessages(): Promise<void>
   /** Waits for an admitted agent's assembly or settlement; the caller cancels if the workflow ends first. */
   workerModules(conversationId: string, signal: AbortSignal): Promise<ModuleRuntimes | undefined>
@@ -208,7 +210,7 @@ export function createWorkerCallback(
   // One captured prefix for all workers in this admitted workflow.
   const memorySnapshot = opts.moduleSelection.contributions.flatMap((entry) => entry.domain === "memory" ? [entry.value.snapshot({ projectRoot, accountHome: opts.accountHome })] : []).filter((value): value is string => value !== null).join("\n\n") || null
 
-  const worker = async (attempt: AttemptRow, composeBrief: ComposeAttemptBrief, signal?: AbortSignal, conversationId?: string, onToolUses?: (count: number) => void, inheritedIntent?: string, attemptTurnBudget?: TurnBudget): Promise<AgentOutput> => {
+  const worker = async (attempt: AttemptRow, composeBrief: ComposeAttemptBrief, signal?: AbortSignal, conversationId?: string, onToolUses?: (count: number) => void, request?: WorkflowRequest, attemptTurnBudget?: TurnBudget): Promise<AgentOutput> => {
     if (!conversationId) throw new Error("worker invoked without a conversationId; workflow host must mint and persist it before invoking the attempt runner")
     const resolvedAgent = resolvedAgents.get(attempt.definitionId)
     if (!resolvedAgent) throw new Error(`worker invoked without admitted agent '${attempt.definitionId}'`)
@@ -252,6 +254,10 @@ export function createWorkerCallback(
     // of an agent before its brief, so a turn end alone is still fresh.
     const tree = await resources.conversation.getState()
     const fresh = Object.values(tree.entriesById).every((entry) => turnEndOfEntry(entry) !== undefined)
+    const inheritedIntent = request?.inheritedIntent
+    // A message that this conversation read live is an addendum of the
+    // request too, under the id of its entry, and a launch reads it there.
+    const briefedPersonWords = request && requestPersonWords(request, (key) => tree.entriesById[key] === undefined)
     // Count the committed conversation, not model context: compaction can hide
     // earlier calls from context while they still belong to this attempt.
     // The parked count of the live view reads the same rule.
@@ -453,7 +459,7 @@ export function createWorkerCallback(
       const allowedSubagentTypes = persona?.allowedSubagentTypes ?? new Set(workflowAgentSubagents(resolvedAgent, opts.availability().availablePersonas))
       let runnerAssembled = false
       return {
-        purpose: { kind: "workflow-agent", briefScope: { briefId: attempt.briefId }, workflowAttemptId: attempt.id, ...(inheritedIntent === undefined ? {} : { inheritedIntent }) },
+        purpose: { kind: "workflow-agent", briefScope: { briefId: attempt.briefId }, workflowAttemptId: attempt.id, ...(inheritedIntent === undefined ? {} : { inheritedIntent }), ...(briefedPersonWords === undefined ? {} : { briefedPersonWords }) },
         model: selectedModel?.model,
         speed: selectedModel?.speed,
         providerOptions: selectedModel?.providerOptions,

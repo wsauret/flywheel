@@ -188,7 +188,11 @@ When a workflow agent's context passes 60% of the size at which it resets, Flywh
 
 ## PI-AGENT-092: Children receive the approved design intent
 
-A subagent, reviewer, or workflow agent that starts while its parent's design intent is approved receives that intent and the user's decisions, with their provenance, and cannot change the parent's checkpoint. The agents of one workflow receive the same snapshot, taken when the workflow starts. A child never receives a design intent that the user has not approved.
+A subagent, reviewer, or workflow agent that starts while its parent's design intent is approved receives that intent and the user's decisions, with their provenance, and cannot change the parent's checkpoint. The agents of one workflow receive the same snapshot, taken when the workflow starts, and so does every agent that they start. A child never receives a design intent that the user has not approved.
+
+## PI-AGENT-187: Launched agents receive the person's own words
+
+A subagent or workflow agent receives every message that the person sent in the chat that started it, and each answer to a question, word for word and in order. Flywheel attaches them, also after the chat's context was reset, so the launching agent does not retype them. An agent that one of those agents starts receives the same words. The words are labeled as the person's and stand apart from the agent's own assignment, which says which part of the work it does. The transcript shows them with the assignment.
 
 ## PI-AGENT-011: Memory preserves selective cross-session understanding
 
@@ -428,7 +432,7 @@ A system prompt file that a person puts in a Flywheel definition folder replaces
 
 ## PI-AGENT-029: A workflow is phases of agents that run briefs
 
-A workflow file lists phases that run in order. Each phase runs one agent, several named agents at once, or one agent for each item of a list. A phase can follow the phase before it item by item, so each item moves through both phases at its own pace. A phase can run only when an earlier phase completed or an output field is not empty. Otherwise it is skipped, and later phases still run. Each agent's task is its own brief and declared inputs. The request that started the workflow is background that bounds the agent's scope.
+A workflow file lists phases that run in order. Each phase runs one agent, several named agents at once, or one agent for each item of a list. A phase can follow the phase before it item by item, so each item moves through both phases at its own pace. A phase can run only when an earlier phase completed or an output field is not empty. Otherwise it is skipped, and later phases run. Each agent's task is its own brief and declared inputs. The launching chat's description and the person's words are background that bounds the agent's scope.
 
 ## PI-AGENT-103: A repeat runs phases in rounds
 

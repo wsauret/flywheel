@@ -24,7 +24,7 @@ const step: AttemptRow = {
 
 describe("assembleAgentPrompt", () => {
   it("keeps the context in the user prompt and the brief and output rules in the task", () => {
-    const contextBundle = "## User Request\n\nAdd user login\n\n## Inherited Artifacts\n\nreviewed plan";
+    const contextBundle = "## Launch Description\n\nAdd user login\n\n## Inherited Artifacts\n\nreviewed plan";
     const result = assembleAgentPrompt({ capabilities: () => true, attempt: step, agent: resolvedStep, contextBundle, skills });
     expect(result.task).not.toContain("Add user login");
     expect(result.userPrompt).toBe(`## Brief\n\nImplement safely.\n\n${contextBundle}`);
@@ -46,11 +46,11 @@ describe("assembleAgentPrompt", () => {
       capabilities: () => true,
       attempt: { ...step, item: forItem },
       agent: resolvedStep,
-      contextBundle: "## User Request\n\nBuild it",
+      contextBundle: "## Launch Description\n\nBuild it",
       skills,
     });
     const item = `## Item\n\n${JSON.stringify(forItem, null, 2)}`;
-    expect(result.userPrompt).toContain(`${item}\n\n## User Request\n\nBuild it`);
+    expect(result.userPrompt).toContain(`${item}\n\n## Launch Description\n\nBuild it`);
     expect(result.userPrompt).not.toContain("## Vote");
 
     // A lane of a map with votes states its vote after its item, so its
@@ -59,11 +59,11 @@ describe("assembleAgentPrompt", () => {
       capabilities: () => true,
       attempt: { ...step, item: forItem },
       agent: resolvedStep,
-      contextBundle: "## User Request\n\nBuild it",
+      contextBundle: "## Launch Description\n\nBuild it",
       skills,
       vote: { number: 2, count: 3 },
     });
     expect(lane.userPrompt).toContain(`${item}\n\n## Vote\n\nYou cast vote 2 of 3 on the item in your item context.`);
-    expect(lane.userPrompt).toEndWith("## User Request\n\nBuild it");
+    expect(lane.userPrompt).toEndWith("## Launch Description\n\nBuild it");
   });
 });

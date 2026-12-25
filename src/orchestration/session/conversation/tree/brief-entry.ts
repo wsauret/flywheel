@@ -1,3 +1,4 @@
+import { assignmentPersonWords } from "../../../../infra/definitions/agent-assets/person-words.js"
 import type { ConversationEntry } from "../conversation-entry-types.js"
 import type { CommittedTree } from "../conversation-projection.js"
 import type { ContentBlock } from "../../../../infra/providers/llm/conversation/conversation-message.js"
@@ -39,11 +40,16 @@ export function recordedEntryBrief(tree: CommittedTree, entryId: string): Standi
   return userBrief(tree.entriesById[entryId])
 }
 
-/** The assignment that `parentSessionId` gave a child at launch. A forked
+/** The assignment that `parentSessionId` gave a child at launch, with the
+ *  words of the person as the child first read them. A forked
  *  child also holds the launch entries of its parent's history, which name
  *  other parents, so the parent identifies the child's own assignment. */
 export function launchAssignmentBrief(tree: CommittedTree, parentSessionId: string): StandingBrief | undefined {
-  return userBrief(Object.values(tree.entriesById).find((entry) =>
-    entry.kind === "message" && entry.message.kind === "user"
-    && entry.message.producer?.kind === "launch" && entry.message.producer.sessionId === parentSessionId))
+  for (const entry of Object.values(tree.entriesById)) {
+    const producer = entry.kind === "message" && entry.message.kind === "user" ? entry.message.producer : undefined
+    if (producer?.kind !== "launch" || producer.sessionId !== parentSessionId) continue
+    const brief = userBrief(entry)
+    return brief && producer.personWords !== undefined ? { ...brief, text: `${brief.text}\n\n${assignmentPersonWords(producer.personWords)}` } : brief
+  }
+  return undefined
 }

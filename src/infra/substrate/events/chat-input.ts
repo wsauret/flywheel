@@ -57,12 +57,14 @@ export type UserInputProducer =
 /** The parent session whose launching tool call gave a subagent its
  *  assignment, named as it was at launch. The publication of the child sets
  *  it, so the assignment is never accepted input: it starts no wake chain,
- *  and the model reads it as plain text. */
+ *  and the model reads it as plain text, with `personWords` in a section
+ *  after it: everything the person said that the parent held (PI-AGENT-187). */
 interface LaunchProducer {
   readonly kind: "launch"
   readonly sessionId: string
   readonly toolUseId: string
   readonly name: string
+  readonly personWords?: string
 }
 
 /** Who produced one stored user-role message. */

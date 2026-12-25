@@ -43,6 +43,22 @@ function heldAnswer() {
 const leadOf = (request: string): string | undefined => /^\[\{"kind":"user","content":"(LEAD-\d)"/.exec(request)?.[1]
 
 describe("agent() in a script", () => {
+  // The lead runs its own script in the real agent loop, which gives its call the held conversation (PI-AGENT-187).
+  it("gives a child of a script, and the child that it starts from its own script, the person's words", async () => {
+    const fixture = await open({
+      answer: (request) => {
+        if (request.includes("LEAF-1")) return handoff({ summary: "leaf done" })
+        return request.includes("call-1") ? handoff({ summary: "lead done" }) : { tool: "code", input: { input: 'return await agent("Do " + ["LEAF", 1].join("-"), { persona: "worker" })' } }
+      },
+    })
+    try {
+      await fixture.conversation.commitUserTurn("Fix login. Add no dependency.")
+      expect((await fixture.script('return await agent("LEAD-1")')).outcome).toBe("ok")
+      const openings = ["LEAD-1", "Do LEAF-1"].map((prompt) => fixture.requests.find((request) => request.startsWith(`[{"kind":"user","content":"${prompt}"`)))
+      expect(openings.map((request) => request?.includes('"personWords":"Fix login. Add no dependency."'))).toEqual([true, true])
+    } finally { await fixture.close() }
+  })
+
   it("runs thirty children over three slots, publishes only what can run, and gives the script every result in order", async () => {
     const published: number[] = []
     const fixture = await open({

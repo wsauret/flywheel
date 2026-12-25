@@ -17,7 +17,7 @@ import { sessionDisplayName, type RoleSettings as RoleAssignments, type Session 
 import { recordedExecutionCwd } from "../../metadata/session-execution-directory.js"
 import { buildSessionAuthProfileSelectedFact, buildSessionChildLinkedFact, buildSessionCreatedFact, buildSessionRolesSnapshottedFact } from "../../metadata/session-metadata-facts.js"
 import { buildSessionMetadataAppend, type createSessionMetadataStore } from "../../metadata/catalog/session-metadata-store.js"
-import { readInheritedCheckpointIntent, readRecordedInheritedIntent } from "../../conversation-records/conversation-checkpoint.js"
+import { readInheritedCheckpointIntent } from "../../conversation-records/conversation-checkpoint.js"
 import { parseSessionIntentInheritedFact } from "../../persistence/conversation-checkpoint-facts.js"
 
 const MAX_SUBAGENT_DEPTH = 3
@@ -137,6 +137,12 @@ export interface SubagentSessionPublication {
    *  images that the call forwarded. The child's conversation starts with
    *  them as a message from the parent. */
   assignment: ChatInputLike
+  /** The approved intent that the parent inherited, which the child inherits
+   *  when the parent's own checkpoint holds none (PI-AGENT-092). */
+  inheritedIntent?: string
+  /** Everything the person said that the parent holds, which the assignment
+   *  message carries beside its text (PI-AGENT-187). */
+  personWords?: string
 }
 
 interface ChildSessionPublicationPorts {
@@ -287,13 +293,11 @@ export function createChildSessionPublication(ports: ChildSessionPublicationPort
     const assignment: ConversationMessage = {
       kind: "user",
       content: chatInputContent(input.assignment),
-      producer: { kind: "launch", sessionId: parentId, toolUseId: input.launchedFrom.toolUseId, name: sessionDisplayName({ id: parentId, session: parent }) },
+      producer: { kind: "launch", sessionId: parentId, toolUseId: input.launchedFrom.toolUseId, name: sessionDisplayName({ id: parentId, session: parent }), ...(input.personWords === undefined ? {} : { personWords: input.personWords }) },
     }
-    // A parent subagent whose own checkpoint holds no approved intent passes
-    // on the intent that it inherited, which no history of its carries.
     const inheritedIntent = (input.launchedFrom.conversationId === undefined ? undefined
       : await readInheritedCheckpointIntent(ports.reader, parentId, input.launchedFrom.conversationId))
-      ?? await readRecordedInheritedIntent(ports.reader, parentId)
+      ?? input.inheritedIntent
     const initialEntries = await createConversationMessageEntries([...input.forkHistory ?? [], assignment], null, () => metadata.allocateId(), () => now)
     const conversationEvents = ConversationTreeStorage.prepareCreateWithEntries({ conversationId: input.conversationId, sessionId: input.id, createdAt: now, entries: initialEntries })
     return publish({ id: input.id, parentId, now }, "subagent publication", "subagent publication destination changed before publication", async () => [

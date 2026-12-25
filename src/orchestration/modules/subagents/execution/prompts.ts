@@ -63,11 +63,11 @@ Steer a running child with message_session; it replies only to a question. Check
 
 Writing the prompt: ${has("type:general") ? "unless you fork, " : ""}the child has not seen your conversation. Give it the goal, file paths, constraints, and the output you want; a scoped task needs only a few sentences. Set a report length only when your context budget needs one.
 
-The runtime records your approved checkpoint Design intent and Decisions in the child's conversation, read-only. Keep them current before dispatch; do not copy them into the brief. Everything else in an implementation brief is implementation design the subagent may revise and must report.
+The runtime records your approved checkpoint Design intent and Decisions in the child's conversation, read-only. Keep them current before dispatch; do not copy them into the brief. It also gives the child the user's messages and answers, word for word, so do not copy those either. Everything else in an implementation brief is implementation design the subagent may revise and must report.
 
 Give one dispatch one phase, fix, or question; run multi-phase work as sequential dispatches. To have the child prove its work, name the narrowest check; suite-level or project-wide gates are yours to run after you collect the result.
 
-Never delegate understanding: name the files, lines, and change, never "based on your findings, fix the bug."${unattendedChat ? "" : `
+When you have already diagnosed a fix, name the files, lines, and change.${unattendedChat ? "" : `
 
 The user sees the subagent's output as it streams.`}`;
 

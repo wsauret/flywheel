@@ -44,10 +44,10 @@ async function askSetup(overrides: Parameters<typeof createDeps>[0] = {}) {
   const target = await workflowLaunchTargets({ revision: () => deps.definitions.captureRevision(), sessionDir: resolveSessionDir(CHAT, deps.projectRoot), executionCwd: deps.projectRoot })(source)
   if ("error" in target) throw new Error(target.error)
   const controller = createWorkflowController(deps)
-  const launch = (input: { confirmationId?: string | null; conversationId?: string; toolUseId?: string; summary?: string; description?: string; attachments?: readonly ChatAttachment[] } = {}) => controller.startWorkflow({
+  const launch = (input: { confirmationId?: string | null; conversationId?: string; toolUseId?: string; summary?: string; description?: string; attachments?: readonly ChatAttachment[]; personWords?: string } = {}) => controller.startWorkflow({
     source, summary: input.summary ?? APPROVED_INTENT.summary, description: input.description ?? APPROVED_INTENT.description,
     ...(input.attachments === undefined ? {} : { attachments: input.attachments }),
-    origin: { kind: "model", chatSessionId: CHAT, conversationId: input.conversationId ?? CONVERSATION, toolUseId: input.toolUseId ?? TOOL_CALL, confirmation: input.confirmationId === null ? { kind: "absent" } : { kind: "supplied", confirmationId: input.confirmationId ?? CONFIRMATION }, authority: fullAuthority() },
+    origin: { kind: "model", chatSessionId: CHAT, conversationId: input.conversationId ?? CONVERSATION, toolUseId: input.toolUseId ?? TOOL_CALL, confirmation: input.confirmationId === null ? { kind: "absent" } : { kind: "supplied", confirmationId: input.confirmationId ?? CONFIRMATION }, authority: fullAuthority(), ...(input.personWords === undefined ? {} : { personWords: input.personWords }) },
   })
   const approve = (input: Partial<Parameters<typeof seedLaunchApproval>[0]> = {}) => seedLaunchApproval({ store, chatSessionId: CHAT, conversationId: CONVERSATION, confirmationId: CONFIRMATION, target, ...input })
   return { deps, manager, workflowHosts, store, controller, launch, approve, source, target, prepareCalls: () => prepareCalls }
@@ -77,7 +77,7 @@ describe("model file launches under Workflows Ask", () => {
     await checkpoint.replace("workingNotes", "PRIVATE-PARENT-NOTES")
     setup.approve()
     const attachments = [{ marker: "[Image #1]", mediaType: "image/png", data: "iVBORw0KGgo=" }]
-    const result = await setup.launch({ attachments })
+    const result = await setup.launch({ attachments, personWords: "Fix login." })
     if ("error" in result) throw new Error(result.error)
     // The launch snapshot is immutable even if the parent changes its checkpoint later.
     await checkpoint.replace("designIntent", { text: "Later parent intent.", approved: true })
@@ -86,6 +86,7 @@ describe("model file launches under Workflows Ask", () => {
     if (!request) throw new Error("Workflow request is missing")
     expect(request.original).toBe(APPROVED_INTENT.description)
     expect(request.attachments).toEqual(attachments)
+    expect(request.personWords).toBe("Fix login.")
     const rendered = renderWorkflowRequestSection(request, INLINE_SECTIONS)
     if (approved) {
       expect(request.inheritedIntent).toContain(`Source session: ${CHAT}\nSource conversation: ${CONVERSATION}`)

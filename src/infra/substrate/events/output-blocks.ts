@@ -480,9 +480,8 @@ export type MessageSender = typeof MessageSenderSchema.Type
  *  shows as from its parent, and a message with no producer shows as the
  *  person's. */
 export function messageSenderOf(producer: MessageProducer | undefined): MessageSender | undefined {
-  if (producer?.kind === "launch") return { sessionId: producer.sessionId, name: producer.name, relation: "parent" }
-  if (producer?.kind !== "session") return undefined
-  const { name, relation, personWords } = producer.envelope
+  if (producer === undefined || producer.kind === "human") return undefined
+  const { name, relation, personWords } = producer.kind === "launch" ? { ...producer, relation: "parent" as const } : producer.envelope
   return { sessionId: producer.sessionId, name, relation, ...(personWords ? { personWords } : {}) }
 }
 

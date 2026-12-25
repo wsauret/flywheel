@@ -15,15 +15,16 @@ import { ContextLengthExceededError } from "../../../../../src/orchestration/age
 import { normalizeProviderAttemptFailure } from "../../../../../src/orchestration/agent-runtime/llm/stream/provider-failure.js";
 import { loadProviderRequestAuditFromEvents } from "../../../../../src/orchestration/session/diagnostics/provider-request-audit-projection.js";
 import { reconstructProviderRequestPrompt } from "../../../../../src/orchestration/agent-runtime/loop/provider-request-audit-reconstruction.js";
+import { createConversationMessageEntry } from "../../../../../src/orchestration/session/conversation/tree/conversation-message-entry.js";
 import { reconcileChildSessionCompletions } from "../../../../../src/orchestration/session/control/children/child-session-reconciliation.js";
 import { loadSubagentRunsFromEvents } from "../../../../../src/orchestration/modules/subagents/history/subagent-run-projection.js";
 import { repoDefinitions } from "../../../../helpers/project-definitions.js";
 import { capabilityAccessHolding } from "../../agent-runtime/tools/_fixtures.js";
 import { testCapabilityModules, testRuntimeConfigCapture } from "../../../../helpers/request-tool-surface.js";
-import { continuationService, createRoot, createUnstartedChild, heldRunner, subagentChildHarnesses } from "./_subagent-child-fixtures.js";
+import { continuationService, createRoot, heldRunner, subagentChildHarnesses } from "./_subagent-child-fixtures.js";
 import { makeContext, TEST_RATIONALE } from "../../agent-runtime/subagent/_fixtures.js";
 import { liveChildRun } from "../../../../../src/orchestration/session/control/live-session-control.js";
-import { createConversationCheckpointOwner, readRecordedInheritedIntent } from "../../../../../src/orchestration/session/conversation-records/conversation-checkpoint.js";
+import { createConversationCheckpointOwner } from "../../../../../src/orchestration/session/conversation-records/conversation-checkpoint.js";
 import { createSessionFactWriter } from "../../../../../src/orchestration/session/persistence/session-fact-writer.js";
 import { createProjectStateSessionManager, createProjectStateSessionsService } from "../../../../../src/orchestration/app-service/project-state/project-state-sessions.js";
 import { encodeProjectStateRequest } from "../../../../../src/orchestration/app-service/project-state/project-state-protocol.js";
@@ -110,6 +111,7 @@ describe("dispatched subagent prompt inspectability", () => {
         await checkpoint.replace("workingNotes", "PRIVATE-PARENT-NOTES");
       }
       const originalCheckpoint = await checkpoint.read();
+      const spoken = createConversationMessageEntry({ kind: "user", content: "Keep my exact words.", origin: "human" }, "person-1", null, "2026-12-24T00:00:00.000Z");
       writeFileSync(join(harness.projectRoot, "AGENTS.md"), "PROJECT-INSTRUCTIONS-MARKER");
       await harness.tool(sessionId, {
         agentRegistry: new Map([["explorer", EXPLORER]]),
@@ -130,6 +132,7 @@ describe("dispatched subagent prompt inspectability", () => {
           conversationId,
           capabilityAccess: capabilityAccessHolding(["subagents"]),
           snapshotConversation: async () => [{ kind: "user", content: "Earlier context without the latest checkpoint." }],
+          committedTree: async () => ({ leafId: spoken.id, entriesById: { [spoken.id]: spoken } }),
         },
       );
       await reconciled.promise;
@@ -166,6 +169,8 @@ describe("dispatched subagent prompt inspectability", () => {
       expect(result.computedSha256).toBe(entry!.prompt!.promptSha256);
       expect(result.verified).toBe(true);
       expect(result.tools.map((t) => t.name)).toContain("read");
+      // The person's words cross the publication boundary and reach the child beside its assignment (PI-AGENT-187).
+      expect(JSON.stringify(result.messages)).toContain('"personWords":"Keep my exact words."');
       // The child's conversation records the turn context once (ARCH-CONTEXT-042).
       expect(result.messages.filter((message) => JSON.stringify(message).includes(TURN_CONTEXT))).toHaveLength(1);
       // The inherited intent is standing context in the session tier, so every
@@ -183,29 +188,6 @@ describe("dispatched subagent prompt inspectability", () => {
         expect(JSON.stringify(result.messages)).not.toContain("Preserve the exact user intent.");
       }
       expect(await checkpoint.read()).toEqual(originalCheckpoint);
-    } finally {
-      await harness.close();
-    }
-  });
-});
-
-describe("inherited intent below a subagent", () => {
-  test.each([
-    ["holds no approved intent", false, "Preserve the root intent."],
-    ["holds its own approved intent", true, "Preserve the child intent."],
-  ] as const)("a grandchild whose parent subagent %s inherits the nearest approved intent", async (_case, childApproved, expected) => {
-    const harness = createHarness(heldRunner().createAgent);
-    try {
-      const root = await createRoot(harness.manager);
-      await createConversationCheckpointOwner(harness.reader, createSessionFactWriter({ sessionId: root.sessionId, writer: harness.writer }), { kind: "session", ...root }, root.conversationId)
-        .replace("designIntent", { text: "Preserve the root intent.", approved: true });
-      const child = await createUnstartedChild(harness.manager, harness.projectRoot, root);
-      await createConversationCheckpointOwner(harness.reader, createSessionFactWriter({ sessionId: child.childSessionId, writer: harness.writer }), { kind: "session", sessionId: child.childSessionId }, child.childConversationId)
-        .replace("designIntent", { text: "Preserve the child intent.", approved: childApproved });
-      const grandchild = await createUnstartedChild(harness.manager, harness.projectRoot, { sessionId: child.childSessionId, conversationId: child.childConversationId });
-
-      const intent = await readRecordedInheritedIntent(harness.reader, grandchild.childSessionId);
-      expect(intent).toContain(`# Design intent (approved)\n\n${expected}`);
     } finally {
       await harness.close();
     }

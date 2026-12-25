@@ -70,7 +70,7 @@ Illustration, such as a candidate file or an example shape, stays outside the De
 
 ## ARCH-AGENCY-017: Briefs refer to approved intent and never copy it
 
-Briefs, launch descriptions, and specifications refer to the approved design intent that the runtime carries to each child and never copy it into a second authority.
+Briefs, launch descriptions, and specifications refer to the approved design intent and the person's words that the runtime carries to each child, and never copy them into a second authority.
 Because: Copied intent becomes a second source of truth that drifts from the user's approval, and a fork's copied history can omit the latest checkpoint.
 Not: The dispatching chat pasting design intent into each brief or launch description.
 

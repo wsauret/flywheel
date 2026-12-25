@@ -682,7 +682,7 @@ describe("map pipeline through the production host", () => {
     // request context beside its own item.
     for (const attemptId of ran) expect(seen.get(attemptId)?.request).toEqual({ original: "SQLite VM acceptance", input, addenda: [] });
     const rendered = renderWorkflowRequestSection({ original: "SQLite VM acceptance", input, addenda: [] }, INLINE_SECTIONS);
-    expect(rendered).toContain("## User Request\n\nSQLite VM acceptance\n\n### Workflow input\n\n```json\n");
+    expect(rendered).toContain("## Launch Description\n\nSQLite VM acceptance\n\n### Workflow input\n\n```json\n");
     expect(rendered).toContain('"goal": "Ship both."');
 
     // A Stop expands each branch handoff that the join references, in item

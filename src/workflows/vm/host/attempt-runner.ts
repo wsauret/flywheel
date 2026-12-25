@@ -19,7 +19,7 @@ import { commandEvidenceRefusal } from "../../output-contract/envelope.js";
 import { buildAttemptContextBundle, fileEditsSection, type ArtifactContextBuilder } from "../../context-bundle/attempt-artifacts.js";
 import { contextSections, type ContextFile, type ContextFilesLocation, type ShowSection } from "../../context-bundle/context-files.js";
 import type { WorkflowContextStore } from "../../context-bundle/context-store.js";
-import type { ContextRecipient } from "../../context-bundle/context.js";
+import type { ContextRecipient, WorkflowRequest } from "../../context-bundle/context.js";
 import type { AttemptRow } from "../../view/types.js";
 import type { SkillRegistryRevision } from "../../skills/skill-schema.js";
 import type { ResolvedAgent } from "../../definitions/agent-resolution.js";
@@ -83,8 +83,9 @@ export interface AttemptExecutorDeps {
     conversationId: string,
     /** Reports measured operations even when the worker throws before returning. */
     onToolUses?: (count: number) => void,
-    /** The launch seed's approved intent, sent in the workflow-shared system tier. */
-    inheritedIntent?: string,
+    /** The request that the brief renders. Its approved intent goes in the workflow-shared system tier, and the agents
+     *  that this agent launches inherit that intent and the person's words. */
+    request?: WorkflowRequest,
     /** The budget that control recorded for the attempt, in place of its
      *  record's `max_llm_calls` and its persona's default. */
     turnBudget?: TurnBudget,
@@ -326,7 +327,7 @@ export function createAttemptExecutor(deps: AttemptExecutorDeps): AttemptExecuto
         host.signal.throwIfAborted();
         let workerOutput: AgentOutput;
         try {
-          workerOutput = await deps.worker(attempt, brief, host.signal, host.conversationId, (count) => { toolUses = count; }, context.request.inheritedIntent, input.turnBudget);
+          workerOutput = await deps.worker(attempt, brief, host.signal, host.conversationId, (count) => { toolUses = count; }, context.request, input.turnBudget);
         } catch (error) {
           if (refusal === undefined) throw error;
           return failure(input, host.conversationId, "fatal", `fatal error - ${refusal}`);

@@ -18,6 +18,7 @@ import { executePreparedTool, prepareToolCall } from "../../../../../../src/orch
 import { admitEveryTool } from "../../../../../helpers/request-tool-surface.js";
 import { capabilityAccessHolding, makeContext as makeToolContext } from "../_fixtures.js";
 import { promptOptions } from "../../../../../helpers/prompt-capabilities.js";
+import { createConversationMessageEntry } from "../../../../../../src/orchestration/session/conversation/tree/conversation-message-entry.js";
 import type { CapabilityCheck } from "../../../../../../src/infra/definitions/capability-text.js";
 
 /** One launch that the workflow tool asks its host to start. */
@@ -110,6 +111,17 @@ describe("createWorkflowTool", () => {
       expect(refused).toMatchObject({ outcome: "error", content: expect.stringContaining("requires 'input' to be one JSON object") });
     }
     expect(calls).toHaveLength(2);
+  });
+
+  // Every agent of the run reads what the person said in the launching chat (PI-AGENT-187).
+  it("launches with the person's messages that the chat's held conversation has", async () => {
+    const calls: ModelWorkflowLaunch[] = [];
+    const tool = createWorkflowTool(makeDeps({ startWorkflow: async (launch) => { calls.push(launch); return { error: "recorded" }; } }));
+    const entry = createConversationMessageEntry({ kind: "user", content: "Fix login.", origin: "human" }, "person-1", null, "2026-12-24T00:00:00.000Z");
+    const committedTree = async () => ({ leafId: entry.id, entriesById: { [entry.id]: entry } });
+    await tool.execute({ source: SOURCE, description: "Fix it" }, makeToolContext({ toolUseId: "tc_words", conversationId: "conv-1", committedTree }));
+    await tool.execute({ source: SOURCE, description: "Fix it" }, makeContext());
+    expect(calls.map(({ model }) => model.personWords)).toEqual(["Fix login.", undefined]);
   });
 
   // Launch images reach every agent of the run (PI-INTERACTION-193).

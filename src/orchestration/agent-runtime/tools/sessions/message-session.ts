@@ -3,97 +3,20 @@ import type { ReplyWaitTasks } from "../../../session/control/messaging/reply-wa
 import { MESSAGE_SESSION_TOOL_NAME } from "../../../session/conversation/reply-wait-cells.js";
 import type { MessageSessionResult, SessionMessaging } from "../../../session/control/messaging/session-messaging.js";
 import type { Session } from "../../../session/metadata/schemas.js";
-import type { ContentBlock, ConversationMessage } from "../../../../infra/providers/llm/conversation/conversation-message.js";
+import { currentBranchNewestFirst, type CommittedTree } from "../../../session/conversation/conversation-projection.js";
+import { personWordsSince } from "../../../session/history/person-words.js";
 import type { AdvertisedTool, RuntimeTool, ToolResult } from "../types.js";
 import { parseWorkflowTargets } from "./workflow-targets.js";
 import { forwardImagesGuideline, forwardedImagesSchema, resolveForwardedImages } from "../read/forwarded-images.js";
 
-const ASK_USER_TOOL_NAME = "ask_user";
-
-function blockText(block: ContentBlock): string | undefined {
-  if (block.type !== "text") return undefined;
-  // A text file the person attached reads as its name, not its body.
-  const attachment = /^<attachment name="([^"]*)"/.exec(block.text);
-  return attachment ? `[Attached file: ${attachment[1]}]` : block.text;
-}
-
-function messageText(content: string | readonly ContentBlock[]): string {
-  return typeof content === "string" ? content : content.flatMap((block) => blockText(block) ?? []).join("\n");
-}
-
-function isHumanEntry(message: ConversationMessage): message is Extract<ConversationMessage, { kind: "user" }> {
-  return message.kind === "user" && (message.producer?.kind === "human" || message.origin === "human");
-}
-
-/** The words of the person that a sender read since its last exchange with
- *  `recipient`: each message the person sent and each `ask_user` answer, in
- *  the order the sender read them. The last exchange is the latest message
- *  between the two in either direction, or the launch of the recipient when
- *  the sender launched it. With no earlier exchange, nothing is attached:
- *  the recipient did not exist for the sender before, so it has no gap to
- *  fill. `currentToolUseId` is the call that sends the message, which is not
- *  an earlier exchange. */
-function personWordsSince(
-  history: readonly ConversationMessage[],
-  recipient: { readonly sessionId: string; readonly launchToolUseId?: string },
-  currentToolUseId: string,
-): string | undefined {
-  const askUserCalls = new Set<string>();
-  const words: string[] = [];
-  for (let index = history.length - 1; index >= 0; index -= 1) {
-    const message = history[index];
-    if (!message) continue;
-    if (message.kind === "user" && message.producer?.kind === "session" && message.producer.sessionId === recipient.sessionId) {
-      return render(words);
-    }
-    if (isHumanEntry(message)) {
-      const text = messageText(message.content).trim();
-      if (text) words.push(text);
-      continue;
-    }
-    if (message.kind === "toolResult") {
-      // Results precede their calls in this backward walk, so a result is
-      // kept until its call shows whether it answered `ask_user`.
-      if (!message.isError) askUserCalls.add(message.toolUseId);
-      continue;
-    }
-    if (message.kind !== "assistant" || typeof message.content === "string") continue;
-    for (const block of message.content) {
-      if (block.type !== "tool_use" || block.id === currentToolUseId) continue;
-      if (block.id === recipient.launchToolUseId) return render(words);
-      if (block.name === MESSAGE_SESSION_TOOL_NAME && block.input.to === recipient.sessionId) return render(words);
-    }
-    for (const block of message.content.toReversed()) {
-      if (block.type !== "tool_use" || block.name !== ASK_USER_TOOL_NAME || !askUserCalls.has(block.id)) continue;
-      const answer = answerOf(history, index, block.id);
-      if (answer) words.push(answer);
-    }
-  }
-  return undefined;
-}
-
 /** The sending call of the last message that the sender read from
  *  `recipient`, which marks the current exchange between the two. */
-function lastMessageFrom(history: readonly ConversationMessage[], recipient: string): string | undefined {
-  for (let index = history.length - 1; index >= 0; index -= 1) {
-    const message = history[index];
-    if (message?.kind === "user" && message.producer?.kind === "session" && message.producer.sessionId === recipient) return message.producer.toolUseId;
+function lastMessageFrom(tree: CommittedTree, recipient: string): string | undefined {
+  for (const entry of currentBranchNewestFirst(tree)) {
+    const producer = entry.kind === "message" && entry.message.kind === "user" ? entry.message.producer : undefined;
+    if (producer?.kind === "session" && producer.sessionId === recipient) return producer.toolUseId;
   }
   return undefined;
-}
-
-function answerOf(history: readonly ConversationMessage[], from: number, toolUseId: string): string | undefined {
-  for (let index = from + 1; index < history.length; index += 1) {
-    const message = history[index];
-    if (message?.kind !== "toolResult" || message.toolUseId !== toolUseId) continue;
-    const text = message.content.flatMap((part) => part.type === "text" ? [part.text] : []).join("\n").trim();
-    return text || undefined;
-  }
-  return undefined;
-}
-
-function render(words: readonly string[]): string | undefined {
-  return words.length === 0 ? undefined : words.toReversed().join("\n\n");
 }
 
 const NOT_PARENT_OR_CHILD = "you can wait only on your parent or on your own child, and this session is neither"
@@ -264,8 +187,8 @@ export function createMessageSessionTool(sessions: SessionMessaging, tasks?: Rep
       if (images.attachments.length > 0 && !text) return { content: "message_session `images` needs a `text` that tells the recipient what the images are for.", outcome: "error" };
       const { sessionId, conversationId, toolUseId } = context;
       if (!sessionId || !conversationId || !toolUseId) return { content: "message_session runs only in a session conversation.", outcome: "error" };
-      const history = context.conversationHistory?.() ?? [];
-      const exchange = text ? lastMessageFrom(history, to) : undefined;
+      const tree = await context.committedTree?.();
+      const exchange = text && tree ? lastMessageFrom(tree, to) : undefined;
       const result = await sessions.send({
         sender: { sessionId, conversationId, toolUseId, hop: context.turnHop?.() ?? 0 },
         target,
@@ -276,7 +199,7 @@ export function createMessageSessionTool(sessions: SessionMessaging, tasks?: Rep
         ...(exchange ? { exchange } : {}),
         ...(wait && tasks ? { wait: tasks } : {}),
         handBack: true,
-        personWords: (recipient) => personWordsSince(history, { sessionId: to, launchToolUseId: launchToolUseIdOf(recipient, sessionId) }, toolUseId),
+        personWords: (recipient) => tree && personWordsSince(tree, { sessionId: to, launchToolUseId: launchToolUseIdOf(recipient, sessionId) }, toolUseId),
       });
       // The call carries only the id; the result names the recipient for its
       // row, and the row of a held message states why it waits.

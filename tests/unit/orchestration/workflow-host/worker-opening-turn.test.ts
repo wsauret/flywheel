@@ -2,7 +2,7 @@ import { describe, it, expect } from "bun:test"
 import { Effect, Exit, Scope } from "effect"
 import { asAsyncEventWriter } from "../../../../src/infra/substrate/store/event-store-types"
 import type { CapabilityCheck } from "../../../../src/infra/definitions/capability-text"
-import type { AgentOptions, RunnableAgentOptions } from "../../../../src/orchestration/agent-runtime/types"
+import type { AgentOptions, AgentPurpose, RunnableAgentOptions } from "../../../../src/orchestration/agent-runtime/types"
 import type { LLMClientFactory } from "../../../../src/orchestration/agent-runtime/request/model-runtime-capture"
 import type { ProviderStreamEvent } from "../../../../src/orchestration/agent-runtime/llm/types"
 import { planCapabilitiesOfRun } from "../../../../src/orchestration/agent-runtime/loop/turn/request-preparation"
@@ -14,7 +14,9 @@ import { tryOpenConversationTree } from "../../../../src/orchestration/session/c
 import type { createWorkerCallback } from "../../../../src/orchestration/workflow-host/execution/agent-callback"
 import { resolveWorkflowAgents } from "../../../../src/workflows/definitions/agent-resolution"
 import { noAccountRequests } from "../../../helpers/account-requests.js"
-import { planEveryCapability } from "../../../helpers/attempt-brief"
+import { createConversationTreeWriterController } from "../../../../src/orchestration/chat/tree-writer"
+import { briefEntryId } from "../../../../src/orchestration/session/conversation/tree/brief-entry"
+import { attemptBrief, planEveryCapability } from "../../../helpers/attempt-brief"
 import { temporaryDirectories } from "../../../helpers/directories"
 import { repoDefinitions } from "../../../helpers/project-definitions"
 import { testRuntimeConfigCapture } from "../../../helpers/request-tool-surface"
@@ -94,5 +96,38 @@ describe("a step's opening turn", () => {
     expect(committed.includes("Use web only for data that your other tools cannot provide")).toBe(false)
     expect(committed.includes("## Git Discipline")).toBe(persona === "implementer")
     if (persona === "explorer") expect((await openStep(persona, planEveryCapability)).committed).toContain("Use web only for data that your other tools cannot provide")
+  })
+})
+
+describe("what a step holds for the agents that it launches", () => {
+  // A message that the step read live is an addendum of its request too, under the id of its entry (PI-AGENT-187).
+  it("holds the workflow's intent and what the person said in its request, without a message that its own conversation holds", async () => {
+    const dir = temporary("step-launch-inheritance-")
+    const { store, sessionId } = await publishStep(dir)
+    const authority = handoverAuthority({ reader: store, writer: asAsyncEventWriter(store) })
+    const conversation = createConversationTreeWriterController({ conversationId: CONVERSATION, sessionId, projectRoot: dir, store: authority.reader, projectionReader: authority.projectionReader, writer: authority.writer })
+    await conversation.commitSystemTurn("The brief.", briefEntryId(STEP.id))
+    await conversation.commitUserTurn("Skip the docs.", "live")
+    await conversation.dispose()
+    const purposes: AgentPurpose[] = []
+    try {
+      const worker = handoverWorker(dir, (options) => {
+        purposes.push(options.purpose)
+        return { send() {}, abort() {}, done: Promise.resolve({ servedRequests: 0, durationMs: 1, terminal: { kind: "completed" } }) }
+      }, authority)
+      const addressedTo = [{ _tag: "workflow" }] as const
+      await worker(STEP, attemptBrief("work"), undefined, CONVERSATION, undefined, {
+        original: "Chat text.", inheritedIntent: "Keep the intent.", personWords: "Fix login.",
+        addenda: [
+          { key: "relayed", source: { kind: "parent", name: "Chat" }, text: "Agent text.", personWords: "Use the new API.", addressedTo },
+          { key: "typed", source: { kind: "person" }, text: "Mobile only.", addressedTo },
+          { key: "live", source: { kind: "person" }, text: "Skip the docs.", addressedTo },
+          { key: "wordless", source: { kind: "parent", name: "Chat" }, text: "Agent text.", addressedTo },
+        ],
+      })
+      expect(purposes).toEqual([expect.objectContaining({ kind: "workflow-agent", inheritedIntent: "Keep the intent.", briefedPersonWords: "Fix login.\n\nUse the new API.\n\nMobile only." })])
+    } finally {
+      store.close()
+    }
   })
 })

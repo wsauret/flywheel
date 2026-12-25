@@ -112,6 +112,8 @@ interface PrepareWorkflowLaunchInput {
   input?: unknown
   /** Approved parent checkpoint intent, rendered with source identity at launch. */
   inheritedIntent?: string
+  /** Everything the person said that the launching chat holds. */
+  personWords?: string
   /** The images of the launch, which the run keeps as its own copy: their
    *  stored form, whose trees the caller staged in the workflow's session. */
   attachments?: readonly StoredAttachment[]
@@ -150,7 +152,7 @@ export async function prepareWorkflowLaunch(input: PrepareWorkflowLaunchInput): 
   })
   const initialRoles = bound.roles
   const worstCase = Math.min(worstCaseAttempts(compiled), compiled.guardrails.maxAttempts)
-  const inputSeed = buildContextInputSeededFact(workflow.id, input.description, launchInput, input.inheritedIntent, input.attachments)
+  const inputSeed = buildContextInputSeededFact(workflow.id, input.description, launchInput, input.inheritedIntent, input.attachments, input.personWords)
   const definitionLineage = (input.buildDefinitionLineageFacts ?? buildWorkflowDefinitionLineageFacts)({
     workflow,
     agents: [...resolvedAgents.values()],

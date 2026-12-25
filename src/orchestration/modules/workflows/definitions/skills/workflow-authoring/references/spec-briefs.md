@@ -6,7 +6,7 @@ Read this when you write a brief for a phase that turns a settled design into an
 
 - **Method.** Compose `implementation-planning` for milestones, paths, symbols, scenarios, and proof. Add `research` only for ground that the design and inputs do not cover. Pass any supplied map as input. The research protocol owns breadth and limits investigation to gaps.
 - **Parent.** The agent settles new technical uncertainty itself, with evidence. Escalate a choice that belongs to the person, or evidence that contradicts the Design intent, to the parent.
-- **Intent.** Keep approved Design intent and Decisions in the conversation checkpoint. The runtime carries them to every agent read-only; do not copy them into launch descriptions or briefs. Everything the spec adds is implementation design that a later phase may revise.
+- **Intent.** Keep approved Design intent and Decisions in the conversation checkpoint. The runtime carries them and the person's words to every agent read-only; do not copy them into launch descriptions or briefs. Everything the spec adds is implementation design that a later phase may revise.
 {{if:type:reviewer}}
 - **Authorities.** Name binding documents under PROJECT CONTEXT PATHS in the launch `description`. Return their repository-relative paths in `consulted`, except source files and repository instructions. Forward that list through `reads: [<spec phase>]` to later phases and their reviewers as PROJECT CONTEXT PATHS.
 {{else}}
@@ -51,7 +51,7 @@ phases:
   - phase: spec
     dependencies: [implementation-planning]
     brief: >-
-      Turn the design in the Design intent of the request into an implementation-ready spec for the repository at revision.
+      Turn the approved design intent that you inherited into an implementation-ready spec for the repository at revision.
       Everything that you add is implementation design.
 {{if:type:explorer}}
       Read each of the PROJECT CONTEXT PATHS. Change no project file: write experiments only in session scratch, and give explorers only read-only questions.

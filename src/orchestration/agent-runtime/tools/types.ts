@@ -21,6 +21,7 @@ import type { PersistentProcessClient } from "../../../infra/supervision/persist
 import type { BridgedPersistentProcessClient } from "../../../infra/supervision/persistent/persistent-process-bridge.js";
 import type { ModuleRuntimes } from "../../../infra/definitions/modules/module-runtime.js";
 import type { CapabilityCheck } from "../../../infra/definitions/capability-text.js";
+import type { CommittedTree } from "../../session/conversation/conversation-projection.js";
 import type { AsyncEventStateReadSurface } from "../../../infra/substrate/store/event-store-types.js";
 import { canonicalModuleIds, MODULE_IDS, type ModuleId } from "../../../protocol/runtime/module-ids.js";
 import type { RuntimeToolExecution } from "../../../infra/substrate/output/tools/types.js";
@@ -568,9 +569,11 @@ export interface ToolContext {
    *  chain of session messages that led to it (`hopAfter`). A message this
    *  turn sends carries it. Absent outside a loop, where every turn is hop 0. */
   turnHop?: () => number;
-  /** The loop's model-visible history at the moment of the call, for a tool
-   *  that reads what this session already read. */
-  conversationHistory?: () => readonly ConversationMessage[];
+  /** The held tree of this session's conversation, for a tool that reads what
+   *  this session already read. It also holds the entries from before a
+   *  context reset, which the model no longer sees. Absent where no durable
+   *  tree holds the history. */
+  committedTree?: () => Promise<CommittedTree>;
   /** Counts one model request that this call sends itself against the agent's turn budget (PI-AGENT-019). Call it before
    *  each send. False, with nothing counted, when the budget is spent: the request must not be sent. An agent with no
    *  budget, such as a root chat, always gets true. Absent outside a loop. */

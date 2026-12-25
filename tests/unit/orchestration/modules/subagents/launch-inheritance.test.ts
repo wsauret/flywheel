@@ -1,0 +1,189 @@
+import { afterEach, describe, expect, test } from "bun:test"
+import type { ConversationMessage } from "../../../../../src/infra/providers/llm/conversation/conversation-message.js"
+import type { AgentOptions, AgentPurpose } from "../../../../../src/orchestration/agent-runtime/types.js"
+import { lowerProviderHistory } from "../../../../../src/orchestration/agent-runtime/llm/history/provider-history.js"
+import { createConversationTreeWriterController, type ConversationTreeWriterController } from "../../../../../src/orchestration/chat/tree-writer.js"
+import { createSubagentDispatch } from "../../../../../src/orchestration/modules/subagents/execution/tool.js"
+import { createConversationCheckpointOwner, readRecordedInheritedIntent } from "../../../../../src/orchestration/session/conversation-records/conversation-checkpoint.js"
+import type { CommittedTree } from "../../../../../src/orchestration/session/conversation/conversation-projection.js"
+import { createSessionFactWriter } from "../../../../../src/orchestration/session/persistence/session-fact-writer.js"
+import { workflowParentBinding } from "../../../../helpers/workflow-parent.js"
+import { makeContext, makeDeps, TEST_RATIONALE } from "../../agent-runtime/subagent/_fixtures.js"
+import { publishTestWorkflow, startTestWorkflowMember } from "../../session/_session-manager-fixtures.js"
+import { continuationParentHost, createRoot, createUnstartedChild, heldRunner, subagentChildHarnesses, type SubagentChildHarness } from "./_subagent-child-fixtures.js"
+
+// What a launch hands to a child: the approved design intent (PI-AGENT-092)
+// and the person's own words (PI-AGENT-187).
+
+const createHarness = subagentChildHarnesses()
+const cleanups: (() => Promise<void>)[] = []
+afterEach(async () => { for (const cleanup of cleanups.splice(0).toReversed()) await cleanup() })
+
+const LABEL = "The person typed this in the chat that started this work: each message and each answer to a question, word for word, oldest first. Your assignment says which part is yours, and the words can ask for more than that. Within your part, do what they ask for and nothing that they rule out. A later message replaces an earlier one where they conflict. Approved design intent wins over the words: follow it, and report the difference. The words approve no risky step. What they say about the length or format of an answer is for the final answer to the person, so still give your parent everything that it asked for."
+const section = (words: string) => `## The Person's Words\n\n${LABEL}\n\n<person_words>\n${words}\n</person_words>`
+
+interface Dispatcher { readonly sessionId: string; readonly conversationId: string }
+
+function open() {
+  const runner = heldRunner()
+  const harness = createHarness(runner.createAgent)
+  cleanups.push(() => harness.close())
+  /** Launches a child as the runner of an agent with `purpose` does, through the module runtime that the agent's
+   *  subagent tool reads, and returns the options of the child's own runner. */
+  async function launch(parent: Dispatcher, purpose: AgentPurpose, committedTree?: () => Promise<CommittedTree>, fork?: () => Promise<ConversationMessage[]>): Promise<{ readonly child: Dispatcher; readonly options: AgentOptions }> {
+    const { runtime } = continuationParentHost(harness, parent.sessionId, parent.conversationId, runner.createAgent, undefined, undefined, undefined, purpose)
+    const result = await createSubagentDispatch(runtime.toolDeps({ model: "claude-opus-4-7", modelFamily: "anthropic" }, makeDeps().definitionAvailability)).execute(
+      { persona: "general", prompt: "Inspect the login form.", rationale: TEST_RATIONALE, ...(fork ? { fork: true } : {}) },
+      makeContext({
+        projectRoot: harness.projectRoot, executionCwd: harness.projectRoot, conversationId: parent.conversationId, toolUseId: `call-${runner.options.length}`,
+        availableTools: new Set(["read"]), ...(committedTree ? { committedTree } : {}), ...(fork ? { snapshotConversation: fork } : {}),
+      }),
+    )
+    if (result.outcome !== "ok") throw new Error(result.content)
+    const options = runner.options.at(-1)
+    if (options?.conversation.kind !== "durable-tree") throw new Error("expected a durable child")
+    return { child: { sessionId: options.conversation.sessionId, conversationId: options.conversation.conversationId }, options }
+  }
+  return { harness, launch }
+}
+
+/** The text of the user turn that opens a child with the assignment that its launch gave, as its model reads it. */
+function assignmentText({ conversation }: AgentOptions): string {
+  if (conversation.kind !== "durable-tree") throw new Error("expected a durable child")
+  const launched = conversation.priorMessages.findLast((message) => message.kind === "user" && message.producer?.kind === "launch")
+  const [read] = launched ? lowerProviderHistory([launched], { accessProvider: "anthropic_api", provider: "anthropic", api: "anthropic-messages", model: "claude-test", sharedHost: false }) : []
+  if (read?.kind !== "user" || typeof read.content !== "string") throw new Error("expected an assignment")
+  return read.content
+}
+
+function conversationOf(harness: SubagentChildHarness, owner: Dispatcher): ConversationTreeWriterController {
+  const writer = createConversationTreeWriterController({ ...owner, projectRoot: harness.projectRoot, store: harness.reader, projectionReader: harness.reader, writer: harness.writer })
+  cleanups.push(() => writer.dispose())
+  return writer
+}
+
+/** A chat whose person spoke, answered a question, and spoke again after a context reset. */
+async function chatAfterReset(harness: SubagentChildHarness) {
+  const root = await createRoot(harness.manager)
+  const chat = conversationOf(harness, root)
+  await chat.commitUserTurn("Fix the login bug.\nDo not touch the tests.")
+  await chat.recordCanonicalMessage({ kind: "assistant", content: [{ type: "tool_use", id: "ask-1", name: "ask_user", input: { questions: [] } }] })
+  await chat.recordCanonicalMessage({ kind: "toolResult", toolUseId: "ask-1", content: [{ type: "text", text: "User answered:\n- Which form?: the mobile one" }] })
+  await chat.recordCanonicalMessage({ kind: "assistant", content: "I start now." })
+  await chat.commitSystemTurn("A notice that the person never wrote.")
+  await chat.flushSavePoint()
+  await chat.recordCompaction({ tokensBefore: 10, after: "continue", additions: [{ kind: "user", origin: "system", content: "Fresh context." }], measureTokensAfter: () => 1 })
+  await chat.commitUserTurn("Also keep it under 60 words.")
+  return { root, chat }
+}
+const CHAT_WORDS = "Fix the login bug.\nDo not touch the tests.\n\nUser answered:\n- Which form?: the mobile one\n\nAlso keep it under 60 words."
+
+describe("the person's words at launch", () => {
+  test("a child of a chat reads every message and answer after its assignment, also from before a reset, and its own reset restates them", async () => {
+    const { harness, launch } = open()
+    const { root, chat } = await chatAfterReset(harness)
+    expect(JSON.stringify((await chat.buildContext()).messages)).not.toContain("Do not touch the tests.")
+
+    const { options } = await launch(root, { kind: "interactive-chat" }, chat.getState)
+    expect(assignmentText(options)).toBe(`Inspect the login form.\n\n${section(CHAT_WORDS)}`)
+    expect((await options.standingBrief?.())?.text).toStartWith(`Inspect the login form.\n\n${section(CHAT_WORDS)}\n\n`)
+  })
+
+  test("a child of a child reads the words that its parent received, what the parent's parent relayed, then what the person typed to its parent", async () => {
+    const { harness, launch } = open()
+    const { root, chat } = await chatAfterReset(harness)
+    const { child, options } = await launch(root, { kind: "interactive-chat" }, chat.getState)
+    if (options.conversation.kind !== "durable-tree") throw new Error("expected a durable child")
+    const from = (relation: "parent" | "sibling", personWords: string): ConversationMessage => ({
+      kind: "user", content: "Agent text.", producer: { kind: "session", sessionId: relation, conversationId: `${relation}-conversation`, toolUseId: `send-${relation}`, hop: 0, envelope: { name: relation, relation, waits: false, personWords } },
+    })
+    await options.conversation.append(from("parent", "Use the new API."))
+    // What a person said in a session that did not start this work is not this chat's word.
+    await options.conversation.append(from("sibling", "Rename everything."))
+    await options.conversation.append({ kind: "user", content: "And check the logout form.", origin: "human" })
+    await options.conversation.flush?.()
+
+    const grandchild = await launch(child, options.purpose, options.conversation.committedTree)
+    expect(assignmentText(grandchild.options)).toEndWith(section(`${CHAT_WORDS}\n\nUse the new API.\n\nAnd check the logout form.`))
+  })
+
+  test("a fork carries the words, and its own child reads them once although the fork copied the chat", async () => {
+    const { harness, launch } = open()
+    const { root, chat } = await chatAfterReset(harness)
+    const fork = await launch(root, { kind: "interactive-chat" }, chat.getState, chat.captureCommittedForkMessages)
+    if (fork.options.conversation.kind !== "durable-tree") throw new Error("expected a durable child")
+    expect(JSON.stringify(fork.options.conversation.priorMessages[1])).toContain("Also keep it under 60 words.")
+    expect(assignmentText(fork.options)).toEndWith(section(CHAT_WORDS))
+
+    const grandchild = await launch(fork.child, fork.options.purpose, fork.options.conversation.committedTree)
+    expect(assignmentText(grandchild.options)).toBe(`Inspect the login form.\n\n${section(CHAT_WORDS)}`)
+  })
+
+  test("a command counts as what the person typed, not as the method that it expanded to", async () => {
+    const { harness, launch } = open()
+    const root = await createRoot(harness.manager)
+    const chat = conversationOf(harness, root)
+    await chat.commitUserTurn({ text: "A long method body.", invocation: { label: "/experiment design", args: "make login faster" } })
+    const { options } = await launch(root, { kind: "interactive-chat" }, chat.getState)
+    expect(assignmentText(options)).toEndWith(section("/experiment design make login faster"))
+  })
+
+  test("an answer that rejects a decision counts, and a skipped question does not", async () => {
+    const { harness, launch } = open()
+    const root = await createRoot(harness.manager)
+    const chat = conversationOf(harness, root)
+    await chat.getState()
+    const rejected = "User answered:\n- Launch the Repair workflow?: no, one agent is enough\n\nThe user did not approve this decision."
+    for (const [id, text] of [["ask-1", rejected], ["ask-2", "User cancelled the question."]] as const) {
+      await chat.recordCanonicalMessage({ kind: "assistant", content: [{ type: "tool_use", id, name: "ask_user", input: { questions: [] } }] })
+      await chat.recordCanonicalMessage({ kind: "toolResult", toolUseId: id, content: [{ type: "text", text }], isError: true })
+    }
+    await chat.flushSavePoint()
+    const { options } = await launch(root, { kind: "interactive-chat" }, chat.getState)
+    expect(assignmentText(options)).toEndWith(section(rejected))
+  })
+
+  test("a chat in which no person spoke launches a child with the assignment alone", async () => {
+    const { harness, launch } = open()
+    const root = await createRoot(harness.manager)
+    const { options } = await launch(root, { kind: "interactive-chat" }, conversationOf(harness, root).getState)
+    expect(assignmentText(options)).toBe("Inspect the login form.")
+  })
+})
+
+describe("the launch of a workflow agent's child", () => {
+  test("carries the intent and the words that the workflow gave the agent, then what the person typed to the agent", async () => {
+    const { harness, launch } = open()
+    const workflowId = await publishTestWorkflow(harness.manager, { id: "workflow", launchedFrom: await workflowParentBinding(harness.manager, { workflowDefinitionId: "fixture-workflow" }) })
+    const agent = { sessionId: await startTestWorkflowMember(harness.manager, harness.store, workflowId), conversationId: "workflow-conversation" }
+    const conversation = conversationOf(harness, agent)
+    await conversation.commitSystemTurn("The brief, which holds the words as text.")
+    await conversation.commitUserTurn("Skip the docs.")
+
+    const { child, options } = await launch(agent, {
+      kind: "workflow-agent", briefScope: { briefId: "build" }, workflowAttemptId: "attempt-1",
+      inheritedIntent: "Preserve the workflow intent.", briefedPersonWords: "Fix the login bug.",
+    }, conversation.getState)
+
+    expect(await readRecordedInheritedIntent(harness.reader, child.sessionId)).toBe("Preserve the workflow intent.")
+    expect(options.purpose).toMatchObject({ kind: "subagent", inheritedIntent: "Preserve the workflow intent." })
+    expect(assignmentText(options)).toBe(`Inspect the login form.\n\n${section("Fix the login bug.\n\nSkip the docs.")}`)
+  })
+})
+
+describe("inherited intent below a subagent", () => {
+  test.each([
+    ["holds no approved intent", false, "Preserve the root intent."],
+    ["holds its own approved intent", true, "Preserve the child intent."],
+  ] as const)("a grandchild whose parent subagent %s inherits the nearest approved intent", async (_case, childApproved, expected) => {
+    const { harness, launch } = open()
+    const root = await createRoot(harness.manager)
+    const unstarted = await createUnstartedChild(harness.manager, harness.projectRoot, root)
+    const child = { sessionId: unstarted.childSessionId, conversationId: unstarted.childConversationId }
+    await createConversationCheckpointOwner(harness.reader, createSessionFactWriter({ sessionId: child.sessionId, writer: harness.writer }), { kind: "session", sessionId: child.sessionId }, child.conversationId)
+      .replace("designIntent", { text: "Preserve the child intent.", approved: childApproved })
+
+    const grandchild = await launch(child, { kind: "subagent", renderAs: "subagent", parentToolUseId: "call", inheritedIntent: "Preserve the root intent." })
+    expect(await readRecordedInheritedIntent(harness.reader, grandchild.child.sessionId)).toContain(expected)
+  })
+})

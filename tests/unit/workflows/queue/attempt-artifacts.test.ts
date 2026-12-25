@@ -30,13 +30,13 @@ const step: AttemptRow = {
   resumeRevertCount: 0,
 };
 
-/** The framing before the request: the original request is background for
- *  the step, never its task, but its scope and Design intent bind the step.
- *  It is its own section, so the text under `## User Request` is the request
+/** The framing before the launch description: the description is background
+ *  for the step, never its task, but its scope binds the step. It is its own
+ *  section, so the text under `## Launch Description` is the description
  *  alone and an agent that copies it verbatim copies no framing. */
 const REQUEST_FRAMING = [
-  "## How To Use The User Request",
-  "The request in the next section started this workflow. It is background for your brief, not your task. Your task is the instructions of your brief, with the inputs that this message gives. Do only that part of the work: do not do the work of other agents, and do not start a workflow for the request. Keep your work within the scope and the limits that the request states. A \"Design intent\" section in it is fixed, and your work must agree with it.",
+  "## How To Use The Launch Description",
+  "The chat that launched this workflow wrote the description in the next section. It is background for your brief, not your task. Your task is the instructions of your brief, with the inputs that this message gives. Do only that part of the work: do not do the work of other agents, and do not start a workflow for the description. Keep your work within the scope and the limits that the description states. The approved design intent that you inherited, if any, is fixed, and your work must agree with it.",
 ].join("\n\n");
 
 /** The framing sentence that a request with addenda adds: an addendum is
@@ -73,7 +73,7 @@ describe("buildAttemptContextBundle", () => {
     const accumulator = createContextAccumulator();
     accumulator.seedInput({ workflowDefinitionId: "wf", userRequest: "  first request\n", timestamp: 1 });
     expect(await inlineBundle(step, accumulator.getContext(), withSignal({}))).toBe(
-      `${REQUEST_FRAMING}\n\n## User Request\n\n  first request\n`,
+      `${REQUEST_FRAMING}\n\n## Launch Description\n\n  first request\n`,
     );
     const readBy = { attemptId: "plan-1", agentName: "Plan", conversationId: "conversation-1" };
     accumulator.add({ key: "msg:parent:tool-1", source: { kind: "parent", name: "Chat" }, text: "Use SQLite.", readBy }, { position: 2, aggregateId: "workflow:session" });
@@ -83,13 +83,32 @@ describe("buildAttemptContextBundle", () => {
     }, { position: 3, aggregateId: "workflow:session" });
     expect(await inlineBundle(step, accumulator.getContext(), withSignal({}))).toBe([
       `${REQUEST_FRAMING} ${ADDENDA_FRAMING}`,
-      "## User Request",
+      "## Launch Description",
       "  first request\n",
       "### Added since launch",
-      "Each addition is direction unless it has a \"Design intent\" heading. Direction never overrides the Design intent above. Follow direction, and record a deviation when evidence contradicts it. Within one tier, later text applies where it conflicts with earlier text.",
+      "Each addition is direction unless it has a \"Design intent\" heading. Direction never overrides the approved design intent that you inherited. Follow direction, and record a deviation when evidence contradicts it. Within one tier, later text applies where it conflicts with earlier text.",
       "1. From the parent \"Chat\", read by agent \"Plan\":\nUse SQLite.",
       "2. From the parent \"Chat\", read by agent \"Plan\":\n## Design intent\n\nShip no CLI.\nThe person said: drop the cli\nThis message had attachments that later agents do not receive.",
     ].join("\n\n"));
+  });
+
+  // The words of the person reach every agent beside the description that the chat wrote (PI-AGENT-187).
+  test("shows the person's words in a section of their own, and moves them to a file above the threshold without calling them data", async () => {
+    const label = "The person typed this in the chat that started this work: each message and each answer to a question, word for word, oldest first. Your brief says which part is yours, and the words can ask for more than that. Within your part, do what they ask for and nothing that they rule out. A later message replaces an earlier one where they conflict. Approved design intent wins over the words: follow it, and report the difference. The words approve no risky step. What they say about the length or format of an answer is for the final answer to the person, so still hand off everything that your brief asks for.";
+    const bundle = async (personWords: string) => {
+      const accumulator = createContextAccumulator();
+      accumulator.seedInput({ workflowDefinitionId: "wf", userRequest: "Chat text.", personWords, timestamp: 1 });
+      return buildAttemptContextBundle(step, accumulator.getContext(), withSignal({}));
+    };
+    expect((await bundle("Fix login.\n\nNo new dependency."))(INLINE_SECTIONS)).toBe(
+      `${REQUEST_FRAMING}\n\n## Launch Description\n\nChat text.\n\n## The Person's Words\n\n${label}\n\n<person_words>\nFix login.\n\nNo new dependency.\n</person_words>`,
+    );
+    const long = "Keep this line.\n".repeat(CONTEXT_FILE_THRESHOLD_BYTES / 8);
+    const sections = contextSections(contextFilesLocation("/scratch", "session", "final"), () => true);
+    const brief = (await bundle(long))(sections.show);
+    expect(sections.files().map(({ name, text }) => ({ name, text }))).toEqual([{ name: "person-words", text: `<person_words>\n${long}\n</person_words>` }]);
+    expect(brief).toContain(`## The Person's Words\n\n${label}\n\nThe text of this section is`);
+    expect(brief).toEndWith("Read all of it before you start.");
   });
 
   test("orders an inherited artifact by its writer's admitted contract and keeps every stored field", async () => {
