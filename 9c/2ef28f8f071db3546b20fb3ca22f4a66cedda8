@@ -1,0 +1,14 @@
+docs/architecture-intent/boundaries.md
+  h_4b47e9e4a8b456 44
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "9c2ef28f8f071db3546b20fb3ca22f4a66cedda8",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
