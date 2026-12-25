@@ -8,6 +8,7 @@ import { errorDetail, errorMessage } from "../../diagnostics/error-message.js"
 import { factRetention } from "./fact-retention-registry.js"
 import {
   InFlightSwapConflictError,
+  type AggregateSeqConflict,
   type AsyncEventWriter,
   type EventStoreAppend,
   type EventStoreItemSettlement,
@@ -23,6 +24,7 @@ import {
 import { createEventStoreWriterLane } from "./event-store-writer-lane.js"
 import type { EventStoreWriterLane } from "./event-store-writer-lane-types.js"
 import { Log } from "../../diagnostics/log.js"
+import { coalesceRepeats } from "../../diagnostics/repeat-coalescer.js"
 import { createSqliteEventReadSurface } from "./sqlite-event-read-surface.js"
 import type { StoreReadCounter } from "../../diagnostics/store-read-counter.js"
 import { applySqliteBusyTimeout, foldSqliteWal, isSqliteBusyError } from "../../platform/files/sqlite-durability.js"
@@ -31,6 +33,11 @@ import { admitPrivateDatabaseFiles, ensurePrivateDirectoryUnder, ensurePrivateFi
 import type { SessionContentNodeRow } from "../session-content.js"
 
 const log = Log.create({ service: "sqlite-event-store" })
+
+/** A caller that lost a guarded append usually appends again at once, so the
+ *  refusals of one aggregate arrive in bursts. One count a minute shows that
+ *  they continue without one record for each attempt. */
+const REFUSAL_WINDOW_MS = 60_000
 
 /** The runtime's event store: the process's single writable connection with
  *  every durable append and recovery-cell write in one serialized lane, so
@@ -151,6 +158,14 @@ function openSqliteEventStore(filePath: string, lockWait: "native" | "cooperativ
   const inserter = createSqliteEventInserter(db, openId)
   const readSurface = createSqliteEventReadSurface(db, counter)
 
+  // Keyed by aggregate: the first refusal records with its sequences, and
+  // the repeats of that aggregate become one count (ARCH-RUNTIME-077).
+  const refusals = coalesceRepeats<{ readonly message: string; readonly conflict: AggregateSeqConflict }>({
+    windowMs: REFUSAL_WINDOW_MS,
+    first: (_aggregateId, refusal) => log.info(refusal.message, { filePath, ...refusal.conflict }),
+    repeated: (aggregateId, repeats) => log.info("sqlite appends refused by seq guard repeated", { filePath, aggregateId, count: repeats.count, windowMs: repeats.windowMs }),
+  })
+
   // Cached (db.query) rather than raw-prepared: Bun finalizes cached
   // statements at close, and an unfinalized statement blocks the clean close
   // that deletes the WAL sidecars.
@@ -212,7 +227,7 @@ function openSqliteEventStore(filePath: string, lockWait: "native" | "cooperativ
         log.error("sqlite append rollback failed", { filePath, error: errorMessage(rollbackErr), errorDetail: errorDetail(rollbackErr), appendError: errorMessage(err), appendErrorDetail: errorDetail(err) })
       }
       if (err instanceof SqliteAggregateSeqConflict) {
-        log.info("sqlite append refused by seq guard", { filePath, ...err.conflict })
+        refusals.observe(err.conflict.aggregateId, { message: "sqlite append refused by seq guard", conflict: err.conflict })
         return { kind: "conflict", conflict: err.conflict }
       }
       log.error("sqlite append batch failed", appendFields(filePath, events, err))
@@ -319,7 +334,7 @@ function openSqliteEventStore(filePath: string, lockWait: "native" | "cooperativ
             rollbackItem.run()
             releaseItem.run()
             if (err instanceof SqliteAggregateSeqConflict) {
-              log.info("sqlite item refused by seq guard", { filePath, ...err.conflict })
+              refusals.observe(err.conflict.aggregateId, { message: "sqlite item refused by seq guard", conflict: err.conflict })
               settlements.push({ kind: "conflict", conflict: err.conflict })
             } else if (!(err instanceof InFlightSwapConflictError)) {
               log.error("sqlite item append failed", appendFields(filePath, request.events, err))
@@ -431,6 +446,7 @@ function openSqliteEventStore(filePath: string, lockWait: "native" | "cooperativ
 
 
   function close(): void {
+    refusals.end()
     // Best-effort: a concurrent connection holds the mode change back, and that
     // must not fail disposal. It is the expected case, not a fault: two service
     // lanes share the account store.

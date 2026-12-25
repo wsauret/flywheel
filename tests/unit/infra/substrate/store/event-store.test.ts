@@ -240,6 +240,31 @@ describe("optimistic concurrency guard", () => {
       other.close()
     }
   })
+
+  test("records the refusals of one aggregate once, then their count when the store closes", () => {
+    using info = spyOn(Log.create({ service: "sqlite-event-store" }), "info")
+    const refused = (): unknown[][] => info.mock.calls.filter(([message]) => typeof message === "string" && message.includes("seq guard"))
+    const loser = createSqliteEventStore(path.join(tmpDir, "flywheel.sqlite"))
+    let open = true
+    try {
+      store.appendGuarded(guardedFact(0))
+      // A caller that repeats a refused append, through both write paths.
+      for (let attempt = 0; attempt < 20; attempt += 1) {
+        expect(loser.appendGuarded(guardedFact(0)).kind).toBe("conflict")
+        expect(loser.commitItems([{ sessionId: "guarded", events: [guardedFact(0)] }])).toMatchObject([{ kind: "conflict" }])
+      }
+      expect(refused()).toEqual([
+        ["sqlite append refused by seq guard", { filePath: path.join(tmpDir, "flywheel.sqlite"), aggregateId: "session:guarded", expectedSeq: 0, actualSeq: 1 }],
+      ])
+
+      open = false
+      loser.close()
+      expect(refused()[1]).toEqual(["sqlite appends refused by seq guard repeated", expect.objectContaining({ aggregateId: "session:guarded", count: 39 })])
+      expect(refused()).toHaveLength(2)
+    } finally {
+      if (open) loser.close()
+    }
+  })
 })
 
 describe("tool content sidecar", () => {
