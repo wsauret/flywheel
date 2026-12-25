@@ -1,0 +1,48 @@
+docs/architecture-intent/substrate.md
+  h_4b47e9e4a8b456 140-144
+docs/architecture.md
+  h_4b47e9e4a8b456 97
+src/infra/substrate/projection/event-projection.ts
+  h_4b47e9e4a8b456 168-173,199-202,269-278,324-325,387,420-425,443,456-459,469-470,501,530-533,539-548
+src/orchestration/app-service/project-state/worker/command-folds.ts
+  h_4b47e9e4a8b456 1-73
+src/orchestration/app-service/project-state/worker/project-state-port.ts
+  h_4b47e9e4a8b456 34-41,62-63,83-100,107-112,132-135,170-184,187-188
+src/orchestration/app-service/project-state/worker/project-state-worker.ts
+  h_4b47e9e4a8b456 38,69-70,224-225,228-235,238-240,308-319,342,369
+src/orchestration/module-contract/module-seams.ts
+  h_4b47e9e4a8b456 1,78-79
+src/orchestration/modules/workflows.ts
+  h_4b47e9e4a8b456 31,217
+src/orchestration/modules/workflows/runs/run-record.ts
+  h_4b47e9e4a8b456 8,50-51,54,62-69
+src/orchestration/session/metadata/session-metadata-projection.ts
+  h_4b47e9e4a8b456 56,214-215
+src/orchestration/session/metadata/workflow-membership.ts
+  h_4b47e9e4a8b456 24-27,29-30,51-59
+tests/unit/infra/substrate/projection/event-projection-steps.test.ts
+  h_4b47e9e4a8b456 1-133
+tests/unit/orchestration/app-service/_project-state-worker-fixture.ts
+  h_4b47e9e4a8b456 50,103
+tests/unit/orchestration/app-service/_served-project-state-fixture.ts
+  h_4b47e9e4a8b456 56
+tests/unit/orchestration/app-service/project-state-worker-scheduler.test.ts
+  h_4b47e9e4a8b456 143-213
+tests/unit/orchestration/app-service/project-state/project-execution-state.test.ts
+  h_4b47e9e4a8b456 54
+tests/unit/orchestration/app-service/project-state/worker/_project-state-recovery-lane-fixture.ts
+  h_4b47e9e4a8b456 108
+tests/unit/orchestration/app-service/project-state/worker/command-folds.test.ts
+  h_4b47e9e4a8b456 1-303
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "034bfcaff231bca0a44b6ae701ba8d749b90bb39",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
