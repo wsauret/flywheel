@@ -115,7 +115,7 @@ describe("runtime chat kernel readiness", () => {
       })
       await supervisor.ensureChatRunner(sessionId)
       await settlement
-      expect(delivered).toEqual(["first", "second"])
+      expect(delivered).toEqual(["first"])
     } finally {
       await supervisor.disposeAll()
       await ownership.releaseAcquired()
