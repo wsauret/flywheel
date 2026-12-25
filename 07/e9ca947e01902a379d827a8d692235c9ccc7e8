@@ -1,0 +1,96 @@
+src/infra/substrate/output/newest-call.ts
+  h_4b47e9e4a8b456 26-27
+tests/unit/orchestration/session/transcript-projection-nested-rows.test.ts
+  h_4b47e9e4a8b456 3-7,69-142
+webview/src/app/transcript/transcript-window-ownership.test.ts
+  h_4b47e9e4a8b456 540-582
+tests/unit/orchestration/modules/code-mode/code-background.test.ts
+  h_4b47e9e4a8b456 94,111,115,143
+src/infra/substrate/output/output-formatter.ts
+  h_4b47e9e4a8b456 5,87-89
+tests/unit/protocol/client/chat/transcript/transcript-model.test.ts
+  h_4b47e9e4a8b456 125,252,263,272-291
+src/infra/substrate/output/projector/structured-output-builder.ts
+  h_4b47e9e4a8b456 446-447,462-465
+src/orchestration/session/conversation/transcript/transcript-projection.ts
+  h_4b47e9e4a8b456 70-72,442-443,445
+tests/unit/infra/substrate/output/projector/output-projection.test.ts
+  h_4b47e9e4a8b456 535,545-546
+tests/unit/tui/transcript/output-window/output-window-projection.test.ts
+  h_4b47e9e4a8b456 179
+src/infra/substrate/output/projector/structured-output-helpers.ts
+  h_4b47e9e4a8b456 1,90-105
+tests/unit/orchestration/modules/code-mode/script/input-blocks.test.ts
+  h_4b47e9e4a8b456 6,92-93,96
+webview/src/app/transcript/blocks/tools/write-evidence-render.test.ts
+  h_4b47e9e4a8b456 140
+src/orchestration/modules/code-mode/script/input-blocks.ts
+  h_4b47e9e4a8b456 5-6,8,36
+src/protocol/runtime/app-service-types.ts
+  h_4b47e9e4a8b456 275-277
+src/infra/substrate/output/tools/displays/code.ts
+  h_4b47e9e4a8b456 2-3,7-30,32-38,46-51
+src/infra/substrate/output/projector/structured-event-tool-results.ts
+  h_4b47e9e4a8b456 194-196,208-209,212
+src/protocol/client/chat/transcript/transcript-model.ts
+  h_4b47e9e4a8b456 107-108,114,171-176,240
+THIRD-PARTY-NOTICES.md
+  h_4b47e9e4a8b456 48
+tests/unit/infra/substrate/output/tools/shell-summary.test.ts
+  h_4b47e9e4a8b456 5,26-35
+tests/unit/infra/substrate/output/tool-error-messages.test.ts
+  h_4b47e9e4a8b456 31
+tests/unit/tui/transcript/output-blocks/visible-output-blocks.test.ts
+  h_4b47e9e4a8b456 19,81,83,89,92,146-147
+src/protocol/runtime-liveness.ts
+  h_4b47e9e4a8b456 397-398
+  h_4b47e9e4a8b456 396,400
+tests/unit/tui/transcript/output-blocks/tools/tool-run-block.test.ts
+  h_4b47e9e4a8b456 640-641
+src/protocol/transcript/transcript-protocol-schemas.ts
+  h_4b47e9e4a8b456 74
+src/tui/transcript/output-blocks/tools/tool-row.tsx
+  h_4b47e9e4a8b456 314-315,319,323,327-338
+tests/unit/orchestration/session/conversation-block-projection.test.ts
+  h_4b47e9e4a8b456 319,326,336
+webview/src/client/session/residents/tool-runs.test.ts
+  h_4b47e9e4a8b456 14,140-142,144
+tests/unit/orchestration/app-service/projections/output/transcript-find.test.ts
+  h_4b47e9e4a8b456 74-75,77,81
+webview/src/app/transcript/transcript.tsx
+  h_4b47e9e4a8b456 22,370,373-381
+src/orchestration/modules/code-mode/result-format.ts
+  h_4b47e9e4a8b456 5,107
+webview/src/test-support/render-ownership-host-fixture.ts
+  h_4b47e9e4a8b456 49-50,248,304-307
+webview/src/app/transcript/blocks/tools/tool-group-render.test.ts
+  h_4b47e9e4a8b456 119
+src/infra/substrate/events/output-blocks.ts
+  h_4b47e9e4a8b456 147-150
+webview/src/app/transcript/transcript-scroll.ts
+  h_4b47e9e4a8b456 140-146,484-486,496,498,500,514,520,527
+webview/src/client/session/residents/tool-runs.ts
+  h_4b47e9e4a8b456 58
+src/infra/substrate/output/projector/output-tool-projector.ts
+  h_4b47e9e4a8b456 198-199
+tests/unit/tui/transcript/output-blocks/tools/failed-call-rows.test.ts
+  h_4b47e9e4a8b456 3,6-8,66-67,74-100
+  h_4b47e9e4a8b456 68-73
+src/orchestration/app-service/supervisor/actor/session-runtime-actor.ts
+  h_4b47e9e4a8b456 63,95-99,101-105,416
+tests/unit/orchestration/app-service/runtime-composition-readiness.test.ts
+  h_4b47e9e4a8b456 118
+tests/unit/orchestration/app-service/runtime-supervisor-mailbox.test.ts
+  h_4b47e9e4a8b456 72,91,99
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "07e9ca947e01902a379d827a8d692235c9ccc7e8",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
