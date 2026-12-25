@@ -8,6 +8,7 @@ import type { ShutdownSignal } from "../../../../infra/process/shutdown-signals.
 import { createReattachableProcessEndpoint, type ReattachableProcessEndpoint } from "../../../../infra/process/channels/reattachable-process-endpoint.js"
 import { connectOwnedProcessBridge } from "../../../../infra/owned-process-bridge.js"
 import { prioritizeEventLoop } from "../../../../infra/process/container/event-loop-priority.js"
+import { startLogWriter } from "../../../../infra/process/workers/log-writer.js"
 import { createProcessWatchdog, type ProcessWatchdog } from "../../../../infra/supervision/process-watchdog.js"
 import { createInternalProcessSubchannel } from "../../../../infra/process/channels/internal-process-subchannel.js"
 import { connectPersistentProcessBridge } from "../../../../infra/supervision/persistent/persistent-process-bridge.js"
@@ -54,7 +55,7 @@ export async function runProjectExecutorMain(): Promise<void> {
   if (!init) throw new Error("project executor initialization is invalid")
   // Execution diagnostics belong to the project log beside the account's and
   // the interface's records, so `flywheel events search` reads one directory.
-  await Log.init({ dir: init.directories.projectRoot })
+  await Log.init({ dir: init.directories.projectRoot, openSink: startLogWriter })
   prioritizeEventLoop()
   const log = Log.create({ service: "project-executor-main" }).with({ projectId: init.projectId, generation: init.generation })
   let runtime: RuntimeComposition | undefined

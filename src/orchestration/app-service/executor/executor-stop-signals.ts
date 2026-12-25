@@ -1,4 +1,5 @@
 import { constants } from "node:os"
+import { DebugLog } from "../../../infra/diagnostics/debug-log.js"
 import { errorMessage } from "../../../infra/diagnostics/error-message.js"
 import type { Log } from "../../../infra/diagnostics/log.js"
 import type { ReattachableProcessEndpoint } from "../../../infra/process/channels/reattachable-process-endpoint.js"
@@ -68,12 +69,17 @@ export function listenForExecutorStopSignals(options: {
   // On POSIX a signal that no listener holds ends the process by its default
   // action, so the status is the signal's. Windows gives a signal a process
   // sends itself no such action, so there the process exits with the code a
-  // shell reports for that signal.
+  // shell reports for that signal. The default action runs no exit handler,
+  // which an exit does, so the log is drained before it.
   const end = (signal: ShutdownSignal): void => {
     const listener = listeners.get(signal)
     if (listener) host.off(signal, listener)
-    if (options.platform === "win32") host.exit(windowsSignalExitCode(signal))
-    else host.kill(host.pid, signal)
+    if (options.platform === "win32") {
+      host.exit(windowsSignalExitCode(signal))
+      return
+    }
+    DebugLog.drain()
+    host.kill(host.pid, signal)
   }
 
   const receive = (signal: ShutdownSignal): void => {

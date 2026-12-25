@@ -138,6 +138,7 @@ describe("background Bash spool scan", () => {
     const halfFlushed = () => ({ size: 20, slice: () => new Blob() });
 
     expect(await readBackgroundProcessOutput("missing.log", { limit: 100 }, missing)).toBe("Lines 1-1 of 1:\n");
+    expect(await readBackgroundProcessOutput("/scratch/no-such-folder/missing.log", { limit: 100, query: "x" })).toBe("No lines contain 'x' (searched 1 lines).");
     expect(await readBackgroundProcessOutput("half.log", { limit: 100 }, halfFlushed)).toBe("Lines 1-1 of 1:\n");
   });
 

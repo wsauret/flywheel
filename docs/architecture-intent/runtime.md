@@ -80,7 +80,7 @@ The account placement constructs and invokes no runners, providers, tools, or pr
 
 ## ARCH-RUNTIME-011: Auxiliary Workers are bounded owned resources, not runtimes
 
-Auxiliary Workers, such as history, maintenance, update installation, edit copies, model documents, Code Mode, fold cache writes, the profile Usage authority, and hard-exit timing, are owned resources inside one process lifetime. They are never agent runtimes or detached services, and none shares the primary write connection. One reviewed Worker construction authority and one registry of per-role generation budgets bound every role, so no restart path can create unbounded native handles. Filesystem and interpreter work run on these Workers so they never block the executor event loop.
+Auxiliary Workers, such as history, maintenance, update installation, edit copies, model documents, Code Mode, fold cache writes, the profile Usage authority, log writes, and hard-exit timing, are owned resources inside one process lifetime. They are never agent runtimes or detached services, and none shares the primary write connection. One reviewed Worker construction authority and one registry of per-role generation budgets bound every role, so no restart path can create unbounded native handles. Filesystem and interpreter work run on these Workers so they never block the executor event loop.
 Because: Each Worker retains a native resource for its lifetime on some platforms, so construction is a safety contract, not only retry policy.
 
 ## ARCH-RUNTIME-087: The owner of an operation prepares for the next action
@@ -450,6 +450,10 @@ The first occurrence of a condition records in full, and its repeats within a wi
 One diagnostics registry assigns every typed record family one tier: informational, notable, which reaches the default level only for a record that its producer marks failed or slow, or debug. A producer never chooses the level of a typed family, an undeclared family records at debug, and the registry and its producers agree in both directions. Work that nothing awaits records its failure once, through the handler that owns it.
 
 Not: A producer that raises its own records to the default level because one record looks useful on its own.
+
+## ARCH-RUNTIME-093: A service's event loop never writes its diagnostics file
+
+The account process and the executor format each diagnostic record on their event loop and hand the line to one writer thread, which writes the lines in call order. The queue is bounded, and a record beyond the bound is dropped and counted. Every exit waits a bounded time for the writer, so only a kill, a crash, or a power loss loses queued records.
 
 ## ARCH-RUNTIME-079: A headless channel settles on current totals
 

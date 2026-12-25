@@ -3,6 +3,7 @@ import { afterEach, describe, expect, jest, spyOn, test } from "bun:test"
 import * as crashPolicy from "../../../../src/infra/process/crash-policy.js"
 import * as internalProcessChannel from "../../../../src/infra/process/channels/internal-process-channel.js"
 import { Log } from "../../../../src/infra/diagnostics/log.js"
+import { startLogWriter } from "../../../../src/infra/process/workers/log-writer.js"
 import * as processPriority from "../../../../src/infra/process/container/process-priority.js"
 import * as processWatchdog from "../../../../src/infra/supervision/process-watchdog.js"
 import * as executorStopSignals from "../../../../src/orchestration/app-service/executor/executor-stop-signals.js"
@@ -128,6 +129,14 @@ async function settle(): Promise<void> {
 }
 
 describe("a project executor's start", () => {
+  test("opens the project log on the writer thread", async () => {
+    const run = executor([], async () => {})
+    await run.start()
+    await run.stop()
+    expect(Log.init).toHaveBeenCalledTimes(1)
+    expect(Log.init).toHaveBeenCalledWith({ dir: "/scratch/project", openSink: startLogWriter })
+  })
+
   test("asks the runtime once to prepare its tool libraries after it is ready, and a failed preparation leaves the executor serving", async () => {
     const order: string[] = []
     const preparation = Promise.withResolvers<void>()

@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto"
-import { DebugLog, formatDebugLogLine, launchStamp } from "./debug-log.js"
+import { DebugLog, formatDebugLogLine } from "./debug-log.js"
+import { launchStamp } from "./log-file.js"
 import type { Log } from "./log.js"
 import { openContainedDirectory } from "../platform/files/descriptor-directory.js"
 import type { ContainedDirectory } from "../platform/files/descriptor-directory/descriptor-directory-contract.js"

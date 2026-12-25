@@ -44,6 +44,7 @@
  *  latest cause, until it serves its own minute (PI-INTERACTION-047). One stop that
  *  recovers reports nothing. */
 
+import { DebugLog } from "../../infra/diagnostics/debug-log.js";
 import { Log } from "../../infra/diagnostics/log.js";
 import { shutdownSignals, type ShutdownSignal } from "../../infra/process/shutdown-signals.js";
 import type { BuildRef } from "../../infra/update/build-identity.js";
@@ -312,11 +313,13 @@ function parkedEvidence(parked: { readonly since: number; readonly starts: numbe
 
 /** Until this start listens, a signal that stops it is not the build's
  *  failure. Each listener takes the count back and raises the signal again,
- *  so the process ends exactly as it would have without this listener. */
+ *  so the process ends exactly as it would have without this listener. That
+ *  end runs no exit handler, so the listener drains the log first. */
 function hold(): CountHold {
   return shutdownSignals(process.platform).map((signal) => {
     const listener = (): void => {
       endServiceStart();
+      DebugLog.drain();
       process.kill(process.pid, signal);
     };
     process.once(signal, listener);

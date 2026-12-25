@@ -4,7 +4,7 @@ import { loadBashParser } from "../../../../../../src/orchestration/agent-runtim
 import * as path from "node:path";
 import { AGENT_SESSION_ENV } from "../../../../../../src/infra/platform/cli-subprocess.js";
 
-import { createBashDefinition } from "../../../../../../src/orchestration/agent-runtime/tools/bash/bash.js";
+import { createBashDefinition, defaultBashOperations } from "../../../../../../src/orchestration/agent-runtime/tools/bash/bash.js";
 import { shellPathKey } from "../../../../../../src/orchestration/agent-runtime/tools/bash/shell-environment.js";
 import { bashExecution, makeMockOps, ownedSpawnProbe } from "./_bash-fixtures.js";
 import { capabilityAccessHolding, makeContext } from "../_fixtures.js";
@@ -264,5 +264,56 @@ describe("bash tool: launch environment", () => {
 
     expect(env.Path).toBe([path.join(scratchDir, "bin"), "C:\\bin", agentBrowserBinDir()].join(path.delimiter));
     expect(env.PATH).toBeUndefined();
+  });
+});
+
+describe("bash tool: launch files", () => {
+  it("creates the missing directory of a script and of an executable that every user can run", async () => {
+    const scratch = path.join(createDirectory("flywheel-launch-files-"), "removed", "scratch");
+    const script = path.join(scratch, "command.sh");
+    const shim = path.join(scratch, "bin", "bun");
+
+    expect(await defaultBashOperations.writeScript(script, "echo é\n")).toBe(8);
+    await defaultBashOperations.writeExecutable(shim, "#!/bin/sh\n");
+
+    expect(fs.readFileSync(script, "utf8")).toBe("echo é\n");
+    expect(fs.readFileSync(shim, "utf8")).toBe("#!/bin/sh\n");
+    if (process.platform !== "win32") expect(fs.statSync(shim).mode & 0o777).toBe(0o755);
+  });
+
+  // Windows writes the executable in place: only the bun shims go there, and
+  // no installer reads their existence as finished.
+  it.skipIf(process.platform === "win32")("shows an executable at its path only once it is complete and can run", async () => {
+    const scratch = createDirectory("flywheel-launch-files-");
+    // Long enough that the event loop turns many times while it is written.
+    const content = `#!/bin/sh\n${"#".repeat(4 * 1024 * 1024)}\n`;
+    const shim = path.join(scratch, "find");
+    const seen = new Set<string>();
+    const look = () => {
+      const stat = fs.statSync(shim, { throwIfNoEntry: false });
+      seen.add(stat ? `${stat.size} bytes, mode ${(stat.mode & 0o777).toString(8)}` : "absent");
+    };
+
+    const written = defaultBashOperations.writeExecutable(shim, content);
+    while (Bun.peek.status(written) === "pending") {
+      look();
+      await new Promise<void>((resolve) => { setImmediate(resolve); });
+    }
+    await written;
+    look();
+
+    expect([...seen]).toEqual(["absent", `${content.length} bytes, mode 755`]);
+    expect(fs.readdirSync(scratch)).toEqual(["find"]);
+  });
+
+  it.skipIf(process.platform === "win32")("leaves nothing behind when an executable cannot take its path", async () => {
+    const scratch = createDirectory("flywheel-launch-files-");
+    const occupied = path.join(scratch, "bun");
+    fs.mkdirSync(occupied);
+
+    const failure = await defaultBashOperations.writeExecutable(occupied, "#!/bin/sh\n").then(() => undefined, (error: unknown) => error);
+
+    expect(failure).toBeInstanceOf(Error);
+    expect(fs.readdirSync(scratch)).toEqual(["bun"]);
   });
 });

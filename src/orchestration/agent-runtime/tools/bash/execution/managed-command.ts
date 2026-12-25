@@ -8,7 +8,7 @@ import { formatDuration } from "../../../../../protocol/client/format.js";
 import { formatNotAppliedFiles } from "../../../../../infra/substrate/file-mutations/not-applied-files.js";
 import type { BackgroundWorkRegistry, SettledProjectMutation } from "../../../../session/control/background-work/background-work.js";
 import type { BackgroundKillSource, BackgroundWorkResult, CommandExit, ToolCallIdentity } from "../../../../session/control/background-work/background-work-types.js";
-import { boundedExecutionOutputTail, createShellOutputAccumulator, createTailEmitter, isNoOutput, readBackgroundProcessOutput, readSpoolGrowth, type ServerLaunch, type SettledShellOutput, shellObservation, stoppedAtExitNote } from "./bash-output-tail.js";
+import { boundedExecutionOutputTail, createShellOutputAccumulator, createTailEmitter, isNoOutput, openSpoolFile, readBackgroundProcessOutput, readSpoolGrowth, type ServerLaunch, type SettledShellOutput, shellObservation, stoppedAtExitNote } from "./bash-output-tail.js";
 import type { TerminatedProcess } from "../../../../../infra/process/container/process-container.js";
 import type { PrivateCopy, ProjectMutationLanding } from "./shell-runtime-types.js";
 import { createStderrTail, drainStderr, silentFailureStderr } from "./shell-stderr.js";
@@ -365,16 +365,15 @@ export function startManagedCommand(input: ManagedCommandInput): ManagedCommand 
   const pollLog = async (settling = false): Promise<void> => {
     if (tailerStopped && !settling) return;
     try {
-      const file = Bun.file(logPath);
-      const size = file.size;
-      if (size < observedBytes) {
+      const file = await openSpoolFile(logPath);
+      if (file.size < observedBytes) {
         observedBytes = 0;
         settlementOutput.reset();
         decoder = new TextDecoder();
         sanitizer = createTerminalOutputSanitizer((text) => settlementOutput.push(text));
       }
       let chunkStart = observedBytes;
-      observedBytes = await readSpoolGrowth({ size, slice: (start, end) => file.slice(start, end) }, observedBytes, (bytes) => {
+      observedBytes = await readSpoolGrowth(file, observedBytes, (bytes) => {
         settlementOutput.addBytes(bytes);
         sanitizer.push(decoder.decode(bytes, { stream: true }));
         feedWatch(chunkStart, bytes);
@@ -478,7 +477,7 @@ export function startManagedCommand(input: ManagedCommandInput): ManagedCommand 
     await watchPump;
     let logBytes = observedBytes;
     try {
-      logBytes = Bun.file(logPath).size;
+      logBytes = (await openSpoolFile(logPath)).size;
       await awaitWatchTurn();
       if (watchMayDeliver()) await readWatchBacklog(logBytes);
     } catch {

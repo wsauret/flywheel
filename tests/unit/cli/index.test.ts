@@ -1,13 +1,25 @@
-import { describe, expect, test } from "bun:test"
-import { resolve as resolvePath } from "node:path"
+import { describe, expect, spyOn, test } from "bun:test"
+import { join, resolve as resolvePath } from "node:path"
 import { fileURLToPath } from "node:url"
 import { runsThroughBun } from "../../../src/infra/platform/cli-subprocess.js"
 
-import { createCliLauncher } from "../../../src/cli/account-service/runtime-launch.js"
+import * as runtimeLaunch from "../../../src/cli/account-service/runtime-launch.js"
+import { importComposing } from "../../../src/cli/composition/module-registries.js"
+import { runCliCommand } from "../../../src/cli/main.js"
+import { subcommandDispatch, type SubcommandDispatch } from "../../../src/cli/subcommands.js"
+import { DebugLog, listDebugLogFiles, scanDebugLogFiles } from "../../../src/infra/diagnostics/debug-log.js"
+import { Log } from "../../../src/infra/diagnostics/log.js"
 import { guardianCommand } from "../../../src/infra/process-supervisor.js"
 import { EXECUTABLE_ROLES, internalExecutableRole } from "../../../src/infra/platform/executable-roles.js"
 import type { OwnedProcess } from "../../../src/infra/supervision/launch/owned-subprocess.js"
+import { temporaryDirectories, testDirectories } from "../../helpers/directories.js"
 
+const { createCliLauncher } = runtimeLaunch
+const temporaryDirectory = temporaryDirectories()
+
+// The serve command loads this code at its first use. A cold disk can take
+// longer to read it than a test may run, so it loads with this file.
+await importComposing(() => import("../../../src/cli/account-service/serve.js"))
 
 /** A container that records how it ended, so a scope's close is observable
  *  without a real process. */
@@ -154,5 +166,54 @@ describe("the CLI launcher context", () => {
     await closed
     expect(ended).toEqual(["terminate:100"])
     await launcher.dispose()
+  })
+})
+
+describe("the log of a command that owns no exit code", () => {
+  /** Runs `flywheel <args>` over a launcher whose disposal records a line, as
+   *  the end of a guardian does, with the log of the command open in `dir`. */
+  async function run(dir: string, args: readonly string[], subcommand: SubcommandDispatch): Promise<void> {
+    const { supervisor } = fakeSupervisor()
+    const launcher = await createCliLauncher({ ...supervisor, dispose: async () => { Log.Default.info("launcher disposed") } })
+    using _launcher = spyOn(runtimeLaunch, "createCliLauncher").mockResolvedValue(launcher)
+    await Log.init({ dir })
+    Log.Default.info("command started")
+    await runCliCommand({
+      action: { kind: "run", args: [...args] }, directories: testDirectories(dir), subcommand, allowPersistentProcesses: false,
+      output: undefined, withdrawLiveBuild: () => {}, attach: undefined, attached: undefined, handoff: undefined, launchState: undefined,
+    })
+  }
+
+  const messages = (dir: string) => [...scanDebugLogFiles(listDebugLogFiles(join(dir, ".flywheel", "log")))]
+    .map(({ payload }) => typeof payload === "object" && payload !== null && "message" in payload ? payload.message : undefined)
+
+  test("serve keeps its log open until its launcher is disposed, then closes it", async () => {
+    const dir = temporaryDirectory("flywheel-cli-log-")
+    const serve = await subcommandDispatch("serve") ?? expect.unreachable("serve is a kernel noun")
+    const exitCode = process.exitCode
+    // An argument that serve refuses returns through its dispatch and starts no service.
+    using stderr = spyOn(process.stderr, "write").mockReturnValue(true)
+    try {
+      await run(dir, ["serve", "bogus"], serve)
+
+      expect(stderr.mock.calls.map(([text]) => String(text)).join("")).toContain("unknown argument: bogus")
+      expect(messages(dir)).toEqual(["command started", "launcher disposed"])
+      expect(DebugLog.isOpen()).toBe(false)
+    } finally {
+      process.exitCode = exitCode ?? 0
+      await Log.closeGlobal()
+    }
+  })
+
+  test("a command that throws leaves its log open, so that the fatal exit records the cause in it", async () => {
+    const dir = temporaryDirectory("flywheel-cli-log-")
+    try {
+      await expect(run(dir, ["probe"], () => { throw new Error("the command failed") })).rejects.toThrow("the command failed")
+      Log.Default.error("fatal")
+
+      expect(messages(dir)).toEqual(["command started", "launcher disposed", "fatal"])
+    } finally {
+      await Log.closeGlobal()
+    }
   })
 })

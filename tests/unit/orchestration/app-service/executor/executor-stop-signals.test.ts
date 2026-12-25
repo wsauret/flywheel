@@ -1,4 +1,5 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test"
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test"
+import { DebugLog } from "../../../../../src/infra/diagnostics/debug-log.js"
 import { executorStopSignalOf, listenForExecutorStopSignals } from "../../../../../src/orchestration/app-service/executor/executor-stop-signals.js"
 import type { ShutdownSignal } from "../../../../../src/infra/process/shutdown-signals.js"
 
@@ -103,6 +104,22 @@ describe("executor stop signals", () => {
     deliver("SIGTERM")
     expect(records).toEqual([{ level: "warn", message: "executor stop signal received", fields: { signal: "SIGTERM", orderedStop: false, why: "the executor does not serve yet" } }])
     expect(raised.map((raise) => raise.signal)).toEqual(["SIGTERM"])
+  })
+
+  test("the process drains its log after its last record and before it raises the signal, which runs no exit handler", async () => {
+    const order: string[] = []
+    using _drain = spyOn(DebugLog, "drain").mockImplementation(() => { order.push("drain") })
+    const signals = signalProcess()
+    const record = (message: string): void => { order.push(message) }
+    const listener = listenForExecutorStopSignals({
+      platform: "darwin",
+      log: { warn: record, info: record, debug: record },
+      process: { ...signals.process, kill: (_pid, signal) => { order.push(signal) } },
+    })
+    listener.serve({ stop: () => Promise.resolve(), lifecycle: lifecycleChannel(), finished: () => false })
+    signals.deliver("SIGTERM")
+    await reactions()
+    expect(order).toEqual(["executor stop signal received", "executor ends by its stop signal", "drain", "SIGTERM"])
   })
 
   test("a signal while the lifecycle channel is detached writes its receipt and ends the process by that signal at once", () => {

@@ -1,7 +1,6 @@
-import { closeSync, fstatSync, openSync, readdirSync, readSync, renameSync, writeSync } from "node:fs"
+import * as fs from "node:fs"
 import { readdir, stat, unlink } from "node:fs/promises"
 import { StringDecoder } from "node:string_decoder"
-import { randomUUID } from "node:crypto"
 import { threadId } from "node:worker_threads"
 import path from "node:path"
 import type { EventScanFilter } from "./event-scan-filter.js"
@@ -12,6 +11,7 @@ import { isProcessAlive } from "../platform/process-liveness.js"
 import { createOrderedLane } from "../async/ordered-lane.js"
 import { errorDetail } from "./error-message.js"
 import { redactSecrets } from "../redact-secrets.js"
+import { launchStamp, openLogFile, type LogFileEvents, type LogFileTarget, type LogSink, type OpenLogSink } from "./log-file.js"
 
 /** One JSONL diagnostics record. Not durable state: the retention sweep
  *  deletes these files, and no behavioral path reads them. Only diagnostics
@@ -109,11 +109,6 @@ interface LogFileWriter {
   /** One process thread that writes its own file: a Worker has a sink of its
    *  own beside its process's main thread. */
   readonly writer: string
-}
-
-/** The launch timestamp a file name starts with. */
-export function launchStamp(date: Date): string {
-  return date.toISOString().replace(/[:.]/g, "")
 }
 
 /** The writer a log file name names, or undefined for a name in no known
@@ -228,25 +223,15 @@ async function sweep(dir: string, policy: RetentionPolicy): Promise<void> {
 // the diagnostics destination is process-global by definition, and producers
 // must be able to record from any module without threading a sink handle
 // through constructors. Log's level methods write through this same sink, so
-// a thread writes every record to one descriptor, in call order.
+// a thread writes all its records through one sink, in call order.
 export namespace DebugLog {
-  // The descriptor of the file this thread writes. Each record is one
-  // synchronous write to it, so the record is in the file when record()
-  // returns. The kernel then keeps it through any kill of the process, a
-  // SIGKILL during a synchronous stall among them; only a host crash or a
-  // power loss can lose it. No record is fsynced, because a disk flush for
-  // each record would stall the thread that logs.
-  let descriptor: number | null = null
+  // Where this thread's lines go. A sink that failed stays the destination,
+  // so `Log` never opens another in its place.
+  let sink: LogSink | null = null
   // A thread that owns no log file hands every record to the thread that
   // does, which writes it to its own file (`forward`).
   let forwardRecord: ((input: DebugLogRecordInput) => void) | null = null
   let warned = false
-  // Bytes written to the open file. Tracked here rather than stat'd per
-  // record: the write is the one syscall a record costs.
-  let fileBytes = 0
-  let logDirectory: string | null = null
-  let maxFileBytes = MAX_FILE_BYTES
-  let retention: RetentionPolicy = { ageMs: RETENTION_AGE_MS, bytes: RETENTION_BYTES, files: RETENTION_FILES }
   // The retention sweeps this sink started, one after another. close()
   // awaits them so that no sweep outlives the sink that started it.
   const sweeps = createOrderedLane()
@@ -267,60 +252,10 @@ export namespace DebugLog {
     process.stderr.write(redactSecrets(`debug log write failed: ${message}\n`))
   }
 
-  /** Whether records have a destination: a log directory, open or still to
-   *  be opened by the first record, or a thread that writes them. */
+  /** Whether records have a destination: a sink, whose file the first record
+   *  opens, or the thread that `forward` names. */
   export const isOpen = (): boolean => {
-    return logDirectory !== null || forwardRecord !== null
-  }
-
-  /** Open a fresh `.jsonl` file and make it the sink, then sweep retention
-   *  in the background. The sweep lists and stats the whole directory, so it
-   *  never runs on the path that opens the file; it starts after the file
-   *  exists, which also puts that file among the ones it spares. A file that
-   *  cannot open returns null, and the next record tries again. */
-  const openFile = (logDir: string): number | null => {
-    const timestamp = launchStamp(new Date())
-    const filepath = path.join(logDir, `${timestamp}-${process.pid}-${threadId}-${randomUUID()}.jsonl`)
-    try {
-      descriptor = openSync(filepath, "wx", PRIVATE_FILE_MODE)
-    } catch (error) {
-      warnOnce(error)
-      return null
-    }
-    fileBytes = 0
-    const policy = retention
-    void sweeps.run(() => sweep(logDir, policy)).catch(() => {})
-    return descriptor
-  }
-
-  /** Close the file this thread writes. Every record is already in it, so
-   *  the close has nothing to wait for. */
-  const closeFile = (): void => {
-    const open = descriptor
-    descriptor = null
-    if (open === null) return
-    try {
-      closeSync(open)
-    } catch (error) {
-      warnOnce(error)
-    }
-  }
-
-  /** Write one whole line at the file's position, looping on a short write.
-   *  A write that fails after part of the line is in the file closes the
-   *  file: that part would join the next record into one line that no reader
-   *  parses, so the next record opens a fresh file instead. */
-  const writeLine = (fd: number, line: string): void => {
-    const bytes = Buffer.from(line)
-    let written = 0
-    try {
-      while (written < bytes.length) written += writeSync(fd, bytes, written)
-    } catch (error) {
-      if (written > 0) closeFile()
-      throw error
-    } finally {
-      fileBytes += written
-    }
+    return sink !== null || forwardRecord !== null
   }
 
   /** Make the project log directory this thread's destination. The thread's
@@ -344,24 +279,39 @@ export namespace DebugLog {
     retentionAgeMs?: number
     retentionBytes?: number
     retentionFiles?: number
+    /** What takes the lines; files that this thread writes by default. The
+     *  account process and the executor give their writer thread
+     *  (ARCH-RUNTIME-093). */
+    openSink?: OpenLogSink
   }
 
   /** Make `options.dir` this thread's destination at once, in place of any
    *  other: `Log` calls it inside a record call, which cannot wait. Throws
    *  when the directory cannot be made. */
   export const openDirectory = (options: DirectoryOptions): void => {
-    detach()
+    void detach()
     warned = false
-    maxFileBytes = options.maxFileBytes ?? MAX_FILE_BYTES
     highVolumeRecords = options.highVolumeRecords ?? HIGH_VOLUME_TYPE_RECORDS
-    retention = {
+    const retention: RetentionPolicy = {
       ageMs: options.retentionAgeMs ?? RETENTION_AGE_MS,
       bytes: options.retentionBytes ?? RETENTION_BYTES,
       files: options.retentionFiles ?? RETENTION_FILES,
     }
     typeCounts = new Map()
     reportedHighVolume = new Set()
-    logDirectory = ensurePrivateDirectoryUnder(options.dir, LOG_DIR)
+    const directory = ensurePrivateDirectoryUnder(options.dir, LOG_DIR)
+    const target: LogFileTarget = {
+      directory, writer: `${process.pid}-${threadId}`,
+      maxBytes: options.maxFileBytes ?? MAX_FILE_BYTES, mode: PRIVATE_FILE_MODE,
+    }
+    // The sweep lists and stats the whole directory, so it runs in the
+    // background. It starts after the file exists, which puts that file among
+    // the ones it spares.
+    const events: LogFileEvents = {
+      opened: () => { void sweeps.run(() => sweep(directory, retention)).catch(() => {}) },
+      failed: warnOnce,
+    }
+    sink = (options.openSink ?? openLogFile)(target, events, (records) => formatDebugLogLine({ type: "log.warn", payload: { service: "debug-log", message: "diagnostic records dropped because the log writer fell behind", records } }))
   }
 
   /** Hand every record to `send` instead of writing it, for a thread that
@@ -372,7 +322,7 @@ export namespace DebugLog {
    *  the thread boundary. */
   export const forward = async (send: (input: DebugLogRecordInput) => void): Promise<void> => {
     await close()
-    detach()
+    void detach()
     warned = false
     forwardRecord = send
   }
@@ -409,11 +359,12 @@ export namespace DebugLog {
     })
   }
 
-  /** Append one record. The record is in the thread's file when this
-   *  returns, in call order with every other record of the thread. With no
-   *  destination, or when its file cannot open or its write fails, a record is
-   *  dropped: the debug log is a non-durable diagnostics channel and no caller
-   *  may depend on a write landing, so the caller never sees a throw.
+  /** Append one record, in call order with every other record of the thread.
+   *  A thread that writes its own file has the record in it when this returns.
+   *  A writer thread writes it soon after, so a kill can lose it. With no
+   *  destination, or when the sink fails or falls behind, a record is dropped:
+   *  the debug log is a non-durable diagnostics channel and no caller may
+   *  depend on a write landing, so the caller never sees a throw.
    *
    *  The type's registered tier decides whether the record is written at all,
    *  so a producer never chooses its own verbosity and an undeclared family
@@ -429,7 +380,7 @@ export namespace DebugLog {
       }
       return
     }
-    if (logDirectory === null) return
+    if (sink === null) return
     const seen = (typeCounts.get(input.type) ?? 0) + 1
     typeCounts.set(input.type, seen)
     const line = formatDebugLogLine(input)
@@ -437,18 +388,7 @@ export namespace DebugLog {
       warnOnce(new Error(`record of type ${input.type} did not serialize`))
       return
     }
-    const fd = descriptor ?? openFile(logDirectory)
-    if (fd === null) return
-    try {
-      writeLine(fd, line)
-    } catch (error) {
-      warnOnce(error)
-      return
-    }
-    // Roll after the write, not before: the cap bounds file size, and a
-    // record is never dropped or split to enforce it. The next record opens
-    // the next file.
-    if (fileBytes >= maxFileBytes) closeFile()
+    sink.write(line)
     // Reported after the write so the family's own record lands first, and
     // only for a family the default level writes: a DEBUG family is expected
     // to be voluminous when asked for.
@@ -471,7 +411,7 @@ export namespace DebugLog {
   export const markUnexpectedExit = (logDir: string, pid: number, openedBefore?: number): string[] => {
     let names: string[]
     try {
-      names = readdirSync(logDir)
+      names = fs.readdirSync(logDir)
     } catch {
       return []
     }
@@ -488,7 +428,7 @@ export namespace DebugLog {
       }
       const target = `${file.slice(0, -".jsonl".length)}${UNEXPECTED_EXIT_SUFFIX}`
       try {
-        renameSync(path.join(logDir, file), path.join(logDir, target))
+        fs.renameSync(path.join(logDir, file), path.join(logDir, target))
         marked.push(target)
       } catch {
         // Another process's retention sweep can delete the file first.
@@ -497,21 +437,33 @@ export namespace DebugLog {
     return marked.sort()
   }
 
-  /** End the sink: its file closes at once, and the returned promise settles
-   *  when every retention sweep it started has finished, so no sweep outlives
-   *  it. Records have no destination until the next init or forward. */
+  /** Hold this thread until every record is in the log file, for a bounded
+   *  time at most. A process calls it right before it raises a signal on
+   *  itself: the signal runs no exit handler, so records that a writer thread
+   *  still holds would be lost. */
+  export const drain = (): void => {
+    sink?.drain()
+  }
+
+  /** End the sink: a file that this thread writes closes at once, and a writer
+   *  thread gets a bounded time to write the lines that wait. The returned
+   *  promise settles when that and every retention sweep it started have
+   *  finished, so no sweep outlives it. Records have no destination until the
+   *  next init or forward. */
   export const close = async (): Promise<void> => {
-    detach()
+    await detach()
     await sweeps.settled()
   }
 
-  /** Drop the destination at once. A record can arrive while a re-init waits
-   *  for the sweeps of the previous sink, and `Log` then opens its default
-   *  sink, so every new destination detaches whatever is there first. */
-  const detach = (): void => {
+  /** Drop the destination at once, and settle when its sink has ended. A
+   *  record can arrive while a re-init waits for the previous sink, and `Log`
+   *  then opens its default sink, so every new destination detaches whatever
+   *  is there first. */
+  const detach = async (): Promise<void> => {
+    const open = sink
     forwardRecord = null
-    logDirectory = null
-    closeFile()
+    sink = null
+    await open?.close()
   }
 }
 
@@ -528,7 +480,7 @@ export function resolveDebugLogDirectory(baseDir: string): string {
 export function listDebugLogFiles(logDir: string): string[] {
   let names: string[]
   try {
-    names = readdirSync(logDir)
+    names = fs.readdirSync(logDir)
   } catch {
     return []
   }
@@ -556,7 +508,7 @@ export function* scanDebugLogFiles(
 function* readLogLines(filePath: string): Generator<string> {
   let fd: number
   try {
-    fd = openSync(filePath, "r")
+    fd = fs.openSync(filePath, "r")
   } catch {
     // Retention can delete a listed file before it is opened.
     return
@@ -564,7 +516,7 @@ function* readLogLines(filePath: string): Generator<string> {
   try {
     let remaining: number
     try {
-      remaining = fstatSync(fd).size
+      remaining = fs.fstatSync(fd).size
     } catch {
       return
     }
@@ -576,7 +528,7 @@ function* readLogLines(filePath: string): Generator<string> {
     while (remaining > 0) {
       let bytes: number
       try {
-        bytes = readSync(fd, buffer, { offset: 0, length: Math.min(buffer.length, remaining), position: null })
+        bytes = fs.readSync(fd, buffer, { offset: 0, length: Math.min(buffer.length, remaining), position: null })
       } catch {
         return
       }
@@ -595,7 +547,7 @@ function* readLogLines(filePath: string): Generator<string> {
     fragments.push(decoder.end())
     yield fragments.join("")
   } finally {
-    closeSync(fd)
+    fs.closeSync(fd)
   }
 }
 

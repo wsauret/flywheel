@@ -7,6 +7,8 @@ import { errorMessage } from "../../infra/diagnostics/error-message.js"
 import type { LaunchState } from "../../infra/update/distribution/launch-state.js"
 import { Log } from "../../infra/diagnostics/log.js"
 import { accountEventStoreDbFile, accountServeErrorLogPath, remoteProjectStateRoot, terminalDeviceStoreFile } from "../../infra/platform/files/paths.js"
+import type { OpenLogSink } from "../../infra/diagnostics/log-file.js"
+import { startLogWriter } from "../../infra/process/workers/log-writer.js"
 import { startupTrace } from "../../infra/diagnostics/startup-trace.js"
 import { createStartupTimeline } from "../../infra/diagnostics/startup-timeline.js"
 import { registerLiveBuild } from "../../infra/update/live-builds.js"
@@ -69,7 +71,7 @@ export interface StartupBoundaries {
    *  terminal becomes to run it, or why it cannot. */
   readonly installRelease: (account: AccountDirectories, version: string) => Promise<TerminalSuccessor | string>
   readonly registerLiveBuild: (userDataRoot: string) => () => void
-  readonly initLog: (options: { readonly dir: string; readonly print: boolean }) => Promise<void>
+  readonly initLog: (options: { readonly dir: string; readonly print: boolean; readonly openSink?: OpenLogSink }) => Promise<void>
   /** Contains a floating abort on the account service's thread, and sends
    *  every other uncaught failure through the entry's fatal path. */
   readonly installCrashPolicy: () => void
@@ -208,14 +210,17 @@ export async function prepareCliStartup(rootAction: Exclude<RootCliAction, { kin
     // The account service's log opens here, and its start installs its crash
     // policy, bounds its error log, and counts itself here, before command
     // composition loads: a build can fail in that import, and a start that
-    // fails leaves no other evidence (ARCH-RUNTIME-042). The policy comes first, so an
-    // uncaught failure from here on reaches the account log and the lane's
-    // failing streak as a thrown one does (ARCH-RUNTIME-030). A start that rolled the
-    // account back ends with the code its service manager restarts, so the
-    // manager starts the build `current` now names.
-    await boundaries.initLog({ dir: directories.accountHome, print: false })
+    // fails leaves no other evidence (ARCH-RUNTIME-042). Only a start serves
+    // an event loop, so only its log goes to the writer thread
+    // (ARCH-RUNTIME-093). The policy comes first, so an uncaught failure from
+    // here on reaches the account log and the lane's failing streak as a
+    // thrown one does (ARCH-RUNTIME-030). A start that rolled the account back
+    // ends with the code its service manager restarts, so the manager starts
+    // the build `current` now names.
     const { SERVE_EXIT, startsService } = await import("../account-service/serve-contract.js")
-    if (startsService(rootAction.args.slice(1))) {
+    const serves = startsService(rootAction.args.slice(1))
+    await boundaries.initLog({ dir: directories.accountHome, print: false, openSink: serves ? startLogWriter : undefined })
+    if (serves) {
       boundaries.installCrashPolicy()
       boundaries.boundServiceErrorLog(directories.userDataRoot)
       if (await boundaries.admitServiceStart(directories.userDataRoot) === "rolled-back") {

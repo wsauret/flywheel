@@ -1,8 +1,9 @@
 import { Schema } from "effect";
 import { randomUUID } from "node:crypto";
-import { chmodSync, mkdirSync } from "node:fs";
+import { mkdirSync } from "node:fs";
+import { chmod, mkdir, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { MutationEvidenceSchema } from "../../../../infra/substrate/file-mutations/mutation-evidence-schema.js";
 import { Log } from "../../../../infra/diagnostics/log.js";
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js";
@@ -103,13 +104,39 @@ function handoffCommandCitation(context: ToolContext, details: unknown): string 
     : "";
 }
 
+/** Writes a file that a command start needs, and its missing folders, and
+ *  resolves once it is complete. Every call runs on Bun's thread pool:
+ *  `Bun.write` opens, writes, and closes a small file on the calling thread
+ *  before it returns, so a file system that stands still would hold the
+ *  executor's event loop. */
+async function writeLaunchFile(path: string, content: string): Promise<void> {
+  await mkdir(dirname(path), { recursive: true });
+  await writeFile(path, content);
+}
+
 export const defaultBashOperations: BashOperations = {
-  writeScript: (path, content) => Bun.write(path, content),
+  writeScript: async (path, content) => {
+    await writeLaunchFile(path, content);
+    return Buffer.byteLength(content);
+  },
   deleteScript: (path) => Bun.file(path).delete(),
   ensureDir: (path) => { mkdirSync(path, { recursive: true }); },
+  // The agent's shell and the person's shell can prepare one scratch folder at
+  // the same time, and `installSearchShims` takes a shim that exists as
+  // finished. So the file takes its name only when it can run. Windows has no
+  // search shims and no execute bit, and a rename there can fail over a
+  // `bun.cmd` that a running command holds open, so it writes in place.
   writeExecutable: async (path, content) => {
-    await Bun.write(path, content);
-    chmodSync(path, 0o755);
+    if (process.platform === "win32") return writeLaunchFile(path, content);
+    const pending = `${path}.${randomUUID()}.tmp`;
+    try {
+      await writeLaunchFile(pending, content);
+      await chmod(pending, 0o755);
+      await rename(pending, path);
+    } catch (error) {
+      await rm(pending, { force: true });
+      throw error;
+    }
   },
 };
 

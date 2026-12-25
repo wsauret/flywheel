@@ -4,6 +4,8 @@
  * reading, and the result of a command that settled in its tool call.
  */
 
+import { stat } from "node:fs/promises";
+
 import type { TerminatedProcess } from "../../../../../infra/process/container/process-container.js";
 import { redactSecrets } from "../../../../../infra/redact-secrets.js";
 import { createTerminalOutputSanitizer } from "../../../../../infra/substrate/output/control-characters.js";
@@ -39,11 +41,19 @@ export interface RandomAccessSpool {
   slice(start: number, end: number): SpoolSlice | Uint8Array | Promise<SpoolSlice | Uint8Array>;
 }
 
-type OpenSpool = (path: string) => RandomAccessSpool;
+type OpenSpool = (path: string) => RandomAccessSpool | Promise<RandomAccessSpool>;
 
-function openBunSpool(path: string): RandomAccessSpool {
+/** The log of a command at its present size, which is 0 before the shell
+ *  creates it. `Bun.file(path).size` calls `stat` on the calling thread, so a
+ *  file system that stands still would hold the executor's event loop; this
+ *  `stat` and the reads of the slices run on Bun's thread pool. */
+export async function openSpoolFile(path: string): Promise<RandomAccessSpool> {
+  const size = await stat(path).then((stats) => stats.size, (error: unknown) => {
+    if (isMissingSpool(error)) return 0;
+    throw error;
+  });
   const file = Bun.file(path);
-  return { size: file.size, slice: (start, end) => file.slice(start, end) };
+  return { size, slice: (start, end) => file.slice(start, end) };
 }
 
 async function sliceBytes(file: RandomAccessSpool, start: number, end: number): Promise<Uint8Array> {
@@ -219,9 +229,9 @@ async function scanSpoolTail(file: RandomAccessSpool, limit: number): Promise<st
 }
 
 /** Reads and formats one bounded process-output request without materializing the Bash spool. */
-export async function readBackgroundProcessOutput(logPath: string, request: BackgroundOutputRequest, openSpool: OpenSpool = openBunSpool): Promise<string> {
+export async function readBackgroundProcessOutput(logPath: string, request: BackgroundOutputRequest, openSpool: OpenSpool = openSpoolFile): Promise<string> {
   try {
-    const file = openSpool(logPath);
+    const file = await openSpool(logPath);
     return request.offset === undefined && request.query === undefined
       ? await scanSpoolTail(file, request.limit)
       : await scanSpoolForward(file, request);

@@ -178,13 +178,11 @@ export const SUBCOMMANDS: KernelNouns = {
     },
   },
   // The entry has already opened the account log for this command
-  // (`prepareCliStartup`), because a service start counts itself there. A
-  // failure that throws leaves it open, so the entry's fatal path records the
-  // cause in the account log before it closes it.
+  // (`prepareCliStartup`), because a service start counts itself there, and
+  // `runCliCommand` closes it after it disposes the launcher.
   serve: {
     verbs: [{ syntax: "[install|uninstall]", description: "Run or manage the account service." }],
     dispatch: async (args, directories, launcher, resources) => {
-      const { Log } = await import("../infra/diagnostics/log.js")
       // A start pre-starts the first project's state Worker, which loads that
       // role's code while this thread loads the service's. Nothing
       // proves at this point who asked for the start: a client that finds a
@@ -210,7 +208,6 @@ export const SUBCOMMANDS: KernelNouns = {
       } finally {
         await stateStandby?.dispose()
       }
-      await Log.closeGlobal()
     },
   },
   web: {

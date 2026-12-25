@@ -68,17 +68,15 @@ export async function runCliCommand({ action, directories, subcommand, allowPers
     throw new Error(message, { cause: failure })
   }
 
-  if (isHeadlessResult(commandResult)) {
-    if (output) {
-      await output.close()
-      await output.publishTaskTerminal(commandResult.result)
-    }
-    await Log.closeGlobal()
-    process.exit(commandResult.result.completed ? 0 : 1)
+  if (isHeadlessResult(commandResult) && output) {
+    await output.close()
+    await output.publishTaskTerminal(commandResult.result)
   }
-  if (commandResult === undefined) return
+  // The launcher's disposal above still logs, so the log closes after it. A
+  // failure leaves it open for the entry's fatal path, which records the cause.
   await Log.closeGlobal()
-  process.exit(commandResult)
+  if (commandResult === undefined) return
+  process.exit(isHeadlessResult(commandResult) ? (commandResult.result.completed ? 0 : 1) : commandResult)
 }
 
 /** Every run mode of this CLI, inside the one launcher context. Returns the

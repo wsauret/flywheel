@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks"
 import { DebugLog, formatDebugLogLine, type DebugLogRecordInput } from "./debug-log.js"
+import type { OpenLogSink } from "./log-file.js"
 import { environmentAccountHome } from "../platform/files/directory-authorities.js"
 import { errorDetail, errorMessage } from "./error-message.js"
 import { redactSecrets } from "../redact-secrets.js"
@@ -157,11 +158,12 @@ export namespace Log {
     }
   }
 
-  /** Where this realm's records go: a file of its own under `dir`, or
-   *  stderr in print mode, or `forward`, which hands each record to the thread
-   *  that owns the file, for a Worker that must open no log file. */
+  /** Where this realm's records go: a file of its own under `dir`, which
+   *  `openSink` can give to a writer thread, or stderr in print mode, or
+   *  `forward`, which hands each record to the thread that owns the file, for a
+   *  Worker that must open no log file. */
   type Options = { readonly level?: Level } & (
-    | { readonly dir: string; readonly print?: boolean }
+    | { readonly dir: string; readonly print?: boolean; readonly openSink?: OpenLogSink }
     | { readonly forward: (record: DebugLogRecordInput) => void }
   )
 
@@ -294,7 +296,7 @@ export namespace Log {
       await DebugLog.close()
       return
     }
-    await DebugLog.init({ dir: options.dir })
+    await DebugLog.init({ dir: options.dir, openSink: options.openSink })
   }
 
   const isLevel = (value: string): value is Level => VALID_LEVELS.has(value)

@@ -7,6 +7,7 @@ import { readFileSync, writeFileSync } from "node:fs"
 
 import { selectStartupDirectories } from "../../../src/infra/platform/files/directory-authorities.js"
 import { Log } from "../../../src/infra/diagnostics/log.js"
+import { startLogWriter } from "../../../src/infra/process/workers/log-writer.js"
 import { createPersistentProcessManager } from "../../../src/infra/supervision/persistent/persistent-process-manager.js"
 import { runServe } from "../../../src/cli/account-service/serve.js"
 import { createCliLauncher } from "../../../src/cli/account-service/runtime-launch.js"
@@ -64,8 +65,8 @@ function installedBuildFromFile(file: string): () => { buildId: string; version:
 }
 
 const directories = selectStartupDirectories({ env: process.env, cwd: process.cwd() })
-// The account log, where `flywheel serve` writes its diagnostics.
-await Log.init({ dir: directories.accountHome })
+// The account log, which `flywheel serve` writes on its writer thread.
+await Log.init({ dir: directories.accountHome, openSink: startLogWriter })
 const installedBuildFile = process.env.FLYWHEEL_TEST_INSTALLED_BUILD_FILE
 const launcher = await createCliLauncher()
 const persistentProcessManager = createPersistentProcessManager()

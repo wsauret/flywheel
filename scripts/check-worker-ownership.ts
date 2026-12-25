@@ -52,6 +52,7 @@ const APPROVED_SPAWNER_SITES = [
   { role: "process-watchdog", file: "src/infra/supervision/process-watchdog.ts", owner: undefined, factory: "createBoundedWorkerSpawner" },
   { role: "hard-exit-clock", file: "src/infra/supervision/process-watchdog.ts", owner: "createWorker", factory: "embeddedWorkerSpawnerSource" },
   { role: "hard-exit-clock", file: "src/infra/process/workers/hard-exit-clock.ts", owner: undefined, factory: "createBoundedWorkerSpawner" },
+  { role: "log-writer", file: "src/infra/process/workers/log-writer.ts", owner: "startLogWriter", factory: "createBoundedWorkerSpawner" },
   { role: "streaming-edit-validation", file: "src/orchestration/agent-runtime/tools/edit/streaming-edit-validation.ts", owner: "createStreamingEditValidationService", factory: "createBoundedWorkerSpawner" },
   { role: "bash-private-copy", file: "src/orchestration/agent-runtime/tools/bash/private-copy/bash-private-copy-jobs.ts", owner: "createPrivateCopyJobs", factory: "createBoundedWorkerSpawner" },
   { role: "models-document", file: "src/infra/providers/llm/models/models-document-job.ts", owner: "runModelsDocumentJob", factory: "createBoundedWorkerSpawner" },

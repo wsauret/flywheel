@@ -13,6 +13,7 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
+import { DebugLog } from "../../../../src/infra/diagnostics/debug-log.js";
 import { Log } from "../../../../src/infra/diagnostics/log.js";
 import { accountServeStartRecordPath, versionsDir } from "../../../../src/infra/platform/files/paths.js";
 import { activeBuildDir } from "../../../../src/infra/update/active-build.js";
@@ -164,8 +165,11 @@ describe("an activated build whose account service stops before it listens", () 
     expect(existsSync(userDataRoot)).toBe(false);
   });
 
-  test("a signal before the start listens takes its count back and ends the process as the signal would", async () => {
-    const kill = spyOn(process, "kill").mockImplementation(() => true);
+  test("a signal before the start listens takes its count back, drains the log, and ends the process as the signal would", async () => {
+    const order: string[] = [];
+    // Taking the count back can fail and record why, so the drain follows it.
+    using _drain = spyOn(DebugLog, "drain").mockImplementation(() => { order.push(`drain with ${startRecord().unlistened === undefined ? "the count taken back" : "the count standing"}`); });
+    const kill = spyOn(process, "kill").mockImplementation((_pid, signal) => { order.push(String(signal)); return true; });
     const listeners = process.listenerCount("SIGINT");
     try {
       expect(await start()).toBe("serve");
@@ -173,6 +177,7 @@ describe("an activated build whose account service stops before it listens", () 
       process.emit("SIGINT", "SIGINT");
 
       expect(kill).toHaveBeenCalledWith(process.pid, "SIGINT");
+      expect(order).toEqual(["drain with the count taken back", "SIGINT"]);
       expect(JSON.parse(startRecordText())).toEqual({ version: 2, proved: PREVIOUS });
       expect(process.listenerCount("SIGINT")).toBe(listeners);
     } finally {

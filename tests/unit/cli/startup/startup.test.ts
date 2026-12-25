@@ -14,6 +14,7 @@ import { LAUNCH_STATE_ENV } from "../../../../src/cli/account-service/terminal-h
 import { AccountHomeRefusal } from "../../../../src/infra/platform/files/directory-authorities.js"
 import { REMOTE_HANDOFF_ENV, type RemoteAttach, type TerminalRemoteRequest } from "../../../../src/orchestration/module-contract/terminal-remote.js"
 import { Log } from "../../../../src/infra/diagnostics/log.js"
+import { startLogWriter } from "../../../../src/infra/process/workers/log-writer.js"
 import { DebugLog } from "../../../../src/infra/diagnostics/debug-log.js"
 import { temporaryDirectories } from "../../../helpers/directories.js"
 
@@ -50,8 +51,8 @@ function recordingBoundaries(order: string[], env: { [name: string]: string | un
       order.push(`live build registered ${userDataRoot}`)
       return () => order.push("live build withdrawn")
     },
-    initLog: async ({ dir, print }) => {
-      order.push(`log initialized ${dir} print=${print}`)
+    initLog: async ({ dir, print, openSink }) => {
+      order.push(`log initialized ${dir} print=${print}${openSink === startLogWriter ? " on the writer thread" : ""}`)
     },
     installCrashPolicy: () => {
       order.push("crash policy installed")
@@ -157,7 +158,7 @@ describe("prepareCliStartup", () => {
       expect(order).toEqual([
         "directories selected",
         `live build registered ${DIRECTORIES.userDataRoot}`,
-        `log initialized ${DIRECTORIES.accountHome} print=false`,
+        `log initialized ${DIRECTORIES.accountHome} print=false on the writer thread`,
         "crash policy installed",
         `error log bounded ${DIRECTORIES.userDataRoot}`,
         `service start counted ${DIRECTORIES.userDataRoot}`,
