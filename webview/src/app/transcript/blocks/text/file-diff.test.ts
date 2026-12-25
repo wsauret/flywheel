@@ -217,6 +217,75 @@ describe("shared file diff model", () => {
   })
 })
 
+test("the end of a file list keeps its node and says that it loads while each further page of names loads", async () => {
+  // What the browser watches now, with the report that each watched node is in view.
+  const watched = new Map<{ tag?: string }, () => void>()
+  const original = Object.getOwnPropertyDescriptor(globalThis, "IntersectionObserver")
+  Object.defineProperty(globalThis, "IntersectionObserver", { configurable: true, value: class {
+    private observed?: { tag?: string }
+    constructor(private callback: (entries: { isIntersecting: boolean }[]) => void) {}
+    observe(element: { tag?: string }) {
+      this.observed = element
+      watched.set(element, () => this.callback([{ isIntersecting: true }]))
+    }
+    disconnect() { if (this.observed) watched.delete(this.observed) }
+  } })
+  const flush = async () => { await new Promise<void>(resolve => { setImmediate(resolve) }) }
+  // Files past the call's diff limit are listed by name only, two names to a page here.
+  const fixture = await mutationEvidenceFixture(Array.from({ length: 5 }, (_, index) => ({ path: `name-${index}.ts`, omission: "call_over_budget" as const })), { pageFiles: 2 })
+  const pages = () => fixture.calls.flatMap(call => call.type === "mutationFiles" ? [call.offset] : [])
+  const row = mountToolRow({
+    kind: "tool", id: "edit", name: "apply_patch", action: "file_edit", fileChangeKind: "patch", declaresMutation: true,
+    presentation: { name: "Edit", detail: "" }, timestamp: 0, status: "completed", mutationEvidence: fixture.evidence,
+  }, fixture.reader)
+  /** Brings a node into view, which reports only while the browser watches it. */
+  const show = (element: { tag?: string } | undefined) => { if (element) watched.get(element)?.() }
+  const same = (nodes: readonly object[], expected: readonly object[], message: string) => {
+    assert.equal(nodes.length, expected.length, message)
+    for (const [index, node] of expected.entries()) assert.equal(nodes[index], node, message)
+  }
+  try {
+    row.open()
+    await flush()
+    const [end] = row.withClass("omitted")
+    assert.ok(end)
+    show(row.withClass("file-diff").at(-1))
+    await fixture.settle()
+    await flush()
+    assert.deepEqual(pages(), [0])
+    assert.equal(row.withClass("diff-file").length, 2)
+    same(row.withClass("omitted"), [end], "the first page must not replace the end of the list")
+    for (const page of [2, 4]) {
+      const held = Promise.withResolvers<void>()
+      fixture.holdFiles(held.promise)
+      const listed = row.withClass("diff-file")
+      assert.equal(listed.length, page)
+      // The end comes into view, so the next page is asked for.
+      show(end)
+      await flush()
+      assert.deepEqual(pages().at(-1), page)
+      same(row.withClass("omitted"), [end], "a page that loads must not replace the end of the list")
+      assert.match(row.text(), /Loading\.\.\./)
+      same(row.withClass("diff-file"), listed, "a page that loads must not replace a listed file")
+      fixture.holdFiles(undefined)
+      held.resolve()
+      await fixture.settle()
+      await flush()
+      same(row.withClass("diff-file").slice(0, page), listed, "a loaded page must not replace a listed file")
+      assert.match(row.text(), new RegExp(`name-${page}\\.ts`))
+      // While names remain, the end stays; with the last page, nothing is left to load.
+      same(row.withClass("omitted"), page === 4 ? [] : [end], "the end of the list stays for as long as names remain")
+    }
+    assert.equal(row.withClass("diff-file").length, 5)
+    assert.deepEqual(pages(), [0, 2, 4])
+  } finally {
+    row.dispose()
+    fixture.reader.dispose()
+    if (original) Object.defineProperty(globalThis, "IntersectionObserver", original)
+    else Reflect.deleteProperty(globalThis, "IntersectionObserver")
+  }
+})
+
 test("disclosed web edits page metadata with collapsed previews and read bytes only for expanded files, preserving disclosure", async () => {
   const observers = new Set<{ tag?: string; show: () => void }>()
   const original = Object.getOwnPropertyDescriptor(globalThis, "IntersectionObserver")

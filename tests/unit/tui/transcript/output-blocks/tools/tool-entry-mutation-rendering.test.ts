@@ -529,6 +529,46 @@ describe("tool entry mutation rendering", () => {
     } finally { result.renderer.destroy(); fixture.reader.dispose() }
   })
 
+  it("keeps the end of a paged list of names in its row, where it states the load, while each further page loads", async () => {
+    const fixture = await mutationEvidenceFixture(Array.from({ length: 9 }, (_, index) => ({ path: `name-${index}.ts`, omission: "call_over_budget" as const })), { pageFiles: 4, unlisted: 7 })
+    let page = Promise.withResolvers<void>()
+    fixture.holdFiles(page.promise)
+    /** Lets the held page arrive, and holds the next one before a frame can ask for it. */
+    const arrive = async () => {
+      const arrived = page
+      page = Promise.withResolvers<void>()
+      fixture.holdFiles(page.promise)
+      arrived.resolve()
+      await fixture.settle()
+    }
+    const disclosure = { disclosure: (key: string) => key.endsWith("#body"), setDisclosure: () => {} }
+    const result = await renderToolEntry({ ...editEntry(), mutationEvidence: fixture.evidence }, { height: 32, evidenceReader: fixture.reader, disclosure })
+    const lines = () => result.captureCharFrame().split("\n").map(line => line.trim())
+    try {
+      await result.renderOnce()
+      expect(lines()).toContain("Loading...")
+      for (const listed of [4, 8]) {
+        await arrive()
+        // The frame that shows a page finds the end of the list in view and asks for the next page.
+        await result.renderOnce()
+        const waiting = lines()
+        const end = waiting.indexOf("More files...")
+        expect(waiting.filter(line => line.startsWith("name-"))).toHaveLength(listed)
+        expect(fixture.calls.at(-1)).toMatchObject({ type: "mutationFiles", offset: listed })
+        await result.renderOnce()
+        // Only the end changes: it states the load in its own row, and no other row moves.
+        expect(lines()).toEqual(waiting.with(end, "Loading..."))
+        expect(result.captureSpans().lines[end]!.spans.find(span => span.text.includes("Loading..."))!.fg.equals(theme.textMuted)).toBe(true)
+      }
+      await arrive()
+      await result.renderOnce()
+      const complete = lines()
+      expect(complete.filter(line => line.startsWith("name-"))).toHaveLength(9)
+      expect(complete.join("\n")).not.toMatch(/Loading\.\.\.|More files\.\.\./)
+      expect(complete).toContain("7 of 16 changed files not listed (limit 1000 per call)")
+    } finally { page.resolve(); result.renderer.destroy(); fixture.reader.dispose() }
+  })
+
   it("states a source-level mutation omission and never requests hydration for it", async () => {
     const hydrate = mock((_blockId: string) => {})
     const fixture = await mutationEvidenceFixture({ version: 1, files: [], omissions: [{ path: ".flywheel/memory/global.md", reason: "sensitive" }] })

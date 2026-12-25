@@ -123,6 +123,11 @@ function EvidenceDiff(props: FileDiffProps & { body: Extract<FileChangeBody, { m
   }))
   const pending = () => !actualStarted() && !unavailable() ? props.body.pendingProposal : undefined
   const unavailable = () => handle() === undefined || files()?.status === "unavailable"
+  // The end of the list is one node from the first page to the last: before a page, while one loads, and between pages.
+  const listLoads = () => {
+    const view = files()
+    return view !== undefined && (view.status === "idle" || view.status === "loading" || (view.status === "ready" && view.nextOffset !== null))
+  }
   type EvidenceEntry = Extract<MutationFilesView["files"][number], { kind: "applied" | "display" }>
   const evidenceEntries = createMemo(() => (files()?.files ?? []).filter((entry): entry is EvidenceEntry => entry.kind === "applied" || entry.kind === "display"))
   // A removed directory shows once, collapsed, and its files show only under it.
@@ -143,9 +148,8 @@ function EvidenceDiff(props: FileDiffProps & { body: Extract<FileChangeBody, { m
       }</For>
       <Show when={unavailable()}><div class="omitted">Change evidence is unavailable</div></Show>
       <Show when={files()?.status === "error"}><div class="omitted">Could not load change evidence. <button onClick={() => { void handle()?.loadFiles() }}>Retry</button></div></Show>
-      <Show when={files()?.status === "idle" || files()?.status === "loading"}><div class="omitted">Loading...</div></Show>
-      <Show when={files()?.status === "ready" && files()?.nextOffset !== null}>
-        <DiffContinuation onContinue={() => { void handle()?.loadFiles() }} />
+      <Show when={listLoads()}>
+        <DiffContinuation more={files()?.status === "ready"} onContinue={() => { void handle()?.loadFiles() }} />
       </Show>
       <Show when={pending() === undefined && unlistedFilesText(props.body.mutationEvidence)}>{text => <div class="mutation-omitted">{text()}</div>}</Show>
     </div>
@@ -208,9 +212,20 @@ function EvidenceFile(props: FileDiffProps & {
     patch={view()} onContinue={() => { void patch()?.continue(20, 120) }} />
 }
 
-function DiffContinuation(props: { onContinue: () => void }) {
+/** The end of content that loads in parts. It keeps its node while a part loads, and it asks for the next part each
+ *  time `more` turns true while it is in view. */
+function DiffContinuation(props: { more: boolean; onContinue: () => void }) {
   let element!: HTMLDivElement
-  onMount(() => observeVisibility(element, visible => { if (visible) untrack(props.onContinue) }))
+  onMount(() => {
+    const observer = new IntersectionObserver(entries => { if (entries.some(entry => entry.isIntersecting)) untrack(props.onContinue) })
+    onCleanup(() => observer.disconnect())
+    // The browser reports a node when its observation starts, and then only when its visibility changes. A part that
+    // loads can leave the node in view, so each wait for a part starts the observation again.
+    createEffect(() => {
+      observer.disconnect()
+      if (props.more) observer.observe(element)
+    })
+  })
   return <div ref={mounted => { element = mounted }} class="omitted">Loading...</div>
 }
 
@@ -281,7 +296,7 @@ function DiffFile(props: FileDiffProps & {
       <Show when={file().evidenceStatus === "error"}><div class="omitted">Could not load change evidence. <button onClick={() => props.onContinue?.()}>Retry</button></div></Show>
       <Show when={file().evidenceStatus === "omitted" && file().omissionReason}>{reason => <div class="mutation-omitted">not shown ({omittedDiffText(file(), reason())})</div>}</Show>
       <Show when={file().expanded && props.patch?.status === "ready" && !props.patch.complete}>
-        <DiffContinuation onContinue={() => props.onContinue?.()} />
+        <DiffContinuation more onContinue={() => props.onContinue?.()} />
       </Show>
     </section>
   )

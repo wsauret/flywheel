@@ -67,6 +67,8 @@ export function mountToolRow(entry: FrontendToolEntry, evidenceReader?: Mutation
       if (!button || typeof button.properties.onClick !== "function") throw new Error(`Button not found: ${label}`)
       button.properties.onClick()
     },
+    /** The row's nodes of one class, for a check that a node stays the same node. */
+    withClass: (name: string) => nodes(root).filter(node => String(node.properties.class).split(" ").includes(name)),
     files: () => nodes(root).filter((node) => node.tag === "section" && String(node.properties.class).includes("diff-file")).map((node) => ({
       body: nodes(node).find(child => child.properties.class === "diff"),
       classList: node.properties.classList,
