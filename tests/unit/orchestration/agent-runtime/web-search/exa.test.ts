@@ -3,7 +3,7 @@ import { Redacted } from "effect";
 import { captureProviderConnection } from "../../../../../src/infra/providers/auth/auth-context.js";
 import { createExaWebSearch } from "../../../../../src/orchestration/agent-runtime/web-search/exa.js";
 import { createWebSearch, createWebSearchProviderResolver } from "../../../../../src/orchestration/agent-runtime/web-search/select.js";
-import type { WebSearchProvider } from "../../../../../src/orchestration/agent-runtime/web-search/types.js";
+import { WebSearchError, type WebSearchProvider } from "../../../../../src/orchestration/agent-runtime/web-search/types.js";
 import { composeFirstPartyModules } from "../../../../../src/orchestration/module-contract/module-composition.js";
 import { SHIPPED_MODULES } from "../../../../../scripts/shipped-modules.js";
 import type { ModuleId } from "../../../../../src/protocol/runtime/module-ids.js";
@@ -57,6 +57,27 @@ describe("exa web search provider", () => {
     expect(exa.available()).toBe(false);
     keys.push(Redacted.make("k"));
     expect(exa.available()).toBe(true);
+  });
+
+  it("is available with a key that names a variable, reads the variable for each request, and passes on why it is not set", async () => {
+    const values = [Redacted.make("made-up-value")];
+    const read = async () => {
+      const value = values.shift();
+      if (value === undefined) throw new WebSearchError("$CORP_KEY is not set.");
+      return value;
+    };
+    const sent: (string | null)[] = [];
+    const exa = createExaWebSearch(() => read, {
+      fetchImpl: Object.assign(async (_url: string | URL | Request, init?: RequestInit) => {
+        sent.push(new Headers(init?.headers).get("x-api-key"));
+        return jsonResponse(SEARCH_BODY);
+      }, { preconnect: fetch.preconnect }),
+    });
+    expect(exa.available()).toBe(true);
+    const search = () => exa.run({ search_query: [{ q: "alpha" }] }, { retrievalSessionId: "s0" });
+    await search();
+    expect(JSON.stringify(await search())).toContain("$CORP_KEY is not set.");
+    expect(sent).toEqual(["made-up-value"]);
   });
 
   it("requests filtered search highlights and opens the returned ref with lines and links", async () => {

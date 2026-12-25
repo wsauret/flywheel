@@ -74,6 +74,12 @@ describe("provider view model", () => {
     assert.equal(buildProviderViewState(withoutPositiveEvidence).pendingCount, 0)
   })
 
+  test("shows what names a stored key beside its state", () => {
+    const { auth } = snapshot()
+    const provider = { providerId: "groq", kind: "singleton" as const, source: "stored_key" as const, expired: false, configured: true, modelCapable: true, loginMethod: "api-key" as const, statusRank: 1, group: "model" as const, displayName: "Groq", accounts: [], keyHint: "$CORP_KEY" }
+    assert.equal(buildProviderViewState({ ...auth, providers: [provider] }).providers[0]?.status, "Connected · $CORP_KEY")
+  })
+
   test("names each account's plan, states what a provider or account needs, offers Log in again for a refused login, offers Rename only where the account takes a label, and says what Disconnect does", () => {
     const current = snapshot()
     const claudeAccount = subscriptionSpendAccountCorrelationId(profileId, "claude_agent_sdk", "uuid-person")

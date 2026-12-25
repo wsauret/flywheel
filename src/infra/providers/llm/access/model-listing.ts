@@ -2,7 +2,7 @@
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { Redacted } from "effect";
-import { apiKeyCredential, currentCredentialLineage, type AuthContext, type CapturedSubscriptionCredential, type OAuthPersistencePolicy, type RuntimeCredential, type SubscriptionCredentials, type ProviderModelAccessSnapshot } from "../../auth/auth-context.js";
+import { currentCredentialLineage, singletonApiKeyCredential, usableCredential, type AuthContext, type CapturedSubscriptionCredential, type OAuthPersistencePolicy, type RuntimeCredential, type SubscriptionCredentials, type ProviderModelAccessSnapshot } from "../../auth/auth-context.js";
 import type { CredentialLineages, CredentialSlotClassifier } from "../../auth/store/auth-store-types.js";
 import { deleteProviderModelCatalog, liveModelRefusals, writeProviderModelCatalog, writeProviderModelCandidates, type CatalogProfile, type ModelRefusal, type SavedModelRefusals } from "../../auth/provider-models/provider-model-catalog-store.js";
 import { openExistingAuthProfileDirectory } from "../../auth/store/auth-profile-store.js";
@@ -22,6 +22,7 @@ import { providerRequestHeaders } from "../provider-request-identity.js";
 import type { LauncherScope } from "../../../process-supervisor.js";
 import { fillCatalogRouteModelInfos, sharedModelInfos } from "../catalog/provider-model-info.js";
 import { DebugLog } from "../../../diagnostics/debug-log.js";
+import { awaitWithAbortSignal } from "../../../timing/abort.js";
 import { type AccessProviderAccountIdentity, accessProviderAccountKey } from "../../auth/provider-account.js";
 
 const REQUEST_TIMEOUT_MS = 10_000;
@@ -108,21 +109,23 @@ export async function fetchPaginatedCatalog(
 }
 
 /** Runs the definition's own listing fetch for one candidate, or nothing when
- *  the provider has no first-party listing or the account holds no credential. */
+ *  the provider has no first-party listing or the account holds no usable
+ *  credential. It waits for the variable that a key names. */
 async function fetchProviderCatalog(
   definition: AccessProviderDefinition,
-  auth: AuthContext,
+  held: RuntimeCredential,
   instance: CapturedSubscriptionCredential | undefined,
   options: ModelListingClientOptions,
   signal: AbortSignal,
   launcher: LauncherScope | undefined,
 ): Promise<AccessProviderCatalogFetchResult | undefined> {
   const contribution = definition.dynamicCatalog;
-  const credential = instance?.credential ?? singletonCredential(definition, auth);
-  if (contribution?.fetch === undefined || !credential) return undefined;
+  if (contribution?.fetch === undefined) return undefined;
+  const credential = held.type === "api_key_variable" ? await awaitWithAbortSignal(usableCredential(held), signal) : held;
+  if (credential === undefined) return undefined;
   return contribution.fetch({
     credential,
-    ...(instance === undefined ? {} : { instance }),
+    ...(instance === undefined ? {} : { instance: { ...instance, credential } }),
     authDir: options.authDir,
     classifySlot: options.classifySlot,
     oauthPersistence: options.oauthPersistence ?? "profile",
@@ -131,17 +134,26 @@ async function fetchProviderCatalog(
   });
 }
 
-/** The credential of a provider's one singleton account: its stored key, or none for a provider that takes none. */
+/** The credential of a provider's one singleton account: its stored key or the variable that the key names, or
+ *  none for a provider that takes none. */
 function singletonCredential(definition: AccessProviderDefinition, auth: AuthContext): RuntimeCredential | undefined {
-  return definition.auth.kind === "none" ? { type: "none" } : apiKeyCredential(auth, definition.id);
+  return definition.auth.kind === "none" ? { type: "none" } : singletonApiKeyCredential(auth, definition.id);
 }
 
 function runtimeCredentialIdentity(credential: RuntimeCredential): string {
-  const material = credential.type === "api_key" ? Redacted.value(credential.key)
-    : credential.type === "external" ? credential.configDir
-    : credential.type === "none" ? ""
-    : `${Redacted.value(credential.access)}\0${credential.refresh === undefined ? "" : Redacted.value(credential.refresh)}`;
-  return createHash("sha256").update(material).digest("hex");
+  return createHash("sha256").update(credentialMaterial(credential)).digest("hex");
+}
+
+/** What tells one credential of an account from its replacement. */
+function credentialMaterial(credential: RuntimeCredential): string {
+  switch (credential.type) {
+    case "api_key": return Redacted.value(credential.key);
+    case "api_key_variable": return `$${credential.variable}`;
+    case "api_key_reference": return Redacted.value(credential.reference);
+    case "external": return credential.configDir;
+    case "none": return "";
+    case "oauth": return `${Redacted.value(credential.access)}\0${credential.refresh === undefined ? "" : Redacted.value(credential.refresh)}`;
+  }
 }
 
 /** Candidate-key map entries carry the typed candidate: the key is an opaque
@@ -297,7 +309,6 @@ export function createModelListingClient(options: ModelListingClientOptions): Mo
 
   async function fetchSettled(
     definition: AccessProviderDefinition,
-    auth: AuthContext,
     instance: CapturedSubscriptionCredential | undefined,
     credential: RuntimeCredential,
     signal: AbortSignal,
@@ -309,7 +320,7 @@ export function createModelListingClient(options: ModelListingClientOptions): Mo
       throw signal.reason;
     }
     try {
-      return await fetchProviderCatalog(definition, auth, instance, options, signal, launcher);
+      return await fetchProviderCatalog(definition, credential, instance, options, signal, launcher);
     } catch (error) {
       if (!settlementTimedOut(signal)) throw error;
       return timedOut;
@@ -367,7 +378,7 @@ export function createModelListingClient(options: ModelListingClientOptions): Mo
     let discoveryFailure: ResolvedModelCatalog | undefined;
     let credential = capturedCredential;
     if (mode === "fresh" || mode === "refresh") {
-      const fetched = await fetchSettled(definition, auth, instance, credential, signal, launcher);
+      const fetched = await fetchSettled(definition, instance, credential, signal, launcher);
       if (fetched?.discovery.kind === "auth-invalid") {
         if (durableLineage !== undefined) {
           await withProfile((profile) => deleteProviderModelCatalog(profile, { account, lineage: durableLineage }, contribution.limits));
@@ -489,7 +500,7 @@ export function createModelListingClient(options: ModelListingClientOptions): Mo
         outcome: { kind: "unavailable", reason: "discovery-pending" },
       };
     }
-    const fetched = await fetchSettled(definition, auth, instance, credential, signal, pass.launcher);
+    const fetched = await fetchSettled(definition, instance, credential, signal, pass.launcher);
     const decodedDiscovery = decodeDiscoveryRows(fetched?.discovery ?? { kind: "not-attempted" }, contribution);
     const fallback = baselineForListing(contribution);
     const projection = { contribution, rows: fallback.rows };

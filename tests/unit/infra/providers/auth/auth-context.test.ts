@@ -1,10 +1,12 @@
 import { describe, it, expect, beforeEach } from "bun:test";
 import { Redacted } from "effect";
 import * as fs from "node:fs";
-import { apiKey, apiKeyCredential, resolveAuthContext as resolveAuthContextWithSlots } from "../../../../../src/infra/providers/auth/auth-context.js";
+import { apiKey, apiKeyCredential, resolveAuthContext as resolveAuthContextWithSlots, singletonApiKeyCredential, usableCredential } from "../../../../../src/infra/providers/auth/auth-context.js";
+import type { OwnedSecretResult } from "../../../../../src/infra/owned-command.js";
 import { plainApiKey } from "../../../../helpers/auth-context.js";
 import { createKeyResolver, type CredentialCommandRunner } from "../../../../../src/infra/providers/auth/resolve-key.js";
 import { setMeteredCredentialWithReceipt } from "../../../../../src/infra/providers/auth/store/auth-store-mutations.js";
+import { installedAccessProviderDefinitions } from "../../../../../src/orchestration/module-contract/module-composition.js";
 import { temporaryDirectories } from "../../../../helpers/directories.js";
 
 /** The account layout the auth store is written for: an account home holding a
@@ -29,7 +31,8 @@ describe("resolveAuthContext", () => {
    *  every other, which is also how a test proves nothing else was run. */
   function keyResolver(answers: { [key: string]: string } = {}) {
     const commands: string[] = [];
-    const run: CredentialCommandRunner = (command) => {
+    const run: CredentialCommandRunner = (reference) => {
+      const command = reference.kind === "command" ? reference.command : `$${reference.name}`;
       commands.push(command);
       const value = answers[command];
       return Promise.resolve(value === undefined
@@ -73,6 +76,38 @@ describe("resolveAuthContext", () => {
     expect(plainApiKey(auth, "google_vertex")).toBe("test-key-from-cmd");
     expect(apiKeyCredential(auth, "google_vertex")?.project).toBe("412275039031");
     expect(resolver.commands).toEqual(["print-my-key"]);
+  });
+
+  it("holds how to read a named variable, never its value, and does not wait for the login shell", async () => {
+    const answers = [Promise.withResolvers<OwnedSecretResult>(), Promise.withResolvers<OwnedSecretResult>()];
+    let asked = 0;
+    let atMs = 0;
+    const resolveKey = createKeyResolver(() => answers[asked++]!.promise, { environment: {}, platform: "darwin", now: () => atMs });
+    const account = (id: string, key: string) => ({ id, identity: key, lineageId: crypto.randomUUID(), credential: { type: "api_key", key } });
+    fs.writeFileSync(`${authDir}/auth.json`, JSON.stringify({
+      openai_api: { type: "api_key", key: "$CORP_KEY", lineageId: crypto.randomUUID() },
+      opencode_go: [account("plain", "plain-key"), account("variable", "$CORP_KEY")],
+    }));
+    const definitions = installedAccessProviderDefinitions().filter(({ id }) => id === "opencode_go");
+    const auth = await resolveAuthContextWithSlots({ authDir, resolveKey, definitions, credentialSlotClassifier: (id) => id === "opencode_go" ? "subscription" : "metered" });
+
+    expect(asked).toBe(0);
+    const accounts = auth.subscriptionCredentials?.get("opencode_go") ?? [];
+    expect(accounts.map(({ instanceId, credential }) => [instanceId, credential.type])).toEqual([["plain", "api_key"], ["variable", "api_key_variable"]]);
+    const held = singletonApiKeyCredential(auth, "openai_api");
+    if (held === undefined) throw new Error("expected the variable");
+    const usable = async () => {
+      const credential = await usableCredential(held);
+      return credential?.type === "api_key" ? Redacted.value(credential.key) : credential;
+    };
+    // One snapshot serves until the store changes, so a variable that is set later reaches its next requests.
+    answers[0]!.resolve({ tag: "failed", failure: { exitCode: 1, timedOut: false } });
+    expect(await usable()).toBeUndefined();
+    atMs += 60_000;
+    answers[1]!.resolve({ tag: "captured", value: Redacted.make("made-up-value") });
+    expect(await usable()).toBe("made-up-value");
+    expect(await usable()).toBe("made-up-value");
+    expect(asked).toBe(2);
   });
 
   it("detects chatgpt configured from oauth credential in store", async () => {

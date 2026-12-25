@@ -3,7 +3,7 @@ import { Redacted } from "effect"
 import { join } from "node:path"
 
 import { AuthProfileManager } from "../../../../../src/orchestration/auth/auth-profile-manager.js"
-import { runProfileSend, sendNamedProfile } from "../../../../../src/orchestration/modules/remote/cli/profile-send.js"
+import { readProfile, runProfileSend, sendNamedProfile } from "../../../../../src/orchestration/modules/remote/cli/profile-send.js"
 import { sendProfile, type ProfileProvider, type SendTerminal } from "../../../../../src/orchestration/modules/remote/terminal/profile-send.js"
 import * as terminalRemote from "../../../../../src/orchestration/modules/remote/terminal/terminal-remote.js"
 import { openTerminalDeviceStore, openTerminalRelayClient } from "../../../../../src/orchestration/modules/remote/terminal/terminal-device-store.js"
@@ -140,6 +140,7 @@ describe("sending a profile to a paired machine", () => {
       { providerId: "openai", displayName: "OpenAI", credential: keys("sk-secret-one") },
       { providerId: "exa", displayName: "Exa", credential: keys("exa-secret-two") },
       { providerId: "fireworks", displayName: "Fireworks", credential: { kind: "command" } },
+      { providerId: "groq", displayName: "Groq", credential: { kind: "variable", name: "CORP_KEY" } },
     ]
     const ok = await sendProfile(remote.runtime, { displayName: "Work", providers, models: noModels }, { machine: "box", project: "tool" }, io)
     expect(printed).toEqual([
@@ -147,6 +148,7 @@ describe("sending a profile to a paired machine", () => {
       "OpenAI: copied",
       "Exa: copied",
       "Fireworks: skipped: its key is a command that runs on this machine",
+      "Groq: skipped: its key is the variable $CORP_KEY of this machine; to use a variable there, log in on box and enter its name",
     ])
     expect(ok).toBe(false)
     expect(remote.sent[0]).toEqual({ type: "auth.profile.create", scope: { kind: "defaults" }, displayName: "Work" })
@@ -389,6 +391,25 @@ describe("flywheel remote profile send", () => {
     } finally {
       access.close()
     }
+  })
+
+  test("reads a key that names a variable or a command as that reference, never as a key to copy", async () => {
+    const userDataRoot = join(temporary("fw-source-"), ".flywheel")
+    const projectRoot = temporary("fw-project-")
+    const manager = new AuthProfileManager({ userDataRoot, projectRoot, env: {} })
+    await manager.create("Work")
+    await manager.select("work")
+    const access = await manager.acquireAccess()
+    const stored = (key: string) => ({ type: "api_key", key, lineageId: crypto.randomUUID() })
+    access.writeFile("auth.json", JSON.stringify({ anthropic_api: stored("$CORP_KEY"), openai_api: stored("sk-$abc"), openrouter: stored("!print-key") }))
+    access.close()
+    const profile = readProfile({ userDataRoot, accountHome: join(userDataRoot, ".."), projectRoot, executionCwd: projectRoot }, "Work")
+    const providers = typeof profile === "string" ? [] : profile.providers
+    expect(Object.fromEntries(providers.map(({ providerId, credential }) => [providerId, credential]))).toEqual({
+      anthropic_api: { kind: "variable", name: "CORP_KEY" },
+      openai_api: keys("sk-$abc"),
+      openrouter: { kind: "command" },
+    })
   })
 
   test("on a paired machine with no project says to open one there first, and exits 1", async () => {

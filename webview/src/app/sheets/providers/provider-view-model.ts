@@ -118,7 +118,7 @@ export function buildProviderViewState(auth: RuntimeAuthView): ProviderViewState
       return {
         id: provider.providerId,
         name: provider.displayName,
-        status: providerStatus(provider),
+        status: [providerStatus(provider), ...(provider.keyHint === undefined ? [] : [provider.keyHint])].join(" · "),
         source: provider.source,
         ...(provider.detail === undefined ? {} : { detail: provider.detail }),
         ...(provider.localProviderId === undefined ? {} : { localProviderId: provider.localProviderId }),

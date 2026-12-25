@@ -261,6 +261,12 @@ describe("useAuthModal", () => {
       expect(sent("auth.refresh")).toEqual([])
       expect(showToast).toHaveBeenCalledWith({ message: "Anthropic API Key API key saved", variant: "success" })
       expect(modal.authView().kind).toBe("list")
+
+      modal.selectProvider(rowIndexOf(modal, "anthropic_api"))
+      modals.paste("$CORP_KEY")
+      modals.input({ name: "return" })
+      await flush()
+      expect(showToast).toHaveBeenLastCalledWith({ message: "Anthropic API Key API key saved as $CORP_KEY", variant: "success" })
       dispose()
     })
   })

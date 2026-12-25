@@ -8,7 +8,7 @@ import { errorMessage } from "../../../infra/diagnostics/error-message.js";
 import { durationMs } from "../../../infra/diagnostics/operation-log.js";
 import { coalesceRepeats } from "../../../infra/diagnostics/repeat-coalescer.js";
 import { isRecord } from "../../../infra/guards/record.js";
-import type { ProviderConnection } from "../../../infra/providers/auth/auth-context.js";
+import { usableCredential, type ProviderConnection } from "../../../infra/providers/auth/auth-context.js";
 import { readBoundedJson, type JsonValue } from "../../../infra/providers/auth/bounded-json.js";
 import { OMP_PASS_V1_BASE } from "../../../infra/providers/llm/access/stencil-cloud.js";
 import { ompPassRequestHeaders } from "../../../infra/providers/llm/provider-request-identity.js";
@@ -92,8 +92,9 @@ export function createSpotlightRankers({ fetchImpl = fetch, deadlineMs = DEADLIN
     try {
       // The first account only: the service's terms forbid a second account that gets around a limit of the first.
       const pass = (await awaitWithAbortSignal(connection(), signal))?.subscriptionCredentials.get("omp_pass")?.[0];
-      if (pass?.credential.type !== "api_key") return undefined;
-      const { key } = pass.credential;
+      const credential = pass === undefined ? undefined : await awaitWithAbortSignal(usableCredential(pass.credential), signal);
+      if (credential?.type !== "api_key") return undefined;
+      const { key } = credential;
       const digest = new Bun.CryptoHasher("sha256").update(Redacted.value(key)).digest("hex");
       if (Date.now() < (pausedUntil.get(digest) ?? 0)) {
         settled("paused");

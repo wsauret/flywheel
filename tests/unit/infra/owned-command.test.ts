@@ -120,6 +120,19 @@ describe("captureOwnedSecret", () => {
     })
   })
 
+  test("a framed secret is what stands between two NULs, whatever the command prints around it or how it ends", async () => {
+    const encode = (text: string) => new TextEncoder().encode(text)
+    const chunks = [encode("Welcome back".repeat(8_000)), encode("\n\0sk-sent"), encode("inel-do-not-leak\n"), encode("\0Goodbye"), encode("\0more")]
+    const held = await captureOwnedSecret(fakeScope({ stdoutChunks: chunks, code: 1, hang: true }), ["zsh", "-c", "print"], { framed: true, timeoutMs: 1 })
+
+    expect(held.tag === "captured" && Redacted.value(held.value)).toBe(SENTINEL)
+    for (const chunk of chunks) expect(chunk.every((byte) => byte === 0)).toBe(true)
+    // Without its closing NUL, the secret can be cut, and without text in the frame there is none.
+    for (const stdout of [`\0${SENTINEL}`, SENTINEL, "hello\0\n\0"]) {
+      expect(await captureOwnedSecret(fakeScope({ stdout }), ["zsh", "-c", "print"], { framed: true })).toEqual({ tag: "failed", failure: { exitCode: 0, timedOut: false } })
+    }
+  })
+
   test("refuses a helper that printed more than a credential may be, instead of returning a truncated key", async () => {
     const scope = fakeScope({ stdoutChunks: [new Uint8Array(64 * 1_024 + 1).fill(0x6b)] })
 

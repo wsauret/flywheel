@@ -6,6 +6,9 @@ import { accountStatusInput, type AuthStatusInput } from "./auth-status-state.js
 /** What every client says about one provider login and one account, so the terminal, the web client, and the
  *  phone name a problem and its repair in the same words. */
 
+/** The second line of every API-key field (PI-MODEL-113). */
+export const API_KEY_VARIABLE_NOTE = "Or type $ and a variable name, such as $CORP_KEY, to read the key from your environment."
+
 export const PAID_USE_SETTINGS_LOAD_FAILURE = "Flywheel could not load paid-use settings. Your saved choices are unchanged."
 
 export interface ProviderModelChoice {

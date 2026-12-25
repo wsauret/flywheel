@@ -182,6 +182,24 @@ describe("headless auth snapshot export", () => {
     }
   })
 
+  test("exports a named variable as its value, and refuses one that is not set by its name", async () => {
+    const root = mkdtempSync(join(tmpdir(), "flywheel-headless-auth-variable-"))
+    const directories = privateAccountDirectories(root)
+    const access = await new AuthProfileStore(directories.userDataRoot).create("variable", "Variable")
+    access.writeFile("auth.json", JSON.stringify({ deepseek: { type: "api_key", key: "$CORP_KEY", lineageId: crypto.randomUUID() } }))
+    access.close()
+    const output = join(privateStage(root), "auth.json")
+    const exportWith = (value: string | undefined) => writeHeadlessAuthSnapshot({ userDataRoot: directories.userDataRoot, projectRoot: directories.projectRoot, selector: "variable", output, resolveKey: async () => value === undefined ? undefined : Redacted.make(value), providers: PROVIDERS, providerIds: ["deepseek"] })
+    try {
+      await expect(exportWith(undefined)).rejects.toThrow("$CORP_KEY is not set")
+      expect(existsSync(output)).toBe(false)
+      await exportWith("made-up-value")
+      expect(JSON.parse(readFileSync(output, "utf8")).credentials.deepseek.key).toBe("made-up-value")
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
   test("refuses a singleton credential that has no lineage, naming the provider and no secret, because its run could record no usage", async () => {
     const root = mkdtempSync(join(tmpdir(), "flywheel-headless-auth-no-lineage-"))
     const directories = privateAccountDirectories(root)

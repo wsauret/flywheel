@@ -454,7 +454,7 @@ describe("auth cli", () => {
         status("anthropic_api", "stored_key"),
         status("openai_api", "unconfigured"),
         status("google_api", "invalid"),
-        status("openrouter", "unconfigured"),
+        { ...status("openrouter", "stored_key"), keyHint: "$CORP_KEY" },
         status("chatgpt", "oauth"),
         { ...status("github_copilot", "oauth"), expired: true },
       ])
@@ -462,7 +462,7 @@ describe("auth cli", () => {
       expect(lines).toContain("Anthropic API Key: stored")
       expect(lines).toContain("OpenAI API Key: not configured")
       expect(lines).toContain("Google API Key: invalid credential")
-      expect(lines).toContain("OpenRouter API Key: not configured")
+      expect(lines).toContain("OpenRouter API Key: stored ($CORP_KEY)")
       expect(lines).toContain("ChatGPT Subscription: active")
       expect(lines).toContain("Copilot Subscription: expired")
     })

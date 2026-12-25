@@ -408,7 +408,7 @@ function status(profile: AuthProfileResolution, deps: AuthCommandDependencies): 
   for (const provider of report.providers) {
     const name = provider.displayName ?? deps.actions.credentialProviderDisplayName(provider.providerId)
     const label = provider.expired ? "expired" : SOURCE_LABEL[provider.source] ?? provider.source
-    deps.log(`${name}: ${label}${provider.detail === undefined ? "" : ` (${provider.detail})`}`)
+    deps.log(`${name}: ${label}${(provider.detail ?? provider.keyHint) === undefined ? "" : ` (${provider.detail ?? provider.keyHint})`}`)
   }
   if (report.providers.every((entry) => entry.source === "unconfigured")) deps.log(`Available profiles: ${profile.availableProfiles.length > 0 ? profile.availableProfiles.map((available) => available.displayName).join(", ") : "none"}`)
 }

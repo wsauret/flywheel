@@ -7,7 +7,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { Redacted } from "effect";
 import { captureProviderConnection } from "../../../../../../src/infra/providers/auth/auth-context.js";
-import type { AuthContext } from "../../../../../../src/infra/providers/auth/auth-context.js";
+import type { AuthContext, RuntimeCredential } from "../../../../../../src/infra/providers/auth/auth-context.js";
 import { createModelsClient } from "../../../../../../src/infra/providers/llm/models/models.js";
 import { authDir, modelsSnapshotFile } from "../../../../../../src/infra/platform/files/paths.js";
 import { createAdmittedClient } from "../../../../../../src/orchestration/agent-runtime/llm/routing/client-factory.js";
@@ -35,8 +35,9 @@ afterEach(() => {
 
 /** Builds the admitted OpenCode Go client for `model`, drives one request
  *  into a stubbed fetch that rejects with 400, and returns the URLs hit. */
-async function capturedRequests(model: string): Promise<Array<{ url: string; headers: Headers }>> {
+async function capturedRequests(model: string, credential: RuntimeCredential = { type: "api_key", key: Redacted.make("go-test-key") }): Promise<{ readonly requests: Array<{ url: string; headers: Headers }>; readonly failure: unknown }> {
   const requests: Array<{ url: string; headers: Headers }> = [];
+  let failure: unknown;
   globalThis.fetch = Object.assign(async (input: string | URL | Request, init?: RequestInit) => {
     const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
     const headers = new Headers(input instanceof Request ? input.headers : init?.headers);
@@ -48,7 +49,7 @@ async function capturedRequests(model: string): Promise<Array<{ url: string; hea
     profileId: "default",
     authDir: CREDENTIALS,
     auth: AUTH,
-    subscriptionCredentials: new Map([["opencode_go", [{ instanceId: "go-a", credential: { type: "api_key", key: Redacted.make("go-test-key") } }]]]),
+    subscriptionCredentials: new Map([["opencode_go", [{ instanceId: "go-a", credential }]]]),
   });
   const providers = accessProviderRegistry(testCapabilityModules());
   const transport = model === "qwen3.7-max"
@@ -90,10 +91,11 @@ async function capturedRequests(model: string): Promise<Array<{ url: string; hea
       providerSessionKey: "provider-session-stable",
       cacheRetention: "none",
     });
-  } catch {
-    // The stubbed 400 is the expected terminal outcome.
+  } catch (error) {
+    // The stubbed 400 is the expected terminal outcome of a request that was sent.
+    failure = error;
   }
-  return requests;
+  return { requests, failure };
 }
 
 describe("OpenCode Go client factory endpoint dispatch", () => {
@@ -108,11 +110,26 @@ describe("OpenCode Go client factory endpoint dispatch", () => {
   test("a chat-completions id requests /zen/go/v1/chat/completions", async () => {
     await expectRequest("glm-5.2", "chat/completions");
   });
+
+  test("a key that names a variable is sent as its value once the login shell gives it", async () => {
+    const shell = Promise.withResolvers<Redacted.Redacted<string> | undefined>();
+    const sent = capturedRequests("glm-5.2", { type: "api_key_variable", variable: "CORP_KEY", read: () => shell.promise });
+    shell.resolve(Redacted.make("made-up-value"));
+    const { requests } = await sent;
+    expect(requests.length).toBeGreaterThan(0);
+    for (const { headers } of requests) expect(headers.get("authorization")).toBe(["Bearer", "made-up-value"].join(" "));
+  });
+
+  test("a request on a variable that is not set is refused by its name and sends nothing", async () => {
+    const { requests, failure } = await capturedRequests("glm-5.2", { type: "api_key_variable", variable: "CORP_KEY", read: async () => undefined });
+    expect(requests).toEqual([]);
+    expect(failure instanceof Error ? failure.message : "").toContain("$CORP_KEY is not set");
+  });
 });
 
 /** The request carries Flywheel's user agent and every OpenCode Go identity header for its provider session. */
 async function expectRequest(model: string, endpoint: string): Promise<void> {
-  const requests = await capturedRequests(model);
+  const { requests } = await capturedRequests(model);
   const url = `${EXPECTED_BASE}/${endpoint}`;
   expect(requests.map((request) => request.url)).toContain(url);
   const { headers } = requests.find((request) => request.url === url)!;

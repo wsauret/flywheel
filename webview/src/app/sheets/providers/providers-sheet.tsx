@@ -8,7 +8,7 @@ import { awaitsSettlement, initialLoginStep, keptFreePlanMessage, loginConfirmat
 import { actionKey } from "../../../client/action-key.js"
 import { describeFailure } from "../../../client/format/failure-message.js"
 import { buildProviderViewState, createProviderConsentMutation, firstProviderSetup, providerSheetSource } from "./provider-view-model.js"
-import { BROWSER_LOGIN_COPY, LOGIN_QUESTION_COPY, PAID_USE_SETTINGS_LOAD_FAILURE, providerModelChoices } from "../../../../../src/protocol/client/auth/provider-account-copy.js"
+import { API_KEY_VARIABLE_NOTE, BROWSER_LOGIN_COPY, LOGIN_QUESTION_COPY, PAID_USE_SETTINGS_LOAD_FAILURE, providerModelChoices } from "../../../../../src/protocol/client/auth/provider-account-copy.js"
 import { useClient, type WebSheetFocus } from "../../client-context.js"
 import { Sheet, SheetEmpty, SheetLoading, SheetRow } from "../sheet.js"
 import { SheetField } from "../controls.js"
@@ -599,7 +599,7 @@ function LoginPanel(props: {
       <Show when={keyStep()}>
         {(current) => (
           <form class="login-form" onSubmit={(event) => { event.preventDefault(); submitKey() }}>
-            <p class="login-lead">{current().hint ?? `Paste the key for ${current().provider.displayName}.`}</p>
+            <p class="login-lead">{current().hint ?? `Paste the key for ${current().provider.displayName}.`} {API_KEY_VARIABLE_NOTE}</p>
             {/* The field is the only place the key is ever shown, and it is a credential. */}
             <input class="sheet-input" type="password" aria-label="API key" autocomplete="off" spellcheck={false} placeholder="API key" value={key()} onInput={(event) => setKey(event.currentTarget.value)} />
             <div class="login-actions">

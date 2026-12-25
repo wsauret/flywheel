@@ -2,6 +2,7 @@ import { Redacted } from "effect"
 import { batch, createEffect, createSignal, onCleanup, untrack } from "solid-js"
 import { createStore, reconcile } from "solid-js/store"
 import { errorMessage } from "../../../../../infra/diagnostics/error-message.js"
+import { apiKeyReference } from "../../../../../infra/providers/auth/store/api-key-reference.js"
 
 import type { RuntimeAuthLoginResult } from "../../../../../protocol/auth/auth-login-protocol-types.js"
 import type { AuthOperationConfirmation, AuthOperationSettlement, AuthProviderAccountStatus } from "../../../../../protocol/auth/auth-status-protocol-types.js"
@@ -406,7 +407,7 @@ export function useAuthModal(deps: AuthModalDeps): AuthModalHook {
       if (!attemptCurrent(attempt.id)) return
       if (!settleAttempt(attempt.id)) return
       if (review === "opened") { setState("login", undefined); return }
-      deps.showToast(apiKey === undefined ? { message: `${login.label} auth active`, variant: "success" } : { message: `${login.label} API key saved`, variant: "success" })
+      deps.showToast(apiKey === undefined ? { message: `${login.label} auth active`, variant: "success" } : { message: `${login.label} API key saved${apiKeyReference(apiKey)?.kind === "variable" ? ` as ${apiKey}` : ""}`, variant: "success" })
       if (owner?.isOpen()) navigateToList()
     } catch (err) {
       if (!settleAttempt(attempt.id)) return

@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test"
 
-import { createLoginShellPath, parseLoginShellEnv, resolveLoginShell } from "../../../../src/infra/environment/login-shell-path.js"
+import { createLoginShellPath, parseLoginShellEnv } from "../../../../src/infra/environment/login-shell-path.js"
+import { resolveLoginShell } from "../../../../src/infra/environment/login-shell.js"
 import type { OwnedCommandOptions, OwnedCommandResult, OwnedCommandRunner } from "../../../../src/infra/owned-command.js"
 
 const PROBED_PATH = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"

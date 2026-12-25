@@ -139,6 +139,7 @@ describe("headless auth snapshot", () => {
     ["malformed JSON", "{", invalidContent],
     ["unknown provider", JSON.stringify({ profile: "Work", modelAccess: [], credentials: { unknown_provider: { type: "api_key", key: "secret", lineageId: crypto.randomUUID() } } }), invalidContent],
     ["credential command", JSON.stringify({ profile: "Work", modelAccess: [], credentials: { openai_api: { type: "api_key", key: "!echo not-allowed", lineageId: crypto.randomUUID() } } }), invalidContent],
+    ["credential variable", JSON.stringify({ profile: "Work", modelAccess: [], credentials: { openai_api: { type: "api_key", key: "$CORP_KEY", lineageId: crypto.randomUUID() } } }), invalidContent],
     ["unexpected providerCatalogs field", JSON.stringify({ profile: "Work", modelAccess: [], credentials: {}, providerCatalogs: { chatgpt: ["gpt-test"] } }), invalidContent],
     ["unknown access outcome", JSON.stringify({ profile: "Work", credentials: { google_vertex: { type: "api_key", key: "AQ.test", lineageId: VERTEX_LINEAGE } }, modelAccess: [{ account: { kind: "singleton", providerId: "google_vertex" }, lineage: VERTEX_LINEAGE, outcomes: { model: "unknown" } }] }), invalidContent],
     ["access result for another singleton credential generation", JSON.stringify({ profile: "Work", credentials: { google_vertex: { type: "api_key", key: "AQ.test", lineageId: VERTEX_LINEAGE } }, modelAccess: [{ account: { kind: "singleton", providerId: "google_vertex" }, lineage: crypto.randomUUID(), outcomes: { model: "completed" } }] }), invalidContent],

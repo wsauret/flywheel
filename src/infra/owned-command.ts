@@ -125,11 +125,16 @@ export type OwnedSecretResult =
  *  function returns, and `Redacted` is built at the single decode expression.
  *  Standard error is drained and discarded rather than captured. A helper that
  *  fails yields exit metadata and nothing else, so a partially written key is
- *  never readable. */
+ *  never readable.
+ *
+ *  With `framed`, the secret is what the command prints between its first two
+ *  NUL bytes, and all other output is dropped as it is read. The closing NUL
+ *  proves that the secret is whole, so a framed secret counts whatever the
+ *  command's exit is, also when a background job held it until the bound. */
 export async function captureOwnedSecret(
   scope: Pick<LauncherScope, "spawnOwned">,
   command: readonly string[],
-  options: OwnedCommandOptions = {},
+  options: OwnedCommandOptions & { readonly framed?: true } = {},
 ): Promise<OwnedSecretResult> {
   const lease = await startOwned(scope, command, options)
   const { owned } = lease
@@ -137,7 +142,7 @@ export async function captureOwnedSecret(
   const buffer = new Uint8Array(MAX_SECRET_BYTES)
   try {
     const [capture] = await Promise.all([
-      readSecretInto(owned.stdout, buffer),
+      readSecretInto(owned.stdout, buffer, options.framed === true ? nulFrame() : undefined),
       discard(owned.stderr),
     ])
     const exit = await owned.exited
@@ -146,7 +151,8 @@ export async function captureOwnedSecret(
     // A stream that passed the bound delivered no key: what the buffer holds is
     // the first part of one, and a cut credential is refused rather than
     // returned as if the helper had printed it.
-    if (capture.overflowed || failure.timedOut || failure.exitCode !== 0 || value.length === 0) return { tag: "failed", failure }
+    const whole = capture.framed ?? (!failure.timedOut && failure.exitCode === 0)
+    if (capture.overflowed || !whole || value.length === 0) return { tag: "failed", failure }
     return { tag: "captured", value: Redacted.make(new TextDecoder().decode(value)) }
   } finally {
     buffer.fill(0)
@@ -244,11 +250,40 @@ function afterLeadingSequence(bytes: Uint8Array, start: number): number {
   return offset
 }
 
-/** How much of a credential stream one buffer holds, and whether the stream
- *  held more than the buffer could take. */
+/** How much of a credential stream one buffer holds, whether the stream held
+ *  more than the buffer could take, and, for a framed read, whether the closing
+ *  NUL arrived. */
 interface SecretCapture {
   readonly size: number
   readonly overflowed: boolean
+  readonly framed?: boolean
+}
+
+/** Cuts a stream, chunk by chunk, to the bytes between its first two NULs. */
+interface SecretFrame {
+  inside(chunk: Uint8Array): Uint8Array
+  closed(): boolean
+}
+
+function nulFrame(): SecretFrame {
+  let nuls = 0
+  return {
+    inside(chunk) {
+      let start = 0
+      if (nuls === 0) {
+        const opening = chunk.indexOf(0)
+        if (opening < 0) return chunk.subarray(0, 0)
+        nuls = 1
+        start = opening + 1
+      }
+      if (nuls === 2) return chunk.subarray(0, 0)
+      const closing = chunk.indexOf(0, start)
+      if (closing < 0) return chunk.subarray(start)
+      nuls = 2
+      return chunk.subarray(start, closing)
+    },
+    closed: () => nuls === 2,
+  }
 }
 
 /** Reads a credential stream into one caller-owned allocation and reports what
@@ -258,21 +293,22 @@ interface SecretCapture {
  *  is copied, and every chunk is cleared as soon as it is read. So the number
  *  of plaintext copies of the key is one, and that one is the caller's, which
  *  the caller clears. */
-async function readSecretInto(stream: ReadableStream<Uint8Array> | undefined, buffer: Uint8Array): Promise<SecretCapture> {
+async function readSecretInto(stream: ReadableStream<Uint8Array> | undefined, buffer: Uint8Array, frame: SecretFrame | undefined): Promise<SecretCapture> {
   if (!stream) return { size: 0, overflowed: false }
   let size = 0
   let overflowed = false
   for await (const chunk of stream) {
+    const secret = frame?.inside(chunk) ?? chunk
     const capacity = buffer.length - size
-    const take = Math.min(capacity, chunk.length)
+    const take = Math.min(capacity, secret.length)
     if (take > 0) {
-      buffer.set(chunk.subarray(0, take), size)
+      buffer.set(secret.subarray(0, take), size)
       size += take
     }
-    if (take < chunk.length) overflowed = true
+    if (take < secret.length) overflowed = true
     chunk.fill(0)
   }
-  return { size, overflowed }
+  return { size, overflowed, ...(frame === undefined ? {} : { framed: frame.closed() }) }
 }
 
 /** Drained and dropped. The stream is still read to the end, because a producer

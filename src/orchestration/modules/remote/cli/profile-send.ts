@@ -4,6 +4,7 @@ import { basename, dirname } from "node:path"
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
 import { openExistingContainedDirectory } from "../../../../infra/platform/files/descriptor-directory.js"
 import type { StartupDirectories } from "../../../../infra/platform/files/directory-authorities.js"
+import { apiKeyReference } from "../../../../infra/providers/auth/store/api-key-reference.js"
 import { isCredentialCollection, type Credential } from "../../../../infra/providers/auth/store/auth-store-types.js"
 import { loadAuthStoreWithDiagnostics } from "../../../../infra/providers/auth/store/auth-store.js"
 import { sanitizeExternalText } from "../../../../infra/substrate/output/control-characters.js"
@@ -23,7 +24,7 @@ import type { CliCommandContext } from "../../../module-contract/cli-contributio
 import type { ReleaseSide } from "../../../module-contract/terminal-remote.js"
 import { installedCredentialProviderIds, installedCredentialSlotClassifier } from "../../../module-contract/module-composition.js"
 import { openTerminalRelayClient } from "../terminal/terminal-device-store.js"
-import { sendProfile, type ProfileModelSettings, type ProfileProvider, type ProviderModelChoices, type SendTerminal, type SentProfile } from "../terminal/profile-send.js"
+import { sendProfile, type ProfileCredential, type ProfileModelSettings, type ProfileProvider, type ProviderModelChoices, type SendTerminal, type SentProfile } from "../terminal/profile-send.js"
 import { openChosen, presenceSettled } from "../terminal/terminal-remote.js"
 import { REMOTE_USAGE } from "./usage.js"
 
@@ -162,7 +163,7 @@ export function readProfile(directories: StartupDirectories, selector: string): 
     const storedKeys = credentials.flatMap((credential) => credential.type === "api_key" ? [credential.key] : [])
     keys.push({
       ...named(status.providerId, status.displayName),
-      credential: storedKeys.some((key) => key.startsWith("!")) ? { kind: "command" } : { kind: "keys", keys: storedKeys.map((key) => Redacted.make(key)) },
+      credential: sentKeys(storedKeys),
     })
   }
   for (const status of statuses) {
@@ -171,6 +172,14 @@ export function readProfile(directories: StartupDirectories, selector: string): 
     for (const account of status.accounts) accounts.push({ kind: "subscription", providerId: status.providerId, instanceId: account.instanceId })
   }
   return { displayName: profile.displayName, providers: [...keys, ...signIns], models: readModelSettings(profile.directory, accounts) }
+}
+
+/** The stored keys of one provider as they travel. A reference has a meaning only on this machine, so a provider with
+ *  one sends none of its keys. */
+function sentKeys(storedKeys: readonly string[]): ProfileCredential {
+  const reference = storedKeys.map(apiKeyReference).find((candidate) => candidate !== undefined)
+  if (reference === undefined) return { kind: "keys", keys: storedKeys.map((key) => Redacted.make(key)) }
+  return reference.kind === "command" ? { kind: "command" } : reference
 }
 
 /** Several saved accounts cannot name one account on the paired machine.
