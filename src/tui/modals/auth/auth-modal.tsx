@@ -8,7 +8,7 @@ import { ModalFrame } from "@tui/components/modal/modal-frame"
 import { createEffect, createMemo, createSignal, For, Index, Match, on, onCleanup, Show, Switch, type Accessor, type JSX } from "solid-js"
 import { ControlledTextField } from "../../components/controls/controlled-text-field.js"
 import type { TextEditorPresentation } from "../../terminal/keymap/text-entry.js"
-import type { AuthRow, AuthView, DisconnectConfirmation, LocalServerDialog } from "./auth-modal-options.js"
+import type { AuthRow, AuthView, DisconnectConfirmation, ServerDialog } from "./auth-modal-options.js"
 import type { RuntimeAuthLoginPrompt } from "../../../protocol/auth/auth-login-protocol-types.js"
 import type { AuthAccountAttention, AuthProviderAttention, AuthProviderSource, RuntimeAuthLoginQuestion } from "../../../protocol/auth/auth-status-protocol-types.js"
 import { REPLACING_FREE_PLAN } from "../../../protocol/client/auth-login.js"
@@ -18,8 +18,8 @@ import { authStatusPresentation } from "./auth-status-presentation.js"
 import { ModalFooter } from "../../components/modal/modal-footer.js"
 import { AUTH_LIST_FOOTERS, listFooter } from "./auth-list-footer.js"
 import { ModelAccountsView, ProviderModelsView, providerModelsFooterRows } from "./available-models.js"
-import { LocalServerDialogView } from "./local-server-dialog.js"
-import { LOCAL_SERVER_COPY } from "../../../protocol/client/auth/local-server-copy.js"
+import { ServerDialogView } from "./server-dialog.js"
+import { SERVER_COPY, serverApiNote } from "../../../protocol/client/auth/server-copy.js"
 import { Facts, Section, type Fact } from "../../components/modal/modal-section.js"
 import { Button } from "../../components/controls/button.js"
 import { AUTH_CONTROL_COPY, MODAL_FRAME_WIDTHS, SUBSCRIPTION_SPEND_CONSENT_COPY } from "../../components/modal/modal-copy.js"
@@ -39,10 +39,10 @@ interface AuthModalProps {
   view: AuthView
   /** A Disconnect that waits on the person's answer, shown in place of the view. */
   disconnect?: DisconnectConfirmation | undefined
-  /** The Add local server field or a local server's remove question, shown in place of the view. */
-  localServer?: LocalServerDialog | undefined
-  onConfirmLocalRemove?: () => void
-  onCloseLocalServer?: () => void
+  /** A step of Add server or a server's remove question, shown in place of the view. */
+  serverDialog?: ServerDialog | undefined
+  onConfirmServerRemove?: () => void
+  onLeaveServerDialog?: () => void
   profileAttemptPending?: boolean
   rows: AuthRow[]
   cursor: number
@@ -76,11 +76,11 @@ export function AuthModal(props: AuthModalProps) {
   // at the screen edge and the prose gives up rows to its controls. Every
   // other view keeps its natural height, so its fields never shrink.
   return (
-    <ModalFrame title={props.localServer !== undefined ? `${AUTH} › ${props.localServer.kind === "add" ? LOCAL_SERVER_COPY.action : "Remove local server"}` : props.disconnect === undefined ? viewTitle(props.view) : `${AUTH} › Disconnect`} width={modalWidth()} maxHeight={props.view.kind === "paid-use-question" && props.disconnect === undefined && props.localServer === undefined ? termHeight() : undefined} onClose={() => props.onClose()} onMouseDown={props.onRenameBlur}>
+    <ModalFrame title={props.serverDialog !== undefined ? `${AUTH} › ${props.serverDialog.kind === "remove" ? "Remove server" : SERVER_COPY.action}` : props.disconnect === undefined ? viewTitle(props.view) : `${AUTH} › Disconnect`} width={modalWidth()} maxHeight={props.view.kind === "paid-use-question" && props.disconnect === undefined && props.serverDialog === undefined ? termHeight() : undefined} onClose={() => props.onClose()} onMouseDown={props.onRenameBlur}>
       <Show when={"ownerLabel" in props.view && props.view.ownerLabel} fallback={<box height={1} flexShrink={0} />}>
         {(label) => <text fg={theme.textMuted} wrapMode="word">{label()}</text>}
       </Show>
-      <Show when={props.localServer} fallback={<Show when={props.disconnect} fallback={<Switch>
+      <Show when={props.serverDialog} fallback={<Show when={props.disconnect} fallback={<Switch>
         <Match when={props.view.kind === "login-question" ? props.view : undefined}>
           {(v) => <LoginQuestionView view={v()} onAnswer={props.onAnswerLoginQuestion} />}
         </Match>
@@ -132,7 +132,7 @@ export function AuthModal(props: AuthModalProps) {
       </Switch>}>
         {(confirmation) => <DisconnectConfirmationView confirmation={confirmation()} onConfirm={props.onConfirmDisconnect ?? (() => {})} onCancel={props.onCancelDisconnect ?? (() => {})} />}
       </Show>}>
-        {(dialog) => <LocalServerDialogView dialog={dialog()} presentation={props.inputPresentation} width={Math.max(1, modalWidth() - 10)} onConfirmRemove={props.onConfirmLocalRemove ?? (() => {})} onCancel={props.onCloseLocalServer ?? (() => {})} />}
+        {(dialog) => <ServerDialogView dialog={dialog()} presentation={props.inputPresentation} width={Math.max(1, modalWidth() - 10)} maxHeight={listMaxHeight()} onConfirmRemove={props.onConfirmServerRemove ?? (() => {})} onLeave={props.onLeaveServerDialog ?? (() => {})} />}
       </Show>
     </ModalFrame>
   )
@@ -167,7 +167,7 @@ function ProviderList(props: { rows: AuthRow[]; cursor: number; maxHeight: numbe
       case "heading": return <HeadingRow label={row.label} first={index() === 0} />
       case "provider-group": return <ProviderGroupRow row={row} />
       case "provider": return <ProviderRow row={row} index={index()} cursor={props.cursor} rowWidth={props.rowWidth} onSelect={props.onSelect} />
-      case "add-local": return <AddLocalRow active={props.cursor === index()} onSelect={() => props.onSelect(index())} />
+      case "add-server": return <AddServerRow active={props.cursor === index()} onSelect={() => props.onSelect(index())} />
       default: return <AccountRow row={row} index={index()} cursor={props.cursor} rowWidth={props.rowWidth} onSelect={props.onSelect} />
     }
   }
@@ -210,10 +210,10 @@ function HeadingRow(props: { label: string; first: boolean }) {
   )
 }
 
-function AddLocalRow(props: { active: boolean; onSelect: () => void }) {
+function AddServerRow(props: { active: boolean; onSelect: () => void }) {
   const { theme } = useTheme()
   return <box selectable={false} backgroundColor={props.active ? theme.backgroundElement : undefined} paddingLeft={2} paddingRight={1} onMouseDown={() => props.onSelect()}>
-    <text fg={props.active ? theme.primary : theme.textMuted} overflow="hidden" wrapMode="none">{`${props.active ? ">" : " "} + ${LOCAL_SERVER_COPY.action}`}</text>
+    <text fg={props.active ? theme.primary : theme.textMuted} overflow="hidden" wrapMode="none">{`${props.active ? ">" : " "} + ${SERVER_COPY.action}`}</text>
   </box>
 }
 
@@ -257,13 +257,18 @@ function providerRowContent(row: Extract<AuthRow, { kind: "provider" }>, active:
   const capabilityStatus = row.capabilityAccount === undefined ? undefined : `usage ${usageStatusLabel(row.capabilityAccount.providerStatus)}`
   const status = capabilityStatus === undefined ? presentation.text : `${presentation.text} · ${capabilityStatus}`
   const statusDisplay = row.saving ? "Saving..." : presentation.tone === "healthy" ? `✓ ${status}` : status
-  const label = truncateToWidth(rawLabel, Math.max(0, rowWidth - displayWidth(cursor) - displayWidth(statusDisplay) - 1))
+  const labelSpace = Math.max(0, rowWidth - displayWidth(cursor) - displayWidth(statusDisplay) - 1)
+  const label = truncateToWidth(rawLabel, labelSpace)
+  const api = serverApiNote(row.option.server)
+  // The server's settings name its API too, so a narrow row gives up the note before the name.
+  const note = api !== undefined && displayWidth(`${rawLabel} · ${api}`) <= labelSpace ? ` · ${api}` : ""
   const statusColor = presentation.tone === "healthy" ? theme.success : presentation.tone === "warning" ? theme.warning : theme.textMuted
-  const pad = Math.max(1, rowWidth - displayWidth(cursor) - displayWidth(label) - displayWidth(statusDisplay))
+  const pad = Math.max(1, rowWidth - displayWidth(cursor) - displayWidth(label) - displayWidth(note) - displayWidth(statusDisplay))
 
   return new StyledText([
     stFg(active ? theme.primary : theme.textMuted)(cursor),
     stFg(theme.text)(label),
+    stFg(theme.textMuted)(note),
     stFg(theme.text)(" ".repeat(pad)),
     stFg(statusColor)(statusDisplay),
   ])
@@ -312,8 +317,10 @@ function ProviderSettingsView(props: { view: Extract<AuthView, { kind: "provider
       ...[props.view.option.attention, target?.account.attention].map((attention) => attention === undefined ? undefined : { label: "Attention", value: attention.message, tone: "warning" as const, wrap: true }),
       props.view.attentionPath === undefined ? undefined : { label: "Authentication file", value: props.view.attentionPath, wrap: true },
     ]
-    if (target === undefined) rows.push(props.view.option.keyHint === undefined ? undefined : { label: "API key", value: props.view.option.keyHint })
-    else {
+    if (target === undefined) {
+      const api = serverApiNote(props.view.option.server)
+      rows.push(api === undefined ? undefined : { label: "API", value: api }, props.view.option.keyHint === undefined ? undefined : { label: "API key", value: props.view.option.keyHint })
+    } else {
       rows.push(target.account.source === "stored_key" ? { label: "API key", value: target.account.identity } : { label: "Account", value: target.account.identity })
       if (target.account.label !== undefined && target.account.label !== "") rows.push({ label: "Label", value: target.account.label })
       if (target.account.enterpriseDomain !== undefined) rows.push({ label: "Enterprise", value: target.account.enterpriseDomain })

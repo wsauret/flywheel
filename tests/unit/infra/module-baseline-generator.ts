@@ -33,7 +33,6 @@ function runtimeToolManifest(tool: AdvertisedTool) {
     execution: tool.execution ?? { mode: "foreground", traceKind: "tool" },
     deferUntilAssistantCommitted: tool.deferUntilAssistantCommitted ?? false,
     isConcurrencySafe: typeof tool.isConcurrencySafe === "boolean" ? tool.isConcurrencySafe : "dynamic",
-    hasReservedPaths: tool.reservedPaths !== undefined,
     uncappedOutput: tool.uncappedOutput ?? false,
     validatesOwnInput: tool.validatesOwnInput ?? false,
     unboundedDuration: tool.unboundedDuration ?? false,

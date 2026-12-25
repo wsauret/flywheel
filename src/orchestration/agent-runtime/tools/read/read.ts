@@ -5,15 +5,15 @@
  * `infra/substrate/output/tools/displays/read.ts`.
  */
 
-import { createReadStream, statSync } from "node:fs";
-import { readFile } from "node:fs/promises";
+import { createReadStream } from "node:fs";
+import { readFile, stat } from "node:fs/promises";
 import { extname } from "node:path";
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js";
 import { errnoCode } from "../../../../infra/platform/files/system-error.js";
 import { Log } from "../../../../infra/diagnostics/log.js";
-import { canonicalMutationPath } from "../../../../infra/process/locks/file-mutation-queue.js";
+import { resolveCanonicalMutationPath } from "../../../../infra/process/locks/file-mutation-queue.js";
 import type { LineRange as LedgerLineRange } from "../files/file-read-ledger.js";
-import { executePathBatch, hasKind, inputPath, missingPathHint, prepareReadOnlyPathInput, resolveToolPath } from "../files/tool-paths.js";
+import { executePathBatch, hasKind, inputPath, missingPathHint, prepareReadOnlyPathInput, toolPathOf } from "../files/tool-paths.js";
 import { listDefinition } from "../search/list.js";
 import { searchDefinition } from "../search/search.js";
 import { prepareSearchPathInput } from "../search/search-paths.js";
@@ -71,7 +71,7 @@ type ResolvedReadInput = {
   rawPath: string;
 };
 
-function resolveReadInput(input: RuntimeToolInput, context: ToolContext): { error: ToolResult } | ResolvedReadInput {
+async function resolveReadInput(input: RuntimeToolInput, context: ToolContext): Promise<{ error: ToolResult } | ResolvedReadInput> {
   // Belt for direct execute() callers; dispatched calls are pre-validated in tool-dispatch.
   const rawPath = input.path;
   if (typeof rawPath !== "string") {
@@ -90,7 +90,7 @@ function resolveReadInput(input: RuntimeToolInput, context: ToolContext): { erro
   if (hasSymbol && hasMap) {
     return { error: { content: "Parameters 'symbol' and 'map' are mutually exclusive.", outcome: "error" } };
   }
-  const resolvedPath = resolveToolPath(context.executionCwd, cleanPath);
+  const resolvedPath = await toolPathOf(context, cleanPath);
 
   let offset: number;
   let limit: number;
@@ -145,7 +145,7 @@ function coverageRecorder(context: ToolContext, resolvedPath: string, sha256: st
   const ledger = context.readLedger;
   if (!ledger) return async () => {};
   return async (coverage) => ledger.recordRead(
-    canonicalMutationPath(resolvedPath),
+    await resolveCanonicalMutationPath(resolvedPath),
     sha256,
     coverage,
     await context.projectionReader?.capturePosition() ?? 0,
@@ -298,9 +298,10 @@ function fileByteStream(path: string): ReadableStream<Uint8Array> {
 
 /** Stats the file, so a missing file fails before any content is read. Text
  *  reads stream unless a structural parse needs the whole snapshot. */
-function openFile(path: string): ReadableFile {
+async function openFile(path: string): Promise<ReadableFile> {
+  const { size } = await stat(path);
   return {
-    size: statSync(path).size,
+    size,
     arrayBuffer: async () => Uint8Array.from(await readFile(path)).buffer,
     stream: () => fileByteStream(path),
   };
@@ -319,7 +320,7 @@ export async function readImage(filePath: string, cwd: string): Promise<ToolResu
     };
   }
 
-  const file = openFile(filePath);
+  const file = await openFile(filePath);
 
   if (file.size > MAX_IMAGE_BYTES) {
     return {
@@ -446,7 +447,7 @@ async function readText(
   page: PageOptions,
   options: { map: boolean; symbol: string | undefined; summarize: boolean; signal: AbortSignal | undefined },
 ): Promise<ToolResult> {
-  const file = openFile(filePath);
+  const file = await openFile(filePath);
   const supportsStructure = detectTreeSitterLanguage(filePath) !== null;
   const range = options.symbol
     ? { startLine: 1, endLine: DEFAULT_LINE_LIMIT }
@@ -507,7 +508,7 @@ async function readTextMultiRange(
   page: PageOptions,
   signal: AbortSignal | undefined,
 ): Promise<ToolResult> {
-  const file = openFile(filePath);
+  const file = await openFile(filePath);
   const { windows, totalLines, sha256, binary } = await readTextWindows(file.stream(), ranges, signal);
   const seen = record(sha256);
 
@@ -676,12 +677,12 @@ function createReadDefinition(options?: ReadDefinitionOptions): RuntimeTool {
       }
       if (typeof input.path === "string") {
         const directory = splitPathAndSel(input.path).path;
-        if (hasKind(resolveToolPath(context.executionCwd, directory), "directory")) {
+        if (await hasKind(await toolPathOf(context, directory), "directory")) {
           const result = await listDefinition.execute({ path: directory, offset: input.offset, limit: input.limit }, context);
           return { ...result, content: `[Path '${directory}' is a directory; listed its contents instead.]\n${result.content}` };
         }
       }
-      const resolved = resolveReadInput(input, context);
+      const resolved = await resolveReadInput(input, context);
       if ("error" in resolved) return resolved.error;
 
       const { resolvedPath, ext, offset, limit, hasMap, symbol, raw, multiRanges, rawPath, summarize } = resolved;

@@ -127,9 +127,9 @@ describe("file mutation recovery", () => {
       const path = join(root, "same.txt")
       writeFileSync(path, "same")
       const first = await prepare(writer, path, "same", "same")
-      await settleFileMutation(context(writer), first, readBackProof(path))
+      await settleFileMutation(context(writer), first, await readBackProof(path))
       const second = await prepare(writer, path, "same", "same")
-      await settleFileMutation(context(writer), second, readBackProof(path))
+      await settleFileMutation(context(writer), second, await readBackProof(path))
 
       const changed = mutationFacts(store, sessionId).filter((fact) => fact.type === "file.changed")
       expect(first.mutationId).not.toBe(second.mutationId)
@@ -151,13 +151,13 @@ describe("file mutation recovery", () => {
 
       expect(store.readInFlight(sessionId, "file.mutation")).toHaveLength(1)
       publishReplacement(firstPath, "after")
-      await settleFileMutation(context(writer), first, readBackProof(firstPath))
+      await settleFileMutation(context(writer), first, await readBackProof(firstPath))
       const advanced = await loadSessionPendingFileMutations(store, sessionId)
       expect(advanced.operations.map(({ cell }) => cell.cursor)).toEqual([1])
       expect((await pendingEvidence(store, sessionId)).map(({ mutationId }) => mutationId)).toEqual([second.mutationId])
 
       publishReplacement(secondPath, "after")
-      await settleFileMutation(context(writer), second, readBackProof(secondPath))
+      await settleFileMutation(context(writer), second, await readBackProof(secondPath))
       expect(store.readInFlight(sessionId, "file.mutation")).toEqual([])
       expect(await reconcilePendingFileMutations({ sessionId, store, writer: asAsyncEventWriter(store) })).toEqual([])
       expect(mutationFacts(store, sessionId)).toMatchObject([
@@ -218,7 +218,7 @@ describe("file mutation recovery", () => {
   it("settles an absent nested add as indeterminate when publication may have created parents", async () => {
     await withStore(async ({ root, store, writer, sessionId }) => {
       const path = join(root, "missing", "nested.txt")
-      const authority = RetainedFileEditAuthority.admitWritable(path)
+      const authority = await RetainedFileEditAuthority.admitWritable(path)
       try {
         const [prepared] = await prepareFileMutationOperation(context(writer), [{
           change: { path, displayPath: path, changeKind: "created", beforeContent: null, afterContent: "after" },
@@ -241,7 +241,7 @@ describe("file mutation recovery", () => {
     await withStore(async ({ root, store, writer, sessionId }) => {
       const path = join(root, "changed-dacl.txt")
       writeFileSync(path, "before")
-      const authority = RetainedFileEditAuthority.admit(path)
+      const authority = await RetainedFileEditAuthority.admit(path)
       try {
         await prepareFileMutationOperation(context(writer), [{
           change: {

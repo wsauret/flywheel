@@ -3,11 +3,15 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 
-import { healMissingPathInput, missingPathHint, prepareReadOnlyPathInput, resolveToolPath, sessionPathInput } from "../../../../../../src/orchestration/agent-runtime/tools/files/tool-paths.js";
+import { healMissingPathInput, missingPathHint, prepareReadOnlyPathInput, prepareSessionPathInput, resolveToolPath, sessionPathInput, toolPathOf } from "../../../../../../src/orchestration/agent-runtime/tools/files/tool-paths.js";
 import * as ripgrep from "../../../../../../src/orchestration/agent-runtime/tools/files/ripgrep.js";
+import { temporaryDirectories } from "../../../../../helpers/directories.js";
 import type { ToolAdmissionContext } from "../../../../../../src/orchestration/agent-runtime/tools/types.js";
 
-describe("resolveToolPath", () => {
+describe.each([
+  ["resolveToolPath", async (cwd: string, rawPath: string) => resolveToolPath(cwd, rawPath)],
+  ["toolPathOf", (executionCwd: string, rawPath: string) => toolPathOf({ executionCwd }, rawPath)],
+])("%s", (_name, read) => {
   let tmpDir: string;
 
   beforeEach(() => {
@@ -18,48 +22,76 @@ describe("resolveToolPath", () => {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 
-  it("unescapes other shell metacharacters in dragged paths", () => {
+  it("unescapes other shell metacharacters in dragged paths", async () => {
     const real = path.join(tmpDir, "report (final) [v2].txt");
     fs.writeFileSync(real, "x");
     const dragged = path.join(tmpDir, "report\\ \\(final\\)\\ \\[v2\\].txt");
-    expect(resolveToolPath(tmpDir, dragged)).toBe(real);
+    expect(await read(tmpDir, dragged)).toBe(real);
   });
 
   // A backslash is a path separator on Windows, so no file there can carry one
   // in its name and this premise cannot be staged.
-  it.skipIf(process.platform === "win32")("leaves a legitimately backslashed filename untouched when it exists", () => {
+  it.skipIf(process.platform === "win32")("leaves a legitimately backslashed filename untouched when it exists", async () => {
     const literal = path.join(tmpDir, "weird\\ name.txt");
     fs.writeFileSync(literal, "x");
-    expect(resolveToolPath(tmpDir, literal)).toBe(path.resolve(literal));
+    expect(await read(tmpDir, literal)).toBe(path.resolve(literal));
   });
 
-  it("returns the literal resolution when neither variant exists", () => {
+  it("returns the literal resolution when neither variant exists", async () => {
     const missing = path.join(tmpDir, "nope\\ here.txt");
-    expect(resolveToolPath(tmpDir, missing)).toBe(path.resolve(missing));
+    expect(await read(tmpDir, missing)).toBe(path.resolve(missing));
   });
 
-  it("reads a leading tilde as the home directory unless the path exists as written", () => {
-    expect(resolveToolPath(tmpDir, "~")).toBe(os.homedir());
-    expect(resolveToolPath(tmpDir, "~/file.txt")).toBe(path.join(os.homedir(), "file.txt"));
-    expect(resolveToolPath(tmpDir, "~//file.txt")).toBe(path.join(os.homedir(), "file.txt"));
+  it("reads a leading tilde as the home directory unless the path exists as written", async () => {
+    expect(await read(tmpDir, "~")).toBe(os.homedir());
+    expect(await read(tmpDir, "~/file.txt")).toBe(path.join(os.homedir(), "file.txt"));
+    expect(await read(tmpDir, "~//file.txt")).toBe(path.join(os.homedir(), "file.txt"));
     fs.writeFileSync(path.join(tmpDir, "file.txt"), "beside a missing ~");
-    expect(resolveToolPath(tmpDir, "~/../file.txt")).toBe(path.resolve(os.homedir(), "..", "file.txt"));
+    expect(await read(tmpDir, "~/../file.txt")).toBe(path.resolve(os.homedir(), "..", "file.txt"));
     fs.mkdirSync(path.join(tmpDir, "~"));
     fs.writeFileSync(path.join(tmpDir, "~", "file.txt"), "not home");
-    expect(resolveToolPath(tmpDir, "~")).toBe(path.join(tmpDir, "~"));
-    expect(resolveToolPath(tmpDir, "~/file.txt")).toBe(path.join(tmpDir, "~", "file.txt"));
+    expect(await read(tmpDir, "~")).toBe(path.join(tmpDir, "~"));
+    expect(await read(tmpDir, "~/file.txt")).toBe(path.join(tmpDir, "~", "file.txt"));
   });
 
-  it("recovers Unicode spaces in directories and filenames only while the match is unique", () => {
+  it("recovers Unicode spaces in directories and filenames only while the match is unique", async () => {
     const directory = path.join(tmpDir, "Visual\u202FAssets");
     fs.mkdirSync(directory);
     const real = path.join(directory, "Screenshot 2026-09-22 at 12.24.53\u202FPM.png");
     const requested = path.join(tmpDir, "Visual Assets", "Screenshot 2026-09-22 at 12.24.53 PM.png");
     fs.writeFileSync(real, "img");
-    expect(resolveToolPath(tmpDir, requested)).toBe(real);
+    expect(await read(tmpDir, requested)).toBe(real);
 
     fs.writeFileSync(path.join(directory, "Screenshot 2026-09-22 at 12.24.53\u00A0PM.png"), "no-break");
-    expect(resolveToolPath(tmpDir, requested)).toBe(requested);
+    expect(await read(tmpDir, requested)).toBe(requested);
+  });
+
+  it("keeps every folder that exists as written, and respells only below it", async () => {
+    fs.mkdirSync(path.join(tmpDir, "My Notes"));
+    fs.mkdirSync(path.join(tmpDir, "My\u00A0Notes"));
+    fs.mkdirSync(path.join(tmpDir, "Old\u202FNotes", "plain"), { recursive: true });
+    fs.writeFileSync(path.join(tmpDir, "My\u00A0Notes", "a b.txt"), "other folder");
+    fs.writeFileSync(path.join(tmpDir, "Old\u202FNotes", "plain", "a\u00A0b.txt"), "x");
+    // The exact folder holds no such file, and the respelled folder never takes its place.
+    expect(await read(tmpDir, "My Notes/a b.txt")).toBe(path.join(tmpDir, "My Notes", "a b.txt"));
+    expect(await read(tmpDir, "Old Notes/plain/a b.txt")).toBe(path.join(tmpDir, "Old\u202FNotes", "plain", "a\u00A0b.txt"));
+    expect(await read(tmpDir, "Old Notes/missing/a b.txt")).toBe(path.join(tmpDir, "Old Notes", "missing", "a b.txt"));
+  });
+});
+
+describe("the cost of a path reading", () => {
+  const temporaryDirectory = temporaryDirectories();
+
+  it("asks the file system nothing for a path with one reading, and does not walk down from the root for another", () => {
+    const folder = path.join(temporaryDirectory("tool-paths-cost-"), "one", "two", "three", "four");
+    fs.mkdirSync(folder, { recursive: true });
+    using asked = spyOn(fs, "existsSync");
+    using listed = spyOn(fs, "readdirSync");
+    expect(resolveToolPath(folder, "new.txt")).toBe(path.join(folder, "new.txt"));
+    expect(asked).not.toHaveBeenCalled();
+    expect(resolveToolPath(folder, "new file.txt")).toBe(path.join(folder, "new file.txt"));
+    expect(asked.mock.calls.map(([target]) => target)).toEqual([path.join(folder, "new file.txt"), folder]);
+    expect(listed).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -302,12 +334,15 @@ describe("session-relative paths", () => {
     expect(await healMissingPathInput({ path: "scratch/notes/plan.md" }, { executionCwd: project }, "file")).toEqual({});
   });
 
-  it("places a new file in session scratch only when the project has no scratch entry", () => {
-    const repaired = sessionPathInput({ path: "scratch/workflows/draft.workflow.yaml", content: "x" }, scope, "new-file");
+  it.each([
+    ["sessionPathInput", async (...call: Parameters<typeof sessionPathInput>) => sessionPathInput(...call)],
+    ["prepareSessionPathInput", (...call: Parameters<typeof sessionPathInput>) => prepareSessionPathInput(...call)],
+  ])("%s places a new file in session scratch only when the project has no scratch entry", async (_name, prepare) => {
+    const repaired = await prepare({ path: "scratch/workflows/draft.workflow.yaml", content: "x" }, scope, "new-file");
     expect(repaired.repair?.input).toEqual({ path: path.join(sessionDir, "scratch", "workflows", "draft.workflow.yaml"), content: "x" });
 
     fs.mkdirSync(path.join(project, "scratch"));
-    expect(sessionPathInput({ path: "scratch/workflows/draft.workflow.yaml", content: "x" }, scope, "new-file")).toEqual({});
+    expect(await prepare({ path: "scratch/workflows/draft.workflow.yaml", content: "x" }, scope, "new-file")).toEqual({});
   });
 
   it("leaves absolute paths and paths outside scratch alone", () => {

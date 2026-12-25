@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { CatalogModelOffering } from "../../../../../../src/infra/providers/catalog-model-offering.js";
 import type { ModelPricing } from "../../../../../../src/infra/providers/llm/models/models.js";
-import { enrichProviderModelInfo, fillCatalogRouteModelInfos, providerModelInfo, sharedModelInfos } from "../../../../../../src/infra/providers/llm/catalog/provider-model-info.js";
+import { enrichProviderModelInfo, fillCatalogRouteModelInfos, providerModelInfo, sharedModelInfos, withConfiguredFacts } from "../../../../../../src/infra/providers/llm/catalog/provider-model-info.js";
 import { modelInfo } from "../../../../../helpers/model-tier-fixtures.js";
 
 const priced = (provider: string, input: number, output: number): ModelPricing => ({
@@ -81,5 +81,31 @@ describe("shared model metadata", () => {
       reasoningEfforts: ["low", "max"],
     });
     expect(filled.get("unknown")).toEqual([offering("unknown")]);
+  });
+});
+
+describe("facts that a config entry states", () => {
+  const known = modelInfo("openai", "gpt-next", "gpt", 2, 10, "2026-09-22", { reasoning: true, reasoningEfforts: ["low", "high"], contextLimit: 400_000, totalContextLimit: 400_000, outputLimit: 64_000 });
+  const shared = { contextLimit: 32_000, outputLimit: 8_000, efforts: ["medium"] as const };
+
+  test("the facts of one model win over models.dev, and those of all models fill only what no source knows", () => {
+    expect(withConfiguredFacts(known, {}, shared)).toMatchObject({ contextLimit: 400_000, totalContextLimit: 400_000, outputLimit: 64_000, reasoningEfforts: ["low", "high"] });
+    // The window bounds the prompt and the answer, so a stated window replaces both.
+    expect(withConfiguredFacts(known, { contextLimit: 16_000, efforts: [] }, shared)).toMatchObject({ contextLimit: 16_000, totalContextLimit: 16_000, outputLimit: 64_000, reasoning: false, reasoningEfforts: [] });
+    expect(withConfiguredFacts(providerModelInfo({ provider: "corp", id: "alias" }), { outputLimit: 4_000 }, shared)).toMatchObject({ contextLimit: 32_000, totalContextLimit: 32_000, outputLimit: 4_000, reasoning: true, reasoningEfforts: ["medium"] });
+  });
+
+  test("a model that a source says takes no effort keeps none, and one with no known efforts takes the entry's", () => {
+    const { reasoningEfforts: _unstated, ...reasoner } = known;
+    expect(withConfiguredFacts({ ...known, reasoning: false, reasoningEfforts: [] }, {}, shared).reasoning).toBe(false);
+    expect(withConfiguredFacts(reasoner, {}, shared).reasoningEfforts).toEqual(["medium"]);
+    expect(withConfiguredFacts(reasoner, {}, { efforts: [] }).reasoning).toBe(false);
+  });
+
+  test("a context window alone states no output limit and no shared budget, as before entries could state one", () => {
+    const info = withConfiguredFacts(providerModelInfo({ provider: "corp", id: "alias" }), {}, { contextLimit: 32_000 });
+    expect(info.contextLimit).toBe(32_000);
+    expect(info).not.toHaveProperty("outputLimit");
+    expect(info).not.toHaveProperty("totalContextLimit");
   });
 });

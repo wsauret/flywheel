@@ -11,6 +11,7 @@ import { TOOL_MCP_PREFIX } from "../../../../../../src/orchestration/modules/pro
 import { cliView } from "../../../../../../src/orchestration/modules/provider-claude-agent-sdk/cli-view.js";
 import { createToolGate } from "../../../../../../src/orchestration/modules/provider-claude-agent-sdk/query/tool-gate.js";
 import { openingEnvironmentReminder, originsOf } from "../_bridge-harness.js";
+import { BINDING, hostedConfig, hostedRequest, TREE, unused } from "./_hosted-agent-fixtures.js";
 import type { BridgeRequest } from "../../../../../../src/orchestration/modules/provider-claude-agent-sdk/cli-view.js";
 import { createHostedAgent, type HostedAgentConfig } from "../../../../../../src/orchestration/modules/provider-claude-agent-sdk/agent-host/agent-bridge.js";
 import { agentFilePath } from "../../../../../../src/orchestration/modules/provider-claude-agent-sdk/agent-host/agent-file.js";
@@ -21,16 +22,12 @@ import { releaseLiveBridges, resumeLiveBridges } from "../../../../../../src/orc
 import { hostKey, processAgentHosts, type HostRegistry } from "../../../../../../src/orchestration/modules/provider-claude-agent-sdk/agent-host/host-registry.js";
 import type { AgentHost } from "../../../../../../src/orchestration/modules/provider-claude-agent-sdk/agent-host/host.js";
 import { temporaryDirectories } from "../../../../../helpers/directories.js";
-import { holdSharedTree } from "../../../../../../src/orchestration/agent-runtime/request/shared-tree.js";
-import { composeFirstPartyModules } from "../../../../../../src/orchestration/module-contract/module-composition.js";
 import { silentVersions } from "../../../../../../src/orchestration/modules/provider-claude-agent-sdk/engine/stderr-signals.js";
 import { LlmStreamError } from "../../../../../../src/orchestration/agent-runtime/llm/errors.js";
 
 const directory = temporaryDirectories();
 // A case that leases from the hosts of this process leaves no host there.
 afterEach(() => processAgentHosts.drain());
-/** The chat tree of every agent of this suite, which the suite holds while it runs. */
-const TREE = holdSharedTree("tree", () => ({ modules: composeFirstPartyModules(), shellWriteGuard: true, allowPersistentProcesses: false, disabledTypes: [] })).tree;
 
 /** The fields of an agent file row that the drift test reads. */
 const AgentFileRow = Schema.Struct({
@@ -45,11 +42,6 @@ const AgentFileRow = Schema.Struct({
 function environment(cwd: string): string {
   return openingEnvironmentReminder({ kind: "environment", workingDirectory: cwd, isWorktree: false, isGitRepo: false, platform: "darwin", shell: "zsh", osVersion: "Darwin 25.3.0" });
 }
-
-const unused = (): never => { throw new Error("the bridge stops at the host it leased"); };
-
-/** The binding of a request admitted for the standard window, with no lineup. */
-const BINDING = { lineup: [], contextLimit: 200_000, eligibilityRevision: undefined };
 
 const LOOKUP = { name: "lookup", description: "Looks a key up.", input_schema: { type: "object", properties: { key: { type: "string" } }, required: ["key"] } };
 /** The tool names that a hosted client sends: each under the runtime MCP prefix, as its engine declares them. */
@@ -250,6 +242,13 @@ describe("a hosted agent's anticipated request", () => {
     expect(await agent.operationsFor(BINDING).anticipate?.(gone, { origins: originsOf(gone), sharedHost: true })).toBeUndefined();
     await agent.close("lifetime-end");
     await owner.close();
+
+    // A host of that place which runs already needs no directory, so the anticipation claims it.
+    const { registry, leases } = leaseRecorder(fakeHost().host);
+    const second = createHostedAgent({ ...hostedConfig(registry), projectRoot: directory("hosted-project-") });
+    expect(await second.operationsFor(BINDING).anticipate?.(gone, { origins: originsOf(gone), sharedHost: true })).toBeDefined();
+    expect(leases).toHaveLength(1);
+    await second.close("lifetime-end");
   });
 
   test.each([
@@ -312,20 +311,6 @@ function watchDemand() {
   const scope = Scope.makeUnsafe("sequential");
   const demand: ProviderDemand = { scope, stale: () => { stale += 1; } };
   return { demand, stale: () => stale, close: () => Effect.runPromise(Scope.close(scope, Exit.void)) };
-}
-
-function hostedConfig(registry: HostRegistry): HostedAgentConfig {
-  return {
-    registry, launchHost: unused, configDir: "/scratch", tree: TREE, login: "login", projectRoot: tmpdir(), wireModelId: "claude-sonnet-5-5", recordModelRefusal: () => {},
-    markQuotaExhausted: unused, extraUsage: "refuse", reportsExtraUsage: () => false, accountEmail: () => undefined, engineShell: () => undefined, onExtraUsageStop: () => {}, recordUsage: () => {}, recordOutcome: () => {}, ownEngine: unused, silentVersions: silentVersions(),
-  };
-}
-
-function hostedRequest(text: string, maxTokens = 64_000): BridgeRequest {
-  return {
-    model: "claude-sonnet-5-5", max_tokens: maxTokens, stream: true, thinking: { type: "adaptive" }, output_config: { effort: "low" }, system: [{ type: "text", text: "You review one claim." }],
-    messages: [{ role: "user", content: [{ type: "text", text }, { type: "text", text: DISPATCH_TEXT }] }],
-  };
 }
 
 describe("a hosted agent's request that its consumer leaves", () => {

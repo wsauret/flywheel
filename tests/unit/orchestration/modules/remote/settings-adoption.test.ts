@@ -20,7 +20,7 @@ auto_install = false
 max_invocations = 7
 [custom_providers.acme]
 base_url = "https://models.example.test/v1"
-models = ["m1", "m2"]
+models = ["m1", { id = "m2", output_limit = 16000, efforts = ["low"] }]
 [custom_providers.tunnel]
 base_url = "http://127.0.0.1:9000/v1"
 [local_providers.ollama]
@@ -58,7 +58,7 @@ keep_awake = false
       theme: "aura",
       updates: { auto_install: false },
       budget: { max_invocations: 7 },
-      custom_providers: { acme: { base_url: "https://models.example.test/v1", models: ["m1", "m2"] } },
+      custom_providers: { acme: { base_url: "https://models.example.test/v1", models: ["m1", { id: "m2", output_limit: 16_000, efforts: ["low"] }] } },
       local_providers: { shared: { base_url: "http://models.lan:8000/v1" } },
       profiles: { office: { allow_training_routes: true, roles: { "workflow-agent": { model: "m1", effort: "high" } } } },
       subscription_usage: { profiles: { office: { alert_thresholds: [50, 90] } } },

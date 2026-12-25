@@ -132,9 +132,10 @@ export function mountProviderBrowserLogin(deviceCode?: { readonly userCode?: str
 }, prompt?: RuntimeAuthLoginPrompt, paidUse?: {
   readonly consent: SubscriptionSpendConsentView
   readonly response: () => Promise<SubscriptionSpendConsentMutationResult>
-}, renameResponse?: () => Promise<MutationResult<Extract<FrontendMutation, { readonly type: "auth.account.rename" }>>>, localServer?: {
+}, renameResponse?: () => Promise<MutationResult<Extract<FrontendMutation, { readonly type: "auth.account.rename" }>>>, server?: {
   readonly suggestion: string | null
-  readonly add: () => MutationResult<Extract<FrontendMutation, { readonly type: "auth.local.add" }>> | Promise<MutationResult<Extract<FrontendMutation, { readonly type: "auth.local.add" }>>>
+  /** Gets the key unwrapped, because only the module that wrapped it can read it. */
+  readonly add: (address: string, key: string | undefined) => MutationResult<Extract<FrontendMutation, { readonly type: "auth.server.add" }>> | Promise<MutationResult<Extract<FrontendMutation, { readonly type: "auth.server.add" }>>>
 }) {
   return createRoot((disposeRoot) => {
     const root = createElement("root")
@@ -169,7 +170,7 @@ export function mountProviderBrowserLogin(deviceCode?: { readonly userCode?: str
       sheetFocus: focus,
       confirm: async (request) => { confirmations.push(request); return true },
       connection: fakeRuntimeConnection({
-        queries: { localProviderSuggestion: async () => ({ address: localServer?.suggestion ?? null }) },
+        queries: { serverSuggestion: async () => ({ address: server?.suggestion ?? null }) },
         onDispatch: (mutation) => { mutations.push(mutation) },
         mutations: {
           "subscription_spend_consent.save": () => {
@@ -188,8 +189,8 @@ export function mountProviderBrowserLogin(deviceCode?: { readonly userCode?: str
             return { kind: "browser", operationId: "browser-operation", providerId: "chatgpt", authorizeUri: "https://provider.example/authorize" }
           },
           "auth.account.disconnect": () => ({ ok: true }),
-          "auth.local.add": () => localServer?.add() ?? { ok: false, error: "Unexpected mutation: auth.local.add" },
-          "auth.local.remove": () => ({ ok: true }),
+          "auth.server.add": (mutation) => server?.add(mutation.address, mutation.apiKey === undefined ? undefined : Redacted.value(mutation.apiKey)) ?? { ok: false, error: "Unexpected mutation: auth.server.add" },
+          "auth.server.remove": () => ({ ok: true }),
           "auth.account.rename": () => renameResponse ? renameResponse() : { ok: true },
           "auth.login.answer": (mutation) => {
             if (mutation.answer === "confirm") return { kind: "completed", providerId: "chatgpt" }
@@ -281,12 +282,12 @@ export function mountProviderBrowserLogin(deviceCode?: { readonly userCode?: str
       typePromptAnswer(value: string): void {
         invoke(find("input", prompt?.message), "onInput", { currentTarget: { value } })
       },
-      /** Types into the Add local server field. */
+      /** Types into the address field of Add server. */
       typeServerAddress(value: string): void {
         invoke(find("input", "Server address"), "onInput", { currentTarget: { value } })
       },
       serverAddress: () => find("input", "Server address").properties.value,
-      serverAddressDisabled: () => find("input", "Server address").properties.disabled === true,
+      field: (label: string) => find("input", label),
       buttonDisabled: (label: string) => nodes(root).find((node) => node.tag === "button" && textContent(node) === label)?.properties.disabled === true,
       typeCompletion(value: string): void {
         invoke(find("input", BROWSER_LOGIN_COPY.placeholder), "onInput", { currentTarget: { value } })

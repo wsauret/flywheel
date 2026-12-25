@@ -28,7 +28,7 @@ import { normalizeProviderAttemptFailure } from "../../stream/provider-failure.j
 import { invokeProviderAttempt, normalizeProviderAttemptIterator } from "../../stream/provider-attempt-boundary.js";
 import { yieldOpenAIReasoningItem } from "./openai-reasoning-events.js";
 import { canonicalToolCallId } from "../../conversions/provider-id.js";
-import type { ConnectedClient, LLMClient, ProviderStreamEvent, StreamOptions } from "../../types.js";
+import type { ConnectedClient, LLMClient, ProviderStreamEvent, StreamOptions, ToolPresentation } from "../../types.js";
 const log = Log.create({ service: "llm-openai" });
 
 interface UnknownFields { [key: string]: unknown }
@@ -49,6 +49,8 @@ export async function createOpenAIAdapter(
     /** Captured ChatGPT compatibility. Null states that admission found no listed models. */
     availableModels?: ReadonlySet<string> | null;
     extraHeaders?: (options: StreamOptions) => StringFields | Promise<StringFields>;
+    /** The tool form of a route whose model names say nothing about the model. Absent, the model decides. */
+    toolPresentation?: ToolPresentation;
     /** The availability binding every observation this adapter makes is folded
      *  into: ChatGPT usage headers, ChatGPT terminal frames, and Copilot's
      *  billed totals. The composition root injects the binding that request
@@ -80,7 +82,7 @@ export async function createOpenAIAdapter(
       accessProvider,
       modelFamily: "openai",
       model: defaultModel,
-      toolPresentation: responsesToolPresentation(defaultModel),
+      toolPresentation: overrides.toolPresentation ?? responsesToolPresentation(defaultModel),
       get availableModels() {
         return availableModels;
       },
@@ -100,7 +102,7 @@ export async function createOpenAIAdapter(
           log.warn(`Model ${model} does not support reasoning - proceeding without reasoning`);
         }
 
-        const descriptor = prepareOpenAIResponsesRequest({ accessProvider, model, wireModel: overrides.wireModelId, info, isChatGPT, options });
+        const descriptor = prepareOpenAIResponsesRequest({ accessProvider, model, wireModel: overrides.wireModelId, info, isChatGPT, toolPresentation: overrides.toolPresentation, options });
         const servedTierOf = (reported: string | undefined) => openAIServedTier(descriptor.params.service_tier ?? undefined, reported, isChatGPT);
         if (chatGPTTokenAccessor) {
           await chatGPTTokenAccessor.fresh({ signal: options.signal, caller: "model request" });

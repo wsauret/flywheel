@@ -1,6 +1,6 @@
 import type { ProviderModelChoice } from "../../../protocol/client/auth/provider-account-copy.js"
 import type { CredentialProviderId } from "../../../infra/providers/auth/store/auth-store-types.js"
-import type { AuthFileAttention, AuthProviderAccountStatus, AuthProviderAttention, AuthProviderSource, AuthProviderStatus, RuntimeAuthProfileView, RuntimeAuthLoginQuestion } from "../../../protocol/auth/auth-status-protocol-types.js"
+import type { AuthFileAttention, AuthProviderAccountStatus, AuthProviderAttention, AuthProviderSource, AuthProviderStatus, AuthServerEntry, RuntimeAuthProfileView, RuntimeAuthLoginQuestion } from "../../../protocol/auth/auth-status-protocol-types.js"
 import type { AuthProfileScopeLabel } from "../../hooks/overlays/modals/profile/auth-profile-selection.js"
 import type { RuntimeAuthProfileWriteScope } from "../../../protocol/auth/auth-profile-selection-protocol-types.js"
 import type { ProviderCatalogDiscovery, ProviderModelRow, ProviderModelTarget, ProviderModelView } from "../../../protocol/auth/provider-model-preference-protocol-types.js"
@@ -25,8 +25,8 @@ export interface ProviderOption {
   accounts: readonly AuthProviderAccountStatus[]
   capabilityAccounts: readonly SubscriptionCapabilityAccount[]
   detail?: string
-  /** The [local_providers] entry that the row shows, which d removes. */
-  localProviderId?: string
+  /** The flywheel.toml entry that the row shows. */
+  server?: AuthServerEntry
   keyHint?: string
   keyPrefix?: string
   catalog?: ProviderCatalogDiscovery
@@ -34,11 +34,15 @@ export interface ProviderOption {
   freeRoutes?: { readonly enabled: boolean; readonly eligibilityRevision: number }
 }
 
-/** The Add local server field, or the question before a [local_providers] entry is removed. Like a Disconnect, it
- *  covers the list without replacing it, so closing it returns to the same row. */
-export type LocalServerDialog =
-  | { readonly kind: "add"; readonly phase: "searching" | "ready" | "checking"; readonly found: boolean; readonly error?: string }
-  | { readonly kind: "remove"; readonly id: string; readonly label: string; readonly removing: boolean; readonly error?: string }
+/** One step of Add server, or the question before a server's entry is removed. Like a Disconnect, it covers the list
+ *  without replacing it, so closing it returns to the list. */
+export type ServerDialog =
+  | { readonly kind: "address"; readonly phase: "searching" | "ready" | "checking"; readonly found: boolean; readonly error?: string }
+  /** The server at `address` asks for a key, which goes into `profile`. The first request for a key is an answer to act
+   *  on; a later one is a problem with the key that was sent. */
+  | { readonly kind: "key"; readonly address: string; readonly profile: { readonly id: string; readonly displayName: string }; readonly checking: boolean; readonly answer?: { readonly text: string; readonly problem: boolean } }
+  | { readonly kind: "added"; readonly id: string; readonly baseUrl: string; readonly models: readonly string[] }
+  | { readonly kind: "remove"; readonly server: Pick<AuthServerEntry, "id" | "section">; readonly label: string; readonly removing: boolean; readonly error?: string }
 
 /** A Disconnect target resolved against the published providers. */
 export interface DisconnectConfirmation {
@@ -53,8 +57,8 @@ export type AuthRow =
   | { kind: "provider-group"; option: ProviderOption }
   | { kind: "provider"; option: ProviderOption; capabilityAccount?: SubscriptionCapabilityAccount; saving?: boolean }
   | { kind: "account"; option: ProviderOption; account: AuthProviderAccountStatus; capabilityAccount?: SubscriptionCapabilityAccount; saving?: boolean }
-  /** Opens the Add local server field; it ends the model providers. */
-  | { kind: "add-local" }
+  /** Opens Add server; it ends the model providers. */
+  | { kind: "add-server" }
 
 export type ProviderSettingsTarget =
   | { readonly kind: "provider"; readonly modelTarget: ProviderModelTarget }
@@ -134,7 +138,7 @@ export function buildProviderOptions(statuses: readonly AuthProviderStatus[], co
     accounts: status.accounts,
     capabilityAccounts: consent?.kind === "available" ? (consent.accounts ?? []).filter((account) => account.providerId === status.providerId) : [],
     ...(status.detail === undefined ? {} : { detail: status.detail }),
-    ...(status.localProviderId === undefined ? {} : { localProviderId: status.localProviderId }),
+    ...(status.server === undefined ? {} : { server: status.server }),
     ...(status.keyHint === undefined ? {} : { keyHint: status.keyHint }),
     ...(status.keyPrefix === undefined ? {} : { keyPrefix: status.keyPrefix }),
     ...(status.catalog === undefined ? {} : { catalog: status.catalog }),
@@ -159,7 +163,7 @@ export function buildAuthRows(providers: readonly ProviderOption[], profile?: Ru
   ]
   const groupedRows = groups.flatMap(({ group, label }) => {
     const options = providers.filter((option) => option.group === group)
-    const action: AuthRow[] = group === "model" ? [{ kind: "add-local" }] : []
+    const action: AuthRow[] = group === "model" ? [{ kind: "add-server" }] : []
     if (options.length === 0 && action.length === 0) return []
     return [{ kind: "heading" as const, label }, ...options.flatMap((option) => providerRows(option, consent)), ...action]
   })

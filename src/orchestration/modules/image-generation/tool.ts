@@ -4,11 +4,10 @@
  */
 
 import { randomUUID } from "node:crypto"
-import { accessSync, constants, existsSync, lstatSync } from "node:fs"
-import { mkdir, writeFile } from "node:fs/promises"
+import { constants } from "node:fs"
+import { access, exists, lstat, mkdir, writeFile } from "node:fs/promises"
 import { basename, dirname, extname, join } from "node:path"
 import { errorMessage } from "../../../infra/diagnostics/error-message.js"
-import { canonicalMutationPath } from "../../../infra/process/locks/file-mutation-queue.js"
 import { PersistenceWriteRefused } from "../../../infra/substrate/store/event-store-types.js"
 import type { LlmToolOutputPart } from "../../../infra/providers/llm/tool-output-part-schema.js"
 import { pngSize, type GeneratedImage, type ImageRequest, type ImageRoute, type ImageSize } from "../../agent-runtime/llm/routing/image-route.js"
@@ -16,7 +15,7 @@ import { ImageOutcomeUnknownError, type ImageGeneration } from "./image-requests
 import { publishToolFileEdits } from "../../agent-runtime/tools/edit/file-edit-tool-adapter.js"
 import { FileEditRefusal } from "../../agent-runtime/tools/file-edits/file-edit-operation.js"
 import { RetainedFileEditAuthority } from "../../agent-runtime/tools/file-edits/retained-file-edit-host.js"
-import { inputPath, resolveToolPath, sessionPathInput } from "../../agent-runtime/tools/files/tool-paths.js"
+import { inputPath, prepareTargetPathInput, toolPathOf } from "../../agent-runtime/tools/files/tool-paths.js"
 import { resolveForwardedImages } from "../../agent-runtime/tools/read/forwarded-images.js"
 import { resizeImageWithin } from "../../agent-runtime/tools/read/image-resize.js"
 import { MAX_FINALIZED_IMAGE_BYTES } from "../../agent-runtime/tools/results/truncation.js"
@@ -53,10 +52,7 @@ The target must not exist: a picture never replaces a file. To change a picture,
   // A picture outlasts the generic watchdog. TIME_LIMIT_MS bounds the call instead.
   unboundedDuration: true,
   directOnly: "It can take as long as a whole script may.",
-  prepareAdmission: async (input, context) => sessionPathInput(input, context, "new-file"),
-  reservedPaths: (input, executionCwd) => typeof input.path === "string" && input.path.trim() !== ""
-    ? [canonicalMutationPath(resolveToolPath(executionCwd, input.path))]
-    : [],
+  prepareAdmission: (input, context) => prepareTargetPathInput(input, context, "new-file"),
 }
 
 /** What the tool spends through: the image requests of the agent's request. */
@@ -129,9 +125,10 @@ async function readRequest(input: { readonly [field: string]: unknown }, context
   const size = readSize(input.size, limits)
   if (size !== undefined && "problem" in size) return size
   try {
-    const target = resolveToolPath(context.executionCwd, path)
-    admitNewTarget(path, target).close()
-    requireCreatableIn(existingParent(target))
+    const target = await toolPathOf(context, path)
+    const admitted = await admitNewTarget(path, target)
+    admitted.close()
+    await requireCreatableIn(await existingParent(target))
   } catch (error) {
     return { problem: error instanceof FileEditRefusal ? error.message : `generate_image cannot save to ${path}: ${errorMessage(error)}` }
   }
@@ -153,13 +150,13 @@ function readSize(value: unknown, { edgeMultiple }: ImageRoute["limits"]): Image
 
 /** Admits a target that nothing holds. The publication compares against this state, so a file that appears while the
  *  service draws is refused too. A link holds its path as a file does, also when it leads nowhere. */
-function admitNewTarget(path: string, resolvedPath: string): RetainedFileEditAuthority {
+async function admitNewTarget(path: string, resolvedPath: string): Promise<RetainedFileEditAuthority> {
   const taken = () => new FileEditRefusal(`${path} already exists, and a picture never replaces a file. Choose a new path.`)
   let authority: RetainedFileEditAuthority
   try {
-    authority = RetainedFileEditAuthority.admitWritable(resolvedPath)
+    authority = await RetainedFileEditAuthority.admitWritable(resolvedPath)
   } catch (error) {
-    throw lstatSync(resolvedPath, { throwIfNoEntry: false }) === undefined ? error : taken()
+    throw await lstat(resolvedPath).then(taken, () => error)
   }
   if (authority.admittedFile === undefined) return authority
   authority.close()
@@ -167,17 +164,17 @@ function admitNewTarget(path: string, resolvedPath: string): RetainedFileEditAut
 }
 
 /** The nearest directory above an admitted target that exists. Admission proved that there is one. */
-function existingParent(target: string): string {
+async function existingParent(target: string): Promise<string> {
   let directory = dirname(target)
-  while (!existsSync(directory)) directory = dirname(directory)
+  while (!await exists(directory)) directory = dirname(directory)
   return directory
 }
 
 /** Refuses a directory whose mode or volume lets this process create no file. Windows keeps that right in an access
  *  list that this check does not read; there the scratch copy is what keeps a picture that cannot be saved. */
-function requireCreatableIn(directory: string): void {
+async function requireCreatableIn(directory: string): Promise<void> {
   try {
-    accessSync(directory, constants.W_OK | constants.X_OK)
+    await access(directory, constants.W_OK | constants.X_OK)
   } catch (error) {
     throw new FileEditRefusal(`generate_image cannot create a file in ${directory}: ${errorMessage(error)}`)
   }
@@ -202,13 +199,13 @@ async function keepInScratch(png: Buffer, { scratchDir }: Pick<ToolContext, "scr
 }
 
 /** The bounded copy that the agent sees, with the size of the file as measured from its bytes. */
-async function shownPicture(png: Buffer, path: string, { executionCwd }: Pick<ToolContext, "executionCwd">): Promise<LlmToolOutputPart[]> {
+async function shownPicture(png: Buffer, path: string, context: Pick<ToolContext, "executionCwd" | "readToolPath">): Promise<LlmToolOutputPart[]> {
   const size = pngSize(png)
   const saved = `Saved ${path}${size ? ` (${size.width}x${size.height} pixels)` : ""}.`
   const shown = await resizeImageWithin(png, MAX_FINALIZED_IMAGE_BYTES)
   if (shown.kind !== "decoded") return [{ type: "text", text: `${saved} It cannot be shown to you here${shown.kind === "unreadable" ? `: ${shown.reason}` : ""}.` }]
   return [
-    { type: "image", mediaType: shown.mimeType, data: shown.data, source: inputPath(executionCwd, resolveToolPath(executionCwd, path)) },
+    { type: "image", mediaType: shown.mimeType, data: shown.data, source: inputPath(context.executionCwd, await toolPathOf(context, path)) },
     { type: "text", text: shown.wasResized ? `${saved} You see it at ${shown.width}x${shown.height}.` : saved },
   ]
 }

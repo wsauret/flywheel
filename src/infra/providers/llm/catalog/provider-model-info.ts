@@ -1,4 +1,5 @@
 import type { CatalogModelOffering } from "../../catalog-model-offering.js";
+import type { ConfiguredModelFacts } from "../custom-provider-registry.js";
 import { routeModelFamily, type ModelFamily } from "../models/model-family.js";
 import {
   MAX_MODEL_OUTPUT_TOKENS,
@@ -237,6 +238,28 @@ function fillRouteModelInfoDefaults(route: ModelInfo, shared: ModelInfo): ModelI
   const result: MutableModelInfo = { ...route };
   for (const field of filled) copyField(result, shared, field);
   return freezeModelInfo(result, [...route.catalogFields ?? [], ...filled]);
+}
+
+/** Whether the provider or the shared catalog says which efforts the model takes, or that it takes none. */
+function effortsKnown(info: ModelInfo): boolean {
+  return fieldSource(info, "reasoningEfforts") < 2 || (!info.reasoning && fieldSource(info, "reasoning") < 2);
+}
+
+/** The metadata of a model with what its config entry states: `own` for this model wins over `info`, and `shared` for
+ *  all models of the entry fills only what neither a provider nor the shared catalog knows. */
+export function withConfiguredFacts(info: ModelInfo, own: ConfiguredModelFacts, shared: ConfiguredModelFacts): ModelInfo {
+  const contextLimit = own.contextLimit ?? (fieldSource(info, "contextLimit") === 2 ? shared.contextLimit : undefined);
+  const statedOutput = own.outputLimit ?? (fieldSource(info, "outputLimit") === 2 ? shared.outputLimit : undefined);
+  const outputLimit = statedOutput === undefined ? undefined : Math.min(statedOutput, MAX_MODEL_OUTPUT_TOKENS);
+  const efforts = own.efforts ?? (effortsKnown(info) ? undefined : shared.efforts);
+  // The stated window also bounds the prompt and the answer together, which matters once either bound is known.
+  const boundsAnswer = info.totalContextLimit !== undefined || info.outputLimit !== undefined || outputLimit !== undefined;
+  const stated = {
+    ...(contextLimit === undefined ? {} : { contextLimit, ...(boundsAnswer ? { totalContextLimit: contextLimit } : {}) }),
+    ...(outputLimit === undefined ? {} : { outputLimit }),
+    ...(efforts === undefined ? {} : { reasoning: efforts.length > 0, reasoningEfforts: Object.freeze([...efforts]) }),
+  };
+  return Object.freeze({ ...info, ...stated });
 }
 
 /** Merges every described route of each model into its shared record. Routes

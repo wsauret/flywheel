@@ -1,11 +1,12 @@
 import { randomBytes } from "node:crypto";
-import { realpathSync } from "node:fs";
+import { realpath } from "node:fs";
+import { promisify } from "node:util";
 import Anthropic from "@anthropic-ai/sdk";
 import { Cause, Effect, Queue } from "effect";
 import { awaitWithAbortSignal } from "../../../../infra/timing/abort.js";
 import type { ModelRefusal } from "../../../../infra/providers/auth/provider-models/provider-model-catalog-store.js";
 import { DebugLog } from "../../../../infra/diagnostics/debug-log.js";
-import { isGitRepo } from "../../../../infra/environment/env-detection.js";
+import { heldGitStatus, refreshGitStatus } from "../../../../infra/environment/env-detection.js";
 import type { AccessProviderCandidateAttribution } from "../../../../infra/providers/llm/access/access-provider.js";
 import type { AnthropicOperations } from "../../../agent-runtime/llm/adapters/anthropic/anthropic.js";
 import { LlmStreamError, ProviderRequestValidationError } from "../../../agent-runtime/llm/errors.js";
@@ -136,6 +137,10 @@ interface Agent {
   step: { end(error: Error, cause: StopCause): void; ended(error: Error): void } | undefined;
 }
 
+/** The form that names a directory as `realpathSync` does on every platform. On Windows, `realpath` of
+ *  `node:fs/promises` names a substituted drive differently. */
+const realPathOf = promisify(realpath);
+
 /** The engine's own form of an agent id: `a` and 16 hexadecimal digits. */
 function newAgentId(): string {
   return `a${randomBytes(8).toString("hex")}`;
@@ -212,25 +217,31 @@ export function createHostedAgent(config: HostedAgentConfig): HostedAgent {
     if (agent === current) agent = undefined;
   };
 
-  /** Opens the host of `place` for an agent in `agentCwd`. The host runs in the tree root's directory, whose git
-   *  status the engine states, unless the agent's directory has another git status (`HostPlace.gitRepository`). */
-  const openHost = (place: HostPlace, agentCwd: string, { contextLimit, lineup }: HostedBinding) => {
-    const cwd = realpathSync(isGitRepo(config.projectRoot) === place.gitRepository ? config.projectRoot : agentCwd);
-    const host: AgentHost = openAgentHost({
-      launchHost: config.launchHost, configDir: config.configDir, cwd, values: place.values, markQuotaExhausted: config.markQuotaExhausted,
-      coordinators: coordinatorCandidates(lineup, place.values, { wireModelId: config.wireModelId, model: definitionModel(contextLimit) }), recordModelRefusal: config.recordModelRefusal,
-      silentVersions: config.silentVersions,
-      ...(config.dispatcherStepDeadlineMs === undefined ? {} : { dispatcherStepDeadlineMs: config.dispatcherStepDeadlineMs }),
-      extraUsage: config.extraUsage, reportsExtraUsage: config.reportsExtraUsage(), onExtraUsageStop: config.onExtraUsageStop, recordUsage: config.recordUsage,
-    });
-    void host.ended.then(config.tree.hold(config.login));
-    return host;
+  /** What opens the host of `place` for an agent in `agentCwd`. The host runs in the tree root's directory, whose git
+   *  status the engine states, unless the agent's directory has another git status (`HostPlace.gitRepository`). A
+   *  registry opens a host at once, so its directory is read here first, with no file call on the event loop. A
+   *  directory that is gone fails only the opening: a lease of a host that runs already needs no directory. */
+  const hostOpener = async (place: HostPlace, agentCwd: string, { contextLimit, lineup }: HostedBinding): Promise<() => AgentHost> => {
+    await refreshGitStatus(config.projectRoot);
+    const [cwd] = await Promise.allSettled([realPathOf(heldGitStatus(config.projectRoot).repository === place.gitRepository ? config.projectRoot : agentCwd)]);
+    return () => {
+      if (cwd.status === "rejected") throw cwd.reason;
+      const host = openAgentHost({
+        launchHost: config.launchHost, configDir: config.configDir, cwd: cwd.value, values: place.values, markQuotaExhausted: config.markQuotaExhausted,
+        coordinators: coordinatorCandidates(lineup, place.values, { wireModelId: config.wireModelId, model: definitionModel(contextLimit) }), recordModelRefusal: config.recordModelRefusal,
+        silentVersions: config.silentVersions,
+        ...(config.dispatcherStepDeadlineMs === undefined ? {} : { dispatcherStepDeadlineMs: config.dispatcherStepDeadlineMs }),
+        extraUsage: config.extraUsage, reportsExtraUsage: config.reportsExtraUsage(), onExtraUsageStop: config.onExtraUsageStop, recordUsage: config.recordUsage,
+      });
+      void host.ended.then(config.tree.hold(config.login));
+      return host;
+    };
   };
 
   /** Leases the host of `place`. A host that ends drops the lease and its agent, so the next request opens a new host
    *  and starts the agent again there. */
-  const leaseHost = (key: string, place: HostPlace, agentCwd: string, binding: HostedBinding) => {
-    const leased = { key, lease: config.registry.lease(place, () => openHost(place, agentCwd, binding)) };
+  const leaseHost = (key: string, place: HostPlace, openHost: () => AgentHost) => {
+    const leased = { key, lease: config.registry.lease(place, openHost) };
     const { host } = leased.lease;
     void host.ended.then(() => {
       if (agent?.host === host) agent = undefined;
@@ -249,11 +260,12 @@ export function createHostedAgent(config: HostedAgentConfig): HostedAgent {
     if (failure !== undefined) config.recordOutcome(failure);
   };
 
-  // The git status of an agent's directory, read once per directory for the bridge's life: placement runs at every
-  // request, and the read walks the file system upward.
+  // The git status of an agent's directory, fixed at its first request for the bridge's life: a status that changed
+  // would move the agent to another host. The status is held already, by `requestPlacement` or by the model step that
+  // forecasts its request (`dispatches`), so this makes no file call.
   const gitStatus = new Map<string, boolean>();
   const gitRepository = (cwd: string) => {
-    const known = gitStatus.get(cwd) ?? isGitRepo(cwd);
+    const known = gitStatus.get(cwd) ?? heldGitStatus(cwd).repository;
     gitStatus.set(cwd, known);
     return known;
   };
@@ -270,12 +282,23 @@ export function createHostedAgent(config: HostedAgentConfig): HostedAgent {
     };
     return { place, key: hostKey(place), cwd, stepEffort: values.effort };
   };
+  /** The `placement` of a request that is served or anticipated. It first reads the git status of a directory that is
+   *  new to the bridge, with no file call on the event loop. */
+  const requestPlacement = async (view: CliView, contextLimit: number) => {
+    const { cwd } = view.identity;
+    if (!gitStatus.has(cwd)) await refreshGitStatus(cwd);
+    return placement(view, contextLimit);
+  };
 
   const stream = async (view: CliView, signal: AbortSignal, input: HostedRequestInput, onProgress: () => void, binding: HostedBinding): Promise<AsyncIterable<Anthropic.RawMessageStreamEvent | TransportContextFrame>> => {
-    const { place, key, cwd, stepEffort } = placement(view, binding.contextLimit);
+    const { place, key, cwd, stepEffort } = await requestPlacement(view, binding.contextLimit);
     if (held?.key !== key) {
+      const openHost = await hostOpener(place, cwd, binding);
+      // A request or a bridge that ended during the reads must lease nothing, because nothing would end that lease.
+      signal.throwIfAborted();
+      if (closed) throw bridgeClosedError();
       void release();
-      held = leaseHost(key, place, cwd, binding);
+      held = leaseHost(key, place, openHost);
     }
     const host = held.lease.host;
     // An agent of another host moves here; a host that closed while the bridge held no lease took its agent with it.
@@ -417,8 +440,10 @@ export function createHostedAgent(config: HostedAgentConfig): HostedAgent {
       // An anticipation never fails: a request that cannot be read or placed, or whose host cannot open, such as one
       // in an agent directory that is gone, fails the same way when it streams, which reports it.
       try {
-        const { place, key, cwd } = placement(cliView(params, origins, executionCwd ?? config.projectRoot), binding.contextLimit);
-        const lease = () => config.registry.lease(place, () => openHost(place, cwd, binding));
+        const { place, key, cwd } = await requestPlacement(cliView(params, origins, executionCwd ?? config.projectRoot), binding.contextLimit);
+        const openHost = await hostOpener(place, cwd, binding);
+        if (closed) return undefined;
+        const lease = () => config.registry.lease(place, openHost);
         if (config.demand !== undefined) return sessionEngineDemand(config.demand).claimHost(key, lease);
         const leased = lease();
         return onceClaim(leased.release);

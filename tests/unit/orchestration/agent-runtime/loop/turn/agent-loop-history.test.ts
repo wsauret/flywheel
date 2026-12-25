@@ -1,6 +1,6 @@
 import { tmpdir } from "node:os"
-import { describe, expect, it } from "bun:test"
-import { captureForkMessages, createLoopMessageWriters, seedAgentLoopTurn } from "../../../../../../src/orchestration/agent-runtime/loop/turn/agent-loop-history.js"
+import { describe, expect, it, spyOn } from "bun:test"
+import { appendProviderHistory, captureForkMessages, createLoopMessageWriters, seedAgentLoopTurn } from "../../../../../../src/orchestration/agent-runtime/loop/turn/agent-loop-history.js"
 import { emitUser } from "../../../../../../src/orchestration/agent-runtime/runner/emit.js"
 import type { RuntimeEvent } from "../../../../../../src/infra/substrate/runtime-facts/runtime-event-types.js"
 import { runAgentLoop } from "../../../../../../src/orchestration/agent-runtime/loop/agent-loop.js"
@@ -17,7 +17,8 @@ import { chain, fakeAvailability, fakeClient, subscriptionCandidate } from "../.
 import { Redacted } from "effect"
 import { createAnthropicAdapter, type AnthropicOperations } from "../../../../../../src/orchestration/agent-runtime/llm/adapters/anthropic/anthropic.js"
 import type { RawMessageStreamEvent } from "@anthropic-ai/sdk/resources/messages.js"
-import { mkdtempSync, rmSync } from "node:fs"
+import * as fs from "node:fs"
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs"
 import { join } from "node:path"
 import { createSqliteEventStore } from "../../../../../../src/infra/substrate/store/sqlite-event-store.js"
 import { asAsyncEventReadSurface, asAsyncEventWriter } from "../../../../../../src/infra/substrate/store/event-store-types.js"
@@ -25,6 +26,48 @@ import { resolveEventStoreDbFile } from "../../../../../../src/infra/platform/fi
 import { createConversationTreeWriterController } from "../../../../../../src/orchestration/chat/tree-writer.js"
 import { stableSystemPrompt } from "../../../../../../src/orchestration/agent-runtime/llm/system-prompt-tiers.js"
 import { notRunToolResult } from "../../../../../../src/orchestration/session/conversation/tree/conversation-history-correction.js"
+
+import { createModelReminders } from "../../../../../../src/orchestration/agent-runtime/llm/history/runtime-reminders.js"
+import { parseRuntimeReminder } from "../../../../../../src/infra/providers/llm/runtime-reminder-format.js"
+import { SHELL_CAPABILITIES } from "../../../../../helpers/prompt-capabilities.js"
+import { temporaryDirectories } from "../../../../../helpers/directories.js"
+
+const attempt: ServingAttempt = {
+  accessProvider: "anthropic_api", modelFamily: "anthropic", model: "test-model",
+  toolPresentation: FUNCTION_TOOL_PRESENTATION,
+  contextLimit: 100_000, outputLimit: 8_000, supportsReasoning: true,
+  priceFor: () => ({ status: "unavailable", reason: "missing-rate-card" } as const),
+}
+
+describe("the environment of a model step", () => {
+  const temporaryDirectory = temporaryDirectories()
+
+  it("states at the next user input that the directory became or stopped being a repository, with no file call on the loop", async () => {
+    const executionCwd = temporaryDirectory("model-step-git-")
+    const messages: ConversationMessage[] = []
+    const step = async (content: string) => {
+      messages.push({ kind: "user", origin: "human", content })
+      const appended: ConversationMessage[] = []
+      using stats = spyOn(fs, "statSync")
+      using exists = spyOn(fs, "existsSync")
+      await appendProviderHistory({
+        attempt: { ...attempt, messagesToAppend: createModelReminders("test-model", 100_000) },
+        messages, executionCwd, capabilities: SHELL_CAPABILITIES,
+        append: async (message) => { appended.push(message); return message },
+      })
+      expect([...stats.mock.calls, ...exists.mock.calls]).toEqual([])
+      messages.push(...appended)
+      return appended.flatMap((message) => message.kind === "user" && typeof message.content === "string" ? [parseRuntimeReminder(message.content)] : [])
+    }
+
+    expect(await step("Start.")).toContainEqual(expect.objectContaining({ kind: "environment", isGitRepo: false }))
+    mkdirSync(join(executionCwd, ".git"))
+    expect(await step("I ran git init.")).toEqual([{ kind: "environment-update", isGitRepo: true }])
+    expect(await step("Go on.")).toEqual([])
+    rmSync(join(executionCwd, ".git"), { recursive: true })
+    expect(await step("I removed it.")).toEqual([{ kind: "environment-update", isGitRepo: false }])
+  })
+})
 
 describe("captureForkMessages", () => {
   it("prefers committed history and omits the source session tier from both fork paths", async () => {
@@ -105,13 +148,6 @@ describe("assistant append", () => {
 })
 
 describe("provider cap save point", () => {
-  const attempt: ServingAttempt = {
-    accessProvider: "anthropic_api", modelFamily: "anthropic", model: "test-model",
-    toolPresentation: FUNCTION_TOOL_PRESENTATION,
-    contextLimit: 100_000, outputLimit: 8_000, supportsReasoning: true,
-    priceFor: () => ({ status: "unavailable", reason: "missing-rate-card" } as const),
-  }
-
   it("retains text-only failure through real canonical writes, replacement, and the next user turn", async () => {
     const projectRoot = mkdtempSync(join(tmpdir(), "assistant-attempt-history-"))
     const store = createSqliteEventStore(resolveEventStoreDbFile(projectRoot))

@@ -1,7 +1,7 @@
 import { expect, mock, spyOn, test } from "bun:test"
 import { childRunCreated } from "../../../../../helpers/subagent-runs.js"
 import { Database } from "bun:sqlite"
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { createPersistentProcessManager } from "../../../../../../src/infra/supervision/persistent/persistent-process-manager.js"
@@ -223,10 +223,35 @@ test("removing a local server republishes the Authentication view without the Us
     const unsubscribe = composition.client.subscribe((event) => {
       if (event.type === "patch" && event.patch.payload.kind === "auth.changed") published.push(providerIds(event.patch.payload.auth))
     })
-    expect(await composition.client.dispatch({ type: "auth.local.remove", id: "ollama" })).toEqual({ ok: true })
+    expect(await composition.client.dispatch({ type: "auth.server.remove", id: "ollama" })).toEqual({ ok: true })
     unsubscribe()
     expect(published.length).toBeGreaterThan(0)
     expect(published.at(-1)).not.toContain("ollama")
+  } finally {
+    await composition?.dispose({ clientsHold: false })
+    persistent.releaseAll()
+    await f.close()
+  }
+}, WORKER_BOOT_TEST_TIMEOUT_MS)
+
+test("removing a server is refused while a profile other than the active one holds its key", async () => {
+  const f = fixture()
+  const persistent = createPersistentProcessManager()
+  const configPath = join(f.paths.userDataRoot, "flywheel.toml")
+  const source = '[custom_providers.corp]\nbase_url = "http://127.0.0.1:9/v1"\nmodels = ["m"]\n'
+  writeFileSync(configPath, source)
+  const work = await new AuthProfileManager({ userDataRoot: f.paths.userDataRoot, projectRoot: f.paths.projectRoot, env: {} }).create("Work")
+  const authFile = join(authDir(f.paths.userDataRoot, work), "auth.json")
+  writeFileSync(authFile, JSON.stringify({ corp: { type: "api_key", key: "sk-fake" } }), { mode: 0o600 })
+  let composition: Awaited<ReturnType<typeof createProjectExecutionRuntime>> | undefined
+  try {
+    composition = await composeExecution(f, persistent)
+    expect((await composition.client.query({ type: "authStatusSnapshot", scope: { kind: "defaults" } })).auth.profile.id).toBe("default")
+    expect(await composition.client.dispatch({ type: "auth.server.remove", id: "corp" })).toEqual({ ok: false, error: expect.stringContaining("in the Work profile") })
+    expect(readFileSync(configPath, "utf8")).toBe(source)
+    writeFileSync(authFile, "{}", { mode: 0o600 })
+    expect(await composition.client.dispatch({ type: "auth.server.remove", id: "corp" })).toEqual({ ok: true })
+    expect(readFileSync(configPath, "utf8")).not.toContain("corp")
   } finally {
     await composition?.dispose({ clientsHold: false })
     persistent.releaseAll()

@@ -13,7 +13,7 @@ import { paidModeAwaitsAnswer, type SubscriptionSpendConsentView } from "../../.
 import { SUBSCRIPTION_SPEND_CONSENT_COPY } from "../../../../components/modal/modal-copy.js"
 import { buildAuthRows, buildProviderOptions, isConfigured, nestedAuthViewProviderId, refreshProviderSettings, soleAccount, type ProviderOption } from "../../../../modals/auth/auth-modal-options.js"
 import { createAuthModalDisconnect, resolveDisconnect } from "./dialogs/auth-modal-disconnect.js"
-import { createAuthModalLocalServer } from "./dialogs/auth-modal-local-server.js"
+import { createAuthModalServer } from "./dialogs/auth-modal-server.js"
 import { createAuthModalDeviceCodeCopy } from "./login/auth-modal-device-code.js"
 import { createAuthModalProfileControls } from "./auth-modal-profile-controls.js"
 import { createAuthModalModelActions } from "./auth-modal-model-actions.js"
@@ -27,7 +27,7 @@ import { useSubscriptionSpendConsentControl } from "./use-subscription-spend-con
 import { createAuthModalProviderSettings } from "./auth-modal-provider-settings.js"
 import { createAuthModalProviderModelControls } from "./auth-modal-provider-model-controls.js"
 import type { AuthModalDeps, AuthModalHook, AuthModalState, ManualLogin } from "./auth-modal-types.js"
-import type { TextEditorPresentation } from "../../../../terminal/keymap/text-entry.js"
+import { maskedPresentation, type TextEditorPresentation } from "../../../../terminal/keymap/text-entry.js"
 
 export function useAuthModal(deps: AuthModalDeps): AuthModalHook {
   const [state, setState] = createStore<AuthModalState>({
@@ -231,7 +231,7 @@ export function useAuthModal(deps: AuthModalDeps): AuthModalHook {
     if (view.returnTo === "list") navigateToList()
     else closeAuthModal()
   }
-  const localServer = createAuthModalLocalServer(deps)
+  const server = createAuthModalServer({ ...deps, profile: () => activeAuth()?.profile, focusServer: focusProvider })
   const deviceCode = createAuthModalDeviceCodeCopy({ ...deps, view: () => state.view })
   const disconnect = createAuthModalDisconnect({
     profileId: () => activeAuth()?.profile.id,
@@ -435,7 +435,7 @@ export function useAuthModal(deps: AuthModalDeps): AuthModalHook {
       void providerSettings.openAccountSettings(row.option, row.account, row.capabilityAccount, index)
       return
     }
-    if (row?.kind === "add-local") { setState("cursor", index); localServer.open(); return }
+    if (row?.kind === "add-server") { setState("cursor", index); server.open(); return }
     if (row?.kind !== "provider") return
     const option = row.option
     setState("cursor", index)
@@ -518,7 +518,7 @@ export function useAuthModal(deps: AuthModalDeps): AuthModalHook {
         renameAccount(row.option, row.account)
         return true
       }
-      if (key !== "d" || !(localServer.requestRemove(row) || disconnect.requestRow(row))) return false
+      if (key !== "d" || !(server.requestRemove(row) || disconnect.requestRow(row))) return false
       evt.preventDefault?.()
       return true
     },
@@ -553,7 +553,7 @@ export function useAuthModal(deps: AuthModalDeps): AuthModalHook {
   })
 
   const handleKey = (event: Parameters<typeof modalInput.handleKey>[0]): void => {
-    if (localServer.handleKey(event) || disconnect.handleKey(event)) return
+    if (server.handleKey(event) || disconnect.handleKey(event)) return
     if (state.view.kind === "profile-delete-confirmation" && state.view.phase === "ready" && state.attemptKind === "profile") { event.preventDefault?.(); return }
     // The paid-use controls take keys only on the views that show them. A
     // flow that leaves those views without closing them, such as a rename,
@@ -563,7 +563,7 @@ export function useAuthModal(deps: AuthModalDeps): AuthModalHook {
     else modalInput.handleKey(event)
   }
   const handlePaste = (text: string): void => {
-    if (settingEdits.pending() || localServer.handlePaste(text)) return
+    if (settingEdits.pending() || server.handlePaste(text)) return
     if (state.view.kind === "provider-models") modelActions.handlePaste(text)
     else modalInput.handlePaste(text)
   }
@@ -571,15 +571,14 @@ export function useAuthModal(deps: AuthModalDeps): AuthModalHook {
     if (state.view.kind !== "profile-create-input") settingEdits.finish(true)
   }
   const authInputPresentation = (): TextEditorPresentation => {
-    const presentation = localServer.presentation() ?? (state.view.kind === "provider-models" ? modelActions.presentation() : modalInput.presentation())
-    return state.view.kind === "api-key-input" ? { ...presentation, value: "*".repeat(presentation.value.length) } : presentation
+    const presentation = server.presentation() ?? (state.view.kind === "provider-models" ? modelActions.presentation() : modalInput.presentation())
+    return state.view.kind === "api-key-input" ? maskedPresentation(presentation) : presentation
   }
 
   function openAuthModal(nested = false, source?: AuthModalDeps["auth"]): void {
     entry?.close()
     invalidateAttempt()
     resetInputEditors()
-    localServer.close()
     batch(() => {
       setDefaults(() => source)
       setState({ view: { kind: "list" }, disconnect: undefined, apiKeyDraft: "", textDraft: "", cursor: 0 })
@@ -594,6 +593,7 @@ export function useAuthModal(deps: AuthModalDeps): AuthModalHook {
       onPaste: handlePaste,
       onClose: () => {
         finishRename()
+        server.close()
         modelActions.stopObserving()
         setDefaults(undefined)
         resetInputEditors()
@@ -637,7 +637,7 @@ export function useAuthModal(deps: AuthModalDeps): AuthModalHook {
     profile: () => activeAuth()?.profile,
     authView: settingEdits.view,
     disconnectConfirmation: disconnect.confirmation, confirmDisconnect: disconnect.confirm, cancelDisconnect: disconnect.cancel,
-    localServer: localServer.dialog, confirmLocalRemove: localServer.confirmRemove, closeLocalServer: localServer.cancel,
+    serverDialog: server.dialog, confirmServerRemove: server.confirmRemove, leaveServerDialog: server.leave,
     profileAttemptPending: () => state.attemptKind === "profile",
     authRows,
     authModalCursor: () => state.cursor,

@@ -54,7 +54,6 @@
             },
             "deferUntilAssistantCommitted": false,
             "isConcurrencySafe": true,
-            "hasReservedPaths": false,
             "uncappedOutput": false,
             "validatesOwnInput": false,
             "unboundedDuration": true
@@ -93,7 +92,6 @@
             },
             "deferUntilAssistantCommitted": false,
             "isConcurrencySafe": true,
-            "hasReservedPaths": false,
             "uncappedOutput": false,
             "validatesOwnInput": false,
             "unboundedDuration": true
@@ -131,7 +129,6 @@
             },
             "deferUntilAssistantCommitted": false,
             "isConcurrencySafe": false,
-            "hasReservedPaths": true,
             "uncappedOutput": false,
             "validatesOwnInput": false,
             "unboundedDuration": false
@@ -171,7 +168,6 @@
             },
             "deferUntilAssistantCommitted": false,
             "isConcurrencySafe": false,
-            "hasReservedPaths": false,
             "uncappedOutput": false,
             "validatesOwnInput": true,
             "unboundedDuration": false
@@ -209,7 +205,6 @@
             },
             "deferUntilAssistantCommitted": false,
             "isConcurrencySafe": true,
-            "hasReservedPaths": false,
             "uncappedOutput": false,
             "validatesOwnInput": false,
             "unboundedDuration": false
@@ -247,7 +242,6 @@
             },
             "deferUntilAssistantCommitted": false,
             "isConcurrencySafe": true,
-            "hasReservedPaths": false,
             "uncappedOutput": false,
             "validatesOwnInput": false,
             "unboundedDuration": false
@@ -285,7 +279,6 @@
             },
             "deferUntilAssistantCommitted": false,
             "isConcurrencySafe": true,
-            "hasReservedPaths": false,
             "uncappedOutput": false,
             "validatesOwnInput": false,
             "unboundedDuration": false
@@ -323,7 +316,6 @@
             },
             "deferUntilAssistantCommitted": false,
             "isConcurrencySafe": true,
-            "hasReservedPaths": false,
             "uncappedOutput": false,
             "validatesOwnInput": false,
             "unboundedDuration": false
@@ -361,7 +353,6 @@
             },
             "deferUntilAssistantCommitted": false,
             "isConcurrencySafe": true,
-            "hasReservedPaths": false,
             "uncappedOutput": false,
             "validatesOwnInput": false,
             "unboundedDuration": false
@@ -399,7 +390,6 @@
             },
             "deferUntilAssistantCommitted": false,
             "isConcurrencySafe": false,
-            "hasReservedPaths": true,
             "uncappedOutput": false,
             "validatesOwnInput": false,
             "unboundedDuration": false
@@ -437,7 +427,6 @@
             },
             "deferUntilAssistantCommitted": false,
             "isConcurrencySafe": false,
-            "hasReservedPaths": false,
             "uncappedOutput": false,
             "validatesOwnInput": false,
             "unboundedDuration": false
@@ -476,7 +465,6 @@
             },
             "deferUntilAssistantCommitted": true,
             "isConcurrencySafe": false,
-            "hasReservedPaths": false,
             "uncappedOutput": false,
             "validatesOwnInput": false,
             "unboundedDuration": false
@@ -517,7 +505,6 @@
             },
             "deferUntilAssistantCommitted": false,
             "isConcurrencySafe": false,
-            "hasReservedPaths": false,
             "uncappedOutput": false,
             "validatesOwnInput": true,
             "unboundedDuration": false
@@ -577,7 +564,6 @@
             },
             "deferUntilAssistantCommitted": true,
             "isConcurrencySafe": "dynamic",
-            "hasReservedPaths": false,
             "uncappedOutput": false,
             "validatesOwnInput": true,
             "unboundedDuration": false
@@ -633,7 +619,6 @@
             },
             "deferUntilAssistantCommitted": false,
             "isConcurrencySafe": true,
-            "hasReservedPaths": false,
             "uncappedOutput": false,
             "validatesOwnInput": false,
             "unboundedDuration": false
@@ -677,7 +662,6 @@
             },
             "deferUntilAssistantCommitted": false,
             "isConcurrencySafe": true,
-            "hasReservedPaths": false,
             "uncappedOutput": true,
             "validatesOwnInput": true,
             "unboundedDuration": false
@@ -716,7 +700,6 @@
             },
             "deferUntilAssistantCommitted": false,
             "isConcurrencySafe": false,
-            "hasReservedPaths": false,
             "uncappedOutput": false,
             "validatesOwnInput": false,
             "unboundedDuration": false
@@ -775,7 +758,6 @@
             },
             "deferUntilAssistantCommitted": false,
             "isConcurrencySafe": false,
-            "hasReservedPaths": false,
             "uncappedOutput": false,
             "validatesOwnInput": false,
             "unboundedDuration": false
@@ -876,7 +858,6 @@
             },
             "deferUntilAssistantCommitted": false,
             "isConcurrencySafe": true,
-            "hasReservedPaths": false,
             "uncappedOutput": false,
             "validatesOwnInput": false,
             "unboundedDuration": false
@@ -918,7 +899,6 @@
             },
             "deferUntilAssistantCommitted": false,
             "isConcurrencySafe": true,
-            "hasReservedPaths": false,
             "uncappedOutput": false,
             "validatesOwnInput": false,
             "unboundedDuration": true
@@ -960,7 +940,6 @@
             },
             "deferUntilAssistantCommitted": false,
             "isConcurrencySafe": true,
-            "hasReservedPaths": false,
             "uncappedOutput": false,
             "validatesOwnInput": false,
             "unboundedDuration": false
@@ -1020,7 +999,6 @@
             },
             "deferUntilAssistantCommitted": true,
             "isConcurrencySafe": true,
-            "hasReservedPaths": false,
             "uncappedOutput": false,
             "validatesOwnInput": false,
             "unboundedDuration": false
@@ -1059,7 +1037,6 @@
             },
             "deferUntilAssistantCommitted": false,
             "isConcurrencySafe": true,
-            "hasReservedPaths": false,
             "uncappedOutput": false,
             "validatesOwnInput": false,
             "unboundedDuration": false
@@ -1102,7 +1079,6 @@
             },
             "deferUntilAssistantCommitted": false,
             "isConcurrencySafe": true,
-            "hasReservedPaths": false,
             "uncappedOutput": true,
             "validatesOwnInput": false,
             "unboundedDuration": false
@@ -1157,7 +1133,6 @@
             },
             "deferUntilAssistantCommitted": true,
             "isConcurrencySafe": false,
-            "hasReservedPaths": false,
             "uncappedOutput": false,
             "validatesOwnInput": false,
             "unboundedDuration": false
@@ -1198,7 +1173,6 @@
             },
             "deferUntilAssistantCommitted": true,
             "isConcurrencySafe": false,
-            "hasReservedPaths": false,
             "uncappedOutput": false,
             "validatesOwnInput": false,
             "unboundedDuration": false
@@ -1239,7 +1213,6 @@
             },
             "deferUntilAssistantCommitted": true,
             "isConcurrencySafe": false,
-            "hasReservedPaths": true,
             "uncappedOutput": false,
             "validatesOwnInput": false,
             "unboundedDuration": true
@@ -1277,7 +1250,6 @@
             },
             "deferUntilAssistantCommitted": false,
             "isConcurrencySafe": true,
-            "hasReservedPaths": false,
             "uncappedOutput": false,
             "validatesOwnInput": false,
             "unboundedDuration": false
@@ -1315,7 +1287,6 @@
             },
             "deferUntilAssistantCommitted": false,
             "isConcurrencySafe": false,
-            "hasReservedPaths": false,
             "uncappedOutput": false,
             "validatesOwnInput": false,
             "unboundedDuration": false

@@ -36,7 +36,6 @@ import { bindModuleHost, composeModuleHosts } from "../../../../infra/definition
 import { workflowLaunchHost } from "../../../workflow-host/lifecycle/launch-operation-contract.js"
 import { createRuntimeConfigOwner, type RuntimeConfigSnapshot } from "../../../config/runtime-config-owner.js"
 import { publishCustomProvidersFromConfig } from "../../../config/custom-providers.js"
-import { createLocalProviderSetup } from "../../auth/login/local-provider-setup.js"
 import { startModulePolicy } from "../../../config/policy/module-policy.js"
 import { createRuntimeModuleComposer } from "./runtime-module-composition.js"
 import { installedAccessProviderIds } from "../../../module-contract/module-composition.js";
@@ -52,7 +51,7 @@ import { persistentProcessPolicy } from "../../../config/policy/persistent-proce
 import { shellWriteGuardObserver } from "../../../config/policy/shell-write-guard-policy.js"
 import { createSessionViewLoader } from "../../projections/session-view.js"
 import { createFlywheelAppService, type FlywheelAppServiceDeps } from "../../app-service.js"
-import { composeAuthLogin } from "../../auth/login/auth-login-composition.js"
+import { composeAuthLogin, composeServerSetup } from "../../auth/login/auth-login-composition.js"
 import { createAuthRuntime, type AuthRuntime } from "../../auth/auth-runtime.js"
 import type { HeadlessAuthSelection } from "../../auth/headless/headless-profile-runtime.js"
 import { createLazyWorkflowController } from "./lazy-workflow-controller.js"
@@ -607,7 +606,7 @@ async function composeRuntime(options: RuntimeCompositionOptions, scope: Runtime
     subscriptionSpendConsent: { mutate: authRuntime.mutateSubscriptionSpendConsent },
     providerModels: authRuntime.providerModels,
     scheduleCatalogRefresh: authRuntime.scheduleCatalogRefresh,
-    localProviders: createLocalProviderSetup({ config: runtimeConfig }),
+    servers: composeServerSetup({ auth: authRuntime, login: authLogin, config: runtimeConfig, resolveKey }),
     capabilities: moduleProjection,
     config: configProjection,
     gitAiAttribution,

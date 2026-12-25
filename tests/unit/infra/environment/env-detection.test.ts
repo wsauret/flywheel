@@ -1,9 +1,10 @@
-import { afterAll, describe, expect, setSystemTime, test } from "bun:test";
+import { afterAll, describe, expect, setSystemTime, spyOn, test } from "bun:test";
+import * as fs from "node:fs";
 import { mkdtempSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { createEnvCaptureResolver, detectShell, isGitRepo, localDate, localDateZone, observeGitDirectory } from "../../../../src/infra/environment/env-detection.js";
+import { createEnvCaptureResolver, detectShell, heldGitStatus, localDate, localDateZone, observeGitDirectory, refreshGitStatus } from "../../../../src/infra/environment/env-detection.js";
 import type { OwnedCommandResult } from "../../../../src/infra/owned-command.js";
 import { fakeOwnedCommandRunner, ownedCommandResult } from "../../../helpers/owned-command-fake.js";
 
@@ -42,11 +43,31 @@ function gitAnswers(files: readonly string[]) {
 describe("environment detection", () => {
   test("detects shell and repository ancestry", () => {
     expect(detectShell()).toBe(process.env.SHELL ?? process.env.ComSpec ?? process.env.COMSPEC ?? "unknown");
-    expect(isGitRepo(join(import.meta.dir, "../../../.."))).toBe(true);
+    expect(heldGitStatus(join(import.meta.dir, "../../../..")).repository).toBe(true);
     const nested = join(repoDirectory(), "nested", "deep");
     mkdirSync(nested, { recursive: true });
-    expect(isGitRepo(nested)).toBe(true);
-    expect(isGitRepo(plainDirectory())).toBe(false);
+    expect(heldGitStatus(nested).repository).toBe(true);
+    expect(heldGitStatus(plainDirectory()).repository).toBe(false);
+  });
+
+  test("holds the Git status of a directory, and a refresh sees a change with no file call on the calling thread", async () => {
+    const root = plainDirectory();
+    const cwd = join(root, "package");
+    mkdirSync(join(root, "metadata"));
+    mkdirSync(cwd);
+    expect(heldGitStatus(cwd)).toEqual({ repository: false, worktree: false });
+    writeFileSync(join(root, ".git"), "gitdir: metadata\n");
+    writeFileSync(join(root, "metadata", "commondir"), "../main\n");
+    using stats = spyOn(fs, "statSync");
+    using reads = spyOn(fs, "readFileSync");
+    using exists = spyOn(fs, "existsSync");
+    expect(heldGitStatus(cwd)).toEqual({ repository: false, worktree: false });
+    await refreshGitStatus(cwd);
+    expect(heldGitStatus(cwd)).toEqual({ repository: true, worktree: true });
+    expect([...stats.mock.calls, ...reads.mock.calls, ...exists.mock.calls]).toEqual([]);
+    rmSync(join(root, ".git"));
+    await refreshGitStatus(cwd);
+    expect(heldGitStatus(cwd)).toEqual({ repository: false, worktree: false });
   });
 
   test("states only the facts that the environment reminders do not, and probes the tracked files once", async () => {
@@ -156,9 +177,11 @@ describe("environment detection", () => {
       if (view.branch === "feature/reactive-branch") switched.resolve();
     });
 
+    using reads = spyOn(fs, "readFileSync");
     replaceHead(gitDirectory, "feature/reactive-branch");
     await switched.promise;
     expect(branches).toEqual(["main", "feature/reactive-branch"]);
+    expect(reads).not.toHaveBeenCalled();
 
     dispose();
     replaceHead(gitDirectory, "feature/after-dispose");

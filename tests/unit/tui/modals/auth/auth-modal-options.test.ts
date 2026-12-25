@@ -47,13 +47,13 @@ describe("auth modal options", () => {
     expect(options.map((option) => option.id)).toEqual(["anthropic_api", "openai_api", "google_api", "chatgpt", "exa"])
     const rows = buildAuthRows(options)
     expect(rows.map(rowKey)).toEqual([
-      "Model Providers", "anthropic_api", "openai_api", "google_api", "chatgpt", "one", "two", "add-local", "Web Search", "exa",
+      "Model Providers", "anthropic_api", "openai_api", "google_api", "chatgpt", "one", "two", "add-server", "Web Search", "exa",
     ])
     expect(rows[4]).toMatchObject({ kind: "provider-group", option: { id: "chatgpt" } })
   })
 
-  test("offers Add local server under Model Providers also when no model provider is listed", () => {
-    expect(buildAuthRows([]).map(rowKey)).toEqual(["Model Providers", "add-local"])
+  test("offers Add server under Model Providers also when no model provider is listed", () => {
+    expect(buildAuthRows([]).map(rowKey)).toEqual(["Model Providers", "add-server"])
   })
 
   test("joins subscription capability by provider and opaque account correlation", () => {

@@ -14,6 +14,7 @@ import { effectiveRoleAssignments } from "../../../../src/orchestration/config/m
 import { fakeModelInfos, fakeModelsClient, tierAvailableModels } from "../../../helpers/model-tier-fixtures.js";
 import { step, tierOptions as baseTierOptions, USER_DATA_ROOT, withTempDir, NO_CREDENTIALS } from "./_config-models-fixtures.js";
 import { fakeListingClient } from "../../../helpers/fake-listing-client.js";
+import { installCustomProviders } from "../../../helpers/custom-providers.js";
 import { composeFirstPartyModules } from "../../../../src/orchestration/module-contract/module-composition.js";
 import { loadStandalonePersonaRegistry } from "../../../../src/workflows/agents/registry.js";
 import { repoDefinitions } from "../../../helpers/project-definitions.js";
@@ -243,6 +244,29 @@ describe("roles config parsing and resolution", () => {
       label: "Inherit Reviewer: high",
       current: true,
     });
+  });
+
+  it("offers only the efforts that the entry of a declared model states before its key is stored (PI-MODEL-044)", async () => {
+    installCustomProviders([{
+      id: "corp", section: "custom_providers", displayName: "Corp", baseUrl: "https://llm.corp.example/v1", api: "chat-completions", catalogId: undefined,
+      modelIds: new Set(["corp-alias", "corp-thinker"]), sharedFacts: {}, modelFacts: new Map([["corp-thinker", { efforts: ["low", "max"] }]]),
+    }]);
+    try {
+      const efforts = async (model: string) => (await listEffortOptionsForSlot(roleSlot("chat"), model, {
+        ...tierOptions,
+        resolveKey: async () => undefined,
+        config: profileConfig({ chat: { model } }),
+        authProfileId: () => "personal",
+        availableModels: tierAvailableModels,
+        // A model that no connected account offers has no route.
+        selectedModelRoutes: new Map(),
+        providerModelEligibility: () => new Map(),
+      })).map((option) => option.effort);
+      expect(await efforts("corp-alias")).toEqual([]);
+      expect(await efforts("corp-thinker")).toEqual(["low", "max"]);
+    } finally {
+      installCustomProviders([]);
+    }
   });
 
   it("lists default roles without per-brief defaults", async () => {

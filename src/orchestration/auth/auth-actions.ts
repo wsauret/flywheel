@@ -6,7 +6,7 @@
  * a fresh AuthContext snapshot.
  */
 
-import type { AuthAccountAttention, AuthProviderAttention } from "../../protocol/auth/auth-status-protocol-types.js";
+import type { AuthAccountAttention, AuthProviderAttention, AuthServerEntry } from "../../protocol/auth/auth-status-protocol-types.js";
 import { Redacted } from "effect";
 import { oauthCredentialDto, resolveAuthContext, runtimeCredential, type AuthContext } from "../../infra/providers/auth/auth-context.js";
 import { openExistingAuthProfileDirectory, type AuthProfileAccess } from "../../infra/providers/auth/store/auth-profile-store.js";
@@ -565,8 +565,8 @@ export interface ProviderAuthStatus {
   readonly accounts: readonly ProviderAuthAccountStatus[];
   /** For a misconfigured [custom_providers] or [local_providers] entry: the loader's rejection reason. */
   readonly detail?: string;
-  /** The id of the [local_providers] entry that this row shows, healthy or rejected, which removing the row deletes. */
-  readonly localProviderId?: string;
+  /** The flywheel.toml entry that this row shows, healthy or rejected. */
+  readonly server?: AuthServerEntry;
   /** For a misconfigured config entry, which has no provider definition: the name that identifies its table row. */
   readonly displayName?: string;
   /** What a person recognizes a stored API key by, never the key (`apiKeyHint`). */
@@ -621,14 +621,22 @@ export function rejectedCustomProviderStatusId(rejection: Pick<CustomProviderRej
   return `${rejection.section === "local_providers" ? "rejected-local" : "rejected-custom"}:${rejection.id}`;
 }
 
-function rejectedProviderStatus(rejection: CustomProviderRejection): ProviderAuthStatus {
+/** `status` with the config entry that declares its provider. Only a row without a key can lose its entry. */
+function withServerEntry(status: ProviderAuthStatus): ProviderAuthStatus {
+  const entry = customProviderById(status.providerId);
+  return entry === undefined ? status : { ...status, server: { id: entry.id, section: entry.section, api: entry.api, removable: status.source === "keyless" || status.source === "unconfigured" } };
+}
+
+function rejectedProviderStatus(rejection: CustomProviderRejection, diagnostics: readonly AuthStoreDiagnostic[]): ProviderAuthStatus {
+  // A rejected entry installs no provider, so the store names a key of its id as one of an unknown provider.
+  const holdsKey = rejection.section === "custom_providers" && diagnostics.some(({ kind, providerId }) => kind === "unknown_provider" && providerId === rejection.id);
   return {
     providerId: rejectedCustomProviderStatusId(rejection),
     displayName: `[${rejection.section}.${rejection.id}] (rejected)`,
     source: "misconfigured",
     accounts: [],
     detail: rejection.reason,
-    ...(rejection.section === "local_providers" ? { localProviderId: rejection.id } : {}),
+    server: { id: rejection.id, section: rejection.section, removable: !holdsKey },
   };
 }
 
@@ -659,12 +667,12 @@ export function getAuthStatusWithDiagnostics(authDir: string, load?: AuthStoreLo
     providers: [
       ...providers.toSorted((left, right) => left.auth.statusRank - right.auth.statusRank)
         .map((definition): ProviderAuthStatus => isExternalLoginDefinition(definition) ? externalProviderStatus(definition, authDir)
-          : definition.auth.kind === "none" ? { providerId: definition.id, source: "keyless", accounts: [], ...(customProviderById(definition.id)?.section === "local_providers" ? { localProviderId: definition.id } : {}) }
-          : providerStatus(definition.id, store, dropped)),
+          : definition.auth.kind === "none" ? withServerEntry({ providerId: definition.id, source: "keyless", accounts: [] })
+          : withServerEntry(providerStatus(definition.id, store, dropped))),
       ...installedWebAuthProviderDefinitions().map(({ id }) => providerStatus(id, store, dropped)),
       // Rejected [custom_providers] and [local_providers] entries surface here so the auth modal can
       // show the user what is wrong instead of silently omitting the provider.
-      ...customProviderRejections().map(rejectedProviderStatus),
+      ...customProviderRejections().map((rejection) => rejectedProviderStatus(rejection, diagnostics)),
     ],
     diagnostics,
     conditions,

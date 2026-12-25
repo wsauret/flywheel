@@ -1,6 +1,7 @@
 import { resolveAuthContext } from "../../../infra/providers/auth/auth-context.js";
 import { installedCredentialProviderIds } from "../../module-contract/module-composition.js";
 import { credentialSlotClassifier } from "../../module-contract/module-catalog.js";
+import { effortOptionsForMetadata } from "../../../infra/providers/llm/models/model-compat.js";
 import type { ModelFamily } from "../../../infra/providers/llm/models/model-family.js";
 import { resolveEnabledProviderModelCatalog } from "./model-assignment-providers.js";
 import type {
@@ -26,6 +27,7 @@ import {
   resolveModelAssignment,
 } from "./model-assignments.js";
 import { saveModelAssignment } from "./model-selection.js";
+import { knownModelInfo } from "./role-resolution.js";
 import { roleSlot, slotLabel, type AgentPersonaRoles } from "./role-selection.js";
 import type { RoleSettingEntry as RoleAssignmentEntry, RoleSettings, RoleAssignments, RoleAssignmentSnapshot } from "../../session/metadata/schemas.js";
 import { ensureSessionRoleSnapshot, captureRoleAssignments, withInheritedRoles } from "./session-role-resolver.js";
@@ -332,7 +334,8 @@ function createWorkflowRunController(
       const chosen = overrides[slot.roleId];
       if (row !== undefined) return [{ ...row, label: recordLabel(slot), modelSource: chosen === undefined ? "default" : "explicit" }];
       return chosen?.model === undefined ? [] : [{
-        slot, label: recordLabel(slot), model: chosen.model, effort: coerceEffort(chosen.effort), ...speedField(chosen.speed),
+        slot, label: recordLabel(slot), model: chosen.model, ...speedField(chosen.speed),
+        ...(effortOptionsForMetadata(knownModelInfo(chosen.model, deps.configDeps)).length === 0 ? {} : { effort: coerceEffort(chosen.effort) }),
         modelSource: "explicit", matchesInheritedPair: false, configured: { kind: "absent" },
       }];
     });

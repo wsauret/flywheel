@@ -2,6 +2,10 @@ import { describe, expect, it, spyOn } from "bun:test";
 import * as treeSitter from "../../../../../../src/infra/parsing/tree-sitter-parser.js";
 import { interceptBashCommand } from "../../../../../../src/orchestration/agent-runtime/tools/bash/policy/bash-command-policy.js";
 import { Cause, Effect, Exit } from "effect";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import { writeDefinition } from "../../../../../../src/orchestration/agent-runtime/tools/edit/write.js";
+import { temporaryDirectories } from "../../../../../helpers/directories.js";
 import { createNestedToolDispatchBatch, createNestedToolFactPublisher } from "../../../../../../src/orchestration/agent-runtime/tools/dispatch/nested-tool-dispatch.js";
 import { shortFormTool } from "../../../../../../src/orchestration/agent-runtime/tools/dispatch/short-form.js";
 import { createToolConcurrencyGate } from "../../../../../../src/orchestration/agent-runtime/tools/dispatch/tool-concurrency-gate.js";
@@ -16,6 +20,29 @@ import { createHandoffTracker } from "../../../../../../src/orchestration/agent-
 import { committingFactWriter, eventPublisher, largeSecretResult, nestedContext, nestedTool, resultRecordingWriter } from "./_nested-tool-dispatch-fixtures.js";
 
 describe("nested tool dispatch batch", () => {
+  const temporaryDirectory = temporaryDirectories();
+
+  it("runs a call that must be alone after the write that the script started first", async () => {
+    const root = temporaryDirectory("nested-order-");
+    const seen: boolean[] = [];
+    const check: RuntimeTool = { ...nestedTool("check", async () => {
+      seen.push(existsSync(join(root, "made", "first.txt")));
+      return { content: "checked", outcome: "ok" };
+    }), isConcurrencySafe: false };
+    const batch = createNestedToolDispatchBatch({
+      executionAdmission: () => ({ ok: true }), tools: new RequestToolMap([["write", writeDefinition], ["check", check]]),
+      context: { ...nestedContext(), projectRoot: root, executionCwd: root }, gate: createToolConcurrencyGate(10),
+      parentToolUseId: "outer", publisher: eventPublisher([]),
+    });
+    const results = await Effect.runPromise(Effect.all([
+      batch.execute("write", { path: "made/first.txt", content: "first" }),
+      batch.execute("check", {}),
+    ], { concurrency: "unbounded" }));
+    await Effect.runPromise(batch.close());
+    expect(results.map(({ result }) => result.outcome)).toEqual(["ok", "ok"]);
+    expect(seen).toEqual([true]);
+  });
+
   it.each(["before dispatch", "while queued", "with malformed input"] as const)("refuses a nested call after handoff starts %s", async (when) => {
     const events: string[] = [];
     let executions = 0;

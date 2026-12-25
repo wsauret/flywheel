@@ -52,7 +52,7 @@ describe("provider view model", () => {
     const state = buildProviderViewState(snapshot().auth)
 
     assert.equal(state.pendingCount, 2)
-    assert.equal(state.profileName, "Personal")
+    assert.equal(state.profile.displayName, "Personal")
     assert.deepEqual(state.providers.map((provider) => provider.name), ["SuperGrok", "ChatGPT"])
     assert.deepEqual(state.providers[0]?.accounts[0]?.modes.map((mode) => [mode.label, mode.status, mode.checked]), [
       ["Prepaid", "Funded", false],

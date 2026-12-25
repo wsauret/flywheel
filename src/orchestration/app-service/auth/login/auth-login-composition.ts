@@ -7,6 +7,7 @@ import type { ModulePolicy } from "../../../config/policy/module-policy.js"
 import { composeRealmModuleSnapshot } from "../../../module-contract/module-composition.js"
 import { createAuthLoginService, type AuthLoginService } from "./auth-login-service.js"
 import type { AuthRuntime } from "../auth-runtime.js"
+import { createServerSetup, type ServerSetup, type ServerSetupDeps } from "./server-setup.js"
 
 /** What a login needs of the owner of the auth profiles: a project's auth
  *  runtime, or an account that serves logins with no project. */
@@ -44,5 +45,24 @@ export function composeAuthLogin(options: {
       return profile === undefined ? [] : auth.authStatusProjection.view(profile, undefined, composeRealmModuleSnapshot(grant)).providers
     },
     loginFlows: providerLoginFlow,
+  })
+}
+
+/** Binds adding and removing a server to the ordinary login, which stores its key, and to every auth profile of the account. */
+export function composeServerSetup(options: {
+  readonly auth: Pick<AuthLoginOwner, "activeProfile" | "resolveOwnedProfile">
+  readonly login: Pick<AuthLoginService, "login">
+  readonly config: ServerSetupDeps["config"]
+  readonly resolveKey: KeyResolver
+}): ServerSetup {
+  const { auth, login, config, resolveKey } = options
+  return createServerSetup({
+    config,
+    resolveKey,
+    saveKey: async (providerId, credential) => {
+      const result = await login.login({ providerId, ...credential })
+      return result.kind === "completed" ? undefined : result.kind === "failed" ? result.message : result.kind === "unsupported" ? result.detail : "Flywheel could not store the API key."
+    },
+    profiles: () => auth.activeProfile().availableProfiles.flatMap(({ id }) => auth.resolveOwnedProfile(id) ?? []),
   })
 }

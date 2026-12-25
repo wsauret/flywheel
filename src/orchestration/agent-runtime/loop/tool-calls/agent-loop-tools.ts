@@ -36,7 +36,7 @@ import type { StreamEvent, ToolCall } from "../../llm/types.js";
 import { toTextParts } from "../../../../infra/providers/llm/tool-output-part-schema.js";
 import type { LlmToolOutputPart } from "../../../../infra/providers/llm/tool-output-part-schema.js";
 import { interruptedToolText } from "../../../session/conversation/tree/provider-tool-pairing.js";
-import { ensureAdmissionPrepared, prepareToolCall, type ExecutionAdmission, type PreparedToolCall, type ToolExecutionGate } from "../../tools/dispatch/tool-dispatch.js";
+import { createOrderedPreparation, prepareToolCall, type ExecutionAdmission, type PreparedToolCall, type ToolExecutionGate } from "../../tools/dispatch/tool-dispatch.js";
 import { createNestedToolDispatchBatch, createNestedToolFactPublisher, executeDispatchedTool, type NestedToolDispatchBatch } from "../../tools/dispatch/nested-tool-dispatch.js";
 import { createServedImages, type ServedImages } from "../../llm/image-ids.js";
 import { runtimeToolExecution, type RuntimeTool, type RuntimeToolInput, type ToolAttributionIdentity, type ToolContext, type ToolDispatchContext, type ToolResult } from "../../tools/types.js";
@@ -240,6 +240,7 @@ export function createTurnDispatcher(deps: TurnDispatcherDeps): TurnDispatcher {
   /** Calls a stop withdrew; their turn committed a not-run result for each. */
   const withdrawn = new Set<ToolEntry>();
   const concurrencyGate = createToolConcurrencyGate(MAX_CONCURRENT_TOOLS);
+  const prepareInOrder = createOrderedPreparation();
   /** The calls of the turn's assistant message, known once `releaseCalls` names them. */
   let messageCallCount = 0;
 
@@ -332,7 +333,7 @@ export function createTurnDispatcher(deps: TurnDispatcherDeps): TurnDispatcher {
    *  input. A fiber that ends before that records the model's input instead;
    *  that call never runs. */
   function commitAdmittedInput(entry: ToolEntry, prepared: PreparedToolCall): Effect.Effect<void, PersistenceWriteRefused> {
-    return Effect.promise(() => ensureAdmissionPrepared(prepared, deps.toolContext)).pipe(
+    return Effect.promise(() => prepareInOrder(prepared, deps.toolContext)).pipe(
       Effect.onExit((exit) => Effect.sync(() => entry.admitInput(Exit.isSuccess(exit) ? prepared.input : prepared.call.input))),
       Effect.andThen(entry.inputCommit),
     );

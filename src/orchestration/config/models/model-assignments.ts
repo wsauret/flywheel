@@ -20,7 +20,7 @@ import { defaultRoleSlots, isBriefSlot, resolveSlotRole, slotLabel, roleSlot } f
 import { parentRoleId, type ResolvedRole } from "../roles.js";
 import { applicableSetting, effectiveRoleAssignments, enabledModelsFromEligibility, previewSessionRoles, roleAssignmentEntryFromSelection } from "./session-role-resolver.js";
 import { profileRoleSettings } from "../env.js";
-import type { RoleResolutionOptions } from "./role-resolution.js";
+import { knownModelInfo, type RoleResolutionOptions } from "./role-resolution.js";
 import { parseBriefRoleId, briefPersonaRoleId, briefRoleId } from "../../../protocol/auth/brief-role-id.js";
 import type { FlywheelConfig } from "../schema/schema.js";
 import type { RoleSettingEntry } from "../../session/metadata/schemas.js";
@@ -208,7 +208,7 @@ export async function listModelOptionsForSlot(
   if (isInheriting) for (const row of rows) if (!row.inherit) row.current = false;
   if (inheritedSelection) {
     const matching = rows.find((row) => row.model !== null && sameModelId(row.model, inheritedSelection.model));
-    const efforts = matching?.efforts ?? effortOptionsForMetadata(options.modelInfos?.get(normalizeSelectableModelId(inheritedSelection.model)));
+    const efforts = matching?.efforts ?? effortOptionsForMetadata(knownModelInfo(normalizeSelectableModelId(inheritedSelection.model), options));
     // The row has no switch, so its one price is that of the speed it takes (PI-MODEL-044).
     const cost = inheritedSelection.speed === "fast" && matching?.fast !== undefined ? matching.fast.cost : matching?.cost;
     rows.push({
@@ -299,10 +299,10 @@ export async function listEffortOptionsForSlot(
   const inherited = resolveSlotRole(slot, await assignmentRoles(withoutExactAssignment(deps, slot.roleId), availableModels, options, requestedRoles), deps.agentPersonas);
   const effectiveModel = model ?? inherited?.model;
   if (effectiveModel === undefined) throw new Error(`Resolved role missing: ${inheritedRoleId}`);
-  const route = deps.selectedModelRoutes?.get(normalizeSelectableModelId(effectiveModel));
-  const efforts = route?.reason === undefined
-    ? selectableEfforts(route?.metadata, route?.providerId, route?.wireModelId ?? effectiveModel)
-    : effortOptionsForMetadata(undefined);
+  const canonicalModel = normalizeSelectableModelId(effectiveModel);
+  const selectedRoute = deps.selectedModelRoutes?.get(canonicalModel);
+  const route = selectedRoute?.reason === undefined ? selectedRoute : undefined;
+  const efforts = selectableEfforts(route?.metadata ?? knownModelInfo(canonicalModel, options), route?.providerId, route?.wireModelId ?? effectiveModel);
   // A model that takes no effort has none to inherit either.
   if (model !== null && efforts.length === 0) return [];
   const raw = rawConfigForSlot(slot, deps);

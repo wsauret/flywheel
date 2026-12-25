@@ -8,7 +8,7 @@ import { join, sep } from "node:path"
 import { Redacted } from "effect"
 import { credentialProviderDisplayName, type ProviderAuthStatus } from "../../../../src/orchestration/auth/auth-actions.js"
 import { runAuth, type AuthCommandDependencies, type AuthOperations } from "../../../../src/cli/commands/auth.js"
-import { createLocalProviderSetup } from "../../../../src/orchestration/app-service/auth/login/local-provider-setup.js"
+import { createServerSetup } from "../../../../src/orchestration/app-service/auth/login/server-setup.js"
 import { PromptCancelled } from "../../../../src/cli/readline-prompt.js"
 import { fileTemporaryDirectory, temporaryDirectories, testDirectories } from "../../../helpers/directories.js"
 import { refusingLauncher } from "../../../helpers/launcher-fake.js"
@@ -100,7 +100,7 @@ const dependencies: AuthCommandDependencies = {
     exitCodes.push(code)
     throw new Error("process.exit")
   },
-  localProviderSetup: (config) => createLocalProviderSetup({ config }),
+  serverSetup: createServerSetup,
 }
 
 const auth = (args: string[]): Promise<void> => runAuth(args, DIRECTORIES, dependencies)
@@ -167,8 +167,8 @@ describe("auth cli", () => {
         expect(usage).toContain("login --copilot")
         expect(usage).toContain("status")
         expect(usage).toContain("logout")
-        expect(usage).toContain("add-local <address>")
-        expect(usage).toContain("remove-local <id>")
+        expect(usage).toContain("add-server <address>")
+        expect(usage).toContain("remove-server <id>")
         await runAuth(["login", "--chatgpt"], directories, dependencies)
         expect(mockLoginWithChatGPT).toHaveBeenCalledTimes(1)
       } finally {

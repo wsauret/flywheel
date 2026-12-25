@@ -7,13 +7,12 @@
  */
 
 import { LineEndingRestorer } from "../../../../infra/substrate/file-mutations/file-edit/text-file.js";
-import { canonicalMutationPath } from "../../../../infra/process/locks/file-mutation-queue.js";
 import { type FileEditAuthority, FileEditRefusal } from "../file-edits/file-edit-operation.js";
 import { errnoCode } from "../../../../infra/platform/files/system-error.js";
 import { sha256Of } from "../../../../infra/substrate/runtime-facts/content-evidence.js";
 import { publishToolFileEdits, type ScriptPublication } from "./file-edit-tool-adapter.js";
 import { RetainedFileEditAuthority } from "../file-edits/retained-file-edit-host.js";
-import { resolveToolPath, sessionPathInput } from "../files/tool-paths.js";
+import { prepareTargetPathInput } from "../files/tool-paths.js";
 import type { RuntimeTool, RuntimeToolInput, ToolContext, ToolResult } from "../types.js";
 
 /** Read output pastes back as `N|text` on every line; a real file almost never does. */
@@ -57,9 +56,9 @@ export function publishWholeFile(context: ToolContext, { path, updateTool, scrip
     label: "Write",
     paths: [path],
     script,
-    admit: (resolvedPath) => {
+    admit: async (resolvedPath) => {
       try {
-        return RetainedFileEditAuthority.admitWritable(resolvedPath, undefined, maxBytes);
+        return await RetainedFileEditAuthority.admitWritable(resolvedPath, undefined, maxBytes);
       } catch (error) {
         // A symlink in the final position opens as ELOOP under O_NOFOLLOW; write never replaces a link.
         if (errnoCode(error) === "ELOOP") throw new FileEditRefusal(`write refused: ${path} is a symbolic link. Write to the file it points to instead.`);
@@ -129,11 +128,7 @@ function createWriteDefinition(shell: boolean, updateTool?: string): RuntimeTool
     // admission, ARCH-TOOLS-004). The per-realpath queue below is defense in depth
     // for writers outside this gate's scope, e.g. a concurrent subagent.
     isConcurrencySafe: false,
-    prepareAdmission: async (input, context) => sessionPathInput(input, context, "new-file"),
-    reservedPaths: (input, executionCwd) =>
-      typeof input.path === "string" && input.path.trim() !== ""
-        ? [canonicalMutationPath(resolveToolPath(executionCwd, input.path))]
-        : [],
+    prepareAdmission: (input, context) => prepareTargetPathInput(input, context, "new-file"),
     async execute(input: RuntimeToolInput, context: ToolContext): Promise<ToolResult> {
       if (typeof input.path !== "string") {
         return { content: "write was called without a 'path' string. Provide the absolute or cwd-relative path of the file as 'path'.", outcome: "error" };

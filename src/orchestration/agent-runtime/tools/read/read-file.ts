@@ -5,7 +5,7 @@
 
 import { stat } from "node:fs/promises"
 import { Schema } from "effect"
-import { canonicalMutationPath } from "../../../../infra/process/locks/file-mutation-queue.js"
+import { resolveCanonicalMutationPath } from "../../../../infra/process/locks/file-mutation-queue.js"
 import { sha256Of } from "../../../../infra/substrate/runtime-facts/content-evidence.js"
 import { scriptFileTool } from "../files/script-file-call.js"
 import { MAX_CALL_DATA_BYTES, type DispatchedToolContext, type ToolResult } from "../types.js"
@@ -56,7 +56,8 @@ async function readBytes(path: string, resolved: string, slices: readonly (reado
   const bytes = await (whole ? file : file.slice(start, end)).bytes()
   const sha256 = await sha256Of(bytes)
   // Only the whole file, in the hands of the script, proves a version that a write can replace (ARCH-TOOLS-016).
-  const whenTaken = whole ? () => context.readLedger?.recordRead(canonicalMutationPath(resolved), sha256, "full", position) : undefined
+  const canonicalPath = whole ? await resolveCanonicalMutationPath(resolved) : undefined
+  const whenTaken = canonicalPath === undefined ? undefined : () => context.readLedger?.recordRead(canonicalPath, sha256, "full", position)
   return { content: `Read ${whole ? `${bytes.byteLength} bytes` : `bytes ${start} to ${end} of ${info.size}`}. SHA-256: ${sha256}`, outcome: "ok", data: { bytes }, ...(whenTaken ? { whenTaken } : {}) }
 }
 

@@ -77,7 +77,7 @@ describe("file mutation recovery queues", () => {
       await prepare(writer, a, "before", "after")
       const row = store.readInFlight(sessionId, "file.mutation")[0]!
       const cell = (await loadSessionPendingFileMutations(asAsyncEventReadSurface(store), sessionId)).operations[0]!.cell
-      const authority = RetainedFileEditAuthority.admit(z)
+      const authority = await RetainedFileEditAuthority.admit(z)
       const precondition = snapshotToFileObjectProof(authority.existingSnapshot())
       authority.close()
       const changed = await stageFileMutationOperation({ ...cell, items: [{ ...cell.items[0]!, candidateEvidence: undefined, evidence: { ...cell.items[0]!.evidence, mutationId: "new-target", path: z, displayPath: z }, precondition }] }, nodes => writer.stageSessionContentNodes(nodes))

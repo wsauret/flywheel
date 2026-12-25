@@ -7,7 +7,8 @@
  */
 
 import { dlopen, FFIType, ptr } from "bun:ffi";
-import { existsSync, readFileSync, statSync, watch, type FSWatcher } from "node:fs";
+import { existsSync, readFileSync, statSync, watch, type FSWatcher, type Stats } from "node:fs";
+import { exists, readFile, stat } from "node:fs/promises";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 
 import type { OwnedCommandRunner } from "../owned-command.js";
@@ -76,27 +77,45 @@ function windowsSystemDate(now: Date) {
   return { year, month, day };
 }
 
-/** True when cwd is anywhere inside a Git working tree. */
-export function isGitRepo(cwd: string): boolean {
-  return findGitDirectory(cwd) !== undefined;
+/** What a directory is to Git, for an agent that works in it. */
+interface GitStatus {
+  /** The directory is anywhere inside a Git working tree. */
+  readonly repository: boolean;
+  /** The directory belongs to a linked Git worktree, including its subdirectories. */
+  readonly worktree: boolean;
 }
 
-/** True when cwd belongs to a linked Git worktree, including its subdirectories. */
-export function isGitWorktree(cwd: string): boolean {
+const heldGitStatuses = new Map<string, GitStatus>();
+
+/** Reads the Git status of `cwd` again, with no file call on the calling thread, and holds it for `heldGitStatus`.
+ *  Every model step awaits this before it states the environment, so a directory that became or stopped being a
+ *  repository is stated at the next step. */
+export async function refreshGitStatus(cwd: string): Promise<void> {
+  const directory = await locateGitDirectory(cwd);
+  heldGitStatuses.set(cwd, { repository: directory !== undefined, worktree: directory !== undefined && await exists(commonDirectoryFile(directory)) });
+}
+
+/** The Git status of `cwd` that `refreshGitStatus` read last. A directory that no step refreshed is read now, on the
+ *  calling thread. */
+export function heldGitStatus(cwd: string): GitStatus {
+  const held = heldGitStatuses.get(cwd);
+  if (held) return held;
   const directory = findGitDirectory(cwd);
-  return directory !== undefined && existsSync(join(directory.gitDirectory, "commondir"));
+  const status = { repository: directory !== undefined, worktree: directory !== undefined && existsSync(commonDirectoryFile(directory)) };
+  heldGitStatuses.set(cwd, status);
+  return status;
 }
 
-/** Reads the branch named by Git's canonical HEAD. Detached and unavailable
- *  repositories have no branch. */
-function readGitBranch(gitDirectory: string): string | undefined {
-  try {
-    const head = readFileSync(join(gitDirectory, "HEAD"), "utf8").trim();
-    const prefix = "ref: refs/heads/";
-    return head.startsWith(prefix) ? head.slice(prefix.length) || undefined : undefined;
-  } catch {
-    return undefined;
-  }
+/** The branch that the text of Git's canonical HEAD names. A detached repository has no branch. */
+function branchOf(head: string): string | undefined {
+  const prefix = "ref: refs/heads/";
+  const reference = head.trim();
+  return reference.startsWith(prefix) ? reference.slice(prefix.length) || undefined : undefined;
+}
+
+/** Reads the branch on the calling thread. An unavailable repository has none. */
+function readGitBranch(headFile: string): string | undefined {
+  try { return branchOf(readFileSync(headFile, "utf8")); } catch { return undefined; }
 }
 
 /** Publishes a directory's current branch, linked worktree root, and subsequent HEAD changes. The returned
@@ -111,10 +130,10 @@ function readGitBranch(gitDirectory: string): string | undefined {
  *  reports it as it happens where the platform supports that, and the poll
  *  remains the guarantee where it does not.
  *
- *  The poll reads HEAD and compares it with the branch last published, which
- *  this function read before it returned. Neither filesystem watch can be that
- *  guarantee: each arms after the call returns, and a replacement that lands
- *  first is lost to it. A directory watch misses it outright, and `watchFile`
+ *  The poll reads HEAD, with no file call on the calling thread, and compares it
+ *  with the branch last published, which this function read before it returned.
+ *  Neither filesystem watch can be that guarantee: each arms after the call
+ *  returns, and a replacement that lands first is lost to it. A directory watch misses it outright, and `watchFile`
  *  takes the replaced file as its baseline and reports no change.
  *
  *  Publication is deduplicated, so two observers seeing one replacement
@@ -122,22 +141,29 @@ function readGitBranch(gitDirectory: string): string | undefined {
  *  publishes nothing. */
 export function observeGitDirectory(cwd: string, publish: (view: { readonly branch?: string; readonly worktreeRoot?: string }) => void): () => void {
   const gitDirectory = findGitDirectory(cwd);
-  const worktreeRoot = gitDirectory && existsSync(join(gitDirectory.gitDirectory, "commondir")) ? gitDirectory.root : undefined;
+  const worktreeRoot = gitDirectory && existsSync(commonDirectoryFile(gitDirectory)) ? gitDirectory.root : undefined;
   const report = (branch: string | undefined) => publish({ ...(branch === undefined ? {} : { branch }), ...(worktreeRoot === undefined ? {} : { worktreeRoot }) });
   if (!gitDirectory) {
     report(undefined);
     return () => {};
   }
-  let published = readGitBranch(gitDirectory.gitDirectory);
+  const headFile = join(gitDirectory.gitDirectory, "HEAD");
+  let published = readGitBranch(headFile);
   report(published);
 
-  const refresh = () => {
-    const branch = readGitBranch(gitDirectory.gitDirectory);
-    if (branch === published) return;
+  let reading = false;
+  let disposed = false;
+  const refresh = async () => {
+    // One read at a time, so a file system that stops for seconds collects no reads. The next poll sees what lands during one.
+    if (reading) return;
+    reading = true;
+    const branch = await readFile(headFile, "utf8").then(branchOf, () => undefined);
+    reading = false;
+    if (disposed || branch === published) return;
     published = branch;
     report(branch);
   };
-  const poll = setInterval(refresh, 100);
+  const poll = setInterval(() => { void refresh(); }, 100);
   poll.unref();
 
   let directoryWatcher: FSWatcher | undefined;
@@ -145,7 +171,7 @@ export function observeGitDirectory(cwd: string, publish: (view: { readonly bran
     directoryWatcher = watch(gitDirectory.gitDirectory, { persistent: false }, (_event, name) => {
       // A platform that reports no filename reports every change here, and
       // reading HEAD again is cheap enough to answer either way.
-      if (name === null || name === undefined || name.toString() === "HEAD") refresh();
+      if (name === null || name === undefined || name.toString() === "HEAD") void refresh();
     });
     // A watch that fails later is a lost optimisation, not a lost guarantee.
     directoryWatcher.on("error", () => {});
@@ -154,30 +180,67 @@ export function observeGitDirectory(cwd: string, publish: (view: { readonly bran
   }
 
   return () => {
+    disposed = true;
     clearInterval(poll);
     directoryWatcher?.close();
   };
 }
 
-function findGitDirectory(cwd: string): { readonly gitDirectory: string; readonly root: string } | undefined {
+interface GitDirectory {
+  readonly gitDirectory: string;
+  /** The working tree that holds the `.git` entry. */
+  readonly root: string;
+}
+
+/** The file that only the Git directory of a linked worktree holds. */
+const commonDirectoryFile = ({ gitDirectory }: GitDirectory): string => join(gitDirectory, "commondir");
+
+/** The directories where the Git working tree that holds `cwd` can start.
+ *  @yields {string} `cwd`, then each directory above it. */
+function* candidateRoots(cwd: string): Generator<string, void> {
   let current = resolve(cwd);
   while (true) {
-    const marker = join(current, ".git");
+    yield current;
+    const parent = dirname(current);
+    if (parent === current) return;
+    current = parent;
+  }
+}
+
+/** The Git directory that the `.git` entry of `root` names: the entry itself, or the target of a pointer file. */
+function gitDirectoryAt(root: string, marker: Stats, pointer: string | undefined): GitDirectory | undefined {
+  if (marker.isDirectory()) return { gitDirectory: join(root, ".git"), root };
+  const target = pointer?.trim().startsWith("gitdir:") ? pointer.trim().slice("gitdir:".length).trim() : "";
+  return target ? { gitDirectory: isAbsolute(target) ? target : resolve(root, target), root } : undefined;
+}
+
+function findGitDirectory(cwd: string): GitDirectory | undefined {
+  for (const root of candidateRoots(cwd)) {
+    const marker = join(root, ".git");
     try {
-      const markerStats = statSync(marker);
-      if (markerStats.isDirectory()) return { gitDirectory: marker, root: current };
-      if (markerStats.isFile()) {
-        const pointer = readFileSync(marker, "utf8").trim();
-        const target = pointer.startsWith("gitdir:") ? pointer.slice("gitdir:".length).trim() : "";
-        if (target) return { gitDirectory: isAbsolute(target) ? target : resolve(current, target), root: current };
-      }
+      const stats = statSync(marker);
+      const found = gitDirectoryAt(root, stats, stats.isFile() ? readFileSync(marker, "utf8") : undefined);
+      if (found) return found;
     } catch {
       // A directory without Git metadata is a normal search step.
     }
-    const parent = dirname(current);
-    if (parent === current) return undefined;
-    current = parent;
   }
+  return undefined;
+}
+
+/** `findGitDirectory` with no file call on the calling thread. */
+async function locateGitDirectory(cwd: string): Promise<GitDirectory | undefined> {
+  for (const root of candidateRoots(cwd)) {
+    const marker = join(root, ".git");
+    try {
+      const stats = await stat(marker);
+      const found = gitDirectoryAt(root, stats, stats.isFile() ? await readFile(marker, "utf8") : undefined);
+      if (found) return found;
+    } catch {
+      // A directory without Git metadata is a normal search step.
+    }
+  }
+  return undefined;
 }
 
 /** Resolves the environment of a directory pair. The directory facts are probed once for the life of the resolver. */
@@ -210,7 +273,7 @@ export function createEnvCaptureResolver(run: OwnedCommandRunner): EnvCaptureRes
  *  text of the context's opening (ARCH-CONTEXT-044). */
 async function probeDirectory(run: OwnedCommandRunner, cwd: string): Promise<string> {
   const lines = [
-    ...(isGitRepo(cwd) ? [`Repo snapshot: ${await repoSnapshot(run, cwd)}`] : []),
+    ...(await locateGitDirectory(cwd) ? [`Repo snapshot: ${await repoSnapshot(run, cwd)}`] : []),
     `Architecture: ${process.arch}`,
   ];
   return `<env>\n${lines.join("\n")}\n</env>`;

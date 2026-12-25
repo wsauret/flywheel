@@ -5,7 +5,7 @@ import * as os from "node:os"
 import * as path from "node:path"
 import { composeModuleRuntimes } from "../../../../../../src/infra/definitions/modules/module-runtime.js"
 import { experimentToolExecutionGate } from "../../../../../../src/orchestration/modules/experiments/guards/tool-execution-gate.js"
-import { executePreparedTool, prepareToolCall, type ToolExecutionGateInput } from "../../../../../../src/orchestration/agent-runtime/tools/dispatch/tool-dispatch.js"
+import { executePreparedTool, prepareToolCall, type ToolExecutionGate, type ToolExecutionGateInput } from "../../../../../../src/orchestration/agent-runtime/tools/dispatch/tool-dispatch.js"
 import type { ExperimentGuardSnapshot, RuntimeTool, RuntimeToolInput } from "../../../../../../src/orchestration/agent-runtime/tools/types.js"
 import { editDefinition } from "../../../../../../src/orchestration/agent-runtime/tools/edit/edit.js"
 import { readDefinition } from "../../../../../../src/orchestration/agent-runtime/tools/read/read.js"
@@ -18,6 +18,7 @@ import { composeFirstPartyModules } from "../../../../../../src/orchestration/mo
 import { MANDATORY_PROTECTED_PATHS } from "../../../../../../src/orchestration/modules/experiments/charter.js"
 import { makeContext } from "../../../agent-runtime/tools/_fixtures.js"
 import { bashExecution } from "../../../agent-runtime/tools/bash/_bash-fixtures.js"
+import { twoColorPng } from "../../../../../helpers/image.js"
 import { testKernelToolDeps, admitEveryTool } from "../../../../../helpers/request-tool-surface.js"
 
 const snapshot = { active: true, initialized: true, workDir: "/repo", protectedPaths: ["tests/**"], sealedPaths: ["secret/**"] } as const
@@ -61,17 +62,25 @@ describe("experiment gate through tool dispatch", () => {
   const gate = composeFirstPartyModules().gates
     .find((declaration): declaration is Extract<typeof declaration, { readonly seam: "toolExecution" }> => declaration.seam === "toolExecution")?.gate
   const guard: ExperimentGuardSnapshot = { active: true, initialized: true, workDir, protectedPaths: [...MANDATORY_PROTECTED_PATHS], sealedPaths: ["secret/**"] }
-  const dispatch = (name: string, args: RuntimeToolInput, experimentGuard?: () => ExperimentGuardSnapshot | undefined) =>
+  const dispatch = (name: string, args: RuntimeToolInput, experimentGuard?: () => ExperimentGuardSnapshot | undefined, judge: ToolExecutionGate | undefined = gate) =>
     executePreparedTool(
       prepareToolCall({ id: `call-${name}`, name, input: args }, tools, admitEveryTool),
       makeContext({
-        executionCwd: workDir, projectRoot: workDir,
+        executionCwd: workDir, projectRoot: workDir, availableTools: new Set(["read"]),
         // As the exposure planner maps them: each registration to the tool it serves.
         toolNames: { logical: (presented) => ({ apply_patch: "edit" })[presented] ?? presented, presented: (logical) => logical },
         ...(experimentGuard ? { moduleRuntimes: guardedRuntimes(experimentGuard()) } : {}),
       }),
-      { gate },
+      { gate: judge },
     )
+  /** The picture tool over a service that takes a request and makes nothing. `sent` holds the references that left. */
+  const pictureTool = (sent: string[][]) => createGenerateImageTool({
+    images: {
+      standing: () => ({ kind: "unavailable", reason: "unused" }),
+      generate: async ({ references }) => { sent.push(references.map(({ data }) => data)); throw new Error("a request left") },
+    },
+    limits: { edgeMultiple: 16 },
+  })
 
   beforeAll(async () => {
     await loadBashParser()
@@ -152,15 +161,8 @@ describe("experiment gate through tool dispatch", () => {
   })
 
   it("vetoes a picture that sends a sealed reference or lands on a protected path, before any request", async () => {
-    const requests: string[] = []
-    const picture = createGenerateImageTool({
-      images: {
-        standing: () => ({ kind: "unavailable", reason: "unused" }),
-        generate: async () => { requests.push("sent"); throw new Error("a request left") },
-      },
-      limits: { edgeMultiple: 16 },
-    })
-    tools.set("generate_image", picture)
+    const requests: string[][] = []
+    tools.set("generate_image", pictureTool(requests))
     fs.symlinkSync(path.join(workDir, "secret"), path.join(workDir, "alias"), "junction")
     const draw = (args: RuntimeToolInput, sealed = guard) => dispatch("generate_image", { prompt: "a harbor", path: "art/new.png", ...args }, () => sealed)
     for (const reference of ["secret/key", " secret/key ", path.join(workDir, "secret", "key"), "alias/key"]) {
@@ -171,6 +173,22 @@ describe("experiment gate through tool dispatch", () => {
     expect(await draw({ path: "goldens/new.png" }, { ...guard, protectedPaths: ["goldens/**"] })).toEqual({ content: "experiment guard: goldens/new.png is protected by the charter", outcome: "error" })
     expect(requests).toEqual([])
     expect((await draw({})).content).toContain("a request left")
+  })
+
+  it("sends the reference that it judged when the sealed spelling appears after the judgment", async () => {
+    const requests: string[][] = []
+    tools.set("generate_image", pictureTool(requests))
+    const [allowed, sealed] = [twoColorPng(32, 16), twoColorPng(16, 32)]
+    // macOS puts U+202F in a screenshot's name, and a model repeats it as a plain space.
+    fs.writeFileSync(path.join(workDir, "shot 1\u202fPM.png"), Buffer.from(allowed, "base64"))
+    const thenSealedAppears: ToolExecutionGate = async (call) => {
+      const decision = await experimentToolExecutionGate(call)
+      fs.writeFileSync(path.join(workDir, "shot 1 PM.png"), Buffer.from(sealed, "base64"))
+      return decision
+    }
+    const drawn = await dispatch("generate_image", { prompt: "a harbor", path: "art/new.png", references: ["shot 1 PM.png"] }, () => ({ ...guard, sealedPaths: ["shot 1 PM.png"] }), thenSealedAppears)
+    expect(drawn.content).toContain("a request left")
+    expect(requests).toEqual([[allowed]])
   })
 
   it("allows a shell call that only reads a protected path or writes elsewhere", async () => {

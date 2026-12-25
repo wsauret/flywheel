@@ -1,9 +1,10 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AuthProfileStore, openExistingAuthProfileDirectory, type AuthProfileAccess } from "../../../../../../src/infra/providers/auth/store/auth-profile-store.js";
-import { deleteProviderModelCatalog, liveModelRefusals, readSavedProviderModels, recordProviderModelAccess, recordProviderModelRefusal, writeProviderModelCatalog, writeProviderModelCandidates } from "../../../../../../src/infra/providers/auth/provider-models/provider-model-catalog-store.js";
+import { deleteProviderModelCatalog, liveModelRefusals, readSavedProviderModels, recordProviderModelAccess, recordProviderModelRefusal, savedProviderModelIds, writeProviderModelCatalog, writeProviderModelCandidates } from "../../../../../../src/infra/providers/auth/provider-models/provider-model-catalog-store.js";
+import { Log } from "../../../../../../src/infra/diagnostics/log.js";
 import type { AccessProviderDefinition } from "../../../../../../src/infra/providers/llm/access/access-provider.js";
 import type { ModelInfo } from "../../../../../../src/infra/providers/llm/models/models.js";
 import type { CatalogCanonicalRow } from "../../../../../../src/infra/providers/model-catalog-rows.js";
@@ -121,7 +122,7 @@ describe("provider model catalog store", () => {
     access.close();
   });
 
-  test("rejects malformed, incomplete metadata, row overflow, and oversized documents as absent evidence", async () => {
+  test("counts a malformed or oversized document, and rows with incomplete metadata or too many models, as absent evidence", async () => {
     const access = await profile();
     const documents = [
       "not json",
@@ -138,11 +139,82 @@ describe("provider model catalog store", () => {
     access.close();
   });
 
+  /** Rows of a build that added a field to the row shape. */
+  const newerRows = [{ ...row, addedLater: true }];
+  const audit = { candidateIds: ["gpt-5.5"], dueIds: [], outcomes: { "gpt-5.5": "completed" }, generation: 1 } as const;
+  const refusals = { "gpt-4.1": { kind: "model", at: 1_000_000 } } as const;
+  const neighbor = { kind: "subscription", providerId: "supergrok", instanceId: "primary" } as const;
+  const save = (access: AuthProfileAccess, ...accounts: readonly object[]) => access.writeFile("provider-model-catalogs.json", JSON.stringify({ version: 6, accounts }));
+  const savedAccounts = (access: AuthProfileAccess): unknown[] => JSON.parse(access.readFile("provider-model-catalogs.json", 4096)?.toString("utf8") ?? "{}").accounts;
+
+  test.each([
+    ["rows", newerRows, { rows: undefined, audit, refusals }],
+    ["audit", { ...audit, addedLater: true }, { rows: [row], audit: undefined, refusals }],
+    ["refusals", { "gpt-4.1": { kind: "added-later", at: 1_000_000 } }, { rows: [row], audit, refusals: {} }],
+  ] as const)("reports an unreadable %s part once while it lasts, and reads every other part and account", async (part, unreadable, expected) => {
+    const access = await profile();
+    using warn = spyOn(Log.create({ service: "provider-model-catalog-store" }), "warn").mockImplementation(() => {});
+    const saved = { account, lineage, rows: [row], audit, refusals };
+    const readAll = () => [readSavedProviderModels(access, { account, lineage }, TEST_CATALOG_LIMITS), readSavedProviderModels(access, { account: neighbor, lineage }, TEST_CATALOG_LIMITS)];
+    save(access, { ...saved, [part]: unreadable }, { ...saved, account: neighbor });
+    for (let read = 0; read < 3; read += 1) expect(readAll()).toEqual([expected, { rows: [row], audit, refusals }]);
+    expect(savedProviderModelIds(access, TEST_CATALOG_LIMITS)).toEqual(new Set(["gpt-5.5"]));
+    expect(warn.mock.calls.map(([, fields]) => fields)).toEqual([{ providerId: "openai_api", part }]);
+
+    save(access, saved);
+    readAll();
+    save(access, { ...saved, [part]: unreadable });
+    readAll();
+    expect(warn).toHaveBeenCalledTimes(2);
+    access.close();
+  });
+
+  test("a write leaves every other entry exactly as the file held it, also one that this build cannot read", async () => {
+    const access = await profile();
+    const others = [
+      { account: neighbor, lineage, rows: newerRows, audit: { addedLater: true }, addedLater: true },
+      { account: { kind: "added-later", providerId: "openai_api" }, lineage, rows: [row] },
+    ];
+    save(access, others[0]!, { account, lineage, rows: [row] }, others[1]!);
+    using warn = spyOn(Log.create({ service: "provider-model-catalog-store" }), "warn").mockImplementation(() => {});
+    const own = { account, lineage };
+    expect(await writeProviderModelCatalog(catalog(access), own, [row], TEST_CATALOG_LIMITS)).toBe(true);
+    expect(await writeProviderModelCandidates(catalog(access), own, [row], ["gpt-5.5"], TEST_CATALOG_LIMITS)).toBe(true);
+    expect(await recordProviderModelAccess(catalog(access), own, 1, "gpt-5.5", "gpt-5.5", "completed", TEST_CATALOG_LIMITS)).toBe(true);
+    expect(await recordProviderModelRefusal(catalog(access), own, "gpt-4.1", refusals["gpt-4.1"], TEST_CATALOG_LIMITS)).toBe(true);
+    expect(savedAccounts(access)).toEqual([...others, { ...own, rows: [row], audit, refusals }]);
+    expect(await deleteProviderModelCatalog(catalog(access), own, TEST_CATALOG_LIMITS)).toBe(true);
+    expect(savedAccounts(access)).toEqual(others);
+    expect(warn.mock.calls.map(([, fields]) => fields)).toEqual([{ part: "account", entries: 1 }]);
+    access.close();
+  });
+
+  test("a write keeps the unreadable parts of its own account that it does not set, and replaces the ones that it sets", async () => {
+    const access = await profile();
+    using _warn = spyOn(Log.create({ service: "provider-model-catalog-store" }), "warn").mockImplementation(() => {});
+    const own = { account, lineage };
+    save(access, { ...own, rows: newerRows, audit: { ...audit, dueIds: ["gpt-5.5"], outcomes: {} } });
+    expect(await recordProviderModelAccess(catalog(access), own, 1, "gpt-5.5", "gpt-5.5", "completed", TEST_CATALOG_LIMITS)).toBe(true);
+    expect(await recordProviderModelRefusal(catalog(access), own, "gpt-4.1", refusals["gpt-4.1"], TEST_CATALOG_LIMITS)).toBe(true);
+    expect(savedAccounts(access)).toEqual([{ ...own, rows: newerRows, audit, refusals }]);
+    expect(await writeProviderModelCatalog(catalog(access), own, [row], TEST_CATALOG_LIMITS)).toBe(true);
+    expect(readSavedProviderModels(access, own, TEST_CATALOG_LIMITS)).toEqual({ rows: [row], audit, refusals });
+
+    save(access, { ...own, rows: newerRows, audit: { addedLater: true }, refusals: { addedLater: true } });
+    expect(await writeProviderModelCandidates(catalog(access), own, [row], ["gpt-5.5"], TEST_CATALOG_LIMITS)).toBe(true);
+    expect(savedAccounts(access)).toEqual([{ ...own, rows: [row], audit: { ...audit, dueIds: ["gpt-5.5"], outcomes: {} }, refusals: { addedLater: true } }]);
+    expect(await recordProviderModelRefusal(catalog(access), own, "gpt-4.1", refusals["gpt-4.1"], TEST_CATALOG_LIMITS)).toBe(true);
+    expect(readSavedProviderModels(access, own, TEST_CATALOG_LIMITS)?.refusals).toEqual(refusals);
+    access.close();
+  });
+
   test("does not overwrite an unreadable future catalog during a successful refresh", async () => {
     const access = await profile();
     const future = JSON.stringify({ version: 99, accounts: [{ preserved: true }] });
     access.writeFile("provider-model-catalogs.json", future);
-    expect(await writeProviderModelCatalog(catalog(access), { account, lineage }, [row], TEST_CATALOG_LIMITS)).toBe(false);
+    using warn = spyOn(Log.create({ service: "provider-model-catalog-store" }), "warn").mockImplementation(() => {});
+    for (let write = 0; write < 3; write += 1) expect(await writeProviderModelCatalog(catalog(access), { account, lineage }, [row], TEST_CATALOG_LIMITS)).toBe(false);
+    expect(warn).toHaveBeenCalledTimes(1);
     expect(access.readFile("provider-model-catalogs.json", 4096)?.toString("utf8")).toBe(future);
     access.close();
   });

@@ -1,7 +1,8 @@
 import type { ModelFamily } from "../../../infra/providers/llm/models/model-family.js";
 import { mergeProviderOptions } from "../../../infra/providers/llm/access/provider-options.js";
 import { canonicalCatalogModelId, canonicalModelId } from "../../../infra/providers/model-id.js";
-import { isCustomProviderModel } from "../../../infra/providers/llm/custom-provider-registry.js";
+import { customProviderDeclaring } from "../../../infra/providers/llm/custom-provider-registry.js";
+import { declaredModelInfo } from "../../../infra/providers/llm/access/model-listing.js";
 import { installedAccessProviderDefinitions } from "../../module-contract/module-composition.js";
 import { getSharedModelsClient } from "./llm-clients.js";
 import { AuthProfileDirectoryNotFoundError, openExistingAuthProfileDirectory, type AuthProfileAccess } from "../../../infra/providers/auth/store/auth-profile-store.js";
@@ -179,7 +180,7 @@ function buildRoleCatalog(
  *  token expired. Only the path of a model that no account serves reads it. */
 function catalogListsModel(model: string, capture: RoleAccessCapture, userDataRoot: string): boolean {
   const normalized = normalizeSelectableModelId(model);
-  if (capture.eligibility?.modelIds.has(normalized) || isCustomProviderModel(normalized)) return true;
+  if (capture.eligibility?.modelIds.has(normalized) || customProviderDeclaring(normalized) !== undefined) return true;
   const namespaces = [...new Set(installedAccessProviderDefinitions().flatMap((provider) =>
     provider.catalogId === undefined ? provider.dynamicCatalog?.modelsDevCatalogIds ?? [] : [provider.catalogId]))];
   const client = getSharedModelsClient(userDataRoot);
@@ -251,13 +252,23 @@ async function rolePreference(
 function finalizedRole(roleId: RoleId, configured: RoleSetting, selected: RolePreference, options: RoleResolutionOptions): ResolvedRole {
   const requestedEffort = configured.defaultEffort ?? (configured.model === undefined ? configured.effort ?? selected.effort : selected.effort);
   const canonicalEffort = EFFORT_VALUES.find((effort) => effort === requestedEffort);
-  const info = options.modelInfos?.get(selected.model) ?? null;
+  const info = knownModelInfo(selected.model, options) ?? null;
   const effort = effortOptionsForMetadata(info).length === 0 ? undefined : canonicalEffort === undefined ? requestedEffort : clampReasoningEffort(
     canonicalEffort, info, ["low", "medium", "high"],
     canonicalEffort === "adaptive" && options.supportsAdaptive?.(selected.model) === true,
   );
   const providerOptions = mergeProviderOptions(configured.provider_options);
   return { roleId, model: selected.model, ...(effort === undefined ? {} : { effort }), ...(configured.speed === undefined ? {} : { speed: configured.speed }), ...(providerOptions ? { providerOptions } : {}) };
+}
+
+/** What is known of `model`: the listing of the accounts that offer it, else what a config entry that lists it states,
+ *  such as before the person stores the entry's key. */
+export function knownModelInfo(model: string, { modelInfos, userDataRoot }: Pick<TierResolutionOptions, "modelInfos" | "userDataRoot">): ModelInfo | undefined {
+  const listed = modelInfos?.get(model);
+  if (listed !== undefined) return listed;
+  const entry = customProviderDeclaring(model);
+  const definition = entry === undefined ? undefined : installedAccessProviderDefinitions().find(({ id }) => id === entry.id);
+  return entry === undefined || definition === undefined ? undefined : declaredModelInfo(model, entry, definition, getSharedModelsClient(userDataRoot));
 }
 
 /** Resolves one authored setting against admitted models; returns undefined for empty availability. */

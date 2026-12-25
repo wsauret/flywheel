@@ -1,4 +1,5 @@
 import { authoredCatalogModelId, canonicalCatalogModelId } from "../model-id.js";
+import type { FIXED_EFFORTS } from "./models/reasoning-effort.js";
 
 /**
  * Custom access-provider registry.
@@ -21,13 +22,26 @@ import { authoredCatalogModelId, canonicalCatalogModelId } from "../model-id.js"
 /** The flywheel.toml table that declares a provider: a keyed endpoint, or a self-hosted server that takes no key. */
 export type ConfigProviderSection = "custom_providers" | "local_providers";
 
+/** The API that a configured endpoint speaks, as the `api` field of its entry states it. */
+export const CONFIG_PROVIDER_APIS = ["chat-completions", "responses"] as const;
+export type ConfigProviderApi = (typeof CONFIG_PROVIDER_APIS)[number];
+
+/** What an entry states about a model. An absent fact is not stated. */
+export interface ConfiguredModelFacts {
+  readonly contextLimit?: number;
+  readonly outputLimit?: number;
+  /** The efforts that the model takes. Empty states that it takes none. */
+  readonly efforts?: readonly (typeof FIXED_EFFORTS)[number][];
+}
+
 export interface CustomProviderDefinition {
   /** Access-provider and credential-store identity, unique across the catalog. */
   readonly id: string;
   readonly section: ConfigProviderSection;
   readonly displayName: string;
-  /** OpenAI-compatible chat-completions base URL, e.g. "http://localhost:8080/v1". */
+  /** OpenAI-compatible base URL, e.g. "http://localhost:8080/v1". */
   readonly baseUrl: string;
+  readonly api: ConfigProviderApi;
   /** The complete model vocabulary this provider serves, as the declared wire spellings. Absent when the entry
    *  declares none: the endpoint's own model listing is then the vocabulary. */
   readonly modelIds: ReadonlySet<string> | undefined;
@@ -35,12 +49,14 @@ export interface CustomProviderDefinition {
    *  API-equivalent pricing. Absent: inferred from `id` when a models.dev
    *  key matches, else declared models price at zero. */
   readonly catalogId: string | undefined;
-  /** Context window applied to every declared model absent a catalog entry. */
-  readonly contextLimit: number;
+  /** What the entry states for all its models. It fills only what no source knows of a model. */
+  readonly sharedFacts: ConfiguredModelFacts;
+  /** What the entry states for one listed model, by canonical model id. It wins over models.dev. */
+  readonly modelFacts: ReadonlyMap<string, ConfiguredModelFacts>;
 }
 
-/** The installed definition that declares `modelId`, or undefined. */
-function customProviderOwning(modelId: string): CustomProviderDefinition | undefined {
+/** The installed entry that lists `modelId` in its `models`, or undefined. */
+export function customProviderDeclaring(modelId: string): CustomProviderDefinition | undefined {
   const canonical = canonicalCatalogModelId(modelId).modelId;
   for (const definition of installed.values()) {
     if ([...definition.modelIds ?? []].some((candidate) => authoredCatalogModelId(candidate).modelId === canonical)) return definition;
@@ -70,7 +86,7 @@ const retirementListeners = new Set<(generation: number) => void>();
 /** The content of one definition as a string: two definitions are the same entry exactly when their keys are equal.
  *  Each publication builds new definition objects, so object identity does not name an entry. */
 export function customProviderDefinitionKey(definition: CustomProviderDefinition): string {
-  return JSON.stringify([definition.id, definition.section, definition.displayName, definition.baseUrl, definition.modelIds === undefined ? null : [...definition.modelIds].sort(), definition.catalogId ?? null, definition.contextLimit]);
+  return JSON.stringify([definition.id, definition.section, definition.displayName, definition.baseUrl, definition.modelIds === undefined ? null : [...definition.modelIds].sort(), definition.catalogId ?? null, definition.api, definition.sharedFacts, [...definition.modelFacts]]);
 }
 
 function projectionFingerprint(definitions: readonly CustomProviderDefinition[], rejections: readonly CustomProviderRejection[]): string {
@@ -132,11 +148,6 @@ export function customProviderIds(): readonly string[] {
 
 export function customProviderById(id: string): CustomProviderDefinition | undefined {
   return installed.get(id);
-}
-
-/** Whether any installed custom or local provider declares `modelId`. */
-export function isCustomProviderModel(modelId: string): boolean {
-  return customProviderOwning(modelId) !== undefined;
 }
 
 /** Definition-owned reason `provider` cannot serve `modelId`, or undefined. An entry that declares no models

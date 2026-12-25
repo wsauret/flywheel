@@ -1,6 +1,7 @@
 import type { RuntimeAuthStatusSnapshotResult, RuntimeAuthView } from "../../../../../src/protocol/auth/auth-status-protocol-types.js"
 import type { ClientContextValue } from "../../client-context.js"
 import { authStatusState } from "../../../../../src/protocol/client/auth/auth-status-state.js"
+import { serverApiNote } from "../../../../../src/protocol/client/auth/server-copy.js"
 import { accountReading, disconnectConsequence, paidUseEvidence } from "../../../../../src/protocol/client/auth/provider-account-copy.js"
 import { paidModeAwaitsAnswer, subscriptionSpendConsentEnvelopeIds, type SubscriptionSpendConsentMutation } from "../../../../../src/protocol/auth/subscription-spend-consent-protocol-types.js"
 
@@ -36,7 +37,7 @@ export function providerSheetSource(client: ClientContextValue) {
  *  review cannot enable paid use the runtime has since re-evaluated. */
 
 export interface ProviderViewState {
-  readonly profileName: string
+  readonly profile: { readonly id: string; readonly displayName: string }
   readonly pendingCount: number
   readonly providers: readonly ProviderViewProviderRow[]
 }
@@ -47,10 +48,13 @@ interface ProviderViewProviderRow {
   readonly status: string
   readonly source: RuntimeAuthView["providers"][number]["source"]
   readonly detail?: string
-  /** The [local_providers] entry that the card shows, healthy or misconfigured, which Remove deletes. */
-  readonly localProviderId?: string
+  /** The flywheel.toml entry that the card shows, healthy or misconfigured. */
+  readonly server?: RuntimeAuthView["providers"][number]["server"]
   /** What keeps the provider from serving and the step that repairs it, such as installing its program. */
   readonly problem?: string
+  /** What takes the provider away: Remove for a server whose entry can go, and Disconnect for a credential that the
+   *  provider itself holds. Absent when neither applies, such as for a provider whose accounts disconnect one by one. */
+  readonly withdrawal?: "Remove" | "Disconnect"
   /** What the provider's Disconnect does, for its confirmation. */
   readonly disconnectDetail: string
   readonly accounts: readonly ProviderViewAccount[]
@@ -115,20 +119,24 @@ export function buildProviderViewState(auth: RuntimeAuthView): ProviderViewState
           })) ?? [],
         }
       })
+      const holdsCredential = accounts.length === 0 && (provider.source === "stored_key" || provider.source === "oauth" || provider.source === "invalid")
+      const withdrawal = provider.server?.removable ? "Remove" as const : holdsCredential ? "Disconnect" as const : undefined
+      const apiNote = serverApiNote(provider.server)
       return {
         id: provider.providerId,
         name: provider.displayName,
-        status: [providerStatus(provider), ...(provider.keyHint === undefined ? [] : [provider.keyHint])].join(" · "),
+        status: [providerStatus(provider), ...(apiNote === undefined ? [] : [apiNote]), ...(provider.keyHint === undefined ? [] : [provider.keyHint])].join(" · "),
         source: provider.source,
         ...(provider.detail === undefined ? {} : { detail: provider.detail }),
-        ...(provider.localProviderId === undefined ? {} : { localProviderId: provider.localProviderId }),
+        ...(provider.server === undefined ? {} : { server: provider.server }),
         ...(provider.attention === undefined ? {} : { problem: provider.attention.message }),
+        ...(withdrawal === undefined ? {} : { withdrawal }),
         disconnectDetail: disconnectConsequence(provider),
         accounts,
       }
     })
   const pendingCount = providers.reduce((total, provider) => total + provider.accounts.reduce((accountTotal, account) => accountTotal + account.modes.filter((mode) => mode.pending).length, 0), 0)
-  return { profileName: auth.profile.displayName, pendingCount, providers }
+  return { profile: auth.profile, pendingCount, providers }
 }
 
 /** Builds one paid-mode decision from the saved account view. Returns nothing for a hidden control. */

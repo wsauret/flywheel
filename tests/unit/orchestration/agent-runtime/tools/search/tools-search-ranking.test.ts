@@ -33,35 +33,35 @@ const RANK_OFF: RankOptions = { rankingEnabled: false, preferTests: false };
 describe("search ranking", () => {
   const tempDir = temporaryDirectories();
 
-  it("records the lines that the output shows as seen at the caller's position", () => {
+  it("records the lines that the output shows as seen at the caller's position", async () => {
     const executionCwd = tempDir("search-seen-");
     const bytes = Buffer.from("needle\nneedle\n");
     fs.writeFileSync(path.join(executionCwd, "a.ts"), bytes);
     const matches: GrepMatch[] = [1, 2].map((lineNumber) => ({ path: "a.ts", lineNumber, line: "needle" }));
     const readLedger = new FileReadLedger();
-    formatContentOutput(matches, grepResult(matches), makeContext({ executionCwd, readLedger }), 1, 0, RANK_OFF, 7);
+    await formatContentOutput(matches, grepResult(matches), makeContext({ executionCwd, readLedger }), 1, 0, RANK_OFF, 7);
     const canonical = canonicalMutationPath(path.join(executionCwd, "a.ts"));
     expect(readLedger.staleness(canonical, bytes, { start: 1, end: 1 })).toBeUndefined();
     expect(readLedger.staleness(canonical, bytes, { start: 2, end: 2 })).toEqual({ kind: "uncovered", lines: { start: 2, end: 2 } });
   });
 
   describe("ranking-on content output", () => {
-    it("puts source before equal-tier test definitions without suppressing a demoted import", () => {
+    it("puts source before equal-tier test definitions without suppressing a demoted import", async () => {
       const matches: GrepMatch[] = [
         { path: "tests/x.test.ts", lineNumber: 1, line: "export function target() {}" },
         { path: "src/a.ts", lineNumber: 2, line: "import { target } from \"./x\"" },
         { path: "src/a.ts", lineNumber: 5, line: "export function target() {}" },
       ];
-      const out = formatContentOutput(matches, grepResult(matches), makeContext(), 200, 0, RANK_ON);
+      const out = await formatContentOutput(matches, grepResult(matches), makeContext(), 200, 0, RANK_ON);
       const content = asString(out.content);
       expect(content).toBe('3 match(es) in 2 file(s)\n\n# src/a.ts\n*2|import { target } from "./x"\n*5|export function target() {}\n\n# tests/x.test.ts\n*1|export function target() {}');
     });
 
-    it("trims content to the char budget and keeps trimmed matches in fullContent", () => {
+    it("trims content to the char budget and keeps trimmed matches in fullContent", async () => {
       const matches: GrepMatch[] = [];
       const big = "z".repeat(400);
       for (let i = 0; i < 9; i++) matches.push({ path: `src/f${i}.ts`, lineNumber: 1, line: `${big}-${i}` });
-      const out = formatContentOutput(matches, grepResult(matches), makeContext(), 200, 0, RANK_ON);
+      const out = await formatContentOutput(matches, grepResult(matches), makeContext(), 200, 0, RANK_ON);
       const content = asString(out.content);
       expect(content).toContain("9 match(es) in 9 file(s); showing 6.");
       expect(content).toEndWith(`*1|${big}-5`);
@@ -69,7 +69,7 @@ describe("search ranking", () => {
       expect(out.fullContent).toContain(`*1|${big}-8`);
     });
 
-    it("ranks files before windowing so late source definitions reach page one", () => {
+    it("ranks files before windowing so late source definitions reach page one", async () => {
       const matches: GrepMatch[] = [];
       for (let i = 0; i < 20; i++) {
         matches.push({ path: `src/f${i}.ts`, lineNumber: 1, line: "target()" });
@@ -77,10 +77,10 @@ describe("search ranking", () => {
       matches.push({ path: "src/target.ts", lineNumber: 1, line: "export function target() {}" });
 
       const ranked = asString(
-        formatContentOutput(matches, grepResult(matches), makeContext(), 200, 0, RANK_ON).content,
+        (await formatContentOutput(matches, grepResult(matches), makeContext(), 200, 0, RANK_ON)).content,
       );
       const unranked = asString(
-        formatContentOutput(matches, grepResult(matches), makeContext(), 200, 0, RANK_OFF).content,
+        (await formatContentOutput(matches, grepResult(matches), makeContext(), 200, 0, RANK_OFF)).content,
       );
 
       expect(ranked.split("\n\n")[1]).toBe("# src/target.ts\n*1|export function target() {}");
@@ -105,7 +105,7 @@ describe("search ranking", () => {
   // must behave exactly as the old window/round-robin code did: no char-budget
   // trim. Searches never turn ranking off in matching_files mode.
   describe("ranking-off (flag) output", () => {
-    it("does not char-cap content (no budget trim when ranking is off)", () => {
+    it("does not char-cap content (no budget trim when ranking is off)", async () => {
       // One file so the whole set sits inside a single file-window group; with
       // ranking on this would trim near the 5000-char single-file budget, but
       // the unranked path must emit every selected match uncapped.
@@ -114,10 +114,10 @@ describe("search ranking", () => {
       for (let i = 0; i < 30; i++) matches.push({ path: "src/f.ts", lineNumber: i + 1, line: `${big}-${i}` });
 
       const off = asString(
-        formatContentOutput(matches, grepResult(matches), makeContext(), 200, 0, RANK_OFF).content,
+        (await formatContentOutput(matches, grepResult(matches), makeContext(), 200, 0, RANK_OFF)).content,
       );
       const on = asString(
-        formatContentOutput(matches, grepResult(matches), makeContext(), 200, 0, RANK_ON).content,
+        (await formatContentOutput(matches, grepResult(matches), makeContext(), 200, 0, RANK_ON)).content,
       );
 
       // The off path is bounded only by limit/round-robin (~30 * 400 chars),

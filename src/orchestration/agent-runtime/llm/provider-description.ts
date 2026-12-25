@@ -47,6 +47,8 @@ export interface ProviderDescriptionOptions {
   readonly providerHint: string;
   readonly providerOutputCap?: number;
   readonly availableModels?: ReadonlySet<string>;
+  /** The tool form of a route whose model names say nothing about the model. Absent, the protocol and the model decide. */
+  readonly toolPresentation?: ToolPresentation;
   readonly resolvedModelMetadata: ModelInfo;
 }
 
@@ -66,7 +68,7 @@ export async function describeProvider(model: string, options: ProviderDescripti
     accessProvider: options.accessProvider,
     modelFamily: PROTOCOL_FAMILIES[protocol].modelFamily,
     model,
-    toolPresentation: protocol === "openai-responses" ? responsesToolPresentation(model) : FUNCTION_TOOL_PRESENTATION,
+    toolPresentation: options.toolPresentation ?? (protocol === "openai-responses" ? responsesToolPresentation(model) : FUNCTION_TOOL_PRESENTATION),
     // The Responses routes group their prompt cache by the request's prompt-cache
     // key: the OpenAI API reads the body `prompt_cache_key`, and the ChatGPT
     // backend reads the session-id header, which carries the same key (openai-helpers.ts).

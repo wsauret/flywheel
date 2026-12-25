@@ -249,14 +249,6 @@ export interface RuntimeTool {
   /** Whether the normalized input can share the concurrency gate. Dynamic
    *  predicates are evaluated immediately before gate acquisition. */
   isConcurrencySafe: boolean | ((input: Readonly<RuntimeToolInput>) => boolean);
-  /** Canonical mutation targets for path-scoped gate admission (ARCH-TOOLS-004): a
-   *  not-safe call that declares its target paths may run alongside calls
-   *  whose reserved paths do not overlap. Tools without a declarable target
-   *  (bash) omit this and stay fully exclusive; returning [] (input carries
-   *  no usable path) also falls back to exclusive. Implementations must
-   *  canonicalize with canonicalMutationPath so the gate and the
-   *  file-mutation queue agree on what "same file" means. */
-  reservedPaths?: (input: Readonly<RuntimeToolInput>, executionCwd: string) => readonly string[];
   /** The tool's deterministic execution policy (ARCH-TOOLS-008). The
    *  dispatcher runs it on the validated, repaired input before concurrency,
    *  capability admission, and the module execution gate, so a refused call
@@ -270,7 +262,15 @@ export interface RuntimeTool {
    *  gates, and execution alike, and `notice` leads the tool result so the model
    *  sees what changed. Input has shared conversions but is not yet structurally
    *  validated. Implementations must narrow each field before using it and must
-   *  preserve fields they do not repair for final validation. */
+   *  preserve fields they do not repair for final validation.
+   *
+   *  `reservedPaths` are the absolute mutation targets for path-scoped gate
+   *  admission (ARCH-TOOLS-004): a not-safe call that declares its target
+   *  paths may run alongside calls whose reserved paths do not overlap. A tool
+   *  without a declarable target (bash) omits them and stays fully exclusive,
+   *  as does an input that carries no usable path. The dispatcher alone
+   *  canonicalizes them, with `resolveCanonicalMutationPath`, so the gates and
+   *  the file-mutation queue agree on what "same file" means. */
   prepareAdmission?: (input: Readonly<RuntimeToolInput>, context: ToolAdmissionContext, signal?: AbortSignal) => Promise<{
     readonly reservedPaths?: readonly string[];
     readonly repair?: { readonly input: RuntimeToolInput; readonly notice: string };
@@ -481,7 +481,10 @@ export interface ToolNameMap {
 }
 
 /** The part of a tool context known before a call is admitted. */
-export type ToolAdmissionContext = Pick<ToolContext, "executionCwd" | "protectedTraversalRoots" | "scratchDir"> & Partial<Pick<ToolContext, "projectRoot">>;
+export type ToolAdmissionContext = Pick<ToolContext, "executionCwd" | "protectedTraversalRoots" | "scratchDir" | "readToolPath"> & Partial<Pick<ToolContext, "projectRoot">>;
+
+/** Reads a path as a tool input spells it, relative to `root`, into the absolute path that it names. */
+export type ToolPathReader = (root: string, rawPath: string) => Promise<string>;
 
 /** The charter policy in force for one tool call: read from the session's
  *  experiment projection at dispatch time, never captured at assembly. */
@@ -497,6 +500,9 @@ export interface ToolContext {
   /** Directory this tool call executes in: the session's recorded execution
    *  directory, or a subdirectory a caller named. */
   executionCwd: string;
+  /** The path readings of this call, which its admission and its handler share (`toolPathOf`). The dispatch seam sets
+   *  it for each call. Absent outside dispatch, where every use reads the path again. */
+  readToolPath?: ToolPathReader;
   /** The only way a tool starts a process: the runtime generation's launcher,
    *  which admits the payload only after the guardian owns its container.
    *  Absent for tool contexts with no launch surface, where a tool that needs

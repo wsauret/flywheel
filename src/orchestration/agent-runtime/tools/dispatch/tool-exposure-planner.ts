@@ -331,7 +331,7 @@ function grants(granted: ToolGrant | undefined, registration: RegisteredTool): b
  *  every input to the refusal. A script reads the refusal too, never the advice
  *  to call the tool directly. */
 function refusedTool(tool: AdvertisedTool, refusal: string): RuntimeTool {
-  const { prepareAdmission: _admission, reservedPaths: _paths, contract: _contract, directOnly: _directOnly, savedWork: _savedWork, ...advertised } = tool;
+  const { prepareAdmission: _admission, contract: _contract, directOnly: _directOnly, savedWork: _savedWork, ...advertised } = tool;
   return {
     ...advertised,
     ...tool.shortForm ? { inputValidationSchema: { type: "object", additionalProperties: true } } : {},

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import { publishCustomProvidersFromConfig, type ConfigProviderSections } from "../../../../src/orchestration/config/custom-providers.js";
-import { customProviderById, customProviderIds, customProviderModelUnavailableReason, customProviderRejections, isCustomProviderModel } from "../../../../src/infra/providers/llm/custom-provider-registry.js";
+import { customProviderById, customProviderIds, customProviderModelUnavailableReason, customProviderRejections, customProviderDeclaring } from "../../../../src/infra/providers/llm/custom-provider-registry.js";
 import { installCustomProviders } from "../../../helpers/custom-providers.js";
 import { staticOfferingMap } from "../../../../src/infra/providers/llm/access/model-listing-rows.js";
 
@@ -17,10 +17,11 @@ function install(custom: ConfigProviderSections["custom_providers"], local: Conf
 }
 
 describe("publishCustomProvidersFromConfig", () => {
-  it("applies defaults only to providers that omit the display name, catalog id and context limit", () => {
+  it("keeps what each entry states, for all its models and for one, and assumes only Chat Completions", () => {
     const warnings = install({
       local_llama: { base_url: "http://localhost:8080/v1/", models: ["Llama-3.3-70B"] },
       proxy: { base_url: "https://proxy.example/v1", models: ["m1"], display_name: "My Proxy", catalog_id: "groq", context_limit: 32_000 },
+      gateway: { base_url: "https://gateway.example/v1", api: "responses", output_limit: 16_000, efforts: ["low", "high"], models: ["plain", { id: "Corp-Alias-4-1", context_limit: 64_000, efforts: [] }] },
     });
     expect(warnings).toEqual([]);
     const entry = customProviderById("local_llama");
@@ -28,16 +29,19 @@ describe("publishCustomProvidersFromConfig", () => {
     expect(entry?.baseUrl).toBe("http://localhost:8080/v1");
     expect([...entry?.modelIds ?? []]).toEqual(["Llama-3.3-70B"]);
     expect(customProviderModelUnavailableReason("local_llama", "llama-3.3-70b")).toBeUndefined();
-    expect(entry?.contextLimit).toBe(128_000);
-    expect(entry?.catalogId).toBeUndefined();
-    expect(customProviderById("proxy")).toMatchObject({ displayName: "My Proxy", catalogId: "groq", contextLimit: 32_000 });
+    expect(entry).toMatchObject({ api: "chat-completions", catalogId: undefined, sharedFacts: {}, modelFacts: new Map() });
+    expect(customProviderById("proxy")).toMatchObject({ displayName: "My Proxy", catalogId: "groq", sharedFacts: { contextLimit: 32_000 } });
+    expect(customProviderById("gateway")).toMatchObject({
+      api: "responses", sharedFacts: { outputLimit: 16_000, efforts: ["low", "high"] },
+      modelIds: new Set(["plain", "Corp-Alias-4-1"]), modelFacts: new Map([["corp-alias-4.1", { contextLimit: 64_000, efforts: [] }]]),
+    });
   });
 
   it("classifies a mixed-case contributor spelling as the contributor offering of its lowercase model", () => {
     install({ hosted: { base_url: "https://hosted.example/v1", models: ["Vendor/Model-Contributor"] } });
     const entry = customProviderById("hosted");
 
-    expect(isCustomProviderModel("vendor/model")).toBe(true);
+    expect(customProviderDeclaring("vendor/model")?.id).toBe("hosted");
     expect(customProviderModelUnavailableReason("hosted", "vendor/model")).toBeUndefined();
     expect(staticOfferingMap(entry?.modelIds ?? [], "chat-completions", [])).toEqual(new Map([
       ["vendor/model", [{ wireModelId: "Vendor/Model-Contributor", metadata: null, dataUse: "contributor", transport: "chat-completions" }]],
@@ -80,7 +84,7 @@ describe("publishCustomProvidersFromConfig", () => {
     const warnings = install({ groq: { base_url: "https://proxy.example/v1" } }, { ollama: { base_url: "http://localhost:11434/v1" } });
     expect(warnings).toEqual([]);
     expect(customProviderById("groq")).toMatchObject({ section: "custom_providers", modelIds: undefined });
-    expect(customProviderById("ollama")).toMatchObject({ section: "local_providers", displayName: "ollama", baseUrl: "http://localhost:11434/v1", modelIds: undefined, contextLimit: 128_000 });
+    expect(customProviderById("ollama")).toMatchObject({ section: "local_providers", displayName: "ollama", baseUrl: "http://localhost:11434/v1", modelIds: undefined });
     expect(customProviderModelUnavailableReason("ollama", "inkling-2-mini:latest")).toBeUndefined();
   });
 

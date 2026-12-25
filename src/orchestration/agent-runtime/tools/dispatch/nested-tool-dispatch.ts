@@ -19,7 +19,7 @@ import { asRecord } from "../../../../infra/guards/record.js";
 import { describeInputRepair } from "../input/coerce-input.js";
 import { safeToRepeat, toolOfScriptFunction } from "./tool-catalog.js";
 import type { ExecutionWhitelist } from "./tool-policy.js";
-import { ensureAdmissionPrepared, executePreparedTool, prepareToolCall, preparedToolAdmission, withInputRepairNotice, type ExecutionAdmission, type PreparedToolCall, type ToolExecutionGate } from "./tool-dispatch.js";
+import { createOrderedPreparation, executePreparedTool, prepareToolCall, preparedToolAdmission, withInputRepairNotice, type ExecutionAdmission, type PreparedToolCall, type ToolExecutionGate } from "./tool-dispatch.js";
 import type { ToolConcurrencyGate } from "./tool-concurrency-gate.js";
 import type { ToolOutcome } from "../../../../infra/substrate/runtime-facts/tool-outcome.js";
 import { nestedToolUseId } from "../../../../infra/substrate/runtime-facts/runtime-tool-records.js";
@@ -246,6 +246,7 @@ export function createNestedToolDispatchBatch(options: {
   }
   const scope = Scope.makeUnsafe("sequential");
   const abort = new AbortController();
+  const prepareInOrder = createOrderedPreparation();
   const callSignal = mergeAbortSignals(options.signal ?? options.context.signal, abort.signal);
   /** The calls without a terminal result, so a long script keeps no settled call. */
   const entries = new Set<NestedEntry>();
@@ -375,7 +376,7 @@ export function createNestedToolDispatchBatch(options: {
       // A contract read is an ordinary successful call, so it goes on.
       if (prepared.validationResult?.outcome === "error") return yield* refuse(prepared.validationResult);
       // The input record holds the input that the handler runs with, after the tool's own asynchronous repair.
-      yield* Effect.promise(() => ensureAdmissionPrepared(prepared, options.context, abort.signal));
+      yield* Effect.promise(() => prepareInOrder(prepared, options.context, abort.signal));
       const directOnly = tool.directOnly?.(prepared.input);
       if (directOnly !== undefined) return yield* refuseDirectOnly(directOnly);
       // The build that made a call that reconnects recorded its input and showed its start.

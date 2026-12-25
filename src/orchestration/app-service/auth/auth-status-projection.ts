@@ -142,7 +142,7 @@ export function createAuthStatusProjection(deps: AuthStatusProjectionDeps): Auth
           }
         }),
         ...(provider.detail === undefined ? {} : { detail: provider.detail }),
-        ...(provider.localProviderId === undefined ? {} : { localProviderId: provider.localProviderId }),
+        ...(provider.server === undefined ? {} : { server: provider.server }),
         ...(provider.keyHint === undefined ? {} : { keyHint: provider.keyHint }),
         ...(currentConditions.some((condition) => condition.kind === "malformed" && condition.scope === "provider" && condition.providerId === provider.providerId)
           ? { attention: { kind: "malformed" as const, message: "Stored authentication data is malformed." } }

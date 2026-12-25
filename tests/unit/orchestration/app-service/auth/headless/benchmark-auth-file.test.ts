@@ -55,7 +55,7 @@ describe("headless auth snapshot", () => {
   })
 
   test("serves a local provider with no credential, attributed to its endpoint, and refuses a snapshot that carries one for it", async () => {
-    installCustomProviders([{ id: "ollama", section: "local_providers", displayName: "Ollama", baseUrl: "http://localhost:11434/v1", modelIds: undefined, catalogId: undefined, contextLimit: 32_768 }])
+    installCustomProviders([{ id: "ollama", section: "local_providers", displayName: "Ollama", baseUrl: "http://localhost:11434/v1", modelIds: undefined, catalogId: undefined, api: "chat-completions", sharedFacts: { contextLimit: 32_768 }, modelFacts: new Map() }])
     const providers = accessProviderRegistry(composeFirstPartyModules()).selection.definitions
     const local = providers.find(({ id }) => id === "ollama")
     const empty = fixture(JSON.stringify({ profile: "Work", modelAccess: [], credentials: {} }))

@@ -4,7 +4,7 @@ import { buildOpenAIResponseInput, createOpenAITools, resolveOpenAISystemPrompt 
 import { responsesToolPresentation } from "../../provider-description.js";
 import { buildOpenAIParams, openAIWireReasoningEffort } from "./openai-helpers.js";
 import { supportsAdaptiveEffort, supportsReasoningEffortUpdates } from "../../../../../infra/providers/llm/models/model-compat.js";
-import { immutablePreparedRequest, resolveCacheRetention, type PreparedProviderRequest, type StreamOptions } from "../../types.js";
+import { immutablePreparedRequest, resolveCacheRetention, type PreparedProviderRequest, type StreamOptions, type ToolPresentation } from "../../types.js";
 
 type OpenAIResponseParams = ReturnType<typeof buildOpenAIParams>;
 
@@ -19,10 +19,12 @@ export function prepareOpenAIResponsesRequest(input: {
   wireModel?: string | undefined;
   info: ModelInfo;
   isChatGPT: boolean;
+  /** The route's own tool form. Absent, the model decides. */
+  toolPresentation?: ToolPresentation | undefined;
   options: StreamOptions;
 }): PreparedOpenAIResponsesRequest {
   const { accessProvider, model, info, isChatGPT } = input;
-  const toolPresentation = responsesToolPresentation(model);
+  const toolPresentation = input.toolPresentation ?? responsesToolPresentation(model);
   const effort = input.options.reasoningEffort ?? "medium";
   const options = { ...input.options, reasoningEffort: effort, cacheRetention: resolveCacheRetention(accessProvider, input.options) };
   const systemPrompt = resolveOpenAISystemPrompt({ messages: options.messages, systemPrompt: options.systemPrompt });

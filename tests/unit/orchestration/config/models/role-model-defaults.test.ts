@@ -8,6 +8,8 @@ import { installedConfigSchema } from "../../../../../src/orchestration/config/s
 import { tierOptions, withTempDir } from "../_config-models-fixtures.js";
 import { combinedModelsDevProviders, modelsDevDocument } from "../../../../helpers/model-catalog-fixtures.js";
 import { roleCapture } from "../../../../helpers/role-capture.js";
+import type { CustomProviderDefinition } from "../../../../../src/infra/providers/llm/custom-provider-registry.js";
+import { installCustomProviders } from "../../../../helpers/custom-providers.js";
 
 const allProviders = new Map<ModelFamily, ReadonlySet<string>>([
   ["openai", new Set(["gpt-6.2-sol", "gpt-6.3-astra", "gpt-6-luna"])],
@@ -142,6 +144,19 @@ describe("role model defaults", () => {
     expect(roles.get("title-generation")).toMatchObject({ model: "gpt-6-luna", effort: "low" });
     expect(roles.get("reviewer-quality")).toMatchObject({ model: "claude-sonnet-4.6", effort: "high" });
     expect(roles.get("reviewer-design")).toMatchObject({ model: "claude-sonnet-4.6", effort: "high" });
+  });
+
+  it("shows no effort for a declared model that takes none before its key is stored, and the stated one for a model that takes some (PI-MODEL-044)", async () => {
+    const declared: CustomProviderDefinition = { id: "corp", section: "custom_providers", displayName: "Corp", baseUrl: "https://llm.corp.example/v1", api: "chat-completions", catalogId: undefined, modelIds: new Set(["corp-alias", "corp-thinker"]), sharedFacts: {}, modelFacts: new Map([["corp-thinker", { efforts: ["low"] }]]) };
+    installCustomProviders([declared]);
+    try {
+      const config = parseSchema(installedConfigSchema(), { profiles: { personal: { roles: { chat: { model: "corp-alias", effort: "high" }, advisor: { model: "corp-thinker", effort: "high" } } } } });
+      const roles = await resolveRoles(config, allProviders, tierOptions, "personal");
+      expect(roles.get("chat")).toEqual({ roleId: "chat", model: "corp-alias" });
+      expect(roles.get("advisor")).toMatchObject({ model: "corp-thinker", effort: "low" });
+    } finally {
+      installCustomProviders([]);
+    }
   });
 
   it.each([

@@ -292,25 +292,33 @@ export function rewriteSemanticAssignmentKeys(source: string, rewrites: readonly
   return chunks.toReversed().join("");
 }
 
-/** Remove one complete table, including inline and dotted assignments, without rewriting other TOML. */
+/** Remove one complete table, including inline and dotted assignments and arrays of tables, without rewriting other TOML. */
 export function removeSemanticSubtree(source: string, path: readonly string[]): string {
   const next = rewriteSemanticAssignmentKeys(source, semanticAssignments(source)
     .filter((assignment) => pathsEqual(path, assignment.path) || isPathPrefix(path, assignment.path))
     .map((assignment) => ({ path: assignment.path })));
   const spans: SemanticSpan[] = [];
+  let removedElement: { readonly start: number; end: number } | undefined;
   let at = 0;
   while (at < next.length) {
     at = skipLayout(next, at, true);
     if (next[at] === "[") {
       const close = findClosingBracket(next, at);
-      const header = parseKey(next, at + 1, close)?.path;
-      if (header !== undefined && (pathsEqual(path, header) || isPathPrefix(path, header))) spans.push({ start: lineStart(next, at), end: nextLine(next, close) });
+      const arrayTable = next[at + 1] === "[";
+      const header = parseKey(next, at + (arrayTable ? 2 : 1), close)?.path;
+      const start = lineStart(next, at);
       at = nextLine(next, close);
+      const span = header !== undefined && (pathsEqual(path, header) || isPathPrefix(path, header)) ? { start, end: at } : undefined;
+      if (span !== undefined) spans.push(span);
+      // The keys of an array element have no semantic path of their own, so they go with its header.
+      removedElement = arrayTable ? span : undefined;
       continue;
     }
     const key = parseKey(next, at, next.length);
     const equals = key === undefined ? at : skipHorizontal(next, key.end);
-    at = next[equals] === "=" ? valueSpan(next, skipHorizontal(next, equals + 1), false).next : nextLine(next, at);
+    const assigned = next[equals] === "=";
+    at = assigned ? valueSpan(next, skipHorizontal(next, equals + 1), false).next : nextLine(next, at);
+    if (assigned && removedElement !== undefined) removedElement.end = at;
   }
   return spans.toReversed().reduce((text, span) => text.slice(0, span.start) + text.slice(span.end), next);
 }
