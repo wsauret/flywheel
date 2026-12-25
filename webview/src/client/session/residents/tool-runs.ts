@@ -115,8 +115,8 @@ export function rowHolding(rows: readonly TranscriptViewRow[], blockId: string):
 
 /** The absolute index of a rendered row's first block, given the resident
  *  blocks and the absolute index of the first one. A place in the transcript
- *  is kept by this index, because a block's id changes between the live
- *  stream and a durable read while its index does not (ARCH-PROTOCOL-054). */
+ *  is kept by this index, which a page can ask for before it has read any
+ *  block (ARCH-PROTOCOL-054). */
 export function rowIndex(rows: readonly TranscriptViewRow[], blocks: readonly FrontendOutputBlock[], startIndex: number | null, rowId: string): number | undefined {
   const row = rows.find((candidate) => rowIdentity(candidate) === rowId)
   if (startIndex === null || row === undefined) return undefined
@@ -126,8 +126,8 @@ export function rowIndex(rows: readonly TranscriptViewRow[], blocks: readonly Fr
 }
 
 /** The rendered row that holds the block at an absolute index, or the nearest
- *  rendered row before it; nothing while the index lies before the resident
- *  window. */
+ *  rendered row before it, or the first one when none is before it; nothing
+ *  while the index lies before the resident window. */
 export function rowAtIndex(rows: readonly TranscriptViewRow[], blocks: readonly FrontendOutputBlock[], startIndex: number | null, index: number): string | undefined {
   if (startIndex === null || index < startIndex) return undefined
   const rowOf = new Map(rows.flatMap((row) => rowBlockIdentities(row).map((identity) => [identity, rowIdentity(row)] as const)))
@@ -136,7 +136,7 @@ export function rowAtIndex(rows: readonly TranscriptViewRow[], blocks: readonly 
     const row = block === undefined ? undefined : rowOf.get(blockIdentity(block))
     if (row !== undefined) return row
   }
-  return undefined
+  return rowOf.values().next().value
 }
 
 /** Every key a group answers to: the key it renders under, then each key its

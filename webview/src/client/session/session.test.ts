@@ -232,7 +232,7 @@ test("settlement received during reload does not replace the window at the saved
       } }
     },
   }, base.query)
-  const session = createRuntimeSession({ connection: { ...base, query }, initialSessionId: "cold-chat", initialBlockIndex: 120 })
+  const session = createRuntimeSession({ connection: { ...base, query }, initialSessionId: "cold-chat", initialBlockIndex: () => 120 })
   try {
     await settle()
     assert.equal(session.statuses.get("cold-chat")?.settledOutputPosition, 9)

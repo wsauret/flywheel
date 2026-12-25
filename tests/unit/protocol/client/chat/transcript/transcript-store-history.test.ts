@@ -10,7 +10,7 @@ import { backgroundReads } from "../../../../../../src/protocol/client/runtime/b
 import { LANE_BREAK } from "../../../../../helpers/fake-lanes.js"
 import { readyCatalogRow } from "../../../../../helpers/session-catalog.js"
 import { countStateRequests } from "../../../../../helpers/state-requests.js"
-import { SESSION, blocks, deltaPatch, fakeConnection, settle, textBlock } from "./_transcript-store-fixtures.js"
+import { SESSION, blocks, deltaPatch, fakeConnection, historyWindow, settle, textBlock } from "./_transcript-store-fixtures.js"
 
 type Range = { blocks: FrontendOutputBlock[]; startBlockIndex: number; hasBefore?: boolean; hasAfter?: boolean }
 
@@ -245,12 +245,12 @@ describe("transcript history read ahead", () => {
   })
 
   test("a reattach in history prepares both sides of the saved place without moving it", async () => {
+    // The session wrote 120 more blocks while the store was away.
     const fake = fakeConnection({
       windows: [
         { blocks: blocks(120, 240), startBlockIndex: 120, totalBlocks: 360, hasBefore: true },
-        { blocks: blocks(120, 120), startBlockIndex: 120, totalBlocks: 360, hasBefore: true, hasAfter: true,
-          membership: [{ blockId: "text:b120", index: 120 }] },
-        { blocks: blocks(239, 121), startBlockIndex: 239, totalBlocks: 360, hasBefore: true, hasAfter: false },
+        (request) => historyWindow(blocks(0, 480), request, 100),
+        { blocks: blocks(359, 121), startBlockIndex: 359, totalBlocks: 480, hasBefore: true, hasAfter: false },
       ],
       ranges: [{ blocks: blocks(0, 121), startBlockIndex: 0 }],
     })
@@ -263,16 +263,16 @@ describe("transcript history read ahead", () => {
       await settle()
       store.readAhead(true)
       await settle()
-      assert.deepEqual(store.view.blocks, blocks(120, 120))
+      assert.deepEqual(store.view.blocks, blocks(120, 240))
       assert.deepEqual(fake.anchors, ["text:b120"])
-      assert.deepEqual(fake.windowAnchors.at(-1), { kind: "afterBlock", blockId: "text:b239" })
+      assert.deepEqual(fake.windowAnchors.at(-1), { kind: "afterBlock", blockId: "text:b359" })
       assert.equal(await store.loadOlder(), true)
       assert.equal(await store.loadNewer(), true)
       await settle()
-      assert.deepEqual(store.view.blocks, blocks(0, 360))
+      assert.deepEqual(store.view.blocks, blocks(0, 480))
       assert.equal(store.view.atTail, true, "a live check cannot shrink the drawn history to the reader's row again")
-      fake.emit({ type: "patch", patch: deltaPatch(101, 100, 360, textBlock("b360")) })
-      assert.equal(contentOf(store.view, "b360"), "b360")
+      fake.emit({ type: "patch", patch: deltaPatch(101, 100, 480, textBlock("b480")) })
+      assert.equal(contentOf(store.view, "b480"), "b480")
       assert.equal(fake.anchors.length, 1)
       assert.equal(fake.windowCalls, 3)
     } finally { store.dispose() }

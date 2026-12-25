@@ -87,6 +87,7 @@ export interface ClientActions {
   sessionWorking(sessionId: string): boolean
   loadOlder(): Promise<boolean>
   loadNewer(): Promise<boolean>
+  loadAround: RuntimeSession["loadAround"]
   /** Whether the shown chat reads the rest of its history in the background. */
   readAhead(on: boolean): void
   jumpToLatest(): void
@@ -374,6 +375,7 @@ export function createClientActions(deps: ClientActionDeps): ClientActions {
       reportFailure(cause)
       return false
     })),
+    loadAround: (blockIndex, signal) => session.loadAround(blockIndex, signal),
     readAhead: (on) => session.readAhead(on),
     searchTranscripts: (request) => session.searchTranscripts(request),
     searchChats: (request, signal) => session.searchChats(request, signal),

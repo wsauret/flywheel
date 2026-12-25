@@ -163,6 +163,24 @@ describe("one account per rejoin", () => {
     } finally { store.dispose() }
   })
 
+  test("a request for the latest output joins the first read of the live end, and replaces a first read of a saved place", async () => {
+    for (const initialBlockIndex of [undefined, 3]) {
+      const first = Promise.withResolvers<WindowSpec>()
+      const tail = { blocks: [textBlock("a")], startBlockIndex: 0, totalBlocks: 1 }
+      const fake = fakeConnection({ windows: [first.promise, tail] })
+      const store = createTranscriptStore({ connection: fake.connection, sessionId: SESSION, initialBlockIndex })
+      try {
+        await settle()
+        const jumping = store.jumpToLatest()
+        first.resolve(tail)
+        await jumping
+        await settle()
+        assert.equal(store.view.atTail, true)
+        assert.deepEqual(fake.windowAnchors, initialBlockIndex === undefined ? [{ kind: "tail" }] : [{ kind: "atIndex", blockIndex: 3 }, { kind: "tail" }])
+      } finally { store.dispose() }
+    }
+  })
+
   test("a hold that overflows while the read runs reports the bound it reached", async () => {
     const first = Promise.withResolvers<WindowSpec>()
     const { fake, store, rejoins } = await accounted([{ blocks: [textBlock("a")], startBlockIndex: 0, totalBlocks: 1 }, first.promise, { blocks: [textBlock("a")], startBlockIndex: 0, totalBlocks: 1, snapshotPosition: 357 }])

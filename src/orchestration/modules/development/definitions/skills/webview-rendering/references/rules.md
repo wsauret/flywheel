@@ -199,6 +199,7 @@ When the reader scrolls near the top, the transcript asks for an older page. The
 Rules for any scroll owner:
 
 - Read the presented window, not a newer store frame. `Transcript` keeps one `shown()` snapshot, and restoring, anchoring, paging, and the saved reading place all read it.
+- Save the reader's place in the event that changed it (`createReadingPlaces`, ARCH-PROTOCOL-084). iOS can end a visible page with no `pagehide` and no `visibilitychange`, so a save that waits for either loses the place.
 - Measure only what you need. `viewport.rows()` is a generator, and `firstVisibleReaderAnchor` stops at the first visible row, so a scroll event does not measure every row.
 - Page back only on a reader gesture. A scroll event that the pin to the tail causes must not page history in.
 - A restore of a saved reading place asks for the next older page only after the previous page has rendered (`createReadingRestore`).

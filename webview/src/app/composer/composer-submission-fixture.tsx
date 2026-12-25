@@ -215,11 +215,10 @@ export function mountComposerSubmission(options: { readonly inputScope?: string;
     submissionHeld: () => state().stage !== "ready",
     attention,
     residents: {
-      memory: session.memory, onLeave: session.onLeave, places: session.places,
+      memory: session.memory, places: session.places,
       get destination() { return created === undefined || created !== state().sessionId ? {} : { created: true as const } },
     },
     report: (_severity, message) => { reports.push(message) },
-    readingPlace: { restored: undefined, track: () => () => {} },
     openSheet: (id, focus) => { opened.push(focus?.kind === "switch-profile" ? `${id}:${focus.name}` : focus?.kind === "pick-profile" ? `${id}:pick` : id) },
     openFind: (query) => { opened.push(query === undefined ? "find" : `find:${query}`) },
     host: fakeClientHost(options.inputScope ? { inputScope: options.inputScope } : {}),

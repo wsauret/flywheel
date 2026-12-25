@@ -134,12 +134,31 @@ export function showsNothingOfOutput(view: TranscriptView): boolean {
   return view.blocks.length === 0 && (view.totalBlocks > 0 || view.visibleMessageCount > 0)
 }
 
-/** Exact identities, not the old coordinate revision, choose recovery. */
+/** How many blocks name each edge of a recovered window. A restart retires the
+ * rows that only the runtime held, such as an unfinished message, and an edge
+ * named by one of those alone would take the surviving rows beside it along.
+ * Naming every block instead would send a request near the bound on input that
+ * a connection buffers. */
+const SPAN_EDGE_BLOCKS = 8
+
+/** Exact identities, not the old coordinate revision, choose recovery. A reader
+ * away from the live end keeps every loaded row, so the anchor spans the whole
+ * resident window. It names the visible blocks too, which stay protected when
+ * an edge has retired. A visible block outside the window is one that the
+ * client has yet to repaint, and would stretch the span to a place it left. */
 export function recoveryAnchor(view: TranscriptView, index: ReadonlyMap<string, number>, reader: TranscriptReader | undefined, latest: boolean): OutputRangeAnchor {
-  if (latest || view.blocks.length === 0 || reader?.following !== false || reader.blockIds.length === 0) return { kind: "tail" }
-  const first = reader.blockIds.map((id) => index.get(id)).find((offset) => offset !== undefined)
-  const candidates = first === undefined ? [] : view.blocks.slice(Math.max(0, first - 8), first).toReversed().map(blockIdentity)
-  return { kind: "residentSpan", blockIds: reader.blockIds, candidates }
+  if (latest || view.blocks.length === 0 || reader?.following !== false) return { kind: "tail" }
+  const blockIds = new Set([
+    ...view.blocks.slice(0, SPAN_EDGE_BLOCKS).map(blockIdentity),
+    ...reader.blockIds.filter((id) => index.has(id)),
+    ...view.blocks.slice(-SPAN_EDGE_BLOCKS).map(blockIdentity),
+  ])
+  return { kind: "residentSpan", blockIds: [...blockIds], candidates: [] }
+}
+
+/** The blocks that `read` recovered for a reader away from the live end. */
+export function recoveredSpan(read: ReadWindow): readonly string[] {
+  return read.range.anchor.kind === "residentSpan" ? read.range.anchor.blockIds : []
 }
 
 /** A reader can move while a read is pending. Only its current destination may
@@ -370,22 +389,20 @@ export function boundedWindow(
   }
 }
 
-/** Recovery is adoptable only when exact membership covers every surviving
- * protected identity in one contiguous page. A soft page omission is not deletion. */
+/** Recovery is adoptable only when one contiguous page holds every protected
+ * identity that membership does not retire. A soft page omission is not
+ * deletion. A block that the read did not name is covered when the page holds
+ * it, so a reader can scroll inside the window while the read runs. */
 export function coversResidentSpan(range: ReadWindow["range"], anchor: Extract<OutputRangeAnchor, { kind: "residentSpan" }>): boolean {
   if (range.anchor.kind !== "residentSpan" || range.membership === undefined) return false
-  const membership = new Map(range.membership.map((member) => [member.blockId, member.index]))
   const start = range.window.startBlockIndex
   const end = range.window.endBlockIndex
   if (range.blocks.length > 0 && (start === null || end === null || end - start + 1 !== range.blocks.length)) return false
-  for (const id of [...anchor.blockIds, ...anchor.candidates]) if (!membership.has(id)) return false
-  const surviving = anchor.blockIds.filter((id) => membership.get(id) !== null)
-  const required = surviving.length > 0 ? surviving : anchor.candidates.filter((id) => membership.get(id) !== null).slice(0, 1)
-  return required.every((id) => {
-    const index = membership.get(id)
-    const block = index === undefined || index === null || start === null ? undefined : range.blocks[index - start]
-    return block !== undefined && blockIdentity(block) === id
-  })
+  const held = new Set(range.blocks.map(blockIdentity))
+  const retired = new Set(range.membership.flatMap((member) => member.index === null ? [member.blockId] : []))
+  const surviving = anchor.blockIds.filter((id) => !retired.has(id))
+  const required = surviving.length > 0 ? surviving : anchor.candidates.filter((id) => !retired.has(id)).slice(0, 1)
+  return required.every((id) => held.has(id))
 }
 
 /** The window after a delta that only rewrote resident slots, without the

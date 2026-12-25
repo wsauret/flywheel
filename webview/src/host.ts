@@ -133,11 +133,10 @@ export interface HostCapabilities {
    *  which runs the runtime's own find-or-start. Absent, the client only
    *  reconnects. */
   readonly ensureRuntime?: () => Promise<void>
-  /** The page lets the client go when it hides. On `pagehide` the client
-   *  saves the reader's place and then disposes itself, in that order. A host
-   *  whose page can wait in the back-forward cache with its socket open, or
-   *  whose frame goes away with the page, sets it. Absent, the client stays
-   *  mounted through a pagehide and only saves the place. */
+  /** The page lets the client go when it hides: on `pagehide` the client
+   *  disposes itself. A host whose page can wait in the back-forward cache
+   *  with its socket open, or whose frame goes away with the page, sets it.
+   *  Absent, the client stays mounted through a pagehide. */
   readonly releaseOnPageHide?: true
   /** Whether the person is at the client, from a host whose page cannot
    *  tell: the editor knows window focus and view visibility, and its
@@ -151,10 +150,13 @@ export interface ClientHost {
   /** Stable project/placement identity, never the served bundle identity. */
   readonly inputScope?: string | (() => string)
   readonly inputStorage?: InputReloadStorage
-  /** Opens this session before a saved reading place. The session owner resolves
-   *  unlisted ids through detail and falls back when the session is missing. */
+  /** Opens this session rather than the one the tab read last. The session
+   *  owner resolves unlisted ids through detail and falls back when the
+   *  session is missing. */
   readonly initialSessionId?: string
-  readonly initialAttention?: boolean
+  /** Opens the initial session at its newest output, over the reader's saved
+   *  place, and shows a question it asks: the page opened on a notification. */
+  readonly initialAtNewest?: true
   /** The transport to the runtime, built afresh on every attach. */
   readonly socket: Layer.Layer<Socket.Socket>
   /** Registers what to call each time the runtime reports that it is still

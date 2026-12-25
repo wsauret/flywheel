@@ -10,6 +10,7 @@ import type { FrontendEvent } from "../../../../src/protocol/runtime/app-service
 import { EMPTY_REMOTE_VIEW } from "../../../../src/protocol/modules/remote.js"
 import { createPushRegistration } from "./push-registration.js"
 import { mountPerPlacement } from "../../../phone/placement-client.js"
+import { memoryNavigation } from "../../test-support/browser-history-fixture.js"
 
 const settle = async () => { for (let i = 0; i < 16; i++) await Promise.resolve() }
 const subscription = { endpoint: "https://push.test/one", expirationTime: null, keys: { p256dh: "key", auth: "auth" }, applicationServerKey: "ours" }
@@ -78,6 +79,30 @@ function mount(initialPermission: NotificationPermission | "unavailable", input:
     answered: () => event({ type: "patch", patch: { cursor: { scope: "session", domain: "question", sessionId: "chat" }, position: 2, prevPosition: 1, payload: { kind: "question.removed" } } }),
   }
 }
+
+test("a host opens a chat at the reader's place, and a tapped notification opens it at its newest output", async () => {
+  const fixture: typeof import("../../app/app-readiness-fixture.js") = await buildMemoryHostFixture(new URL("../../app/app-readiness-fixture.tsx", import.meta.url))
+  const mounted = fixture.mountAppReadiness({ phone: true, chat: true })
+  try {
+    await settle()
+    const places = mounted.props.readingPlaces
+    const place = { following: false, top: { index: 4, offset: 0 }, seenMessages: 1 }
+    places.keep("chat", place)
+    mounted.command({ type: "selectSession", sessionId: "chat" })
+    await settle()
+    assert.deepEqual(places.of("chat")?.top, place.top)
+    mounted.command({ type: "selectSession", sessionId: "chat", atNewest: true })
+    await settle()
+    assert.deepEqual(places.of("chat"), { sessionId: "chat", following: true, open: [] })
+    // The chat's first read starts in the selection, so its place moves first.
+    const opened: unknown[] = []
+    Object.assign(mounted.props.session, { select: async (id: string) => { opened.push([id, places.of(id)?.following]) } })
+    for (const id of ["chat-1", "chat-2"]) places.keep(id, place)
+    mounted.command({ type: "selectSession", sessionId: "chat-1", atNewest: true })
+    mounted.command({ type: "attendQuestion", sessionId: "chat-2" })
+    assert.deepEqual(opened, [["chat-1", true], ["chat-2", true]])
+  } finally { mounted.dispose() }
+})
 
 test("The phone names the previous notification source once and keeps Move here and Later on one notice", async () => {
   const fixture: typeof import("../../app/app-readiness-fixture.js") = await buildMemoryHostFixture(new URL("../../app/app-readiness-fixture.tsx", import.meta.url))
@@ -233,7 +258,7 @@ test("Later survives remounts and a selection published before the placement rem
     const guide = mount("denied", { placementId: selected, waiting: selected === "project" ? ["chat"] : ["other-chat"], openedAt: selected === "project" ? 1500 : 900 })
     mounts.push(guide)
     return { dispose: guide.dispose, command: () => {} }
-  })
+  }, { navigation: memoryNavigation().navigation, shownChat: () => undefined })
   try {
     await settle()
     selected = "other"

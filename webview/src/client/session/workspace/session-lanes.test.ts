@@ -10,6 +10,7 @@ import { Layer } from "effect"
 import { Socket } from "effect/socket"
 import { createRuntimeSession } from "../session.js"
 import { headlessClient } from "../../../session-host-loader-fixture.js"
+import { memoryStorage } from "../../../test-support/browser-storage-fixture.js"
 import { fakeConnection } from "../../../test-support/session-connection-fixture.js"
 import type { HostCapabilities } from "../../../host.js"
 import { detailView, tailWindow } from "../../../../../tests/helpers/runtime-views.js"
@@ -148,28 +149,21 @@ test("a cold load whose session the detail says is gone before the catalog answe
   session.dispose()
 })
 
-/** A browser page for whole mounts: its visibility, its session storage,
- *  and the page events a test fires. Answers the restore. */
+const relayCapability: NonNullable<HostCapabilities["remote"]> = {
+  deviceId: "phone",
+  snapshot: () => ({ deviceLabel: "Phone", selected: undefined, pairing: { status: "idle" }, runtimes: [] }),
+  onChange: () => () => {}, pair: async () => {}, setLabel: async () => {}, select() {}, forget: async () => {},
+  createProject: async (runtimeId) => ({ runtimeId, placementId: "created" }),
+}
+
+/** A browser page for whole mounts, with its own session storage. Answers the restore. */
 function pageGlobals() {
   const saved = ["document", "sessionStorage"].map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)] as const)
-  const values = new Map<string, string>()
-  const visibility = new Set<() => void>()
-  const page = { visibilityState: "visible" }
-  Object.defineProperty(globalThis, "sessionStorage", { configurable: true, value: {
-    getItem: (key: string) => values.get(key) ?? null,
-    setItem: (key: string, value: string) => { values.set(key, value) },
-    removeItem: (key: string) => { values.delete(key) },
-  } })
+  Object.defineProperty(globalThis, "sessionStorage", { configurable: true, value: memoryStorage() })
   Object.defineProperty(globalThis, "document", { configurable: true, value: {
-    get visibilityState() { return page.visibilityState },
-    addEventListener(type: string, listener: () => void) { if (type === "visibilitychange") visibility.add(listener) },
-    removeEventListener(type: string, listener: () => void) { if (type === "visibilitychange") visibility.delete(listener) },
+    visibilityState: "visible", addEventListener() {}, removeEventListener() {},
   } })
   return {
-    show(state: "visible" | "hidden") {
-      page.visibilityState = state
-      for (const listener of visibility) listener()
-    },
     restore() {
       for (const [name, descriptor] of saved) {
         if (descriptor) Object.defineProperty(globalThis, name, descriptor)
@@ -215,41 +209,26 @@ test("a reloaded page reads the transcript of the session it showed in its first
   } finally { page.restore() }
 })
 
-test("a page saves the reader's place while it is hidden and forgets it when it is shown again", async () => {
+test("a page that ends with no event reopens the chat its tab read last, and a page of a relay opens only what it is asked for", async () => {
   const page = pageGlobals()
   try {
     const before = laneConnection()
     const first = mountPage(before)
     before.lanes.open()
     await settle()
-    page.show("hidden")
-    page.show("visible")
-    // A page that came back was not discarded, so a later mount in it, such
-    // as the phone's for another project, opens only what it is asked for.
+    assert.equal(headlessClient.session.sessionId, "chat-1")
     first.dispose()
 
-    const after = laneConnection({ hold: ["snapshot"] })
-    const second = mountPage(after)
-    after.lanes.open()
-    await settle()
-    assert.equal(headlessClient.session.sessionId, undefined)
-    assert.equal(after.count("outputWindow"), 0)
-    second.dispose()
-
-    // A page hidden and then discarded restores its place on the next load.
-    const kept = laneConnection()
-    const third = mountPage(kept)
-    kept.lanes.open()
-    await settle()
-    page.show("hidden")
-    third.dispose()
-    const reloaded = laneConnection({ hold: ["snapshot"] })
-    const fourth = mountPage(reloaded)
-    reloaded.lanes.open()
-    await settle()
-    assert.equal(headlessClient.session.sessionId, "chat-1")
-    assert.equal(reloaded.count("outputWindow"), 1)
-    fourth.dispose()
+    // The tab of a relay page can have read another project's chat last.
+    for (const [capabilities, opened] of [[{}, "chat-1"], [{ remote: relayCapability }, undefined]] as const) {
+      const after = laneConnection({ hold: ["snapshot"] })
+      const next = mountPage(after, capabilities)
+      after.lanes.open()
+      await settle()
+      assert.equal(headlessClient.session.sessionId, opened)
+      assert.equal(after.count("outputWindow"), opened === undefined ? 0 : 1)
+      next.dispose()
+    }
   } finally { page.restore() }
 })
 

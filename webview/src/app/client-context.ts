@@ -2,7 +2,7 @@ import { createContext, useContext, type Accessor, type Component } from "solid-
 
 import type { RuntimeConnection } from "../../../src/protocol/client/runtime/connection.js"
 import type { ClientActions } from "../client/actions.js"
-import type { ReadingPlace } from "../client/input/reading-place.js"
+import type { ReadingPlaces } from "../client/reading/reading-place.js"
 import type { RuntimeSession } from "../client/session/session.js"
 import type { ClientViewState } from "../client/session/view-state.js"
 import type { ClientSheetId, SheetFocus } from "../../../src/protocol/client/host/host-contract.js"
@@ -109,19 +109,19 @@ export interface ClientContextValue {
   /** The block the transcript should light and scroll to, once. */
   readonly markedBlock: Accessor<string | undefined>
   readonly markBlock: (blockId: string | undefined) => void
-  /** The reader's place across a reload onto a new client build, which the
-   *  transcript restores once and keeps readable for the next reload. */
-  readonly readingPlace: ReadingPlace
-  /** What the surfaces leave in each session the page keeps resident, such
-   *  as the reader's place and the unsent message, for the person's return,
-   *  and where the last move took the pane. */
-  readonly residents: Pick<RuntimeSession, "memory" | "onLeave" | "destination"> & Partial<Pick<RuntimeSession, "places">>
+  /** The reader's place in every chat, which the transcript keeps current
+   *  and opens each chat at. */
+  readonly readingPlaces: ReadingPlaces
+  /** What the surfaces leave in each session the page keeps resident, for
+   *  the person's return, and where the last move took the pane. */
+  readonly residents: Pick<RuntimeSession, "memory" | "destination"> & Partial<Pick<RuntimeSession, "places">>
   /** The shared detail owner follows admission for child cards. */
   readonly sessionDetails?: {
     get: RuntimeSession["sessionDetail"]
     subscribe: RuntimeSession["subscribeSessionDetail"]
   }
-  /** A question tap is an action, not a change to ordinary reading-place policy. */
+  /** The session whose newest output a tapped question or notification asked
+   *  for, over the reader's saved place. Each tap raises the sequence. */
   readonly attention?: Accessor<{ readonly sessionId: string; readonly sequence: number } | undefined>
   /** The phone's screen stack. Present only under a host that reaches
    *  runtimes through a relay: there the client is the whole screen and owns

@@ -1,6 +1,6 @@
 import { createSignal, onCleanup, untrack } from "solid-js"
 
-import type { ReadingState } from "../../client/input/reading-state.js"
+import type { ReadingState } from "../../client/reading/reading-state.js"
 import type { SessionMemory } from "../../client/session/residents/session-residents.js"
 import { rowBlockIdentities, rowHolding, rowIdentity, type TranscriptViewRow } from "../../client/session/residents/tool-runs.js"
 import { swipeAbandoned } from "../screens/screen-swipe.js"
@@ -98,13 +98,14 @@ export interface ReaderAnchorRect {
 
 /** A folded group can hold hundreds of blocks. Keep the prepared screens
  * above a following reader through live appends, and a screen either side
- * of a reading position. Only visible rows go to the recovery owner. */
-export function transcriptReader(rendered: Iterable<ReaderAnchorRect>, rows: readonly TranscriptViewRow[], viewport: Pick<DOMRect, "top" | "bottom">, following: boolean, readAhead: boolean): NonNullable<SessionMemory["reader"]> {
+ * of a reading position. Only visible rows go to the recovery owner.
+ * `rendered` measures the rows from the first that reaches below a position. */
+export function transcriptReader(rendered: (from: number) => Iterable<ReaderAnchorRect>, rows: readonly TranscriptViewRow[], viewport: Pick<DOMRect, "top" | "bottom">, following: boolean, readAhead: boolean): NonNullable<SessionMemory["reader"]> {
   const margin = readAhead ? (viewport.bottom - viewport.top) * (following ? LEAD_SCREENS : 1) : 0
   const visible = new Set<string>()
   let first: string | undefined
   let last: string | undefined
-  for (const row of rendered) {
+  for (const row of rendered(viewport.top - margin)) {
     if (row.top >= viewport.bottom + margin) break
     if (row.bottom <= viewport.top - margin) continue
     first ??= row.id
@@ -126,7 +127,7 @@ export function transcriptReader(rendered: Iterable<ReaderAnchorRect>, rows: rea
 
 /** Selects the first transcript row that reaches into the visible viewport.
  *  It reads `rows` only up to that row. */
-export function firstVisibleReaderAnchor<Row extends ReaderAnchorRect>(rows: Iterable<Row>, viewportTop: number, restorableRows?: readonly TranscriptViewRow[]): Row | undefined {
+function firstVisibleReaderAnchor<Row extends ReaderAnchorRect>(rows: Iterable<Row>, viewportTop: number, restorableRows?: readonly TranscriptViewRow[]): Row | undefined {
   for (const row of rows) {
     if (row.bottom <= viewportTop) continue
     // An open heading owns no blocks. A saved position needs both the
@@ -135,6 +136,49 @@ export function firstVisibleReaderAnchor<Row extends ReaderAnchorRect>(rows: Ite
     if (candidate?.kind !== "turnFold" || !candidate.open) return row
   }
   return undefined
+}
+
+/** A rendered row with its measured place in the viewport. */
+export interface RenderedRow extends ReaderAnchorRect {
+  readonly element: HTMLElement
+}
+
+/** The row the reader is on, with how far its top sits from the transcript's
+ *  top edge. */
+export interface ReaderRow extends RenderedRow {
+  readonly offset: number
+}
+
+export const measured = (id: string, element: HTMLElement): RenderedRow => {
+  const { top, bottom } = element.getBoundingClientRect()
+  return { id, top, bottom, element }
+}
+
+/** The rendered rows in document order, from the first that reaches below
+ *  `from`. Rows stack, so the search for that one measures only a few.
+ *  @yields {RenderedRow} Each row, measured only as it is read. */
+export function* measuredRows(scroller: HTMLElement, from = Number.NEGATIVE_INFINITY): Generator<RenderedRow> {
+  const elements = scroller.querySelectorAll<HTMLElement>(".row[data-block]")
+  let first = 0
+  if (from > Number.NEGATIVE_INFINITY) {
+    for (let end = elements.length; first < end;) {
+      const middle = Math.floor((first + end) / 2)
+      if (elements[middle]!.getBoundingClientRect().bottom <= from) first = middle + 1
+      else end = middle
+    }
+  }
+  for (let index = first; index < elements.length; index += 1) {
+    const element = elements[index]!
+    const id = element.dataset.block
+    if (id !== undefined) yield measured(id, element)
+  }
+}
+
+/** The first row that reaches into the viewport, the row the reader is on. */
+export function firstReaderRow(scroller: HTMLElement, rows: readonly TranscriptViewRow[]): ReaderRow | undefined {
+  const { top } = scroller.getBoundingClientRect()
+  const row = firstVisibleReaderAnchor(measuredRows(scroller, top), top, rows)
+  return row && { ...row, offset: row.top - top }
 }
 
 /** The part of an open tool group that the reader is on, its heading or one of
@@ -349,78 +393,100 @@ export function createHistoryLead(options: HistoryLeadOptions): HistoryLead {
 
 interface RestoreWindow {
   readonly start: number | null
-  readonly hasBefore: boolean
+  readonly blocks: { readonly length: number }
 }
 
 interface ReadingRestoreOptions<Window extends RestoreWindow> {
-  /** How many older pages the restore reads back before it settles for the tail. */
+  /** How many pages the restore reads before it reads around the saved
+   *  index, which leaves the live end. */
   readonly pages: number
-  /** The rendered window: its first absolute block index and whether older
-   *  history exists. Undefined while no window has rendered. */
+  /** The rendered window: its first absolute block index and its blocks.
+   *  Undefined while no window has rendered. */
   readonly window: () => Window | undefined
   /** Scrolls the saved row back to its offset inside the same rendered
    *  window the attempt read. Answers `landed` when it did, `pending` while
-   *  the saved index lies inside the window but its row is not in the
-   *  document yet, and `before` while it lies before the window. When
-   *  folded rows leave too little height below the target, request the
-   *  next page by the last rendered index, until the position fits. */
-  readonly land: (window: Window, canExtend: boolean) => "landed" | "pending" | "before" | { readonly end: number; readonly load: () => Promise<boolean> }
+   *  nothing can tell or show the place yet, `before` and `after` while the
+   *  place lies on that side of the window, and `gone` when the transcript
+   *  ends before it. With `canExtend` it answers `short` when folded rows
+   *  leave too little height below the row for its offset. */
+  readonly land: (window: Window, canExtend: boolean) => "landed" | "pending" | "before" | "after" | "gone" | "short"
   readonly loadOlder: () => Promise<boolean>
+  readonly loadNewer: () => Promise<boolean>
+  /** Replaces the window with one around the saved index. */
+  readonly loadAround: () => Promise<"held" | "gone" | "unread">
   /** Asks for another attempt after a page request ends without a page. */
   readonly retry: () => void
-  /** The saved place cannot become resident. Called once. */
+  /** The transcript no longer holds the saved index. */
   readonly settleAtTail: () => void
 }
 
 interface ReadingRestore {
-  /** Lands the saved place if it is rendered, or reads one more older page
-   *  back once the previous page has rendered. */
+  /** No read answered for the place in this window. The next window asks
+   *  again, and until then the reader can take the position over. */
+  readonly unanswered: boolean
+  /** Lands the saved place if it is rendered. Otherwise reads toward it, one
+   *  request at a time: a page, or around the place when no page can reach it. */
   attempt(): void
-  /** A hidden or recovering chat loses the read, not the saved place. */
-  pause(): void
+  /** The window or the lane changed, so what was asked of the last one no
+   *  longer counts. The next attempt asks again. */
+  renew(): void
 }
 
-/** Owns reading older pages back until a saved reading place is rendered.
- *  Each attempt reads the rendered window, never a request's settlement. */
+type RestorePhase =
+  | { readonly kind: "ready" }
+  /** One request is out. A read can paint after its request settles, so the
+   *  request holds until the edge of the window that it moves has rendered
+   *  elsewhere, or until it fails. */
+  | { readonly kind: "asked"; readonly edge: "start" | "end"; readonly at: number }
+  | { readonly kind: "unanswered" }
+
+/** Owns reading the transcript until a saved reading place is rendered. Only
+ *  a transcript that no longer holds the place gives it up. */
 export function createReadingRestore<Window extends RestoreWindow>(options: ReadingRestoreOptions<Window>): ReadingRestore {
   let pagesLeft = options.pages
-  // A committed page can paint after its request settles. Only a change
-  // at the requested edge means the page has reached the screen.
-  let requestedFrom: { readonly start: number | null } | { readonly end: number } | undefined
+  let phase: RestorePhase = { kind: "ready" }
   return {
-    pause() {
-      if (requestedFrom) pagesLeft += 1
-      requestedFrom = undefined
-    },
+    get unanswered() { return phase.kind === "unanswered" },
+    renew() { phase = { kind: "ready" } },
     attempt() {
       const window = options.window()
       if (!window) return
-      const result = options.land(window, pagesLeft > 0)
-      if (result === "landed" || result === "pending") return
-      const request = result === "before" ? { start: window.start, load: options.loadOlder } : result
-      if ("start" in request) {
-        if (requestedFrom && "start" in requestedFrom && request.start === requestedFrom.start) return
-        if (!window.hasBefore || pagesLeft === 0) { options.settleAtTail(); return }
-      } else if (requestedFrom && "end" in requestedFrom && request.end === requestedFrom.end) return
-      pagesLeft -= 1
-      requestedFrom = request
-      void request.load().then((loaded) => {
-        if (loaded || requestedFrom !== request) return
-        if ("end" in request) pagesLeft = 0
-        requestedFrom = undefined
-        options.retry()
+      const found = options.land(window, pagesLeft > 0)
+      if (found === "landed" || found === "pending") return
+      if (found === "gone") { options.settleAtTail(); return }
+      const start = window.start ?? 0
+      const edge = found === "before" ? "start" : "end"
+      const at = edge === "start" ? start : start + window.blocks.length
+      if (phase.kind === "unanswered" || (phase.kind === "asked" && phase.edge === edge && phase.at === at)) return
+      const asked: RestorePhase = { kind: "asked", edge, at }
+      phase = asked
+      if (found !== "after" && pagesLeft > 0) {
+        pagesLeft -= 1
+        void (found === "before" ? options.loadOlder() : options.loadNewer()).then((loaded) => {
+          if (loaded || phase !== asked) return
+          // No other page follows one that failed.
+          pagesLeft = 0
+          phase = { kind: "ready" }
+          options.retry()
+        })
+        return
+      }
+      void options.loadAround().then((answer) => {
+        if (phase !== asked) return
+        if (answer === "gone") options.settleAtTail()
+        else if (answer === "held") pagesLeft = options.pages
+        else phase = { kind: "unanswered" }
       })
     },
   }
 }
 
-/** A saved reading place that waits to land, and the pager that reads older
- *  pages back to it. `seenMessages` is how many messages the reader had seen
- *  there, which a reload does not know. */
+/** A saved reading place that waits to land, and the pager that reads back to it. */
 export interface PendingRestore {
   readonly place: ReadingState
-  readonly seenMessages?: number
   readonly pager: ReadingRestore
+  /** Withdraws a read that still waits, once something else owns the position. */
+  cancel(): void
 }
 
 /** The one owner of the transcript's scroll position: the tail pin, the
@@ -432,7 +498,10 @@ export type ReaderMode =
   | { readonly kind: "restoring"; readonly restore: PendingRestore }
 
 export type ReaderEvent =
-  | { readonly kind: "scrolled"; readonly expansionPending: boolean; readonly nearTail: boolean; readonly upward: boolean }
+  /** `distance` is how far down the viewport moved, less what the transcript
+   *  moved it. `takenOver` says that the reader scrolled away from a restore
+   *  that no read answered. */
+  | { readonly kind: "scrolled"; readonly expansionPending: boolean; readonly nearTail: boolean; readonly distance: number; readonly takenOver: boolean }
   | { readonly kind: "expansionSettled"; readonly following: boolean }
   | { readonly kind: "restoreStarted"; readonly restore: PendingRestore }
   | { readonly kind: "restoreLanded" }
@@ -445,16 +514,17 @@ const FOLLOWING: ReaderMode = { kind: "following" }
 const READING: ReaderMode = { kind: "reading" }
 
 /** The reader mode after one event. While a restore owns the position, a
- *  scroll event, whether the reader's or a clamp's, changes nothing: only the
+ *  scroll changes nothing unless the reader takes over from it: only that, the
  *  restore's landing, its settling at the tail, a block landing, Return to
- *  latest, or another session ends it. */
+ *  latest, or another session ends it. Near the tail, a reader away from it
+ *  follows again only by scrolling down. */
 export function nextReaderMode(mode: ReaderMode, event: ReaderEvent): ReaderMode {
   switch (event.kind) {
     case "scrolled":
-      if (mode.kind === "restoring") return mode
+      if (mode.kind === "restoring" && !event.takenOver) return mode
       if (event.expansionPending) return READING
-      if (event.nearTail) return FOLLOWING
-      return event.upward ? READING : mode
+      if (mode.kind === "following") return event.nearTail || event.distance >= -2 ? mode : READING
+      return event.nearTail && event.distance > 0 ? FOLLOWING : READING
     case "expansionSettled": return event.following ? FOLLOWING : READING
     case "restoreStarted": return { kind: "restoring", restore: event.restore }
     case "restoreLanded":
@@ -471,7 +541,9 @@ export function preserveReaderAnchor(scrollTop: number, currentTop: number, anch
 }
 
 interface ReaderAnchor {
-  readonly place: ReadingState["top"]
+  /** The content is too short for the reader's offset now, so the browser
+   *  holds the viewport at the end of the content. The reader did not move. */
+  readonly clamped: boolean
   reconcile(): void
   /** Accepts a position already restored by another scroll owner. */
   rebase(): void
@@ -481,9 +553,10 @@ interface ReaderAnchor {
  * Each correction is consumed once. A detached row no longer owns a reading position.
  * Content that shrinks under the viewport makes the browser clamp the scroll
  * offset to its new maximum before the correction runs, so a clamped offset
- * is corrected from the reader's last known offset instead.
- * `saved` is the transcript row that a saved reading place names, which holds
- * `row` when the reader is inside an open group. */
+ * is corrected from the reader's last known offset instead, and the reader
+ * returns there as the content grows back.
+ * `readerTop` is the offset the reader is at, which a restore can ask for
+ * before the content is tall enough. */
 export function captureReaderAnchor(
   viewport: {
     readonly scrollTop: number
@@ -493,39 +566,47 @@ export function captureReaderAnchor(
     scrollTo(options: ScrollToOptions): void
   },
   row: { readonly isConnected: boolean; getBoundingClientRect(): Pick<DOMRect, "top"> },
-  saved?: { readonly index: number; readonly row: { getBoundingClientRect(): Pick<DOMRect, "top"> } },
+  readerTop = viewport.scrollTop,
 ): ReaderAnchor {
-  const contentTop = (element: { getBoundingClientRect(): Pick<DOMRect, "top"> } = row) => element.getBoundingClientRect().top - viewport.getBoundingClientRect().top + viewport.scrollTop
+  const contentTop = () => row.getBoundingClientRect().top - viewport.getBoundingClientRect().top + viewport.scrollTop
   let previousTop = contentTop()
-  let savedTop = saved && contentTop(saved.row)
-  let previousScrollTop = viewport.scrollTop
+  const end = () => Math.max(0, viewport.scrollHeight - viewport.clientHeight)
+  // The bounce past the end of the content on iOS is no place of the reader,
+  // so its return is no clamp.
+  const settledTop = () => Math.min(viewport.scrollTop, end())
+  // The browser rounds an offset, so only a whole pixel less is a clamp.
+  const short = (reader: number) => viewport.scrollTop < reader - 1
+  let clampedAt = short(readerTop) ? viewport.scrollTop : undefined
+  let previousScrollTop = clampedAt === undefined ? settledTop() : readerTop
   // Below the maximum the offset was not clamped and still carries the
-  // reader's own scrolling since capture, which a correction must keep. At
-  // the maximum the browser can have clamped it. The reader's offset can also
-  // have moved past the captured one, and then been clamped before the next
-  // scroll event captured again, so the larger of the two is the reader's.
+  // reader's own scrolling since capture, which a correction must keep. A
+  // reader who scrolls up ends below the maximum, so an offset that is less
+  // than the reader's and at the maximum was clamped, and it stays so until
+  // it moves. The reader who moves away from there has a new offset.
   const readerScrollTop = () => {
     const current = viewport.scrollTop
-    return current >= viewport.scrollHeight - viewport.clientHeight ? Math.max(current, previousScrollTop) : current
+    if (short(previousScrollTop) && current >= end() - 1) clampedAt = current
+    if (current === clampedAt) return previousScrollTop
+    clampedAt = undefined
+    previousScrollTop = settledTop()
+    return current
   }
   return {
-    // A browser can change the page's input and layout metrics on unload.
-    // Save the position that held through the last visible layout instead.
-    get place() { return saved === undefined || savedTop === undefined ? undefined : { index: saved.index, offset: savedTop - previousScrollTop } },
+    get clamped() { return readerScrollTop() !== viewport.scrollTop },
     reconcile() {
       if (!row.isConnected) return
       const top = contentTop()
       const delta = top - previousTop
       previousTop = top
-      savedTop = saved && contentTop(saved.row)
-      if (delta === 0) return
-      previousScrollTop = readerScrollTop() + delta
+      const reader = readerScrollTop()
+      if (delta === 0 && reader === viewport.scrollTop) return
+      previousScrollTop = reader + delta
       viewport.scrollTo({ top: previousScrollTop, behavior: "instant" })
     },
     rebase() {
       previousTop = contentTop()
-      savedTop = saved && contentTop(saved.row)
-      previousScrollTop = viewport.scrollTop
+      previousScrollTop = settledTop()
+      clampedAt = undefined
     },
   }
 }

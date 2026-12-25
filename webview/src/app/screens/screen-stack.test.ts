@@ -3,41 +3,11 @@ import { test } from "node:test"
 import { createEffect, createRoot, createSignal } from "solid-js"
 
 import type { SessionLink } from "../../client/session/navigation/session-navigation.js"
-import { createScreenStack, type ScreenStackNavigation } from "./screen-stack.js"
+import { createScreenStack } from "./screen-stack.js"
+import { memoryNavigation } from "../../test-support/browser-history-fixture.js"
 import { createWorkflowNavigation } from "../../modules/workflows/navigation.js"
 import { plainAgentTree } from "../../../../tests/helpers/workflow-view.js"
 import type { FrontendAttempt } from "../../../../src/protocol/session/workflow-view-protocol-types.js"
-
-/** Browser history in memory. A deferred one queues each traversal until
- *  `settle`, as a browser delivers its popstate after the tap's own work. A
- *  traversal past the first entry leaves the app. */
-function memoryNavigation(options: { readonly deferred?: boolean } = {}) {
-  const entries: unknown[] = [null]
-  let index = 0
-  let left = false
-  const queue: number[] = []
-  const listeners = new Set<(event: { readonly state: unknown }) => void>()
-  const traverse = (delta: number) => {
-    const target = index + delta
-    if (target < 0) { left = true; return }
-    if (target >= entries.length || target === index) return
-    index = target
-    const event = { state: entries[index] }
-    for (const listener of listeners) listener(event)
-  }
-  const request = (delta: number) => { if (options.deferred === true) queue.push(delta); else traverse(delta) }
-  const navigation: ScreenStackNavigation = {
-    get state() { return entries[index] },
-    replaceState(state) { entries[index] = state },
-    pushState(state) { entries.splice(++index, entries.length, state) },
-    back: () => request(-1),
-    forward: () => request(1),
-    go: request,
-    addPopStateListener(listener) { listeners.add(listener) },
-    removePopStateListener(listener) { listeners.delete(listener) },
-  }
-  return { navigation, entries: () => [...entries], left: () => left, settle: () => { while (queue.length > 0) traverse(queue.shift()!) } }
-}
 
 class TouchRoot extends EventTarget {
   readonly clientWidth = 400
@@ -556,4 +526,58 @@ test("a return to the list from a workflow's level ends where the person's lates
   } finally {
     sessions.dispose()
   }
+})
+
+test("the stack reports the chat on screen at once, and a page that opens on that report shows the chat over the list", () => {
+  const memory = memoryNavigation()
+  const reports: (string | undefined)[] = []
+  const mounted = createRoot((dispose) => {
+    const [selected, select] = createSignal<string>()
+    return {
+      dispose, select,
+      stack: createScreenStack(() => undefined, {
+        // The app was relaunched, so the page has no history entry of its own.
+        addressed: "kept", selectedSessionId: selected, selectSession: select, parentSessionId: () => undefined,
+        shown: (sessionId) => { reports.push(sessionId) },
+      }, memory.navigation),
+    }
+  })
+  const reported = () => reports.at(-1)
+  try {
+    assert.equal(mounted.stack.screen(), "chat")
+    assert.equal(reported(), "kept", "a page that ends before the runtime answers keeps the chat it opened on")
+    mounted.select("kept")
+    assert.equal(reported(), "kept")
+    mounted.stack.openChat("next")
+    assert.equal(reported(), "next")
+    mounted.stack.back()
+    assert.equal(mounted.stack.screen(), "sessions")
+    assert.equal(reported(), undefined, "the list is on screen, whatever chat is selected behind it")
+    mounted.stack.forward()
+    assert.equal(reported(), "next")
+    mounted.stack.openChat()
+    mounted.select(undefined)
+    assert.equal(reported(), undefined, "a chat that does not exist yet is nothing to return to")
+  } finally { mounted.dispose() }
+})
+
+test("a painted frame that shows the same chat reports nothing", () => {
+  const reports: (string | undefined)[] = []
+  const mounted = createRoot((dispose) => {
+    const [frame, paint] = createSignal<{ readonly sessionId: string | undefined }>({ sessionId: undefined })
+    return {
+      dispose, paint,
+      stack: createScreenStack(() => undefined, {
+        addressed: "kept", selectedSessionId: () => frame().sessionId, selectSession: () => {}, parentSessionId: () => undefined,
+        shown: (sessionId) => { reports.push(sessionId) },
+      }, memoryNavigation().navigation),
+    }
+  })
+  try {
+    for (const sessionId of [undefined, undefined, "kept", "kept", "kept"]) mounted.paint({ sessionId })
+    assert.deepEqual(reports, ["kept"])
+    mounted.paint({ sessionId: "next" })
+    mounted.paint({ sessionId: "next" })
+    assert.deepEqual(reports, ["kept", "next"])
+  } finally { mounted.dispose() }
 })

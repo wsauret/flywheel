@@ -2,7 +2,10 @@ import assert from "node:assert/strict"
 import { describe, test } from "node:test"
 
 import type { FrontendOutputBlock, FrontendToolEntry } from "../../../../src/protocol/runtime/app-service-types.js"
+import { createTranscriptStore } from "../../../../src/protocol/client/chat/transcript/transcript-store.js"
+import { outputCursor } from "../../../../src/protocol/transcript/output-protocol-types.js"
 import { mutationEvidenceFixture } from "../../../../tests/fixtures/mutation-evidence-fixture.js"
+import { SESSION, blocks as textBlocks, fakeConnection, historyWindow, settle as settleReads, textBlock } from "../../../../tests/unit/protocol/client/chat/transcript/_transcript-store-fixtures.js"
 import { mountToolGroup } from "./render-ownership-loader-fixture.js"
 
 const tool = (id: string): FrontendToolEntry => ({
@@ -483,142 +486,100 @@ describe("an older page that lands while the transcript scrolls", () => {
   })
 })
 
-describe("a restored reading place", () => {
-  const text = (id: string): FrontendOutputBlock => ({ kind: "text", id, content: id, timestamp: 1000 })
+describe("a recovery under a reader in the middle of several pages", () => {
+  type Mounted = ReturnType<typeof mountToolGroup>
+  type RowNode = ReturnType<Mounted["rows"]>[number]["node"]
+  const ROW = 100
+  const GAP = 24
 
-  test("holds the reader's row through a layout change that lands before the first scroll", async () => {
-    const settle = async () => { for (let turn = 0; turn < 20; turn += 1) await Promise.resolve() }
-    const mounted = mountToolGroup([text("a"), text("b"), text("c")], { sessionId: "render-ownership", following: false, top: { index: 1, offset: 0 }, open: [] })
+  /** A phone chat over a real store that holds 20 to 59 of a session of 60 rows. */
+  async function mountedStore() {
+    const rows = textBlocks(0, 60)
+    let position = 100
+    const fake = fakeConnection({
+      windows: [(request) => historyWindow(rows, request, position)],
+      ranges: [40, 30, 20].map((start) => ({ blocks: textBlocks(start, 11), startBlockIndex: start, hasBefore: true })),
+    })
+    // The store reads the reader of a transcript that mounts after it.
+    const mounts: Mounted[] = []
+    const store = createTranscriptStore({ connection: fake.connection, sessionId: SESSION, pageBlocks: 10, reader: () => mounts[0]?.memory()?.reader })
+    await settleReads()
+    while ((store.view.startBlockIndex ?? 0) > 20) assert.equal(await store.loadOlder(), true)
+    const transcript = mountToolGroup(store.view.blocks)
+    mounts.push(transcript)
+    const publish = () => {
+      const { blocks, startBlockIndex, hasBefore, hasNewer, atTail } = store.view
+      transcript.publish({ blocks, startBlockIndex, hasBefore, hasNewer, atTail, windowGeneration: store.windowGeneration, windowCurrent: store.windowCurrent })
+    }
+    store.onChange(publish)
+    transcript.readAhead(true)
+    publish()
+    const viewport = transcript.viewport()
+    assert.ok(viewport)
+    // The rows stand a gap apart, and the scroll position clamps to them.
+    let order = new Map<RowNode, number>()
+    let scrollTop = 0
+    const scrollHeight = () => order.size * (ROW + GAP)
+    viewport.clientHeight = 600
+    viewport.properties.rectHeight = 600
+    Object.defineProperties(viewport, {
+      scrollHeight: { get: scrollHeight },
+      scrollTop: { get: () => Math.max(0, Math.min(scrollTop, scrollHeight() - 600)), set: (top: number) => { scrollTop = Math.max(0, Math.min(top, scrollHeight() - 600)) } },
+    })
+    const rectOf = (node: RowNode) => {
+      const top = (order.get(node) ?? 0) * (ROW + GAP) - viewport.scrollTop
+      return { top, bottom: top + ROW, height: ROW, width: 0, left: 0, right: 0 }
+    }
+    /** Lays out the rendered rows, then reports the change, as a browser does before it paints. */
+    const paint = () => {
+      const rendered = transcript.rows()
+      order = new Map(rendered.map((row, index) => [row.node, index]))
+      for (const { node } of rendered) node.getBoundingClientRect = () => rectOf(node)
+      transcript.mutate()
+    }
+    paint()
+    await settleReads()
+    return {
+      fake, store, rows, transcript, viewport, paint,
+      scrollTo(top: number) {
+        const scroll = viewport.properties.onScroll
+        if (typeof scroll !== "function") throw new TypeError("Missing scroll handler")
+        viewport.scrollTop = top
+        scroll()
+      },
+      away(change: () => void) { change(); position += 100 },
+      rebase() { fake.emit({ type: "patch", patch: { cursor: outputCursor(SESSION), position: position + 1, prevPosition: position, payload: { kind: "runtime.invalidate", reason: "rebase" } } }) },
+    }
+  }
+
+  // A top row below the viewport's top edge has no room above it once the rows
+  // before it are gone, so its offset cannot survive a smaller window.
+  for (const [place, below] of [["inside its top row", -30], ["in the gap above its top row", 10]] as const) test(`a reattach and then a rebase keep every row node and the scroll position of a reader ${place}`, async () => {
+    const { fake, store, rows, transcript, viewport, paint, scrollTo, away, rebase } = await mountedStore()
     try {
-      const viewport = mounted.viewport()
-      assert.ok(viewport)
-      viewport.scrollHeight = 5000
-      viewport.scrollTop = 500
-      const row = (id: string) => {
-        const found = mounted.rows().find(entry => entry.id === id)?.node
-        assert.ok(found)
-        return found
+      scrollTo(viewport.scrollHeight)
+      const reading = 15 * (ROW + GAP) - below
+      scrollTo(reading)
+      assert.equal(transcript.awayFromTail(), true)
+      assert.equal(transcript.memory()?.reader?.blockIds[0], "text:b35")
+      const before = transcript.rows()
+      assert.equal(before.length, 40)
+      for (const [pass, recover] of [fake.reconnect, rebase].entries()) {
+        away(() => {
+          rows.splice(5, 0, textBlock(`above${pass}`))
+          rows[rows.findIndex((block) => block.kind === "text" && block.id === "b30")] = textBlock("b30", `changed ${pass}`)
+        })
+        const reads = fake.windowCalls
+        recover()
+        await settleReads()
+        paint()
+        const after = transcript.rows()
+        assert.deepEqual(after.map((row) => row.id), before.map((row) => row.id))
+        assert.ok(after.every((row, index) => row.node === before[index]?.node), "every row keeps its node")
+        assert.equal(viewport.scrollTop, reading)
+        assert.match(transcript.text(), new RegExp(`changed ${pass}`))
+        assert.equal(fake.windowCalls, reads + 1)
       }
-      row("text:a").properties.rectTop = -500
-      row("text:a").properties.rectHeight = 500
-      row("text:b").properties.rectHeight = 1000
-      await settle()
-      assert.equal(viewport.scrollTop, 500, "the saved row lands at its saved offset")
-      // Content above the reader changes size, as a turn folding at rest does,
-      // before the reader has scrolled at all.
-      row("text:a").properties.rectHeight = 800
-      row("text:b").properties.rectTop = 300
-      mounted.mutate()
-      assert.equal(viewport.scrollTop, 800, "the reader's row keeps its place on screen")
-    } finally { mounted.dispose() }
-  })
-
-  test("keeps the reader's rows mounted and in place while a background script writes rows before and inside the window", async () => {
-    const settle = async () => { for (let turn = 0; turn < 20; turn += 1) await Promise.resolve() }
-    const mounted = mountToolGroup([text("a"), text("b"), text("c")], { sessionId: "render-ownership", following: false, top: { index: 1, offset: 0 }, open: [] })
-    try {
-      const viewport = mounted.viewport()
-      assert.ok(viewport)
-      viewport.scrollHeight = 5000
-      viewport.scrollTop = 500
-      const row = (id: string) => {
-        const found = mounted.rows().find(entry => entry.id === id)?.node
-        assert.ok(found)
-        return found
-      }
-      const nodes = ["text:a", "text:b", "text:c"].map(row)
-      row("text:a").properties.rectTop = -500
-      row("text:a").properties.rectHeight = 500
-      row("text:b").properties.rectHeight = 1000
-      await settle()
-      assert.equal(viewport.scrollTop, 500)
-      // Rows before the window move only its start.
-      for (let start = 1; start <= 5; start += 1) mounted.publish({ startBlockIndex: start, hasBefore: true })
-      mounted.mutate()
-      assert.equal(viewport.scrollTop, 500)
-      // A row above the reader pushes the reader's row down by its height.
-      mounted.publish({ blocks: [text("a"), text("call"), text("b"), text("c")] })
-      row("text:b").properties.rectTop = 120
-      mounted.mutate()
-      assert.equal(viewport.scrollTop, 620, "the reader's row keeps its place on screen")
-      assert.match(mounted.text(), /call/)
-      assert.deepEqual(["text:a", "text:b", "text:c"].map(row), nodes)
-    } finally { mounted.dispose() }
-  })
-
-  // PI-INTERACTION-149, PI-INTERACTION-098
-  test("keeps the call that the reader looks at in place when a failed script's row joins the open group above it", async () => {
-    const script = { ...tool("script"), name: "code", presentation: { name: "Code", detail: "const a = 1" }, showsCalls: true as const }
-    const calls = ["first", "second", "third"].map(tool)
-    const mounted = mountToolGroup([{ ...script, status: "pending" }, ...calls], { sessionId: "render-ownership", following: false, top: { index: 1, offset: 0 }, open: ["toolGroup:tool:script"] })
-    try {
-      for (let turn = 0; turn < 20; turn += 1) await Promise.resolve()
-      const viewport = mounted.viewport()
-      const group = mounted.rows()[0]?.node
-      assert.ok(viewport && group)
-      viewport.scrollHeight = 5000
-      viewport.clientHeight = 400
-      const partOf = (id: string) => {
-        const part = mounted.elements().find(node => node.properties["data-find-block"] === `tool:${id}`)
-        assert.ok(part)
-        return part
-      }
-      const place = (tops: { readonly [id: string]: number }, rise = 0) => {
-        for (const [id, top] of Object.entries(tops)) Object.assign(partOf(id).properties, { offsetTop: top + 500, rectTop: top + rise, rectHeight: 30 })
-      }
-      const head = mounted.elements().find(node => String(node.properties.class).includes("tool-head"))
-      assert.ok(head)
-      Object.assign(group.properties, { rectTop: -500, rectHeight: 1000 })
-      Object.assign(head.properties, { rectTop: -500, rectHeight: 30 })
-      place({ first: -40, second: -10, third: 20 })
-      viewport.scrollTop = 500
-      const scroll = viewport.properties.onScroll
-      if (typeof scroll !== "function") throw new TypeError("Missing scroll handler")
-      viewport.scrollTop = 480
-      scroll()
-      assert.deepEqual(mounted.reading()?.top, { index: 1, offset: -500 }, "a saved place names the group by its own position")
-      const second = partOf("second")
-      assert.equal(mounted.elements().some(node => node.properties["data-find-block"] === "tool:script"), false)
-
-      mounted.publish({ blocks: [{ ...script, status: "error", errorMessage: "Boom" }, ...calls] })
-      assert.ok(partOf("script"))
-      assert.equal(partOf("second"), second, "the calls stay mounted")
-      place({ script: -470, first: 10, second: 40, third: 70 }, 4)
-      mounted.mutate()
-      assert.equal(viewport.scrollTop, 530, "the call that the reader looks at keeps its place on screen")
-    } finally { mounted.dispose() }
-  })
-
-  test("keeps the restored row when a scroll near the tail arrives before the older page lands", async () => {
-    const settle = async () => { for (let turn = 0; turn < 20; turn += 1) await Promise.resolve() }
-    const tail = [text("c"), text("d")]
-    const mounted = mountToolGroup(tail, { sessionId: "render-ownership", following: false, top: { index: 0, offset: 0 }, open: [] })
-    try {
-      mounted.publish({ startBlockIndex: 2, hasBefore: true })
-      const viewport = mounted.viewport()
-      assert.ok(viewport)
-      viewport.scrollHeight = 5000
-      await settle()
-      const scroll = viewport.properties.onScroll
-      if (typeof scroll !== "function") throw new TypeError("Missing scroll handler")
-      // A clamp or a stray scroll near the tail while the older page is on its way.
-      viewport.scrollTop = 4990
-      scroll()
-      mounted.publish({ blocks: [text("a"), text("b"), ...tail], startBlockIndex: 0, hasBefore: false })
-      mounted.settlePage(true)
-      await settle()
-      mounted.frame()
-      mounted.frame()
-      const rowA = mounted.rows().find(row => row.id === "text:a")?.node
-      assert.ok(rowA)
-      rowA.properties.rectTop = -viewport.scrollTop
-      mounted.mutate()
-      await settle()
-      mounted.publish({ blocks: [text("a"), text("b"), ...tail, text("e")], startBlockIndex: 0, hasBefore: false })
-      mounted.mutate()
-      await settle()
-      assert.equal(mounted.awayFromTail(), true, "the restored reader is not following the tail")
-      assert.equal(viewport.scrollTop, 0, "live output leaves the reader on the restored row")
-    } finally { mounted.dispose() }
+    } finally { transcript.dispose(); store.dispose() }
   })
 })

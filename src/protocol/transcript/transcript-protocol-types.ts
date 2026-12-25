@@ -30,8 +30,9 @@ export type OutputRangeAnchor =
    *  entry id a search hit carries (a tool use id for a tool result); an
    *  entry with no block resolves to the tail, and the served anchor says so. */
   | { readonly kind: "around"; readonly entryId: string }
-  /** Exact visible identities, in display order, and nearest prior neighbours
-   * to use only when every protected identity has retired. */
+  /** Exact identities, in display order, whose whole interval the window
+   * holds, and nearest prior neighbours to use only when every one of those
+   * has retired. */
   | { readonly kind: "residentSpan"; readonly blockIds: readonly string[]; readonly candidates: readonly string[] }
 
 export interface OutputRangeRequest {

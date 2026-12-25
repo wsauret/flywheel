@@ -9,7 +9,7 @@ import type { OutputRangeAnchor, TranscriptUnavailable } from "../../../transcri
 import { cursorKey, type RuntimePosition } from "../../../runtime/runtime-ui-protocol-types.js"
 import { createCursorIntake, isLaneBreak, type CursorIntake } from "../../runtime/cursor-intake.js"
 import type { RuntimeConnection } from "../../runtime/connection.js"
-import { bodyId, boundedWindow, coversResidentSpan, detachedWindowFromRead, EMPTY_TRANSCRIPT_VIEW, showsNothingOfOutput, aroundAnchor, residentTarget, notifyWatchLines, pageSplice, protectedCut, protectedWindow, readerAccepts, recoveryAnchor, retainPayloads, rewrittenWindow, unchangedOwner, foldHydratedGroups, tailUpserts, totalAfterDelta, transcriptRangeRequest, unheldUserMessages, windowDelta, windowFromRead, withPage, type AroundTarget, type ReadWindow, type TranscriptPage, type WatchLineListener } from "./transcript-store-paging.js"
+import { bodyId, boundedWindow, coversResidentSpan, detachedWindowFromRead, EMPTY_TRANSCRIPT_VIEW, showsNothingOfOutput, aroundAnchor, residentTarget, notifyWatchLines, pageSplice, protectedCut, protectedWindow, readerAccepts, recoveredSpan, recoveryAnchor, retainPayloads, rewrittenWindow, unchangedOwner, foldHydratedGroups, tailUpserts, totalAfterDelta, transcriptRangeRequest, unheldUserMessages, windowDelta, windowFromRead, withPage, type AroundTarget, type ReadWindow, type TranscriptPage, type WatchLineListener } from "./transcript-store-paging.js"
 import { createTranscriptHistory, type PageLoadResult } from "./paging/history.js"
 import type { BlockReplacement, TranscriptReader, TranscriptStatus, TranscriptView } from "./transcript-view.js"
 import { readTranscriptGroupChildren } from "./paging/group-children.js"
@@ -102,8 +102,8 @@ export interface TranscriptStore {
   hydrateGroup(groupBlockId: string): Promise<void>
   /** Return to the live end after paging back far enough to detach. */
   jumpToLatest(): Promise<void>
-  /** Refresh the live end for a following reader, or recover the protected
-   * visible span in current coordinates for a reader in history. */
+  /** Refresh the live end for a following reader, or recover the whole
+   * resident window in current coordinates for a reader in history. */
   refresh(): Promise<void>
   /** A person opens the transcript. A ready store that shows blocks, or whose
    *  counts say the session has no output, shows what it holds and reads
@@ -206,7 +206,9 @@ export function createTranscriptStore(options: TranscriptStoreOptions): Resumabl
   const recoveryMaxAttempts = options.recoveryMaxAttempts ?? DEFAULT_RECOVERY_MAX_ATTEMPTS
   const cursor = outputCursor(options.sessionId)
   const listeners = new Set<(change: TranscriptChange) => void>()
-  let seedingAdopted: FrontendOutputBlock[] | undefined
+  /** Set while a read's seed drains: what the read delivers so far, and the
+   *  loaded rows that it recovered, which the drained output must not trim. */
+  let seeding: { readonly adopted: FrontendOutputBlock[]; readonly span: readonly string[] } | undefined
 
   let view: TranscriptView = EMPTY_TRANSCRIPT_VIEW
   let windowGeneration = 0
@@ -235,8 +237,8 @@ export function createTranscriptStore(options: TranscriptStoreOptions): Resumabl
   const pendingBodies = new Map<string, { owner: FrontendOutputBlock; read: BlockBodyRead; promise: Promise<void> }>()
 
   const emit = (change: TranscriptChange): void => {
-    if (change.kind === "deltas" && seedingAdopted !== undefined) {
-      for (const { next } of change.replaced) seedingAdopted.push(next)
+    if (change.kind === "deltas" && seeding !== undefined) {
+      for (const { next } of change.replaced) seeding.adopted.push(next)
       return
     }
     // A body read in its backoff ends with its owner, not when its timer fires.
@@ -266,6 +268,7 @@ export function createTranscriptStore(options: TranscriptStoreOptions): Resumabl
   }
 
   const rangeRequest = (anchor: OutputRangeAnchor) => transcriptRangeRequest(anchor, pageBlocks, pageBytes, options.includeThinkingContent)
+  const queryWindow = (anchor: OutputRangeAnchor) => options.connection.query({ type: "outputWindow", sessionId: options.sessionId, request: { range: rangeRequest(anchor) } })
   const lanes = {
     lane: () => lane,
     waitForLane: async (readLane: number) => { if (lane === readLane) await laneOpened.promise },
@@ -352,7 +355,8 @@ export function createTranscriptStore(options: TranscriptStoreOptions): Resumabl
     const rewritten = rewrites && rewrittenWindow(next, view, blockIndex, rewrites)
     if (rewritten) { view = rewritten; retainTranscriptEvidence(mutationEvidence, previous, view, rewrites); return 0 }
     const reader = protect ? options.reader?.() : undefined
-    const bounded = boundedWindow(next, view, blockIndex, maxResident, keep, protectedWindow(reader, next, page))
+    const span = settings.read ? recoveredSpan(settings.read) : seeding?.span ?? []
+    const bounded = boundedWindow(next, view, blockIndex, maxResident, keep, [...protectedWindow(reader, next, page), ...span])
     if (settings.read) history.snapshot(settings.read, next)
     else history.trim(next, bounded.droppedHead, bounded.view.blocks.length)
     // While detached the window shows no live output, so each crossing is the
@@ -425,7 +429,7 @@ export function createTranscriptStore(options: TranscriptStoreOptions): Resumabl
     const structural = before > 0 || delta.truncateTo !== undefined || droppedHead > 0 || displaced || draft.blocks.length !== view.blocks.length
     emit({ kind: "deltas", replaced, structural, streamingChanged })
     // A patch that a seed drains belongs to that read's render.
-    if (seedingAdopted === undefined) emptyRenders.note(view, "patch")
+    if (seeding === undefined) emptyRenders.note(view, "patch")
   }
 
   /** Reads an authoritative window, retrying failures on a bounded backoff.
@@ -434,7 +438,7 @@ export function createTranscriptStore(options: TranscriptStoreOptions): Resumabl
    *  the window stays and the next attach reads again. */
   async function readWindow(anchor: OutputRangeAnchor = { kind: "tail" }, purpose: "window" | "proof" = "window"): Promise<ReadWindow | undefined> {
     const settlementRecovery = anchor.kind === "tail" ? settlement.requestedBarrier : undefined
-    const result = await retried(() => options.connection.query({ type: "outputWindow", sessionId: options.sessionId, request: { range: rangeRequest(anchor) } }))
+    const result = await retried(() => queryWindow(anchor))
     if (result === undefined) return undefined
     if ("failure" in result) {
       if (purpose === "window") setStatus("recovery-failed", result.failure)
@@ -447,7 +451,7 @@ export function createTranscriptStore(options: TranscriptStoreOptions): Resumabl
       return undefined
     }
     if (anchor.kind === "residentSpan" && !coversResidentSpan(range, anchor)) {
-      setStatus("recovery-failed", { title: "Transcript could not be recovered", message: "Could not read the visible transcript span.", diagnostic: "Incomplete resident span coverage" })
+      setStatus("recovery-failed", { title: "Transcript could not be recovered", message: "Could not read the loaded part of the transcript.", diagnostic: "Incomplete resident span coverage" })
       return undefined
     }
     return { range, totalBlocks: snapshot.totalBlocks, visibleMessageCount: snapshot.visibleMessageCount, snapshotPosition: snapshot.snapshotPosition, settlementRecovery }
@@ -457,11 +461,11 @@ export function createTranscriptStore(options: TranscriptStoreOptions): Resumabl
    *  blocks and streaming state with the read, never as slots in the old window. */
   function publishSeededWindow(read: ReadWindow, reason: "install" | "around" | "merge"): void {
     const adopted = [...read.range.blocks]
-    seedingAdopted = adopted
+    seeding = { adopted, span: recoveredSpan(read) }
     try {
       intake.seed(read.snapshotPosition)
     } finally {
-      seedingAdopted = undefined
+      seeding = undefined
     }
     if (reason !== "merge") {
       windowGeneration += 1
@@ -536,8 +540,8 @@ export function createTranscriptStore(options: TranscriptStoreOptions): Resumabl
     if (view.appliedOutputPosition !== null) view = { ...view, appliedOutputPosition: null }
   }
 
-  /** Recovery follows exact visible identities whenever the reader is not
-   * following. Rebase changes coordinates, not subject lifetime. A newer
+  /** Recovery keeps the resident window by exact identity whenever the reader
+   * is not following. Rebase changes coordinates, not subject lifetime. A newer
    * recovery directive or reader destination invalidates a pending read.
    * Explicit latest intent survives queued paging and may replace history.
    *
@@ -670,7 +674,7 @@ export function createTranscriptStore(options: TranscriptStoreOptions): Resumabl
     }
   })
   let releaseWatch = (): void => {}
-  // Nothing reads before a lane opens. Later lanes recover the reading span
+  // Nothing reads before a lane opens. Later lanes recover the resident window
   // or live end according to the client's published intent. Each lane's
   // watch is taken before its read, so the output the read does not hold
   // follows it on the lane.
@@ -791,6 +795,8 @@ export function createTranscriptStore(options: TranscriptStoreOptions): Resumabl
       })
     },
     jumpToLatest: () => {
+      // The first read of a store that opens at the live end is the answer.
+      if (rejoinPending && windowGeneration === 0 && options.initialBlockIndex === undefined) return work
       history.cancelPageLoads()
       return rejoin("latest")
     },
@@ -811,11 +817,7 @@ export function createTranscriptStore(options: TranscriptStoreOptions): Resumabl
         history.cancelPageLoads()
         try {
           const settlementRecovery = settlement.requestedBarrier
-          const snapshot = await options.connection.query({
-            type: "outputWindow",
-            sessionId: options.sessionId,
-            request: { range: rangeRequest(aroundAnchor(id, mode)) },
-          })
+          const snapshot = await queryWindow(aroundAnchor(id, mode))
           if (disposed || signal?.aborted || snapshot.range.kind === "unavailable") return
           const range = snapshot.range
           const window = { range, totalBlocks: snapshot.totalBlocks, visibleMessageCount: snapshot.visibleMessageCount, snapshotPosition: snapshot.snapshotPosition, settlementRecovery }

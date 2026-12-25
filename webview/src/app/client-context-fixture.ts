@@ -6,7 +6,7 @@ import type { RuntimeConnection } from "../../../src/protocol/client/runtime/con
 import { fakeLanes } from "../../../tests/helpers/fake-lanes.js"
 import { fakeRuntimeConnection } from "../test-support/runtime-connection-fixture.js"
 import { createClientActions, type ClientActions } from "../client/actions.js"
-import { createReadingPlace } from "../client/input/reading-place.js"
+import { createReadingPlaces } from "../client/reading/reading-place.js"
 import { createRuntimeSession, type RuntimeSession } from "../client/session/session.js"
 import type { PanelSettings } from "../client/session-settings.js"
 import { modulesView } from "../../../tests/helpers/runtime-views.js"
@@ -131,7 +131,7 @@ export function fakeClient(members: Partial<ClientContextValue> = {}): ClientCon
     modules: [],
     markedBlock: () => undefined,
     markBlock: noop,
-    readingPlace: createReadingPlace(undefined),
+    readingPlaces: createReadingPlaces({ tab: undefined, shared: undefined }),
     residents: session,
     ...members,
   }

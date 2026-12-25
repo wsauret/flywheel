@@ -64,6 +64,55 @@ describe("reader expansion scroll ownership", () => {
     assert.deepEqual(writes, [{ top: 400, behavior: "instant" }], "the reader stays 400px into their row instead of landing on its top")
   })
 
+  test("returns a clamped reader to their offset as the content grows back, unless the reader moved", () => {
+    let height = 32000
+    let scrollTop = 30400
+    const viewport = {
+      get scrollTop() { return scrollTop },
+      get scrollHeight() { return height },
+      clientHeight: 800,
+      scrollTo(options: ScrollToOptions) { scrollTop = Math.min(options.top ?? 0, height - 800) },
+      getBoundingClientRect: () => ({ top: 0 }),
+    }
+    const shrink = (next: number) => { height = next; scrollTop = Math.min(scrollTop, height - 800) }
+    const row = { isConnected: true, getBoundingClientRect: () => ({ top: 30000 - scrollTop }) }
+    const anchor = captureReaderAnchor(viewport, row)
+    const clamped = () => anchor.clamped
+    assert.equal(clamped(), false)
+    shrink(30500)
+    assert.equal(clamped(), true)
+    anchor.reconcile()
+    height = 30800
+    anchor.reconcile()
+    assert.equal(viewport.scrollTop, 30000)
+    assert.equal(clamped(), true)
+    height = 32000
+    anchor.reconcile()
+    assert.equal(viewport.scrollTop, 30400)
+    assert.equal(clamped(), false)
+    shrink(30500)
+    assert.equal(clamped(), true)
+    scrollTop -= 100
+    assert.equal(clamped(), false, "an offset above the end is the reader's own")
+    scrollTop = height - 800
+    assert.equal(clamped(), false, "a reader who left the clamp has a new offset, also back at the end")
+    const restored = captureReaderAnchor(viewport, row, 30400)
+    assert.equal(restored.clamped, true)
+    height = 32000
+    restored.reconcile()
+    assert.equal(viewport.scrollTop, 30400, "a restore that found too little content lands once it is there")
+    scrollTop = height - 800 + 30
+    const bounced = captureReaderAnchor(viewport, row)
+    scrollTop = height - 800
+    assert.equal(bounced.clamped, false, "the return from a bounce past the end is no clamp")
+    scrollTop = 1000.6
+    const rounded = captureReaderAnchor(viewport, row)
+    scrollTop = 1000
+    height = 1800
+    assert.equal(rounded.clamped, false, "less than a pixel is the browser's rounding")
+    assert.equal(captureReaderAnchor(viewport, row, 1000.6).clamped, false)
+  })
+
   test("falls forward and then backward when its anchor row disappears", () => {
     const previous = ["a", "b", "c", "d"]
     assert.equal(survivingReaderAnchor(previous, ["a", "c", "d"], "b"), "c")
@@ -189,7 +238,7 @@ describe("reader expansion scroll ownership", () => {
     // The client paints a committed page a frame after the request settles,
     // so the settlement must not read as the page being on screen.
     const savedIndex = 3
-    let rendered = { start: 211, hasBefore: true }
+    let rendered = { start: 211, blocks: { length: 120 } }
     const requests: ((loaded: boolean) => void)[] = []
     let loads = 0
     let settled = false
@@ -207,7 +256,9 @@ describe("reader expansion scroll ownership", () => {
         // The store holds the whole history after two pages and has nothing older to read.
         return loads <= 2 ? new Promise<boolean>((done) => { requests.push(done) }) : Promise.resolve(false)
       },
-      retry: () => restore.attempt(),
+      loadNewer: async () => assert.fail("the place is not below the window"),
+      loadAround: async () => assert.fail("the older pages reach the place"),
+      retry: (): void => { restore.attempt() },
       settleAtTail: () => { settled = true },
     })
     restore.attempt()
@@ -217,7 +268,7 @@ describe("reader expansion scroll ownership", () => {
     restore.attempt()
     assert.equal(loads, 1, "a settled page that has not rendered is not read again")
 
-    rendered = { start: 92, hasBefore: true }
+    rendered = { start: 92, blocks: { length: 239 } }
     restore.attempt()
     assert.equal(loads, 2, "the rendered page moves the restore one page further back")
     requests.shift()!(true)
@@ -226,32 +277,81 @@ describe("reader expansion scroll ownership", () => {
     assert.equal(settled, false, "the last page's settlement does not send the reader to the tail")
     assert.equal(loads, 2)
 
-    rendered = { start: 0, hasBefore: false }
+    rendered = { start: 0, blocks: { length: 331 } }
     restore.attempt()
     assert.equal(landed, true, "the saved place lands once its page renders")
     assert.equal(settled, false)
   })
 
-  test("settles a restore at the tail once a request ends without a page and nothing older remains", async () => {
-    let rendered = { start: 40, hasBefore: true }
-    let settled = 0
-    let loads = 0
+  test("reads around a restore's place once older pages cannot reach it, and settles at the tail only when the transcript ends before it", async () => {
+    for (const [answer, settles] of [["held", false], ["gone", true], ["unread", false]] as const) {
+      let rendered = { start: 400, blocks: { length: 100 } }
+      let loads = 0
+      let arounds = 0
+      let settled = 0
+      let landed = 0
+      const restore = createReadingRestore({
+        pages: 2,
+        window: () => rendered,
+        land: () => {
+          if (rendered.start > 20) return "before"
+          landed += 1
+          return "landed"
+        },
+        loadOlder: async () => {
+          loads += 1
+          rendered = { start: rendered.start - 100, blocks: { length: rendered.blocks.length + 100 } }
+          return true
+        },
+        loadNewer: async () => assert.fail("the place is not below the window"),
+        loadAround: async () => {
+          arounds += 1
+          if (answer === "held") rendered = { start: 10, blocks: { length: 100 } }
+          return answer
+        },
+        retry: (): void => { restore.attempt() },
+        settleAtTail: () => { settled += 1 },
+      })
+      for (let frame = 0; frame < 6; frame += 1) {
+        restore.attempt()
+        await Promise.resolve()
+      }
+      assert.equal(loads, 2)
+      assert.equal(settled > 0, settles, answer)
+      assert.equal(landed > 0, answer === "held")
+      assert.equal(restore.unanswered, answer === "unread")
+      if (answer !== "unread") continue
+      assert.equal(arounds, 1, "a read that failed is not asked again on each frame")
+      restore.renew()
+      for (let frame = 0; frame < 3; frame += 1) {
+        restore.attempt()
+        await Promise.resolve()
+      }
+      assert.equal(arounds, 2, "the next window asks again")
+    }
+  })
+
+  test("an answer that arrives after the window changed counts for nothing", async () => {
+    const answers: ((answer: "held" | "gone" | "unread") => void)[] = []
     const restore = createReadingRestore({
-      pages: 10,
-      window: () => rendered,
+      pages: 0,
+      window: () => ({ start: 100, blocks: { length: 10 } }),
       land: () => "before",
-      loadOlder: async () => {
-        loads += 1
-        rendered = { start: 40, hasBefore: false }
-        return false
-      },
-      retry: () => restore.attempt(),
-      settleAtTail: () => { settled += 1 },
+      loadOlder: async () => assert.fail("no page is left"),
+      loadNewer: async () => assert.fail("no page is left"),
+      loadAround: () => new Promise((answer) => { answers.push(answer) }),
+      retry: () => assert.fail("no page is left"),
+      settleAtTail: () => assert.fail("only the current window can say that the place is gone"),
     })
     restore.attempt()
+    restore.renew()
+    restore.attempt()
+    answers[0]?.("gone")
     await Promise.resolve()
-    assert.equal(loads, 1)
-    assert.equal(settled, 1)
+    assert.equal(restore.unanswered, false)
+    answers[1]?.("unread")
+    await Promise.resolve()
+    assert.equal(restore.unanswered, true)
   })
 
   test("holds position from an incomplete open through hydration and later live growth", () => {

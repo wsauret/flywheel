@@ -11,6 +11,7 @@ import { fakeRuntimeConnection } from "../test-support/runtime-connection-fixtur
 import { fakeClientHost, fakePanelSettings, fakeRuntimeSession, fakeViewState } from "./client-context-fixture.js"
 import type { ClientCommand } from "../../../src/protocol/client/host/host-contract.js"
 import { createClientActions } from "../client/actions.js"
+import { createReadingPlaces } from "../client/reading/reading-place.js"
 import type { PushHostCapability, RemoteHostSnapshot, RemoteHostCapability } from "../host.js"
 import type { WebModule } from "../web-module.js"
 import type { HistoryEntryState } from "./screens/screen-stack.js"
@@ -95,7 +96,7 @@ export function createAppReadiness(options: { readonly phone?: boolean; readonly
   const actions = createClientActions({ session, connection, capabilities: {}, report() {}, captureSurfaceOpener: () => capture() })
   const props: AppProps = {
     exit: () => {},
-    session, connection, actions, readingPlace: { restored: undefined, track: () => () => {} },
+    session, connection, actions, readingPlaces: createReadingPlaces({ tab: undefined, shared: undefined }),
     host: fakeClientHost({
       capabilities: options.phone ? { remote, push: options.push ?? { state: () => "default", current: async () => undefined, subscribe: async () => undefined, unsubscribe: async () => {} } } : {},
       onThemeBackground: background => { themeBackgrounds.push(background) },

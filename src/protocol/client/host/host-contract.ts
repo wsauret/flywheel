@@ -75,7 +75,9 @@ export type ClientCommand =
   | { readonly type: "openCommands" }
   | { readonly type: "send"; readonly text: string }
   | { readonly type: "newSession" }
-  | { readonly type: "selectSession"; readonly sessionId: string }
+  /** Opens a session at the reader's saved place, or with `atNewest` at its
+   *  newest output, as a tapped notification asks. */
+  | { readonly type: "selectSession"; readonly sessionId: string; readonly atNewest?: true }
   /** Opens a question at the newest output, overriding the saved reading place. */
   | { readonly type: "attendQuestion"; readonly sessionId: string }
   | { readonly type: "compact" }

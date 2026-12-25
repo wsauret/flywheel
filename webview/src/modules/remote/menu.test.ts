@@ -10,6 +10,7 @@ import type { HostCapabilities, PushSubscriptionRecord, RemoteHostSnapshot } fro
 import { remoteMenu, remoteSettings } from "./menu.js"
 import { createPushRegistration } from "./push-registration.js"
 import { mountPerPlacement } from "../../../phone/placement-client.js"
+import { memoryNavigation } from "../../test-support/browser-history-fixture.js"
 
 const tick = async () => { for (let n = 0; n < 8; n += 1) await Promise.resolve() }
 const subscription: PushSubscriptionRecord = { endpoint: "https://push.example/device", expirationTime: null, keys: { auth: "auth", p256dh: "key" } }
@@ -58,7 +59,7 @@ describe("remote menu action lifetime", () => {
       const app = mountApp()
       mounts.push(app)
       return { dispose: app.dispose, command: () => {} }
-    })
+    }, { navigation: memoryNavigation().navigation, shownChat: () => undefined })
     const h = mounts[0]!
     try {
       const pushRow = moduleMenuRows(h.client, "panel").find((row) => row.id === "push")
