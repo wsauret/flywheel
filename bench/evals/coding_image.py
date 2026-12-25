@@ -14,6 +14,9 @@ from typing import NotRequired, TypedDict
 
 HERE = Path(__file__).resolve().parent
 _IMAGE = run_path(str(HERE / "guidance_image.py"))
+_TASK_IMAGE = re.compile(
+    r"(public\.ecr\.aws/d3j8x8q7/swe-bench-202605|docker\.io/swerebenchv2/[a-z0-9._-]+)@sha256:[0-9a-f]{64}"
+)
 HARNESS_CODE = (
     *_IMAGE["WORKER_CODE"],
     "bench/evals/suites/coding.py",
@@ -87,7 +90,7 @@ def _prepare(
     recipe = context / "controller/bench/evals" if context else HERE
     cases: dict[str, _CasePin] = json.loads((recipe / "coding_cases.json").read_bytes())
     image = cases[slug]["image"]
-    if not re.fullmatch(r"public\.ecr\.aws/d3j8x8q7/swe-bench-202605@sha256:[0-9a-f]{64}", image):
+    if not _TASK_IMAGE.fullmatch(image):
         raise ValueError(f"{slug}: expected a digest-pinned task image")
     _stage_case(slug, cases[slug], task_dir, context)
     if context:

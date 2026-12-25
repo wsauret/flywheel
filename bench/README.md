@@ -112,7 +112,7 @@ The coding and guidance workers report trial stages and tool activity from the m
 
 ### Coding diagnostic panel
 
-The `flywheel-coding` suite has 28 pinned DeepSWE 1.1 tasks. Nine are screen-only. The other 19 have a supplementary check. The status of each of these 19 cases comes from repeated trials of current Flywheel on DeepSeek V4.1 Flash high. A number shows the strict passes over the trials.
+The `flywheel-coding` suite has 33 pinned tasks from two public sets: 28 from DeepSWE 1.1 and 5 from SWE-rebench November 2026. Fourteen are screen-only: nine from DeepSWE and all five from SWE-rebench. The other 19 have a supplementary check. The status of each of these 19 cases comes from repeated trials of current Flywheel on DeepSeek V4.1 Flash high. A number shows the strict passes over the trials.
 
 Over ten trials, 1 to 6 passes make a hill-climb target, 7 is held in reserve, 8 or more make a regression case, and 0 is too hard. A regression case detects the loss of behavior that current Flywheel has. `helm-array-merge-strategies` is currently too hard to show movement, so it is held in reserve. The `helm-array-merge-strategies` and `ipython-session-bundle-replay` numbers are regrades of saved patches with the current checks.
 
@@ -147,7 +147,7 @@ Two graders decide the strict pass of a case with a check, and both must accept 
 
 A case may omit `check` from the catalog. Such a case is screen-only: it shows whether a task is hard enough to be worth a check. Only the original verifier runs, `supplementary_passed` is unknown, and `passed` is the original strict pass alone, after the flaky and disputed rules. No gap is raised, and the agent report puts a `note` on the case. Do not read this result as a fair strict pass, because nobody has tested whether the original verifier accepts wrong patches or rejects valid ones. Add a check before the case becomes a hill-climb target. The check changes the case identity, so start a new run.
 
-Start with this no-spend A/A plan. The standard panel has three attempts per case and arm, for 168 slots. The schedule alternates the first arm across cases and repeats. Use `--concurrency 1` when you want that order to govern serial dispatch.
+Start with this no-spend A/A plan. The standard panel has three attempts per case and arm, for 198 slots. The schedule alternates the first arm across cases and repeats. Use `--concurrency 1` when you want that order to govern serial dispatch.
 
 ```bash
 baseline=$(git rev-parse HEAD)
@@ -161,14 +161,14 @@ bun run evals run bench/evals/suites/coding.py \
 
 Replace one commit for A/B. Keep the same root Chat model, effort, provider, and profile. Child routing follows the tested revision. This is not a controlled single-model test of descendant requests. `--cases ID` selects a case for a diagnostic probe. Planning does not build an image, use AWS credentials, or write results.
 
-Supply the original task inputs under `TASK_DIR/<case>/<package SHA without sha256:>/`, using the [catalog](evals/coding_cases.json) for case IDs and file hashes. Each case has its own Linux amd64 worker, because the task images install their dependencies in the same system paths. Build one with the same revisions:
+Supply the original task inputs under `TASK_DIR/<case>/<package SHA without sha256:>/`, using the [catalog](evals/coding_cases.json) for case IDs and file hashes. Each case has its own Linux amd64 worker, because the task images install their dependencies in the same system paths. For a SWE-rebench case, [convert its package](#swe-rebench-packages) first. Build one with the same revisions:
 
 ```bash
 uv run --locked --project bench/evals python bench/evals/coding_image.py \
   --case dasel-html-document-format --task-dir "$TASK_DIR" --revision "$baseline" --revision "$candidate"
 ```
 
-Add `--print-tag` to validate the files and compute the tag without Docker. Use the [preconfigured Fargate path](#portable-suites-on-fargate) for a live panel. Pin the image digest of each case in its own task definition, and map every planned case in `case_task_definitions`. The controller must run as root with writable checkout, temporary, and evidence paths. The original subject and verifier each specify 2 CPUs, 8,192 MB of memory, and 20,480 MB of storage. Measure storage headroom for the image, writable staging, and retained evidence before launching the panel. The Kombu verifier has tests with a 1 ms expiry that fail more often on a busy machine. A Fargate task runs one trial, which satisfies this. For local runs of that case, use `--concurrency 1`.
+Add `--print-tag` to validate the files and compute the tag without Docker. Use the [preconfigured Fargate path](#portable-suites-on-fargate) for a live panel. Pin the image digest of each case in its own task definition, and map every planned case in `case_task_definitions`. The controller must run as root with writable checkout, temporary, and evidence paths. The original subject and verifier of a DeepSWE task each specify 2 CPUs, 8,192 MB of memory, and 20,480 MB of storage. Those of a SWE-rebench task specify 1 CPU, 4,096 MB, and 10,240 MB. Measure storage headroom for the image, writable staging, and retained evidence before launching the panel. The Kombu verifier has tests with a 1 ms expiry that fail more often on a busy machine. A Fargate task runs one trial, which satisfies this. For local runs of that case, use `--concurrency 1`.
 
 Configure [automatic model access](#automatic-model-access) once. For example, to use a subscription key, set `--set provider=opencode_go` and select a model and effort that account serves. Add `--execute` only to start the live run.
 
@@ -189,6 +189,22 @@ Keep each run private. Evidence is under `trials/<case>/<arm>/<repeat>/attempt-*
 For integrity review, consult `lookup-events.jsonl` and note the evidence for a human finding. In `coding-reviews.json` beside `plan.json`, map the SHA-256 of the measured `trial.json` to an object with `confirmedSolutionLookup` and an `evidence` citation. Run `grade` again. Confirmed lookup changes strict pass to zero without changing the original verifier reward. No entry means unreviewed.
 
 `trial.json` has recorded wall time, billed and API-equivalent cost, and child-session totals. The cost includes children when measured. `native.json` links to the canonical `evidence` artifact. It lists observed child request models, efforts, providers, and usage. Missing fields are unavailable, not evidence that the child used the root setting. A failed or refused attempt keeps the files that its worker had captured, locally and on Fargate. Its `native.json` holds the stop reason, the accounting, and links to the transcript. A worker that crashes, is killed, or exceeds the task limit returns no files, and neither does an image built before 2026-12-24. Earlier attempts stay separate from the final observation. In `compare --json`, `measured_cost` retains known amounts from measured trials, and `cost` marks incomplete all-attempt amounts unknown. Solver time can include automatic retries in the same invocation.
+
+#### SWE-rebench packages
+
+The five cases whose IDs have the form `<owner>__<repository>-<number>` come from the public Harbor dataset `ibragim-badertdinov/swe-rebench-11-2026`. The catalog pins revision 1 of each. Download that revision, then convert it into the layout of `TASK_DIR`:
+
+```bash
+case=revive-lint__revive-1803
+harbor download "ibragim-badertdinov/$case@1" --export --output-dir "$DOWNLOADS"
+python3 -I bench/evals/swe_rebench/convert.py "$DOWNLOADS/$case" --task-dir "$TASK_DIR" --grader "$GRADER"
+```
+
+`DOWNLOADS` is a new, empty folder, because Harbor keeps an existing export of the case, whatever revision you request. `GRADER` is the `tests/grader.py` file of any DeepSWE 1.1 package. All of them hold the same file, and the converter refuses another one. The conversion needs Python 3.11 or later and runs no code of the package. It writes `TASK_DIR/<case>/<package SHA>/` and prints the catalog entry. The same inputs always give the same bytes, so the printed entry must equal the entry in the [catalog](evals/coding_cases.json). A different entry means that you converted another revision, or that the converter or its wrapper changed.
+
+The package keeps its original instruction, hidden tests, build command, test command, and log parser. One wrapper in [`evals/swe_rebench`](evals/swe_rebench/) runs them for every case and gives the result to the DeepSWE grader. The only change to a package's own commands moves their report files from `/tmp` to the verifier's temporary directory, because the subject can write to `/tmp`. A test that the log does not name counts as failed. The image build moves the repository from `/project` to `/app` and leaves a link.
+
+To add another task of this set, pass `--base COMMIT` with the commit that its image holds at `/project`. Read the instruction and the hidden tests, and list in `disputed_tests` each test that asserts something the instruction does not state. After a change to the wrapper, convert all cases again and commit the new entries. The set states no license for its packaging, so do not commit an instruction, a test, or a patch.
 
 ## Coding benchmark menu
 
