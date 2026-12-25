@@ -145,6 +145,25 @@ describe("createWorkflowTool", () => {
     expect(tool.inputSchema.properties).toMatchObject({ images: { type: "array", items: { type: "string" } } });
   });
 
+  it("names the agents whose models get none of the launch's images, only when the call passes an image", async () => {
+    const tool = createWorkflowTool(makeDeps({
+      startWorkflow: async () => ({
+        workflowId: "run-1", parentSessionId: "parent",
+        done: Promise.resolve({ status: "completed" as const, content: "done" }),
+        terminate: async () => {},
+        interruption: NOT_INTERRUPTED,
+        stepModels: { pairs: [{ model: "text-model", definitionIds: ["look", "scan"] }], withoutImageInput: ["look", "scan"], personas: [] },
+      }),
+    }));
+    const context = makeToolContext({ toolUseId: "tc_img", conversationId: "conv-1", servedImages: { resolve: () => ({ type: "image", mediaType: "image/png", data: "iVBORw0KGgo=" }) } });
+
+    const withImage = await tool.execute({ source: SOURCE, description: "Fix the layout", images: ["img-0123456789ab"] }, context);
+    const withoutImage = await tool.execute({ source: SOURCE, description: "Fix the layout" }, context);
+
+    expect(withImage.content).toContain("The images of this call do not reach these agents, because Flywheel sends no images to their models: look, scan. If their work needs the images, stop this workflow, set a model that takes images for these agents in the file, and launch it again. Open");
+    expect(withoutImage.content).toContain("The agents run on text-model for look, scan. Open");
+  });
+
   it("advertises optional file input with a single object source schema", () => {
     const tool = createWorkflowTool(makeDeps());
     expect(tool.inputSchema).toMatchObject({ type: "object", properties: { input: { type: "object" } } });

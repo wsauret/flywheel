@@ -124,5 +124,7 @@ export interface ModelPair {
 export interface WorkflowAgentModels {
   readonly pairs: readonly (ModelPair & { readonly definitionIds: readonly string[] })[]
   readonly unavailable?: readonly { readonly definitionId: string; readonly reason: "no-selection" | "access-pending" }[]
+  /** The agents whose selected model has no image input, so that Flywheel sends it no images. Absent when there are none. */
+  readonly withoutImageInput?: readonly string[]
   readonly personas: readonly { readonly persona: string; readonly agentIds: readonly string[] }[]
 }
