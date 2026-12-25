@@ -1,0 +1,46 @@
+src/tui/components/composer/composer-types.ts
+  h_4b47e9e4a8b456 17
+src/tui/shell/app.tsx
+  h_4b47e9e4a8b456 6
+src/tui/shell/create-keyboard-handler.ts
+  h_4b47e9e4a8b456 6
+src/tui/shell/question/question-dock-editor-layout.ts
+  h_4b47e9e4a8b456 1-2
+src/tui/shell/question/question-dock.tsx
+  h_4b47e9e4a8b456 14-18,20-24
+src/tui/shell/shell-composer.tsx
+  h_4b47e9e4a8b456 15
+src/tui/shell/terminal/terminal-shell.tsx
+  h_4b47e9e4a8b456 5
+tests/unit/tui/components/composer/prompt-area-fixture.ts
+  h_4b47e9e4a8b456 11-12
+tests/unit/tui/shell/keyboard-handler.test.ts
+  h_4b47e9e4a8b456 9
+tests/unit/tui/shell/question/question-dock-collapse.test.ts
+  h_4b47e9e4a8b456 3-4
+tests/unit/tui/shell/question/question-dock-editor-layout.test.ts
+  h_4b47e9e4a8b456 2
+tests/unit/tui/shell/question/question-dock-fixture.tsx
+  h_4b47e9e4a8b456 7-13
+tests/unit/tui/shell/question/question-dock-images.test.tsx
+  h_4b47e9e4a8b456 4,7-19
+tests/unit/tui/shell/question/question-dock-retry.test.ts
+  h_4b47e9e4a8b456 3-5
+tests/unit/tui/shell/question/question-dock.test.tsx
+  h_4b47e9e4a8b456 8-12
+tests/unit/tui/shell/question/question-input.test.ts
+  h_4b47e9e4a8b456 2
+tests/unit/tui/shell/terminal/terminal-shell.test.tsx
+  h_4b47e9e4a8b456 12
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "dda10ecc438634a05841357455dd0bdd84d4e159",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
