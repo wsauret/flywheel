@@ -409,8 +409,8 @@ describe("a restored background wait", () => {
       await chat.hold()
       await parked(1)
       if (expires) {
-        // The expiry fires once the restored wait parks.
-        for (const deadline = Date.now() + 3000; calls.length === 0 && Date.now() < deadline;) await Bun.sleep(2)
+        // The expiry fires once the restored wait parks, and its requests end in another park.
+        await parked(2)
         expect(calls.length).toBeGreaterThan(0)
         expect(JSON.stringify(calls[0])).toContain("wait_expired")
         return
@@ -529,9 +529,11 @@ describe("a restored background wait", () => {
         expect(calls).toHaveLength(0)
         return
       }
-      for (const deadline = Date.now() + 3000; calls.length === 0 && Date.now() < deadline;) await Bun.sleep(2)
-      expect(calls).toHaveLength(1)
-      expect(JSON.stringify(calls[0])).toContain("wait_expired")
+      // The wait expires once. The work is still pending after the request that states it, so the runtime nudges with one
+      // more request, and the turn parks again.
+      await parked(2)
+      expect(calls.map((call) => JSON.stringify(call).split("<wait_expired>").length - 1)).toEqual([1, 1])
+      expect(JSON.stringify(calls[1])).toContain("Managed work is still pending")
     } finally {
       work.resolve({ status: "completed", content: "the child finished" })
       await chat.dispose()

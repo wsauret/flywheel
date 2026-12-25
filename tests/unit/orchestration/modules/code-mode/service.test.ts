@@ -4,12 +4,18 @@ import { DebugLog } from "../../../../../src/infra/diagnostics/debug-log.js";
 import type { NestedToolDispatchBatch } from "../../../../../src/orchestration/agent-runtime/tools/dispatch/nested-tool-dispatch.js";
 import type { ToolContext } from "../../../../../src/orchestration/agent-runtime/tools/types.js";
 import type { CodeModeInvocation } from "../../../../../src/orchestration/modules/code-mode/invocation/script-call.js";
-import { createCodeModeService } from "../../../../../src/orchestration/modules/code-mode/service.js";
+import { createCodeModeService, type CodeModeService, type CodeModeServiceOptions } from "../../../../../src/orchestration/modules/code-mode/service.js";
 import { scriptedWorker, workerLog, type FakeWorker } from "../../../../helpers/code-mode-worker.js";
 
 /** Guests that hold their program until the test answers it. */
 function heldGuests(onMessage?: Parameters<typeof scriptedWorker>[0]) {
   return workerLog(() => scriptedWorker(onMessage));
+}
+
+/** A service over `guests`. Only the retirement case is about a slow reset, and a busy machine can stall this thread for
+ *  longer than the shipped second between a reset and its answer. */
+function serviceOver(guests: ReturnType<typeof heldGuests>, options: CodeModeServiceOptions = {}): CodeModeService {
+  return createCodeModeService({ ...options, openWorker: guests.openWorker, pool: { resetTimeoutMs: 600_000, ...options.pool } });
 }
 
 function answer(worker: FakeWorker | undefined, text: string): void {
@@ -34,8 +40,9 @@ async function terminated(worker: FakeWorker | undefined): Promise<void> {
   jest.advanceTimersByTime(0);
 }
 
-function invocation(batches: { opened: number }): CodeModeInvocation {
-  const batch: NestedToolDispatchBatch = { execute: () => Effect.die(new Error("no nested calls")), freeze: () => {}, nextCall: () => 1, unsettled: () => [], outliving: () => [], close: () => Effect.void };
+/** One script. Its batch, the last part of its cleanup, closes once `closed` settles. */
+function invocation(batches: { opened: number }, closed: () => Promise<void> = async () => {}): CodeModeInvocation {
+  const batch: NestedToolDispatchBatch = { execute: () => Effect.die(new Error("no nested calls")), freeze: () => {}, nextCall: () => 1, unsettled: () => [], outliving: () => [], close: () => Effect.promise(closed) };
   return {
     source: "return 1",
     tools: { revision: undefined, descriptors: [], namespaces: [], callable: new Map(), functions: new Map(), omissions: [] },
@@ -52,7 +59,7 @@ function context(sessionId: string, signal?: AbortSignal): ToolContext {
 describe("Code Mode service", () => {
   it("runs four invocations at once and starts the fifth on the first Worker once its reset is confirmed", async () => {
     const guests = heldGuests();
-    const service = createCodeModeService({ openWorker: guests.openWorker });
+    const service = serviceOver(guests);
     const batches = { opened: 0 };
     const runs = ["a", "b", "c", "d", "e"].map((session) => service.run(invocation(batches), context(session)));
     await settle();
@@ -87,7 +94,7 @@ describe("Code Mode service", () => {
     using _clock = fakeClock();
     const resetRequested = Promise.withResolvers<void>();
     const guests = heldGuests((message) => { if (message.type === "reset") resetRequested.resolve(); });
-    const service = createCodeModeService({ openWorker: guests.openWorker, limits: { activeMs: 5 }, pool: { maxUses: 2, resetTimeoutMs: 5 } });
+    const service = serviceOver(guests, { limits: { activeMs: 5 }, pool: { maxUses: 2, resetTimeoutMs: 5 } });
     const batches = { opened: 0 };
     // A timeout retires the first Worker.
     const timingOut = service.run(invocation(batches), context("a"));
@@ -154,7 +161,7 @@ describe("Code Mode service", () => {
 
   it("retires every idle Worker after the idle period and opens a new one on the next call", async () => {
     const guests = heldGuests();
-    const service = createCodeModeService({ openWorker: guests.openWorker, pool: { idleMs: 5 } });
+    const service = serviceOver(guests, { pool: { idleMs: 5 } });
     const batches = { opened: 0 };
     const runs = ["a", "b"].map((session) => service.run(invocation(batches), context(session)));
     await settle();
@@ -175,7 +182,7 @@ describe("Code Mode service", () => {
 
   it("waits for the earlier scripts of a request without a slot, and an abort ends the wait", async () => {
     const guests = heldGuests();
-    const service = createCodeModeService({ openWorker: guests.openWorker });
+    const service = serviceOver(guests);
     const batches = { opened: 0 };
     const earlier = Promise.withResolvers<void>();
     const controller = new AbortController();
@@ -199,7 +206,7 @@ describe("Code Mode service", () => {
 
   it("removes a call aborted while it waits before any batch or Worker exists", async () => {
     const guests = heldGuests();
-    const service = createCodeModeService({ openWorker: guests.openWorker });
+    const service = serviceOver(guests);
     const batches = { opened: 0 };
     const running = ["a", "b", "c", "d"].map((session) => service.run(invocation(batches), context(session)));
     const controller = new AbortController();
@@ -219,10 +226,16 @@ describe("Code Mode service", () => {
 
   it("ends queued calls and refuses new ones when admission closes, and disposal waits for running invocations to clean up", async () => {
     const guests = heldGuests();
-    const service = createCodeModeService({ openWorker: guests.openWorker });
+    const service = serviceOver(guests);
     const batches = { opened: 0 };
-    const controllers = ["a", "b", "c", "d"].map(() => new AbortController());
-    const running = controllers.map((controller, index) => service.run(invocation(batches), context(`s${index}`, controller.signal)).then((result) => result.outcome));
+    const cleanup = Promise.withResolvers<void>();
+    const allCleaning = Promise.withResolvers<void>();
+    let cleaning = 0;
+    const heldCleanup = (): Promise<void> => {
+      if (++cleaning === 4) allCleaning.resolve();
+      return cleanup.promise;
+    };
+    const running = ["a", "b", "c", "d"].map((session) => service.run(invocation(batches, heldCleanup), context(session)).then((result) => result.outcome));
     const queued = service.run(invocation(batches), context("e"));
     await settle();
 
@@ -230,11 +243,13 @@ describe("Code Mode service", () => {
     const disposal = Promise.resolve(service.dispose()).then(() => { disposed = true; });
     await expect(queued).rejects.toThrow("Code Mode is shutting down");
     expect(await service.run(invocation(batches), context("late"))).toEqual({ outcome: "error", content: "Flywheel is closing or restarting, so this script was not started. Run it again." });
+    // Disposal ends the running scripts itself. Each one gives its Worker up
+    // before the last part of its cleanup, so nothing else holds disposal now.
+    await allCleaning.promise;
     await settle();
     expect(disposed).toBe(false);
 
-    // Shutdown aborts every running tool's signal; disposal then waits for each scope.
-    for (const controller of controllers) controller.abort();
+    cleanup.resolve();
     await disposal;
     expect(await Promise.all(running)).toEqual(["interrupted", "interrupted", "interrupted", "interrupted"]);
     expect(guests.opened.every((worker) => worker.terminated)).toBe(true);

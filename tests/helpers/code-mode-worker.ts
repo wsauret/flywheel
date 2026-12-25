@@ -1,7 +1,7 @@
-import { afterAll, afterEach } from "bun:test";
+import { afterAll, afterEach, spyOn } from "bun:test";
 import { trackWorkerClose } from "../../src/infra/process/workers/worker-termination.js";
 import type { RuntimeTool } from "../../src/orchestration/agent-runtime/tools/types.js";
-import { runGuest } from "../../src/orchestration/modules/code-mode/invocation/invocation-guest.js";
+import { runGuest, type GuestPort } from "../../src/orchestration/modules/code-mode/invocation/invocation-guest.js";
 import type { GuestMessage, HostMessage } from "../../src/orchestration/modules/code-mode/invocation/invocation-protocol.js";
 import type { InvocationWorker } from "../../src/orchestration/modules/code-mode/invocation/worker-pool.js";
 import { codeToolFactory, type CodeModeRuntime } from "../../src/orchestration/modules/code-mode/runtime.js";
@@ -50,6 +50,23 @@ export class FakeWorker extends EventTarget {
   }
 }
 
+/** The guest's end of `port`, for a guest that shares the heap of the test
+ *  process. A reset collects the whole heap, which takes milliseconds for the
+ *  heap of one Worker. The heap of a test process holds what every earlier test
+ *  file left, and one collection of it can take seconds, so a reset here leaves
+ *  its collection out. */
+function sharedHeapPort(port: MessagePort): GuestPort {
+  return {
+    postMessage: (message, options) => { port.postMessage(message, options); },
+    addEventListener: (type, listener) => {
+      port.addEventListener(type, (event) => {
+        using _collection = spyOn(Bun, "gc").mockImplementation(() => 0);
+        listener(event);
+      });
+    },
+  };
+}
+
 /** Runs the real guest on the test's own thread behind a real message
  *  channel, so every message crosses structured clone as it does between
  *  threads. `guestMessages` records what the guest posted, in order. */
@@ -73,7 +90,7 @@ export class InProcessInvocationWorker extends FakeWorker {
     });
     this.#host.start();
     this.#guest.start();
-    this.#stop = runGuest(this.#guest);
+    this.#stop = runGuest(sharedHeapPort(this.#guest));
   }
 
   /** Passes a guest message on to the host's listeners. */

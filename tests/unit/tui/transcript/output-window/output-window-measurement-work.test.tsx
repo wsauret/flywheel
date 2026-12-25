@@ -7,6 +7,7 @@ import { createRoot, createSignal } from "solid-js"
 import type { FrontendOutputBlock } from "../../../../../src/protocol/runtime/app-service-types.js"
 import { makeView, renderScheduledFrame, renderWindow, snapshot, textBlock, transcriptOf, windowOf } from "./_output-window-transcript.js"
 import { createMountedRowRegistry } from "../../../../../src/tui/transcript/output-window/output-window-scroll.js"
+import { wheelProfileFor } from "../../../../../src/tui/transcript/output-window/output-window-wheel.js"
 import { mountController, snapshotFor } from "../../../../fixtures/output-scroll-harness.js"
 
 it("measures only changed or newly mounted rows across publications and scrolling", async () => {
@@ -46,7 +47,9 @@ it("measures only changed or newly mounted rows across publications and scrollin
   // of every mounted row: row size callbacks deliver what changed.
   const reportsPerStep = async (blockCount: number) => {
     const blocks = Array.from({ length: blockCount }, (_, i) => textBlock(`b${i}`, `block${i} ${"word ".repeat(5 + ((i * 37) % 60))}`))
-    const { scrollbox, result, slot } = await renderWindow(transcriptOf(blocks), 30, 80)
+    // Pinned so a step is one row on every host: a notch of Windows Terminal
+    // moves more rows the faster the steps follow each other.
+    const { scrollbox, result, slot } = await renderWindow(transcriptOf(blocks), 30, 80, "chat", false, undefined, wheelProfileFor("darwin", {}))
     const layouts = spyOn(result.renderer.nativeScene, "getLayout")
     try {
       for (let frame = 0; frame < 8; frame += 1) await result.renderOnce()

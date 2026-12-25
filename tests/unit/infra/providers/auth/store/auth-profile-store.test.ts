@@ -1,6 +1,7 @@
 import { describe, expect, spyOn, test } from "bun:test";
 import { POSIX_FAILURE_STAGING } from "../../../../../helpers/posix-failure-staging.js";
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { EventEmitter } from "node:events";
+import { existsSync, type FSWatcher, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { join, sep } from "node:path";
 import { AuthProfileStore } from "../../../../../../src/infra/providers/auth/store/auth-profile-store.js";
 import { ContainedPathError } from "../../../../../../src/infra/platform/files/descriptor-directory/descriptor-directory-contract.js";
@@ -11,6 +12,46 @@ import { capturedIntervals, HOLDS_DIRECTORY_VALUES, synchronousFileCalls } from 
 import { heldDirectoryPrototype } from "../../../../../helpers/contained-directory-spies.js";
 
 const temporaryDirectory = temporaryDirectories();
+
+/** A platform watch that reports nothing. The start and the end of a real one wait for the event service of macOS, which
+ *  took more than ten seconds on a busy machine, and no case here is about that service. */
+// oxlint-disable-next-line unicorn/prefer-event-target -- boundary: the listener API of node:fs FSWatcher is Node's EventEmitter
+class SilentWatcher extends EventEmitter implements FSWatcher {
+  close(): void {}
+  ref(): this { return this; }
+  unref(): this { return this; }
+}
+
+/** A watch of the auth file of a new profile, for which the case delivers the platform's events and runs the periods. */
+async function watchedAuthFile(root: string, content: string) {
+  const store = new AuthProfileStore(root);
+  const access = await store.create("work", "Work");
+  access.writeFile("auth.json", content);
+  access.close();
+  const directory = authDir(root, "work");
+  let changes = 0;
+  let emit: (name?: string) => void = () => { throw new Error("the watch did not arm"); };
+  const intervals = capturedIntervals();
+  const watcher = (() => {
+    try {
+      return store.watchAuthFile(directory, () => { changes += 1; }, { debounceMs: 1, watchDirectory: (_directory, onChanged) => { emit = onChanged; return { close: () => {} }; } });
+    } finally { intervals.restore(); }
+  })();
+  return {
+    directory,
+    /** Delivers an event for `name`, runs one period, and gives the number of changes that the watch reported in all. */
+    async changesAfterEvent(name: string): Promise<number> {
+      emit(name);
+      // The debounce timer is due before this sleep ends, and a period waits for an examination that runs. So both
+      // examinations are over, however long a busy machine takes for their file calls.
+      await Bun.sleep(5);
+      await intervals.revalidate();
+      return changes;
+    },
+    [Symbol.dispose]: () => { watcher.dispose(); },
+  };
+}
+
 describe("AuthProfileStore", () => {
   test.each([
     "{broken",
@@ -208,11 +249,10 @@ describe("AuthProfileStore", () => {
     const root = temporaryDirectory("auth-profile-catalog-watcher-");
     const store = new AuthProfileStore(root);
     (await store.create("work", "Work")).close();
-    const controlled = fs.watch(root, () => {});
     let notify: unknown;
     const watching = spyOn(fs, "watch").mockImplementation((...args: unknown[]) => {
       notify = args.at(-1);
-      return controlled;
+      return new SilentWatcher();
     });
     let changes = 0;
     const watcher = store.watchCatalog(() => { changes += 1; }, (error) => { throw error; });
@@ -239,12 +279,11 @@ describe("AuthProfileStore", () => {
     const root = temporaryDirectory("auth-profile-catalog-held-");
     const store = new AuthProfileStore(root);
     (await store.create("work", "Work")).close();
-    const controlled = fs.watch(root, () => {});
     let notify: (event: string, filename: string) => void = () => { throw new Error("catalog watcher did not register its callback"); };
     const watching = spyOn(fs, "watch").mockImplementation((...args: unknown[]) => {
       const callback = args.at(-1);
       if (typeof callback === "function") notify = (event, filename) => { callback(event, filename); };
-      return controlled;
+      return new SilentWatcher();
     });
     const intervals = capturedIntervals();
     const watcher = (() => {
@@ -291,7 +330,6 @@ describe("AuthProfileStore", () => {
       opens.mockRestore();
       watcher.dispose();
       watching.mockRestore();
-      controlled.close();
     }
   });
 
@@ -300,12 +338,12 @@ describe("AuthProfileStore", () => {
     const root = temporaryDirectory("auth-profile-catalog-silent-");
     const store = new AuthProfileStore(root);
     (await store.create("work", "Work")).close();
-    const controlled = fs.watch(root, () => {});
-    const watching = spyOn(fs, "watch").mockImplementation(() => controlled);
+    const watching = spyOn(fs, "watch").mockImplementation(() => new SilentWatcher());
     const watcher = store.watchCatalog(() => {}, (error) => { throw error; }, { revalidateMs: 5 });
     const opens = spyOn(containedDirectories, "openExistingContainedDirectory");
+    // Only a watch that misses the change reaches the limit: a busy machine can take seconds for the file calls of one period.
     const until = async (predicate: () => boolean): Promise<void> => {
-      for (let attempt = 0; attempt < 400 && !predicate(); attempt += 1) await Bun.sleep(5);
+      for (const deadline = Date.now() + 15_000; !predicate() && Date.now() < deadline;) await Bun.sleep(5);
       expect(predicate()).toBe(true);
     };
     try {
@@ -329,7 +367,6 @@ describe("AuthProfileStore", () => {
       opens.mockRestore();
       watcher.dispose();
       watching.mockRestore();
-      controlled.close();
     }
   });
 
@@ -340,9 +377,15 @@ describe("AuthProfileStore", () => {
     const store = new AuthProfileStore(root);
     (await store.create("work", "Work")).close();
     const profiles = join(root, "auth", "profiles");
-    const controlled = fs.watch(root, () => {});
-    const watching = spyOn(fs, "watch").mockImplementation(() => controlled);
-    const watcher = store.watchCatalog(() => {}, (error) => { throw error; }, { revalidateMs: 5 });
+    // Linux before 6.13 stamps a directory once per clock tick, so a creation in the tick of the last one would not change its time.
+    utimesSync(profiles, 0, 0);
+    const watching = spyOn(fs, "watch").mockImplementation(() => new SilentWatcher());
+    const intervals = capturedIntervals();
+    const watcher = (() => {
+      try {
+        return store.watchCatalog(() => {}, (error) => { throw error; });
+      } finally { intervals.restore(); }
+    })();
     const list = fs.readdirSync;
     let created = false;
     // Another process creates a profile right after the catalog lists the profiles directory.
@@ -357,21 +400,18 @@ describe("AuthProfileStore", () => {
         return entries;
       },
     }));
-    const until = async (predicate: () => boolean): Promise<void> => {
-      for (let attempt = 0; attempt < 400 && !predicate(); attempt += 1) await Bun.sleep(5);
-      expect(predicate()).toBe(true);
-    };
     try {
-      await Bun.sleep(25);
+      // The first revalidation confirms the hold.
+      await intervals.revalidate();
       expect(store.inspect().profiles.map(({ id }) => id)).toEqual(["home", "work"]);
       // The new profile's metadata, edited where it is: no watch event reports it.
       writeFileSync(join(profiles, "home", "profile.json"), JSON.stringify({ displayName: "Home Edited" }));
-      await until(() => store.inspect().profiles[0]?.displayName === "Home Edited");
+      await intervals.revalidate();
+      expect(store.inspect().profiles[0]?.displayName).toBe("Home Edited");
     } finally {
       listing.mockRestore();
       watcher.dispose();
       watching.mockRestore();
-      controlled.close();
     }
   });
 
@@ -391,55 +431,26 @@ describe("AuthProfileStore", () => {
   });
 
   test("detects an external repair of the selected profile auth file", async () => {
-    const root = temporaryDirectory("auth-profile-auth-watcher-");
-    const store = new AuthProfileStore(root);
-    const access = await store.create("work", "Work");
-    access.writeFile("auth.json", "{");
-    access.close();
-    let changes = 0;
-    const watcher = store.watchAuthFile(authDir(root, "work"), () => { changes += 1; }, { debounceMs: 1, revalidateMs: 5 });
-    writeFileSync(join(authDir(root, "work"), "auth.json"), "{}");
-    await Bun.sleep(20);
-    watcher.dispose();
-    expect(changes).toBe(1);
+    using watch = await watchedAuthFile(temporaryDirectory("auth-profile-auth-watcher-"), "{");
+    writeFileSync(join(watch.directory, "auth.json"), "{}");
+    expect(await watch.changesAfterEvent("auth.json")).toBe(1);
   });
 
   test("detects a same-size byte replacement through contained profile access", async () => {
-    const root = temporaryDirectory("auth-profile-auth-watcher-bytes-");
-    const store = new AuthProfileStore(root);
-    const access = await store.create("work", "Work");
-    access.writeFile("auth.json", "{");
-    access.close();
-    let changes = 0;
-    const directory = authDir(root, "work");
-    const watcher = store.watchAuthFile(directory, () => { changes += 1; }, { debounceMs: 1, revalidateMs: 5 });
-
-    writeFileSync(join(directory, "replacement"), "}");
-    renameSync(join(directory, "replacement"), join(directory, "auth.json"));
-    await Bun.sleep(20);
-
-    watcher.dispose();
-    expect(changes).toBe(1);
+    using watch = await watchedAuthFile(temporaryDirectory("auth-profile-auth-watcher-bytes-"), "{");
+    writeFileSync(join(watch.directory, "replacement"), "}");
+    renameSync(join(watch.directory, "replacement"), join(watch.directory, "auth.json"));
+    expect(await watch.changesAfterEvent("auth.json")).toBe(1);
   });
 
   test("does not follow a replaced profile directory symlink while observing auth bytes", async () => {
-    const root = temporaryDirectory("auth-profile-auth-watcher-contained-");
     const target = temporaryDirectory("auth-profile-auth-watcher-target-");
-    const store = new AuthProfileStore(root);
-    const access = await store.create("work", "Work");
-    access.writeFile("auth.json", "{}");
-    access.close();
-    const directory = authDir(root, "work");
-    let changes = 0;
-    const watcher = store.watchAuthFile(directory, () => { changes += 1; }, { debounceMs: 1, revalidateMs: 5 });
-
-    renameSync(directory, `${directory}-detached`);
-    symlinkSync(target, directory);
+    using watch = await watchedAuthFile(temporaryDirectory("auth-profile-auth-watcher-contained-"), "{}");
+    renameSync(watch.directory, `${watch.directory}-detached`);
+    symlinkSync(target, watch.directory);
     writeFileSync(join(target, "auth.json"), "[]");
-    await Bun.sleep(20);
-
-    watcher.dispose();
-    rmSync(directory);
+    const changes = await watch.changesAfterEvent("auth.json");
+    rmSync(watch.directory);
     expect(changes).toBe(0);
   });
 
@@ -453,8 +464,7 @@ describe("AuthProfileStore", () => {
     (await store.create("personal", "Personal")).close();
     await store.writeStickyProfile("work");
     const directory = authDir(root, "work");
-    const controlled = fs.watch(root, () => {});
-    const watching = spyOn(fs, "watch").mockImplementation(() => controlled);
+    const watching = spyOn(fs, "watch").mockImplementation(() => new SilentWatcher());
     const silent = { watchDirectory: () => ({ close: () => {} }) };
     const changes = { auth: 0, active: 0 };
     const intervals = capturedIntervals();
@@ -494,7 +504,6 @@ describe("AuthProfileStore", () => {
       calls.restore();
       for (const watcher of watchers) watcher.dispose();
       watching.mockRestore();
-      controlled.close();
     }
   });
 

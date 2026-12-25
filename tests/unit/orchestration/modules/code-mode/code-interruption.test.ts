@@ -1,4 +1,4 @@
-import { beforeAll, describe, expect, it } from "bun:test";
+import { beforeAll, describe, expect, it, spyOn } from "bun:test";
 import { Effect } from "effect";
 import { createNestedToolDispatchBatch } from "../../../../../src/orchestration/agent-runtime/tools/dispatch/nested-tool-dispatch.js";
 import { createToolConcurrencyGate } from "../../../../../src/orchestration/agent-runtime/tools/dispatch/tool-concurrency-gate.js";
@@ -76,7 +76,7 @@ function interruptionFixture(execute: RuntimeTool["execute"], options: Interrupt
       ),
     };
   };
-  const service = codeModeService({ limits: { activeMs: 1_000, ...options.limits }, ...(options.openWorker ? { openWorker: options.openWorker } : {}) });
+  const service = codeModeService({ limits: options.limits ?? {}, ...(options.openWorker ? { openWorker: options.openWorker } : {}) });
   return { tool: codeToolOver(eligibleTools, service), service, context, terminals, outputs, batches };
 }
 
@@ -98,7 +98,7 @@ function heldCommandFixture(options: Pick<InterruptionOptions, "openWorker"> & {
   const registry = createBackgroundWorkRegistry({ kind: "chat", enqueueNotification: (text) => { notices.push(text); } });
   const run = interruptionFixture(options.slow ?? (async () => ({ content: "unused", outcome: "ok" })), {
     signal: controller.signal,
-    limits: { activeMs: 60_000, stopGraceMs: 100 },
+    limits: { stopGraceMs: 100 },
     ...(options.openWorker ? { openWorker: options.openWorker } : {}),
     tools: [createBashDefinition({ ...bashExecution(registry, hold), operations: makeMockOps(), totalYieldMs: 60_000 })],
     context: {
@@ -276,6 +276,18 @@ describe("code tool interruption", () => {
     { bash: true, advice: "Keep heavy computation in Bash scratch scripts." },
     { bash: false, advice: "Move heavy computation outside Code Mode." },
   ])("interrupts and settles nested work when heap growth exceeds the budget, and advises within the agent's tools (bash: $bash)", async ({ bash, advice }) => {
+    // A heap reading shows what the last collection found. The small heap of a
+    // real Worker collects while its script allocates. The in-process guest
+    // reads the heap of this whole test process, which holds the garbage of
+    // earlier tests and can go for many seconds without a collection, so each
+    // reading collects first.
+    const { memoryUsage } = process;
+    using _readings = spyOn(process, "memoryUsage").mockImplementation(new Proxy(memoryUsage, {
+      apply(read) {
+        Bun.gc(true);
+        return read();
+      },
+    }));
     const started = Promise.withResolvers<void>();
     const observedAbort = Promise.withResolvers<void>();
     const run = interruptionFixture(async (_input, context) => {
@@ -283,27 +295,11 @@ describe("code tool interruption", () => {
       await untilAborted(context);
       observedAbort.resolve();
       return { content: "child finalizer", outcome: "interrupted" };
-    }, {
-      bash,
-      // The reported heap can lag the allocations for longer than a waiting script keeps its Worker.
-      limits: { activeMs: 10_000, maxHeapDeltaBytes: 8 * 1024 * 1024, heapSampleMs: 5, suspendAfterMs: 60_000 },
-      // The in-process guest shares this test process's heap, and it takes
-      // its baseline when it starts. Garbage that earlier tests left would sit
-      // in that baseline, and a collection during the guest's allocations
-      // would then hide its growth. A real Worker starts on an empty heap of
-      // its own, so collect first to give the guest the same baseline.
-      openWorker: () => {
-        Bun.gc(true);
-        return new InProcessInvocationWorker();
-      },
-    });
+    }, { bash, limits: { maxHeapDeltaBytes: 8 * 1024 * 1024, heapSampleMs: 5 } });
 
     // The guest awaits the never-settling child after allocating past the
     // budget, so the heap watchdog deterministically wins the race instead of
-    // depending on sample timing against a finishing program. The allocations
-    // hold the event loop for hundreds of milliseconds on a loaded host, so the
-    // execution timeout sits far beyond them: this test measures the watchdog,
-    // never the timeout.
+    // depending on sample timing against a finishing program.
     const outer = run.tool.execute({
       source: `text("kept item"); console.log("kept line"); const child = tools.slow({}); await Promise.resolve(); const held = []; for (let index = 0; index < 6; index++) { held.push(JSON.stringify("x".repeat(10 * 1024 * 1024))); await Promise.resolve(); } await child; return held.length`,
     }, run.context);

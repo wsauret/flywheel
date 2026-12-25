@@ -8,6 +8,8 @@ import { temporaryDirectories } from "../../helpers/directories.js";
 
 const ROOT = "root";
 const temporary = temporaryDirectories();
+/** The time after which a watcher that found nothing gives up, so that only a failure reaches it. */
+const WATCH_LIMIT_MS = 15_000;
 
 describe("guidance capacity", () => {
   test("only a terminal root response in the current prompt can explain a capacity recheck", () => {
@@ -48,7 +50,7 @@ describe("guidance capacity", () => {
         decision: "wait", hold, resetsAtMs: reset, delayMs: reset - Date.now() },
     });
     const reads: string[] = [];
-    const watcher = watchGuidanceCapacity(directory, AbortSignal.timeout(30), async id => {
+    const watcher = watchGuidanceCapacity(directory, AbortSignal.timeout(WATCH_LIMIT_MS), async id => {
       reads.push(id);
       return {
         owned: id !== "unrelated",
@@ -81,9 +83,12 @@ describe("guidance capacity", () => {
       payload: { caller: "chat", runId: ROOT, decision, failure: "api_error", hold: "rate_limit", delayMs: 60_000, resetsAtMs: future },
     })!;
     let inspected = false;
-    const watcher = watchGuidanceCapacity(directory, AbortSignal.timeout(30), async () => {
+    const stop = new AbortController();
+    const watcher = watchGuidanceCapacity(directory, AbortSignal.any([stop.signal, AbortSignal.timeout(WATCH_LIMIT_MS)]), async () => {
       inspected = true;
       await writeFile(path, record("recheck"), { flag: "a" });
+      // The watcher decides on the hold right after this answer, and the ticks before the stop find nothing more.
+      void Bun.sleep(10).then(() => { stop.abort(); });
       return { owned: true, events: "" };
     }, 1);
     await writeFile(path, record("wait"));

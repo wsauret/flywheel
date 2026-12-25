@@ -206,7 +206,8 @@ test("the lifecycle channel receives the login shell PATH before start, on chang
   expect(host.observations.indexOf("login_shell_path")).toBeLessThan(host.observations.indexOf("start"))
 
   loginShellPath.adopt("/usr/local/bin:/usr/bin:/bin")
-  await Bun.sleep(5)
+  // A reply on the lifecycle channel proves that what was sent before the request has arrived.
+  expect(await client.blockers()).toEqual([])
   expect(host.loginShellPaths).toEqual(["/opt/homebrew/bin:/usr/bin:/bin", "/usr/local/bin:/usr/bin:/bin"])
   await host.dropPeer("lifecycle")
   host.reconnect("lifecycle")
@@ -231,10 +232,14 @@ test("a generation that opens while the login shell PATH is unknown asks the acc
   expect(loginShellPath.current()).toBeUndefined()
 
   answer = { ...answer, exitCode: 0, stdoutBytes: new TextEncoder().encode("\0PATH=/opt/homebrew/bin:/usr/bin\0") }
+  // The probe reads files, so nothing bounds the time until it settles.
+  const probed = new Promise<string>((resolve) => { loginShellPath.watch(resolve) })
   const host = fixture({ loginShellPath })
   const client = host.acquire()
   await client.ready
-  await Bun.sleep(5)
+  await probed
+  // A reply on the lifecycle channel proves that what was sent before the request has arrived.
+  expect(await client.blockers()).toEqual([])
 
   expect(host.loginShellPaths).toEqual(["/opt/homebrew/bin:/usr/bin"])
   await client.stop()

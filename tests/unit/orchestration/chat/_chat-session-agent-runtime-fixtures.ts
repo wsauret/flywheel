@@ -379,9 +379,10 @@ export async function createStoredChatSession(input: {
     treeWriter: createConversationTreeWriterController({ conversationId, sessionId, projectRoot, store: reader, projectionReader: reader, writer }),
     ...input.overrides,
   })
-  /** Resolves once the chat parked `count` times, and fails after three seconds. */
+  /** Resolves once the chat parked `count` times. Only a chat that does not park reaches the limit, which lies below the
+   *  runner's 20 s so the failure states the count: a loaded machine takes more than 3 s for some parks. */
   const parked = async (count: number): Promise<void> => {
-    const deadline = Date.now() + 3000
+    const deadline = Date.now() + 15_000
     while (parks.length < count && Date.now() < deadline) await Bun.sleep(2)
     if (parks.length < count) throw new Error(`the chat parked ${parks.length} times, not ${count}`)
   }
