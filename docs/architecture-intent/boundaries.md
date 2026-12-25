@@ -41,7 +41,7 @@ API keys, OAuth tokens, credentials, the runtime identity key, the push signing 
 
 ## ARCH-BOUNDARIES-010: Secrets are redacted at egress before the conversation tree
 
-Secrets are redacted at the egress boundary before content reaches the conversation tree, the provider prompt, audit records, or rendered output. Provider deliberation is the one exception, and durable deliberation can retain secret text for the life of the project store.
+Secrets are redacted at the egress boundary before content reaches the conversation tree, the provider prompt, audit records, or settled output. While a model still writes its prose or a tool call, live output can show that text unmasked, and the settled output masks it. An Agent Client Protocol client cannot take back text that it received. Provider deliberation is also exempt, and durable deliberation can retain secret text for the life of the project store.
 Because: Masking provider deliberation breaks same-provider replay.
 
 ## ARCH-BOUNDARIES-011: Each output channel is redacted as one whole stream
