@@ -1,0 +1,22 @@
+bench/README.md
+  h_4b47e9e4a8b456 148-149
+bench/evals/suites/coding.py
+  h_4b47e9e4a8b456 12,33-43,285-303,340,502
+bench/evals/suites/flywheel_report.py
+  h_4b47e9e4a8b456 33,504-507
+bench/evals/tests/test_coding.py
+  h_4b47e9e4a8b456 588-589,591,604,620-664,746
+bench/evals/tests/test_flywheel_report.py
+  h_4b47e9e4a8b456 353-380
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "d2c4a5a1c3ea288352dde80e3693aa32348e3af0",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
