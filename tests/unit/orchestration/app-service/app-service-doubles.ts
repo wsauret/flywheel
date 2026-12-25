@@ -60,6 +60,7 @@ export function fakeProjections() {
       recall: async () => { throw new Error("Conversation recall is not used in this fixture") },
       workflowViewSnapshotBatch: async () => ({ workflowViews: [] }),
       moduleSnapshot: async () => { throw new Error("Module background snapshots are not used in this fixture") },
+      moduleQuery: async () => { throw new Error("Module background queries are not used in this fixture") },
       dispose: async () => {},
     },
     moduleProtocol: { serve: async (query: { readonly type: string }) => { throw new Error(`Module query ${query.type} is not served in this fixture`) }, mutate: async (mutation: { readonly type: string }) => { throw new Error(`Module mutation ${mutation.type} is not handled in this fixture`) }, send: async (kind: string) => { throw new Error(`A message to a ${kind} is not handled in this fixture`) }, resume: async (kind: string) => { throw new Error(`A Resume of a ${kind} is not handled in this fixture`) }, dispose() {} },

@@ -64,6 +64,9 @@ function renderToolContext(
   return joinRuns([guidelines, examples.length > 0 ? inSection("tools", `# Examples\n\n${examples.join("\n\n")}`) : []], "\n\n");
 }
 
+/** The label of the part that holds the instruction files of the working directory. */
+export const INSTRUCTION_FILES_PART = "AGENTS.md instructions";
+
 function renderScratchpadBlock(scratchDir: string): string {
   return `# Scratchpad Directory
 
@@ -286,9 +289,9 @@ export function buildSystemPromptParts(opts: BuildSystemPromptOptions): SystemPr
   stable("tool context", toolContext);
   for (const tool of tools) if (tool.promptCatalog) stable(`${tool.name} catalog`, renderCatalog(tool, has), "catalog");
   if (opts.unattended && opts.purpose?.kind === "unattended-chat") stable("working unattended", inSection("basics", UNATTENDED_CHAT_GUIDANCE));
-  if (agentsMd) stable("AGENTS.md instructions", inSection("own-instructions", `# AGENTS.md Instructions\n\n${agentsMd}\n\nThese files are loaded for you and every agent you start: do not read them again or restate them in a dispatch prompt. Before you change files in a directory that no section above names, read the AGENTS.md file that governs it.`));
+  if (agentsMd) stable(INSTRUCTION_FILES_PART, inSection("own-instructions", `# AGENTS.md Instructions\n\n${agentsMd}\n\nThese files are loaded for you and every agent you start: do not read them again or restate them in a dispatch prompt. Before you change files in a directory that no section above names, read the AGENTS.md file that governs it.`));
   else if (hasShell || writesFiles) {
-    stable("AGENTS.md instructions", inSection("own-instructions", "No AGENTS.md file is loaded for your working directory. Before you change files in a directory below it, read the AGENTS.md file that governs it, if one exists."));
+    stable(INSTRUCTION_FILES_PART, inSection("own-instructions", "No AGENTS.md file is loaded for your working directory. Before you change files in a directory below it, read the AGENTS.md file that governs it, if one exists."));
   }
 
   const workflowAgent = opts.purpose?.kind === "workflow-agent";

@@ -32,6 +32,7 @@ interface ModuleSlotDeps {
    *  as current only while it does. */
   readonly answering: Accessor<boolean>
   readonly auth: TuiControllerHost["auth"]
+  readonly contextTokens: TuiControllerHost["contextTokens"]
   readonly projectRoot: Accessor<string>
   readonly navigate: TuiNavigation
   readonly clipboard: TuiControllerHost["clipboard"]
@@ -110,7 +111,7 @@ export function createModuleSlots(deps: ModuleSlotDeps): ModuleSlots {
   }
 
   function controlledSurfaceOpener(module: TuiModule, surface: Extract<TuiSurface, { readonly loadController: unknown }>): (request?: SurfaceRequest) => boolean | Promise<boolean> {
-    const controller = createLazyController(() => surface.loadController(), (create) => create({ enabled: () => enabled(module), modal: deps.modal, client: deps.client, foregroundId: deps.foregroundId, auth: deps.auth, read: foreground, projectRoot: deps.projectRoot, showToast: deps.showToast, navigate: deps.navigate, clipboard: deps.clipboard, appVersion: deps.appVersion }))
+    const controller = createLazyController(() => surface.loadController(), (create) => create({ enabled: () => enabled(module), modal: deps.modal, client: deps.client, foregroundId: deps.foregroundId, contextTokens: deps.contextTokens, auth: deps.auth, read: foreground, projectRoot: deps.projectRoot, showToast: deps.showToast, navigate: deps.navigate, clipboard: deps.clipboard, appVersion: deps.appVersion }))
     // The latest opening that waits for the controller. A later one replaces
     // it, and the replaced one settles as accepted: the person moved on.
     let pendingPresentation: { readonly request: SurfaceRequest; readonly settle: (accepted: boolean) => void } | undefined

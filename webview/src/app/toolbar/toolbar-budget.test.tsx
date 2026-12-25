@@ -235,6 +235,30 @@ test("the context reading shows loading and usage, and compacts only through its
   } finally { mounted.dispose() }
 })
 
+test("the context explanation offers the view of what is sent only while its module is on", () => {
+  const mounted = fixture.mountToolbarBudget("phone")
+  const offer = () => mounted.popoverButton("Show what is sent")
+  try {
+    mounted.setBudget(ready)
+    mounted.click(mounted.contextButton())
+    assert.ok(mounted.popoverButton("Compact now"))
+    assert.equal(offer(), undefined)
+    mounted.setModules(["context-view"])
+    const popover = mounted.popover("Context")
+    mounted.click(offer())
+    assert.deepEqual([mounted.invoked, mounted.compactions()], [["context"], 0])
+    assert.ok(popover)
+    assert.equal(mounted.popover("Context"), undefined, "the view takes the place of the explanation")
+    assert.equal(mounted.contextButton()?.properties.focused, true, "closing the view returns to the ring")
+    mounted.setRoom(0)
+    mounted.click(mounted.more())
+    mounted.click(mounted.moreRows()[0])
+    mounted.click(offer())
+    assert.equal(mounted.invoked.length, 2, "a ring without room offers it too")
+    assert.equal(mounted.more()?.properties.focused, true)
+  } finally { mounted.dispose() }
+})
+
 test("the total value reading opens its two amounts, which follow the usage in place", () => {
   const mounted = fixture.mountToolbarBudget("wide", ["context", "total-value"])
   try {

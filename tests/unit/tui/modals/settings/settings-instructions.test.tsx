@@ -207,6 +207,17 @@ describe("the built-in instructions in Settings", () => {
     expect(view.row(name)).toContain(`› [x] ${name}`)
   })
 
+  it("opens on one switch over another view, and Back returns to that view", async () => {
+    const view = await openView()
+    await view.key("escape")
+    const other = view.settings.modals.replace("another view")
+    view.settings.modal.openPromptSection("logging")
+    await view.settle()
+    expect(view.row("Logging")).toContain("› [x] Logging")
+    await view.key("left")
+    expect(other.isTop()).toBe(true)
+  })
+
   it("marks its row when the file names a section that this build does not know", async () => {
     const view = await openView({ disabled: ["later-section"] })
     expect(rowOf(view.settings.modal, "disabled-prompt-sections").warning).toBeUndefined()

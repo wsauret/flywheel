@@ -252,6 +252,7 @@ export function createModalModals(deps: ModalsDeps) {
   async function openSettingsDestination(destination: SettingsDestination, isCurrent?: () => boolean): Promise<void> {
     switch (destination.kind) {
       case "root": await settings.open((controller) => controller.openSettingsModal(), isCurrent); return
+      case "prompt-section": await settings.open((controller) => controller.openPromptSection(destination.section), isCurrent ?? stillOnParent()); return
       case "models": await model.open((controller) => controller.openModelsModal(), isCurrent); return
       case "available-models": await auth.open((controller) => controller.openAvailableModels(), isCurrent); return
       case "active-profile": await profile.open((controller) => controller.openProfileSwitcher(), isCurrent); return

@@ -81,6 +81,9 @@ export interface ProtocolQuery<Query extends string, Input extends Schema.Struct
   readonly input?: Input
   readonly result: Schema.Codec<Result>
   readonly deadline: "control" | "output"
+  /** The answer comes from durable history alone, so the background Worker reads it and the project's event loop does
+   *  none of its work. The module states the reader beside those of its background domains. */
+  readonly background?: true
 }
 
 type AnyProtocolQuery = ProtocolQuery<string, Schema.Struct.Fields, unknown>
@@ -367,6 +370,13 @@ export function protocolDomainNames<D extends AnyProtocolDomain, Scope extends "
   return domains
     .filter((domain): domain is Extract<D, { readonly scope: Scope }> => domain.scope === scope)
     .map((domain) => domain.domain)
+}
+
+export type ProtocolBackgroundQueryOf<Modules extends readonly ProtocolModule[]> = Extract<ProtocolQueryOf<Modules>, { readonly background: true }>
+
+/** The module queries a background Worker answers. */
+export function protocolBackgroundQueries<const Modules extends readonly ProtocolModule[]>(modules: Modules): readonly ProtocolBackgroundQueryOf<Modules>[] {
+  return protocolQueries(modules).filter((query): query is ProtocolBackgroundQueryOf<Modules> => query.background === true)
 }
 
 /** The domains a background Worker can answer from durable history. */

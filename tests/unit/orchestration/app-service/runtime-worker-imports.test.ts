@@ -13,6 +13,7 @@ test("background RPCs require a nonempty project root for every project request"
     ["RuntimeBackgroundWaitForTotals", { sessionIds: ["session"], wanted: "now" }],
     ["RuntimeBackgroundSessionDetail", { sessionId: "session" }],
     ["RuntimeBackgroundModuleSnapshot", { domain: "workflow_view", sessionId: "workflow" }],
+    ["RuntimeBackgroundModuleQuery", { query: { type: "context.request", sessionId: "session" } }],
     ["RuntimeBackgroundReleaseProject", {}],
     ["RuntimeBackgroundSweepBreadcrumbs", {}],
   ])

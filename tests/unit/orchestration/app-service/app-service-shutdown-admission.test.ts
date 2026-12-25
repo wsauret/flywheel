@@ -125,6 +125,7 @@ describe("FlywheelAppService shutdown admission", () => {
         snapshot: async () => ({ rows: [], errors: [], totalsLoading: false, generationSpeeds: {} }),
         sessionDetail: async () => ({ view: null }),
         moduleSnapshot: async () => { throw new Error("Module background snapshots are not used in this fixture") },
+        moduleQuery: async () => { throw new Error("Module background queries are not used in this fixture") },
         dispose: async () => {},
       },
       runtimeSupervisor: runtimeSupervisor({ warmChatRunner: async () => { warmCalls += 1 } }),

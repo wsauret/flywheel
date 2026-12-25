@@ -3,10 +3,11 @@ import { errorMessage } from "../../../infra/diagnostics/error-message.js"
 import { contextGaugeCopy, type ContextGaugeCopy } from "../../../protocol/client/chat/context-compaction.js"
 import { projectNameOf } from "../../../protocol/client/format.js"
 import { changeHeaderChoice, DEFAULT_HEADER_TABS, type HeaderChange } from "../../../protocol/client/session/header/header-choice.js"
-import { composeHeader, type HeaderRow } from "../../../protocol/client/session/header/header-composition.js"
+import { composeHeader, contextContentsCommand, type HeaderRow } from "../../../protocol/client/session/header/header-composition.js"
 import { headerStatistics, totalValueCopy, type TotalValueCopy } from "../../../protocol/client/session/header/session-readings.js"
 import { sessionHeaderTime } from "../../../protocol/client/work/session-time.js"
 import type { HeaderStatistics } from "../../../protocol/protocol-module.js"
+import type { RuntimeModulesView } from "../../../protocol/runtime/module-protocol-types.js"
 import { layoutHeader, READING_DOT, READING_PADDING, type HeaderLayout } from "../../components/chrome/header-layout.js"
 import { readingColumns } from "../../components/chrome/reading-text.js"
 import type { SettingsStore } from "./create-settings-store.js"
@@ -21,9 +22,12 @@ type HeaderEdit = HeaderChange | { readonly kind: "tabs"; readonly count: number
 type HeaderSession = Pick<SessionSurface, "budget" | "summary" | "elapsed">
 
 type HeaderSignals = Pick<ShellSignals,
-  | "branch" | "budgetView" | "elapsed" | "foregroundId" | "foregroundSummary" | "moduleSelection" | "modules" | "outputView"
+  | "branch" | "budgetView" | "elapsed" | "foregroundId" | "foregroundSummary" | "modules" | "outputView"
   | "projectRoot" | "runtimeHealth" | "sessionRow" | "sessionState"
-> & { readonly display: Pick<ShellSignals["display"], "compactionThreshold"> }
+> & {
+  readonly display: Pick<ShellSignals["display"], "compactionThreshold">
+  readonly moduleSelection: Accessor<Pick<RuntimeModulesView, "moduleIds"> | undefined>
+}
 
 interface HeaderDisplayDeps {
   readonly signals: HeaderSignals
@@ -46,6 +50,10 @@ export interface HeaderDisplay {
   readonly keptTabs: Accessor<number>
   /** The explanation behind the context reading, or null while it is unknown. */
   readonly contextCopy: Accessor<ContextGaugeCopy | null>
+  /** The context reading of the chat in front, in tokens. 0 while it is unknown. */
+  readonly contextTokens: Accessor<number>
+  /** The command that shows what the chat sends, or undefined while no enabled module has one. */
+  readonly contextContents: Accessor<string | undefined>
   /** The amounts behind the total value reading, or null while it has none to show. */
   readonly totalValueCopy: Accessor<TotalValueCopy | null>
   /** The edit that puts `id` at `index` among the readings `others`. */
@@ -167,6 +175,8 @@ export function createHeaderDisplay(deps: HeaderDisplayDeps): HeaderDisplay {
     layout,
     keptTabs: () => values().tabs,
     contextCopy,
+    contextTokens: () => statistics()?.context?.contextPromptTokens ?? 0,
+    contextContents: () => contextContentsCommand({ enabled: signals.moduleSelection()?.moduleIds }),
     totalValueCopy: totalValue,
     move: (id, others, index) => {
       const next = others[index]

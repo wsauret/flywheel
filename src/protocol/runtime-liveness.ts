@@ -406,8 +406,12 @@
  *  can change it, and the `promptSections` query gives the text that each
  *  switch turns on and off. An older client rejects the view, and an older
  *  runtime rejects the mutation and the query.
+ *  Version 120: the module `context-view` answers `context.request`, the
+ *  parts of a recorded model request with their sizes, and `context.text`,
+ *  one page of a part's text. An older client rejects the module id, and an
+ *  older runtime rejects the queries.
  */
-export const RUNTIME_PROTOCOL_VERSION = 119
+export const RUNTIME_PROTOCOL_VERSION = 120
 
 const RUNTIME_EVENT_HEARTBEAT_INTERVAL_MS = 5_000
 

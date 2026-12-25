@@ -67,6 +67,24 @@ describe("provider request audit hashes", () => {
     })
   }
 
+  test("prompt hash survives persistence of a notice with the evidence of its file edits, which no provider gets", async () => {
+    const notice: ConversationMessage = {
+      kind: "system", content: "Updated skill: `release-notes`.",
+      mutationEvidence: {
+        version: 2, manifest: { version: 1, root: "a".repeat(64), bytes: 10, entries: 1 }, applied: 1, retainedFiles: 1, omissions: 0, notApplied: 0,
+        added: 0, modified: 1, removed: 0, addedLines: 1, removedLines: 0, conflictMarkers: 0, samples: [],
+      },
+    }
+    const next: ConversationMessage = { kind: "user", content: "next" }
+    const ids = ["notice", "next"].values()
+    const entries = await createConversationMessageEntries([notice, next], null, () => ids.next().value ?? expect.unreachable("two entries"), () => "2026-12-25T00:00:00.000Z")
+    const rebuilt = buildSessionContext(entries).messages
+    const input = { systemPrompt: "system", messages: [notice, next], tools: [] }
+    expect(rebuilt[0]).toEqual({ kind: "system", content: notice.content })
+    expect(hashAgentPrompt({ ...input, messages: rebuilt })).toBe(hashAgentPrompt(input))
+    expect(hashAgentPrompt({ ...input, messages: [{ ...notice, content: "changed content" }, next] })).not.toBe(hashAgentPrompt(input))
+  })
+
   test("delivery-named keys inside content remain part of the prompt hash", () => {
     const input = { systemPrompt: "system", tools: [], messages: [{ kind: "user", content: { kind: "user", dispatchIds: ["first"], backgroundNotificationIds: ["first"] } }] }
     expect(hashAgentPrompt(input)).not.toBe(hashAgentPrompt({

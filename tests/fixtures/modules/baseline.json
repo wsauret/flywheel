@@ -1600,6 +1600,13 @@
         "keybinding": null
       },
       {
+        "id": "context",
+        "title": "Context",
+        "description": "Show what the chat sends to the model, part by part, with the size and the text of each part",
+        "aliases": [],
+        "keybinding": null
+      },
+      {
         "id": "experiment",
         "title": "Experiment",
         "description": "Run an experiment loop: design <goal>, start, off, clear, finalize, override, or dashboard",
@@ -1877,6 +1884,7 @@
       "bug-reports",
       "code-mode",
       "computer-use",
+      "context-view",
       "definition-overrides",
       "development",
       "discovery",

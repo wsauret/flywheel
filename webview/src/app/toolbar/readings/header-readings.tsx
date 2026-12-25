@@ -2,7 +2,7 @@ import { Key } from "@solid-primitives/keyed"
 import { createEffect, createMemo, createSignal, Index, on, onCleanup, onMount, Show, untrack, type Accessor, type JSX } from "solid-js"
 
 import { contextGaugeCopy } from "../../../../../src/protocol/client/chat/context-compaction.js"
-import { countThatFit, type HeaderRow } from "../../../../../src/protocol/client/session/header/header-composition.js"
+import { contextContentsCommand, countThatFit, type HeaderRow } from "../../../../../src/protocol/client/session/header/header-composition.js"
 import { totalValueCopy } from "../../../../../src/protocol/client/session/header/session-readings.js"
 import { actionKey } from "../../../client/action-key.js"
 import { useClient } from "../../client-context.js"
@@ -74,6 +74,19 @@ export function HeaderReadings(props: { readonly children: JSX.Element }) {
     onCleanup(() => document.removeEventListener("pointerdown", outside))
   })
   const toggle = (popover: Popover) => setOpen((shown) => (shown === popover ? undefined : popover))
+
+  /** Closes what is open and puts the focus on the control that opened it. */
+  const dismiss = (shown: Popover) => {
+    const trigger = hidden().some(({ id }) => id === shown) ? more : elements.get(shown) ?? more
+    setOpen(undefined)
+    trigger?.focus()
+  }
+  const contentsCommand = createMemo(() => contextContentsCommand({ enabled: client.state().settings?.moduleIds }))
+  /** The view gives the focus back to the control that had it, so the control in the header has it first. */
+  const showContents = () => {
+    const id = contentsCommand()
+    return id === undefined ? undefined : () => { dismiss("context"); client.actions.invokeCommand(id) }
+  }
 
   const run = ({ action }: HeaderRow) => {
     switch (action?.kind) {
@@ -156,9 +169,7 @@ export function HeaderReadings(props: { readonly children: JSX.Element }) {
         if (event.key !== "Escape" || shown === undefined) return
         event.preventDefault()
         event.stopPropagation()
-        const trigger = hidden().some(({ id }) => id === shown) ? more : elements.get(shown) ?? more
-        setOpen(undefined)
-        trigger?.focus()
+        dismiss(shown)
       }}>
         <div class="toolbar-reading-list" {...reorder.list} ref={(parent) => keyedRows(parent, drawn, ({ id }) => id, (row, index) => <Reading row={row} index={index} />)} />
         <button
@@ -173,7 +184,7 @@ export function HeaderReadings(props: { readonly children: JSX.Element }) {
           onClick={() => toggle("more")}
         >⋯</button>
         <Show when={open() === "context" && context()}>
-          {(copy) => <ContextExplanation copy={copy()} compact={() => { setOpen(undefined); client.actions.compact() }} />}
+          {(copy) => <ContextExplanation copy={copy()} showContents={showContents()} compact={() => { setOpen(undefined); client.actions.compact() }} />}
         </Show>
         <Show when={open() === "total-value" && totalValue()}>{(copy) => <TotalValueBreakdown copy={copy()} />}</Show>
         <Show when={open() === "more"}>

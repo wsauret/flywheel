@@ -59,6 +59,7 @@ export function fixture(executor: ProjectControlClientOptions["executor"] = neve
     waitForTotals: never,
     sessionDetail: async () => ({ view: null }),
     moduleSnapshot: never,
+    moduleQuery: never,
     async dispose() {},
   }
   const state: ProjectControlClientOptions["state"] = {

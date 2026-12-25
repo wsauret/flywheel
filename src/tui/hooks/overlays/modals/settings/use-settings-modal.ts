@@ -11,6 +11,7 @@ import type { RuntimeAuthProfileDeletionPreview } from "../../../../../protocol/
 import type { GitAiAttributionStatus } from "../../../../../protocol/git/git-ai-attribution-protocol-types.js"
 import type { SettingsOperations, SettingsStore } from "../../../state/create-settings-store.js"
 import { MIN_PROACTIVE_COMPACTION_THRESHOLD, presentedSettingRow, SIMPLE_SETTING_DEFINITIONS } from "../../../../../orchestration/config/schema/setting-definitions.js"
+import type { PromptSectionSwitch } from "../../../../../protocol/settings/prompt-sections.js"
 import { renderSettingEntries, settingSections, settingCatalogRow, type SettingCatalogEntry, type SettingRenderers, type SettingRowId, type SettingScope } from "../../../../../protocol/settings/setting-catalog.js"
 import { settingQuickAccess } from "../../../../../protocol/modules.js"
 import type { ModalContext } from "../../../../components/modal-stack.js"
@@ -29,7 +30,7 @@ import { groupDigits, parseDigits, sanitizeDigitInput, sanitizeDigitPaste } from
 import { createGitAiAttributionRow } from "./settings-git-ai-attribution-row.js"
 import { createProviderSettingRow } from "./settings-provider-setting-row.js"
 import { createHeaderRow } from "./settings-header-row.js"
-import { createInstructionsRow } from "./settings-instructions-row.js"
+import { createInstructionSwitches } from "./settings-instructions-row.js"
 import { createTrainingRoutesRow } from "./settings-training-routes-row.js"
 import { prepareSettingsReset, resetSettingsDetail, RESET_POLICIES_PENDING, RESET_PROFILE_CHANGED } from "../../../../../protocol/settings/settings-reset.js"
 import { autoInstallCopy, persistentProcessesCopy } from "../../../../../protocol/client/runtime/copy/runtime-policy-copy.js"
@@ -83,6 +84,8 @@ export interface SettingsModalHook {
   settingsView: Accessor<SettingsView>
   settingsModalCursor: Accessor<number>
   openSettingsModal: () => void
+  /** Opens the switches of the built-in instructions on `section`, over whatever modal is open. */
+  openPromptSection: (section: PromptSectionSwitch) => void
   /** True while the settings modal entry is on the stack; the settings tree
    *  reads it to decide whether the root must be opened under a child. */
   settingsModalOpen: () => boolean
@@ -351,7 +354,7 @@ export function useSettingsModal(deps: SettingsModalDeps): SettingsModalHook {
   })
   const allowTrainingRoutesRow = createTrainingRoutesRow({ row: named("allow-training-routes"), profileId: activeProfileId, profileName: activeProfileName, profilePendingReason: AUTH_PROFILE_PENDING, settings, save: saveRuntimePolicy })
 
-  const instructionsRow = createInstructionsRow({
+  const instructions = createInstructionSwitches({
     row: named("disabled-prompt-sections"), settings, pendingReason: configPendingReason, chatId: deps.foregroundChatId, client: deps.appService, modal: deps.modal,
     onNotice: (message) => deps.showToast({ message, variant: "warning" }),
     onRefused: (message) => reportRefusal("disabled-prompt-sections", settingCatalogRow("disabled-prompt-sections").label, message),
@@ -473,7 +476,7 @@ export function useSettingsModal(deps: SettingsModalDeps): SettingsModalHook {
       },
     }],
     "idle-compaction": () => [simpleRow("idleCompaction")],
-    "disabled-prompt-sections": () => [instructionsRow],
+    "disabled-prompt-sections": () => [instructions.row],
     "auto-delete-session-days": () => {
       const row = named("auto-delete-session-days")
       const days = () => settings.projectSetting("autoDeleteSessionDays")
@@ -642,6 +645,7 @@ export function useSettingsModal(deps: SettingsModalDeps): SettingsModalHook {
     settingsView: controller.view,
     settingsModalCursor: controller.cursor,
     openSettingsModal,
+    openPromptSection: instructions.open,
     settingsModalOpen: () => controller.handle()?.isOpen() ?? false,
     closeSettingsModal: controller.close,
     finishSettingsEdit: controller.finishEdit,

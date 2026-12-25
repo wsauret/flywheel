@@ -1,0 +1,32 @@
+/* What a chat sends: rows that open in place, each level one step in, and the
+   text of a part in a box of its own, so the rows after a long text stay near. */
+.context-head { display: flex; flex-direction: column; gap: 1px; padding: var(--fw-s1) var(--fw-s2) var(--fw-s2); font-size: var(--fw-text-sm); }
+.context-note { margin: 0; color: var(--fw-fg-muted); font-size: var(--fw-text-xs); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+@media (pointer: coarse) { .context-row { min-height: 44px; } }
+
+.context-open { display: flex; flex-direction: column; min-width: 0; padding-inline-start: var(--fw-s4); }
+.context-open > :is(.context-note, button:not(.context-row)) { align-self: start; margin: var(--fw-s1) var(--fw-s2); }
+
+/* The frame stands outside the scroller, because the scroller's edge mask fades everything on its own element. */
+.context-box {
+  margin: var(--fw-s1) var(--fw-s2) var(--fw-s2);
+  background: var(--fw-code-bg);
+  border: 1px solid var(--fw-hairline);
+  border-radius: var(--fw-radius);
+}
+.context-text {
+  max-height: min(24rem, 50cqh);
+  overflow-y: auto;
+  padding: var(--fw-s3);
+  font-size: var(--fw-text-sm);
+  line-height: var(--fw-leading);
+  user-select: text;
+}
+.context-text > div { display: flex; flex-direction: column; align-items: start; gap: var(--fw-s3); }
+/* The text as it was sent, with its own lines and indents. */
+.context-passage { margin: 0; max-width: 100%; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* Two lines, so the sentence about a newer request comes and goes without a change of the footer's height. */
+.sheet-footer:has(> .context-status) { flex: none; align-items: center; }
+.context-status { flex: 1 1 auto; min-height: 2lh; align-content: center; color: var(--fw-fg-muted); font-size: var(--fw-text-xs); }
+.context-status + button { flex: none; }

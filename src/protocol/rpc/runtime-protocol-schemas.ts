@@ -52,7 +52,7 @@ import { PromptSectionPreviewsSchema, RuntimeConfigMutationSchema, RuntimeConfig
 import { GitAiAttributionPatchPayloadSchema, RuntimeGitAiAttributionSnapshotResultSchema } from "../git/git-ai-attribution-protocol-schemas.js"
 import { GitPatchPayloadSchema, RuntimeGitSnapshotResultSchema } from "../git/git-protocol-schemas.js"
 import { CommandUsagePatchPayloadSchema, CommandUsageRecordMutationSchema, RuntimeCommandUsageSnapshotResultSchema } from "../commands/command-usage-protocol-schemas.js"
-import { PROTOCOL_BACKGROUND_DOMAINS, PROTOCOL_MODULE_DOMAINS, PROTOCOL_MODULE_MUTATION_SCHEMAS, PROTOCOL_MODULE_QUERY_SCHEMAS, PROTOCOL_MODULE_READS } from "../modules.js"
+import { PROTOCOL_BACKGROUND_DOMAINS, PROTOCOL_BACKGROUND_QUERY_SCHEMAS, PROTOCOL_MODULE_DOMAINS, PROTOCOL_MODULE_MUTATION_SCHEMAS, PROTOCOL_MODULE_QUERY_SCHEMAS, PROTOCOL_MODULE_READS } from "../modules.js"
 import { protocolQueryTable } from "../protocol-module.js"
 import { recursiveUnionMembers } from "./schema-union.js"
 import { RecallInputSchema, RecallResultSchema } from "../transcript/conversation-recall.js"
@@ -621,6 +621,9 @@ export const RuntimeBackgroundRpc = RpcGroup.make(
   // One RPC serves every module domain that declares a background codec; the
   // Worker encodes and the client decodes with `protocolBackgroundSchema(domain)`.
   Rpc.make("RuntimeBackgroundModuleSnapshot", { payload: Schema.Struct({ projectRoot: Schema.NonEmptyString, domain: Schema.Literals(PROTOCOL_BACKGROUND_DOMAINS), sessionId: Schema.String }), success: Schema.Unknown, error: RuntimeProtocolError }),
+  // Every module query that reads durable history alone; the client decodes the
+  // answer with `protocolBackgroundQueryResultSchema(query.type)`.
+  Rpc.make("RuntimeBackgroundModuleQuery", { payload: Schema.Struct({ projectRoot: Schema.NonEmptyString, query: Schema.Union(PROTOCOL_BACKGROUND_QUERY_SCHEMAS) }), success: Schema.Unknown, error: RuntimeProtocolError }),
   Rpc.make("RuntimeBackgroundReleaseProject", { payload: Schema.Struct({ projectRoot: Schema.NonEmptyString }), success: Schema.Void, error: RuntimeProtocolError }),
   // Two jobs that an executor runs on this Worker so that they never block its
   // event loop (ARCH-RUNTIME-011). Neither reads history or opens the project's store.

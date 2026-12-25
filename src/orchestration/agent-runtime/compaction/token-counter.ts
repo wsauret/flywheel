@@ -313,6 +313,24 @@ function estimateVisibleTokens(stored: ConversationMessage, policy: TokenCountin
   return tokens;
 }
 
+/** What each message of one request costs under `policy`: the content that a reader sees, and the private reasoning
+ *  that the request replays with it, readable or not. The sum of both over all messages is `estimateConversationTokens`
+ *  of the same request. It yields after each message. */
+export function* conversationTokenWork(messages: ReadonlyArray<ConversationMessage>, policy: TokenCountingPolicy): Generator<void, readonly { readonly content: number; readonly reasoning: number }[]> {
+  const turnStart = currentTurnStart(messages);
+  const replays = replaysUnder(messages, policy);
+  const counts: { content: number; reasoning: number }[] = [];
+  for (const [index, message] of messages.entries()) {
+    const tokens = estimateMessageTokensWithPolicy(message, policy, index >= turnStart ? "current" : "earlier", replays[index]);
+    const content = message.kind === "assistant" && typeof message.content !== "string"
+      ? estimateVisibleTokens(withoutPrivateThinking({ ...message, content: message.content }), policy)
+      : tokens;
+    counts.push({ content, reasoning: tokens - content });
+    yield;
+  }
+  return counts;
+}
+
 /** Estimates `messages` as one request under `policy`: each message's turn
  *  position decides whether its reported reasoning counts. `cache` keeps each
  *  message's count by object identity, so a recount after an append

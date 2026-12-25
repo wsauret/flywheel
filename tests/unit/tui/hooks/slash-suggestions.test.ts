@@ -94,7 +94,7 @@ describe("createSlashSuggestions ranking", () => {
     const commands = buildCommandCatalog(() => "", publishedCommands())
     const options = commandsToOptions(commands)
     const first = (query: string) => searchCommandOptions(options, query)[0]!
-    expect(["mo", "eff", "q", "con"].map(query => first(query).value)).toEqual(["/model", "/effort", "/exit", "/settings"])
+    expect(["mo", "eff", "q", "conf"].map(query => first(query).value)).toEqual(["/model", "/effort", "/exit", "/settings"])
     for (const name of commands.flatMap(command => [command.id, ...(command.aliases ?? [])])) {
       for (let length = 1; length <= name.length; length++) {
         const typed = name.slice(0, length)

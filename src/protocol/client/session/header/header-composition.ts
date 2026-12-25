@@ -13,13 +13,16 @@ export interface HeaderRow {
   readonly action?: HeaderReadingAction
 }
 
-interface HeaderSelection {
-  /** The saved list of reading ids, in the person's order. */
-  readonly choice: readonly string[]
+interface ModuleSelection {
   /** The enabled modules. Undefined is an unknown selection and hides no reading (ARCH-PROTOCOL-035). */
   readonly enabled: readonly ModuleId[] | undefined
   /** The registry, which only a test replaces. */
   readonly modules?: readonly ProtocolModule[]
+}
+
+interface HeaderSelection extends ModuleSelection {
+  /** The saved list of reading ids, in the person's order. */
+  readonly choice: readonly string[]
 }
 
 interface Arranged<Entry> {
@@ -38,7 +41,7 @@ export function headerReadingIds(): readonly string[] {
   return headerCatalog(PROTOCOL_MODULES).map(({ id }) => id)
 }
 
-const enabledModules = ({ enabled, modules = PROTOCOL_MODULES }: HeaderSelection): readonly ProtocolModule[] =>
+const enabledModules = ({ enabled, modules = PROTOCOL_MODULES }: ModuleSelection): readonly ProtocolModule[] =>
   modules.filter((module) => enabled === undefined || enabled.includes(module.id))
 
 /** A stored id that names no available reading is skipped. */
@@ -52,6 +55,18 @@ function arrange(selection: HeaderSelection): Arranged<HeaderReading> {
   }
 }
 
+/** Finds the id of the command that an enabled module declares under a `hostCommands` key. */
+function hostCommands(selection: ModuleSelection): (key: string) => string | undefined {
+  const commands = enabledModules(selection).flatMap((module) => module.hostCommands ?? [])
+  return (key) => commands.find((command) => command.key === key)?.commandId
+}
+
+/** The id of the command that shows what the chat sends, which a client's own explanation of the context reading
+ *  offers. Undefined while no enabled module has one. */
+export function contextContentsCommand(selection: ModuleSelection): string | undefined {
+  return hostCommands(selection)("contextContents")
+}
+
 /** Every reading that the person can choose now, with what each says. The
  *  header draws the `chosen` rows that have parts, and the header editor lists
  *  `chosen` and then `others`. While the person is `editing` the header, a
@@ -59,12 +74,12 @@ function arrange(selection: HeaderSelection): Arranged<HeaderReading> {
  *  reads only `views`, so it is safe per tick. */
 export function composeHeader(selection: HeaderSelection & { readonly views: Omit<HeaderViews, "hostCommand">; readonly editing: boolean }): Arranged<HeaderRow> {
   const { chosen, others } = arrange(selection)
-  const commands = enabledModules(selection).flatMap((module) => module.hostCommands ?? [])
+  const commandId = hostCommands(selection)
   const views: HeaderViews = {
     ...selection.views,
     hostCommand: (key) => {
-      const command = commands.find((candidate) => candidate.key === key)
-      return command && { kind: "command", id: command.commandId }
+      const id = commandId(key)
+      return id === undefined ? undefined : { kind: "command", id }
     },
   }
   const select = ({ id, label, select: read }: HeaderReading) => ({ id, label, ...read(views) })
