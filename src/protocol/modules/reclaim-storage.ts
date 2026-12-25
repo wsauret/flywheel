@@ -94,6 +94,19 @@ export function previewShowsView(preview: StorageReclaimPreview | undefined, las
   return preview != null && preview.storeBytes === view.usage.storeBytes && preview.reclaimableBytes === view.usage.reclaimableBytes
 }
 
+const RUN_CLOSES_PROJECT = "The project closes while its store is rebuilt, for minutes on a large store. Its sessions pause and continue on their next message."
+const NOTHING_COUNTED = "No reclaimable space is counted now. A run can still find some, such as stored values that no record names."
+
+/** What a surface tells the person before they confirm a run that the preview
+ *  allows. The count holds only what the service measured: the free pages, the
+ *  retired rows, and the superseded rows of the last idle plan. A run also
+ *  deletes what no count holds, such as content that nothing names, and it
+ *  always rebuilds the file. So a preview that counts nothing still offers the
+ *  run, and this says why. */
+export function describeReclaimRun(preview: { readonly reclaimableBytes: number }): string {
+  return preview.reclaimableBytes === 0 ? `${NOTHING_COUNTED} ${RUN_CLOSES_PROJECT}` : RUN_CLOSES_PROJECT
+}
+
 /** The last run in a few words, for a one-line slot: the status row's hint
  *  and the web sheet's row value. The whole sentence is
  *  `describeReclaimOutcome`, which the surfaces show where text wraps. */
