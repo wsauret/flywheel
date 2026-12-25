@@ -1,0 +1,40 @@
+src/orchestration/app-service/account/account-service.ts
+  h_4b47e9e4a8b456 79-80,155
+src/orchestration/app-service/account/known/project-states.ts
+  h_4b47e9e4a8b456 90-93
+src/protocol/client/runtime/connection.ts
+  h_4b47e9e4a8b456 10,123,158-161,241,386,660-661,732,907
+src/protocol/client/runtime/copy/runtime-fault-copy.ts
+  h_4b47e9e4a8b456 125-135,214-217,251
+src/protocol/rpc/account-feed.ts
+  h_4b47e9e4a8b456 12-14,16-17,113
+src/protocol/runtime/app-service-types.ts
+  h_4b47e9e4a8b456 776-779,788-790,793
+src/tui/components/startup/startup-viewport.tsx
+  h_4b47e9e4a8b456 14-15,35
+src/tui/shell/terminal/project-shell.tsx
+  h_4b47e9e4a8b456 292
+tests/unit/orchestration/app-service/account/account-service.test.ts
+  h_4b47e9e4a8b456 210-233
+tests/unit/orchestration/app-service/account/known/project-states.test.ts
+  h_4b47e9e4a8b456 54-55,64-65
+tests/unit/protocol/client/runtime/connection-reattach.test.ts
+  h_4b47e9e4a8b456 459-498
+tests/unit/protocol/client/runtime/copy/runtime-fault-copy.test.ts
+  h_4b47e9e4a8b456 17-27
+tests/unit/protocol/rpc/account-feed.test.ts
+  h_4b47e9e4a8b456 16,37-40
+tests/unit/tui/components/startup/startup-viewport.test.tsx
+  h_4b47e9e4a8b456 26,36,44,69
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "cde2c7eae622e8d60bfc0b592331db51d1994a38",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}

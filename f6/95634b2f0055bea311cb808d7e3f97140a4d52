@@ -1,0 +1,14 @@
+src/protocol/client/runtime/connection.ts
+  h_4b47e9e4a8b456 660-661
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "f695634b2f0055bea311cb808d7e3f97140a4d52",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
