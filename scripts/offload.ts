@@ -9,7 +9,8 @@
  *    git config flywheel.computeHost <ssh host>
  *
  *  With that setting, `bun run test` and `bun run lint` send their larger runs
- *  there by themselves, and run here when the host does not answer.
+ *  there by themselves, and run here when the host does not answer. A package
+ *  script gets the same behavior with `--or-here` before its command.
  *
  *  Each run gets a new Linux container. The container lives on the open standard
  *  input of its `docker run` client, so it also ends when this process is killed
@@ -157,14 +158,19 @@ export async function offloadGate(repoRoot: string, command: readonly string[]):
 
 async function main(): Promise<number> {
   const repoRoot = fileURLToPath(new URL("..", import.meta.url));
-  const command = process.argv.slice(2);
+  const orHere = process.argv[2] === "--or-here";
+  const command = process.argv.slice(orHere ? 3 : 2);
   const host = computeHost(repoRoot);
   let problem = `${host} does not answer, or Docker does not run on it`;
   if (command.length === 0) problem = "name a command, such as `bun run offload bun run check:architecture`";
-  else if (host === undefined) problem = `this clone names no compute host; set one with \`git config ${HOST_SETTING} <ssh host>\``;
+  else if (host === undefined && !orHere) problem = `this clone names no compute host; set one with \`git config ${HOST_SETTING} <ssh host>\``;
   else {
-    const exitCode = await offload(host, repoRoot, command);
+    const exitCode = host === undefined ? undefined : await offload(host, repoRoot, command);
     if (exitCode !== undefined) return exitCode;
+    if (orHere) {
+      if (host !== undefined) process.stderr.write(`offload: ${host} does not answer, so this runs here\n`);
+      return await Bun.spawn([...command], { cwd: repoRoot, stdin: "inherit", stdout: "inherit", stderr: "inherit", windowsHide: true }).exited;
+    }
   }
   process.stderr.write(`offload: ${problem}\n`);
   return 1;

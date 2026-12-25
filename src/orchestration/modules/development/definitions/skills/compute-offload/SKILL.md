@@ -11,7 +11,7 @@ A clone can name a compute host: another machine with SSH and Docker that takes 
 
 ## Choose the route
 
-1. `bun run test` and `bun run lint` choose by themselves. A run of more than 20 test files and every lint run go to the host. When the host does not answer, they say so and run here. `--here` keeps a run on this machine. In a checkout with a `private/` folder they always run here, because they also judge that folder and Git does not carry it.
+1. `bun run test`, `bun run lint`, and `bun run check:evals` choose by themselves. A run of more than 20 test files, every lint run, and the checks of the Python eval package go to the host. When the host does not answer, they say so and run here. `--here` keeps a test or lint run on this machine, and `bun run check:evals:here` does the same for the eval package. In a checkout with a `private/` folder tests and lint always run here, because they also judge that folder and Git does not carry it.
 2. Any other command that needs only the repository: `bun run offload <command...>`, such as `bun run offload bun run check:architecture`. It fails when the host does not answer; then decide whether this machine has room for the run.
 3. A container image build, or another direct use of Docker: set `DOCKER_HOST=ssh://$(git config --get flywheel.computeHost)` for that command. The image stays on the host. A build sends its context there. A bind mount names a path of the host, not of this machine, so copy files with `docker cp` or build them into the image.
 
