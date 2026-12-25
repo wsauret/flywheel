@@ -2,6 +2,7 @@ import { existsSync, readdirSync, statSync } from "node:fs";
 import { join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { changedFiles } from "./changed-files.js";
+import { offloadGate } from "./offload.js";
 import { selectRelatedTests } from "./related-tests.js";
 import { scanSourceImports } from "./source-imports.js";
 import { bandWeight, finishedFileDurations, readDurationRecord, recordDurations, writeDurationRecord } from "./test-durations.js";
@@ -86,6 +87,8 @@ export interface RequestedTests {
   /** The Git ref of `--related` or `--related=<ref>`: also run the tests
    *  closest to the files that changed since the merge base with this ref. */
   relatedBase?: string;
+  /** `--here`: a run that would go to the compute host stays on this machine. */
+  here?: true;
 }
 
 /**
@@ -103,7 +106,8 @@ export function planRequestedTests(args: readonly string[], repoRoot: string): R
   const plan: RequestedTests = { files: [], dirs: [], passThrough: [], missing: [] };
   for (const { arg, kind } of classifyBunTestArgs(args)) {
     if (kind === "option") {
-      if (arg === "--related") plan.relatedBase = "origin/main";
+      if (arg === "--here") plan.here = true;
+      else if (arg === "--related") plan.relatedBase = "origin/main";
       else if (arg.startsWith("--related=")) plan.relatedBase = arg.slice("--related=".length);
       else plan.passThrough.push(arg);
       continue;
@@ -452,6 +456,12 @@ async function main(): Promise<void> {
   if (hangGuardSeconds === null) {
     process.stderr.write(`test-parallel: TEST_HANG_GUARD_SECONDS must be a positive integer from 1 to ${maxHangGuardSeconds}, got "${process.env.TEST_HANG_GUARD_SECONDS}"\n`);
     process.exit(1);
+  }
+  // A coverage run writes its report into a folder of this machine. The compute host gets the files that this machine
+  // selected, because it has only the refs HEAD and origin/main; the full suite stays unnamed, so the host measures it.
+  if (shardCount > 1 && !plan.here && process.env.FLYWHEEL_COVERAGE_DIR === undefined) {
+    const selected = fullSuite ? [] : uniqueFiles.map((file) => relative(repoRoot, file).split(sep).join("/"));
+    await offloadGate(repoRoot, ["bun", "run", "--silent", "test", ...plan.passThrough, ...selected]);
   }
   // Bands are balanced by each file's measured wall time, and by size for a
   // file that has none yet (test-durations.ts). Only a full run of the default
