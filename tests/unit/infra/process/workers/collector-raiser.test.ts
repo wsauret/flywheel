@@ -9,9 +9,10 @@ import { terminateWorker, trackWorkerClose } from "../../../../../src/infra/proc
 const COLLECTOR = "JSC Heap Collector Thread"
 const MARKING = "Heap Helper Thread"
 
-async function waitFor(what: string, holds: () => boolean): Promise<void> {
+/** Waits until `holds` answers true in `readings` readings in a row. */
+async function waitFor(what: string, holds: () => boolean, readings = 1): Promise<void> {
   const deadline = performance.now() + 10_000
-  while (!holds()) {
+  for (let inARow = holds() ? 1 : 0; inARow < readings; inARow = holds() ? inARow + 1 : 0) {
     if (performance.now() > deadline) throw new Error(`waited too long until ${what}`)
     await Bun.sleep(10)
   }
@@ -153,6 +154,23 @@ describe("the raiser's start", () => {
   })
 })
 
+/** One thread as the kernel accounts for it. `raised` says that the thread put
+ *  itself in the loops' class, or that a raise by another thread lasts.
+ *
+ *  The priority alone cannot say it: a machine can cap the priority of a whole
+ *  process, as the macOS runners of GitHub do, and every thread then has the
+ *  same one. A pass of a raiser also holds each thread for a moment, which
+ *  reads as a raise, so only `LASTING` readings in a row prove one. */
+interface ThreadReading {
+  readonly port: number
+  readonly name: string
+  readonly priority: number
+  readonly raised: boolean
+}
+
+/** Readings in a row, 10 ms apart, that outlast the pass of a raiser. */
+const LASTING = 5
+
 /** Reads the kernel's own account of this process's threads. */
 function openThreadReader() {
   const { symbols } = dlopen("/usr/lib/libSystem.B.dylib", {
@@ -161,14 +179,21 @@ function openThreadReader() {
     thread_info: { args: ["u32", "u32", "ptr", "ptr"], returns: "i32" },
     mach_port_deallocate: { args: ["u32", "u32"], returns: "i32" },
     mach_port_type: { args: ["u32", "u32", "ptr"], returns: "i32" },
+    mach_port_get_refs: { args: ["u32", "u32", "u32", "ptr"], returns: "i32" },
+    thread_policy_get: { args: ["u32", "u32", "ptr", "ptr", "ptr"], returns: "i32" },
     vm_deallocate: { args: ["u32", "u64", "u64"], returns: "i32" },
   })
   const task = symbols.task_self_trap()
   const list = new BigUint64Array(1)
   const count = new Uint32Array(1)
   const info = Buffer.alloc(112)
+  // `THREAD_QOS_POLICY`, and the kernel's number for the loops' class in it.
+  const classPolicy = 9
+  const loopClass = 5
+  const ownClass = new Int32Array(2)
+  const rights = new Uint32Array(1)
   return {
-    threads(): { port: number; name: string; priority: number }[] {
+    threads(): ThreadReading[] {
       expect(symbols.task_threads(task, list, count)).toBe(0)
       const address = list[0]!
       // SAFETY: the kernel mapped this many port names at this address for this call.
@@ -178,8 +203,11 @@ function openThreadReader() {
       symbols.vm_deallocate(task, address, BigInt(ports.length * 4))
       return ports.flatMap((port) => {
         const live = symbols.thread_info(port, 5, info, new Uint32Array([28])) === 0
+        symbols.thread_policy_get(port, classPolicy, ownClass, new Uint32Array([2]), new Int32Array(1))
         symbols.mach_port_deallocate(task, port)
-        return live ? [{ port, name: info.toString("utf8", 48).split("\0", 1)[0]!, priority: info.readInt32LE(40) }] : []
+        // The thread itself has one right to its port, and a raise holds another.
+        symbols.mach_port_get_refs(task, port, 0, rights)
+        return live ? [{ port, name: info.toString("utf8", 48).split("\0", 1)[0]!, priority: info.readInt32LE(40), raised: ownClass[0] === loopClass || rights[0]! > 1 }] : []
       })
     },
     /** Whether this process still holds the name of a thread's port. */
@@ -237,35 +265,39 @@ describe.skipIf(process.platform !== "darwin")("the raiser on this process's own
     const loop = await start(LOOP, RAISE_LOOP)
     const collector = await start(COLLECTOR)
     await start("an ordinary thread")
-    const before = new Map(threads().map((thread) => [thread.port, thread.priority]))
-    const loopPriority = before.get(loop.port)!
-    expect(before.get(collector.port)).not.toBe(loopPriority)
+    const before = new Map(threads().map((thread) => [thread.port, thread]))
+    const loopPriority = before.get(loop.port)?.priority
+    expect([before.get(loop.port)?.raised, before.get(collector.port)?.raised]).toEqual([true, false])
 
     // The runtime's own threads that it raises stay raised for the rest of this process.
     const raiser = startCollectorRaiser()
     cleanup.defer(() => raiser?.dispose())
     cleanup.defer(() => endRaisedThread(reader, collector))
     const collecting = () => threads().filter((thread) => thread.name === COLLECTOR || thread.name === MARKING)
-    await waitFor("every collector and marking thread is raised", () => collecting().some((thread) => thread.name === MARKING) && collecting().every((thread) => thread.priority === loopPriority))
+    await waitFor("every collector and marking thread is raised", () => collecting().some((thread) => thread.name === MARKING) && collecting().every((thread) => thread.raised && thread.priority === loopPriority), LASTING)
 
-    // The raiser's thread is the only one that is new, at the loops' priority, and no part of a collection.
-    const collectingPorts = new Set(collecting().map((thread) => thread.port))
-    const others = threads().filter((thread) => !collectingPorts.has(thread.port) && thread.priority === loopPriority && before.get(thread.port) !== loopPriority)
-    expect(others.map((thread) => before.has(thread.port))).toEqual([false])
+    // The raiser's thread is the only one that is new, raised, and no part of a collection.
+    await waitFor("no other thread but the raiser's own is raised", () => {
+      const others = threads().filter(({ port, name, raised }) => raised && name !== COLLECTOR && name !== MARKING && !before.get(port)?.raised)
+      return others.length === 1 && !before.has(others[0]!.port)
+    })
   }, 15_000)
 
   test("schedules each later collector thread, and keeps no port name of one that ended", async () => {
     const reader = openThreadReader()
     await using cleanup = new AsyncDisposableStack()
-    const priority = (port: number) => reader.threads().find((thread) => thread.port === port)?.priority
+    const reading = (port: number) => reader.threads().find((thread) => thread.port === port)
     const loop = await namedThread(LOOP, RAISE_LOOP)
     cleanup.defer(() => terminateWorker(loop.worker))
-    const loopPriority = priority(loop.port)
+    const loopPriority = reading(loop.port)?.priority
     const raiser = startCollectorRaiser()
     cleanup.defer(() => raiser?.dispose())
     for (let generation = 0; generation < 3; generation += 1) {
       const collector = await namedThread(COLLECTOR)
-      await waitFor("the collector thread is raised", () => priority(collector.port) === loopPriority)
+      await waitFor("the collector thread is raised", () => {
+        const thread = reading(collector.port)
+        return thread?.raised === true && thread.priority === loopPriority
+      }, LASTING)
       await endRaisedThread(reader, collector)
     }
   }, 15_000)
