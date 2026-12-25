@@ -981,31 +981,10 @@
       "tests/typing_extensions.py": "96f4a42cebd8be17d555d928a20ebce64c49e7ddf053b5a4adc2e45859a956f3"
     },
     "flaky_tests": [],
-    "disputed_tests": []
-  },
-  "revive-lint__revive-1803": {
-    "base": "7783898c06b2085ada5af5140888af9932ef3829",
-    "package": "sha256:fd98e77800d1433e417f38979331e1d867305805ff3ea562f42f918c7c7e9e0c",
-    "image": "docker.io/swerebenchv2/revive-lint__revive-1803@sha256:aa6c042244d4d3300f8cff361548eeacf209a5275b98f9b7ea415c5d4ab9e51e",
-    "agent_s": 3000,
-    "verifier_s": 3000,
-    "files": {
-      "instruction.md": "971a4771eed6cde8672286a253cbdbcd9e50160e2cea6a6e5301bf8b36091968",
-      "task.toml": "5b8f49f119086915596af1474ec60b00307f4bf8e54917e210f576c7a7d674e1",
-      "tests/build_command.sh": "854004a0c269ca4993dad170dc3f7d6e996493547b7c6b5c5c83cf20d113b42a",
-      "tests/config.json": "e980eb3facea98d15628ab044b1a0c32c4a34edb2f818559d8a56c4ebd24b59b",
-      "tests/grader.py": "47cc9eaadf21e636323c360ec4fa786f0733ec9fd1d21ea5a5717ff9f8c4077c",
-      "tests/report.py": "f71390226c5c59be21923f81f39f69d96f8191480d3de95c0748fb00231ce31d",
-      "tests/strenum.py": "3d37e9eb04f13ebc267d2a974f8a6b91d9b95259ae0e253dab66b91d190a8b02",
-      "tests/swan.zip": "8a67f06ac661ad393e3528ee514e0e2255b17366ae05683f5d44eed01221d0b7",
-      "tests/swan_log_parsers.py": "ce8e558227eecada221e62dce2b110285ef4f35be62b2c7de79e9d951e6982b1",
-      "tests/test.patch": "16fa7c582f1cfeeec08af47f6bdc90a6fefecf68efcf5131906b916951dcecbc",
-      "tests/test.sh": "f15d0ff2deb68b49fd97fd9127209dab4242588a5e06e34f19e26904efcac315",
-      "tests/test_command.sh": "53f938fb458a1e4988cb0d74fb6ab90dc26424c5b3f61e4f49a4fe0ab02e261a",
-      "tests/typing_extensions.py": "96f4a42cebd8be17d555d928a20ebce64c49e7ddf053b5a4adc2e45859a956f3"
-    },
-    "flaky_tests": [],
-    "disputed_tests": []
+    "disputed_tests": [
+      "tests.mcp.test_status_cursor_mapping test_unattributed_cursor_kinds_remain_top_level_only[foreground_quantity_sync:sleep_analysis]",
+      "tests.mcp.test_status_cursor_mapping test_unattributed_cursor_kinds_remain_top_level_only[healthkit_anchored_quantity:workout]"
+    ]
   },
   "kensiosoftware__yulin-771": {
     "base": "e3ef183c5bf4eb24694d5b9e8b4c8247c7f5ff75",
