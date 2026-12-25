@@ -1,8 +1,11 @@
 import { existsSync } from "node:fs"
 import { isDeepStrictEqual } from "node:util"
+import { Redacted } from "effect"
 import { storedTokensToCredential } from "../../../infra/providers/auth/openai/openai-auth-types.js"
 import { replaceCredentialInstance } from "../../../infra/providers/auth/store/auth-store-mutations.js"
 import { captureSubscriptionCredentials, meteredKeyAccount, type SubscriptionCredentials } from "../../../infra/providers/auth/auth-context.js"
+import type { KeyResolver } from "../../../infra/providers/auth/resolve-key.js"
+import { apiKeyReference } from "../../../infra/providers/auth/store/api-key-reference.js"
 import { loadAuthStoreWithDiagnostics } from "../../../infra/providers/auth/store/auth-store.js"
 import { awaitFetchLease, type SubscriptionUsageAccount } from "../../../infra/providers/llm/usage/subscription-usage-store.js"
 import { usageAuthorityHere, type HostedUsageAuthority, type UsageAuthorityHost } from "../../../infra/providers/llm/usage/usage-authority-host.js"
@@ -17,6 +20,7 @@ import { createOrderedLane } from "../../../infra/async/ordered-lane.js"
 import { credentialSlotClassifier } from "../../module-contract/module-catalog.js"
 import type { CredentialSlotClassifier } from "../../../infra/providers/auth/store/auth-store-types.js"
 import type { LauncherScope } from "../../../infra/process-supervisor.js"
+import { awaitWithAbortSignal } from "../../../infra/timing/abort.js"
 import { errorMessage } from "../../../infra/diagnostics/error-message.js"
 import { Log } from "../../../infra/diagnostics/log.js"
 
@@ -95,6 +99,8 @@ interface SubscriptionUsageServiceDeps {
   readonly authorityHost?: UsageAuthorityHost
   /** The runtime's launch authority, which each reader receives (`SubscriptionUsageReaderContext`). */
   readonly launcher?: LauncherScope
+  /** Reads the variable that a `$NAME` key names. Without it, an account with such a key reads as unsupported. */
+  readonly resolveKey?: KeyResolver
 }
 
 export interface SubscriptionUsageService {
@@ -189,6 +195,16 @@ function usageCredentials(definitions: readonly AccessProviderDefinition[], auth
     if (key !== undefined) credentials.set(definition.id, [key])
   }
   return credentials
+}
+
+/** The account with the key that its `$NAME` names. A `!command` key stays a reference, because a usage read launches
+ *  no helper. No reader sends a reference: it answers that it does not support the account. */
+async function withVariableKey(account: SubscriptionUsageRuntimeAccount, resolveKey: KeyResolver | undefined, signal: AbortSignal): Promise<SubscriptionUsageRuntimeAccount> {
+  if (resolveKey === undefined || account.credential.type !== "api_key_reference") return account
+  const reference = Redacted.value(account.credential.reference)
+  if (apiKeyReference(reference)?.kind !== "variable") return account
+  const key = await awaitWithAbortSignal(resolveKey(reference), signal)
+  return key === undefined ? account : { ...account, credential: { type: "api_key", key } }
 }
 
 function runtimeAccount(account: SubscriptionCredentials extends ReadonlyMap<string, readonly (infer Entry)[]> ? Entry : never): SubscriptionUsageRuntimeAccount {
@@ -400,7 +416,7 @@ export function createSubscriptionUsageService(deps: SubscriptionUsageServiceDep
       outcome = account === undefined ? { kind: "fetch-failure" } : await captured.reader({
         providerId: view.providerId,
         authDir: generation.descriptor.profileDirectory,
-        account,
+        account: await withVariableKey(account, deps.resolveKey, generation.abort.signal),
         signal: generation.abort.signal,
         ...(deps.launcher === undefined ? {} : { launcher: deps.launcher }),
         compareAndSetTokens: async (expected, next, signal) => {

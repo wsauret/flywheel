@@ -81,6 +81,8 @@ models = ["llama-3.3-70b-versatile", "qwen-2.5-coder-32b"]
 
 Keys never go in `flywheel.toml`. Open Flywheel, type `/auth`, and your provider appears under **Model Providers**. Select it, paste the key, and press Enter. The list shows it as `stored`. To remove the key, highlight the provider and press `d`.
 
+Instead of the key, you can type `$` and the name of an environment variable, such as `$GROQ_API_KEY`. This works for every provider that takes an API key. Flywheel stores only the name. It reads the variable from its own environment, and else from your login shell, so export it in a startup file such as `~/.zshrc`. On Windows, Flywheel reads only its own environment. When the variable is not set, Flywheel refuses the login and says so. After you change the value, restart Flywheel, because it keeps the value that it read.
+
 The same works from the command line if you prefer it:
 
 ```

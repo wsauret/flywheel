@@ -224,6 +224,7 @@ export async function createAuthRuntime(options: AuthRuntimeOptions): Promise<Au
     monitor: options.interactive,
     onCapabilitiesChanged: (listener) => options.capabilities.onChange(() => listener()),
     authorityHost: options.usageAuthorityHost,
+    resolveKey: options.resolveKey,
     ...(launcher === undefined ? {} : { launcher }),
   })
   const residentScopes = createResidentAuthScopes({

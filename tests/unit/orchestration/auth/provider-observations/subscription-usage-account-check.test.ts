@@ -1,4 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test"
+import { Redacted } from "effect"
+import { writeFileSync } from "node:fs"
+import { join } from "node:path"
 import type { SubscriptionUsageOutcome, SubscriptionUsageReport } from "../../../../../src/infra/providers/llm/usage/subscription-usage.js"
 import { createSubscriptionUsageService } from "../../../../../src/orchestration/auth/provider-observations/subscription-usage-service.js"
 import { createProfileFixture, definition, registry, report, writeAccounts } from "./_service-fixtures.js"
@@ -40,6 +43,35 @@ describe("account-scoped subscription usage checks", () => {
     expect(reads.a).toBe(2)
     expect(complete?.accounts.find((row) => row.account.providerId === "a")).toBe(latestA)
     expect(complete?.accounts.map((row) => row.kind)).toEqual(["supported", "supported"])
+    await service.settled()
+  })
+
+  test("a usage reader gets the value of a named variable, and the reference of a command or an unset variable", async () => {
+    const directory = profile("variable-key")
+    const definitions = [{ ...definition("a"), auth: { kind: "api_key" as const, statusRank: 1 } }]
+    const store = (stored: string) => writeFileSync(join(directory, "auth.json"), JSON.stringify({ a: [{ id: "account", identity: "one", lineageId: crypto.randomUUID(), credential: { type: "api_key", key: stored } }] }))
+    store("$CORP_KEY")
+    const asked: string[] = []
+    const seen: unknown[] = []
+    const service = createSubscriptionUsageService({
+      profile: () => ({ id: "default", directory }),
+      registry: () => registry(definitions, new Map([["a", async ({ account }) => {
+        seen.push(account.credential.type === "api_key" ? Redacted.value(account.credential.key) : account.credential.type)
+        return { kind: "unsupported" as const }
+      }]])),
+      resolveKey: async (stored) => {
+        asked.push(stored)
+        return stored === "$CORP_KEY" ? Redacted.make("made-up-value") : undefined
+      },
+      thresholds: () => [],
+    })
+    for (const stored of ["$CORP_KEY", "$UNSET_KEY", "!print-key"]) {
+      store(stored)
+      await service.checkAccounts([key("a")], { forceRefresh: true })
+    }
+    expect(seen).toEqual(["made-up-value", "api_key_reference", "api_key_reference"])
+    // A usage read launches no helper.
+    expect(asked).toEqual(["$CORP_KEY", "$UNSET_KEY"])
     await service.settled()
   })
 

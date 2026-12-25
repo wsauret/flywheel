@@ -15,7 +15,8 @@
  * a child and have every client spend the same account without copying secrets.
  */
 
-import { type AuthContext, captureProviderConnection, captureSubscriptionCredentials, type ProviderConnection, type RuntimeCredential } from "../../../../infra/providers/auth/auth-context.js";
+import { type AuthContext, captureProviderConnection, captureSubscriptionCredentials, singletonApiKeyCredential, usableCredential, type ProviderConnection, type RuntimeCredential } from "../../../../infra/providers/auth/auth-context.js";
+import { unsetVariableReason } from "../../../../infra/providers/auth/resolve-key.js";
 import type { AuthStoreCondition } from "../../../../infra/providers/auth/store/auth-store.js";
 import type { CredentialSlotClassifier } from "../../../../infra/providers/auth/store/auth-store-types.js";
 import type { ProviderRequestOptions } from "../../../../infra/providers/llm/access/provider-options.js";
@@ -37,6 +38,7 @@ import { createFailoverClient, type ProviderChainDeps } from "./failover-client.
 import { createRoutingDecisions } from "./routing-decisions.js";
 import type { ProviderAffordabilityCapability } from "./provider-affordability.js";
 import type { AdmittedModelRequest, AdmittedModelRequestPreparation, AdmittedModelRequestRun, AdapterAdmission, LLMClient, ModelClient, ModelRequestCapture, PreparedCandidate, ProviderAdapter, ProviderRequestAdmission, ProviderSessionLifetime, ServingAttempt, StagedProviderClient, StreamOptions } from "../types.js";
+import { RouteUnavailableError } from "../errors.js";
 import { ApiError, fromStreamError, ModelUnavailable } from "./runtime-errors.js";
 
 import type { AccessProviderRegistry } from "../../../config/models/access-provider-registry.js";
@@ -368,6 +370,8 @@ function buildChainClient(
   // serving (ARCH-PROVIDERS-070): an adapter of a candidate that no request plans stays unused. Each request stages
   // and binds its attempt from its own admission (ARCH-PROVIDERS-023).
   const adapters = new Map<string, Promise<ProviderAdapter>>();
+  /** The connection of each provider whose adapter was built, with its key read. */
+  const usableConnections = new Map<AccessProviderId, EffectiveProviderConnection>();
   const routing = createRoutingDecisions();
   const treeLogin = options.providerSessionLifetime.treeLogin;
   const record = options.recordModelRefusal;
@@ -383,7 +387,9 @@ function buildChainClient(
     const factory = options.providers.factories.get(provider);
     const definition = options.providers.selection.definitions.find((entry) => entry.id === provider);
     const built = factory && definition
-      ? factory({
+      ? connectionForCandidate(connection, candidate).then((usable) => {
+        usableConnections.set(provider, usable);
+        return factory({
           candidate,
           attribution,
           providerIdentity: { name: definition.shortName, credential: definition.auth.kind === "api_key" ? "api_key" : definition.auth.kind === "none" ? "keyless" : "oauth" },
@@ -391,7 +397,7 @@ function buildChainClient(
           wireModelId: attribution.wireModelId,
           family: plan.family,
           modelsClient,
-          connection,
+          connection: usable,
           classifySlot: credentialSlotClassifier(options.providers.composition),
           availability: owner.forCandidates(connection.profileId, [candidate]),
           projectRoot: options.projectRoot,
@@ -399,18 +405,20 @@ function buildChainClient(
           ...(options.launcher === undefined ? {} : { launcher: options.launcher }),
           recordModelRefusal: (wireModelId, refusal) => { record?.({ connection, candidate, wireModelId, refusal }); },
           notify: options.notify,
-        })
+        });
+      })
       : Promise.reject(new Error(`Provider ${provider} is not enabled`));
     adapters.set(key, built);
     void built.catch(() => { if (adapters.get(key) === built) adapters.delete(key); });
     return built;
   };
   const chain = (admission: ProviderRequestAdmission, { eligibility, allowTrainingRoutes }: RequestCapture): ModelClient => {
-    const affordability = new Map<AccessProviderId, ProviderAffordabilityCapability>();
-    for (const [provider, create] of options.providers.affordability) {
-      const capability = create(connection);
-      if (capability !== undefined) affordability.set(provider, capability);
-    }
+    const affordability = new Map<AccessProviderId, ProviderAffordabilityCapability | undefined>();
+    // The walk asks after it built the candidate's adapter, so a key that names a variable is read by then.
+    const affordabilityOf = (provider: AccessProviderId): ProviderAffordabilityCapability | undefined => {
+      if (!affordability.has(provider)) affordability.set(provider, options.providers.affordability.get(provider)?.(usableConnections.get(provider) ?? connection));
+      return affordability.get(provider);
+    };
     const build = async (attribution: AccessProviderCandidateAttribution): Promise<StagedProviderClient> => (await adapterFor(attribution)).stage({
       attribution,
       ...(admission.tokenizerIdentity === undefined ? {} : { tokenizerIdentity: admission.tokenizerIdentity }),
@@ -424,7 +432,7 @@ function buildChainClient(
       candidateAttributions: admission.candidateAttributions,
       ...(treeLogin === undefined ? {} : { preferredAccount: treeLogin }),
       build,
-      affordability,
+      affordability: { get: affordabilityOf },
       recordModelRefusal: recordRefusal,
       ...(options.waitForLogin === true ? {
         awaitLogin: async (candidate: AccessProviderCandidate, signal: AbortSignal): Promise<LoginWaitAnswer> => {
@@ -494,6 +502,22 @@ export function credentialForCandidate(connection: ProviderConnection, candidate
   return connection.subscriptionCredentials.get(candidate.providerId)?.find((entry) => entry.instanceId === candidate.instanceId)?.credential;
 }
 
+/** `connection` with the key that `candidate` spends. A key that names a variable is read here, so only a
+ *  request that spends it waits for the login shell. When the variable is not set, the route is refused by name and
+ *  the walk tries the next one. */
+export async function connectionForCandidate(connection: EffectiveProviderConnection, candidate: AccessProviderCandidate): Promise<EffectiveProviderConnection> {
+  const { providerId } = candidate;
+  const held = candidate.kind === "subscription" ? credentialForCandidate(connection, candidate) : singletonApiKeyCredential(connection.auth, providerId);
+  if (held?.type !== "api_key_variable") return connection;
+  const usable = await usableCredential(held);
+  if (usable?.type !== "api_key") throw new RouteUnavailableError(unsetVariableReason(held.variable));
+  if (candidate.kind === "subscription") {
+    const accounts = (connection.subscriptionCredentials.get(providerId) ?? []).map((account) => account.instanceId === candidate.instanceId ? { ...account, credential: usable } : account);
+    return { ...connection, subscriptionCredentials: new Map(connection.subscriptionCredentials).set(providerId, accounts) };
+  }
+  const { type: kind, ...key } = usable;
+  return { ...connection, auth: { ...connection.auth, providers: new Map(connection.auth.providers).set(providerId, { kind, ...key }) } };
+}
 
 /** Captures the account credentials used by planning and client construction. */
 export function captureAccountConnection(

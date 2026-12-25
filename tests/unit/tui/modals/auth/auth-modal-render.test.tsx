@@ -559,11 +559,12 @@ describe("AuthModal controlled input", () => {
           rows: [], cursor: 0, inputPresentation: { value: "*".repeat(120), cursor: 120, selection: null, preferredVisualColumn: null }, onSelect: noOp, onClose: noOp,
         })
       },
-    }), { width: 60, height: 10 })
+    }), { width: 60, height: 16 })
     try {
       await result.renderOnce()
       const inputLine = result.captureCharFrame().split("\n").find((line) => line.includes("****"))
       expect(inputLine?.match(/│/g)?.length).toBe(4)
+      expect(result.captureCharFrame().replace(/[│\s]+/g, " ")).toContain("such as $CORP_KEY, to read the key from your environment")
     } finally {
       result.renderer.destroy()
     }

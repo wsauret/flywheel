@@ -8,7 +8,7 @@
 import type { AccessProviderCandidate } from "../../../../infra/providers/llm/access/access-provider.js";
 import type { ModelFamily } from "../../../../infra/providers/llm/models/model-family.js";
 import type { AdmittedModelRequestExecution, RequestKind, ServingAttribution } from "../types.js";
-import { bindAccounts, candidateCredentialLineage, keepOneAccountOfFixedProviders, type AccountBinding, type EffectiveProviderConnection } from "./client-factory.js";
+import { bindAccounts, candidateCredentialLineage, connectionForCandidate, keepOneAccountOfFixedProviders, type AccountBinding, type EffectiveProviderConnection } from "./client-factory.js";
 import { createFailoverClient } from "./failover-client.js";
 import type { RoutingDecisions } from "./routing-decisions.js";
 import type { RequestAdmission } from "./provider-availability-types.js";
@@ -79,7 +79,7 @@ export function createAccountRequests({ connection: captureConnection, requestAd
             model, family, candidateAttributions, routing, settlesAtOnce: true,
             build: async ({ candidate }) => ({
               attempt: { accessProvider: candidate.providerId, accessProviderCandidate: candidate, credentialLineage: candidateCredentialLineage(connection, candidate), modelFamily: family, model },
-              connect: () => connects.get(candidate)!(connection), // SAFETY: every attribution's candidate is a key of `connects`, which holds the same routes.
+              connect: async () => connects.get(candidate)!(await connectionForCandidate(connection, candidate)), // SAFETY: every attribution's candidate is a key of `connects`, which holds the same routes.
             }),
           });
           return (await client.admitRequest()).run<T>({

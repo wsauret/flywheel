@@ -12,7 +12,8 @@ import { oauthCredentialDto, resolveAuthContext, runtimeCredential, type AuthCon
 import { openExistingAuthProfileDirectory, type AuthProfileAccess } from "../../infra/providers/auth/store/auth-profile-store.js";
 import { configuredModelAccounts } from "../../infra/providers/auth/auth-profile-normalization.js";
 import { adoptProviderModelDefaults } from "../../infra/providers/auth/provider-models/provider-model-preference-store.js";
-import type { KeyResolver } from "../../infra/providers/auth/resolve-key.js";
+import { unsetVariableReason, type KeyResolver } from "../../infra/providers/auth/resolve-key.js";
+import { apiKeyReference } from "../../infra/providers/auth/store/api-key-reference.js";
 import {
   appendCredentialInstanceWithReceipt,
   AuthStoreMutationError,
@@ -169,7 +170,8 @@ export function credentialProviderDisplayName(id: CredentialProviderId): string 
 
 /** Stores one API key. A provider whose credential slot is a subscription
  *  collection (an API-key plan with accounts) gets a new instance named by
- *  the resolved key's tail; a metered provider's one key is replaced.
+ *  `apiKeyIdentity`; a metered provider's one key is replaced. A `$NAME` key
+ *  is stored as the name, and only when the variable is set now.
  *
  *  Mutations can use a manager-issued descriptor while the returned context
  *  remains a fresh immutable snapshot of the startup-resolved directory. */
@@ -177,10 +179,13 @@ export async function loginWithApiKey(providerId: CredentialProviderId, key: str
   const original = key.trim();
   if (!original) throw new Error("API key must not be empty");
   // Reject a key that visibly belongs to a different provider: storing it
-  // would toast success and then silently serve no models. `!command`
-  // indirection resolves later, so its shape cannot be checked here.
-  if (!original.startsWith("!")) {
-    const rejection = apiKeyRejectionReason(installedAccessProviderDefinitions(), providerId, original);
+  // would toast success and then silently serve no models. A `$NAME` key is
+  // checked by the value of its variable. `!command` indirection resolves
+  // later, so its shape cannot be checked here.
+  const reference = apiKeyReference(original);
+  if (reference?.kind !== "command") {
+    const entered = reference === undefined ? original : Redacted.value(await resolveLoginKey(providerId, original, resolveKey, { again: true }));
+    const rejection = apiKeyRejectionReason(installedAccessProviderDefinitions(), providerId, entered);
     if (rejection) throw new Error(rejection);
   }
   const credential = await apiKeyLoginCredential(providerId, original, resolveKey);
@@ -189,8 +194,7 @@ export async function loginWithApiKey(providerId: CredentialProviderId, key: str
   let receipt: AuthStoreMutationReceipt | undefined;
   const target = destination(authDir, writeAccess);
   if (installedCredentialSlotClassifier()(providerId) === "subscription") {
-    const value = Redacted.value(await resolveLoginKey(providerId, original, resolveKey));
-    const persisted = await appendSubscription(providerId, `••••${value.slice(-4)}`, credential, authDir, writeAccess, persistSubscription);
+    const persisted = await appendSubscription(providerId, apiKeyIdentity(original, await resolveLoginKey(providerId, original, resolveKey)), credential, authDir, writeAccess, persistSubscription);
     account = { kind: "subscription", providerId, instanceId: persisted.instanceId };
     receipt = persisted.receipt;
   } else {
@@ -207,11 +211,20 @@ export async function loginWithApiKey(providerId: CredentialProviderId, key: str
   return freshContext(authDir, resolveKey);
 }
 
-async function resolveLoginKey(providerId: CredentialProviderId, key: string, resolveKey: KeyResolver): Promise<Redacted.Redacted<string>> {
-  const resolved = await resolveKey(key);
-  if (resolved === undefined) throw new Error(`${credentialProviderDisplayName(providerId)} credential could not be resolved`);
-  return resolved;
+async function resolveLoginKey(providerId: CredentialProviderId, key: string, resolveKey: KeyResolver, options?: Parameters<KeyResolver>[1]): Promise<Redacted.Redacted<string>> {
+  const resolved = await resolveKey(key, options);
+  if (resolved !== undefined) return resolved;
+  const reference = apiKeyReference(key);
+  throw new Error(reference?.kind === "variable" ? unsetVariableReason(reference.name) : `${credentialProviderDisplayName(providerId)} credential could not be resolved`);
 }
+
+/** How the accounts of an API-key plan name one key: a `$NAME` key by its variable, and every other key by the tail
+ *  of the key that it gives, which tells two accounts with a `!command` key apart. */
+function apiKeyIdentity(entered: string, resolved: Redacted.Redacted<string>): string {
+  return namesVariable(entered) ? entered : `••••${Redacted.value(resolved).slice(-4)}`;
+}
+
+const namesVariable = (key: string): boolean => apiKeyReference(key)?.kind === "variable";
 
 /** The credential that an entered key stores: the key as entered and, for a provider that addresses every request to
  *  the key's project, the project that the provider finds from the resolved key (ARCH-PROVIDERS-082). A discovery that
@@ -231,9 +244,11 @@ export async function reconnectWithApiKey({ providerId, instanceId }: Subscripti
   const expected = selectedInstance({ providerId, instanceId }, authDir).credential;
   const original = key.trim();
   if (!original) throw new Error("API key must not be empty");
-  await resolveLoginKey(providerId, original, resolveKey);
+  const resolved = await resolveLoginKey(providerId, original, resolveKey, { again: true });
+  // The account keeps its name, unless that name is a variable that the old or the new key names.
+  const renamed = namesVariable(original) || (expected.type === "api_key" && namesVariable(expected.key));
   const replacement = { type: "api_key", key: original } as const;
-  const receipt = await replaceCredentialInstanceWithReceipt(providerId, instanceId, expected, replacement, authDir, installedCredentialSlotClassifier());
+  const receipt = await replaceCredentialInstanceWithReceipt(providerId, instanceId, expected, replacement, authDir, installedCredentialSlotClassifier(), undefined, renamed ? apiKeyIdentity(original, resolved) : undefined);
   if (receipt === undefined) return false;
   await settleOrRollback(
     settle,
@@ -554,7 +569,7 @@ export interface ProviderAuthStatus {
   readonly localProviderId?: string;
   /** For a misconfigured config entry, which has no provider definition: the name that identifies its table row. */
   readonly displayName?: string;
-  /** Masked tail of a stored API key, so a user can tell which key is connected. */
+  /** What a person recognizes a stored API key by, never the key (`apiKeyHint`). */
   readonly keyHint?: string;
   /** For an external login: the program it runs is missing or cannot serve. */
   readonly attention?: AuthProviderAttention;

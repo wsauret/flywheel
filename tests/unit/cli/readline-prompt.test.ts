@@ -125,6 +125,7 @@ describe("promptFromReadline secret answers on a terminal", () => {
   test.each([
     ["a short key still has a mask", "B", "Received API key ••••B."],
     ["a command reference shows the stored-key hint for a command", "!op read op://vault/exa", "Received API key !command."],
+    ["a variable shows its name", "$CORP_KEY", "Received API key $CORP_KEY."],
   ])("confirm the answer on Enter: %s", async (_name, key, confirmation) => {
     const terminal = fakeTerminal()
     const answer = promptFromReadline(QUESTION, { secret: true }, terminal)

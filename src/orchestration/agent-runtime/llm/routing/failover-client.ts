@@ -55,7 +55,7 @@
  * failures stop the request.
  */
 
-import { abortableSleep } from "../../../../infra/timing/abort.js";
+import { abortableSleep, awaitWithAbortSignal } from "../../../../infra/timing/abort.js";
 import { accessProviderCandidateKey, candidateProviderId, type AccessProviderCandidate, type AccessProviderCandidateAttribution, type AccessProviderId, type LoginWaitAnswer } from "../../../../infra/providers/llm/access/access-provider.js";
 import type { ModelFamily } from "../../../../infra/providers/llm/models/model-family.js";
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js";
@@ -99,7 +99,7 @@ export interface ProviderChainDeps<Kind extends RequestKind = ModelRequestKind> 
    *  candidate, which is another provider. A refused login of any other provider ends the request. */
   readonly singleAccountProviders?: ReadonlySet<AccessProviderId>;
   readonly build: (attribution: AccessProviderCandidateAttribution) => Promise<StagedProviderClient<Kind>>;
-  readonly affordability?: ReadonlyMap<AccessProviderId, ProviderAffordabilityCapability<Kind["prepared"]>>;
+  readonly affordability?: Pick<ReadonlyMap<AccessProviderId, ProviderAffordabilityCapability<Kind["prepared"]>>, "get">;
   readonly requestAdmission?: RequestAdmission;
   readonly shortName?: (provider: AccessProviderId) => string;
   /** The availability owner bound to the accounts this client's credentials
@@ -456,7 +456,7 @@ export function createFailoverClient<Kind extends RequestKind = ModelRequestKind
               }
             }
             try {
-              const staged = await deps.build(attribution);
+              const staged = await awaitWithAbortSignal(deps.build(attribution), waitSignal);
               if (prepare === undefined) {
                 attempted.add(routeKey(attribution));
                 handedOff = true;
@@ -497,7 +497,7 @@ export function createFailoverClient<Kind extends RequestKind = ModelRequestKind
         if (firstPending !== undefined && deps.settlesAtOnce !== true) {
           if (mode === "plans") {
             const { attribution } = firstPending;
-            const staged = await deps.build(attribution);
+            const staged = await awaitWithAbortSignal(deps.build(attribution), waitSignal);
             return { connected: false, candidate: attribution.candidate, attribution, servingAttempt: staged.attempt, probes: [] };
           }
           await availability.waitForChange(coalescedPending(pending.map(({ recheck }) => recheck)), waitSignal);

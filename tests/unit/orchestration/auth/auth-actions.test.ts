@@ -6,7 +6,9 @@ import { disconnectProviderInstance, getAuthStatus, loginWithApiKey, logoutProvi
 import { AuthProfileManager } from "../../../../src/orchestration/auth/auth-profile-manager.js";
 import { isCredentialCollection, MeteredCredentialRecordSchema, type CredentialInstance } from "../../../../src/infra/providers/auth/store/auth-store-types.js";
 import { loadAuthStoreWithDiagnostics } from "../../../../src/infra/providers/auth/store/auth-store.js";
-import { apiKey } from "../../../../src/infra/providers/auth/auth-context.js";
+import { apiKey, singletonApiKeyCredential } from "../../../../src/infra/providers/auth/auth-context.js";
+import { createKeyResolver } from "../../../../src/infra/providers/auth/resolve-key.js";
+import { plainApiKey } from "../../../helpers/auth-context.js";
 import { fileTemporaryDirectory } from "../../../helpers/directories.js";
 import { refusingLauncher } from "../../../helpers/launcher-fake.js";
 
@@ -173,6 +175,63 @@ describe("auth-actions", () => {
   it("writes nothing when an OpenCode Go credential cannot resolve", async () => {
     await expect(loginWithApiKey("opencode_go", "!missing", AUTH_DIR, async () => undefined, undefined, settleCatalog)).rejects.toThrow("could not be resolved");
     expect(readStore(AUTH_DIR).opencode_go).toBeUndefined();
+  });
+
+  describe("a key that names a variable", () => {
+    const variables: { [name: string]: string | undefined } = {};
+    const resolveVariable = createKeyResolver(() => Promise.resolve({ tag: "failed", failure: { exitCode: 1, timedOut: false } }), { environment: variables, platform: "darwin" });
+    const login = (providerId: string, key: string) => loginWithApiKey(providerId, key, AUTH_DIR, resolveVariable, undefined, settleCatalog);
+    const storedText = () => fs.readFileSync(authJsonPath(AUTH_DIR), "utf8");
+    beforeEach(() => {
+      for (const name of Object.keys(variables)) Reflect.deleteProperty(variables, name);
+      variables.CORP_KEY = "made-up-value-1234";
+    });
+
+    it("stores and shows only the name", async () => {
+      const auth = await login("anthropic_api", " $CORP_KEY ");
+      expect(singletonApiKeyCredential(auth, "anthropic_api")).toMatchObject({ type: "api_key_variable", variable: "CORP_KEY" });
+      expect(readStore(AUTH_DIR).anthropic_api).toEqual({ type: "api_key", key: "$CORP_KEY", lineageId: expect.any(String) });
+      expect(getAuthStatus(AUTH_DIR).find((status) => status.providerId === "anthropic_api")).toEqual(expect.objectContaining({ source: "stored_key", keyHint: "$CORP_KEY" }));
+
+      await login("opencode_go", "$CORP_KEY");
+      expect(subscriptionInstances("opencode_go")).toEqual([expect.objectContaining({ identity: "$CORP_KEY", credential: { type: "api_key", key: "$CORP_KEY" } })]);
+      expect(storedText()).not.toContain("1234");
+    });
+
+    it("refuses a variable that is not set by its name and stores nothing, also on a reconnect", async () => {
+      await expect(login("anthropic_api", "$OTHER_KEY")).rejects.toThrow("$OTHER_KEY is not set.");
+      expect(readStore(AUTH_DIR).anthropic_api).toBeUndefined();
+
+      await login("opencode_go", "$CORP_KEY");
+      const before = storedText();
+      await expect(reconnectWithApiKey({ providerId: "opencode_go", instanceId: subscriptionInstances("opencode_go")[0]!.id }, "$OTHER_KEY", AUTH_DIR, resolveVariable, settleCatalog)).rejects.toThrow("$OTHER_KEY is not set.");
+      expect(storedText()).toBe(before);
+    });
+
+    it("judges by its value whether the key belongs to another provider, and keeps the value out of the refusal", async () => {
+      variables.CORP_KEY = "sk-or-made-up-1234";
+      const error = await login("anthropic_api", "$CORP_KEY").then(() => undefined, (failure: unknown) => failure);
+      expect(error instanceof Error ? error.message : "").toContain("OpenRouter");
+      expect(String(error)).not.toContain("made-up");
+      expect(readStore(AUTH_DIR).anthropic_api).toBeUndefined();
+    });
+
+    it("keeps a key that only contains a dollar sign as the key", async () => {
+      const auth = await login("anthropic_api", "corp-$CORP_KEY");
+      expect(plainApiKey(auth, "anthropic_api")).toBe("corp-$CORP_KEY");
+    });
+
+    it("renames an account on a reconnect only when its old or new key names a variable", async () => {
+      await login("opencode_go", "$CORP_KEY");
+      const { id: instanceId } = subscriptionInstances("opencode_go")[0]!;
+      const reconnect = async (key: string) => {
+        await reconnectWithApiKey({ providerId: "opencode_go", instanceId }, key, AUTH_DIR, resolveVariable, settleCatalog);
+        return subscriptionInstances("opencode_go")[0]?.identity;
+      };
+      expect(await reconnect("plain-5678")).toBe("••••5678");
+      expect(await reconnect("plain-9999")).toBe("••••5678");
+      expect(await reconnect("$CORP_KEY")).toBe("$CORP_KEY");
+    });
   });
 
   it("repairs a rejected provider without replacing a damaged account collection", async () => {

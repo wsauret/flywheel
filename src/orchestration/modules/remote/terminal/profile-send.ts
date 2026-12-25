@@ -20,11 +20,14 @@ import { confirm } from "./confirm.js"
  *  mutations. No sign-in token of this machine is read or sent. */
 
 /** What the profile on this machine holds for one provider. */
-type ProfileCredential =
+export type ProfileCredential =
   /** Stored API keys, one for each account. */
   | { readonly kind: "keys"; readonly keys: readonly Redacted.Redacted<string>[] }
   /** A key that a command on this machine prints, which the paired machine cannot run. */
   | { readonly kind: "command" }
+  /** A key that a variable of this machine holds. The paired machine has its own variables, so the name could mean
+   *  nothing or another key there. */
+  | { readonly kind: "variable"; readonly name: string }
   /** A subscription or external login, which the paired machine makes again. */
   | { readonly kind: "sign-in" }
 
@@ -164,6 +167,7 @@ async function sendProvider(runtime: SendRuntime, notices: LoginNotices, termina
   if (connected(remote)) return { kind: "already there" }
   const credential = provider.credential
   if (credential.kind === "command") return { kind: "skipped", reason: "its key is a command that runs on this machine" }
+  if (credential.kind === "variable") return { kind: "skipped", reason: `its key is the variable $${credential.name} of this machine; to use a variable there, log in on ${machine} and enter its name` }
   if (credential.kind === "keys") {
     for (const apiKey of credential.keys) {
       const result = await runtime.dispatch({ type: "auth.login", providerId: provider.providerId, profileId, apiKey })

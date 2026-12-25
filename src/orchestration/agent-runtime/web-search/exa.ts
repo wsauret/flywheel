@@ -16,6 +16,7 @@
 
 import { Redacted } from "effect";
 import { isRecord } from "../../../infra/guards/record.js";
+import { awaitWithAbortSignal } from "../../../infra/timing/abort.js";
 import { postJson } from "./http.js";
 import { createRetrievalStore, MAX_DOCUMENT_CHARS, type RetrievalDocument, type RetrievalSession } from "./retrieval-session.js";
 import { UNKNOWN_REFERENCE, webOperations, WebSearchError, type ResponseLength, type WebOperation, type WebOperationOutcome, type WebSearchCommand, type WebSearchProvider, type WebSearchQuery, type WebSearchResponse, type WebSearchResult } from "./types.js";
@@ -51,12 +52,15 @@ export interface ExaWebSearchOverrides {
 }
 
 /** `apiKey` is read at call time so a key stored through /auth mid-session
- *  takes effect on the next request without a restart. */
-export function createExaWebSearch(apiKey: () => Redacted.Redacted<string> | undefined, overrides?: ExaWebSearchOverrides): WebSearchProvider {
+ *  takes effect on the next request without a restart. A function reads the
+ *  variable that the key names: the key counts as available, and each request
+ *  reads it, and fails with the function's error when it is not set. */
+export function createExaWebSearch(apiKey: () => Redacted.Redacted<string> | (() => Promise<Redacted.Redacted<string>>) | undefined, overrides?: ExaWebSearchOverrides): WebSearchProvider {
   const store = createRetrievalStore();
 
   async function post(endpoint: string, payload: ExternalObject, signal: AbortSignal | undefined): Promise<ExternalObject> {
-    const key = apiKey();
+    const held = apiKey();
+    const key = typeof held === "function" ? await awaitWithAbortSignal(held(), signal) : held;
     if (!key) throw new WebSearchError("no Exa API key is configured for the active auth profile; add one in /auth");
     const response = await postJson(endpoint, {
       headers: { "x-api-key": Redacted.value(key), "Content-Type": "application/json" },

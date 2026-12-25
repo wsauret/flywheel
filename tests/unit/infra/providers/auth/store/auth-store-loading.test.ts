@@ -16,14 +16,16 @@ function writeAuthJson(dir: string, data: { [key: string]: unknown }): void {
 const metered = (credential: Credential) => ({ ...credential, lineageId: crypto.randomUUID() });
 
 describe("loadAuthStore", () => {
-  test("names a metered key by its masked tail and a helper by its indirection", () => {
+  test("names a metered key by its masked tail, a helper by its indirection, and a variable by its name", () => {
     const store = {
       anthropic_api: { type: "api_key" as const, key: "sk-ant-abcd1234wxyz" },
       openrouter: { type: "api_key" as const, key: "!op read op://vault/openrouter" },
+      deepseek: { type: "api_key" as const, key: "$CORP_KEY" },
       chatgpt: [{ id: "one", identity: "me@example.com", credential: { type: "oauth" as const, access: "a", expires: 1 } }],
     };
     expect(storedApiKeyHint(store, "anthropic_api")).toBe("••••wxyz");
     expect(storedApiKeyHint(store, "openrouter")).toBe("!command");
+    expect(storedApiKeyHint(store, "deepseek")).toBe("$CORP_KEY");
     expect(storedApiKeyHint(store, "chatgpt")).toBeUndefined();
     expect(storedApiKeyHint(store, "exa")).toBeUndefined();
   });

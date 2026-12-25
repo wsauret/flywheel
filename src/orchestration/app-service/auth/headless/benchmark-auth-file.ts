@@ -8,7 +8,8 @@ import { decodeAuthStoreWithDiagnostics } from "../../../../infra/providers/auth
 import { replaceCredentialInstance } from "../../../../infra/providers/auth/store/auth-store-mutations.js"
 import type { AuthProfileAccess } from "../../../../infra/providers/auth/store/auth-profile-store.js"
 import { captureProviderConnection, captureSubscriptionCredentials, oauthCredentialDto, resolveAuthContextFromStore, runtimeCredential, type ProviderConnection, type ProviderModelAccessSnapshot } from "../../../../infra/providers/auth/auth-context.js"
-import type { KeyResolver } from "../../../../infra/providers/auth/resolve-key.js"
+import { unsetVariableReason, type KeyResolver } from "../../../../infra/providers/auth/resolve-key.js"
+import { apiKeyReference } from "../../../../infra/providers/auth/store/api-key-reference.js"
 import { requireAuthProfileId } from "../../../../infra/platform/files/paths.js"
 import { withKeylessLineages, type AccessProviderDefinition, type ExternalTokenLogin } from "../../../../infra/providers/llm/access/access-provider.js"
 import { readSavedProviderModels } from "../../../../infra/providers/auth/provider-models/provider-model-catalog-store.js"
@@ -224,7 +225,7 @@ function validateAccessCredentialStore(store: AccessCredentialStore, providers: 
     const credentials = isAccessCredentialCollection(value) ? value.map(({ credential }) => credential) : [value]
     const expectedType = credentialTypes.get(providerId)
     if (expectedType !== undefined && credentials.some(({ type }) => type !== expectedType)) throw new Error("credential type is invalid for provider")
-    if (credentials.some((credential) => credential.type === "api_key" && credential.key.startsWith("!"))) throw new Error("credential commands are not allowed")
+    if (credentials.some((credential) => credential.type === "api_key" && apiKeyReference(credential.key) !== undefined)) throw new Error("credential references are not allowed")
     // A snapshot that an older binary wrote can carry a refresh token. It is a one-use transient file, not durable
     // user state, so the reader refuses it with no conversion, and the remedy is a new export.
     if (credentials.some((credential) => carriesRotatingRefresh(providerId, credential, refreshes))) throw new Error("refresh tokens are not allowed")
@@ -344,7 +345,8 @@ function unreadableSnapshot(): Error {
   return new Error("Headless auth snapshot content is invalid. Export a new one with `flywheel headless snapshot-auth` from the binary of this run.")
 }
 
-/** A refusal whose message names only provider ids and lifetimes, never a credential value. */
+/** A refusal whose message names only provider ids, lifetimes, and the variables that keys name, never a credential
+ *  value. */
 class SnapshotRefusal extends Error {}
 
 /** The snapshot selection lacks a requested credential or includes multiple accounts for a subscription provider. */
@@ -420,7 +422,7 @@ export async function writeHeadlessAuthSnapshot(options: { readonly userDataRoot
     if (new Set(tokens).size !== tokens.length) throw new SnapshotRefusal(`Headless auth snapshot refused: ${variable} names one ${providerId} token twice. Give each token once, because each token is its own account.`)
     tokenLogins.set(providerId, Arr.map(tokens, (token) => Redacted.make(token)))
   }
-  // A `!command` key helper can run for seconds, and the capture judges token lifetimes. So the helpers run between
+  // A `!command` key helper, or the login shell that a `$NAME` key asks, can run for seconds, and the capture judges token lifetimes. So the helpers run between
   // captures, and the export serializes the latest capture whose keys are all resolved, with no wait after its
   // lifetime check. A capture that names a key no earlier helper resolved resolves it and captures again.
   const resolvedKeys = new Map<string, Redacted.Redacted<string>>()
@@ -432,7 +434,10 @@ export async function writeHeadlessAuthSnapshot(options: { readonly userDataRoot
       if (unresolved.length === 0) break
       for (const key of unresolved) {
         const resolved = await options.resolveKey(key)
-        if (!resolved) throw new Error("credential resolution failed")
+        if (!resolved) {
+          const reference = apiKeyReference(key)
+          throw reference?.kind === "variable" ? new SnapshotRefusal(`Headless auth snapshot refused: ${unsetVariableReason(reference.name)}`) : new Error("credential resolution failed")
+        }
         resolvedKeys.set(key, resolved)
       }
     }

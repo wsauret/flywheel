@@ -5,8 +5,10 @@ import type { OwnedProcess, OwnedProcessExit } from "../../../../../src/infra/su
 import type { OwnedLaunchOptions } from "../../../../../src/infra/supervision/launch/owned-subprocess-backend.js";
 import {
   createKeyResolver,
+  unsetVariableReason,
   createOwnedCredentialCommandRunner,
   type CredentialCommandRunner,
+  type KeyResolver,
 } from "../../../../../src/infra/providers/auth/resolve-key.js";
 
 function captured(value: string): OwnedSecretResult {
@@ -22,9 +24,14 @@ interface Launch {
   readonly options: OwnedLaunchOptions | undefined;
 }
 
+const valueOf = async (key: ReturnType<KeyResolver>): Promise<string | undefined> => {
+  const resolved = await key;
+  return resolved && Redacted.value(resolved);
+};
+
 /** A launcher scope that records each launch and answers it with a helper that
- *  prints `stdout` and exits cleanly. */
-function recordingScope(stdout: string) {
+ *  prints `stdout`, or what `stdout` gives for the command line, and exits cleanly. */
+function recordingScope(stdout: string | ((argv: readonly string[]) => string)) {
   const launches: Launch[] = [];
   const exited = Promise.resolve<OwnedProcessExit>({ code: 0, signal: null, statusOf: "payload", ownership: "surrendered" });
   const stream = (text: string) =>
@@ -37,7 +44,7 @@ function recordingScope(stdout: string) {
   const scope = {
     spawnOwned(argv: readonly string[], options?: OwnedLaunchOptions): Promise<OwnedProcess> {
       launches.push({ argv: [...argv], options });
-      return Promise.resolve({ pid: 4242, token: "owned:test", stdin: undefined, stdout: stream(stdout), stderr: stream(""), exited, terminate: () => exited });
+      return Promise.resolve({ pid: 4242, token: "owned:test", stdin: undefined, stdout: stream(typeof stdout === "string" ? stdout : stdout(argv)), stderr: stream(""), exited, terminate: () => exited });
     },
   };
   return { scope, launches };
@@ -58,9 +65,10 @@ function commandTheShellParses({ argv, options }: Launch): string {
  *  operations one credential caused. */
 function recordingRunner(answer: (command: string) => Promise<OwnedSecretResult>) {
   const commands: string[] = [];
-  const run: CredentialCommandRunner = (command) => {
-    commands.push(command);
-    return answer(command);
+  const run: CredentialCommandRunner = (reference) => {
+    const asked = reference.kind === "command" ? reference.command : `$${reference.name}`;
+    commands.push(asked);
+    return answer(asked);
   };
   return { run, commands };
 }
@@ -123,5 +131,85 @@ describe("a key resolver", () => {
     const second = await resolve("!slow-helper");
 
     expect(second && Redacted.value(second)).toBe("late-key");
+  });
+});
+
+describe("a key that names a variable", () => {
+  const unset = { environment: {}, platform: "darwin" } as const;
+
+  test("only a dollar sign and one shell name, and nothing else, is a name", async () => {
+    const runner = recordingRunner(() => Promise.resolve(captured("from-shell")));
+    const resolve = createKeyResolver(runner.run, unset);
+
+    for (const name of ["$CORP_KEY", "$_", "$_key9", "$a"]) expect(await valueOf(resolve(name))).toBe("from-shell");
+    const keys = ["sk-$abc", "$", "$1KEY", "$CORP-KEY", "$CORP KEY", "$CORP_KEY.x", `\${CORP_KEY}`, "$$CORP_KEY", "$CORP_KEY\n", " $CORP_KEY", "$CLÉ", "$(id)"];
+    for (const key of keys) expect(await valueOf(resolve(key))).toBe(key);
+    expect(runner.commands).toEqual(["$CORP_KEY", "$_", "$_key9", "$a"]);
+  });
+
+  test("Flywheel's own environment wins over the login shell, also when a login asks again", async () => {
+    const runner = recordingRunner(() => Promise.resolve(captured("changed-in-startup-file")));
+    const resolve = createKeyResolver(runner.run, { environment: { CORP_KEY: " from-terminal\n", EMPTY_KEY: " " }, platform: "darwin" });
+
+    // The service keeps the terminal's value, also when a login asks again after the person changed the startup file.
+    expect(await valueOf(resolve("$CORP_KEY"))).toBe("from-terminal");
+    expect(await valueOf(resolve("$CORP_KEY", { again: true }))).toBe("from-terminal");
+    expect(runner.commands).toEqual([]);
+    // An empty variable is not set.
+    expect(await valueOf(resolve("$EMPTY_KEY"))).toBe("changed-in-startup-file");
+  });
+
+  test("one read of the login shell serves every request and is kept until a login asks again", async () => {
+    const pending = Promise.withResolvers<OwnedSecretResult>();
+    const answers = [pending.promise, Promise.resolve(captured("rotated"))];
+    const runner = recordingRunner(() => answers.shift() ?? Promise.reject(new Error("one read too many")));
+    const resolve = createKeyResolver(runner.run, unset);
+
+    const requests = Promise.all([valueOf(resolve("$CORP_KEY")), valueOf(resolve("$CORP_KEY")), valueOf(resolve("$CORP_KEY", { again: true }))]);
+    pending.resolve(captured("first"));
+
+    expect(await requests).toEqual(["first", "first", "first"]);
+    expect(await valueOf(resolve("$CORP_KEY"))).toBe("first");
+    expect(runner.commands).toHaveLength(1);
+    expect(await valueOf(resolve("$CORP_KEY", { again: true }))).toBe("rotated");
+    expect(await valueOf(resolve("$CORP_KEY"))).toBe("rotated");
+    expect(runner.commands).toHaveLength(2);
+  });
+
+  test("a variable that is not set starts no login shell per request, but a login and a later minute ask again", async () => {
+    let atMs = 0;
+    const answers = [failed(0), failed(0), captured("set-now")];
+    const runner = recordingRunner(() => Promise.resolve(answers.shift() ?? failed(0)));
+    const resolve = createKeyResolver(runner.run, { ...unset, now: () => atMs });
+
+    expect(await valueOf(resolve("$CORP_KEY"))).toBeUndefined();
+    expect(await valueOf(resolve("$CORP_KEY"))).toBeUndefined();
+    expect(runner.commands).toHaveLength(1);
+    expect(await valueOf(resolve("$CORP_KEY", { again: true }))).toBeUndefined();
+    expect(runner.commands).toHaveLength(2);
+    atMs += 60_000;
+    expect(await valueOf(resolve("$CORP_KEY"))).toBe("set-now");
+  });
+
+  test("Windows reads only its own environment", async () => {
+    const runner = recordingRunner(() => Promise.reject(new Error("Windows has no login shell")));
+    const resolve = createKeyResolver(runner.run, { environment: { CORP_KEY: "own" }, platform: "win32" });
+
+    expect(await valueOf(resolve("$CORP_KEY"))).toBe("own");
+    expect(await valueOf(resolve("$OTHER_KEY"))).toBeUndefined();
+    expect(runner.commands).toEqual([]);
+    expect(unsetVariableReason("OTHER_KEY", "win32")).toBe("$OTHER_KEY is not set. Flywheel looked only in its own environment, because Windows has no login shell to ask.");
+    expect(unsetVariableReason("OTHER_KEY", "linux")).toBe("$OTHER_KEY is not set. Flywheel looked in its own environment and in your login shell.");
+  });
+
+  test("asks the interactive login shell and then the login shell for that one variable", async () => {
+    const { scope, launches } = recordingScope((argv) => argv.includes("-i") ? "Welcome back\n\0\0" : "Welcome back\n\0made-up-value\n\0Goodbye");
+    const shell = { env: () => ({ SHELL: "/bin/zsh", HOME: "/elsewhere", ZDOTDIR: "/poisoned" }), home: () => "/Users/person", registeredShells: () => new Set(["/bin/zsh"]) };
+    const resolve = createKeyResolver(createOwnedCredentialCommandRunner(scope, shell), unset);
+
+    expect(await valueOf(resolve("$CORP_KEY"))).toBe("made-up-value");
+    const script = "printf '\\0'; printenv CORP_KEY; printf '\\0'";
+    expect(launches.map(({ argv }) => argv)).toEqual([["/bin/zsh", "-i", "-l", "-c", script], ["/bin/zsh", "-l", "-c", script]]);
+    expect(launches[0]?.options?.env).toEqual({ SHELL: "/bin/zsh", HOME: "/Users/person" });
   });
 });

@@ -7,6 +7,7 @@ import { foldSubscriptionUsageIntoAvailability } from "./usage-availability-fold
 
 import type { AccessProviderRegistry } from "../../config/models/access-provider-registry.js"
 import type { LauncherScope } from "../../../infra/process-supervisor.js"
+import type { KeyResolver } from "../../../infra/providers/auth/resolve-key.js"
 import type { UsageAuthorityHost } from "../../../infra/providers/llm/usage/usage-authority-host.js"
 const log = Log.create({ service: "runtime-composition" })
 
@@ -23,6 +24,8 @@ interface SubscriptionUsagePoolOptions {
   readonly authorityHost?: UsageAuthorityHost
   /** The runtime's launch authority, for a usage reader that asks a program that owns the login. */
   readonly launcher?: LauncherScope
+  /** Reads the variable that a `$NAME` key names, for the usage of an account with such a key. */
+  readonly resolveKey?: KeyResolver
 }
 
 /** A pool that reads subscription usage for each leased profile through the
@@ -38,6 +41,7 @@ export function createSubscriptionUsagePool(options: SubscriptionUsagePoolOption
       monitor: options.monitor,
       authorityHost: options.authorityHost,
       ...(options.launcher === undefined ? {} : { launcher: options.launcher }),
+      ...(options.resolveKey === undefined ? {} : { resolveKey: options.resolveKey }),
     }),
   })
 }
@@ -52,6 +56,8 @@ export interface SubscriptionUsageRuntimeOptions {
   readonly authorityHost?: UsageAuthorityHost
   /** The runtime's launch authority, for a usage reader that asks a program that owns the login. */
   readonly launcher?: LauncherScope
+  /** Reads the variable that a `$NAME` key names, for the usage of an account with such a key. */
+  readonly resolveKey?: KeyResolver
 }
 
 export function createSubscriptionUsageRuntime(options: SubscriptionUsageRuntimeOptions): SubscriptionUsageServicePool {
@@ -61,6 +67,7 @@ export function createSubscriptionUsageRuntime(options: SubscriptionUsageRuntime
     monitor: options.monitor,
     authorityHost: options.authorityHost,
     ...(options.launcher === undefined ? {} : { launcher: options.launcher }),
+    ...(options.resolveKey === undefined ? {} : { resolveKey: options.resolveKey }),
   }), (servicePool) => { servicePool.closeAdmission(); return servicePool.settled() })
   // Publications start after the composition acquires the availability owner; a
   // publication before that has no authority to reach and states nothing.

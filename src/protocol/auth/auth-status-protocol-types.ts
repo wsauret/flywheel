@@ -81,7 +81,8 @@ export interface AuthProviderStatus {
   /** The id of the [local_providers] entry that this row shows, healthy or rejected. A client offers Remove only for
    *  such a row, and removes the entry by this id. */
   readonly localProviderId?: string
-  /** Masked tail of a stored API key, so the user can tell which key is connected. */
+  /** What a person recognizes a stored API key by, never the key: its masked tail, "!command", or the name of the
+   *  variable that holds it. */
   readonly keyHint?: string
   /** The prefix the provider's API keys carry, for the key entry placeholder. */
   readonly keyPrefix?: string

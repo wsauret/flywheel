@@ -12,7 +12,7 @@ import type { AuthRow, AuthView, DisconnectConfirmation, LocalServerDialog } fro
 import type { RuntimeAuthLoginPrompt } from "../../../protocol/auth/auth-login-protocol-types.js"
 import type { AuthAccountAttention, AuthProviderAttention, AuthProviderSource, RuntimeAuthLoginQuestion } from "../../../protocol/auth/auth-status-protocol-types.js"
 import { REPLACING_FREE_PLAN } from "../../../protocol/client/auth-login.js"
-import { accountReading, BROWSER_LOGIN_COPY, disconnectConsequence, LOGIN_QUESTION_COPY, paidUseEvidence } from "../../../protocol/client/auth/provider-account-copy.js"
+import { accountReading, API_KEY_VARIABLE_NOTE, BROWSER_LOGIN_COPY, disconnectConsequence, LOGIN_QUESTION_COPY, paidUseEvidence } from "../../../protocol/client/auth/provider-account-copy.js"
 import type { ProviderCatalogDiscovery } from "../../../protocol/auth/provider-model-preference-protocol-types.js"
 import { authStatusPresentation } from "./auth-status-presentation.js"
 import { ModalFooter } from "../../components/modal/modal-footer.js"
@@ -411,6 +411,7 @@ function ApiKeyInputView(props: { presentation: TextEditorPresentation; keyPrefi
       <box border={["top", "bottom", "left", "right"]} borderStyle="rounded" borderColor={theme.primary} paddingLeft={1} paddingRight={1}>
         <ControlledTextField presentation={props.presentation} focused selectionForeground={theme.selectionForeground} selectionBackground={theme.selectionBackground} placeholder={placeholder()} width={props.width} textColor={theme.text} placeholderColor={theme.textMuted} />
       </box>
+      <text fg={theme.textMuted} wrapMode="word">{API_KEY_VARIABLE_NOTE}</text>
       <ModalFooter rows={[AUTH_CONTROL_COPY.save]} align="left" />
     </box>
   )
