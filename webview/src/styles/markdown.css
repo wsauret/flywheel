@@ -55,7 +55,6 @@ pre.code {
   color: var(--fw-fg);
 }
 pre.code code { background: none; padding: 0; font-size: inherit; }
-pre.code.message-text { white-space: pre-wrap; overflow-wrap: anywhere; }
 /* The block's header row: its language, and a copy that appears when the
    pointer is over the block. The row sits in flow above the code, so a
    narrow panel never draws the label over the first line. It stays at the

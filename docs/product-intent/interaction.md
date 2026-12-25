@@ -82,6 +82,10 @@ On every client, an edit or write that is running or changed a file is a closed 
 
 On every client, the tool header opens or closes its details. Clicking a shortened body expands it. Clicking it again restores the preview. A body click never closes the tool or its group. Each file in a change expands independently. Selecting text does not toggle a preview. A shared read heading lists names separated by commas. Opening it shows each result under its own name, with a preview that expands independently.
 
+## PI-INTERACTION-255: Web tool text wraps within its row
+
+On the web client, the text of an opened tool row wraps within the row, so no line is cut at the row's edge. A code block in a message and the lines of a file change keep their line breaks and scroll sideways.
+
 ## PI-INTERACTION-143: Terminal previews show a bounded first part
 
 In the terminal, an unexpanded output preview, diffs included, shows at most its first 20 displayed rows after wrapping, with a separate limit for each file and headings and expansion controls outside it. A diff preview appears at its final height, so nothing below it moves as its content loads. A file with hidden rows shows an expansion control that shows every line in full, and wrapped diff lines continue under the code beside the line number. Further content streams out of sight until expanded, subject to displayed retention limits.

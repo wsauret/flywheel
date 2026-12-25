@@ -318,8 +318,10 @@
 .tool-detail.tool-summary, .tool.handoff .tool-detail { font-family: var(--fw-font); }
 /* A handoff's summary is the subagent's result, so it wraps instead of ending in an ellipsis (PI-INTERACTION-157). */
 .tool.handoff .tool-detail { white-space: normal; overflow-wrap: anywhere; }
-/* The command that an opened row shows above its output keeps its lines and wraps inside the row. */
-pre.code.tool-command { white-space: pre-wrap; overflow-wrap: anywhere; }
+/* The text of an opened row keeps its line breaks and wraps inside the row, as the terminal wraps it: the command, a
+   sent message, and each result. A long line, such as the note that ends a listing, is never cut at the row's edge.
+   Only Markdown code blocks and file rows scroll sideways (PI-INTERACTION-255). */
+.tool-body > pre.code { white-space: pre-wrap; overflow-wrap: anywhere; }
 .exit-code { font-size: var(--fw-text-xs); margin-left: auto; flex: 0 0 auto; }
 /* Tight children reserve their metadata slot so reveal never shifts a detail. */
 .tool.compact .disclosure { align-items: flex-start; }

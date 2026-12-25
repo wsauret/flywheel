@@ -135,6 +135,21 @@ test("saved questions and answers share a wrapping text region beside their bull
   assert.match(css, /\.question-record-text \.tool-detail\s*\{[^}]*white-space:\s*pre-wrap;/)
 })
 
+// The last line of a result is often a long note, such as the directories that a listing did not enter. This render
+// cannot lay out, so the test holds the rule and what the rule selects: each text is a child of the row's body.
+test("the text of an opened row wraps inside the row, so the note that ends a listing is never cut at its edge", async () => {
+  const note = "Did not enter 14 artifact or ignored directories: node_modules/, dist/ and 12 more; name one in `cwd` to look inside it."
+  const list = tool({ id: "list-1", name: "list", action: "list", fileChangeKind: undefined, status: "completed",
+    presentation: { name: "List", detail: '"**/*.ts"' }, content: `2317 paths match.\n${note}` })
+  const sent = tool({ id: "message-1", name: "message_session", fileChangeKind: undefined, status: "completed",
+    presentation: { name: "Message to", detail: "Explorer" }, invocationBody: { content: note, filetype: "text", presentation: "disclosure" } })
+  for (const html of [renderBlock(list), renderBlock(sent)]) {
+    assert.match(html, /<div class="tool-body ?"[^>]*>(?:<!--!?\$-->)*<pre class="code">[^<]*look inside it\.<\/pre>/)
+  }
+  const css = await Bun.file(new URL("../../../styles/blocks.css", import.meta.url)).text()
+  assert.ok(/\.tool-body > pre\.code\s*\{[^}]*white-space:\s*pre-wrap;[^}]*overflow-wrap:\s*anywhere;/.test(css), "blocks.css wraps the text of an opened row")
+})
+
 describe("running work reads as running", () => {
   test("subagent lines use the workflow glyph and one sentence for every settled and queued state", () => {
     const base = {

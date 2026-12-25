@@ -75,7 +75,7 @@ export function ToolText(props: {
   const language = createMemo(() => props.filetype)
   const html = createMemo(() => renderCode(source(), language()))
   return <>
-    <pre class={props.message ? "code message-text" : "code"} innerHTML={html()} onClick={previewClick(canExpand, toggle)} />
+    <pre class="code" innerHTML={html()} onClick={previewClick(canExpand, toggle)} />
     <Show when={canExpand()}>
       <div class="omitted">
         <button class="hydrate" aria-expanded={full()} onClick={toggle}>
