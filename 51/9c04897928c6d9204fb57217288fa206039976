@@ -1,0 +1,18 @@
+src/orchestration/agent-runtime/tools/bash/execution/shell-execution.ts
+  h_4b47e9e4a8b456 133,203
+src/orchestration/session/control/background-work/foreground-bash-hold.ts
+  h_4b47e9e4a8b456 14-17,91-95
+tests/unit/orchestration/session/control/background-work/foreground-bash-hold.test.ts
+  h_4b47e9e4a8b456 87-89,101
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "519c04897928c6d9204fb57217288fa206039976",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
