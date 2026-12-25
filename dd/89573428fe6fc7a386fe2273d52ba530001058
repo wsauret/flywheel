@@ -1,0 +1,208 @@
+tests/unit/tui/shell/terminal/terminal-shell.test.tsx
+  h_4b47e9e4a8b456 2,7,10,19,21,23,30,222-231
+src/tui/shell/terminal/terminal-projects.ts
+  h_4b47e9e4a8b456 4,47-49,246
+src/tui/components/modal-stack.ts
+  h_4b47e9e4a8b456 4,20-27,39,54,84-87,107,116,144-153,205,225-227,278,293
+src/tui/child-viewer/create-child-viewer-opener.tsx
+  h_4b47e9e4a8b456 71
+src/cli/main.ts
+  h_4b47e9e4a8b456 20,25-29,232-240,274-275,281
+tests/unit/tui/terminal/exit.test.ts
+  h_4b47e9e4a8b456 1,3,66-120
+src/cli/startup/startup.ts
+  h_4b47e9e4a8b456 266,326,365
+webview/src/client/session/session.ts
+  h_4b47e9e4a8b456 154-155,309
+tests/unit/cli/account-service/terminal-handoff.test.ts
+  h_4b47e9e4a8b456 55-61,75,80
+tests/unit/protocol/client/session/open-session-keeper.test.ts
+  h_4b47e9e4a8b456 98-99
+src/infra/update/distribution/launch-state.ts
+  h_4b47e9e4a8b456 76-93,102,121,157,160-163
+tests/unit/tui/components/composer/prompt-area-opening.test.ts
+  h_4b47e9e4a8b456 40,98
+src/protocol/rpc/runtime-dispatch-result-schemas.ts
+  h_4b47e9e4a8b456 31
+tests/unit/tui/child-viewer/child-session-viewer.test.tsx
+  h_4b47e9e4a8b456 133-137,300-301
+tests/unit/tui/components/composer/question-dock-form-keys.test.ts
+  h_4b47e9e4a8b456 5,19-111
+tests/unit/tui/child-viewer/child-session-viewer-input.test.tsx
+  h_4b47e9e4a8b456 127-136,270-271,275,280
+src/tui/components/composer/create-draft-cache.ts
+  h_4b47e9e4a8b456 1,13-16,22,24-37,40-41,80,82,84,103,108-109,111-117,120-121,123-128,130-131,135-147
+tests/unit/tui/components/composer/prompt-area-empty.test.ts
+  h_4b47e9e4a8b456 1-31
+src/tui/hooks/foreground/background-foreground.ts
+  h_4b47e9e4a8b456 20-22,38-39
+tests/unit/tui/shell/question/question-input.test.ts
+  h_4b47e9e4a8b456 9,26,28
+tests/unit/tui/hooks/create-launch-state.test.ts
+  h_4b47e9e4a8b456 45,70,72,75,78,95,357,379-383
+  s_e2ad13debb3f47::t_bb2eb2e7d3d9d1 6
+  h_4b47e9e4a8b456 2,10
+src/protocol/session/status-protocol-types.ts
+  h_4b47e9e4a8b456 6-7
+tests/unit/tui/components/composer/create-draft-cache.test.ts
+  h_4b47e9e4a8b456 69,74-92
+src/tui/shell/create-keyboard-handler.ts
+  h_4b47e9e4a8b456 54-55,63-66,93-105,203-204
+src/tui/terminal/exit.ts
+  h_4b47e9e4a8b456 11,16-21,24-26,36,38-47,49-50,67-71
+src/tui/components/composer/create-composer-question-handoff.ts
+  h_4b47e9e4a8b456 16-17
+src/tui/hooks/sessions/create-session-creator.ts
+  h_4b47e9e4a8b456 8,48-49,113,133,156-159
+tests/unit/tui/shell/terminal/_terminal-shell-fixtures.tsx
+  h_4b47e9e4a8b456 1-175
+src/tui/components/composer/composer-types.ts
+  h_4b47e9e4a8b456 28-30
+src/tui/shell/shell-places.ts
+  h_4b47e9e4a8b456 53
+src/tui/transcript/output-blocks/use-body-toggle.ts
+  h_4b47e9e4a8b456 5
+src/tui/shell/terminal/create-saved-words.ts
+  h_4b47e9e4a8b456 1-126
+src/protocol/rpc/runtime-protocol-schemas.ts
+  h_4b47e9e4a8b456 351
+src/tui/shell/terminal/terminal-departure.ts
+  h_4b47e9e4a8b456 1-172
+src/orchestration/session/control/background-work/background-work-types.ts
+  h_4b47e9e4a8b456 82-84
+src/tui/shell/question/question-input.tsx
+  h_4b47e9e4a8b456 20-26,31,37-39,43,58
+tests/unit/tui/components/composer/prompt-area-draft.test.ts
+  h_4b47e9e4a8b456 11,16-19,397,432-449,458
+tests/unit/tui/shell/terminal/terminal-projects.test.ts
+  h_4b47e9e4a8b456 69-70
+src/tui/hooks/create-launch-state.ts
+  h_4b47e9e4a8b456 4,8,12,16,23-26,40,43-44,46-47,49,57-59,64-71,73,79-84,122-125,129-132,179-183,185-187,213-215,219,224-271,298,301,303-308
+src/workflows/docs/cli.md
+  h_4b47e9e4a8b456 9,25-27,47-48,50
+src/infra/platform/files/paths.ts
+  h_4b47e9e4a8b456 268,274-278
+src/tui/shell/question/question-dock.tsx
+  h_4b47e9e4a8b456 112
+src/cli/account-service/terminal-handoff.ts
+  h_4b47e9e4a8b456 7,39-40,62,77-82,98,109,119,123,130,186
+src/tui/hooks/overlays/modals/settings/settings-tree.ts
+  h_4b47e9e4a8b456 48
+tests/unit/tui/shell/question/question-dock.test.tsx
+  h_4b47e9e4a8b456 117-128
+webview/src/client/session/residents/session-holds.ts
+  h_4b47e9e4a8b456 79,101
+src/tui/shell/terminal/saved-drafts.ts
+  h_4b47e9e4a8b456 1-113
+src/orchestration/app-service/account/projects/project-control-client.ts
+  h_4b47e9e4a8b456 12,463,641-650,727-730
+src/orchestration/agent-runtime/tools/bash/bash-script.ts
+  h_4b47e9e4a8b456 49,51
+tests/unit/tui/shell/terminal/terminal-departure.test.ts
+  h_4b47e9e4a8b456 1-221
+webview/src/index.ts
+  h_4b47e9e4a8b456 16,178
+tests/unit/tui/transcript/output-window/output-window-row-selection.test.tsx
+  h_4b47e9e4a8b456 73,80-81,92-94
+src/protocol/runtime/app-service-types.ts
+  h_4b47e9e4a8b456 451-454,548-551
+tests/unit/tui/shell/terminal/terminal-shell-prompt.test.tsx
+  h_4b47e9e4a8b456 1-167
+tests/unit/orchestration/session/control/background-work/background-task-registry.test.ts
+  h_4b47e9e4a8b456 165,176
+src/tui/shell/terminal/project-shell.tsx
+  h_4b47e9e4a8b456 17,26,38-39,58,203-225,279-280,303
+tests/unit/protocol/client/chat/chat-submissions.test.ts
+  h_4b47e9e4a8b456 600-617
+src/cli/root-help.ts
+  h_4b47e9e4a8b456 13,42-44,67-68,70
+src/tui/terminal/keymap/text-entry.ts
+  h_4b47e9e4a8b456 176-177,336
+src/tui/shell/app.tsx
+  h_4b47e9e4a8b456 33,65-66,73,96,98,105,125,128,189,236-237
+tests/unit/tui/shell/keyboard-handler.test.ts
+  h_4b47e9e4a8b456 29,43,98,125,284,306,353,366,369-397,400-404,408-439
+src/tui/components/composer/frame/empty-prompt.ts
+  h_4b47e9e4a8b456 1-11
+src/protocol/runtime-liveness.ts
+  h_4b47e9e4a8b456 416-418,420
+src/tui/shell/shell-navigation.ts
+  h_4b47e9e4a8b456 4,36-37,133,138
+tests/unit/orchestration/app-service/project-control-session-holds.test.ts
+  h_4b47e9e4a8b456 403-519
+tests/unit/orchestration/session/command-handover.test.ts
+  h_4b47e9e4a8b456 163-165
+src/orchestration/session/control/background-work/background-work.ts
+  h_4b47e9e4a8b456 363-364
+src/orchestration/session/command-handover.ts
+  h_4b47e9e4a8b456 124
+webview/src/client/input/input-reload-storage.ts
+  h_4b47e9e4a8b456 5-6,9-20
+docs/architecture.md
+  h_4b47e9e4a8b456 593-594
+src/tui/components/composer/question-dock-form.ts
+  h_4b47e9e4a8b456 25-32,39-41,85-88,95,97,215-216,303,308,315,451-459,463
+tests/unit/tui/components/modal/help/modal-help.test.ts
+  h_4b47e9e4a8b456 70
+src/workflows/docs/keys.md
+  h_4b47e9e4a8b456 70
+src/tui/shell/shell-composer-core.ts
+  h_4b47e9e4a8b456 63
+src/cli/root-args.ts
+  h_4b47e9e4a8b456 2,10-11,26-28,57-61,83-119,124,130-137,152,156
+src/tui/child-viewer/child-session-viewer.tsx
+  h_4b47e9e4a8b456 29-30,43-46,269-278
+tests/unit/tui/shell/terminal/saved-drafts.test.ts
+  h_4b47e9e4a8b456 1-107
+tests/unit/tui/hooks/foreground/background-foreground.test.ts
+  h_4b47e9e4a8b456 47,50
+tests/unit/tui/hooks/sessions/create-session-creator.test.ts
+  h_4b47e9e4a8b456 7,114-126
+src/protocol/client/chat/chat-submissions.ts
+  h_4b47e9e4a8b456 231-234,381-390,392,715
+tests/unit/cli/root-args.test.ts
+  h_4b47e9e4a8b456 23-24,41-73,196,198
+src/tui/shell/terminal/terminal-shell.tsx
+  h_4b47e9e4a8b456 31,37-38,105-116,118
+tests/unit/cli/startup/startup.test.ts
+  h_4b47e9e4a8b456 475
+src/tui/components/modal/help/modal-help-shortcuts.ts
+  h_4b47e9e4a8b456 100
+src/tui/components/composer/composer.tsx
+  h_4b47e9e4a8b456 17,201-202,204,242-246
+src/tui/shell/shell-composer.tsx
+  h_4b47e9e4a8b456 88
+tests/unit/tui/shell/terminal/create-saved-words.test.ts
+  h_4b47e9e4a8b456 1-123
+src/tui/modules/workflows/index.tsx
+  h_4b47e9e4a8b456 115
+src/protocol/client/session/open-session-keeper.ts
+  h_4b47e9e4a8b456 53-56,92,113
+src/orchestration/app-service/account/projects/session-holds.ts
+  h_4b47e9e4a8b456 52-56,60-64,67-69,71-75,84-85,87,92-98,109,112-115,127-136,140,142,146,157-161,169-177,184-187,190-196,198-202,205-211
+tests/unit/tui/hooks/_launch-state-fixture.ts
+  h_4b47e9e4a8b456 1-136
+tests/unit/tui/hooks/requested-chat.test.ts
+  h_4b47e9e4a8b456 1-164
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "dd89573428fe6fc7a386fe2273d52ba530001058",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  },
+  "sessions": {
+    "s_e2ad13debb3f47": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "chat",
+        "model": "m1"
+      },
+      "human_author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
