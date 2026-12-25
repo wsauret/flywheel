@@ -1,0 +1,38 @@
+src/infra/platform/files/descriptor-directory/descriptor-directory-win32-path.ts
+  h_4b47e9e4a8b456 112
+src/orchestration/app-service/project-state/worker/cloned-project-state.ts
+  h_4b47e9e4a8b456 20-23,30-32,34-35,41-73
+src/orchestration/modules/remote/cli/clone/clone-source.ts
+  h_4b47e9e4a8b456 2,221
+src/orchestration/modules/remote/cli/clone/machine-clone.ts
+  h_4b47e9e4a8b456 17,70-71,161
+src/orchestration/modules/remote/cli/clone/machine-export.ts
+  h_4b47e9e4a8b456 3-4,88,90,96,113-132
+src/orchestration/modules/remote/cli/clone/machine-transfer.ts
+  h_4b47e9e4a8b456 3,208
+src/orchestration/modules/remote/cli/machine-files.ts
+  h_4b47e9e4a8b456 2,41-46,74,76,96,133,180,202
+src/orchestration/modules/remote/cli/machine-repository.ts
+  h_4b47e9e4a8b456 2,84
+tests/unit/orchestration/app-service/project-state/worker/cloned-project-state.test.ts
+  h_4b47e9e4a8b456 5,155,158-159,166-167,172
+tests/unit/orchestration/modules/remote/_machine-loopback.ts
+  h_4b47e9e4a8b456 2-3,10-14
+tests/unit/orchestration/modules/remote/machine-clone.test.ts
+  h_4b47e9e4a8b456 3,8,17,19,87,101,110,121,126-131,139-142,152,160,192,208,233,242,275
+tests/unit/orchestration/modules/remote/machine-setup.test.ts
+  h_4b47e9e4a8b456 4,16,94,326,401-403,434,436-437
+tests/unit/orchestration/modules/remote/machine-transfer.test.ts
+  h_4b47e9e4a8b456 3,10-11,21,31,34,41-47,53-58,60,99
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "b8d77e1d70769772e281a2e588886dcf3813bce0",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
