@@ -3,6 +3,7 @@ import * as fs from "node:fs"
 import { rowToStoredFact, type EventRow } from "../event-row.js"
 import type { StoredFact } from "../event-store-types.js"
 import { hydrateToolContentFact } from "../tool-content-hydration.js"
+import { sharedTextRestorer } from "../../runtime-facts/shared-text/shared-text-store.js"
 import { heapPop, heapPush } from "./binary-heap.js"
 import { hasRequestIndex, REQUEST_ID_EXPRESSION } from "../sqlite-event-store-core.js"
 import type { EventScanFilter } from "../../../diagnostics/event-scan-filter.js"
@@ -56,6 +57,7 @@ export function openEventSearch(dbPath: string): EventSearchConnection | null {
   if (!fs.existsSync(dbPath)) return null
   const db = new Database(dbPath, { readonly: true })
   const indexesRequests = hasRequestIndex(db)
+  const restore = sharedTextRestorer(db)
   const toolContent = {
     resolve: (sessionId: string, sha256: string): string | null =>
       db.query<{ content: string }, [string, string]>(
@@ -230,7 +232,7 @@ export function openEventSearch(dbPath: string): EventSearchConnection | null {
 
   return {
     scan,
-    hydrate: (fact) => hydrateToolContentFact(fact, toolContent),
+    hydrate: (fact) => hydrateToolContentFact(restore(fact), toolContent),
     timestampRange,
     typeSummaries,
     indexesRequests,

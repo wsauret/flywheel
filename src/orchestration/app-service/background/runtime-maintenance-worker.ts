@@ -10,9 +10,10 @@ import { connectOwnedProcessBridge } from "../../../infra/owned-process-bridge.j
 import { resolveEventStoreDbFile } from "../../../infra/platform/files/paths.js"
 import type { LauncherScope } from "../../../infra/process-supervisor.js"
 import type { AsyncEventWriter } from "../../../infra/substrate/store/event-store-types.js"
-import { INCREMENTAL_VACUUM_STEP_PAGES, pruneSupersededFactsThrough, readEventStoreSizeStats, readStoreUsage, type StoreUsage, type SupersededPlanBounds } from "../../session/persistence/storage/event-store-maintenance.js"
+import { INCREMENTAL_VACUUM_STEP_PAGES, pruneSupersededFactsThrough, readEventStoreSizeStats, readStoreUsage, type StoreUsage } from "../../session/persistence/storage/event-store-maintenance.js"
 import { eraseDeletedSessions } from "../../session/persistence/storage/deleted-session-erase.js"
 import { sweepStagedContent } from "../../session/persistence/storage/staged-content-sweep.js"
+import { SHARED_PROMPT_TEXT_PASS_ID, SHARED_PROMPT_TEXT_STEP, sharePromptText } from "../../workspace-state/migrations/shared-prompt-text.js"
 import { reclaimStoreExclusively, type StoreReclaimResult } from "../../workspace-state/store-reclaim.js"
 import { sweepIdleScratch } from "../../session/persistence/storage/session-artifacts.js"
 import { mutationGitDirectoryName, mutationGitRuntimeExists } from "../../agent-runtime/tools/bash/git/bash-git-wrapper.js"
@@ -25,10 +26,15 @@ import { runHistoryCorrectionScan } from "../../session/conversation/tree/conver
 /* The jobs one maintenance Worker runs:
  *  - `startup`: the upkeep a project's open defers until its foreground is ready.
  *  - `idle-reclaim`: the erase of deleted chats, the superseded prune, the
- *    sweep of staged content, and the incremental vacuum while the project
- *    runs no work, in bounded steps that stop when work starts.
+ *    sweep of staged content, the move of inline prompt text to the shared
+ *    text store, and the incremental vacuum while the project runs no work, in
+ *    bounded steps that stop when work starts.
  *  - `reclaim`: the Reclaim storage command's erase, prune, and rebuild,
  *    on a project the account has closed, so it has no state channel. */
+
+/** How far each search of idle reclaim looked in the project's last runs, by
+ *  the fact type of a superseded prune or by the id of a fact pass. */
+export interface IdleSearchBounds { readonly [search: string]: number }
 
 export type RuntimeMaintenanceWorkerInit = {
   readonly flywheel: "maintenance.init"
@@ -41,8 +47,7 @@ export type RuntimeMaintenanceWorkerInit = {
     /** The Worker's end of the project's state channel, which the account
      *  serves from the project's one writer. */
     readonly state: MessagePort
-    /** Idle reclaim's superseded-prune bounds from the project's last runs. */
-    readonly plannedThrough?: SupersededPlanBounds
+    readonly searchedThrough?: IdleSearchBounds
   }
   | { readonly job: "reclaim" }
 )
@@ -55,7 +60,7 @@ export type RuntimeMaintenanceWorkerFrame =
   | { readonly flywheel: "maintenance.usage"; readonly usage: StoreUsage }
   | { readonly flywheel: "maintenance.finished" }
   | { readonly flywheel: "maintenance.reclaimed"; readonly result: StoreReclaimResult }
-  | { readonly flywheel: "maintenance.planned"; readonly eventType: string; readonly through: number }
+  | { readonly flywheel: "maintenance.searched"; readonly search: string; readonly through: number }
 
 const log = Log.create({ service: "runtime-maintenance" })
 
@@ -98,8 +103,8 @@ export async function runRuntimeMaintenanceWorker(worker: WorkerSelf, init: Runt
         if (usage) post({ flywheel: "maintenance.usage", usage })
       }
       const steps: MaintenanceSteps = init.job === "idle-reclaim"
-        ? (directories, _launcher, channel, _writer, cut) => runIdleReclaim(directories, channel, cut, init.plannedThrough ?? {}, {
-          onPlanned: (eventType, through) => { post({ flywheel: "maintenance.planned", eventType, through }) },
+        ? (directories, _launcher, channel, _writer, cut) => runIdleReclaim(directories, channel, cut, init.searchedThrough ?? {}, {
+          onSearched: (search, through) => { post({ flywheel: "maintenance.searched", search, through }) },
           onPending: postUsage,
         })
         : runStartupSteps
@@ -189,26 +194,30 @@ async function runMaintenanceWork(steps: MaintenanceSteps, directories: StartupD
 
 /** Gives space back while the project runs no work (ARCH-RUNTIME-083): the
  *  deleted chats first, then the superseded rows, then the staged content that
- *  nothing names, then the free pages, each in
- *  bounded steps through the store's one writer. Each step is sent when the
- *  one before it finished, so the writer's queue never holds two: a write that
- *  arrives waits out one step at most, with no pause between steps. The owner
- *  withdraws the job when work starts, which stops it at the next step. One record when the
- *  run finishes: INFO when it gave something back, DEBUG for a run that found
- *  nothing. */
+ *  nothing names, then the prompt text that facts still hold inline, then the
+ *  free pages, each in bounded steps through the store's one writer. Each step
+ *  is sent when the one before it finished, so the writer's queue never holds
+ *  two: a write that arrives waits out one step at most, with no pause between
+ *  steps. The owner withdraws the job when work starts, which stops it at the
+ *  next step. One record when the run finishes: INFO when it gave something
+ *  back, DEBUG for a run that found nothing. */
 async function runIdleReclaim(
   directories: StartupDirectories,
   state: ProjectStateClient,
   signal: AbortSignal,
-  plannedThrough: SupersededPlanBounds,
-  listeners: Pick<Parameters<typeof pruneSupersededFactsThrough>[2], "onPlanned" | "onPending">,
+  searchedThrough: IdleSearchBounds,
+  listeners: { readonly onSearched: (search: string, through: number) => void; readonly onPending: (supersededBytes: number) => void },
 ): Promise<void> {
   const started = performance.now()
   const dbPath = resolveEventStoreDbFile(directories.projectRoot)
   const erased = await eraseDeletedSessions(directories.projectRoot, (sessionIds) => state.upkeep.eraseDeletedSessionsStep(sessionIds), signal)
-  const pruned = await pruneSupersededFactsThrough(dbPath, (step) => state.upkeep.pruneSupersededStep(step.eventType, step.positions), { signal, plannedThrough, ...listeners })
+  const pruned = await pruneSupersededFactsThrough(dbPath, (step) => state.upkeep.pruneSupersededStep(step.eventType, step.positions), { signal, plannedThrough: searchedThrough, onPlanned: listeners.onSearched, onPending: listeners.onPending })
   // It writes its own record, because it is one unit of work with its own evidence.
   await sweepStagedContent(dbPath, state.upkeep, signal)
+  const examinedThrough = searchedThrough[SHARED_PROMPT_TEXT_PASS_ID]
+  const shared = await sharePromptText(dbPath, state.upkeep.sharePromptText, {
+    page: SHARED_PROMPT_TEXT_STEP, signal, onExamined: (through) => { listeners.onSearched(SHARED_PROMPT_TEXT_PASS_ID, through) }, ...(examinedThrough === undefined ? {} : { examinedThrough }),
+  })
   const { pageSize } = readEventStoreSizeStats(dbPath)
   let pagesFreed = 0
   for (;;) {
@@ -223,10 +232,12 @@ async function runIdleReclaim(
     ...erased,
     rowsDeleted: pruned.rowsDeleted,
     payloadBytesDeleted: pruned.payloadBytesDeleted,
+    promptRowsShared: shared.rows,
+    promptBytesShared: shared.bytesRemoved,
     bytesFreed: pagesFreed * pageSize,
     durationMs: Math.round(performance.now() - started),
   }
-  if (done.rowsErased > 0 || done.rowsDeleted > 0 || done.bytesFreed > 0) log.info("idle store reclaim done", done)
+  if (done.rowsErased > 0 || done.rowsDeleted > 0 || done.promptRowsShared > 0 || done.bytesFreed > 0) log.info("idle store reclaim done", done)
   else log.debug("idle store reclaim done", done)
 }
 

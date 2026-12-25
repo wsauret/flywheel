@@ -22,6 +22,7 @@ import type { ContentResolver } from "../../../infra/substrate/runtime-facts/too
 import { storedToolContentReferences } from "../../../infra/substrate/store/tool-content-hydration.js"
 import type { SessionMetadataChange } from "../../session/manager.js"
 import type { StagedContentWriter } from "../../session/persistence/storage/staged-content-sweep.js"
+import type { FactPassWriter } from "../../workspace-state/migrations/engine.js"
 import { registerHistoryCorrection, type HistoryCorrectionOutcome } from "../../session/conversation/tree/conversation-history-correction-pass.js"
 import { createProjectStateSessionManager, type ProjectStateSessionManager } from "./project-state-sessions.js"
 import { createProjectStateCommitWindow } from "./project-state-commit-window.js"
@@ -83,6 +84,8 @@ interface ProjectStateUpkeep extends StagedContentWriter {
   eraseDeletedSessionsStep(sessionIds: readonly string[]): Promise<number>
   /** Deletes one planned page of superseded rows; answers the rows deleted. */
   pruneSupersededStep(eventType: string, positions: readonly number[]): Promise<number>
+  /** Moves inline prompt text to the shared text store, one planned page at a time. */
+  readonly sharePromptText: FactPassWriter
   /** Gives at most `pages` free pages back; answers the pages freed. */
   incrementalVacuumStep(pages: number): Promise<number>
   /** Makes one conversation read corrected; answers what the owner decided. */
@@ -213,12 +216,8 @@ export function createProjectStateClient(
         throw stateReadError(result)
       }
     },
-    async pruneSupersededEvents(aggregateId, eventType) {
-      return maintenance({ kind: "maintenance.prune", aggregateId, eventType })
-    },
-    async pruneSupersededKeyedEvents(aggregateId, eventType, payloadKey) {
-      return maintenance({ kind: "maintenance.prune-keyed", aggregateId, eventType, payloadKey })
-    },
+    pruneSupersededEvents: async (aggregateId, eventType) => (await maintained({ kind: "maintenance.prune", aggregateId, eventType }, "maintenance")).affected,
+    pruneSupersededKeyedEvents: async (aggregateId, eventType, payloadKey) => (await maintained({ kind: "maintenance.prune-keyed", aggregateId, eventType, payloadKey }, "maintenance")).affected,
     async putInFlight(sessionId, kind, key, payload) {
       requireStored(await writeSettlement("append", { sessionId, events: [], inFlight: [{ op: "put", kind, key, payload }] }))
     },
@@ -285,10 +284,11 @@ export function createProjectStateClient(
     return result.outcome
   }
 
-  async function maintenance(operation: Exclude<Extract<ProjectStateControlOperation, { kind: `maintenance.${string}` }>, { kind: "maintenance.live-stagers" | "maintenance.remove-staged" }>): Promise<number> {
+  /** The answer of one maintenance write, which has the kind `expected`. */
+  async function maintained<Kind extends MaintenanceResultKind>(operation: Extract<ProjectStateControlOperation, { kind: `maintenance.${string}` }>, expected: Kind) {
     const result = await request("control", operation)
-    if (result.kind !== "maintenance") throw stateWriteError(result, "maintenance")
-    return result.affected
+    if (!isResultOf(result, expected)) throw stateWriteError(result, expected)
+    return result
   }
 
   transport.onResponse((frame) => {
@@ -523,18 +523,14 @@ export function createProjectStateClient(
     sessions,
     writer,
     upkeep: {
-      eraseDeletedSessionsStep: (sessionIds) => maintenance({ kind: "maintenance.erase-deleted", sessionIds }),
-      pruneSupersededStep: (eventType, positions) => maintenance({ kind: "maintenance.prune-superseded", eventType, positions }),
-      incrementalVacuumStep: (pages) => maintenance({ kind: "maintenance.incremental-vacuum", pages }),
-      async liveContentStagers() {
-        const result = await request("control", { kind: "maintenance.live-stagers" })
-        if (result.kind !== "live-stagers") throw stateWriteError(result, "live-stagers")
-        return result.live
-      },
-      async removeStagedContentStep(nodes) {
-        const result = await request("control", { kind: "maintenance.remove-staged", nodes })
-        if (result.kind !== "content-removed") throw stateWriteError(result, "content-removed")
-        return result.removed
+      eraseDeletedSessionsStep: async (sessionIds) => (await maintained({ kind: "maintenance.erase-deleted", sessionIds }, "maintenance")).affected,
+      pruneSupersededStep: async (eventType, positions) => (await maintained({ kind: "maintenance.prune-superseded", eventType, positions }, "maintenance")).affected,
+      incrementalVacuumStep: async (pages) => (await maintained({ kind: "maintenance.incremental-vacuum", pages }, "maintenance")).affected,
+      async liveContentStagers() { return (await maintained({ kind: "maintenance.live-stagers" }, "live-stagers")).live },
+      async removeStagedContentStep(nodes) { return (await maintained({ kind: "maintenance.remove-staged", nodes }, "content-removed")).removed },
+      sharePromptText: {
+        rewrite: async (positions) => (await maintained({ kind: "maintenance.share-text", positions }, "facts-rewritten")).rewritten,
+        settle: async (examined) => (await maintained({ kind: "maintenance.share-text-settle", examined }, "pass-settled")).settled,
       },
       correctHistory,
     },
@@ -663,7 +659,13 @@ function stateReadError(result: ProjectStateResult): Error {
   return new ProjectStateUnavailableError(`unexpected read response: ${result.kind}`)
 }
 
-function stateWriteError(result: ProjectStateResult, expected: "stored" | "maintenance" | "live-stagers" | "content-removed"): Error {
+type MaintenanceResultKind = "maintenance" | "live-stagers" | "content-removed" | "facts-rewritten" | "pass-settled"
+
+function isResultOf<Kind extends MaintenanceResultKind>(result: ProjectStateResult, kind: Kind): result is Extract<ProjectStateResult, { kind: Kind }> {
+  return result.kind === kind
+}
+
+function stateWriteError(result: ProjectStateResult, expected: "stored" | MaintenanceResultKind): Error {
   if (result.kind === "failed") return result.error
   if (result.kind === "refused") return new ProjectStateRefusedError(result.reason, result.message)
   return new ProjectStateUnavailableError(`unexpected write response: expected ${expected}, received ${result.kind}`)

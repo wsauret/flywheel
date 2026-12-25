@@ -18,6 +18,7 @@ import type { ProjectDirectories } from "../../../infra/platform/files/directory
 import type { LiveContentStagers } from "../../../infra/substrate/content-lifetime/content-holds.js"
 import type { SessionMetadataChange } from "../../session/manager.js"
 import type { RemovedContent } from "../../session/persistence/storage/staged-content-sweep.js"
+import type { RewrittenFacts } from "../../workspace-state/migrations/engine.js"
 import type { HistoryCorrectionOutcome } from "../../session/conversation/tree/conversation-history-correction-pass.js"
 import { CorruptRowSchema, fromCorruptRow, fromStateError, invariantFields, InvariantSchema, StateErrorSchema, toStateError } from "./project-state-errors.js"
 import {
@@ -91,6 +92,8 @@ export type ProjectStateResult =
   | { readonly kind: "maintenance"; readonly affected: number }
   | { readonly kind: "live-stagers"; readonly live: LiveContentStagers | null }
   | { readonly kind: "content-removed"; readonly removed: RemovedContent }
+  | { readonly kind: "facts-rewritten"; readonly rewritten: RewrittenFacts }
+  | { readonly kind: "pass-settled"; readonly settled: boolean }
   | { readonly kind: "session-result"; readonly result: ProjectStateSessionResult }
   | { readonly kind: "history-correction"; readonly outcome: HistoryCorrectionOutcome }
   | { readonly kind: "refused"; readonly reason: "oversize" | "pressure" | "stale-generation" | "closed-generation" | "unsafe-recovery" | "invalid"; readonly message?: string }
@@ -504,6 +507,8 @@ const WireControlOperationSchema = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("maintenance.incremental-vacuum"), pages: Positive.check(Schema.isLessThanOrEqualTo(65_536)) }),
   Schema.Struct({ kind: Schema.Literal("maintenance.live-stagers") }),
   Schema.Struct({ kind: Schema.Literal("maintenance.remove-staged"), nodes: Schema.Array(Schema.Struct({ sessionId: Schema.String, sha256: Schema.String, hold: Schema.String })).check(Schema.isMaxLength(1_000)) }),
+  Schema.Struct({ kind: Schema.Literal("maintenance.share-text"), positions: Schema.Array(Positive).check(Schema.isMaxLength(1_000)) }),
+  Schema.Struct({ kind: Schema.Literal("maintenance.share-text-settle"), examined: Natural }),
   Schema.Struct({ kind: Schema.Literal("session.control"), command: WireSessionCommand }),
   Schema.Struct({ kind: Schema.Literal("history.correct"), conversationId: Schema.NonEmptyString, sessionId: Schema.NonEmptyString }),
 ])
@@ -554,6 +559,8 @@ const ResponseSchema = Schema.Struct({
     Schema.Struct({ kind: Schema.Literal("maintenance"), affected: Natural }),
     Schema.Struct({ kind: Schema.Literal("live-stagers"), live: Schema.NullOr(Schema.Struct({ open: Schema.String, generations: Schema.Array(Positive) })) }),
     Schema.Struct({ kind: Schema.Literal("content-removed"), removed: Schema.Struct({ nodes: Natural, bytes: Natural }) }),
+    Schema.Struct({ kind: Schema.Literal("facts-rewritten"), rewritten: Schema.Struct({ rows: Natural, bytesRemoved: Schema.Int }) }),
+    Schema.Struct({ kind: Schema.Literal("pass-settled"), settled: Schema.Boolean }),
     Schema.Struct({ kind: Schema.Literal("session-result"), result: ProjectStateSessionResultSchema }),
     Schema.Struct({ kind: Schema.Literal("history-correction"), outcome: Schema.Literals(["clean", "corrected", "unclassified", "failed"]) }),
     Schema.Struct({ kind: Schema.Literal("refused"), reason: Schema.Literals(["oversize", "pressure", "stale-generation", "closed-generation", "unsafe-recovery", "invalid"]), message: Schema.optional(Schema.String) }),
@@ -573,5 +580,6 @@ function operationBelongsToLane(kind: string, lane: ProjectStateLane): boolean {
     || kind === "maintenance.prune" || kind === "maintenance.prune-keyed"
     || kind === "maintenance.erase-deleted" || kind === "maintenance.prune-superseded" || kind === "maintenance.incremental-vacuum"
     || kind === "maintenance.live-stagers" || kind === "maintenance.remove-staged"
+    || kind === "maintenance.share-text" || kind === "maintenance.share-text-settle"
     || kind === "session.control" || kind === "history.correct"
 }

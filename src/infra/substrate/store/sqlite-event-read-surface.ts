@@ -7,11 +7,17 @@ import { AGGREGATE_DELETED, ALL_AGGREGATES } from "./sqlite-event-store-core.js"
 import { CONTENT_HOLD_IN_FLIGHT_KIND } from "../content-lifetime/content-holds.js"
 import type { StoreReadCounter } from "../../diagnostics/store-read-counter.js"
 import { readSessionContentTextSync } from "../session-content.js"
+import { namesSharedText } from "../runtime-facts/shared-text/shared-text-facts.js"
+import { sharedTextRestorer } from "../runtime-facts/shared-text/shared-text-store.js"
 // The typed read surface is the single definition of how the event substrate is
 // read. Every store connection (writable or read-only) builds its query side
 // from here, so a SQL / ORDER-BY / index change can't silently diverge the
-// live and replay read paths. `counter` counts each fact row and content row
-// that it returns (ARCH-SUBSTRATE-058).
+// live and replay read paths. Every fact leaves here in the version that
+// readers know, with its shared text restored and verified (ARCH-SUBSTRATE-055).
+// `counter` counts each fact row and content row that it returns
+// (ARCH-SUBSTRATE-058). A fact row counts as it is stored. A shared text does
+// not count: it belongs to no session, so its reads say nothing about what the
+// history of a session still serves.
 export function createSqliteEventReadSurface(db: Database, counter?: StoreReadCounter): EventStoreReadSurface {
   interface SqlParameters { [name: string]: string | number }
 
@@ -194,10 +200,18 @@ export function createSqliteEventReadSurface(db: Database, counter?: StoreReadCo
     "select content from tool_content where session_id = $sessionId and sha256 = $sha256",
   )
 
+  const restore = sharedTextRestorer(db)
+
   function latestRow(aggregateId: string, type: string): EventRow | null {
     const row = selectLatestByAggregateAndType.get({ $aggregateId: aggregateId, $type: type })
     if (row) counter?.facts([row], true)
     return row
+  }
+
+  function latestPayload(aggregateId: string, type: string): string | null {
+    const row = latestRow(aggregateId, type)
+    if (row === null) return null
+    return namesSharedText(row) ? JSON.stringify(rowToStoredFact(row, restore).payload) : row.payload
   }
 
   function resolveToolContent(sessionId: string, sha256: string): string | null {
@@ -282,11 +296,11 @@ export function createSqliteEventReadSurface(db: Database, counter?: StoreReadCo
   }
 
   function read(query: FactQuery = {}): StoredFact[] {
-    return queryRows(query).map(rowToStoredFact)
+    return queryRows(query).map((row) => rowToStoredFact(row, restore))
   }
 
   function readTolerant(query: FactQuery = {}): Array<StoredFact | CorruptEventRowError> {
-    return queryRows(query).map(rowToStoredFactTolerant)
+    return queryRows(query).map((row) => rowToStoredFactTolerant(row, restore))
   }
 
   return {
@@ -298,11 +312,11 @@ export function createSqliteEventReadSurface(db: Database, counter?: StoreReadCo
       resolve: resolveToolContent,
       resolveSessionContent: (sessionId, reference) => readSessionContentTextSync(reference, sha256 => readSessionContentNode(sessionId, sha256)),
     },
-    readLatestPayloadByAggregateAndType: (aggregateId, type) => latestRow(aggregateId, type)?.payload ?? null,
+    readLatestPayloadByAggregateAndType: latestPayload,
     readLatestByAggregateAndTypes: (aggregateId, types) => types
       .flatMap((type) => {
         const row = latestRow(aggregateId, type)
-        return row ? [rowToStoredFact(row)] : []
+        return row ? [rowToStoredFact(row, restore)] : []
       })
       .sort((a, b) => a.position - b.position),
     currentPosition: () => selectMaxPosition.get()?.position ?? 0,

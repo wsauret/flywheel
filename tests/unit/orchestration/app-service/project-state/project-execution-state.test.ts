@@ -46,6 +46,10 @@ function fixture() {
     incrementalVacuumStep: () => { throw new Error("unexpected incremental vacuum") },
     sweepableContentOpen: () => { throw new Error("unexpected sweep of staged content") },
     removeStagedContentStep: () => { throw new Error("unexpected sweep of staged content") },
+    sharePromptText: {
+      rewrite: () => { throw new Error("unexpected move of prompt text") },
+      settle: () => { throw new Error("unexpected move of prompt text") },
+    },
     sessions,
     notifySessionChange: (change) => receiveChange?.(change),
     onStored: store.onStored,

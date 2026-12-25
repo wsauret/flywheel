@@ -12,6 +12,7 @@ import { resolveEventStoreDbFile } from "../../../../../../src/infra/platform/fi
 import { extractContent } from "../../../../../../src/infra/substrate/runtime-facts/tool-content"
 import * as debugLog from "../../../../../../src/infra/diagnostics/debug-log"
 import { formatEventSearchMatch } from "../../../../../../src/cli/events/event-search-format"
+import { promptAssembled, section } from "../../../../../helpers/shared-prompt-facts"
 
 const roots: string[] = []
 afterEach(() => {
@@ -307,6 +308,22 @@ describe("incremental event-store search", () => {
     expect(marked.fact.payload.output).toEqual(extracted.reference)
     expect(formatEventSearchMatch(marked)).toContain(`[content unavailable: ${marked.contentUnavailable}]`)
     expect(JSON.parse(formatEventSearchMatch(marked, { json: true })).contentUnavailable).toContain("is missing")
+  })
+
+  it("searches the prompt text that a fact shares, and marks the fact once the text is unavailable", () => {
+    const { baseDir, dbPath, store } = workspace()
+    store.append(promptAssembled("session", "request", section("needle")))
+    store.close()
+    const search = () => searchEvents({ baseDir, pattern: "needle|systemPromptHash", regex: true, limit: 1 }).matches[0]
+    const found = search()
+    expect(found?.source === "store" && found.fact.payload.systemPrompt).toBe(section("needle"))
+    const db = new Database(dbPath)
+    db.run("delete from shared_content")
+    db.close()
+    const marked = search()
+    if (marked?.source !== "store") throw new Error("expected the stored fact")
+    expect(marked.contentUnavailable).toContain("is missing")
+    expect(marked.fact.payload.systemPrompt).toEqual([{ shared: expect.any(String), bytes: Buffer.byteLength(section("needle")) }])
   })
 
   it("keeps primary-key payload reads in the identity iterator's initial view", () => {

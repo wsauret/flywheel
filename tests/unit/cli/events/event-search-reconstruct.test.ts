@@ -1,5 +1,6 @@
 import { mkdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
+import { Database } from "bun:sqlite"
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test"
 import { runEventSearch } from "../../../../src/cli/events/event-search"
 import { formatReconstruction } from "../../../../src/cli/events/event-search-format"
@@ -11,8 +12,10 @@ import { resolveDebugLogDirectory } from "../../../../src/infra/diagnostics/debu
 import { appendProviderRequestFacts, auditTool, providerRequestFacts } from "../../orchestration/session/_provider-request-audit-fixtures"
 import { buildSessionContext } from "../../../../src/orchestration/session/conversation/tree/conversation-tree-context"
 import { createConversationTree } from "../../../../src/orchestration/session/conversation/tree/conversation-tree-handle"
+import { sharedPromptTextWriter, sharePromptText } from "../../../../src/orchestration/workspace-state/migrations/shared-prompt-text"
 import { prepareWorkspaceState } from "../../../../src/orchestration/workspace-state/workspace-state"
 import { temporaryDirectories, testDirectories } from "../../../helpers/directories"
+import { section, SEPARATOR, storeInline } from "../../../helpers/shared-prompt-facts"
 
 const temporaryDirectory = temporaryDirectories()
 let tmpDir: string
@@ -54,6 +57,8 @@ async function recordFirstOfTurnRequest(
   sessionId: string,
   conversationId: string,
   auditAggregate: "session" | "workflow" = "session",
+  systemPrompt = "be helpful",
+  offered = tools,
 ): Promise<string> {
   const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
   const tree = await createConversationTree({ conversationId, sessionId, store: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store) })
@@ -68,11 +73,11 @@ async function recordFirstOfTurnRequest(
   const requestId = await appendProviderRequestFacts(auditStore, sessionId, {
     requestId: crypto.randomUUID(),
     identity: { providerSessionKey: conversationId, conversationId }, turn: 1, promptKind: "chat",
-    systemPrompt: "be helpful",
+    systemPrompt,
     messages: context.messages,
     messageCount: context.messages.length,
     estimatedContextTokens: 10, contextWindow: 200_000,
-    tools, omittedTools: [],
+    tools: offered, omittedTools: [],
     attemptStaticTokens: 1, interactionProfileId: "default",
     model: "m", accessProvider: "anthropic_api", modelFamily: "anthropic",
     treeLeafEntryId: leafEntryId,
@@ -145,6 +150,43 @@ describe("events search --reconstruct", () => {
     const requestId = await recordFirstOfTurnRequest(sessionId, "conv-cli-recon-workflow", "workflow")
 
     expect(JSON.parse((await reconstruct(sessionId, requestId, "--json")).out)).toMatchObject({ kind: "reconstructed", verified: true, systemPrompt: "be helpful", tools })
+  })
+
+  test("verifies a request whose prompt and tools the store shares, also after the conversion of older rows", async () => {
+    const sessionId = "cli-recon-shared"
+    const systemPrompt = [section("stable"), section("session")].join(SEPARATOR)
+    const offered = [auditTool("read", section("Read"))]
+    const requestId = await recordFirstOfTurnRequest(sessionId, "conv-cli-recon-shared", "session", systemPrompt, offered)
+    const dbFile = resolveEventStoreDbFile(tmpDir)
+    const stored = () => {
+      using db = new Database(dbFile, { readonly: true })
+      return db.query("select type, version from event where type in ('prompt.assembled', 'tool_surface.selected') order by type").all()
+    }
+    const shared = [{ type: "prompt.assembled", version: 6 }, { type: "tool_surface.selected", version: 6 }]
+    const request = { requestId, kind: "reconstructed", verified: true, systemPrompt, tools: offered }
+    const reconstructed = async () => JSON.parse((await reconstruct(sessionId, requestId, "--json")).out)
+    expect(stored()).toEqual(shared)
+    expect(await reconstructed()).toMatchObject(request)
+
+    const store = createSqliteEventStore(dbFile)
+    const inline = store.read({ types: ["prompt.assembled", "tool_surface.selected"] })
+    store.close()
+    {
+      using db = new Database(dbFile)
+      storeInline(db, inline)
+    }
+    expect(stored()).toEqual(shared.map(({ type }) => ({ type, version: 5 })))
+    await sharePromptText(dbFile, sharedPromptTextWriter(dbFile), {})
+    expect(stored()).toEqual(shared)
+    expect(await reconstructed()).toMatchObject(request)
+
+    // A lost text is reported, never printed as an empty prompt.
+    {
+      using db = new Database(dbFile)
+      db.exec("delete from shared_content")
+    }
+    expect(await reconstruct(sessionId, requestId)).toEqual({ out: "", err: expect.stringMatching(/shared text [a-f0-9]{64} is missing/) })
+    expect(process.exitCode).toBe(1)
   })
 
   test("does not use debug logs as reconstruction state", async () => {

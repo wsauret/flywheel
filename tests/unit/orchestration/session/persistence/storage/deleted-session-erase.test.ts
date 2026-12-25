@@ -8,6 +8,7 @@ import { asAsyncEventReadSurface, type LocalSqliteEventStore } from "../../../..
 import { projectPapercutBacklog, PAPERCUT_FACT_TYPES } from "../../../../../../src/orchestration/modules/papercuts/backlog.js"
 import { createWorkflowRunReader } from "../../../../../../src/orchestration/modules/workflows/runs/run-record.js"
 import { workflowRunWriter } from "../../../../../../src/orchestration/module-contract/module-catalog.js"
+import { promptContextOpening } from "../../../../../../src/orchestration/session/conversation-records/conversation-prompt-baseline.js"
 import { createSessionManager } from "../../../../../../src/orchestration/session/manager.js"
 import { buildSessionMetadataAppend } from "../../../../../../src/orchestration/session/metadata/catalog/session-metadata-store.js"
 import { heldSessionLineage, sessionSubtree } from "../../../../../../src/orchestration/session/metadata/catalog/session-subtree.js"
@@ -18,6 +19,11 @@ import { createSubagentParentRuns } from "../../../../../../src/orchestration/mo
 import { buildSubagentCompleted } from "../../../../../../src/orchestration/modules/subagents/history/subagent-run-fact-writers.js"
 import { migrateCompletions, migrateRunRecords } from "../../../../../../src/orchestration/modules/subagents/migrations/run-records.js"
 import { appendUsage } from "../../../modules/subagents/_subagent-usage-fixture.js"
+import { planSessionContent } from "../../../../../../src/infra/substrate/session-content.js"
+import { releaseOneSharedText } from "../../../../../../src/infra/substrate/runtime-facts/shared-text/shared-text-store.js"
+import { createSqliteEventInserter } from "../../../../../../src/infra/substrate/store/sqlite-event-store-core.js"
+import { promptFixed, section, sharedTextOf } from "../../../../../helpers/shared-prompt-facts.js"
+import { countStatementWork } from "../../../../../helpers/statement-work.js"
 
 afterEach(cleanupTmpRoot)
 
@@ -265,6 +271,92 @@ describe("the erase of deleted chats", () => {
     expect(planDeletedSessionErase(root)).toEqual(["old"])
     await eraseDeletedSessions(root, (ids) => eraseDeletedSessionsStep(dbPath, ids))
     expect(rows(dbPath).filter(({ sessionId }) => sessionId === "old").map(({ type }) => type)).toEqual(["session.deleted"])
+  })
+
+  describe("of text that sessions share", () => {
+    const shared = section("shared")
+    const named = (dbPath: string) => query(dbPath, sharedTextOf)
+    const contentOf = (dbPath: string, sessionId: string) => query(dbPath, (db) => ({
+      holds: db.query("select * from in_flight where session_id = ?").all(sessionId),
+      nodes: db.query("select * from tool_content where session_id = ?").all(sessionId),
+    }))
+    const fixedTexts = (store: LocalSqliteEventStore, sessionId: string) => JSON.parse(store.readLatestPayloadByAggregateAndType(`session:${sessionId}`, "conversation.prompt.fixed") ?? "").parts.map(({ text }: { text: string }) => text)
+
+    test("takes the session's names and the texts that no other session names, leaves the held content of a living chat alone, and the last erase takes the rest", async () => {
+      const p = await project()
+      const context = [{ kind: "user" as const, content: "independent fork" }]
+      p.store.append(promptFixed(p.kept.chat, [shared, section(p.kept.chat)]))
+      const prompt = promptFixed(p.doomed.chat, [shared, section("source")])
+      p.store.append({ ...prompt, payload: { ...prompt.payload, opening: promptContextOpening(context) } })
+      // The fork takes the prompt of its source, so it names the same texts.
+      const fork = await p.manager.createChatFromContext(p.doomed.chat, context)
+      p.store.stageSessionContentNodes(p.kept.chat, planSessionContent("staged and not named yet").nodes)
+      const held = contentOf(p.dbPath, p.kept.chat)
+      expect(held).toMatchObject({ holds: { length: 1 }, nodes: { length: 1 } })
+      const before = named(p.dbPath)
+      await finalizeTestSessionDeletion(p.manager, p.doomed.chat)
+      expect(named(p.dbPath)).toEqual(before)
+
+      let steps = 0
+      await eraseDeletedSessions(p.root, (ids) => {
+        steps += 1
+        const erased = eraseDeletedSessionsStep(p.dbPath, ids, 0)
+        // A reader between two steps finds each text that a fact still names.
+        p.store.read({})
+        return erased
+      })
+      expect(steps).toBeGreaterThan(2)
+      expect(named(p.dbPath)).toEqual({ ...before, names: before.names.filter(([id]) => id !== p.doomed.chat) })
+      expect(contentOf(p.dbPath, p.kept.chat)).toEqual(held)
+      expect(fixedTexts(p.store, fork)).toEqual([shared, section("source")])
+      expect(fixedTexts(p.store, p.kept.chat)).toEqual([shared, section(p.kept.chat)])
+
+      await finalizeTestSessionDeletion(p.manager, fork)
+      await eraseDeletedSessions(p.root, (ids) => eraseDeletedSessionsStep(p.dbPath, ids))
+      expect(named(p.dbPath)).toEqual({ texts: [shared, section(p.kept.chat)], names: before.names.filter(([id]) => id === p.kept.chat), unnamed: 0 })
+
+      await finalizeTestSessionDeletion(p.manager, p.kept.chat)
+      p.store.append({ aggregateId: "project:papercuts", sessionId: "later", timestamp: 1, type: "test.later", version: 1, actor: "agent", payload: {} })
+      await eraseDeletedSessions(p.root, (ids) => eraseDeletedSessionsStep(p.dbPath, ids))
+      expect(named(p.dbPath)).toEqual({ texts: [], names: [], unnamed: 0 })
+    })
+
+    test("takes the names of a session whose facts are all gone, which a cut run can leave", async () => {
+      const p = await project()
+      p.store.append(promptFixed(p.doomed.chat, [shared]))
+      await finalizeTestSessionDeletion(p.manager, p.doomed.chat)
+      p.store.append({ aggregateId: "project:papercuts", sessionId: "later", timestamp: 1, type: "test.later", version: 1, actor: "agent", payload: {} })
+      await eraseDeletedSessions(p.root, (ids) => eraseDeletedSessionsStep(p.dbPath, ids))
+      // A write that settled after the erase, and the run that took its one fact and no name.
+      p.store.append(promptFixed(p.doomed.chat, [shared]))
+      p.store.append({ aggregateId: "project:papercuts", sessionId: "later", timestamp: 1, type: "test.later", version: 1, actor: "agent", payload: {} })
+      expect(eraseDeletedSessionsStep(p.dbPath, [p.doomed.chat], 0)).toBe(1)
+      expect(p.store.read({ sessionId: p.doomed.chat, types: ["conversation.prompt.fixed"] })).toEqual([])
+      expect(named(p.dbPath).names).toEqual([[p.doomed.chat, shared]])
+
+      expect(planDeletedSessionErase(p.root)).toEqual([p.doomed.chat])
+      await eraseDeletedSessions(p.root, (ids) => eraseDeletedSessionsStep(p.dbPath, ids))
+      expect(named(p.dbPath)).toEqual({ texts: [], names: [], unnamed: 0 })
+    })
+
+    test("does work that follows the names of the session, not the texts or names of the others", () => {
+      /** The statement work of the release of `texts` names beside `others` sessions that name the same texts. */
+      function workBeside(others: number, texts: number): number {
+        using db = new Database(":memory:")
+        const work = countStatementWork(db)
+        const inserter = createSqliteEventInserter(db)
+        const contents = Array.from({ length: texts }, (_, index) => section(`text ${index}`))
+        for (const id of ["s", ...Array.from({ length: others }, (_, index) => `other-${index}`)]) inserter.insertEventRows([{ ...promptFixed(id, [...contents, section(`${id} own`)]), id }])
+        const before = work.total
+        while (releaseOneSharedText(db, "s"));
+        const released = work.total - before
+        expect(sharedTextOf(db)).toMatchObject({ unnamed: 0, texts: { length: others === 0 ? 0 : texts + others } })
+        return released
+      }
+      const alone = workBeside(0, 3)
+      expect(workBeside(0, 6) - alone).toBe(alone - workBeside(0, 0))
+      expect(workBeside(300, 3)).toBe(alone)
+    })
   })
 
   test("the plan's reads follow the deleted sessions, not the history of the living ones", async () => {

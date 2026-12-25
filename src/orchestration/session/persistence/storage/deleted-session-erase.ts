@@ -3,6 +3,7 @@ import { resolveEventStoreDbFile } from "../../../../infra/platform/files/paths.
 import { checkoutKind } from "../../../../infra/environment/flywheel-checkout.js"
 import { CorruptEventRowError, type StoredFact } from "../../../../infra/substrate/store/event-store-types.js"
 import { factTypesOutlivingSession } from "../../../../infra/substrate/store/fact-retention-registry.js"
+import { releaseOneSharedText, sessionNamesSharedText } from "../../../../infra/substrate/runtime-facts/shared-text/shared-text-store.js"
 import { createSqliteEventReadSurface } from "../../../../infra/substrate/store/sqlite-event-read-surface.js"
 import { factRowsChanged } from "../../../../infra/substrate/store/sqlite-event-store-core.js"
 import { workflowRunOwner } from "../../../module-contract/module-catalog.js"
@@ -85,8 +86,10 @@ export function erasableSessions(db: Database) {
   return {
     isDeleted,
     settled,
-    /** Whether `id` still holds a row that an erase takes. */
-    holdsRows: (id: string): boolean => db.query<{ found: number }, { $id: string; $kept: string }>(
+    /** Whether `id` still holds a row that an erase takes: a fact, or a name on
+     *  shared text. A step can end between the last fact and the names, and a
+     *  session that wrote after its erase has no binding row left to find it by. */
+    holdsRows: (id: string): boolean => sessionNamesSharedText(db, id) || db.query<{ found: number }, { $id: string; $kept: string }>(
       "select 1 as found from event indexed by event_session_idx where session_id = $id and type not in (select value from json_each($kept)) limit 1",
     ).get({ $id: id, $kept: kept }) !== null,
     /** Whether the store's newest row is one that an erase of `id` takes. It
@@ -126,9 +129,11 @@ export function planDeletedSessionErase(projectRoot: string): readonly string[] 
  *  or whose owning chat lives, so no caller can erase a living session.
  *
  *  Rows go newest first, so a reader between two steps folds a shorter
- *  history and never a damaged one. The binding rows go last and together, so
- *  a later step can still prove whose session it is. Deletion markers, the
- *  families that outlive a session, and every sequence row stay. */
+ *  history and never a damaged one. The names on shared text go after the facts
+ *  that need the text, and a text goes with its last name (ARCH-SUBSTRATE-055).
+ *  The binding rows go last and together, so a later step can still prove
+ *  whose session it is. Deletion markers, the families that outlive a session,
+ *  and every sequence row stay. */
 export function eraseDeletedSessionsStep(dbPath: string, sessionIds: readonly string[], budgetMs = ERASE_STEP_MS): number {
   const db = openMaintenanceDb(dbPath, { readonly: false })
   if (!db) return 0
@@ -181,6 +186,10 @@ function eraseSession(db: Database, id: string, deadline: number): number {
       erased += 1
       if (performance.now() >= deadline) return erased
     }
+  }
+  while (releaseOneSharedText(db, id)) {
+    erased += 1
+    if (performance.now() >= deadline) return erased
   }
   db.query<unknown, { $id: string }>("delete from in_flight where session_id = $id").run({ $id: id })
   db.query<unknown, { $id: string; $bindings: string }>(

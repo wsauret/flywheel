@@ -93,7 +93,7 @@ export function createStorageReclaims(options: {
     const projects = options.projects()
     void projects.closeFor(projectRoot, "storage reclaim", { step: "storage-reclaim" }, () => options.maintenance.reclaim(directories))
       .catch((error: unknown): StoreReclaimResult => ({ outcome: { kind: "failed", message: errorMessage(error) } }))
-      .then(({ outcome, rebuild }) => {
+      .then(({ outcome, sharedPrompts, rebuild }) => {
         records.set(projectRoot, { outcome, at: Date.now() })
         // The person did not ask for an automatic run, and nothing they ran
         // was cut, so only the Storage status row shows it.
@@ -102,6 +102,7 @@ export function createStorageReclaims(options: {
         log.info("storage reclaim done", {
           projectRoot, trigger, outcome: outcome.kind, durationMs: Math.round(performance.now() - started),
           ...(outcome.kind === "reclaimed" ? { beforeBytes: outcome.beforeBytes, afterBytes: outcome.afterBytes, rowsDeleted: outcome.rowsDeleted } : {}),
+          ...(sharedPrompts ? { promptRowsShared: sharedPrompts.rows, promptBytesShared: sharedPrompts.bytesRemoved } : {}),
           ...rebuild,
           ...(outcome.kind === "refused" ? { reason: outcome.reason } : {}),
         })

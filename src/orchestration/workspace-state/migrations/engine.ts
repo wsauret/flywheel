@@ -26,8 +26,13 @@
  *  the next open finds its rows. A pass that finds nothing above its
  *  watermark and nothing else appended since writes nothing.
  *
+ *  A pass that no reader waits for runs in steps instead
+ *  (`runFactPassInSteps`), so it can run beside a live project: the same search
+ *  reads on its own connection, and the store's one writer rewrites one page at
+ *  a time.
+ *
  *  This module is the one migration engine. Passes that rewrite versioned
- *  facts call `migrateFactVersions`. */
+ *  facts at an open call `migrateFactVersions`. */
 
 import { Database } from "bun:sqlite"
 import * as fs from "node:fs"
@@ -39,6 +44,8 @@ import { factRetention } from "../../../infra/substrate/store/fact-retention-reg
 import { erasableSessions } from "../../session/persistence/storage/deleted-session-erase.js"
 import { Log } from "../../../infra/diagnostics/log.js"
 import type { SessionContentNodeRow } from "../../../infra/substrate/session-content.js"
+import type { SharedText } from "../../../infra/substrate/runtime-facts/shared-text/shared-text-facts.js"
+import { yieldToNextTask } from "../../../infra/process/task-scheduling.js"
 import { createSqliteEventInserter, factRowsChanged } from "../../../infra/substrate/store/sqlite-event-store-core.js"
 
 /** What one transaction rewrites: at most `rows` rows, and no further row once
@@ -49,6 +56,8 @@ interface PageBounds {
   readonly bytes: number
 }
 const PAGE: PageBounds = { rows: 10_000, bytes: 16 * 1024 * 1024 }
+/** The positions that one search query covers. */
+const SEARCH_POSITIONS = 10_000
 const BUSY_TIMEOUT_MS = 5000
 const MIGRATED_FACT_TYPE = "workspace.facts.migrated"
 const CHECKED_FACT_TYPE = "workspace.facts.checked"
@@ -110,11 +119,12 @@ export interface FactUpgrade {
    *  rebuilt actor must equal the stored actor: an upgrade that derives the
    *  actor from the payload thereby proves the row is the fact it describes,
    *  and one that cannot derive it echoes the stored actor through its own
-   *  strict parse. `sessionContentNodes` are the content trees that the new
-   *  payload references; they commit with the row. Return unreadable
+   *  strict parse. `sessionContentNodes` are the content trees and
+   *  `sharedText` the shared texts that the new payload names; they commit
+   *  with the row. `legacyText` is the payload as it is stored. Return unreadable
    *  for a family-recognized historical decode failure; its row stays
    *  immutable. Thrown errors roll back the page. */
-  readonly rebuild: (legacyPayload: EventPayload, storedActor: string) => { readonly version: number; readonly actor: string; readonly payload: EventPayload; readonly sessionContentNodes?: readonly SessionContentNodeRow[] } | { readonly kind: "unreadable" }
+  readonly rebuild: (legacyPayload: EventPayload, storedActor: string, legacyText: string) => { readonly version: number; readonly actor: string; readonly payload: EventPayload; readonly sessionContentNodes?: readonly SessionContentNodeRow[]; readonly sharedText?: readonly SharedText[] } | { readonly kind: "unreadable" }
 }
 
 /** An upgrade for a stored version whose payload the current version accepts
@@ -142,9 +152,9 @@ export function restateAs(type: string, fromVersion: number, version: number, pa
 export function unreadableWhenRefused(upgrade: FactUpgrade): FactUpgrade {
   return {
     ...upgrade,
-    rebuild: (payload, storedActor) => {
+    rebuild: (payload, storedActor, legacyText) => {
       try {
-        return upgrade.rebuild(payload, storedActor)
+        return upgrade.rebuild(payload, storedActor, legacyText)
       } catch {
         return { kind: "unreadable" }
       }
@@ -154,6 +164,22 @@ export function unreadableWhenRefused(upgrade: FactUpgrade): FactUpgrade {
 
 export interface FactMigrationResult {
   readonly repaired: number
+}
+
+/** One named rewrite of stored facts. */
+export interface FactPass {
+  readonly migrationId: string
+  readonly upgrades: readonly FactUpgrade[]
+  /** Whether the pass also rewrites the facts of a deleted chat whose deletion
+   *  settled. No reader needs those facts in their newest version, so a pass
+   *  that an open waits for leaves them. */
+  readonly rewritesDeletedChats: boolean
+}
+
+/** What a pass rewrote: how many facts, and how many bytes their payloads lost. */
+export interface RewrittenFacts {
+  readonly rows: number
+  readonly bytesRemoved: number
 }
 
 interface CandidateRow {
@@ -169,42 +195,127 @@ interface PlannedRepair extends CandidateRow {
   readonly migratedVersion: number
   readonly migratedPayload: string
   readonly sessionContentNodes: readonly SessionContentNodeRow[]
+  readonly sharedText: readonly SharedText[]
 }
 
 /** Upgrade matching rows once per migration id. Each bounded page commits atomically. */
 export function migrateFactVersions(dbFile: string, migrationId: string, upgrades: readonly FactUpgrade[], bounds: PageBounds | number = PAGE): FactMigrationResult {
   if (!fs.existsSync(dbFile)) return { repaired: 0 }
-  admitPrivateDatabaseFiles(dbFile)
-  const db = new Database(dbFile)
-  try {
-    db.exec(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}`)
+  return onStore(dbFile, (db) => {
     if (!tableExists(db, "event")) return { repaired: 0 }
+    const pass: FactPass = { migrationId, upgrades, rewritesDeletedChats: false }
     const page = typeof bounds === "number" ? { ...PAGE, rows: bounds } : bounds
     let examined = checkedThrough(db, migrationId)
     // Nothing appended since the pass last looked: no scan, no write lock.
     // This is the usual open, so it stays a single read.
     let head = headPosition(db)
     if (head <= examined) return { repaired: 0 }
-    const families = Map.groupBy(upgrades, ({ type }) => type)
     let repaired = 0
     for (;;) {
-      for (const positions of candidatePages(db, families, examined, head, page)) {
-        repaired += migratePage(db, migrationId, upgrades, positions)
+      for (const { positions } of candidatePages(db, upgrades, examined, head, page)) {
+        if (positions.length > 0) repaired += migratePage(db, pass, positions).rows
       }
       if (settlePass(db, migrationId, head)) return { repaired }
       examined = head
       head = headPosition(db)
     }
+  })
+}
+
+function onStore<T>(dbFile: string, work: (db: Database) => T): T {
+  admitPrivateDatabaseFiles(dbFile)
+  const db = new Database(dbFile)
+  try {
+    db.exec(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}`)
+    return work(db)
   } finally {
     db.close()
   }
 }
 
+/** What runs the writes of a stepped pass: the state Worker beside a live
+ *  project, or the caller itself where it owns the store alone. */
+export interface FactPassWriter {
+  /** One `rewriteFactPage`. */
+  rewrite(positions: readonly number[]): Promise<RewrittenFacts>
+  /** One `settleFactPass`. */
+  settle(examined: number): Promise<boolean>
+}
+
+/** How one run of a stepped pass is bounded and cut. */
+export interface FactPassRun {
+  /** What one step rewrites. */
+  readonly page?: PageBounds
+  /** An aborted run stops before its next step. */
+  readonly signal?: AbortSignal
+  /** The position that `onExamined` last told the caller, so that a run which
+   *  work cut goes on where it stopped. */
+  readonly examinedThrough?: number
+  readonly onExamined?: (through: number) => void
+}
+
+/** Runs a pass that no reader waits for. The search reads on a read-only
+ *  connection of its own, and each step waits for the one before it, so a write
+ *  that arrives meanwhile waits for one step at most. The watermark moves only
+ *  when more than `SEARCH_POSITIONS` lie above it, because one more search costs
+ *  less than the write that would save it. */
+export async function runFactPassInSteps(dbFile: string, migrationId: string, upgrades: readonly FactUpgrade[], writer: FactPassWriter, run: FactPassRun): Promise<RewrittenFacts> {
+  run.signal?.throwIfAborted()
+  const db = new Database(dbFile, { readonly: true })
+  try {
+    db.exec(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}`)
+    const watermark = checkedThrough(db, migrationId)
+    let examined = Math.max(watermark, run.examinedThrough ?? 0)
+    let rows = 0
+    let bytesRemoved = 0
+    for (let head = headPosition(db); head > examined; head = headPosition(db)) {
+      for (const { positions, through } of candidatePages(db, upgrades, examined, head, run.page ?? PAGE)) {
+        run.signal?.throwIfAborted()
+        if (positions.length > 0) {
+          const rewritten = await writer.rewrite(positions)
+          rows += rewritten.rows
+          bytesRemoved += rewritten.bytesRemoved
+        } else await yieldToNextTask()
+        run.onExamined?.(through)
+      }
+      run.signal?.throwIfAborted()
+      if (head - watermark <= SEARCH_POSITIONS || await writer.settle(head)) break
+      examined = head
+    }
+    return { rows, bytesRemoved }
+  } finally {
+    db.close()
+  }
+}
+
+/** One step of a pass, run by the store's writer: rewrites those of the named rows that the pass still finds, in one
+ *  transaction. */
+export function rewriteFactPage(dbFile: string, pass: FactPass, positions: readonly number[]): RewrittenFacts {
+  return onStore(dbFile, (db) => migratePage(db, pass, positions))
+}
+
+/** Moves the watermark of a pass to the head, run by the store's writer. False,
+ *  and nothing written, when a fact above `examined` was stored since. */
+export function settleFactPass(dbFile: string, migrationId: string, examined: number): boolean {
+  return onStore(dbFile, (db) => settlePass(db, migrationId, examined))
+}
+
+/** One page of candidates, and the position through which every candidate is in
+ *  this page or in one before it. */
+interface CandidatePage {
+  readonly positions: readonly number[]
+  readonly through: number
+}
+
 /** Bound discovery by source positions, not matches. SQLite can otherwise
  *  rescan a sparse family's entire tail for each page of a dense family.
  *  Read only positions and sizes, closing the cursor before each write.
- *  @yields {number[]} One ordered page of positions across all matching families. */
-function* candidatePages(db: Database, families: ReadonlyMap<string, readonly FactUpgrade[]>, after: number, head: number, page: PageBounds) {
+ *  @yields {CandidatePage} One ordered page of positions across all matching
+ *  families, which its bounds or the head end, not a search: sparse candidates
+ *  of many searches are one write. Between two searches comes an empty page,
+ *  where a stepped run yields and can stop. */
+function* candidatePages(db: Database, upgrades: readonly FactUpgrade[], after: number, head: number, page: PageBounds): Generator<CandidatePage> {
+  const families = Map.groupBy(upgrades, ({ type }) => type)
   const parameters: (number | string)[] = []
   const ranges = [...families].map(([type, family]) => {
     parameters.push(type)
@@ -220,24 +331,26 @@ function* candidatePages(db: Database, families: ReadonlyMap<string, readonly Fa
   const select = db.query<{ position: number; bytes: number }, (string | number)[]>(`${ranges.join(" union all ")} order by position`)
   let positions: number[] = []
   let bytes = 0
-  for (let start = after; start < head; start += PAGE.rows) {
-    const end = Math.min(head, start + PAGE.rows)
+  for (let start = after; start < head; start += SEARCH_POSITIONS) {
+    const end = Math.min(head, start + SEARCH_POSITIONS)
     for (const row of select.all(start, end, ...parameters)) {
       if (positions.length && (positions.length >= page.rows || bytes + row.bytes > page.bytes)) {
-        yield positions
+        yield { positions, through: row.position - 1 }
         positions = []
         bytes = 0
       }
       positions.push(row.position)
       bytes += row.bytes
     }
+    const [firstPending] = positions
+    if (end < head) yield { positions: [], through: firstPending === undefined ? end : firstPending - 1 }
   }
-  if (positions.length) yield positions
+  yield { positions, through: head }
 }
 
 /** One page under the write lock: the rows as they are now, the plan, the
  *  rewrites, and the statement that proves them commit together or not at all. */
-function migratePage(db: Database, migrationId: string, family: readonly FactUpgrade[], positions: readonly number[]): number {
+function migratePage(db: Database, pass: FactPass, positions: readonly number[]): RewrittenFacts {
   return underWriteLock(db, () => {
     // The inserter supplies companion tables a released store can lack before
     // the ownership reader prepares its statements.
@@ -250,19 +363,19 @@ function migratePage(db: Database, migrationId: string, family: readonly FactUpg
       const row = select.get(position)
       if (!row) return []
       const retention = factRetention(row.type)
-      if (!(retention?.policy === "history" && retention.outlivesSession) && deletion.settled(row.session_id)) return []
-      const repair = planRepair(row, family)
+      if (!(retention?.policy === "history" && retention.outlivesSession) && !pass.rewritesDeletedChats && deletion.settled(row.session_id)) return []
+      const repair = planRepair(row, pass.upgrades)
       if (!repair || (repair.sessionContentNodes.length && deletion.isDeleted(row.session_id))) return []
       return repair
     })
-    if (planned.length === 0) return 0
+    if (planned.length === 0) return { rows: 0, bytesRemoved: 0 }
     applyRepairs(db, planned, inserter)
     recordMigration(db, {
-      migrationId,
+      migrationId: pass.migrationId,
       factTypes: [...new Set(planned.map((row) => row.type))],
       repaired: planned.length,
     })
-    return planned.length
+    return { rows: planned.length, bytesRemoved: planned.reduce((total, row) => total + Buffer.byteLength(row.payload) - Buffer.byteLength(row.migratedPayload), 0) }
   })
 }
 
@@ -293,14 +406,14 @@ function planRepair(row: CandidateRow, family: readonly FactUpgrade[]): PlannedR
   if (!upgrade) return undefined
   let payload: EventPayload
   try { payload = JSON.parse(row.payload) } catch { return undefined }
-  const migrated = upgrade.rebuild(payload, row.actor)
+  const migrated = upgrade.rebuild(payload, row.actor, row.payload)
   if ("kind" in migrated) return undefined
   if (migrated.actor !== row.actor) {
     throw new Error(`${row.type} fact at position ${row.position} has actor "${row.actor}"; its payload implies "${migrated.actor}"`)
   }
-  const sessionContentNodes = migrated.sessionContentNodes ?? []
+  const { sessionContentNodes = [], sharedText = [] } = migrated
   const migratedPayload = migrated.payload === payload ? row.payload : JSON.stringify(migrated.payload)
-  return { ...row, migratedVersion: migrated.version, migratedPayload, sessionContentNodes }
+  return { ...row, migratedVersion: migrated.version, migratedPayload, sessionContentNodes, sharedText }
 }
 
 /** Rewrite the planned rows inside the caller's transaction. Each update
@@ -325,6 +438,7 @@ function applyRepairs(db: Database, planned: readonly PlannedRepair[], inserter:
   `)
   for (const row of planned) {
     if (row.sessionContentNodes.length) inserter.admitSessionContentNodes(row.session_id, row.sessionContentNodes)
+    inserter.admitSharedText(row.session_id, row.sharedText)
     update.run({
       $position: row.position,
       $type: row.type,

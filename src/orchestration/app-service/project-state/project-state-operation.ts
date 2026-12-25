@@ -67,6 +67,10 @@ export type ProjectStateControlOperation =
    *  staged, and the removal of one page of planned nodes. */
   | { readonly kind: "maintenance.live-stagers" }
   | { readonly kind: "maintenance.remove-staged"; readonly nodes: readonly StaleHeldNode[] }
+  /** Idle reclaim's move of inline prompt text to the shared text store: one
+   *  page of planned facts, and the end of the search through `examined`. */
+  | { readonly kind: "maintenance.share-text"; readonly positions: readonly number[] }
+  | { readonly kind: "maintenance.share-text-settle"; readonly examined: number }
   | { readonly kind: "session.control"; readonly command: ProjectStateSessionCommand }
   /** Makes one conversation read corrected before its reader reads it
    *  (ARCH-SUBSTRATE-048); startup maintenance asks it of each candidate. */

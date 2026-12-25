@@ -11,6 +11,7 @@ import type { GuardianControl, LauncherScope } from "../../../../../src/infra/pr
 import { createMaintenanceQueue } from "../../../../../src/orchestration/app-service/background/runtime-maintenance-owner.js";
 import { serveProjectStateChannel } from "../../../../../src/orchestration/app-service/project-state/project-state-channel.js";
 import { servedProjectState } from "../_served-project-state-fixture.js";
+import { promptFixed, section, sharedTextOf, storeInline } from "../../../../helpers/shared-prompt-facts.js";
 import { planSessionContent } from "../../../../../src/infra/substrate/session-content.js";
 import type { ProjectStateControlOperation } from "../../../../../src/orchestration/app-service/project-state/project-state-operation.js";
 import type { StoreUsage } from "../../../../../src/orchestration/session/persistence/storage/event-store-maintenance.js";
@@ -63,12 +64,12 @@ function maintainedProject(holdCorrection: Promise<void>, kind: "startup" | "idl
   });
   const served = { opened: 0, stopped: 0, finished: 0 };
   const reported: StoreUsage[] = [];
-  const planned: { [eventType: string]: number } = {};
+  const searched: { [search: string]: number } = {};
   const job = {
     kind,
     directories,
     onUsage: (usage: StoreUsage) => { reported.push(usage) },
-    onPlanned: (eventType: string, through: number) => { planned[eventType] = through },
+    onSearched: (search: string, through: number) => { searched[search] = through },
     onFinished: () => { served.finished++ },
     serveState: (port: MessagePort) => {
       served.opened++;
@@ -77,7 +78,7 @@ function maintainedProject(holdCorrection: Promise<void>, kind: "startup" | "idl
     },
   };
   return {
-    job, served, reported, planned, state: project.state, store: project.store, correctionEntered: correctionEntered.promise,
+    job, served, reported, searched, state: project.state, store: project.store, correctionEntered: correctionEntered.promise,
     get requests() { return project.requests.filter((request) => /^(maintenance|history)\./.test(request)); },
     close: project.close,
   };
@@ -127,7 +128,7 @@ describe("the idle reclaim job", () => {
       expect(project.reported[0]?.reclaimableBytes).toBeGreaterThanOrEqual(tailBytes);
       expect(project.reported[0]?.storeBytes).toBeGreaterThan(0);
       // The owner keeps where each family was planned through, so the next run plans only what landed since.
-      expect(project.planned["tool.execution_output.recorded"]).toBe(Math.max(...project.store.read({}).map((fact) => fact.position)));
+      expect(project.searched["tool.execution_output.recorded"]).toBe(Math.max(...project.store.read({}).map((fact) => fact.position)));
     } finally {
       await project.close();
     }
@@ -199,6 +200,43 @@ describe("the idle reclaim job after a chat was deleted", () => {
       expect(done).toEqual([expect.objectContaining({ sessionsErased: erases ? 1 : 0, rowsErased: erases ? before.length - 1 : 0, rowsDeleted: 1 })]);
       expect(project.served.finished).toBe(1);
     } finally {
+      await project.close();
+    }
+  }, WORKER_BOOT_TEST_TIMEOUT_MS);
+});
+
+describe("the idle reclaim job over prompt text of an older release", () => {
+  test("moves it to the shared store after the staged content, whose sweep leaves the texts there, and before the vacuum, and counts it in the run's record", async () => {
+    const project = maintainedProject(Promise.resolve(), "idle-reclaim");
+    const { store } = project;
+    for (const sessionId of ["one", "two"]) await store.append(promptFixed(sessionId, [section("core")]));
+    const db = new Database(resolveEventStoreDbFile(project.job.directories.projectRoot));
+    storeInline(db, store.read({}));
+    // The sweep runs beside this text and its name, which belong to the session that it sweeps. The conversion
+    // does not store them again.
+    await store.append(promptFixed("swept", [section("new")]));
+    const before = JSON.stringify(store.read({}));
+    const inFlight = planSessionContent("staged by a closed generation").nodes;
+    await project.state.execution({ kind: "generation.admit", projectId: "p", generation: 1 });
+    await project.state.execution({ kind: "execution.operation", projectId: "p", generation: 1, operation: { kind: "content.stage", sessionId: "swept", nodes: inFlight } });
+    await project.state.execution({ kind: "generation.close", projectId: "p", generation: 1 });
+    const maintenance = createMaintenanceQueue({ workerUrl: WORKER_URL, guardian: idleGuardian });
+    try {
+      const records = await forwardedRecords(async () => {
+        const handle = maintenance.project(project.job);
+        handle.admit();
+        await handle.settled;
+        await maintenance.dispose();
+      });
+      expect([...new Set(project.requests)]).toEqual(["maintenance.live-stagers", "maintenance.remove-staged", "maintenance.share-text", "maintenance.incremental-vacuum"]);
+      expect(inFlight.filter(({ sha256 }) => store.readSessionContentNode?.("swept", sha256) != null)).toEqual([]);
+      expect(sharedTextOf(db)).toEqual({ texts: ["new", "core"].map(section), names: [["one", section("core")], ["swept", section("new")], ["two", section("core")]], unnamed: 0 });
+      expect(JSON.stringify(store.read({ types: ["conversation.prompt.fixed"] }))).toBe(before);
+      expect(records.filter(({ type }) => type === "log.info").map(payloadOf).filter(({ message }) => message === "idle store reclaim done"))
+        .toEqual([expect.objectContaining({ promptRowsShared: 2, promptBytesShared: expect.any(Number) })]);
+      expect(project.searched["shared-prompt-text"]).toBe(3);
+    } finally {
+      db.close();
       await project.close();
     }
   }, WORKER_BOOT_TEST_TIMEOUT_MS);

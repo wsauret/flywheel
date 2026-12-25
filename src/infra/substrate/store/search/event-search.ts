@@ -37,10 +37,11 @@ export interface EventSearchQuery {
 
 type EventSearchSource = "store" | "log"
 
-/** A store row. `contentUnavailable` names why the fact's referenced tool
+/** A store row. `contentUnavailable` names why the fact's referenced
  *  text could not be read, for example a content row that session deletion
  *  removed while the fact stayed; the fact then keeps its stored references,
- *  whose sha256, byte count, and preview remain readable evidence. */
+ *  whose sha256 and byte count remain readable evidence, as does the preview
+ *  of a tool text. */
 type EventSearchStoreRow = { source: "store"; fact: StoredFact; contentUnavailable?: string }
 
 /** One row of the merged timeline: a durable store fact or a debug-log
@@ -256,7 +257,7 @@ function* scanStoreSource(
   }
 }
 
-/** Hydrate one fact for display. Unreadable tool text never ends the search
+/** Hydrate one fact for display. Unreadable text never ends the search
  *  (ARCH-SUBSTRATE-013): the row keeps its stored references and names why
  *  its text is unavailable. */
 function hydrateStoreRow(connection: EventSearchConnection, fact: StoredFact): EventSearchStoreRow {

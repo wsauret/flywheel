@@ -11,6 +11,8 @@ import { sessionContentReferencesIn } from "../stored-images.js"
 import { assertMutationEvidence, assertMutationFileEvidence } from "../file-mutations/mutation-evidence.js"
 import { isRecord } from "../../guards/record.js"
 import { CONTENT_HOLD_IN_FLIGHT_KIND, contentHoldPayload, createInFlightKindIndex } from "../content-lifetime/content-holds.js"
+import { shareFactText, type SharedText } from "../runtime-facts/shared-text/shared-text-facts.js"
+import { createSharedTextTables, sharedTextWriter } from "../runtime-facts/shared-text/shared-text-store.js"
 import { DebugLog } from "../../diagnostics/debug-log.js"
 
 export interface SqliteEventInsert extends GuardedEventStoreAppend {
@@ -37,7 +39,13 @@ interface SqliteEventInserter {
    *  is held already gets the new stamp. A stored node without a hold stays
    *  without one. */
   stageSessionContentNodes(sessionId: string, nodes: readonly SessionContentNodeRow[], generation?: number): void
+  /** Appends the events, and answers each fact as a reader receives it. The
+   *  row of a fact with shareable text names that text instead
+   *  (ARCH-SUBSTRATE-055), which the same commit stores. */
   insertEventRows(events: readonly SqliteEventInsert[]): StoredFact[]
+  /** Stores the texts that a rewritten fact of the session names, with the
+   *  session's name on each, in the transaction of the rewrite. */
+  admitSharedText(sessionId: string, texts: readonly SharedText[]): void
   /** In-flight recovery state written with no fact beside it, for the moment
    *  an operation begins. Retirement rides the append that records the
    *  outcome, so the fact and the state it retires land together. */
@@ -252,6 +260,7 @@ export function createSqliteEventInserter(db: Database, openId: string = crypto.
     }
   }
 
+  const admitSharedText = sharedTextWriter(db)
   const insertEvent = db.query<{ position: number }, {
     $id: string
     $aggregateId: string
@@ -350,17 +359,19 @@ export function createSqliteEventInserter(db: Database, openId: string = crypto.
     }
 
     return assigned.map(({ event, seq, payload }) => {
+      const shared = shareFactText(event, payload)
+      if (shared) admitSharedText(event.sessionId, shared.texts)
       const inserted = insertEvent.get({
         $id: event.id,
         $aggregateId: event.aggregateId,
         $seq: seq,
         $type: event.type,
-        $version: event.version,
+        $version: shared?.version ?? event.version,
         $timestamp: event.timestamp,
         $actor: event.actor,
         $sessionId: event.sessionId,
         $runId: event.runId ?? null,
-        $payload: payload,
+        $payload: shared?.payloadJson ?? payload,
       })
       if (!inserted) {
         throw new Error(
@@ -371,7 +382,7 @@ export function createSqliteEventInserter(db: Database, openId: string = crypto.
     })
   }
 
-  return { insertEventRows, writeInFlight, stageSessionContentNodes, admitSessionContentNodes }
+  return { insertEventRows, admitSharedText, writeInFlight, stageSessionContentNodes, admitSessionContentNodes }
 }
 
 /** The request id of a fact, as the request-id index keys it. A reader's
@@ -465,6 +476,7 @@ function initializeSqliteEventStore(db: Database): void {
   }
   createEventRewriteGeneration(db)
   createToolContentTable(db)
+  createSharedTextTables(db)
 }
 
 /** The `event_rewrite` aggregate of the rows that total every aggregate, and

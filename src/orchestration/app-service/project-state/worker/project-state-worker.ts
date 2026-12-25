@@ -16,6 +16,7 @@ import { runningFoldCodeIdentity } from "../../../../infra/update/distribution/r
 import { prepareWorkspaceState, type WorkspaceStatePreparation } from "../../../workspace-state/workspace-state.js"
 import type { SessionMetadataChange } from "../../../session/manager.js"
 import type { RemovedContent, StaleHeldNode } from "../../../session/persistence/storage/staged-content-sweep.js"
+import type { FactPassWriter } from "../../../workspace-state/migrations/engine.js"
 import { reportStoreReads } from "../../../session/persistence/storage/store-read-totals.js"
 import type { ProjectStateSessionsService } from "../project-state-sessions.js"
 import { projectStateComposition } from "./project-state-recovery.js"
@@ -205,6 +206,8 @@ export interface ProjectStateServicePorts {
   sweepableContentOpen(): string | null | Promise<string | null>
   /** One planned page of staged content; answers what was removed. */
   removeStagedContentStep(nodes: readonly StaleHeldNode[]): RemovedContent | Promise<RemovedContent>
+  /** Moves the inline prompt text of planned facts to the shared text store. */
+  readonly sharePromptText: FactPassWriter
   readonly sessions: ProjectStateSessionsService
   /** The one owner of this store's conversation corrections (ARCH-SUBSTRATE-048). */
   readonly historyCorrection: HistoryCorrection
@@ -298,7 +301,7 @@ export function createProjectStateService(ports: ProjectStateServicePorts) {
       /** The item, with the executor generation that stages its content. */
       const staged = (item: EventStoreWriteItem): EventStoreWriteItem =>
         requestedOperation.kind === "execution.operation" && item.sessionContentNodes ? { ...item, stagingGeneration: requestedOperation.generation } : item
-      if (isUpkeepStep(operation)) return { kind: "maintenance", affected: await upkeepStep(ports, operation) }
+      if (isUpkeepStep(operation)) return await upkeepStep(ports, operation)
       switch (operation.kind) {
         case "position.capture":
           return { kind: "position", position: reader.currentPosition() }
@@ -364,8 +367,6 @@ export function createProjectStateService(ports: ProjectStateServicePorts) {
           const open = await ports.sweepableContentOpen()
           return { kind: "live-stagers", live: open === null ? null : { open, generations: [...generations.values()] } }
         }
-        case "maintenance.remove-staged":
-          return { kind: "content-removed", removed: await ports.removeStagedContentStep(operation.nodes) }
         case "content.page":
         case "content.node":
         case "content.range":
@@ -540,6 +541,7 @@ async function createWorkerProjectStateService(init: ProjectStateWorkerInit) {
     report({ step: "interrupted-sessions" })
     gate.owe((await owners.open(init.continues)).owed)
     writerLane.admitWritesThrough(gate.admission)
+    const promptTextWriter = async () => (await import("../../../workspace-state/migrations/shared-prompt-text.js")).sharedPromptTextWriter(ownedPreparation.dbFile)
     const readReport = reportStoreReads({ counter: readCounter, reader: projectionReader, role: "state", projectRoot: init.directories.projectRoot })
     return createProjectStateService({
       reader,
@@ -559,6 +561,10 @@ async function createWorkerProjectStateService(init: ProjectStateWorkerInit) {
       sweepableContentOpen: async () => (await import("../../../session/persistence/storage/staged-content-sweep.js"))
         .admitStagedContentSweep(ownedPreparation.dbFile, ownedPreparation.generation.ifSoleOwner) ? store.openId : null,
       removeStagedContentStep: async (nodes) => (await import("../../../session/persistence/storage/staged-content-sweep.js")).removeStagedContentStep(ownedPreparation.dbFile, nodes),
+      sharePromptText: {
+        rewrite: async (positions) => (await promptTextWriter()).rewrite(positions),
+        settle: async (examined) => (await promptTextWriter()).settle(examined),
+      },
       sessions: owners.sessions,
       historyCorrection,
       onStored: store.onStored,
@@ -657,19 +663,23 @@ function pageFoldEvidence(reader: Pick<EventStoreReadSurface, "foldEvidence">, q
   return request ? { foldEvidence: reader.foldEvidence(query, request.anchorAt) } : {}
 }
 
-type UpkeepStep = Extract<ProjectStateControlOperation, { kind: "maintenance.erase-deleted" | "maintenance.prune-superseded" | "maintenance.incremental-vacuum" }>
+type UpkeepStep = Extract<ProjectStateControlOperation, { kind: "maintenance.erase-deleted" | "maintenance.prune-superseded" | "maintenance.incremental-vacuum" | "maintenance.remove-staged" | "maintenance.share-text" | "maintenance.share-text-settle" }>
 
 function isUpkeepStep(operation: { readonly kind: string }): operation is UpkeepStep {
   return operation.kind === "maintenance.erase-deleted" || operation.kind === "maintenance.prune-superseded" || operation.kind === "maintenance.incremental-vacuum"
+    || operation.kind === "maintenance.remove-staged" || operation.kind === "maintenance.share-text" || operation.kind === "maintenance.share-text-settle"
 }
 
 /** One bounded step of store upkeep, which the store's writer runs for idle
  *  reclaim. */
-function upkeepStep(ports: ProjectStateServicePorts, operation: UpkeepStep): number | Promise<number> {
+async function upkeepStep(ports: ProjectStateServicePorts, operation: UpkeepStep): Promise<ProjectStateResult> {
   switch (operation.kind) {
-    case "maintenance.erase-deleted": return ports.eraseDeletedSessionsStep(operation.sessionIds)
-    case "maintenance.prune-superseded": return ports.pruneSupersededStep(operation.eventType, operation.positions)
-    case "maintenance.incremental-vacuum": return ports.incrementalVacuumStep(operation.pages)
+    case "maintenance.erase-deleted": return { kind: "maintenance", affected: await ports.eraseDeletedSessionsStep(operation.sessionIds) }
+    case "maintenance.prune-superseded": return { kind: "maintenance", affected: await ports.pruneSupersededStep(operation.eventType, operation.positions) }
+    case "maintenance.incremental-vacuum": return { kind: "maintenance", affected: await ports.incrementalVacuumStep(operation.pages) }
+    case "maintenance.remove-staged": return { kind: "content-removed", removed: await ports.removeStagedContentStep(operation.nodes) }
+    case "maintenance.share-text": return { kind: "facts-rewritten", rewritten: await ports.sharePromptText.rewrite(operation.positions) }
+    case "maintenance.share-text-settle": return { kind: "pass-settled", settled: await ports.sharePromptText.settle(operation.examined) }
   }
 }
 

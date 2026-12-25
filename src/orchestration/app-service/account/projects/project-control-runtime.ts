@@ -202,9 +202,9 @@ export async function createProjectControlRuntime(options: ProjectControlRuntime
     // Armed once the startup job has settled, so idle reclaim never runs
     // before the store's startup upkeep.
     let idleReclaimArmed = false
-    // Each run plans the superseded rows written since the runs before it,
+    // Each run searches the facts written since the runs before it,
     // so its cost follows the change, not the store's whole history.
-    const plannedThrough: { [eventType: string]: number } = {}
+    const searchedThrough: { [search: string]: number } = {}
     let lastClientAction = Date.now()
     const idleReclaim = scope.own("idle-reclaim", createIdleStoreReclaim({
       blockers: () => runtimeBlockers(),
@@ -214,7 +214,7 @@ export async function createProjectControlRuntime(options: ProjectControlRuntime
         let finished = false
         const job = options.maintenance.project({
           kind: "idle-reclaim", directories, serveState, onUsage: storage.report, onFinished: () => { finished = true },
-          plannedThrough: { ...plannedThrough }, onPlanned: (eventType, through) => { plannedThrough[eventType] = through },
+          searchedThrough: { ...searchedThrough }, onSearched: (search, through) => { searchedThrough[search] = through },
         })
         job.admit()
         return { settled: job.settled.then(() => finished), withdraw: () => job.withdraw() }

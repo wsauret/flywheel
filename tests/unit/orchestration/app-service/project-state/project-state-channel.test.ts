@@ -152,6 +152,7 @@ function stateHarness() {
       incrementalVacuumStep: async () => 0,
       liveContentStagers: async () => null,
       removeStagedContentStep: async () => ({ nodes: 0, bytes: 0 }),
+      sharePromptText: { rewrite: async () => ({ rows: 0, bytesRemoved: 0 }), settle: async () => true },
       correctHistory: async () => "clean",
     },
     onStored(listener) {

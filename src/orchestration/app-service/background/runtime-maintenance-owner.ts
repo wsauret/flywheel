@@ -7,9 +7,9 @@ import { createBackgroundLane } from "../../../infra/diagnostics/operation-log.j
 import { serveOwnedProcessBridge, type OwnedProcessBridge } from "../../../infra/owned-process-bridge.js"
 import type { GuardianControl } from "../../../infra/process-supervisor.js"
 import { terminateWorker } from "../../../infra/process/workers/worker-termination.js"
-import type { StoreUsage, SupersededPlanBounds } from "../../session/persistence/storage/event-store-maintenance.js"
+import type { StoreUsage } from "../../session/persistence/storage/event-store-maintenance.js"
 import type { StoreReclaimResult } from "../../workspace-state/store-reclaim.js"
-import type { RuntimeMaintenanceWorkerFrame, RuntimeMaintenanceWorkerInit } from "./runtime-maintenance-worker.js"
+import type { IdleSearchBounds, RuntimeMaintenanceWorkerFrame, RuntimeMaintenanceWorkerInit } from "./runtime-maintenance-worker.js"
 
 const log = Log.create({ service: "runtime-maintenance-owner" })
 
@@ -28,10 +28,10 @@ interface ProjectMaintenanceJob {
   /** Told that the job did all its work, before it settles. A job that was
    *  withdrawn or failed settles without it. */
   readonly onFinished?: () => void
-  /** Idle reclaim's superseded-prune bounds from the project's last runs,
-   *  and the listener told each family's new bound as the run finishes it. */
-  readonly plannedThrough?: SupersededPlanBounds
-  readonly onPlanned?: (eventType: string, through: number) => void
+  /** How far idle reclaim's searches looked in the project's last runs, and
+   *  the listener told each search's new bound as the run reaches it. */
+  readonly searchedThrough?: IdleSearchBounds
+  readonly onSearched?: (search: string, through: number) => void
 }
 
 /** The handle a project composition holds on its own job. */
@@ -154,7 +154,7 @@ async function runMaintenanceWorkerJob(options: MaintenanceQueueOptions, job: Wo
     if (frame?.flywheel === "maintenance.usage" && job.kind !== "reclaim") job.onUsage?.(frame.usage)
     if (frame?.flywheel === "maintenance.finished" && job.kind !== "reclaim") job.onFinished?.()
     if (frame?.flywheel === "maintenance.reclaimed" && job.kind === "reclaim") job.onReclaimed(frame.result)
-    if (frame?.flywheel === "maintenance.planned" && job.kind !== "reclaim") job.onPlanned?.(frame.eventType, frame.through)
+    if (frame?.flywheel === "maintenance.searched" && job.kind !== "reclaim") job.onSearched?.(frame.search, frame.through)
   })
   // A Worker that fails outside its own crash handler, such as in its import,
   // is ended here, so the join below never waits for a thread that is stuck.
@@ -181,7 +181,7 @@ async function runMaintenanceWorkerJob(options: MaintenanceQueueOptions, job: Wo
       stopServingState = job.serveState(state.port1)
       const init: RuntimeMaintenanceWorkerInit = {
         flywheel: "maintenance.init", job: job.kind, directories: job.directories, ownership: ownership.port2, state: state.port2,
-        ...(job.plannedThrough === undefined ? {} : { plannedThrough: job.plannedThrough }),
+        ...(job.searchedThrough === undefined ? {} : { searchedThrough: job.searchedThrough }),
       }
       worker.postMessage(init, [ownership.port2, state.port2])
     }
@@ -201,13 +201,13 @@ async function runMaintenanceWorkerJob(options: MaintenanceQueueOptions, job: Wo
   }
 }
 
-/** A usage, plan-bound, finish, or reclaim frame of the Worker, read structurally: the Worker is
+/** A usage, search-bound, finish, or reclaim frame of the Worker, read structurally: the Worker is
  *  the same build, so its frames carry the shapes its init names. */
-function workerResultFrame(data: unknown): Extract<RuntimeMaintenanceWorkerFrame, { flywheel: "maintenance.usage" | "maintenance.finished" | "maintenance.reclaimed" | "maintenance.planned" }> | undefined {
+function workerResultFrame(data: unknown): Extract<RuntimeMaintenanceWorkerFrame, { flywheel: "maintenance.usage" | "maintenance.finished" | "maintenance.reclaimed" | "maintenance.searched" }> | undefined {
   if (typeof data !== "object" || data === null || !("flywheel" in data)) return undefined
   if (data.flywheel === "maintenance.finished") return { flywheel: "maintenance.finished" }
-  if (data.flywheel === "maintenance.planned" && "eventType" in data && typeof data.eventType === "string" && "through" in data && typeof data.through === "number") {
-    return { flywheel: "maintenance.planned", eventType: data.eventType, through: data.through }
+  if (data.flywheel === "maintenance.searched" && "search" in data && typeof data.search === "string" && "through" in data && typeof data.through === "number") {
+    return { flywheel: "maintenance.searched", search: data.search, through: data.through }
   }
   if (data.flywheel === "maintenance.usage" && "usage" in data && isStoreUsage(data.usage)) return { flywheel: "maintenance.usage", usage: data.usage }
   if (data.flywheel === "maintenance.reclaimed" && "result" in data && isReclaimResult(data.result)) return { flywheel: "maintenance.reclaimed", result: data.result }

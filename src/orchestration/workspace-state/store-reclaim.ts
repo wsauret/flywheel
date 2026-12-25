@@ -4,6 +4,8 @@ import { resolveEventStoreDbFile } from "../../infra/platform/files/paths.js"
 import { isSqliteBusyError } from "../../infra/platform/files/sqlite-durability.js"
 import { buildRequestIndex } from "../../infra/substrate/store/sqlite-event-store-core.js"
 import type { StorageReclaimOutcome } from "../../protocol/store-reclaim.js"
+import type { RewrittenFacts } from "./migrations/engine.js"
+import { sharedPromptTextWriter, sharePromptText } from "./migrations/shared-prompt-text.js"
 import { acquireProjectStateGeneration } from "./project-state-lease.js"
 import { eraseDeletedSessions, eraseDeletedSessionsStep } from "../session/persistence/storage/deleted-session-erase.js"
 import { dropOldSearchTables, pruneRetiredFactFamilies, pruneSupersededFacts, readStoreUsage, type StoreUsage } from "../session/persistence/storage/event-store-maintenance.js"
@@ -13,10 +15,12 @@ import { OLD_STORE_STAYS, rebuildEventStore, STORE_WAS_REBUILT, storeHeldElsewhe
  *  one transaction, and so the size of the WAL, not anybody's wait. */
 const EXCLUSIVE_ERASE_STEP_MS = 1_000
 
-/** One run's outcome, which the clients show, and what its rebuild did, which
- *  only the service's record of the run states. */
+/** One run's outcome, which the clients show, and what only the service's
+ *  record of the run states: the facts whose prompt text moved to the shared
+ *  text store, and what the rebuild did. */
 export interface StoreReclaimResult {
   readonly outcome: StorageReclaimOutcome
+  readonly sharedPrompts?: RewrittenFacts
   readonly rebuild?: StoreRebuild
 }
 
@@ -28,9 +32,9 @@ const HELD: StoreReclaimResult = { outcome: { kind: "refused", reason: "busy", m
 /** Runs the whole reclaim on a store no runtime has open: takes the project's
  *  state generation exclusively, checks the space, erases the deleted chats,
  *  deletes the retired and the superseded rows, the content that nothing
- *  names, and the old search tables,
- *  and rebuilds the file, which also moves it to incremental auto-vacuum. It
- *  then builds the request-id index the store lacks, after the rebuild, whose
+ *  names, and the old search tables, moves inline prompt text to the shared
+ *  text store, and rebuilds the file, which also moves it to incremental
+ *  auto-vacuum. It then builds the request-id index the store lacks, after the rebuild, whose
  *  free space does not count the index. Every refusal comes before the first
  *  change: a process that holds the generation, such as a headless run, a
  *  disk without room, or a program that holds the store without a lease. A
@@ -58,10 +62,11 @@ export async function reclaimStoreExclusively(projectRoot: string, options: { re
       throw storeStepFailure("Reading the store", error, OLD_STORE_STAYS)
     }
     const rowsDeleted = await deleteUnusedRows(projectRoot, dbPath).catch((error: unknown) => { throw storeStepFailure("Deleting unused rows", error, OLD_STORE_STAYS) })
+    const sharedPrompts = await sharePromptText(dbPath, sharedPromptTextWriter(dbPath), {}).catch((error: unknown) => { throw storeStepFailure("Moving prompt text to the shared store", error, OLD_STORE_STAYS) })
     const rebuild = rebuildEventStore(flywheel, dbPath)
     storeStep("Building the request-id index", STORE_WAS_REBUILT, () => { buildRequestIndex(dbPath) })
     const afterBytes = storeStep("Reading the new size", STORE_WAS_REBUILT, () => readStoreUsage(dbPath, 0)?.storeBytes ?? 0)
-    return { outcome: { kind: "reclaimed", beforeBytes: usage.storeBytes, afterBytes, rowsDeleted }, rebuild }
+    return { outcome: { kind: "reclaimed", beforeBytes: usage.storeBytes, afterBytes, rowsDeleted }, sharedPrompts, rebuild }
   } finally {
     generation.release()
   }

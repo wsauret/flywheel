@@ -121,6 +121,18 @@ describe("fact migration watermark", () => {
     expect(migrateFactVersions(exact, MIGRATION_ID, [upgrade], 3)).toEqual({ repaired: 0 })
   })
 
+  it("fills one page with sparse candidates, however far apart they are", () => {
+    // One search covers 10,000 positions, so the two candidates are in different searches.
+    const dbFile = makeDbFile()
+    appendProbes(dbFile, 1, 1)
+    appendProbes(dbFile, 2, 2, 10_000)
+    appendProbes(dbFile, 1, 10_002)
+
+    expect(migrateFactVersions(dbFile, MIGRATION_ID, [upgrade])).toEqual({ repaired: 2 })
+    expect(rows(dbFile, "workspace.facts.migrated").map((row) => JSON.parse(row.payload).repaired)).toEqual([2])
+    expect(checked(dbFile)).toEqual([{ position: headPosition(dbFile), migrationId: MIGRATION_ID }])
+  })
+
   it("examines full unreadable pages once and repairs later candidates without a skip ledger", () => {
     const dbFile = makeDbFile()
     appendProbes(dbFile, 1, 1, 7)
@@ -128,10 +140,10 @@ describe("fact migration watermark", () => {
     const visited: unknown[] = []
     const selective: FactUpgrade = {
       ...upgrade,
-      rebuild: (payload, actor) => {
+      rebuild: (payload, actor, stored) => {
         visited.push(payload.n)
         if (visited.length > 7) throw new Error("candidate rescanned")
-        return payload.n === 7 ? upgrade.rebuild(payload, actor) : { kind: "unreadable" }
+        return payload.n === 7 ? upgrade.rebuild(payload, actor, stored) : { kind: "unreadable" }
       },
     }
 
@@ -164,7 +176,7 @@ describe("fact migration watermark", () => {
     const dbFile = makeDbFile()
     appendProbes(dbFile, 1, 1, 4)
     const visited: unknown[] = []
-    const marked: FactUpgrade = { ...upgrade, mark: '"n":3', rebuild: (payload, actor) => { visited.push(payload.n); return upgrade.rebuild(payload, actor) } }
+    const marked: FactUpgrade = { ...upgrade, mark: '"n":3', rebuild: (payload, actor, stored) => { visited.push(payload.n); return upgrade.rebuild(payload, actor, stored) } }
 
     expect(migrateFactVersions(dbFile, MIGRATION_ID, [marked])).toEqual({ repaired: 1 })
     expect(visited).toEqual([3])

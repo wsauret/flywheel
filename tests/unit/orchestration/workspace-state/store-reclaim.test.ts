@@ -18,6 +18,7 @@ import { createSqliteEventStore } from "../../../../src/infra/substrate/store/sq
 import { withEventStore } from "../../../../src/infra/substrate/store/with-event-store.js"
 import { createSessionManager } from "../../../../src/orchestration/session/manager.js"
 import { finalizeTestSessionDeletion } from "../session/_session-manager-fixtures.js"
+import { promptFixed, section, sharedTextOf, storeInline } from "../../../helpers/shared-prompt-facts.js"
 import { POSIX_FILE_MODES } from "../../../helpers/posix-modes.js"
 import { canonicalTestDirectory, temporaryDirectories, testDirectories } from "../../../helpers/directories.js"
 
@@ -143,6 +144,36 @@ describe("the rebuild", () => {
     expect(db.query("select name from sqlite_master where name like 'conversation_recall_fts%'").all()).toEqual([])
     expect(db.query("select sha256 from tool_content").all()).toEqual([])
     expect(hasRequestIndex(db)).toBe(true)
+  })
+
+  test("moves inline prompt text to the shared store before the copy, which holds both of its tables, and the collection of unnamed content leaves them", async () => {
+    const { projectRoot, dbPath } = olderProject()
+    const promptsOf = () => withEventStore(projectRoot, (store) => JSON.stringify(store.read({ types: ["conversation.prompt.fixed"] })))
+    await withEventStore(projectRoot, (store) => {
+      for (const sessionId of ["one", "two"]) store.append(promptFixed(sessionId, [section("core"), section(sessionId)]))
+      using db = new Database(dbPath)
+      storeInline(db, store.read({ types: ["conversation.prompt.fixed"] }))
+      // The collection runs beside this text and its name, which belong to the session of the unnamed node. The
+      // conversion does not store them again.
+      store.append(promptFixed("kept", [section("new")]))
+    })
+    const stored = () => {
+      using db = new Database(dbPath, { readonly: true })
+      return { ...sharedTextOf(db), content: db.query("select sha256 from tool_content").all() }
+    }
+    const before = await promptsOf()
+    expect(stored()).toMatchObject({ names: [["kept", section("new")]], content: { length: 1 } })
+    const { outcome, sharedPrompts } = await reclaimStoreExclusively(projectRoot)
+    expect(outcome).toMatchObject({ kind: "reclaimed", rowsDeleted: 4 })
+    expect(sharedPrompts).toMatchObject({ rows: 2 })
+    const shared = { texts: ["new", "core", "one", "two"].map(section), names: [["kept", section("new")], ["one", section("core")], ["one", section("one")], ["two", section("core")], ["two", section("two")]], unnamed: 0, content: [] }
+    expect(stored()).toEqual(shared)
+    expect(await promptsOf()).toBe(before)
+
+    // The next run has nothing to move, and its copy keeps what the first one stored.
+    expect(await reclaimStoreExclusively(projectRoot)).toMatchObject({ outcome: { kind: "reclaimed" }, sharedPrompts: { rows: 0 } })
+    expect(stored()).toEqual(shared)
+    expect(await promptsOf()).toBe(before)
   })
 
   test("rebuilds a store that is in incremental mode already", async () => {

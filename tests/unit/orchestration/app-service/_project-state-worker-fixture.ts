@@ -12,6 +12,7 @@ import type { SessionMetadataChange } from "../../../../src/orchestration/sessio
 import { deleteSupersededStep, incrementalVacuumStep } from "../../../../src/orchestration/session/persistence/storage/event-store-maintenance.js"
 import { eraseDeletedSessionsStep } from "../../../../src/orchestration/session/persistence/storage/deleted-session-erase.js"
 import { removeStagedContentStep } from "../../../../src/orchestration/session/persistence/storage/staged-content-sweep.js"
+import { sharedPromptTextWriter } from "../../../../src/orchestration/workspace-state/migrations/shared-prompt-text.js"
 import { testDirectories } from "../../../helpers/directories.js"
 import { openProjectState, recoverOpenedProject, recoverOwedSessions } from "../../../helpers/project-recovery.js"
 
@@ -96,6 +97,7 @@ export async function fixture(
     incrementalVacuumStep: (pages) => incrementalVacuumStep(path, pages),
     sweepableContentOpen: () => "fixture-open",
     removeStagedContentStep: (nodes) => removeStagedContentStep(path, nodes),
+    sharePromptText: sharedPromptTextWriter(path),
     sessions,
     notifySessionChange: (change) => { for (const listener of sessionListeners) listener(change) },
     onStored: store.onStored,

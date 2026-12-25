@@ -1,6 +1,7 @@
 /** Requests that Flywheel sends outside a conversation keep the messages that no conversation holds, so each one
  *  rebuilds and verifies from the store (ARCH-CONTEXT-007). Every case runs the real sender, runner, and store over a
  *  fake model. */
+import { Database } from "bun:sqlite"
 import { expect, test } from "bun:test"
 import { mkdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
@@ -8,12 +9,15 @@ import type { ConversationMessage } from "../../../../../src/infra/providers/llm
 import type { LocalSqliteEventStore } from "../../../../../src/infra/substrate/store/event-store-types.js"
 import { asAsyncEventReadSurface, asAsyncEventWriter } from "../../../../../src/infra/substrate/store/event-store-types.js"
 import { createSqliteEventStore } from "../../../../../src/infra/substrate/store/sqlite-event-store.js"
-import type { ProviderStreamEvent } from "../../../../../src/orchestration/agent-runtime/llm/types.js"
+import { renderSystemPrompt } from "../../../../../src/orchestration/agent-runtime/llm/system-prompt-tiers.js"
+import type { ProviderStreamEvent, ToolDef } from "../../../../../src/orchestration/agent-runtime/llm/types.js"
 import { reconstructProviderRequestPrompt } from "../../../../../src/orchestration/agent-runtime/loop/provider-request-audit-reconstruction.js"
 import { generateSessionTitle } from "../../../../../src/orchestration/agent-runtime/session-title-generation.js"
+import { joinSystemPromptParts } from "../../../../../src/orchestration/agent-runtime/request/prompt/system-prompt.js"
 import type { AgentOptions } from "../../../../../src/orchestration/agent-runtime/types.js"
 import { learningChatHost } from "../../../../../src/orchestration/modules/learning/review/chat-review.js"
 import { sideQuestionHost } from "../../../../../src/orchestration/modules/side-question/host.js"
+import { readConversationPromptBaseline } from "../../../../../src/orchestration/session/conversation-records/conversation-prompt-baseline.js"
 import { loadProviderRequestAuditFromEvents } from "../../../../../src/orchestration/session/diagnostics/provider-request-audit-projection.js"
 import { createSessionFactWriter } from "../../../../../src/orchestration/session/persistence/session-fact-writer.js"
 import { testAuth, titleRoots } from "../../../../fixtures/session-title-fixtures.js"
@@ -28,18 +32,23 @@ const CHAT_MODEL = "chat-model"
 const say = (text: string): ProviderStreamEvent[] => [{ kind: "text_delta", text, blockKey: "b0" }, { kind: "done", stopReason: "end_turn" }]
 const call = (id: string, name: string, input: { [key: string]: unknown }): ProviderStreamEvent[] => [{ kind: "tool_use", toolCall: { id, name, input } }, { kind: "done", stopReason: "tool_use" }]
 
-/** A model that answers its requests with `answers` in turn, and the messages that it received. */
+/** The fields of a tool that every provider sends. */
+const toolAsSent = ({ name, description, input_schema }: Pick<ToolDef, "name" | "description" | "input_schema">) => ({ name, description, input_schema })
+
+/** A model that answers its requests with `answers` in turn, the messages that it received, and the instructions that came with them. */
 function fakeModel(answers: ProviderStreamEvent[][]) {
   const received: ConversationMessage[][] = []
+  const instructions: { systemPrompt: string; tools: string }[] = []
   const client = async (model: string) => asModelClient({
     // The check of a new skill sends every bundled skill, and one byte counts as one token before it is sent.
     ...fakeAttempt("openai_api", model), contextLimit: 2_000_000,
     async *streamWithTools(options) {
       received.push([...options.messages])
+      instructions.push({ systemPrompt: renderSystemPrompt(options.systemPrompt), tools: JSON.stringify(options.tools.map(toolAsSent)) })
       yield* answers[received.length - 1] ?? say("done")
     },
   })
-  return { client, received }
+  return { client, received, instructions }
 }
 
 /** Rebuilds every request that `aggregateId` recorded, in the order that they were sent. */
@@ -49,7 +58,7 @@ async function rebuild(store: LocalSqliteEventStore, aggregateId: string) {
   for (const entry of loadProviderRequestAuditFromEvents(sessionEvents)) {
     const result = await reconstructProviderRequestPrompt({ entry, store, sessionEvents })
     if (result.kind !== "reconstructed") throw new Error(result.detail)
-    requests.push({ purpose: entry.prompt?.requestPurpose, parts: entry.prompt?.messageParts ?? [], verified: result.verified, messages: result.messages })
+    requests.push({ purpose: entry.prompt?.requestPurpose, parts: entry.prompt?.messageParts ?? [], verified: result.verified, messages: result.messages, systemPrompt: result.systemPrompt, tools: result.tools })
   }
   return requests
 }
@@ -63,19 +72,20 @@ async function storedChat(seed: readonly ConversationMessage[], answers: Provide
   const directories = testDirectories(temporaryDirectory("flywheel-own-requests-"))
   const sessionId = "own-requests"
   const conversationId = "own-conversation"
-  const store = createSqliteEventStore(join(directories.projectRoot, "flywheel.sqlite"))
+  const dbFile = join(directories.projectRoot, "flywheel.sqlite")
+  const store = createSqliteEventStore(dbFile)
   const reader = asAsyncEventReadSurface(store)
   const writer = asAsyncEventWriter(store)
-  const { client, received } = fakeModel(answers)
+  const { client, received, instructions } = fakeModel(answers)
   const capture = async () => ({ ...roleCapture([CHAT_MODEL, reviewModel]), admit: () => ({ createLLMClient: client, createAgent }) })
   const createAgent = (options: AgentOptions) => newTestRunner({ ...options, agentsMd: "", memorySnapshot: null, resolveEnvSnapshot: undefined }, client, undefined, capture)
   const { infra } = createTestChatSessionDeps({ sessionId, createAgent })
-  const { chat } = await createStoredChatSession({
+  const { chat, parked } = await createStoredChatSession({
     sessionId, conversationId, projectRoot: directories.projectRoot, reader, writer,
     seed: async (tree) => { for (const message of seed) await tree.appendMessage(message) },
     overrides: {
       ...directories, createAgent, captureProviderConnection: capture,
-      infra: { ...infra, eventStore: reader, projectionReader: reader, sessionEventWriter: createSessionFactWriter({ sessionId, writer }) },
+      infra: { ...infra, eventStore: reader, projectionReader: reader, sessionEventWriter: { ...createSessionFactWriter({ sessionId, writer }), flush: async () => ({ kind: "drained", acked: [] }) } },
       resolveRoles: async () => new Map([
         ["chat", { roleId: "chat", model: CHAT_MODEL, effort: "high" }],
         ["learning-review", { roleId: "learning-review", model: reviewModel, effort: "high" }],
@@ -84,7 +94,7 @@ async function storedChat(seed: readonly ConversationMessage[], answers: Provide
     },
   })
   return {
-    chat, store, received,
+    chat, parked, store, received, instructions, dbFile,
     requests: () => rebuild(store, `session:${sessionId}`),
     facts: () => JSON.stringify(store.read({ aggregateId: `session:${sessionId}` })),
     async review() {
@@ -154,6 +164,29 @@ test("each request of a review names the conversation or the request before it, 
     // The facts name content and hold none of it.
     expect(fixture.facts()).not.toContain("Nothing to save.")
     expect(fixture.facts()).not.toContain("A greeting.")
+  } finally {
+    await fixture.close()
+  }
+})
+
+test("requests that name shared prompt text rebuild the bytes of the prompt and the tools that the model received", async () => {
+  const fixture = await storedChat(HISTORY, [say("Again."), say("Nothing to save.")])
+  try {
+    await fixture.chat.send("And now?")
+    await fixture.parked(1)
+    await fixture.review()
+    using db = new Database(fixture.dbFile, { readonly: true })
+    expect(db.query("select distinct type, version from event where type in ('conversation.prompt.fixed', 'prompt.assembled', 'tool_surface.selected') order by type").all()).toEqual([
+      { type: "conversation.prompt.fixed", version: 2 }, { type: "prompt.assembled", version: 6 }, { type: "tool_surface.selected", version: 6 },
+    ])
+    const requests = await fixture.requests()
+    expect(requests.map(({ purpose, verified }) => ({ purpose, verified }))).toEqual([{ purpose: undefined, verified: true }, { purpose: "learning-review", verified: true }])
+    expect(requests.map(({ systemPrompt }) => systemPrompt)).toEqual(fixture.instructions.map(({ systemPrompt }) => systemPrompt))
+    // The order of the fields of a tool is part of the bytes.
+    expect(requests.map(({ tools }) => JSON.stringify(tools.map(toolAsSent)))).toEqual(fixture.instructions.map(({ tools }) => tools))
+    // A restart sends the recorded prompt again.
+    const fixed = await readConversationPromptBaseline(asAsyncEventReadSurface(fixture.store), { kind: "session", sessionId: "own-requests" }, "own-conversation")
+    expect(renderSystemPrompt(joinSystemPromptParts(fixed?.parts ?? []))).toBe(fixture.instructions[0]?.systemPrompt ?? "")
   } finally {
     await fixture.close()
   }

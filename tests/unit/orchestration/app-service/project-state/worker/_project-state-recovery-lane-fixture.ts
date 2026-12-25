@@ -103,7 +103,7 @@ export function serveRecovery({ store, manager }: ReturnType<typeof laneFixture>
     settleRecovery: gate.settle,
     appendWriteItem: (item) => gate.append(item, store.writerLane.appendWriteItem),
     pruneSupersededEvents: unexpected, pruneSupersededKeyedEvents: unexpected,
-    eraseDeletedSessionsStep: unexpected, pruneSupersededStep: unexpected, incrementalVacuumStep: unexpected, sweepableContentOpen: unexpected, removeStagedContentStep: unexpected,
+    eraseDeletedSessionsStep: unexpected, pruneSupersededStep: unexpected, incrementalVacuumStep: unexpected, sweepableContentOpen: unexpected, removeStagedContentStep: unexpected, sharePromptText: { rewrite: unexpected, settle: unexpected },
     sessions: createProjectStateSessionsService(manager),
     historyCorrection: { corrected: async () => "clean" },
     notifySessionChange: () => {},
