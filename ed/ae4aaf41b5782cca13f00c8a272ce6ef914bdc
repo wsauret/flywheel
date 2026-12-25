@@ -1,0 +1,102 @@
+docs/architecture-intent/runtime.md
+  h_4b47e9e4a8b456 83,464-469
+docs/architecture.md
+  h_4b47e9e4a8b456 109-110
+scripts/binary-entries.ts
+  h_4b47e9e4a8b456 17
+scripts/check-diagnostics-registry.ts
+  h_4b47e9e4a8b456 36,40
+scripts/check-worker-ownership.ts
+  h_4b47e9e4a8b456 57
+src/cli/account-service/serve.ts
+  h_4b47e9e4a8b456 15,320,433,469-472,548,563
+src/cli/commands/kill.ts
+  h_4b47e9e4a8b456 11-12,471
+src/infra/platform/files/descriptor-directory/descriptor-directory-contract.ts
+  h_4b47e9e4a8b456 104-108,112-119
+src/infra/platform/files/descriptor-directory/descriptor-directory-posix-errors.ts
+  h_4b47e9e4a8b456 1-29
+src/infra/platform/files/descriptor-directory/descriptor-directory-posix.ts
+  h_4b47e9e4a8b456 11,13,206-210,622-625,631-636
+src/infra/platform/files/descriptor-directory/descriptor-directory-win32.ts
+  h_4b47e9e4a8b456 595-599
+src/infra/platform/files/descriptor-directory/edit-publication.ts
+  h_4b47e9e4a8b456 1-88
+src/infra/process/locks/lock-steps.ts
+  h_4b47e9e4a8b456 1-506
+src/infra/process/locks/ownership-file-lock.ts
+  h_4b47e9e4a8b456 1-2,4-15,59-60,71,75-79,86-89,91,93,98-109,111-166,170-182,195,203,245-248,251-266,268-271
+src/infra/process/locks/package-directory-lock.ts
+  h_4b47e9e4a8b456 15,71,89,102
+src/infra/process/locks/publication-host.ts
+  h_4b47e9e4a8b456 1-127
+src/infra/process/locks/publication-steps.ts
+  h_4b47e9e4a8b456 1-94
+src/infra/process/locks/publication-worker.ts
+  h_4b47e9e4a8b456 1-9
+src/infra/process/workers/bounded-worker-spawner.ts
+  h_4b47e9e4a8b456 20
+src/infra/providers/auth/store/auth-profile-store.ts
+  h_4b47e9e4a8b456 108,260,396,456,501
+src/infra/providers/auth/store/locked-json-store.ts
+  h_4b47e9e4a8b456 14,137,139,158
+src/infra/update/distribution/source-snapshot.ts
+  h_4b47e9e4a8b456 54-55,313,434,692
+src/infra/update/service-start-record.ts
+  h_4b47e9e4a8b456 42,248
+src/orchestration/agent-runtime/tools/file-edits/file-edit-operation.ts
+  h_4b47e9e4a8b456 4,7,29-32,246,248,252,271-275,277-279
+src/orchestration/agent-runtime/tools/file-edits/retained-file-edit-host.ts
+  h_4b47e9e4a8b456 1,3-4,7-8,34,142-147,149-152,158
+src/orchestration/app-service/account/web-serving/token-auth.ts
+  h_4b47e9e4a8b456 42
+src/orchestration/app-service/executor/execution/project-executor-main.ts
+  h_4b47e9e4a8b456 11,94,249-251,292-293
+src/orchestration/config/config-file.ts
+  h_4b47e9e4a8b456 24-25,179
+src/orchestration/modules/learning/memory-store.ts
+  h_4b47e9e4a8b456 34,317-319,322,325-326,352,451
+src/orchestration/modules/learning/migrations/markdown-memory.ts
+  h_4b47e9e4a8b456 8-9,53
+src/orchestration/modules/provider-claude-agent-sdk/engine/transcript.ts
+  h_4b47e9e4a8b456 6,333,394
+src/orchestration/modules/provider-google-antigravity/engine/engine-process.ts
+  h_4b47e9e4a8b456 163
+src/orchestration/workspace-state/project-state-lease.ts
+  h_4b47e9e4a8b456 2-3,71,76,92
+src/workflows/definitions/override-baselines.ts
+  h_4b47e9e4a8b456 73,166
+tests/unit/cli/account-service/serve.test.ts
+  h_4b47e9e4a8b456 22,357-361,391-394
+tests/unit/infra/process/locks/publication-host.test.ts
+  h_4b47e9e4a8b456 1-372
+tests/unit/infra/providers/auth/auth-lock.test.ts
+  h_4b47e9e4a8b456 17,23,95-96,105,107,127,154,268,305,358,378
+tests/unit/orchestration/agent-runtime/tools/edit/file-edit-operation.test.ts
+  h_4b47e9e4a8b456 6-8,25-26,45,47,197,224-239,259,293,306-346,357,359
+tests/unit/orchestration/agent-runtime/tools/retained-file-edit-host.test.ts
+  h_4b47e9e4a8b456 6-8,23,37,48,59,73,86,104,129,147,162,173,185,189-194,196-197,199-200,202-216
+tests/unit/orchestration/app-service/account/projects/project-serving-lane.test.ts
+  h_4b47e9e4a8b456 8-9,261
+tests/unit/orchestration/app-service/project-executor-fatal.test.ts
+  h_4b47e9e4a8b456 6,143-157
+tests/unit/orchestration/modules/learning/memory-store.test.ts
+  h_4b47e9e4a8b456 1,9-12,535-558
+tests/unit/orchestration/session/file-mutations/file-mutation-recovery.test.ts
+  h_4b47e9e4a8b456 275,290-292
+tests/unit/orchestration/workspace-state/workspace-state.test.ts
+  h_4b47e9e4a8b456 20-21,245
+tests/unit/workflows/definitions/override-baselines.test.ts
+  h_4b47e9e4a8b456 103
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "edae4aaf41b5782cca13f00c8a272ce6ef914bdc",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
