@@ -1,0 +1,90 @@
+docs/architecture.md
+  h_4b47e9e4a8b456 230,256,279,298,310-318
+docs/terminology.md
+  h_4b47e9e4a8b456 24-25
+src/cli/events/event-maintain.ts
+  h_4b47e9e4a8b456 295,337
+src/infra/diagnostics/diagnostics-registry.ts
+  h_4b47e9e4a8b456 118-122
+src/infra/substrate/content-lifetime/content-holds.ts
+  h_4b47e9e4a8b456 1-76
+src/infra/substrate/content-lifetime/content-names.ts
+  h_4b47e9e4a8b456 1-82
+src/infra/substrate/store/event-store-types.ts
+  h_4b47e9e4a8b456 141-142,144-146,294-297
+src/infra/substrate/store/event-store-writer-lane.ts
+  h_4b47e9e4a8b456 67,77-79,199,217,244,329,343,347,354,361-362,365,380,385,408,506
+src/infra/substrate/store/sqlite-event-read-surface.ts
+  h_4b47e9e4a8b456 7,236-240,294
+src/infra/substrate/store/sqlite-event-store-core.ts
+  h_4b47e9e4a8b456 9,13,30-32,34-39,60-62,85-86,102-115,117-122,124-128,131,143,147-148,151-152,156,158,160,163,165-166,168,173,218,220-221,312-314,325-329,331,334-335,338,562
+src/infra/substrate/store/sqlite-event-store.ts
+  h_4b47e9e4a8b456 47-49,83,107,143,151,312,445
+src/orchestration/app-service/background/runtime-maintenance-worker.ts
+  h_4b47e9e4a8b456 15,27-29,191-192,210-211
+src/orchestration/app-service/project-state/project-state-channel.ts
+  h_4b47e9e4a8b456 153,236
+src/orchestration/app-service/project-state/project-state-client.ts
+  h_4b47e9e4a8b456 24,80,166-173,288,529-538,666
+src/orchestration/app-service/project-state/project-state-content-staging.ts
+  h_4b47e9e4a8b456 8-10,20-22,28,36
+src/orchestration/app-service/project-state/project-state-operation.ts
+  h_4b47e9e4a8b456 4,52-54,66-69
+src/orchestration/app-service/project-state/project-state-protocol.ts
+  h_4b47e9e4a8b456 18,20,88,92-93,496,505-506,545,555-556,571,575
+src/orchestration/app-service/project-state/worker/project-state-worker.ts
+  h_4b47e9e4a8b456 18,203-207,298-300,357,361-368,374,382,559-561
+src/orchestration/session/persistence/storage/event-store-maintenance.ts
+  h_4b47e9e4a8b456 5,171,228-229,395-396,403-406,417
+src/orchestration/session/persistence/storage/staged-content-sweep.ts
+  h_4b47e9e4a8b456 1-151
+src/orchestration/session/persistence/storage/unnamed-content-collector.ts
+  h_4b47e9e4a8b456 1-140
+src/orchestration/workspace-state/project-state-lease.ts
+  h_4b47e9e4a8b456 2,25-34,41,62,78,81-90
+src/orchestration/workspace-state/store-reclaim.ts
+  h_4b47e9e4a8b456 30-31,71-72
+src/orchestration/workspace-state/workspace-state.ts
+  h_4b47e9e4a8b456 6,22,43
+tests/helpers/in-memory-event-reader.ts
+  h_4b47e9e4a8b456 74
+tests/unit/infra/substrate/store/event-store-content-holds.test.ts
+  h_4b47e9e4a8b456 1-179
+tests/unit/orchestration/app-service/_project-state-worker-fixture.ts
+  h_4b47e9e4a8b456 14,97-98
+tests/unit/orchestration/app-service/_served-project-state-fixture.ts
+  h_4b47e9e4a8b456 11,51-52
+tests/unit/orchestration/app-service/background/runtime-maintenance-worker.test.ts
+  h_4b47e9e4a8b456 14-15,80,132-165
+tests/unit/orchestration/app-service/project-state/project-execution-state.test.ts
+  h_4b47e9e4a8b456 47-48
+tests/unit/orchestration/app-service/project-state/project-state-channel.test.ts
+  h_4b47e9e4a8b456 153-154
+tests/unit/orchestration/app-service/project-state/project-state-client.test.ts
+  h_4b47e9e4a8b456 16,43-60
+tests/unit/orchestration/app-service/project-state/worker/_project-state-recovery-lane-fixture.ts
+  h_4b47e9e4a8b456 106
+tests/unit/orchestration/chat/_chat-session-agent-runtime-fixtures.ts
+  h_4b47e9e4a8b456 259
+tests/unit/orchestration/session/_session-change-fixtures.ts
+  h_4b47e9e4a8b456 57
+tests/unit/orchestration/session/persistence/storage/event-store-maintenance.test.ts
+  h_4b47e9e4a8b456 1,10-11,94-96,182-200,204-209,213-245,426-437
+tests/unit/orchestration/session/persistence/storage/staged-content-sweep.test.ts
+  h_4b47e9e4a8b456 1-227
+tests/unit/orchestration/workspace-state/store-reclaim.test.ts
+  h_4b47e9e4a8b456 10,60-61,63-64,84-86,124,144
+tests/unit/orchestration/workspace-state/workspace-state.test.ts
+  h_4b47e9e4a8b456 19-20,232-255
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "8d29e4a834ddf9073b3127aa9e2fa7994d3b46d9",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
