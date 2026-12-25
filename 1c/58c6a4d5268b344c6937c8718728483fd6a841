@@ -1,0 +1,40 @@
+docs/architecture-intent/runtime.md
+  h_4b47e9e4a8b456 152,156-161
+docs/architecture.md
+  h_4b47e9e4a8b456 372
+scripts/check-worker-ownership.ts
+  h_4b47e9e4a8b456 56
+src/cli/account-service/serve.ts
+  h_4b47e9e4a8b456 20,109-111,258,319,467-469,560-561
+src/infra/process/container/event-loop-priority.ts
+  h_4b47e9e4a8b456 8,12
+src/infra/process/workers/bounded-worker-spawner.ts
+  h_4b47e9e4a8b456 18
+src/infra/process/workers/collector-raiser.ts
+  h_4b47e9e4a8b456 1-210
+src/orchestration/app-service/executor/execution/project-executor-main.ts
+  h_4b47e9e4a8b456 11,88,247,287-288
+tests/unit/cli/account-service/_serve-fixtures.ts
+  h_4b47e9e4a8b456 95
+tests/unit/cli/account-service/serve-admission.test.ts
+  h_4b47e9e4a8b456 109-133
+tests/unit/cli/account-service/serve-client-hold.test.ts
+  h_4b47e9e4a8b456 95
+tests/unit/cli/account-service/serve.test.ts
+  h_4b47e9e4a8b456 214,321,361,402,444
+tests/unit/infra/process/workers/collector-raiser.test.ts
+  h_4b47e9e4a8b456 1-291
+tests/unit/orchestration/app-service/project-executor-fatal.test.ts
+  h_4b47e9e4a8b456 6,57,162-177
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "1c58c6a4d5268b344c6937c8718728483fd6a841",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
