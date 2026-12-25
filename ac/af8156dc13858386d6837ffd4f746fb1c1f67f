@@ -1,0 +1,18 @@
+src/orchestration/modules/provider-claude-agent-sdk/artifact/artifact-tool.ts
+  h_4b47e9e4a8b456 24-26,33-35,82-89,91,118,124,171-173,193
+tests/unit/orchestration/modules/provider-claude-agent-sdk/artifact-watch.test.ts
+  h_4b47e9e4a8b456 162-163,166
+tests/unit/orchestration/modules/provider-claude-agent-sdk/artifact.test.ts
+  h_4b47e9e4a8b456 128,131,497,501-502,517-519,525
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "acaf8156dc13858386d6837ffd4f746fb1c1f67f",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
