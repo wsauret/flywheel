@@ -64,7 +64,10 @@ export function Sheet(props: {
   let body: HTMLDivElement | undefined
   const titleId = createUniqueId()
   const origin = useContext(SheetOrigin)
-  trapFocus(() => props.suspended ? undefined : root)
+  // A memo, because each run of the trap puts this sheet on top. A run for an unchanged reading, as after a change of
+  // the window's width, would take the input from a sheet that this one opened.
+  const suspended = createMemo(() => props.suspended)
+  trapFocus(() => suspended() ? undefined : root)
   const offsets = new Map<string, number>()
   // The new page has rendered when this runs, so its saved offset applies to its own content.
   // A memo, so a page that re-renders under the same name keeps its offset.

@@ -1,26 +1,11 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { fileURLToPath } from "node:url"
-import { importBuiltModule } from "../test-support/import-built-module.js"
-import { loadSolidFixture } from "../test-support/solid-transform.js"
+import { buildMemoryHostFixture } from "../test-support/budget-render-test-loader.js"
 import { fakeRuntimeConnection } from "../test-support/runtime-connection-fixture.js"
 import type { RuntimeConnection } from "../../../src/protocol/client/runtime/connection.js"
 import { commandCatalogs, publishedCommands } from "../../../tests/helpers/command-catalog.js"
 
-const build = await Bun.build({
-  entrypoints: [fileURLToPath(new URL("app-readiness-fixture.tsx", import.meta.url))],
-  target: "bun", conditions: ["browser"],
-  plugins: [{
-    name: "app-readiness-memory",
-    setup(builder) {
-      builder.onLoad({ filter: /\.tsx$/ }, loadSolidFixture("memory-host"))
-    },
-  }],
-})
-if (!build.success) throw new Error(build.logs.map(String).join("\n"))
-const output = build.outputs.find(candidate => candidate.kind === "entry-point")
-if (!output) throw new Error("App fixture build produced no JavaScript")
-const fixture: typeof import("./app-readiness-fixture.js") = await importBuiltModule(output)
+const fixture: typeof import("./app-readiness-fixture.js") = await buildMemoryHostFixture(new URL("app-readiness-fixture.tsx", import.meta.url), { focusTrap: true })
 type Mounted = ReturnType<typeof fixture.mountAppReadiness>
 const find = (mounted: Mounted, name: string) => mounted.elements().find(node => String(node.properties.class).split(" ").includes(name))
 const settle = async () => { for (let turn = 0; turn < 12; turn++) await Promise.resolve() }

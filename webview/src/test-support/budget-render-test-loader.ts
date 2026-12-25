@@ -9,8 +9,9 @@ export function loadBudgetRenderFixture(): Promise<typeof import("./budget-rende
   return loaded
 }
 
-/** Builds a fixture entrypoint against the shared Solid memory renderer. Import failures propagate. */
-export async function buildMemoryHostFixture(entrypoint: URL) {
+/** Builds a fixture entrypoint against the shared Solid memory renderer. A sheet in it traps no focus, unless
+ *  `focusTrap` keeps the real trap. Import failures propagate. */
+export async function buildMemoryHostFixture(entrypoint: URL, { focusTrap = false }: { readonly focusTrap?: boolean } = {}) {
   const result = await Bun.build({
     entrypoints: [fileURLToPath(entrypoint)],
     target: "bun",
@@ -19,7 +20,7 @@ export async function buildMemoryHostFixture(entrypoint: URL) {
     plugins: [{
       name: "budget-memory-host",
       setup(builder) {
-        builder.onLoad({ filter: /[\\/]focus-trap\.ts$/ }, () => ({ contents: "export function trapFocus() {}", loader: "js" }))
+        if (!focusTrap) builder.onLoad({ filter: /[\\/]focus-trap\.ts$/ }, () => ({ contents: "export function trapFocus() {}", loader: "js" }))
         builder.onLoad({ filter: /\.css$/ }, () => ({ contents: "", loader: "js" }))
         builder.onLoad({ filter: /\.tsx$/ }, loadSolidFixture("memory-host"))
       },
