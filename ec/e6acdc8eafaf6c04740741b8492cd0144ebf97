@@ -1,0 +1,30 @@
+src/tui/transcript/output-blocks/tools/tool-run-block.tsx
+  h_4b47e9e4a8b456 49-51,67,129-132,136-146,152,154-156,159-164,177,182-183,195-196,219,224-230,232-244,246
+src/tui/transcript/output-window/output-window-scroll.ts
+  h_4b47e9e4a8b456 370,394-397,483,486-488
+tests/unit/tui/transcript/output-window/output-window-call-line-fold.test.tsx
+  h_4b47e9e4a8b456 144-174
+webview/src/app/transcript/blocks/blocks.tsx
+  h_4b47e9e4a8b456 1,381-383,385-390,406,409-410
+webview/src/app/transcript/blocks/tools/call-line-ownership.test.ts
+  h_4b47e9e4a8b456 165-168,173-179,191,209-214,233-306,324-325
+webview/src/app/transcript/blocks/tools/tool-group.tsx
+  h_4b47e9e4a8b456 24-25
+webview/src/app/transcript/transcript-scroll.ts
+  h_4b47e9e4a8b456 184-195,197-202,207-225,227-228
+webview/src/app/transcript/transcript.tsx
+  h_4b47e9e4a8b456 376-383,482-484
+webview/src/test-support/render-ownership-host-fixture.ts
+  h_4b47e9e4a8b456 293,312-315
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "ece6acdc8eafaf6c04740741b8492cd0144ebf97",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
