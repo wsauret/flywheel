@@ -1,0 +1,16 @@
+src/tui/hooks/foreground/background-foreground.ts
+  h_4b47e9e4a8b456 2,21-23,33-35,37-38
+tests/unit/tui/hooks/foreground/background-foreground.test.ts
+  h_4b47e9e4a8b456 7,84-93
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "5b87c4dc620677de6a5793c29e947bd6249b9d3c",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
