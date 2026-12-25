@@ -1,0 +1,20 @@
+src/orchestration/workspace-state/project-state-lease.ts
+  h_4b47e9e4a8b456 2,45-47,58-60
+src/orchestration/workspace-state/workspace-state-generation.ts
+  h_4b47e9e4a8b456 101-112
+tests/unit/cli/events/event-maintain-project-root.test.ts
+  h_4b47e9e4a8b456 16,121-137
+tests/unit/orchestration/workspace-state/workspace-state-epoch-probe.test.ts
+  h_4b47e9e4a8b456 102-142
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "f42ed4eae2ec86f694dd2d41e82d55a7c7c1270c",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
