@@ -1,0 +1,20 @@
+webview/src/app/sheets/sheet.tsx
+  h_4b47e9e4a8b456 67-70
+webview/src/test-support/budget-render-test-loader.ts
+  h_4b47e9e4a8b456 12-14,23
+webview/src/app/sheets/sheet.test.ts
+  h_4b47e9e4a8b456 1-31
+webview/src/app/app-readiness.test.ts
+  h_4b47e9e4a8b456 3,8
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "22826c7371ca676c3cf7d433bfb09e7739679a9c",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
