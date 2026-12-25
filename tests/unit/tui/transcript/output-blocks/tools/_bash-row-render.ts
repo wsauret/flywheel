@@ -40,7 +40,7 @@ export async function renderBashRow(
   },
   opts?: RenderBashRowOptions,
 ) {
-  const [{ ToolRow }, { ThemeProvider }, { ScrollPreserveProvider }, { BlockDisclosureProvider, createBlockDisclosureChannel }] = await Promise.all([
+  const [{ ToolRow }, { ThemeProvider }, { plainScroll, ScrollPreserveProvider }, { BlockDisclosureProvider, createBlockDisclosureChannel }] = await Promise.all([
     import("../../../../../../src/tui/transcript/output-blocks/tools/tool-row.js"),
     import("../../../../../../src/tui/context/theme.js"),
     import("../../../../../../src/tui/context/transcript/scroll-preserve.js"),
@@ -54,7 +54,7 @@ export async function renderBashRow(
       value: createBlockDisclosureChannel(),
       get children() {
         return createComponent(ScrollPreserveProvider, {
-          value: (fn: () => void) => fn(),
+          value: plainScroll,
           get children() {
             return createComponent(ThemeProvider, {
               mode: "dark",

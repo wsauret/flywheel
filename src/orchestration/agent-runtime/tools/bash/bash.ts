@@ -20,7 +20,7 @@ import { bashToolSurface, type BashSurfaceOptions, type FileEditToolName } from 
 import { resolveToolPath, sessionPathInput } from "../files/tool-paths.js";
 import { checkNumericRange } from "../input/numeric-input.js";
 import { isNestedToolCall } from "../../../../infra/substrate/runtime-facts/runtime-tool-records.js";
-import { boundedStringCodeModeOutput, type AdvertisedTool, type BashOperations, type BoundedStringCodeModeOutput, type RuntimeTool, type RuntimeToolInput, type ShellCommand, type ToolAdmissionContext, type ToolContext, type ToolResult } from "../types.js";
+import { boundedStringCodeModeOutput, type AdvertisedTool, type BashOperations, type BoundedStringCodeModeOutput, type DispatchedToolContext, type RuntimeTool, type RuntimeToolInput, type ShellCommand, type ToolAdmissionContext, type ToolContext, type ToolResult } from "../types.js";
 import type { RuntimePlatform } from "./bash-script.js";
 import type { ForegroundBashHold, ForegroundBashHoldController } from "../../../session/control/background-work/foreground-bash-hold.js";
 import { DEFAULT_FOREGROUND_HOLD_MS } from "../kernel-tool-deps.js";
@@ -411,7 +411,7 @@ export function createBashDefinition(options: BashAdvertisement & {
 
   return {
     ...advertisedBashTool(options),
-    async execute(input: BashInput, context: ToolContext) {
+    async execute(input: BashInput, context: DispatchedToolContext) {
       if (typeof input.command !== "string" || input.command.trim().length === 0) {
         return { content: "bash was called without a 'command' string. Provide the shell command you want to run as the 'command' parameter, after a 'summary' of what it is for, e.g. { summary: \"Run the unit tests\", command: \"bun run test\" }.", outcome: "error" };
       }
@@ -432,13 +432,17 @@ export function createBashDefinition(options: BashAdvertisement & {
       if (background && backgroundRefusal !== undefined) return unavailableInput(watch ? "watch" : "background", backgroundRefusal);
       const effectiveContext = { ...context, executionCwd: bashCommandCwd(input, context.executionCwd) };
       // The summary is never a reason to refuse a call (PI-AGENT-158): a call without a usable one runs as written.
-      // A foreground call is held from here until its result returns, so its row offers Detach for as long as it shows
-      // the call as running: a Detach before the launch moves the command as it starts, and one after its exit moves nothing.
+      // A foreground call is held from here until its row stops showing it as running, so the row offers Detach for as
+      // long as it does: a Detach before the launch moves the command as it starts, and one after its exit moves nothing.
+      // The row of a direct call ends with this result. The row of a script's call ends when the record of the result is
+      // stored, which the script's dispatcher writes after this returns, so the hold ends with that record.
       const hold = !background && context.toolUseId ? foregroundBashHold.register(context.toolUseId) : undefined;
       try {
         return await runCommandInner(input.command, normalizeShellSummary(input.summary), background, persistent ? "required" : false, effectiveContext, watch ? timeout ?? WATCH_DEFAULT_DEADLINE_SEC : timeout, input.raw_output === true, mutates, resolvedCommands.get(input), watch, hold);
       } finally {
-        hold?.cleanup();
+        const recorded = hold && context.script?.recorded;
+        if (recorded) void recorded.finally(() => { hold.cleanup(); });
+        else hold?.cleanup();
       }
     },
     async executionPolicy(input, context) {

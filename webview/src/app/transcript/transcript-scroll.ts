@@ -181,11 +181,52 @@ export function firstReaderRow(scroller: HTMLElement, rows: readonly TranscriptV
   return row && { ...row, offset: row.top - top }
 }
 
-/** The part of an open tool group that the reader is on, its heading or one of
- *  its rows, because a row that joins the group above it moves it. The group is
- *  the part's offset parent. Nothing for a row that is no group. */
-export function readerGroupPart(row: HTMLElement, viewportTop: number): HTMLElement | undefined {
-  return [...row.querySelectorAll<HTMLElement>(".tool-group > .tool-head, .tool-group > .group-body > *")].find(part => part.getBoundingClientRect().bottom > viewportTop)
+/** The layout offset, in its call, of what the reader is on there: the opened
+ *  output once the call's own row is above the view, and that row otherwise. The
+ *  own row is under the heading of the line that the call opens, or is the only
+ *  heading. A notice of the call comes between the two. Zero for a part that is
+ *  no call. */
+function readerCallOffset(call: HTMLElement | undefined, viewportTop: number): () => number {
+  const ownRow = () => [...call?.querySelectorAll<HTMLElement>(":scope > .tool-head") ?? []].at(-1)
+  const aboveView = (ownRow()?.getBoundingClientRect().bottom ?? Number.POSITIVE_INFINITY) <= viewportTop
+  const output = aboveView ? call?.querySelector<HTMLElement>(":scope > .tool-body") : undefined
+  return () => (output?.isConnected ? output : ownRow())?.offsetTop ?? 0
+}
+
+/** The layout offset, in its tool group, of the part that the reader is on: the
+ *  heading or a call, because a row that joins the group above it moves it, and
+ *  so does the heading of a line that comes or leaves. The answer follows later
+ *  layouts. A line that forms closed hides its later calls, which stay mounted
+ *  without a height, and its heading, the nearest part before them that shows,
+ *  takes their place. Zero for a row that is no group, and once the part left
+ *  the page. */
+export function readerGroupOffset(row: HTMLElement, viewportTop: number): () => number {
+  const parts = [...row.querySelectorAll<HTMLElement>(".tool-group > .tool-head, .tool-group > .group-body > *")]
+  const reader = parts.findIndex(part => part.getBoundingClientRect().bottom > viewportTop)
+  const upToReader = parts.slice(0, reader + 1)
+  const callOffset = readerCallOffset(upToReader.at(-1), viewportTop)
+  return () => {
+    const shown = upToReader.at(-1)?.isConnected ? upToReader.findLast(part => part.offsetHeight > 0) : undefined
+    return (shown?.offsetTop ?? 0) + (shown === upToReader.at(-1) ? callOffset() : 0)
+  }
+}
+
+/** The place, for a reader anchor, of a call in view. The anchor reads layout
+ *  offsets, which no entrance animation moves; they miss the group's own offset
+ *  in its row, so only their change has a meaning. Nothing for a call out of
+ *  view, or below an opened call of its group in view, whose output would move
+ *  to keep this call in place. */
+export function callRowPlace(call: HTMLElement, viewport: Pick<DOMRect, "top" | "bottom">) {
+  const row = call.closest<HTMLElement>(".row")
+  const { top, bottom } = call.getBoundingClientRect()
+  if (row === null || bottom <= viewport.top || top >= viewport.bottom) return undefined
+  const opened = [...row.querySelectorAll<HTMLElement>(".group-body > .open")].map(part => part.getBoundingClientRect()).find(part => part.bottom > viewport.top)
+  if (opened !== undefined && opened.top < top) return undefined
+  const callOffset = readerCallOffset(call, viewport.top)
+  return {
+    get isConnected() { return call.isConnected },
+    getBoundingClientRect: () => ({ top: row.getBoundingClientRect().top + call.offsetTop + callOffset() }),
+  }
 }
 
 /** Distinguishes history inserted before the resident rows from live output appended after them. */

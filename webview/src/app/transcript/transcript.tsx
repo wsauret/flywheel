@@ -19,7 +19,7 @@ import { IntroCard } from "./intro-card.js"
 import { OpeningStage } from "../screens/stages.js"
 import { ReturnToLatest } from "./reading/return-to-latest.js"
 import { createBlockDisclosure } from "./blocks/block-disclosure.js"
-import { captureReaderAnchor, createHistoryLead, createOlderPageScroll, createReadingRestore, createWatchVisibility, firstReaderRow, followTranscriptLayout, measured, measuredRows, nextReaderMode, readerGroupPart, settleReaderExpansionMutation, transcriptReader, type PendingRestore, type ReaderDisclosureIntent, type ReaderEvent, type ReaderMode, type ReaderRow, type RenderedRow } from "./transcript-scroll.js"
+import { callRowPlace, captureReaderAnchor, createHistoryLead, createOlderPageScroll, createReadingRestore, createWatchVisibility, firstReaderRow, followTranscriptLayout, measured, measuredRows, nextReaderMode, readerGroupOffset, settleReaderExpansionMutation, transcriptReader, type PendingRestore, type ReaderDisclosureIntent, type ReaderEvent, type ReaderMode, type ReaderRow, type RenderedRow } from "./transcript-scroll.js"
 import { bindSelectionGrips } from "./reading/selection-grips.js"
 import "../../styles/transcript.css"
 import "../../styles/selection-grips.css"
@@ -346,10 +346,10 @@ export function Transcript(props: { readonly phoneSelection?: boolean; readonly 
     // A group that closes takes its rows away, and its heading then holds the
     // reader's position. The group and its rows rise as they enter the page, so
     // the part's place is its layout offset, which carries no animation.
-    const part = readerGroupPart(control.element, scroller.getBoundingClientRect().top)
+    const groupOffset = readerGroupOffset(control.element, scroller.getBoundingClientRect().top)
     readerAnchor = captureReaderAnchor(scroller, {
       get isConnected() { return holder()?.isConnected ?? false },
-      getBoundingClientRect: () => ({ top: (holder()?.getBoundingClientRect() ?? control).top + (part?.isConnected ? part.offsetTop : 0) }),
+      getBoundingClientRect: () => ({ top: (holder()?.getBoundingClientRect() ?? control).top + groupOffset() }),
     }, readerTop)
   }
   /** Saves the row the reader is on as their place, and keeps it in place
@@ -372,6 +372,15 @@ export function Transcript(props: { readonly phoneSelection?: boolean; readonly 
     if (expansionPending) return
     readerAnchor = undefined
     if (control !== undefined) holdRow(control, index)
+  }
+  /** The heading of a line comes above the own row of `call`, or leaves it.
+   *  The row and every call after it keep their place (PI-INTERACTION-098). A
+   *  line that the reader opens grows downward under its heading instead. An
+   *  offset that the browser cut is no place of the reader, whose anchor stays. */
+  const holdCall = (call: HTMLElement) => {
+    if (!scroller || expansionPending || readerDisclosure !== undefined || untrack(mode).kind !== "reading" || readerAnchor?.clamped) return
+    const place = callRowPlace(call, scroller.getBoundingClientRect())
+    if (place) readerAnchor = captureReaderAnchor(scroller, place)
   }
   const olderPageScroll = createOlderPageScroll({
     viewport: {
@@ -470,7 +479,9 @@ export function Transcript(props: { readonly phoneSelection?: boolean; readonly 
       }
       const pending = Object.hasOwn(control.dataset, "expansionPending")
       readerDisclosure = { action: "open", pending }
-      if (pending) readerAnchor = captureReaderAnchor(target, control)
+      // What opens grows downward from the control, also when it is on the
+      // reader's top row. A cut offset keeps the row that the reader was on.
+      if (pending || !readerAnchor?.clamped) readerAnchor = captureReaderAnchor(target, control)
     }
     target.addEventListener("click", noteDisclosure, { capture: true })
     const noteGesture = () => { gestured = true }
@@ -669,7 +680,7 @@ export function Transcript(props: { readonly phoneSelection?: boolean; readonly 
                     <TurnFoldBlock fold={fold()} onToggle={() => disclosure.setOpen(sessionId(), fold().id, !fold().open)} />
                   )}</Show>
                   <Show when={run()} fallback={<Show when={block()}>{(settled) => blockRow(settled)}</Show>}>
-                    {(settled) => <ToolGroupBlock group={settled()} tailCanGrow={tailCanGrow()} sessionId={sessionId()} disclosure={disclosure} processStatus={processStatus()} row={blockRow} presentation={toolPresentation} />}
+                    {(settled) => <ToolGroupBlock group={settled()} tailCanGrow={tailCanGrow()} sessionId={sessionId()} disclosure={disclosure} processStatus={processStatus()} row={blockRow} presentation={toolPresentation} onOwnRow={holdCall} />}
                   </Show>
                 </div>
               )

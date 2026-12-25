@@ -14,8 +14,8 @@ const query = (index: number, extra: Partial<SettledEntry> = {}): SettledEntry =
 })
 const failedQuery = (index: number, errorMessage: string): FrontendToolEntry => ({ ...query(index), status: "error", errorMessage })
 
-function toolRunOf(calls: readonly FrontendToolEntry[]): ToolRun {
-  const block = terminalTranscript(calls, false).timelineBlocks[0]
+function toolRunOf(members: Parameters<typeof terminalTranscript>[0]): ToolRun {
+  const block = terminalTranscript(members, false).timelineBlocks[0]
   if (block?.kind !== "toolRun") throw new Error("expected a tool run")
   return block
 }
@@ -88,6 +88,61 @@ describe("a line of repeated calls", () => {
       expect(trimmed(await clickAway(result, 2)).slice(1, 4)).toEqual([
         "├ Bash Query the session's facts ×2 ▾", "│ ├ Bash Query the session's facts ▸", "│ └ Bash Query the session's facts ▸",
       ])
+    } finally { result.renderer.destroy() }
+  })
+
+  // PI-INTERACTION-062
+  it("keeps the mounted row and output of an opened call when a line forms around it", async () => {
+    const step = (index: number) => query(index, { presentation: { name: "Bash", detail: ["alpha", "beta", "gamma", "delta"][index]! } })
+    const [run, publish] = createSignal(toolRunOf([step(0), step(1), step(2)]))
+    const result = await renderToolRun(run)
+    const node = (label: string) => textNodes(result.renderer.root).find(text => text.plainText.includes(label))
+    try {
+      await result.renderOnce()
+      expect(trimmed(await clickAway(result, 3)).slice(1, 5)).toEqual(["├ Bash alpha ▸", "├ Bash beta ▸", "└ Bash gamma ▾", "result 2"])
+      const mounted = [node("beta"), node("gamma"), node("result 2")]
+      publish(toolRunOf([step(0), step(1), step(2), step(3)]))
+      expect(trimmed(await paint(result)).slice(1, 7)).toEqual(["└ Bash alpha +3 more ▾", "├ Bash alpha ▸", "├ Bash beta ▸", "├ Bash gamma ▾", "│ result 2", "│"])
+      for (const [index, label] of ["beta", "gamma", "result 2"].entries()) expect(node(label)).toBe(mounted[index])
+      expect(mounted.map(text => text?.isDestroyed)).toEqual([false, false, false])
+    } finally { result.renderer.destroy() }
+  })
+
+  // PI-INTERACTION-062
+  it("keeps the mounted row and output of the first call when it is the opened one", async () => {
+    const [run, publish] = createSignal(toolRunOf([query(0)]))
+    const result = await renderToolRun(run)
+    const node = (label: string) => textNodes(result.renderer.root).find(text => text.plainText.includes(label))
+    try {
+      await result.renderOnce()
+      await clickAway(result, 1)
+      const mounted = [node("Query the session's facts"), node("result 0")]
+      const widths = mounted.map(text => text?.width)
+      publish(toolRunOf([query(0), query(1)]))
+      expect(trimmed(await paint(result)).slice(1, 3)).toEqual(["└ Bash Query the session's facts ×2 ▾", "├ Bash Query the session's facts ▾"])
+      expect(mounted.map(text => text?.isDestroyed)).toEqual([false, false])
+      expect(node("result 0")).toBe(mounted[1])
+      // The call wraps as it did, so its height does not change around a reader (PI-INTERACTION-098).
+      expect(mounted.map(text => text?.width)).toEqual(widths)
+      expect(mounted[0]?.plainText).not.toContain("×2")
+      // The heading keeps its row when the reader closes the line and opens it again.
+      const heading = node("×2")
+      expect(trimmed(await clickAway(result, 1))).toEqual(["• Ran 2 commands ▾", "└ Bash Query the session's facts ×2 ▸"])
+      expect(trimmed(await clickAway(result, 1))).toHaveLength(4)
+      expect(node("×2")).toBe(heading)
+    } finally { result.renderer.destroy() }
+  })
+
+  it("leaves room for the indent of a line beside a call, and none beside a message, which never joins one", async () => {
+    const result = await renderToolRun(toolRunOf([query(0), {
+      kind: "userMessage", id: "message", content: "Use main.ts", timestamp: 0, pending: false, injected: false,
+      from: { sessionId: "sender", name: "Sender", relation: "sibling" },
+    }]))
+    const width = (label: string) => textNodes(result.renderer.root).find(text => text.plainText.includes(label))?.width
+    try {
+      await result.renderOnce()
+      expect(await clickAway(result, 2)).toContain("Use main.ts")
+      expect([width("Query the session's facts"), width("Message from Sender"), width("Use main.ts")]).toEqual([76, 78, 78])
     } finally { result.renderer.destroy() }
   })
 

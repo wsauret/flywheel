@@ -9,7 +9,7 @@ import type { DiffColorMode } from "../../../orchestration/config/schema/schema.
 import { TranscriptRows } from "../../transcript/output-blocks/transcript-rows.js"
 import { useTheme } from "../../context/theme.js"
 import { displayWidth, truncateToWidth } from "../../terminal/text.js"
-import { ScrollPreserveProvider } from "../../context/transcript/scroll-preserve.js"
+import { plainScroll, ScrollPreserveProvider } from "../../context/transcript/scroll-preserve.js"
 import { BlockDisclosureProvider, createBlockDisclosureChannel } from "../../context/transcript/block-disclosure.js"
 import type { SessionPreviewReader, SessionPreviewState } from "./use-session-preview.js"
 import { createMountedRowRegistry } from "../../transcript/output-window/output-window-scroll.js"
@@ -26,8 +26,6 @@ interface SessionPreviewPaneProps {
   readonly diffColors?: Accessor<DiffColorMode>
   readonly onReader?: (reader: SessionPreviewReader | undefined) => void
 }
-
-const preservePreviewScroll = (fn: () => void): void => fn()
 
 export function SessionPreviewPane(props: SessionPreviewPaneProps): JSX.Element {
   const { theme } = useTheme()
@@ -125,7 +123,7 @@ function PreviewTranscript(props: SessionPreviewPaneProps & { bodyHeight: number
     </Show>
   }>
     <BlockDisclosureProvider value={disclosure}>
-      <ScrollPreserveProvider value={preservePreviewScroll}>
+      <ScrollPreserveProvider value={plainScroll}>
         <scrollbox
           ref={setScrollbox}
           maxHeight={props.bodyHeight}

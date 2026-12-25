@@ -3,9 +3,15 @@
  *  cut, which interrupts the turn, does not end it. */
 export type ForegroundBashReleaseReason = "user_detach" | "replacement";
 
-/** One foreground call's hold. It lasts from the call's start until its result
- *  returns, so the call's row offers Detach for as long as it shows the call
- *  as running. */
+/** One foreground call's hold. It lasts from the call's start until its row
+ *  stops showing the call as running, so the row offers Detach for as long as
+ *  it does. A direct call holds until its result returns. A script's call
+ *  holds until the record of its result is stored. Three events end the hold
+ *  earlier. A release, by Detach or a planned replacement, ends it at once,
+ *  and the move that it starts settles when the session registry tracks the
+ *  command. A move at the runtime cap ends it when the registry tracks the
+ *  command. An interrupt ends it at once only while the command runs: a
+ *  command that has exited stays held until its call ends as above. */
 export interface ForegroundBashHold {
   /** Resolves with the reason once the hold is released. */
   readonly released: Promise<ForegroundBashReleaseReason>;
@@ -15,8 +21,8 @@ export interface ForegroundBashHold {
    *  command ended in its tool call, which still prepares its result: a
    *  release from then on has nothing to move, and nothing waits for it. */
   running(): () => void;
-  /** Ends the hold: the call ended, or, after a release, the session
-   *  registry tracks its command. */
+  /** Ends the hold, or settles the move of a released one: the call ended or
+   *  was interrupted, or the session registry tracks its command. */
   cleanup(): void;
 }
 

@@ -290,6 +290,7 @@ function createNode(tag: string | undefined, text?: string): Node {
     },
     querySelector(selector) {
       if (selector === "[data-expansion-pending]") return nodes(created).find(node => node.dataset.expansionPending === "true") ?? null
+      if (selector === ":scope > .tool-body") return created.children.find(node => node.properties.class === "tool-body") ?? null
       const block = /^\[data-find-block="(.*)"\]$/.exec(selector)
       if (block) return nodes(created).find(node => node.dataset.findBlock === block[1]) ?? null
       const watch = /^\[data-watch-tool="(.*)"\]$/.exec(selector)
@@ -308,6 +309,10 @@ function createNode(tag: string | undefined, text?: string): Node {
         const has = (owner: Node | undefined, name: string) => String(owner?.properties.class ?? "").split(" ").includes(name)
         return node.tag !== undefined && (has(node, "tool-head") && has(node.parent, "tool-group") || (has(node.parent, "group-body") && has(node.parent?.parent, "tool-group")))
       })
+      const hasClass = (node: Node, name: string) => String(node.properties.class ?? "").split(" ").includes(name)
+      if (selector === ":scope > .tool-head") return created.children.filter(node => hasClass(node, "tool-head"))
+      if (selector === ".group-body > .open") return nodes(created).filter(node => node.parent !== undefined && hasClass(node.parent, "group-body")
+        && typeof node.properties.classList === "object" && node.properties.classList !== null && "open" in node.properties.classList && node.properties.classList.open === true)
       if (selector !== ".row[data-block]") throw new Error(`Unsupported selector: ${selector}`)
       return nodes(created).filter((node) => node !== created && typeof node.properties["data-block"] === "string"
         && typeof node.properties.class === "string" && node.properties.class.split(" ").includes("row"))

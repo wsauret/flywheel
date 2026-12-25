@@ -339,6 +339,9 @@ export interface MountedRowRegistry {
   reportHeights(index: HeightIndex): void
   /** Capture the source position at a scroll-content row within this block. */
   captureText(blockIndex: number, rowOffset: number): MountedTextPosition | undefined
+  /** Capture the source position of the first text row in `el`, or undefined
+   *  while `el` is not inside a mounted row. */
+  captureFirstText(el: Renderable): MountedTextPosition | undefined
   /** Resolve to the scroll content's current laid-out row, before paint. */
   resolveText(blockIndex: number, position: MountedTextPosition): number | undefined
   /** The block's laid-out scroll-content rows, or undefined while it is not
@@ -347,14 +350,24 @@ export interface MountedRowRegistry {
   /** The laid-out row of `el` within the block's row, or undefined while `el`
    *  is not inside that mounted row. */
   rowWithin(blockIndex: number, el: Renderable): number | undefined
+  /** The laid-out scroll-content row of `el`, or undefined while `el` is not
+   *  inside a mounted row. */
+  contentRow(el: Renderable): number | undefined
   /** The first and last mounted block and how many rows mount, for a
    *  diagnostic record. Walks every mounted row; no frame path calls it. */
   mountedRange(): { readonly first: number; readonly last: number; readonly count: number } | undefined
 }
 
 interface MountedTextPosition {
+  /** The text that the position was taken on. While it stays mounted in its
+   *  row it holds the position, also when rows come and go around it, as when
+   *  calls fold into a line (PI-INTERACTION-254). A registry that places rows
+   *  without mounted text states the path alone. */
+  readonly text?: WeakRef<TextBufferRenderable>
+  /** Where that text sits in its row, which finds it again after the row remounts. */
   readonly path: readonly number[]
   readonly sourceLine: number
+  /** Columns from the start of the source line, so a change of an earlier line does not move it. */
   readonly displayColumn: number
 }
 
@@ -378,8 +391,10 @@ export function createMountedRowRegistry(): MountedRowRegistry {
       const info = el.lineInfo
       const visual = Math.floor(row) + el.scrollY
       const sourceLine = info.lineSources[visual]
-      const displayColumn = info.lineStartCols[visual]
-      return sourceLine === undefined || displayColumn === undefined ? undefined : { path, sourceLine, displayColumn }
+      const column = info.lineStartCols[visual]
+      if (sourceLine === undefined || column === undefined) return undefined
+      const start = info.lineStartCols[info.lineSources.indexOf(sourceLine)] ?? column
+      return { text: new WeakRef(el), path, sourceLine, displayColumn: column - start }
     }
     const children = el.getChildren()
     for (let i = 0; i < children.length; i++) {
@@ -420,14 +435,33 @@ export function createMountedRowRegistry(): MountedRowRegistry {
       if (!row) return undefined
       return capture(row, rowOffset - row.getLayout().top, [])
     },
+    captureFirstText(el) {
+      const path: number[] = []
+      for (let node = el; !rows.has(node); node = node.parent) {
+        if (!node.parent) return undefined
+        path.unshift(node.parent.getChildren().indexOf(node))
+      }
+      return capture(el, 0, path)
+    },
     resolveText(blockIndex, position) {
-      let el: MountedRow | undefined = rowsByBlock.get(blockIndex)
-      if (!el) return undefined
-      let top = el.getLayout().top
-      for (const childIndex of position.path) {
-        el = el.getChildren()[childIndex]
-        if (!el) return undefined
-        top += el.getLayout().top
+      const row = rowsByBlock.get(blockIndex)
+      if (!row) return undefined
+      let el: MountedRow | undefined = position.text?.deref()
+      let top = row.getLayout().top
+      let offset = 0
+      let node: Renderable | null = el instanceof TextBufferRenderable && !el.isDestroyed ? el : null
+      while (node && node !== row) {
+        offset += node.getLayout().top
+        node = node.parent
+      }
+      if (node) top += offset
+      else {
+        el = row
+        for (const childIndex of position.path) {
+          el = el.getChildren()[childIndex]
+          if (!el) return undefined
+          top += el.getLayout().top
+        }
       }
       if (!(el instanceof TextBufferRenderable)) return undefined
       if (!watched.has(el)) {
@@ -446,10 +480,12 @@ export function createMountedRowRegistry(): MountedRowRegistry {
       if (!cached || cached.position !== position || cached.width !== layout.width || cached.height !== layout.height) {
         const info = el.lineInfo
         let visual: number | undefined
+        let start: number | undefined
         for (let i = 0; i < info.lineSources.length; i++) {
           const column = info.lineStartCols[i]
-          if (info.lineSources[i] !== position.sourceLine || column === undefined || column > position.displayColumn) continue
-          visual = i
+          if (info.lineSources[i] !== position.sourceLine || column === undefined) continue
+          start ??= column
+          if (column - start <= position.displayColumn) visual = i
         }
         cached = { position, width: layout.width, height: layout.height, visual }
         resolved.set(el, cached)
@@ -462,6 +498,14 @@ export function createMountedRowRegistry(): MountedRowRegistry {
       for (let node: Renderable | null = el; node; node = node.parent) {
         if (node === row) return offset
         offset += node.getLayout().top
+      }
+      return undefined
+    },
+    contentRow(el) {
+      let offset = 0
+      for (let node: Renderable | null = el; node; node = node.parent) {
+        offset += node.getLayout().top
+        if (rows.has(node)) return Number.isFinite(offset) ? offset : undefined
       }
       return undefined
     },
@@ -479,6 +523,12 @@ export function createMountedRowRegistry(): MountedRowRegistry {
       return rowsByBlock.size === 0 ? undefined : { first, last, count: rowsByBlock.size }
     },
   }
+}
+
+/** The offset that puts the middle of a block of `height` rows at `top` in the
+ *  middle of the viewport. A block taller than the viewport shows from its top. */
+export function centredTop(top: number, height: number, viewportRows: number): number {
+  return height >= viewportRows ? top : top - Math.floor((viewportRows - height) / 2)
 }
 
 /** The stable viewport-top reference. When the top is over mounted content we

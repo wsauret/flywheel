@@ -1,4 +1,5 @@
 import { beforeAll, describe, expect, it } from "bun:test";
+import { Effect } from "effect";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { backgroundLogPath } from "../../../../../helpers/background-log-path.js";
@@ -8,6 +9,10 @@ import { createBackgroundWorkRegistry } from "../../../../../../src/orchestratio
 import { createBashDefinition, parseBashResultDetails } from "../../../../../../src/orchestration/agent-runtime/tools/bash/bash.js";
 import { createForegroundBashHoldController, type ForegroundBashHoldController } from "../../../../../../src/orchestration/session/control/background-work/foreground-bash-hold.js";
 import { loadBashParser } from "../../../../../../src/orchestration/agent-runtime/tools/bash/policy/bash-parser.js";
+import { createNestedToolDispatchBatch } from "../../../../../../src/orchestration/agent-runtime/tools/dispatch/nested-tool-dispatch.js";
+import { createToolConcurrencyGate } from "../../../../../../src/orchestration/agent-runtime/tools/dispatch/tool-concurrency-gate.js";
+import { RequestToolMap } from "../../../../../helpers/request-tool-surface.js";
+import { eventPublisher } from "../dispatch/_nested-tool-dispatch-fixtures.js";
 import { bashExecution, commandOutputOps, makeMockOps, makeMockOwnedProcess, ownedSpawnProbe, type OwnedExit } from "./_bash-fixtures.js";
 import { capabilityAccessHolding, makeContext } from "../_fixtures.js";
 
@@ -144,6 +149,61 @@ describe("bash automatic yield", () => {
     expect(await execution).toMatchObject({ outcome: "ok", details: { background: false, exitCode: 0 } });
     expect(registry.activeTaskCount()).toBe(0);
     foregroundBashHold.dispose();
+  });
+
+  it("shows Detach on a script's call until the record of its result is stored, which is when its row stops running", async () => {
+    const recorded = Promise.withResolvers<"ok">();
+    const activeIds: (readonly string[])[] = [];
+    const foregroundBashHold = createForegroundBashHoldController((ids) => activeIds.push(ids));
+    const registry = createBackgroundWorkRegistry({ kind: "chat", enqueueNotification() {} });
+    const def = createBashDefinition({ ...bashExecution(registry, foregroundBashHold), operations: makeMockOps(), totalYieldMs: 60_000 });
+
+    const result = await def.execute({ command: "true" }, backgroundContext({
+      toolUseId: "toolu_script#1",
+      spawnOwned: ownedSpawnProbe().spawnOwned,
+      script: { recorded: recorded.promise, outlives() {} },
+    }));
+
+    // The call returned, and the script's dispatcher still writes its record.
+    expect(result).toMatchObject({ outcome: "ok", details: { background: false, exitCode: 0 } });
+    expect(activeIds).toEqual([["toolu_script#1"]]);
+
+    recorded.resolve("ok");
+    await foregroundBashHold.awaitSettlement();
+    expect(activeIds).toEqual([["toolu_script#1"], []]);
+    foregroundBashHold.dispose();
+  });
+
+  // The close of a session waits for every hold and then disposes the controller, which refuses a live one.
+  it.each(["runs", "waits for its record"] as const)("settles the hold of a script's command when the session closes while the call %s", async (moment) => {
+    const exit = Promise.withResolvers<OwnedExit>();
+    const stored = Promise.withResolvers<void>();
+    const activeIds: (readonly string[])[] = [];
+    const outcomes: string[] = [];
+    const foregroundBashHold = createForegroundBashHoldController((ids) => activeIds.push(ids));
+    const registry = createBackgroundWorkRegistry({ kind: "chat", enqueueNotification() {} });
+    const killed: OwnedExit = { code: 143, signal: "SIGTERM", statusOf: "payload", ownership: "surrendered" };
+    const spawn = ownedSpawnProbe(() => makeMockOwnedProcess({ exited: exit.promise, terminate: async () => { exit.resolve(killed); return killed; } }));
+    const def = createBashDefinition({ ...bashExecution(registry, foregroundBashHold), operations: makeMockOps(), totalYieldMs: 60_000 });
+    const batch = createNestedToolDispatchBatch({
+      executionAdmission: () => ({ ok: true }), tools: new RequestToolMap([["bash", def]]),
+      context: backgroundContext({ spawnOwned: spawn.spawnOwned }), gate: createToolConcurrencyGate(10), parentToolUseId: "script",
+      publisher: { ...eventPublisher([]), result: (_call, { outcome }) => { outcomes.push(outcome); return stored.promise; } },
+    });
+
+    const call = Effect.runPromise(batch.execute("bash", { command: "bun slow-task.ts" }));
+    await waitUntil(() => spawn.launches.length === 1);
+    if (moment === "waits for its record") {
+      exit.resolve({ code: 0, signal: null, statusOf: "payload", ownership: "surrendered" });
+      await waitUntil(() => outcomes.length === 1);
+      expect(activeIds).toEqual([["script#1"]]);
+    }
+    const closed = Effect.runPromise(batch.close());
+    stored.resolve();
+    await Promise.all([closed, call, foregroundBashHold.awaitSettlement()]);
+    foregroundBashHold.dispose();
+    expect(outcomes).toEqual([moment === "runs" ? "interrupted" : "ok"]);
+    expect(activeIds).toEqual([["script#1"], []]);
   });
 
   it("moves a held command to the background for a replacement and settles the move once the registry tracks it", async () => {

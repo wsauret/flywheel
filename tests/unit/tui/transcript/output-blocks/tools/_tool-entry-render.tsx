@@ -102,7 +102,7 @@ async function renderInTranscript(content: (create: typeof import("solid-js/web"
     import("../../../../../helpers/tui-render.js"),
     import("solid-js/web"),
   ])
-  const [{ ThemeProvider }, { ScrollPreserveProvider }, { TickPoolProvider }, { BlockDisclosureProvider }, { RowWidthProvider }, { MutationEvidenceProvider }] = await Promise.all([
+  const [{ ThemeProvider }, { plainScroll, ScrollPreserveProvider }, { TickPoolProvider }, { BlockDisclosureProvider }, { RowWidthProvider }, { MutationEvidenceProvider }] = await Promise.all([
     import("../../../../../../src/tui/context/theme.js"),
     import("../../../../../../src/tui/context/transcript/scroll-preserve.js"),
     import("../../../../../../src/tui/context/tick-pool-context.js"),
@@ -121,7 +121,7 @@ async function renderInTranscript(content: (create: typeof import("solid-js/web"
         return createComponent(TickPoolProvider, {
           get children() {
             return createComponent(ScrollPreserveProvider, {
-              value: (fn: () => void) => fn(),
+              value: plainScroll,
               get children() {
                 return createComponent(ThemeProvider, {
                   mode: "dark",
