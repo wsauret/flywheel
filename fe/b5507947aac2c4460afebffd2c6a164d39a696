@@ -1,0 +1,48 @@
+docs/architecture.md
+  h_4b47e9e4a8b456 340
+docs/product-intent/interaction.md
+  h_4b47e9e4a8b456 631
+scripts/aggregate-read-allowlist.ts
+  h_4b47e9e4a8b456 58
+src/orchestration/modules/workflows/history/tool-summary.ts
+  h_4b47e9e4a8b456 1-2,9,26,28-29,44-48,87,90-95,99-104,136-148,152-153,156,183,203-204,280-281,290,293,298-303,305,328-329,333,351,357-360,376-377,379,382,384-424,445-456,458,471,505-506,508
+src/orchestration/modules/workflows/runs/run-record.ts
+  h_4b47e9e4a8b456 1,29-31,37,68-70,75-84,109,122,132,163,171-172,178
+src/protocol/client/work/workflow/workflow-card.ts
+  h_4b47e9e4a8b456 55-66,129-130,537,560,567,594,604-605,612,614,624,642,647
+src/protocol/client/work/workflow/workflow-surface.ts
+  h_4b47e9e4a8b456 24-25
+src/tui/modules/workflows/activity-block.tsx
+  h_4b47e9e4a8b456 10,42-43,53-54,68-69,73,92,251
+src/tui/transcript/output-blocks/agents/workflow-card.tsx
+  h_4b47e9e4a8b456 91-92,230,263
+src/workflows/vm/host/attempt-conversations.ts
+  h_4b47e9e4a8b456 1,9,17-18,41,57-62
+tests/unit/orchestration/session/session-fork-evidence.test.ts
+  h_4b47e9e4a8b456 8-9,18-24,306-452
+tests/unit/protocol/client/work/workflow/workflow-card.test.ts
+  h_4b47e9e4a8b456 3,346-364
+tests/unit/protocol/client/work/workflow/workflow-surface.test.ts
+  h_4b47e9e4a8b456 12-13
+tests/unit/tui/transcript/output-blocks/agents/_agent-group-render.ts
+  h_4b47e9e4a8b456 18-19,58
+tests/unit/tui/transcript/output-blocks/agents/agent-group-read-runs.test.ts
+  h_4b47e9e4a8b456 233,241,307-317
+webview/src/modules/workflows/activity.tsx
+  h_4b47e9e4a8b456 3,20-21,27-29,31-32,40-41,43-44,103
+webview/src/modules/workflows/card.tsx
+  h_4b47e9e4a8b456 83,198-199,269-270,287
+webview/src/modules/workflows/inspection.test.ts
+  h_4b47e9e4a8b456 9-11,97,252-287
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "feb5507947aac2c4460afebffd2c6a164d39a696",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
