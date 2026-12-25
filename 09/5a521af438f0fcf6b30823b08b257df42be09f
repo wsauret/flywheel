@@ -1,0 +1,56 @@
+src/orchestration/session/metadata/session-metadata-projection.ts
+  h_4b47e9e4a8b456 56,214-215
+docs/architecture.md
+  h_4b47e9e4a8b456 97
+src/orchestration/modules/workflows/history/final-cards.ts
+  h_4b47e9e4a8b456 3,110
+src/infra/substrate/projection/projection-fold-cache.ts
+  h_4b47e9e4a8b456 37-39,72-78,313,315-323,325-338,709-711,713,718-721,725-726,731-768,774-777,782,800
+tests/unit/orchestration/app-service/project-state/worker/_project-state-recovery-lane-fixture.ts
+  h_4b47e9e4a8b456 108
+tests/unit/infra/substrate/projection/projection-fold-cache-families.test.ts
+  h_4b47e9e4a8b456 113-114,116
+src/orchestration/app-service/project-state/worker/command-folds.ts
+  h_4b47e9e4a8b456 1-77
+tests/unit/orchestration/app-service/project-state-worker-scheduler.test.ts
+  h_4b47e9e4a8b456 276-347
+docs/architecture-intent/substrate.md
+  h_4b47e9e4a8b456 140-144
+tests/unit/orchestration/app-service/_served-project-state-fixture.ts
+  h_4b47e9e4a8b456 56
+tests/unit/infra/substrate/projection/event-projection-steps.test.ts
+  h_4b47e9e4a8b456 1-237
+src/orchestration/modules/workflows.ts
+  h_4b47e9e4a8b456 31,217
+tests/unit/orchestration/app-service/project-state/project-execution-state.test.ts
+  h_4b47e9e4a8b456 54
+src/orchestration/modules/workflows/runs/run-record.ts
+  h_4b47e9e4a8b456 8,50-51,54,62-69
+tests/unit/orchestration/app-service/_project-state-worker-fixture.ts
+  h_4b47e9e4a8b456 50,103
+src/orchestration/module-contract/module-seams.ts
+  h_4b47e9e4a8b456 1,78-79
+tests/unit/orchestration/app-service/project-state/worker/command-folds.test.ts
+  h_4b47e9e4a8b456 1-308
+src/infra/substrate/projection/event-projection.ts
+  h_4b47e9e4a8b456 16,153-160,176-182,208-211,234-236,254-255,274,281-303,349-353,415,436,447-453,455-458,471,484-487,497-498,529,558-561,567-578
+tests/unit/infra/substrate/projection/projection-fold-cache.test.ts
+  h_4b47e9e4a8b456 9,125,152,290-295,311,362,395,407,414,496,594,637,684
+src/orchestration/app-service/project-state/worker/project-state-worker.ts
+  h_4b47e9e4a8b456 38,69-70,224-225,228-235,238-240,308-319,342,369
+src/orchestration/app-service/project-state/worker/project-state-port.ts
+  h_4b47e9e4a8b456 35-42,63-64,84-101,108-113,133-136,171-185,188-189
+src/orchestration/session/metadata/workflow-membership.ts
+  h_4b47e9e4a8b456 24-27,29-30,51-59
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "095a521af438f0fcf6b30823b08b257df42be09f",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
