@@ -77,7 +77,7 @@ export interface SendTerminal {
   readonly print: (line: string) => void
   /** Resolves with the trimmed answer. Rejects when the person presses
    *  Ctrl+C, input ends, or `signal` aborts. */
-  readonly prompt: (question: string, options?: { readonly secret?: boolean; readonly signal?: AbortSignal }) => Promise<string>
+  readonly prompt: (question: string, options?: { readonly secret?: boolean; readonly keyHint?: false; readonly signal?: AbortSignal; readonly tokenPrefix?: string }) => Promise<string>
   /** Opens a sign-in page in this machine's browser, and resolves whether
    *  the browser took it. */
   readonly openUrl: (url: string) => Promise<boolean>
@@ -216,7 +216,9 @@ async function signIn(runtime: SendRuntime, notices: LoginNotices, terminal: Sen
       continue
     }
     if (step.kind !== "device-code" && step.kind !== "browser") return { kind: "skipped", reason: `the machine asked for a ${step.kind} step that this command does not take` }
-    const ended = await settledOrLeft(runtime, notices, terminal, step)
+    let ended = await settledOrLeft(runtime, notices, terminal, step)
+    // The sign-in stays open there after a refused token, so the person reads why and answers again.
+    while (ended.kind === "input-refused") ended = await settledOrLeft(runtime, notices, terminal, step, ended.message)
     if (ended.kind === "needs-person" || ended.kind === "left") {
       await stop()
       return ended.kind === "needs-person" ? needsPerson(profile) : { kind: "skipped", reason: ended.reason }
@@ -250,23 +252,29 @@ async function ask(terminal: SendTerminal, prompt: RuntimeAuthLoginPrompt): Prom
 }
 
 /** Listen before showing the page. Only the first of a browser return and
- *  a pasted answer can complete the operation. Enter or Ctrl+C leaves it. */
-async function settledOrLeft(runtime: SendRuntime, notices: LoginNotices, terminal: SendTerminal, step: Extract<LoginStep, { kind: "device-code" | "browser" }>): Promise<AuthOperationSettlement | AuthOperationConfirmation | { readonly kind: "needs-person" } | { readonly kind: "left"; readonly reason: string }> {
+ *  a pasted answer can complete the operation. Enter or Ctrl+C leaves it. With
+ *  `refusal`, the page is already open and the sign-in refused the last answer
+ *  for that reason. */
+async function settledOrLeft(runtime: SendRuntime, notices: LoginNotices, terminal: SendTerminal, step: Extract<LoginStep, { kind: "device-code" | "browser" }>, refusal?: string): Promise<LoginEnding | { readonly kind: "needs-person" } | { readonly kind: "left"; readonly reason: string }> {
   const asking = new AbortController()
   try {
     const listener = step.kind === "browser" ? await listenForBrowserReturn(step.authorizeUri, asking.signal) : undefined
     if (step.kind === "browser" && !listener && !terminal.interactive) return { kind: "needs-person" }
     const page = step.kind === "device-code" ? step.verificationUri : step.authorizeUri
-    terminal.print(step.kind === "device-code" && step.userCode !== undefined
-      ? `${step.provider.displayName}: open ${page} and enter the code ${step.userCode}.`
-      : `${step.provider.displayName}: sign in at ${page}`)
-    void terminal.openUrl(page).catch(() => undefined)
+    if (refusal !== undefined) terminal.print(`${step.provider.displayName}: ${refusal}`)
+    else {
+      terminal.print(step.kind === "device-code" && step.userCode !== undefined
+        ? `${step.provider.displayName}: open ${page} and enter the code ${step.userCode}.`
+        : `${step.provider.displayName}: sign in at ${page}`)
+      if (step.kind === "browser" && step.token !== undefined && terminal.interactive) terminal.print(step.token.hint)
+      void terminal.openUrl(page).catch(() => undefined)
+    }
     const settled = notices.ended(step.operationId)
     const answers: Promise<Redacted.Redacted<string> | undefined>[] = []
     if (listener) answers.push(listener.address)
     if (terminal.interactive) {
       const question = step.kind === "browser"
-        ? terminal.prompt(`${listener ? BROWSER_LOGIN_COPY.waiting : BROWSER_LOGIN_COPY.paste} (Enter: skip) `, { secret: true, signal: asking.signal })
+        ? terminal.prompt(`${listener ? BROWSER_LOGIN_COPY.waiting : BROWSER_LOGIN_COPY.paste} (Enter: skip) `, { secret: true, keyHint: false, signal: asking.signal, ...(step.token === undefined ? {} : { tokenPrefix: step.token.prefix }) })
         : terminal.prompt("Approve the sign-in in the browser (Enter: skip) ", { signal: asking.signal })
       answers.push(question.then((text) => step.kind === "browser" && text ? Redacted.make(text) : undefined, () => undefined))
     }
@@ -284,9 +292,13 @@ async function settledOrLeft(runtime: SendRuntime, notices: LoginNotices, termin
   }
 }
 
+/** What ends the wait for one login step: the login's end, the question it asks before it stores the account, or an
+ *  input that it refused. */
+type LoginEnding = AuthOperationSettlement | AuthOperationConfirmation | NonNullable<RuntimeAuthView["inputRefusal"]>
+
 interface LoginNotices {
-  /** Resolves with the end of `operationId`, or the question it asks before it stores the account. */
-  ended(operationId: string): Promise<AuthOperationSettlement | AuthOperationConfirmation>
+  /** Resolves with what ends the wait for the current step of `operationId`. */
+  ended(operationId: string): Promise<LoginEnding>
   stop(): void
 }
 
@@ -295,10 +307,10 @@ interface LoginNotices {
  *  runtime publishes is missed. */
 function watchLoginNotices(runtime: SendRuntime, terminal: SendTerminal): LoginNotices {
   const cursor = cursorKey(authStatusCursor())
-  const endings = new Map<string, AuthOperationSettlement | AuthOperationConfirmation>()
-  const waiters = new Map<string, (ended: AuthOperationSettlement | AuthOperationConfirmation) => void>()
+  const endings = new Map<string, LoginEnding>()
+  const waiters = new Map<string, (ended: LoginEnding) => void>()
   let progress: string | undefined
-  const record = (operationId: string, ended: AuthOperationSettlement | AuthOperationConfirmation): void => {
+  const record = (operationId: string, ended: LoginEnding): void => {
     const waiter = waiters.get(operationId)
     waiters.delete(operationId)
     if (waiter === undefined) endings.set(operationId, ended)
@@ -307,6 +319,7 @@ function watchLoginNotices(runtime: SendRuntime, terminal: SendTerminal): LoginN
   const observe = (auth: RuntimeAuthView): void => {
     if (auth.settlement !== undefined) record(auth.settlement.operationId, auth.settlement)
     if (auth.confirmation !== undefined) record(auth.confirmation.operationId, auth.confirmation)
+    if (auth.inputRefusal !== undefined) record(auth.inputRefusal.operationId, auth.inputRefusal)
     if (auth.progress !== undefined && auth.progress.message !== progress) {
       progress = auth.progress.message
       terminal.print(progress)

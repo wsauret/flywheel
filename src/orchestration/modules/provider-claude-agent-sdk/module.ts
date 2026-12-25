@@ -15,8 +15,9 @@ import { claudeSdkDynamicCatalog } from "./catalog.js";
 import { cliLaunch, engineHost, observationsOf, type ClaudeAgentSdkSeams } from "./cli-launch.js";
 import { profileClaudeAccounts, loginClaudeAccount, logoutClaudeAccount, logoutProfileClaudeAccounts, type ClaudeProfile } from "./login/cli-login.js";
 import { drainAgentHosts, releaseLiveBridges, resumeLiveBridges } from "./engine/live-bridges.js";
+import { checkSetupToken } from "./login/setup-token.js";
 import { claudeLoginHealth, loginProblems } from "./login/login-status.js";
-import { CLAUDE_AGENT_SDK_CLI_FLAG, CLAUDE_AGENT_SDK_LABEL, CLAUDE_AGENT_SDK_LOGIN_COMMAND, CLAUDE_AGENT_SDK_MODULE_ID, CLAUDE_AGENT_SDK_PROVIDER_ID, LOGIN_PROGRAM_LABEL, TOKEN_LOGIN_VARIABLE } from "./names.js";
+import { CLAUDE_AGENT_SDK_CLI_FLAG, CLAUDE_AGENT_SDK_LABEL, CLAUDE_AGENT_SDK_LOGIN_COMMAND, CLAUDE_AGENT_SDK_MODULE_ID, CLAUDE_AGENT_SDK_PROVIDER_ID, LOGIN_PROGRAM_LABEL, SETUP_TOKEN_PREFIX, TOKEN_LOGIN_VARIABLE } from "./names.js";
 import { claudeUsageReader } from "./usage-reader.js";
 import type { ExternalAccount } from "../../../infra/providers/auth/provider-account.js";
 
@@ -33,7 +34,7 @@ function profileAccounts(authDir: string, seams: ClaudeAgentSdkSeams): readonly 
 /** The Claude logins of one auth profile, with this process's engine host and observations. */
 function claudeProfile(authDir: string, seams: ClaudeAgentSdkSeams): ClaudeProfile {
   const observations = observationsOf(seams);
-  return { authDir, host: engineHost(seams), accountHome: seams.account?.().home, forget: (ended) => { observations.forget(ended); } };
+  return { authDir, host: engineHost(seams), accountHome: seams.account?.().home, checkToken: (configDir, token, ports) => checkSetupToken(configDir, token, ports, seams), forget: (ended) => { observations.forget(ended); } };
 }
 
 /** Runs the CLI's login, after which the account's last request no longer states anything about its login. */
@@ -48,11 +49,12 @@ async function login(authDir: string, ports: ExternalLoginPorts, seams: ClaudeAg
   return account;
 }
 
-/** The engine owns the login: it runs the OAuth flow, stores the token, and refreshes it. Each login is a config
+/** The engine owns the login: it runs the OAuth flow, stores the token, and refreshes it. The one token that Flywheel
+ *  stores is a setup token, which the person pastes where the login asks for its code (PI-MODEL-112). Each login is a config
  *  directory inside one auth profile, which Flywheel's login button creates and its logout removes. A separate home can
  *  reference that login without handling its token, and Disconnect removes only its reference. One account has one
  *  login location per profile, and Disconnect ends every location that holds it. Flywheel finds
- *  each account from the CLI's files in those directories and runs the CLI's own login and logout. Rank 0 makes it
+ *  each account from the files in those directories and runs the CLI's own login and logout. Rank 0 makes it
  *  the first route for Claude models. */
 function providerDefinition(seams: ClaudeAgentSdkSeams) {
   const accounts = (authDir: string) => profileAccounts(authDir, seams);
@@ -91,13 +93,15 @@ function providerDefinition(seams: ClaudeAgentSdkSeams) {
       login: (authDir, ports, account) => login(authDir, ports, seams, account),
       logout: (authDir, accountId, ports) => logoutClaudeAccount(claudeProfile(authDir, seams), accountId, ports),
       logoutProfile: (authDir, ports) => logoutProfileClaudeAccounts(claudeProfile(authDir, seams), ports),
-      // A headless run on a machine with no Claude login, such as a benchmark sandbox, runs on a token that the person
-      // made with `claude setup-token`, or on several such tokens, each its own account (PI-MODEL-082). The engine's
+      // The person makes the token with `claude setup-token`. A headless run on a machine with no Claude login, such as
+      // a benchmark sandbox, runs on one or several such tokens, each its own account (PI-MODEL-082). The engine's
       // state for each token goes into a new directory in
       // the engine's private temporary directory, never into an auth profile.
       tokenLogin: {
         hostVariable: TOKEN_LOGIN_VARIABLE,
         identity: `${LOGIN_PROGRAM_LABEL} token`,
+        prefix: SETUP_TOKEN_PREFIX,
+        hint: "No browser here? Paste a token from claude setup-token instead.",
         configDir: (fingerprint) => mkdtempSync(join(privateTemporaryRoot(tmpdir(), "fw-claude"), `token-${fingerprint}-`)),
       },
     },
@@ -115,7 +119,8 @@ const claudeAgentSdkService = moduleServiceHandle<ModuleServiceInstance & Claude
  * end at the process's shutdown closes every host at once.
  *
  * The service also offers the Claude logins of the project's resolved auth profile to the MCP module, which runs the
- * person's claude.ai connectors on them (PI-CAP-020). It reads the logins when asked, so a login added or ended since
+ * person's claude.ai connectors on them (PI-CAP-020). A setup token can only make model requests, so it is no such
+ * login. It reads the logins when asked, so a login added or ended since
  * counts at the next read, and offers none while the module is off.
  */
 function createClaudeAgentSdkService(services: Pick<PortableModuleServices, "enabled" | "onSelectionChanged" | "directories" | "config" | "launcher">, seams: ClaudeAgentSdkSeams): ModuleServiceInstance & ClaudeLoginEngines {
@@ -130,6 +135,7 @@ function createClaudeAgentSdkService(services: Pick<PortableModuleServices, "ena
       const { AuthProfileManager } = await import("../../auth/auth-profile-manager.js");
       const profile = new AuthProfileManager({ userDataRoot: services.directories.userDataRoot, projectRoot: services.directories.projectRoot, config: () => services.config.snapshot().config }).inspect();
       return profileClaudeAccounts(profile.directory, seams.account?.().home).flatMap((account) => {
+        if (account.token !== undefined) return [];
         const launch = cliLaunch({ type: "external", configDir: account.configDir }, services.launcher, seams);
         if (launch.kind !== "ready") return [];
         return [{

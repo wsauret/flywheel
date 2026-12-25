@@ -4,7 +4,7 @@ import { describe, expect, it } from "bun:test"
 import { createSignal } from "solid-js"
 import flywheelTheme from "../../../../../src/protocol/settings/themes/flywheel.json" with { type: "json" }
 import { resolveTheme } from "../../../../../src/tui/context/theme/resolve.js"
-import type { TextEditorPresentation } from "../../../../../src/tui/terminal/keymap/text-entry.js"
+import { maskedPresentation, type TextEditorPresentation } from "../../../../../src/tui/terminal/keymap/text-entry.js"
 import type { AuthView, ProviderOption, ServerDialog } from "../../../../../src/tui/modals/auth/auth-modal-options.js"
 
 const [{ testRender }, { createComponent }, { ThemeProvider }, { AuthModal }, { buildAuthRows }] = await Promise.all([
@@ -36,7 +36,7 @@ async function render(options: { mode?: "dark" | "light"; width: number; height:
   const theme = resolveTheme(flywheelTheme, mode)
   const color = (text: string) => result.captureSpans().lines.flatMap((line) => line.spans).find((span) => span.text.includes(text))?.fg
   const prose = () => result.captureCharFrame().replace(/[│\s]+/g, " ")
-  const show = async (next: ServerDialog, value = "") => { setDialog(next); setPresentation(field(value)); await result.renderOnce() }
+  const show = async (next: ServerDialog, secret = "") => { setDialog(next); setPresentation(maskedPresentation(field(secret))); await result.renderOnce() }
   return { result, theme, color, prose, show, frame: () => result.captureCharFrame() }
 }
 
@@ -58,7 +58,7 @@ describe("AuthModal Add server", () => {
       expect(color("It needs an API key.")?.equals(theme.textMuted)).toBe(true)
       expect(frame()).toContain("← back")
 
-      await show(KEY_STEP, "*".repeat(120))
+      await show(KEY_STEP, "x".repeat(120))
       expect(frame()).toContain("120 characters")
       expect(color("120 characters")?.equals(theme.textMuted)).toBe(true)
       expect(frame().split("\n").find((line) => line.includes("****"))?.match(/│/g)).toHaveLength(4)
@@ -67,7 +67,7 @@ describe("AuthModal Add server", () => {
       expect(color("It refused this")?.equals(theme.error)).toBe(true)
       expect(prose().replaceAll(" ", "")).toContain(keyLead)
 
-      await show({ ...KEY_STEP, checking: true, answer: { text: "It refused this API key.", problem: true } }, "****")
+      await show({ ...KEY_STEP, checking: true, answer: { text: "It refused this API key.", problem: true } }, "xxxx")
       expect(frame()).toContain("Checking the server...")
       expect(color("Checking the server")?.equals(theme.textMuted)).toBe(true)
       expect(frame()).not.toContain("It refused")

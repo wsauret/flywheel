@@ -112,15 +112,16 @@ const inconclusive = (failure: string): SelfTestResult => ({ passed: false, fail
 
 /**
  * The fake-host self-test of one CLI version. It starts the engine against a host on 127.0.0.1 with a dummy key
- * and a scratch config directory, so it reads no login and sends nothing off the machine. The test asks one request,
- * replaces the system prompt, and cuts the conversation before its first row. It replays that row as a turn start whose
- * step the gate refuses, as the bridge replays an opening row, then an answer, a row that joins without a turn, and
- * another answer, and asks a second request. It passes when the CLI sent exactly the two requests, the second carries
- * the new prompt and the five messages, the CLI's own system messages keep the place that they had in the first
- * request, and each replayed row's answer names the row. The scratch directory, the host, and the CLI are released
- * when the test ends, fails, or is interrupted.
+ * and a scratch config directory, and leaves out the launcher config's setup token, so it reads no login and sends
+ * nothing off the machine. The test asks one request, replaces the system prompt, and cuts the conversation before its
+ * first row. It replays that row as a turn start whose step the gate refuses, as the bridge replays an opening row,
+ * then an answer, a row that joins without a turn, and another answer, and asks a second request. It passes when the
+ * CLI sent exactly the two requests, the second carries the new prompt and the five messages, the CLI's own system
+ * messages keep the place that they had in the first request, and each replayed row's answer names the row. The
+ * scratch directory, the host, and the CLI are released when the test ends, fails, or is interrupted.
  */
 export function runInPlaceSelfTest(config: SelfTestConfig, cliVersion: string): Effect.Effect<SelfTestResult> {
+  const { engineToken: _loginToken, ...launcher } = config.launcher;
   return Effect.scoped(Effect.gen(function* () {
     const scratch = yield* Effect.acquireRelease(
       Effect.try({ try: () => realpathSync(mkdtempSync(join(tmpdir(), "sdk-in-place-"))), catch: asError }),
@@ -129,7 +130,7 @@ export function runInPlaceSelfTest(config: SelfTestConfig, cliVersion: string): 
     const host = yield* Effect.acquireRelease(Effect.try({ try: selfTestHost, catch: asError }), (served) => Effect.sync(() => { served.stop(); }));
     yield* Effect.try({ try: () => { for (const name of ["home", "config", "work"]) mkdirSync(join(scratch, name)); }, catch: asError });
     const launch = yield* Effect.try({ try: () => config.launchQuery({
-      ...config.launcher, configDir: join(scratch, "config"), account: { home: join(scratch, "home"), user: config.launcher.account.user },
+      ...launcher, configDir: join(scratch, "config"), account: { home: join(scratch, "home"), user: launcher.account.user },
       cliEnvironment: { ANTHROPIC_BASE_URL: host.url, ANTHROPIC_API_KEY: DUMMY_KEY },
     }), catch: asError });
     return yield* selfTest(launch, config, cliVersion, host, join(scratch, "work"));

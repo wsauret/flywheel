@@ -164,7 +164,7 @@ describe("the CLI view of a request", () => {
     for (const [label, refused] of refusals) expect(() => viewOf(refused), label).toThrow(ProviderRequestValidationError);
   });
 
-  test("identifies changes to tools, tool choice, token limit, working directory and input streaming", () => {
+  test("identifies changes to tools, tool choice, token limit, working directory, input streaming, and the login's setup token", () => {
     const base = viewOf(request({ tools: [{ name: "mcp__runtime__read", description: "Reads.", input_schema: { type: "object" } }] }), "/a").identity;
     expect(identityDifference(base, { ...base })).toBeUndefined();
     expect(identityDifference(base, { ...base, tools: [{ ...base.tools[0]!, description: "Reads files." }] })).toBe("tools");
@@ -172,5 +172,8 @@ describe("the CLI view of a request", () => {
     expect(identityDifference(base, { ...base, maxTokens: 1 })).toBe("maxTokens");
     expect(identityDifference(base, { ...base, cwd: "/b" })).toBe("cwd");
     expect(identityDifference(base, { ...base, eagerInputStreaming: true })).toBe("eagerInputStreaming");
+    const params = request();
+    const [first, renewed] = ["first", "renewed"].map((generation) => cliView(params, originsOf(params), "/a", generation).identity);
+    expect(identityDifference(first!, renewed!)).toBe("loginGeneration");
   });
 });

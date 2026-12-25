@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { Deferred, Effect, Exit, Scope } from "effect";
+import { Deferred, Effect, Exit, Redacted, Scope } from "effect";
 import { TestClock } from "effect/testing";
 import { DebugLog, type DebugLogRecordInput } from "../../../../../../src/infra/diagnostics/debug-log.js";
 import type { LauncherScope } from "../../../../../../src/infra/process-supervisor.js";
@@ -39,6 +39,12 @@ function pendingTests() {
   });
   return { runs, run };
 }
+
+const noLaunch: LauncherScope = {
+  spawnOwned: () => Promise.reject(new Error("no launch")), adoptOwned: () => Promise.reject(new Error("no adoption")), open: () => noLaunch, close: async () => ({ settled: true }),
+};
+/** A login's launcher config that can start no process. */
+const launcher: QueryLauncherConfig = { enginePath: "/missing/claude", configDir: "/scratch/config", account: { home: "/scratch/home", user: "person" }, platform: "linux", hostEnvironment: {}, timeZone: "UTC", temporaryDirectory: "/scratch/tmp", launcher: noLaunch };
 
 describe("the in-place gate", () => {
   test("a listed version runs its self-test once for each model, is checking until the test ends, and then is ready; each decision is recorded once", () => withOwner((owner) => Effect.gen(function* () {
@@ -114,10 +120,6 @@ describe("the in-place gate", () => {
   test("a self-test whose CLI does not start proves nothing, and leaves no scratch directory or host behind", async () => {
     const scratch = () => readdirSync(tmpdir()).filter((name) => name.startsWith("sdk-in-place-"));
     const before = scratch();
-    const noLaunch: LauncherScope = {
-      spawnOwned: () => Promise.reject(new Error("no launch")), adoptOwned: () => Promise.reject(new Error("no adoption")), open: () => noLaunch, close: async () => ({ settled: true }),
-    };
-    const launcher: QueryLauncherConfig = { enginePath: "/missing/claude", configDir: "/scratch/config", account: { home: "/scratch/home", user: "person" }, platform: "linux", hostEnvironment: {}, timeZone: "UTC", temporaryDirectory: "/scratch/tmp", launcher: noLaunch };
     const result = await Effect.runPromise(runInPlaceSelfTest({
       launcher, launchQuery: () => () => { throw new TypeError("the CLI did not start"); }, wireModelId: SONNET, contextLimit: 200_000,
     }, "2.1.295"));
@@ -125,11 +127,19 @@ describe("the in-place gate", () => {
     expect(scratch()).toEqual(before);
   });
 
+  test("the self-test's engine does not get the setup token of the login that it tests for", async () => {
+    const given: QueryLauncherConfig[] = [];
+    await Effect.runPromise(runInPlaceSelfTest({
+      launcher: { ...launcher, engineToken: Redacted.make("token-login") }, wireModelId: SONNET, contextLimit: 200_000,
+      launchQuery: (config) => {
+        given.push(config);
+        return () => { throw new Error("no engine in this case"); };
+      },
+    }, "2.1.295"));
+    expect(given.map(({ enginePath, engineToken }) => ({ enginePath, engineToken }))).toEqual([{ enginePath: launcher.enginePath, engineToken: undefined }]);
+  });
+
   test("a self-test whose CLI stream fails while a frame waits for its answer proves nothing, and names the stream", async () => {
-    const noLaunch: LauncherScope = {
-      spawnOwned: () => Promise.reject(new Error("no launch")), adoptOwned: () => Promise.reject(new Error("no adoption")), open: () => noLaunch, close: async () => ({ settled: true }),
-    };
-    const launcher: QueryLauncherConfig = { enginePath: "/missing/claude", configDir: "/scratch/config", account: { home: "/scratch/home", user: "person" }, platform: "linux", hostEnvironment: {}, timeZone: "UTC", temporaryDirectory: "/scratch/tmp", launcher: noLaunch };
     const result = await Effect.runPromise(runInPlaceSelfTest({
       launcher, wireModelId: SONNET, contextLimit: 200_000,
       launchQuery: () => (launch) => {

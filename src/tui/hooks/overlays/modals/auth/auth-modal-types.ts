@@ -45,6 +45,8 @@ export interface ManualLogin extends AuthActionTarget {
   readonly ownerLabel: string
   readonly label: string
   readonly keyPrefix?: string
+  /** The ids of the provider's accounts when the runtime's login started; absent while a form still waits for its key. */
+  readonly accountIdsAtLogin?: readonly string[]
 }
 
 export interface AuthModalState {

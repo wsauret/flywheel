@@ -38,7 +38,10 @@ const RuntimeAuthLoginResultSchema: Schema.Codec<RuntimeAuthLoginResult> = Schem
   Schema.Struct({ kind: Schema.Literal("needs_key"), providerId: Schema.String, displayName: Schema.String, hint: Schema.optionalKey(Schema.String) }),
   Schema.Struct({ kind: Schema.Literal("device_code"), operationId: Schema.NonEmptyString, providerId: Schema.String, userCode: Schema.optionalKey(Schema.String), verificationUri: Schema.String }),
   Schema.Struct({ kind: Schema.Literal("prompt"), operationId: Schema.NonEmptyString, providerId: Schema.String, prompt: Schema.Struct({ message: Schema.String, placeholder: Schema.optionalKey(Schema.String), allowEmpty: Schema.optionalKey(Schema.Boolean) }) }),
-  Schema.Struct({ kind: Schema.Literal("browser"), operationId: Schema.NonEmptyString, providerId: Schema.String, authorizeUri: Schema.String }),
+  Schema.Struct({
+    kind: Schema.Literal("browser"), operationId: Schema.NonEmptyString, providerId: Schema.String, authorizeUri: Schema.String,
+    token: Schema.optionalKey(Schema.Struct({ prefix: Schema.NonEmptyString, hint: Schema.NonEmptyString })),
+  }),
   Schema.Struct({ kind: Schema.Literal("unsupported"), providerId: Schema.String, detail: Schema.String }),
   Schema.Struct({ kind: Schema.Literal("failed"), providerId: Schema.String, operationId: Schema.optionalKey(Schema.NonEmptyString), message: Schema.String }),
 ])

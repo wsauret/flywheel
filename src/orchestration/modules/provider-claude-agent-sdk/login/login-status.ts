@@ -1,4 +1,5 @@
 import type { ExternalLoginProblem } from "../../../../infra/providers/llm/access/access-provider.js";
+import { existsSync } from "node:fs";
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js";
 import { keychainUnlocked } from "../../../../infra/platform/macos-keychain.js";
 import type { OwnedCommandRunner } from "../../../../infra/owned-command.js";
@@ -7,6 +8,7 @@ import { cliAccount, observationsOf, type ClaudeAgentSdkSeams } from "../cli-lau
 import { cliLoginAccount, loginDirectories } from "./cli-login.js";
 import { enginePath } from "../../../../infra/providers/claude-engine.js";
 import { readEngineVersion } from "../../../../infra/providers/engine-version.js";
+import { setupTokenPath } from "../names.js";
 import { ENGINE_CANNOT_START, type LoginFailure, type RequestOutcome } from "../login-observations.js";
 import { loginToken, type LoginToken, type TokenProbe } from "./login-token.js";
 import type { ExternalAccount } from "../../../../infra/providers/auth/provider-account.js";
@@ -31,10 +33,10 @@ export function loginProblems(accounts: readonly ExternalAccount[], seams: Claud
   });
 }
 
-/** Where the engine keeps a login's token, as a person reads it. */
-function tokenStoreText(token: LoginToken): string {
+/** Where the token of the login in `configDir` is kept, as a person reads it. */
+function tokenStoreText(token: LoginToken, configDir: string): string {
   switch (token.kind) {
-    case "present": return token.store === "file" ? "the credentials file in the login folder" : "the macOS keychain";
+    case "present": return { file: "the credentials file in the login folder", keychain: "the macOS keychain", "setup-token": `the setup token file ${setupTokenPath(configDir)}` }[token.store];
     case "absent": return "none";
     case "unchecked": return `not checked, because ${token.reason}`;
   }
@@ -70,21 +72,22 @@ function tokenProbe(run: OwnedCommandRunner | undefined, seams: ClaudeAgentSdkSe
   }
 }
 
-/** What a login folder of the profile holds when it serves no account: no login, or an account that an earlier folder
- *  serves (`profileClaudeAccounts`). */
+/** What a login folder of the profile holds when it serves no account: no login, a setup token file that this version
+ *  cannot read, or an account that an earlier folder serves (`profileClaudeAccounts`). */
 function unservedFolder(configDir: string): string {
   const held = cliLoginAccount(configDir);
+  if (held === undefined && existsSync(setupTokenPath(configDir))) return `Login folder ${configDir} holds a setup token file that Flywheel cannot read: ${setupTokenPath(configDir)}.`;
   return held === undefined ? `Login folder ${configDir} holds no Claude login.` : `Login folder ${configDir} holds ${held.identity}, which an earlier login folder serves.`;
 }
 
 /**
  * The provider's section of `/doctor`: the engine that ships with Flywheel, the version it names, and each login
  * folder of the auth profile in `authDir`. A folder that serves an account shows the account's plan and status, where
- * the engine keeps its token, and how its last request in this process ended; any other folder shows what it holds.
- * An account is logged in only when the engine holds its token (`loginToken`); an account record with no token needs
+ * its token is kept, and how its last request in this process ended; any other folder shows what it holds.
+ * An account of a setup token is logged in; any other account is logged in only when the engine holds its token (`loginToken`), and an account record with no token needs
  * a login and attention, because its next request fails. The version comes from `<engine> --version` through `run`,
  * which reads no login. An engine that does not answer is a broken installation, which needs attention. Nothing here
- * reads a token, a secret, or a credential file.
+ * shows a token or reads a credential file of the engine.
  */
 export async function claudeLoginHealth(authDir: string, accountsOf: (authDir: string) => readonly ExternalAccount[], run: OwnedCommandRunner | undefined, seams: ClaudeAgentSdkSeams): Promise<ModuleHealthReport> {
   const accounts = accountsOf(authDir);
@@ -112,11 +115,12 @@ export async function claudeLoginHealth(authDir: string, accountsOf: (authDir: s
     }
     const failure = observations.failure(account);
     const plan = account.plan === undefined ? "" : ` (${account.plan})`;
-    const token = typeof probe === "string" ? { kind: "unchecked" as const, reason: probe } : await loginToken(configDir, probe);
+    const token = account.token !== undefined ? { kind: "present" as const, store: "setup-token" as const }
+      : typeof probe === "string" ? { kind: "unchecked" as const, reason: probe } : await loginToken(configDir, probe);
     if (failure !== undefined || token.kind === "absent") attention = true;
     lines.push(
       `${account.identity}${plan}: ${failure === undefined ? tokenStatus(token) : failureMessage(failure)}`,
-      `${account.identity} login folder: ${configDir}. Token store: ${tokenStoreText(token)}. Last request in this process: ${outcomeText(observations.outcome(account))}.`,
+      `${account.identity} login folder: ${configDir}. Token store: ${tokenStoreText(token, configDir)}. Last request in this process: ${outcomeText(observations.outcome(account))}.`,
     );
   }
   return { attention, lines };

@@ -93,9 +93,9 @@ export async function clearMocks(): Promise<void> {
   setAuthStatuses()
 }
 
-function noticeFields(notice: AuthOperationNotice | undefined): Pick<RuntimeAuthView, "settlement" | "progress" | "confirmation"> {
+function noticeFields(notice: AuthOperationNotice | undefined): Pick<RuntimeAuthView, "settlement" | "progress" | "confirmation" | "inputRefusal"> {
   if (notice === undefined) return {}
-  return notice.kind === "progress" ? { progress: notice } : notice.kind === "confirmation" ? { confirmation: notice } : { settlement: notice }
+  return notice.kind === "progress" ? { progress: notice } : notice.kind === "confirmation" ? { confirmation: notice } : notice.kind === "input-refused" ? { inputRefusal: notice } : { settlement: notice }
 }
 
 /** The fake runtime's answer to each mutation kind the auth modal sends, one
@@ -134,8 +134,8 @@ function queryAnswers(auth: AuthModalDeps["auth"]) {
 /** Mounts the auth modal against a fake runtime. `dispatch` records every
  *  request, `runtime` answers each mutation kind, and `queries` each query
  *  kind; `settle` and `progress` publish a
- *  login's end or progress message on the auth view, as the runtime does
- *  while a long flow runs. */
+ *  login's end or progress message on the auth view, and `refuse` an input that
+ *  the login refused, as the runtime does while a long flow runs. */
 export function createModal(profileId: "default" | "work" = "default", authOverride?: AuthModalDeps["auth"], overrides?: Partial<Pick<AuthModalDeps, "appService" | "openBrowser" | "signInPage" | "openProfileSwitcher" | "authProfileSelection">>) {
   const modals = createModalStack()
   const showToast = mock((_toast: Parameters<AuthModalDeps["showToast"]>[0]) => {})
@@ -164,6 +164,7 @@ export function createModal(profileId: "default" | "work" = "default", authOverr
     dispatch.mock.calls.map(([request]) => request).filter((request): request is Extract<FrontendMutation, { type: Type }> => request.type === type)
   const settle = (settlement: AuthOperationSettlement) => setNotice(settlement)
   const progress = (update: Extract<AuthOperationNotice, { kind: "progress" }>) => setNotice(update)
+  const refuse = (refusal: Extract<AuthOperationNotice, { kind: "input-refused" }>) => setNotice(refusal)
   const ask = (question: Extract<AuthOperationNotice, { kind: "confirmation" }>) => setNotice(question)
-  return { modal, modals, showToast, dispatch, runtime, runtimeDispatch: dispatchRuntime, queries, runtimeQuery: queryRuntime, sent, clipboard, settle, progress, ask }
+  return { modal, modals, showToast, dispatch, runtime, runtimeDispatch: dispatchRuntime, queries, runtimeQuery: queryRuntime, sent, clipboard, settle, progress, refuse, ask }
 }

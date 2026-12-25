@@ -363,7 +363,7 @@ export async function startBrowserFlow(options: BrowserLoginPorts): Promise<Stor
     const racers: Promise<string>[] = [codePromise];
     if (options.onManualCodeInput) {
       racers.push(options.onManualCodeInput().then((pasted) => {
-        const parsed = parseAuthorizationInput(pasted);
+        const parsed = parseAuthorizationInput(Redacted.value(pasted));
         if (parsed.state && parsed.state !== state) {
           throw new Error(OTHER_ATTEMPT_MESSAGE);
         }

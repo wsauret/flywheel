@@ -75,6 +75,9 @@ const DIAGNOSTICS: ReadonlyMap<string, DiagnosticDeclaration> = new Map([
   // same account: the kind of the retired location, the entry names of both locations, and whether it ended or
   // failed and stays.
   ["provider.claude_sdk.login.retired", { tier: "info" }],
+  // One record per setup token that a person pasted into a Claude login: the login folder's name, and whether Flywheel
+  // stored the token or why it did not. No token.
+  ["provider.claude_sdk.login.setup_token", { tier: "info" }],
   // One record per page that a Windows login's browser relay received from its helper: whether this process opened
   // it, refused text that is not an http(s) URL, or failed to open it. At most one per login; no URL.
   ["provider.claude_sdk.login.browser_relay", { tier: "info" }],

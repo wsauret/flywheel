@@ -1,3 +1,4 @@
+import { Redacted } from "effect"
 import type { FileSink } from "bun"
 import { appendFileSync, mkdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
@@ -205,7 +206,7 @@ export function pastePorts(launcher: LauncherScope, code = GOOD_CODE, extra: Par
   const ports: ExternalLoginPorts = {
     launcher,
     onAuthorizeUrl: ({ url }) => { urls.push(url) },
-    onManualCodeInput: async () => `  ${code}\n`,
+    onManualCodeInput: async () => Redacted.make(`  ${code}\n`),
     ...extra,
   }
   return { ports, urls }

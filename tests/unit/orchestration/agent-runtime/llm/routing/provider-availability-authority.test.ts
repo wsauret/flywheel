@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { DebugLog, type DebugLogRecordInput } from "../../../../../../src/infra/diagnostics/debug-log.js";
 import { Log } from "../../../../../../src/infra/diagnostics/log.js";
 import type { SubscriptionUsageMetric } from "../../../../../../src/infra/providers/llm/usage/subscription-usage.js";
-import { accessProviderCandidateKey } from "../../../../../../src/infra/providers/llm/access/access-provider.js";
+import { accessProviderCandidateKey, type AccessProviderCandidate } from "../../../../../../src/infra/providers/llm/access/access-provider.js";
 import {
   type AvailabilityAuthority,
   AvailabilityCorruptError,
@@ -624,6 +624,31 @@ describe("a spent model of one account", () => {
     harness([], createAvailabilityAuthority({ dbFile }), [CLAUDE]).availability.observeUsage(CLAUDE, belowFull, NOW_MS + 3_000);
     expect(other.snapshotFor([modelKey(CLAUDE, "fable")]).rows).toEqual([expect.objectContaining({ state: "live", source: "usage-report" })]);
     expect(other.snapshotFor([modelKey(OTHER_CLAUDE, "fable")]).rows).toEqual([expect.objectContaining({ state: "exhausted" })]);
+  });
+
+  test("a renewed account serves again in every process, and another account's mark and an outage of the provider stay", () => {
+    const dbFile = tempDbFile();
+    const automatic: AccessProviderCandidate = { kind: "subscription", providerId: "claude_agent_sdk", instanceId: "login-a", spendMode: "automatic" };
+    const candidates = [CLAUDE, automatic, OTHER_CLAUDE];
+    const bound = () => harness([], createAvailabilityAuthority({ dbFile }), candidates).owner.forCandidates("default", candidates, () => ["fable"]);
+    const marking = bound();
+    marking.markExtraUsageStop(CLAUDE, NOW_MS + 86_400_000);
+    marking.markQuotaExhausted(CLAUDE, NOW_MS + 86_400_000, "fable");
+    marking.markRateLimited(CLAUDE);
+    marking.markQuotaExhausted(automatic, NOW_MS + 86_400_000);
+    marking.markQuotaExhausted(OTHER_CLAUDE, NOW_MS + 86_400_000);
+    marking.markUnreachable("claude_agent_sdk");
+
+    // The process that runs the login has bound no candidate of the account.
+    harness([], createAvailabilityAuthority({ dbFile }), []).owner.renewAccount("default", { kind: "subscription", providerId: "claude_agent_sdk", instanceId: "login-a" });
+
+    const reader = bound();
+    reader.refreshProjection();
+    expect(reader.genericQuotaStanding(CLAUDE, "fable")).toEqual({ kind: "live" });
+    expect(reader.genericQuotaStanding(automatic)).toEqual({ kind: "live" });
+    expect(reader.rateLimit(CLAUDE)).toBeUndefined();
+    expect(reader.genericQuotaStanding(OTHER_CLAUDE).kind).toBe("suppressed");
+    expect(reader.serviceStanding("claude_agent_sdk").kind).toBe("suppressed");
   });
 
   test("a model's recheck that succeeds leaves the account row's recheck to the request that claimed it", () => {

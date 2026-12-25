@@ -15,6 +15,8 @@ import { COORDINATOR_EFFORT, type AgentHost, type Coordinator, type HostValues }
  *  runs in the directory that its meta file states (`AgentFileInput.cwd`). */
 export interface HostPlace {
   readonly configDir: string;
+  /** Which setup token the host's engine runs on (`tokenFingerprint`), absent for a login that the engine keeps. */
+  readonly loginGeneration?: string;
   /** The usage reports of a host carry no agent id, so one host reads them for one spend mode. */
   readonly extraUsage: ExtraUsage;
   readonly treeRootSessionId: string;
@@ -86,6 +88,7 @@ function newestFirst(left: string | undefined, right: string | undefined): numbe
  *  reason that the split is accepted. A difference in any other field is a defect. */
 const HOST_SPLIT_EXCEPTIONS: ReadonlyMap<string, string> = new Map([
   ["configDir", "A different login runs its own engine."],
+  ["loginGeneration", "The person renewed the login's setup token, which an engine reads only at its start."],
   ["extraUsage", "A change of spend mode: the usage reports of a host carry no agent id."],
   ["gitRepository", "The engine states the git status of its process directory, which must agree with the agent's directory."],
   ["values.thinking.display", "A role that sets thinking_display. The user accepts a split for it."],

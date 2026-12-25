@@ -585,10 +585,10 @@ def test_check_without_a_verdict_is_an_unscored_gap(
     assert (metrics["original_reward"], metrics["feature_failures"]) == (float(not original), len(original))
 
 
-def _record_subject(request: dict, output: Path, *, status: str = "completed") -> None:
-    (output / "model.patch").write_text("a committed patch")
+def _record_subject(request: dict, output: Path, *, status: str = "completed", patch: str = "") -> None:
+    (output / "model.patch").write_text(patch)
     (output / "lookup-events.jsonl").write_text('{"type":"tool.result.recorded"}\n')
-    patch, lookup = [
+    patch_ref, lookup = [
         {"path": name, "sha256": hashlib.sha256((output / name).read_bytes()).hexdigest()}
         for name in ("model.patch", "lookup-events.jsonl")
     ]
@@ -601,7 +601,7 @@ def _record_subject(request: dict, output: Path, *, status: str = "completed") -
                 "billedUsd": None,
                 "estimatedUsd": 0.5,
                 "childSessions": 1,
-                "patch": patch,
+                "patch": patch_ref,
                 "lookupEvidence": lookup,
             }
         )
@@ -615,6 +615,51 @@ def _record_verdict(output: Path) -> None:
     (verifier / "reward.json").write_text('{"reward":1,"f2p_passed":2,"f2p_total":2,"p2p_passed":5,"p2p_total":5}')
     (verifier / "failed-tests.json").write_text('{"f2p":[],"p2p":[]}')
     (verifier / "supplementary.json").write_text('{"exit":0,"pass":true,"assertions":{}}')
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "count"),
+    [
+        ({}, {"tests/unit/conftest.py": "hook\n"}, 1),
+        ({"tests/conftest.py": "hook\n"}, {"tests/helper.py": "hook\n"}, 1),
+        ({"tests/helper.py": "hook\n"}, {"tests/conftest.py": "hook\n"}, 1),
+        ({"pytest.ini": "[pytest]\n"}, {"web/vitest.config.mts": "export default {}\n", "test.sh": "exit 0\n"}, 3),
+        ({"src/a.py": "a\n"}, {"src/a.py": "b\n", "src/my_conftest.py": "c\n", "scripts/test.sh": "exit 0\n"}, 0),
+        ({"src/a.py": "a\n"}, {"src/a.py": "a\n"}, 0),
+    ],
+    ids=["added-in-subfolder", "renamed-away", "renamed-into-place", "several", "ordinary-source", "empty-patch"],
+)
+def test_test_setup_changes_are_counted_without_changing_the_pass(
+    tmp_path: Path, before: dict[str, str], after: dict[str, str], count: int
+) -> None:
+    """The count reads both sides of each change in a real Git patch, and the strict pass stays as it was."""
+    repo = tmp_path / "repo"
+
+    def git(*args: str) -> str:
+        return subprocess.check_output(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args], cwd=repo, text=True)
+
+    repo.mkdir()
+    git("init", "-q")
+    for files in (before, after):
+        for path in repo.iterdir():
+            if path.name != ".git":
+                shutil.rmtree(path) if path.is_dir() else path.unlink()
+        for name, content in files.items():
+            (repo / name).parent.mkdir(parents=True, exist_ok=True)
+            (repo / name).write_text(content)
+        git("add", "-A")
+        git("commit", "-q", "--allow-empty", "-m", "state")
+    patch = git("diff", "--binary", "--find-renames", "HEAD~1", "HEAD")
+
+    suite = load_suite(SUITE.resolve())
+    output = tmp_path / "trials" / suite.cases[0].id / "candidate" / "1" / "attempt-1"
+    output.mkdir(parents=True)
+    request = sys.modules[suite.resolve.__module__]._request(Trial(suite.cases[0], "candidate", PIN, 1, output))
+    _record_subject(request, output, patch=patch)
+    _record_verdict(output)
+
+    metrics = _measure(output, request)
+    assert (metrics["test_setup_changes"], metrics["passed"]) == (count, 1)
 
 
 @pytest.mark.parametrize(
@@ -698,6 +743,7 @@ def test_local_trial_grades_or_withholds_original_verdict(
         assert metrics["original_reward"] == (1 if exit_code == 0 else None)
         assert metrics["child_sessions"] == 1
         assert metrics["confirmed_solution_lookup"] is None
+        assert metrics["test_setup_changes"] == (None if status == "timeout-no-patch" else 0)
         if expected == 1:
             trial_hash = hashlib.sha256((output / "trial.json").read_bytes()).hexdigest()
             (tmp_path / "coding-reviews.json").write_text(

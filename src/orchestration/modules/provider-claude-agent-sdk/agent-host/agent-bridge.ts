@@ -45,6 +45,9 @@ export interface HostedAgentConfig {
   readonly registry: HostRegistry;
   readonly launchHost: (launch: HostLaunch) => LaunchedHost;
   readonly configDir: string;
+  /** Names the setup token that the login holds now (`HostPlace.loginGeneration`), read for each request. Absent for a
+   *  login that the engine keeps. */
+  readonly loginGeneration?: () => string;
   /** The shared state of the chat tree that the agent belongs to. Its hosted descendants share hosts, and each host
    *  holds the tree while it lives. */
   readonly tree: SharedTree;
@@ -278,7 +281,7 @@ export function createHostedAgent(config: HostedAgentConfig): HostedAgent {
     const values = engineValues(view.identity, config.wireModelId, contextLimit);
     const { cwd } = view.identity;
     const place: HostPlace = {
-      configDir: config.configDir, extraUsage: config.extraUsage, treeRootSessionId: config.tree.treeRootSessionId, gitRepository: gitRepository(cwd), values: hostValues(values),
+      configDir: config.configDir, ...(config.loginGeneration === undefined ? {} : { loginGeneration: config.loginGeneration() }), extraUsage: config.extraUsage, treeRootSessionId: config.tree.treeRootSessionId, gitRepository: gitRepository(cwd), values: hostValues(values),
     };
     return { place, key: hostKey(place), cwd, stepEffort: values.effort };
   };

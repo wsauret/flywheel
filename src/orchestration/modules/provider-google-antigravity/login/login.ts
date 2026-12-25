@@ -1,4 +1,4 @@
-import { Schema } from "effect"
+import { Redacted, Schema } from "effect"
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs"
 import { basename, join, relative } from "node:path"
 import { antigravityEnginePath, separatedAntigravityEnvironment, type AntigravityEngineHost } from "../../../../infra/providers/antigravity-engine.js"
@@ -303,7 +303,7 @@ async function pastedCodeSignIn(profile: AntigravityProfile, ports: ExternalLogi
     ports.onAuthorizeUrl?.({ url })
     void ports.onManualCodeInput?.().then((pasted) => {
       if (ports.signal?.aborted === true) return
-      owned.stdin?.write(`${pasted.trim()}\n`)
+      owned.stdin?.write(`${Redacted.value(pasted).trim()}\n`)
       void owned.stdin?.flush()
     }, () => {})
   }

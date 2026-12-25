@@ -80,6 +80,9 @@ const RATE_LIMIT_SOURCE = "provider-rate-limit";
 /** The source of a spent mark that a provider's refusal or a spent report wrote. */
 const SPENT_LIMIT_SOURCE = "terminal-quota-error";
 
+/** Every spend mode of a subscription account. Each one has its own rows. */
+const SUBSCRIPTION_SPEND_MODES = ["included", "prepaid", "automatic", "direct_api"] as const;
+
 /** The source of an account row that the Claude engine's extra-usage guard wrote: the account served a request
  *  outside its included usage, which a full window of one model can cause as well as a full window of the account. */
 const EXTRA_USAGE_STOP_SOURCE = "extra-usage-stop";
@@ -431,12 +434,11 @@ export function createProviderAvailability(deps: ProviderAvailabilityDeps = {}):
 
 
   function forCandidates(profileId: string, candidates: readonly AccessProviderCandidate[], modelsOf: (candidate: AccessProviderCandidate) => readonly string[] = () => []): ProviderAvailability {
-    const candidateKey = (candidate: AccessProviderCandidate): string => accessProviderCandidateKey(candidate);
     const accountKey = (candidate: AccessProviderCandidate, window: string): Extract<AvailabilityKey, { scope: "account" }> => ({
       scope: "account",
       provider: candidateProviderId(candidate),
       profileId,
-      candidateKey: candidateKey(candidate),
+      candidateKey: accessProviderCandidateKey(candidate),
       window,
     });
     const serviceKey = (provider: AccessProviderId): AvailabilityKey => ({ scope: "provider", provider, window: SERVICE_WINDOW });
@@ -464,17 +466,7 @@ export function createProviderAvailability(deps: ProviderAvailabilityDeps = {}):
 
     /** The keys of the spent-model rows that the account states, read in one range read of the account's rows. */
     function statedModelKeys(candidate: AccessProviderCandidate): readonly AvailabilityKey[] {
-      const account = accountKey(candidate, GENERIC_QUOTA_WINDOW);
-      const stated = authority === undefined
-        ? [...rows.values()]
-        : (() => {
-          const snapshot = authority.snapshotForAccount(account);
-          for (const row of snapshot.rows) fold(row, snapshot.revision);
-          return snapshot.rows;
-        })();
-      return stated.flatMap((row) => row.scope === "account" && row.profileId === profileId && row.candidateKey === account.candidateKey && row.window.startsWith(MODEL_WINDOW_PREFIX)
-        ? [availabilityKey(row)]
-        : []);
+      return accountRows(accountKey(candidate, GENERIC_QUOTA_WINDOW)).filter((row) => row.window.startsWith(MODEL_WINDOW_PREFIX)).map(availabilityKey);
     }
 
     function standingOver(keys: readonly AvailabilityKey[]): QuotaStanding {
@@ -740,8 +732,31 @@ export function createProviderAvailability(deps: ProviderAvailabilityDeps = {}):
     };
   }
 
+  /** The rows that the account of `key` states, whatever their window, in one range read. */
+  function accountRows(key: Extract<AvailabilityKey, { scope: "account" }>): readonly AvailabilityRow[] {
+    if (authority === undefined) {
+      return [...rows.values()].filter((row) => row.scope === "account" && row.provider === key.provider && row.profileId === key.profileId && row.candidateKey === key.candidateKey);
+    }
+    const snapshot = authority.snapshotForAccount(key);
+    for (const row of snapshot.rows) fold(row, snapshot.revision);
+    return snapshot.rows;
+  }
+
   return {
     forCandidates,
+
+    renewAccount(profileId, account) {
+      const observedAtMs = now();
+      try {
+        const held = SUBSCRIPTION_SPEND_MODES.flatMap((spendMode) => accountRows({
+          scope: "account", provider: account.providerId, profileId, candidateKey: accessProviderCandidateKey({ ...account, spendMode }), window: GENERIC_QUOTA_WINDOW,
+        })).filter((row) => row.state === "exhausted");
+        for (const row of held) observeBestEffort(availabilityKey(row), { observedAtMs, source: "account-renewed", state: "live" });
+        if (held.length > 0) log.info("account renewed", { provider: account.providerId, instanceId: account.instanceId, windows: held.map(({ window }) => window) });
+      } catch (error) {
+        handleAuthorityFailure(error, "reading the rows of a renewed account");
+      }
+    },
 
     subscribeRevision(listener) {
       if (!authority) return () => {};

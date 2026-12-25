@@ -388,15 +388,22 @@ async function loginOAuth(providerId: CredentialProviderId, flow: NonNullable<Re
             deps.log("If a browser did not open, copy this URL:")
             deps.log(`  ${url}`)
             deps.log("")
+            if (flow.token !== undefined) deps.log(flow.token.hint)
             deps.log("Waiting for authorization...")
           },
-          onManualCodeInput: () => deps.prompt("Paste the code that the page shows, or finish in the browser: ", { signal: AbortSignal.any([browserLogin.signal, pastePrompt.signal]) }).catch((error: unknown) => {
-            if (error instanceof PromptCancelled && error.reason === "interrupt") {
-              interrupted = error
-              browserLogin.abort()
+          onManualCodeInput: async (refusal) => {
+            if (refusal !== undefined) deps.error(refusal)
+            const signal = AbortSignal.any([browserLogin.signal, pastePrompt.signal])
+            try {
+              return Redacted.make(await deps.prompt("Paste the code that the page shows, or finish in the browser: ", { signal, ...(flow.token === undefined ? {} : { tokenPrefix: flow.token.prefix }) }))
+            } catch (error) {
+              if (error instanceof PromptCancelled && error.reason === "interrupt") {
+                interrupted = error
+                browserLogin.abort()
+              }
+              throw error
             }
-            throw error
-          }),
+          },
         })
       } catch (error) {
         throw interrupted ?? error

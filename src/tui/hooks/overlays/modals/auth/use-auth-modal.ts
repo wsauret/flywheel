@@ -19,15 +19,16 @@ import { createAuthModalProfileControls } from "./auth-modal-profile-controls.js
 import { createAuthModalModelActions } from "./auth-modal-model-actions.js"
 import { createAuthModalInput } from "./auth-modal-input.js"
 import { createAuthModalLoginQuestion } from "./auth-modal-login-question.js"
+import { createAuthModalBrowserStep } from "./login/auth-modal-browser-step.js"
 import { createAuthModalLoginSettlement } from "./login/auth-modal-login-settlement.js"
 import { createAuthModalAccountActions, ownsTarget } from "./auth-modal-account-actions.js"
 import { createAuthModalSettingEdits } from "./auth-modal-setting-edits.js"
-import { createAuthModalLoginInput, prepareBrowserLogin } from "./auth-modal-login-input.js"
+import { createAuthModalLoginInput } from "./auth-modal-login-input.js"
 import { useSubscriptionSpendConsentControl } from "./use-subscription-spend-consent-control.js"
 import { createAuthModalProviderSettings } from "./auth-modal-provider-settings.js"
 import { createAuthModalProviderModelControls } from "./auth-modal-provider-model-controls.js"
 import type { AuthModalDeps, AuthModalHook, AuthModalState, ManualLogin } from "./auth-modal-types.js"
-import { maskedPresentation, type TextEditorPresentation } from "../../../../terminal/keymap/text-entry.js"
+import type { TextEditorPresentation } from "../../../../terminal/keymap/text-entry.js"
 
 export function useAuthModal(deps: AuthModalDeps): AuthModalHook {
   const [state, setState] = createStore<AuthModalState>({
@@ -93,7 +94,7 @@ export function useAuthModal(deps: AuthModalDeps): AuthModalHook {
     return true
   }
   function loginCurrent(login: ManualLogin, published = activeAuth(), scope = profileBaseScope()): boolean {
-    return ownsTarget(published, login) && (scope.kind === "defaults"
+    return ownsTarget(published, login, login.accountIdsAtLogin) && (scope.kind === "defaults"
       ? login.scope.kind === "defaults"
       : login.scope.kind === "session" && login.scope.sessionId === scope.sessionId)
   }
@@ -138,10 +139,17 @@ export function useAuthModal(deps: AuthModalDeps): AuthModalHook {
 
   const loginSettlement = createAuthModalLoginSettlement({ ...deps, auth: activeAuth })
   const loginInput = createAuthModalLoginInput({
-    state, auth: activeAuth, scope: profileBaseScope, run: runLogin, setLogin: login => setState("login", login),
+    state, auth: activeAuth, scope: profileBaseScope, run: runLogin,
+    // A plain write merges, and would keep the account ids of the login that asked for this key.
+    setLogin: login => setState("login", reconcile(login)),
     view: () => state.view, text: textDraft, reset: resetInputEditors, attemptCurrent,
     show: (view, draft) => setState({ view, ...(draft === undefined ? {} : { textDraft: draft }) }),
     prepare: () => modalInput.prepare(), submitQuestion: (text) => loginQuestion.submit(text),
+  })
+
+  const runBrowserStep = createAuthModalBrowserStep({
+    signInPage: deps.signInPage, dispatch: deps.appService.dispatch, awaitSettlement: loginSettlement.awaitSettlement, awaitAnswer: loginInput.awaitAnswer,
+    show: (view) => setState({ textDraft: "", view }), openSignInPage,
   })
 
   function resetInputEditors(): void {
@@ -305,14 +313,14 @@ export function useAuthModal(deps: AuthModalDeps): AuthModalHook {
    *  credential write. The request names the profile the modal shows and who
    *  opens the sign-in page. Leaving the attempt (Escape, the left arrow, a
    *  closed modal, a newer attempt) stops the runtime's flow. */
-  async function runLogin(login: ManualLogin, apiKey?: string): Promise<void> {
-    if (!loginCurrent(login)) { navigateToList(); return }
+  async function runLogin(target: ManualLogin, apiKey?: string): Promise<void> {
+    if (!loginCurrent(target)) { navigateToList(); return }
     const attempt = beginAttempt()
+    const { profileId, providerId, instanceId: reconnectInstanceId } = target
+    const accountIdsAtLogin = activeAuth()?.providers.find((provider) => provider.providerId === providerId)?.accounts.map((account) => account.instanceId) ?? []
+    const login: ManualLogin = { ...target, accountIdsAtLogin }
     setState("login", login)
-    const { profileId, providerId, instanceId: reconnectInstanceId, ownerLabel } = login
     const owner = entry
-    const auth = activeAuth()
-    const previousInstanceIds = new Set(auth?.providers.find((provider) => provider.providerId === providerId)?.accounts.map((account) => account.instanceId))
     const loginTarget = { providerId, displayName: login.label }
     let operationId: string | undefined
     const cancelOperation = (): void => { if (operationId !== undefined) void deps.appService.dispatch({ type: "auth.login.cancel", operationId }).catch(() => {}) }
@@ -361,7 +369,7 @@ export function useAuthModal(deps: AuthModalDeps): AuthModalHook {
         }
         if (step.kind === "needs-key") {
           // The runtime says this provider takes a key: ask for it, as selecting the provider does.
-          if (settleAttempt(attempt.id)) loginInput.apiKeyInput(login)
+          if (settleAttempt(attempt.id)) loginInput.apiKeyInput(target)
           return
         }
         if (step.kind !== "device-code" && step.kind !== "browser") throw new Error(`${login.label} answered with an unexpected login step: ${step.kind}`)
@@ -372,29 +380,9 @@ export function useAuthModal(deps: AuthModalDeps): AuthModalHook {
           ended = await loginSettlement.awaitSettlement(step.operationId, attempt.signal)
         } else {
           // This step can end in an account question while the login attempt stays open.
-          const waiting = new AbortController()
-          const signal = AbortSignal.any([attempt.signal, waiting.signal])
-          try {
-            const { address, ...page } = await prepareBrowserLogin(deps.signInPage, step.authorizeUri, signal)
-            if (!attemptCurrent(attempt.id)) return
-            const view = { kind: "browser-auth", providerId, label: login.label, ownerLabel, ...page } as const
-            setState({ textDraft: "", view })
-            openSignInPage(step.authorizeUri)
-            const finished = loginSettlement.awaitSettlement(step.operationId, attempt.signal)
-            const pasted = loginInput.awaitAnswer(signal).then((text) => Redacted.make(text))
-            const answer = address ? Promise.race([address, pasted]) : pasted
-            const submitted = answer.then(async (input) => {
-              if (signal.aborted || !attemptCurrent(attempt.id) || !loginCurrent(login)) return finished
-              waiting.abort()
-              if (address) setState({ textDraft: "", view: { ...view, submitted: true } })
-              const completion = await deps.appService.dispatch({ type: "auth.login.complete", operationId: step.operationId, input })
-              if (!completion.ok) throw new Error(completion.error)
-              return finished
-            })
-            ended = await Promise.race([finished, submitted])
-          } finally {
-            waiting.abort()
-          }
+          const ending = await runBrowserStep(step, login, { signal: attempt.signal, current: () => attemptCurrent(attempt.id) && loginCurrent(login) })
+          if (ending === undefined) return
+          ended = ending
         }
         if (ended.kind !== "confirmation") { settlement = ended; break }
         const answered = await confirmReplace(ended)
@@ -403,7 +391,7 @@ export function useAuthModal(deps: AuthModalDeps): AuthModalHook {
       }
       if (settlement?.kind === "failed") throw new Error(settlement.message)
       if (!attemptCurrent(attempt.id)) return
-      const review = apiKey === undefined ? await providerSettings.reviewNewSubscriptionSpend(attempt.id, login, previousInstanceIds) : "none"
+      const review = apiKey === undefined ? await providerSettings.reviewNewSubscriptionSpend(attempt.id, login, new Set(accountIdsAtLogin)) : "none"
       if (!attemptCurrent(attempt.id)) return
       if (!settleAttempt(attempt.id)) return
       if (review === "opened") { setState("login", undefined); return }
@@ -570,10 +558,8 @@ export function useAuthModal(deps: AuthModalDeps): AuthModalHook {
   function finishRename(): void {
     if (state.view.kind !== "profile-create-input") settingEdits.finish(true)
   }
-  const authInputPresentation = (): TextEditorPresentation => {
-    const presentation = server.presentation() ?? (state.view.kind === "provider-models" ? modelActions.presentation() : modalInput.presentation())
-    return state.view.kind === "api-key-input" ? maskedPresentation(presentation) : presentation
-  }
+  const authInputPresentation = (): TextEditorPresentation =>
+    server.presentation() ?? (state.view.kind === "provider-models" ? modelActions.presentation() : modalInput.presentation())
 
   function openAuthModal(nested = false, source?: AuthModalDeps["auth"]): void {
     entry?.close()
@@ -614,7 +600,7 @@ export function useAuthModal(deps: AuthModalDeps): AuthModalHook {
   const loginQuestion = createAuthModalLoginQuestion({
     auth: activeAuth, dispatch: deps.appService.dispatch, showToast: deps.showToast,
     signInPage: deps.signInPage, openSignInPage,
-    setView: (view) => setState("view", view),
+    setView: (view) => setState({ view }),
     prepareInput: () => { setState("textDraft", ""); modalInput.prepare() },
     close: () => { batch(() => { entry?.close() }) },
   })

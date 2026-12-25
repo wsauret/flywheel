@@ -12,9 +12,10 @@ const KEYCHAIN_BOUND_MS = 5_000;
 /** `security find-generic-password` exits with this code when no item matches. */
 const ITEM_NOT_FOUND = 44;
 
-/** Whether the engine holds a token for a login, and where. `unchecked` names why Flywheel could not tell. */
+/** Whether a login has a token, and where: in the engine's own file or keychain, or the setup token that Flywheel
+ *  keeps. `unchecked` names why Flywheel could not tell. */
 export type LoginToken =
-  | { readonly kind: "present"; readonly store: "file" | "keychain" }
+  | { readonly kind: "present"; readonly store: "file" | "keychain" | "setup-token" }
   | { readonly kind: "absent" }
   | { readonly kind: "unchecked"; readonly reason: string };
 

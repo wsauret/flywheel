@@ -137,8 +137,21 @@ export interface AuthOperationConfirmation {
   readonly message: string
 }
 
-/** What one auth publication says about a long login: its progress, a question it asks, or its end. */
-export type AuthOperationNotice = AuthOperationSettlement | AuthOperationProgress | AuthOperationConfirmation
+/** Why a long login refused the login token that the person entered with `auth.login.complete`. Nothing was stored,
+ *  and the login still waits: the client shows `message` beside its field, and the next `auth.login.complete` tries
+ *  again. */
+interface AuthOperationInputRefusal {
+  readonly kind: "input-refused"
+  readonly operationId: string
+  readonly providerId: string
+  readonly message: string
+  /** Counts the refusals of this login from 1, so a second refusal with the same reason is a new one. */
+  readonly attempt: number
+}
+
+/** What one auth publication says about a long login: its progress, a question it asks, an input it refused, or its
+ *  end. */
+export type AuthOperationNotice = AuthOperationSettlement | AuthOperationProgress | AuthOperationConfirmation | AuthOperationInputRefusal
 
 /** One project-local account question. Its opaque id is the answer authority; display fields carry no paths or credentials. */
 export interface RuntimeAuthLoginQuestion {
@@ -163,6 +176,7 @@ export interface RuntimeAuthView {
   readonly settlement?: AuthOperationSettlement
   readonly progress?: AuthOperationProgress
   readonly confirmation?: AuthOperationConfirmation
+  readonly inputRefusal?: AuthOperationInputRefusal
 }
 
 export interface AuthPatchPayload {

@@ -1,6 +1,7 @@
 import { errorMessage } from "../../../../../infra/diagnostics/error-message.js"
 import type { AuthActionTarget, AuthModalDeps } from "./auth-modal-types.js"
 import type { RuntimeAuthView } from "../../../../../protocol/auth/auth-status-protocol-types.js"
+import { holdsTargetAccount } from "../../../../../protocol/client/auth-login.js"
 import type { AuthView } from "../../../../modals/auth/auth-modal-options.js"
 import type { SettingsEditSpec, SettingsEditResult } from "../../../../modals/settings/settings-modal-types.js"
 
@@ -9,12 +10,11 @@ type AuthModalAccountActionDeps = Pick<AuthModalDeps, "auth" | "appService" | "s
   settleAttempt: (id: number) => boolean
 }
 
-/** Checks a captured target against the latest publication before a mutation. */
-export function ownsTarget(auth: RuntimeAuthView | undefined, target: AuthActionTarget): boolean {
-  if (auth?.profile.id !== target.profileId) return false
-  const provider = auth.providers.find((candidate) => candidate.providerId === target.providerId)
-  return provider !== undefined && (target.instanceId === undefined || provider.accounts.some((account) =>
-    account.instanceId === target.instanceId && account.accountCorrelationId === target.accountCorrelationId))
+/** Checks a captured target against the latest publication before a mutation. A login in progress passes
+ *  `accountIdsAtLogin` (`holdsTargetAccount`). */
+export function ownsTarget(auth: RuntimeAuthView | undefined, target: AuthActionTarget, accountIdsAtLogin?: readonly string[]): boolean {
+  return auth?.profile.id === target.profileId
+    && holdsTargetAccount(auth.providers.find((candidate) => candidate.providerId === target.providerId), target, accountIdsAtLogin)
 }
 
 /** Disconnect and rename, sent to the runtime that serves this session. The

@@ -1,3 +1,4 @@
+import { dirname, join } from "node:path";
 import { Effect, Exit, Redacted, Scope } from "effect";
 import { ApiError } from "../../agent-runtime/llm/routing/runtime-errors.js";
 import { createAnthropicAdapter, prepareAnthropicRequest, type AnthropicOperations } from "../../agent-runtime/llm/adapters/anthropic/anthropic.js";
@@ -12,17 +13,18 @@ import { processUsageReadings } from "./account-usage.js";
 import { makeBridge } from "./bridge/bridge.js";
 import type { BridgeConfig } from "./bridge/bridge-state.js";
 import { cliLaunch, observationsOf, type ClaudeAgentSdkSeams } from "./cli-launch.js";
-import { cliLogin } from "./login/cli-login.js";
+import { cliLogin, profileClaudeAccounts } from "./login/cli-login.js";
 import { extraUsageNotice, extraUsageOf } from "./bridge/extra-usage-guard.js";
 import { inPlaceGate, runInPlaceSelfTest, type InPlaceGate, type SelfTestConfig } from "./query/in-place-check.js";
 import { engineShell } from "./engine/engine-environment.js";
-import { CLAUDE_AGENT_SDK_LABEL, CLAUDE_AGENT_SDK_LOGIN_COMMAND, CLAUDE_AGENT_SDK_PROVIDER_ID, TOOL_MCP_PREFIX } from "./names.js";
+import { CLAUDE_AGENT_SDK_LABEL, CLAUDE_AGENT_SDK_LOGIN_COMMAND, CLAUDE_AGENT_SDK_PROVIDER_ID, LOGIN_ACCOUNTS_DIRECTORY, TOOL_MCP_PREFIX } from "./names.js";
 import { silentVersions } from "./engine/stderr-signals.js";
-import { createHostLauncher, createQueryLauncher } from "./engine/query-launcher.js";
+import { createHostLauncher, createQueryLauncher, type QueryLauncherConfig } from "./engine/query-launcher.js";
 import { createHostedAgent, type HostedAgent, type HostedBinding } from "./agent-host/agent-bridge.js";
 import { createHostedAgentEntries } from "./agent-host/engine-text.js";
 import { cliView } from "./cli-view.js";
 import { processAgentHosts } from "./agent-host/host-registry.js";
+import { tokenFingerprint } from "../../../infra/providers/auth/token-fingerprint.js";
 import { accessProviderAccountKey } from "../../../infra/providers/auth/provider-account.js";
 
 /** The gate that runs the fake-host self-test of each listed CLI version once per process for the bridge's model. */
@@ -117,12 +119,39 @@ export async function createClaudeAgentSdkClient(build: AccessProviderBuild, sea
       case "no-host": throw normalizeProviderAttemptFailure(new RouteUnavailableError(`The ${CLAUDE_AGENT_SDK_LABEL} provider cannot start the Claude engine for this OS account: ${launch.reason}`));
       case "ready": break;
     }
+    const capturedToken = launch.config.engineToken;
+    // A headless run's own token has its folder outside the profile, so no login of the profile renews or removes it.
+    const profileHoldsLogin = dirname(launch.config.configDir) === join(build.connection.authDir, LOGIN_ACCOUNTS_DIRECTORY);
+    /** The setup token that the login holds now, or undefined when it holds none. The person can renew or disconnect
+     *  the login while the client lives, also while a request of the client waits. */
+    const currentToken = () => capturedToken === undefined || !profileHoldsLogin ? capturedToken
+      : profileClaudeAccounts(build.connection.authDir, seams.account?.().home).find(({ configDir }) => configDir === launch.config.configDir)?.token;
+    /** The login's launcher. An engine reads a setup token only when it starts, so each start takes the current one,
+     *  and a login that the person disconnected starts none: the request goes to the next route. */
+    const launcherOf = <Start, Started>(create: (config: QueryLauncherConfig) => (start: Start) => Started) =>
+      capturedToken === undefined ? create(launch.config) : (start: Start) => {
+        const engineToken = currentToken();
+        if (engineToken === undefined) throw new RouteUnavailableError("The Claude login of this account was disconnected");
+        return create({ ...launch.config, engineToken })(start);
+      };
     const createLauncher = seams.createLauncher ?? createQueryLauncher;
-    const launchQuery = createLauncher(launch.config);
+    // A disconnected login is a generation of its own, not an error: the request then needs a new engine, whose start
+    // fails where the provider walk can still take the next route. The walk also reads this while it prepares a retry,
+    // where an error would end the request.
+    const loginGeneration = capturedToken === undefined ? {} : { loginGeneration: () => {
+      const token = currentToken();
+      return token === undefined ? "disconnected" : tokenFingerprint(token);
+    } };
+    /** The recorder of one engine's usage reports. An engine keeps the token that it started with, so its reports
+     *  state that token's usage also after the person renewed the login. */
+    const usageRecorder = (): BridgeConfig["recordUsage"] => {
+      const account = { configDir: launch.config.configDir, accountId: candidate.instanceId, token: currentToken() };
+      return (windows) => { processUsageReadings.record(account, windows, Date.now()); };
+    };
     const login = build.connection.subscriptionCredentials.get(candidate.providerId)?.find((entry) => entry.instanceId === candidate.instanceId);
     const selfTest: SelfTestConfig = { launcher: launch.config, launchQuery: createLauncher, wireModelId: build.wireModelId, contextLimit };
     const config: BridgeConfig = {
-      launchQuery, configDir: launch.config.configDir, inPlace: (seams.inPlaceGate ?? selfTestedGate)(selfTest),
+      launchQuery: launcherOf(createLauncher), configDir: launch.config.configDir, ...loginGeneration, inPlace: (seams.inPlaceGate ?? selfTestedGate)(selfTest),
       openingEnvironment: environmentFacts, engineShell: () => engineShell(launch.config), silentVersions: processSilentVersions, projectRoot: build.projectRoot, wireModelId: build.wireModelId,
       recordModelRefusal: (refusal) => { build.recordModelRefusal(build.wireModelId, refusal); },
       markQuotaExhausted: (resetsAtMs, cause) => cause === "extra-usage-stop" ? build.availability.markExtraUsageStop(candidate, resetsAtMs) : build.availability.markQuotaExhausted(candidate, resetsAtMs),
@@ -135,7 +164,8 @@ export async function createClaudeAgentSdkClient(build: AccessProviderBuild, sea
       onExtraUsageStop: (stop) => {
         build.notify({ type: "raise", profileId: build.connection.profileId, occurrence: extraUsageNotice(stop, { providerId: candidate.providerId, instanceId: candidate.instanceId, configDir: launch.config.configDir, name: login?.label ?? login?.identity ?? CLAUDE_AGENT_SDK_LABEL }) });
       },
-      recordUsage: (windows) => { processUsageReadings.record({ configDir: launch.config.configDir, accountId: candidate.instanceId }, windows, Date.now()); },
+      // The bridge and the agent host read this property once for each engine that they start.
+      get recordUsage() { return usageRecorder(); },
       recordOutcome: (outcome) => { observationsOf(seams).recordRequest({ configDir: launch.config.configDir, accountId: candidate.instanceId }, outcome); },
       providerSessionKey: lifetime.providerSessionKey,
       ...(lifetime.demand === undefined ? {} : { demand: lifetime.demand }),
@@ -143,11 +173,11 @@ export async function createClaudeAgentSdkClient(build: AccessProviderBuild, sea
     const ownEngine = () => Effect.runPromise(Scope.provide(lifetime.scope)(makeBridge(config)));
     if (sharedHost === undefined) return ownEngine();
     const agent = createHostedAgent({
-      registry: seams.agentHosts ?? processAgentHosts, launchHost: (seams.createHostLauncher ?? createHostLauncher)(launch.config), configDir: launch.config.configDir,
+      registry: seams.agentHosts ?? processAgentHosts, launchHost: launcherOf(seams.createHostLauncher ?? createHostLauncher), configDir: launch.config.configDir, ...loginGeneration,
       tree: sharedHost, login: accessProviderAccountKey(candidate), projectRoot: build.projectRoot, wireModelId: build.wireModelId,
       recordModelRefusal: build.recordModelRefusal, silentVersions: processSilentVersions,
       markQuotaExhausted: config.markQuotaExhausted, extraUsage: config.extraUsage, reportsExtraUsage: config.reportsExtraUsage, accountEmail: config.accountEmail, engineShell: config.engineShell,
-      onExtraUsageStop: config.onExtraUsageStop, recordUsage: config.recordUsage, recordOutcome: config.recordOutcome, ownEngine,
+      onExtraUsageStop: config.onExtraUsageStop, get recordUsage() { return usageRecorder(); }, recordOutcome: config.recordOutcome, ownEngine,
       ...(lifetime.demand === undefined ? {} : { demand: lifetime.demand }),
       ...(seams.dispatcherStepDeadlineMs === undefined ? {} : { dispatcherStepDeadlineMs: seams.dispatcherStepDeadlineMs }),
     });

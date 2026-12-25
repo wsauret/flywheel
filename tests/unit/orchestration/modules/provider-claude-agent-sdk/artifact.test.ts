@@ -609,10 +609,16 @@ describe("the artifact tool's exposure", () => {
   test("the tool is omitted with a reason when the profile has no Claude sign-in, and offered once it has one", () => {
     const account = home();
     expect(declaration(account).create({ kernel: kernel(account), modules })).toEqual({ reason: "the auth profile has no Claude sign-in" });
+    // A setup token can only make model requests, so it is no sign-in that can publish.
+    const tokenLogin = join(account, ".flywheel", "auth", "profiles", "default", LOGIN_ACCOUNTS_DIRECTORY, "token");
+    mkdirSync(tokenLogin, { recursive: true });
+    writeFileSync(join(tokenLogin, "setup-token.json"), JSON.stringify({ version: 1, token: "sk-ant-oat01-made-up-1111" }));
+    expect(declaration(account).create({ kernel: kernel(account), modules })).toEqual({ reason: "a Claude setup token cannot publish artifacts, and the auth profile has no other Claude sign-in" });
     const login = join(account, ".flywheel", "auth", "profiles", "default", LOGIN_ACCOUNTS_DIRECTORY, "a");
     mkdirSync(login, { recursive: true });
     writeFileSync(join(login, ".claude.json"), JSON.stringify({ oauthAccount: { accountUuid: "uuid-a", emailAddress: "a@example.com" } }));
-    const offered = declaration(account).create({ kernel: kernel(account), modules }).tool;
+    const created = declaration(account).create({ kernel: kernel(account), modules });
+    const offered = "tool" in created ? created.tool : undefined;
     expect(offered?.name).toBe("artifact");
     // The tool says that it is the one route to claude.ai, so no agent reaches for the sign-in or a browser instead.
     expect(offered?.description).toContain("starts no browser");

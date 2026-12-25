@@ -68,7 +68,7 @@ export function createReservations(bridge: ReservationBridge) {
     if (held !== undefined) return skipped({ reason: "account-held", error: held.name });
     let view: CliView;
     try {
-      view = cliView(input.params, input.origins, input.executionCwd ?? config.projectRoot);
+      view = cliView(input.params, input.origins, input.executionCwd ?? config.projectRoot, config.loginGeneration?.());
     } catch (error) {
       return skipped({ reason: "unreadable", error: error instanceof Error ? error.name : typeof error });
     }

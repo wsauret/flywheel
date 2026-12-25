@@ -189,7 +189,7 @@ export function mcpScopeDetail(row: McpStatusRow): string {
 /** The switch that offers the person's claude.ai connectors as MCP servers, as every client and the config describe it. */
 export const MCP_CLAUDE_AI_CONNECTORS = {
   label: "Use claude.ai connectors",
-  description: "Adds the connectors of your Claude logins as MCP servers. Connector data goes to whichever model uses their tools.",
+  description: "Adds the connectors of your Claude logins (not setup tokens) as MCP servers. Whichever model uses them gets their data.",
 } as const
 
 /** The row detail of a server that connects through Claude or comes from claude.ai, or nothing for one that Flywheel

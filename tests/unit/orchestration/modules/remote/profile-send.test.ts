@@ -35,7 +35,7 @@ function provider(providerId: string, displayName: string, accounts: number): Au
 /** A project runtime of the paired machine, with the profiles `profiles` and
  *  the providers of the profile it shows. `bound` names a profile that the
  *  project is bound to, which its defaults view then shows. */
-function fakeRuntime(options: { readonly profiles: readonly { readonly id: string; readonly displayName: string }[]; readonly providers: readonly AuthProviderStatus[]; readonly bound?: string; readonly models?: readonly { readonly modelId: string; readonly checked: boolean }[]; readonly manualProviders?: readonly string[]; readonly authorizeUri?: string; readonly deviceCodeConfirmation?: string; readonly rejectDefault?: (revision: number) => string | undefined }) {
+function fakeRuntime(options: { readonly profiles: readonly { readonly id: string; readonly displayName: string }[]; readonly providers: readonly AuthProviderStatus[]; readonly bound?: string; readonly models?: readonly { readonly modelId: string; readonly checked: boolean }[]; readonly manualProviders?: readonly string[]; readonly authorizeUri?: string; readonly refusedToken?: string; readonly deviceCodeConfirmation?: string; readonly rejectDefault?: (revision: number) => string | undefined }) {
   const profiles = [...options.profiles]
   let providers = options.providers
   let selected = "default"
@@ -77,12 +77,16 @@ function fakeRuntime(options: { readonly profiles: readonly { readonly id: strin
         if (apiKey !== undefined) return { kind: "completed", providerId }
         const operationId = `op-${providerId}`
         const message = options.deviceCodeConfirmation
-        if (message === undefined) return { kind: "browser", operationId, providerId, authorizeUri: options.authorizeUri ?? AUTHORIZE }
+        if (message === undefined) return { kind: "browser", operationId, providerId, authorizeUri: options.authorizeUri ?? AUTHORIZE, ...(options.refusedToken === undefined ? {} : { token: { prefix: "made-up-", hint: "Paste a made-up token instead." } }) }
         // The account the person signed in with replaces another one, which the flow asks about first.
         queueMicrotask(() => publish({ ...view(), confirmation: { kind: "confirmation", operationId, providerId, message } }))
         return { kind: "device_code", operationId, providerId, userCode: "ABCD-1234", verificationUri: AUTHORIZE }
       },
-      "auth.login.complete": ({ operationId }) => {
+      "auth.login.complete": ({ operationId, input }) => {
+        if (Redacted.value(input) === options.refusedToken) {
+          queueMicrotask(() => publish({ ...view(), inputRefusal: { kind: "input-refused", operationId, providerId: "chatgpt", message: "The token was refused.", attempt: 1 } }))
+          return { ok: true }
+        }
         providers = providers.map((status) => status.providerId === "chatgpt" ? provider("chatgpt", "ChatGPT", status.accounts.length + 1) : status)
         queueMicrotask(() => publish({ ...view(), settlement: { kind: "completed", operationId, providerId: "chatgpt" } }))
         return { ok: true }
@@ -187,6 +191,28 @@ describe("sending a profile to a paired machine", () => {
     expect(remote.sent[1]).toEqual({ type: "auth.login", providerId: "chatgpt", profileId: "work" })
     const completion = remote.sent[2]
     if (completion?.type === "auth.login.complete") expect(Redacted.value(completion.input)).toBe("the-code")
+  })
+
+  test("offers a login token where the sign-in takes one, never shows it, and asks again with the reason after a refusal (PI-REMOTE-036)", async () => {
+    const remote = fakeRuntime({ profiles: [], providers: [provider("chatgpt", "ChatGPT", 0)], refusedToken: "made-up-one" })
+    const { io, printed, opened } = terminal()
+    const pending = ["made-up-one", "made-up-two"]
+    const prompts: unknown[] = []
+    const providers: ProfileProvider[] = [{ providerId: "chatgpt", displayName: "ChatGPT", credential: { kind: "sign-in" } }]
+    expect(await sendProfile(remote.runtime, { displayName: "Work", providers, models: noModels }, { machine: "box", project: "tool" }, {
+      ...io, prompt: async (_question, options) => { prompts.push({ secret: options?.secret, keyHint: options?.keyHint, tokenPrefix: options?.tokenPrefix }); return pending.shift() ?? "" },
+    })).toBe(true)
+    expect(printed).toEqual([
+      "Work is now the default profile on box.",
+      `ChatGPT: sign in at ${AUTHORIZE}`,
+      "Paste a made-up token instead.",
+      "ChatGPT: The token was refused.",
+      "ChatGPT: signed in",
+    ])
+    expect(opened).toEqual([AUTHORIZE])
+    const hidden = { secret: true, keyHint: false, tokenPrefix: "made-up-" }
+    expect(prompts).toEqual([hidden, hidden])
+    expect(remote.sent.map((mutation) => mutation.type)).toEqual(["auth.profile.create", "auth.login", "auth.login.complete", "auth.login.complete"])
   })
 
   test.each([true, false])("the browser return alone signs in on the machine (interactive: %s)", async (interactive) => {

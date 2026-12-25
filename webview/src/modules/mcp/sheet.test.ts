@@ -233,7 +233,7 @@ test("the claude.ai connectors switch states its label, description and state ab
   const off = renderMcpSheet([])
   assert.match(off, /No MCP servers configured/)
   assert.match(off, /Use claude\.ai connectors/)
-  assert.match(off, /Adds the connectors of your Claude logins as MCP servers\. Connector data goes to whichever model uses their tools\./)
+  assert.match(off, /Adds the connectors of your Claude logins \(not setup tokens\) as MCP servers\. Whichever model uses them gets their data\./)
   assert.match(off, /role="switch" aria-checked="false"/)
   assert.ok(off.indexOf("Use claude.ai connectors") < off.indexOf("No MCP servers configured"))
   assert.match(renderMcpSheet([row], undefined, true), /role="switch" aria-checked="true"/)

@@ -31,7 +31,10 @@ interface LoginOperation {
   readonly profile: LoginProfile
   readonly controller: AbortController
   readonly recovery?: { readonly owner: LoginRecovery; readonly question: ExternalLoginQuestion }
-  browserInput?: { readonly promise: Promise<string>; readonly resolve: (value: string) => void }
+  /** The code or login token that the flow waits for, from `auth.login.complete`. */
+  browserInput?: (input: Redacted.Redacted<string>) => void
+  /** How many inputs the flow refused while it stayed open. */
+  refusedInputs?: number
   /** The flow's pre-flight question, waiting for `auth.login.answer`. */
   prompt?: (answer: string) => void
   /** The request that waits for this operation's next step. Each step answers
@@ -70,7 +73,7 @@ export interface AuthLoginServiceOptions {
   readonly openBrowser: ExternalUrlOpener
   /** Republishes one profile's auth view after a disconnect or rename. */
   readonly refresh: (profileId: string) => Promise<void>
-  /** Publishes the progress, a question, or the end of a long login on its profile's
+  /** Publishes the progress, a question, a refused input, or the end of a long login on its profile's
    *  scopes, or on every scope for a login that answered a project-wide
    *  account question. */
   readonly publishNotice: (notice: AuthOperationNotice, target: { readonly profileId: string; readonly question: boolean }) => Promise<void>
@@ -106,7 +109,9 @@ export interface AuthLoginService {
   answerPrompt(providerId: string, operationId: string, answer: string): Promise<RuntimeAuthLoginResult>
   /** Declines only an unanswered episode. A stale answer has no effect. */
   decline(providerId: string, loginQuestionId: string): Promise<void>
-  /** Supplies the callback URL or code for the active browser flow. Returns
+  /** Supplies the callback URL, code, or login token for the active browser
+   *  flow. A refused token publishes its reason, and the flow then waits for
+   *  another input. Returns
    *  false when the operation is stale or is not waiting for browser input. */
   completeBrowserLogin(operationId: string, input: Redacted.Redacted<string>): boolean
   /** Abandons the matching flow. Omitted scope retains manual replacement; automatic clients send their episode. */
@@ -222,6 +227,21 @@ export function createAuthLoginService(options: AuthLoginServiceOptions): AuthLo
         reply.reject(new Error("Flywheel could not ask whether the new account replaces the free-plan account. Nothing was stored."))
       })
     return reply.promise.then(() => true)
+  }
+
+  /** Waits for the browser flow's input from `auth.login.complete`. With `refusal`, the flow refused the last one and
+   *  stays open, so the person gets the reason beside the field. A reason that cannot be published ends the flow with
+   *  it, so no client waits on a field that is closed. */
+  const askBrowserInput = (operation: LoginOperation, refusal: string | undefined): Promise<Redacted.Redacted<string>> => {
+    const input = Promise.withResolvers<Redacted.Redacted<string>>()
+    operation.browserInput = input.resolve
+    if (refusal !== undefined && isCurrent(operation)) {
+      const attempt = (operation.refusedInputs ?? 0) + 1
+      operation.refusedInputs = attempt
+      void publish(operation, { kind: "input-refused", operationId: operation.operationId, providerId: operation.providerId, message: refusal, attempt })
+        .catch(() => cancel(refusal, { operationId: operation.operationId }))
+    }
+    return input.promise
   }
 
   /** Drives a long flow to its end after its first step has already gone out.
@@ -363,14 +383,12 @@ export function createAuthLoginService(options: AuthLoginServiceOptions): AuthLo
         return await first
       }
 
-      const browserInput = Promise.withResolvers<string>()
-      active.browserInput = browserInput
       const browserPorts = {
         ...ports,
         onAuthorizeUrl: (instructions: { url: string }) => {
-          if (isCurrent(active)) answerStep(active, { kind: "browser", operationId: active.operationId, providerId, authorizeUri: instructions.url })
+          if (isCurrent(active)) answerStep(active, { kind: "browser", operationId: active.operationId, providerId, authorizeUri: instructions.url, ...(registered.token === undefined ? {} : { token: registered.token }) })
         },
-        onManualCodeInput: () => browserInput.promise,
+        onManualCodeInput: (refusal?: string) => askBrowserInput(active, refusal),
       }
       const flow = reconnectId === undefined ? registered.login(browserPorts) : registered.reconnect(reconnectId, browserPorts)
       void drive(active, flow)
@@ -404,9 +422,9 @@ export function createAuthLoginService(options: AuthLoginServiceOptions): AuthLo
     completeBrowserLogin(operationId, input) {
       const current = outstanding
       if (current?.operationId !== operationId || current.browserInput === undefined) return false
-      const inputPort = current.browserInput
+      const answer = current.browserInput
       delete current.browserInput
-      inputPort.resolve(Redacted.value(input))
+      answer(input)
       return true
     },
 

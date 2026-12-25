@@ -188,7 +188,7 @@ export function createAuthStatusProjection(deps: AuthStatusProjectionDeps): Auth
       },
       subscriptionSpendConsent: deps.subscriptionSpendConsent(profile.id),
       ...(fileAttention === undefined ? {} : { fileAttention }),
-      ...(notice === undefined ? {} : notice.kind === "progress" ? { progress: notice } : notice.kind === "confirmation" ? { confirmation: notice } : { settlement: notice }),
+      ...(notice === undefined ? {} : noticeField(notice)),
     }
   }
 }
@@ -202,4 +202,15 @@ function freeRoutesStatus(candidate: ProviderModelInventoryCandidate, eligibilit
  *  (PI-MODEL-038). */
 function freePlanAttention(providerDisplayName: string): string {
   return `This free-plan account does not serve while the profile holds another ${providerDisplayName} account, because only paid accounts rotate. Disconnect it, or keep it as the only ${providerDisplayName} account.`
+}
+
+/** The field of the auth view that carries a login's notice, by the notice's kind. */
+function noticeField(notice: AuthOperationNotice): Pick<RuntimeAuthView, "progress" | "confirmation" | "inputRefusal" | "settlement"> {
+  switch (notice.kind) {
+    case "progress": return { progress: notice }
+    case "confirmation": return { confirmation: notice }
+    case "input-refused": return { inputRefusal: notice }
+    case "completed":
+    case "failed": return { settlement: notice }
+  }
 }

@@ -101,7 +101,7 @@ export const McpConfigSchema = Schema.Struct({
   ), "Account-private MCP choices keyed by canonical project root."),
   claude_ai_connectors: described(
     Schema.Boolean.pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(false))),
-    "Use claude.ai connectors: add the connectors of the Claude logins of the auth profile as MCP servers. Connector data goes to whichever model uses their tools.",
+    "Use claude.ai connectors: add the connectors of the Claude logins of the auth profile as MCP servers. A setup token gives no connectors. Connector data goes to whichever model uses their tools.",
   ),
   connectors: described(McpConnectorChoicesSchema, "Enabled choices for claude.ai connectors in all projects, keyed by connector server name."),
   descriptions: described(mcpDescriptions("local tool-3"), `What each server is for, keyed by server name, in one line of at most ${MCP_DESCRIPTION_LIMIT} characters. Agents read it when they choose tools. It replaces the description that the server sends.`),

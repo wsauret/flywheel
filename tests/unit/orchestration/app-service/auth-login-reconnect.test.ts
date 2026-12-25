@@ -410,7 +410,7 @@ describe("auth login flow registration", () => {
   });
 
   test("a browser flow accepts completion only for its active operation", async () => {
-    const completed = Promise.withResolvers<string>();
+    const completed = Promise.withResolvers<Redacted.Redacted<string>>();
     const flow: ProviderOAuthLogin = {
       flow: "browser",
       login: async (ports) => {
@@ -433,7 +433,69 @@ describe("auth login flow registration", () => {
     expect(login.completeBrowserLogin("stale-operation", Redacted.make("stale-code"))).toBe(false);
     expect(login.completeBrowserLogin(result.operationId, Redacted.make("http://localhost/auth/callback?code=fresh-code"))).toBe(true);
     expect(login.completeBrowserLogin(result.operationId, Redacted.make("duplicate-code"))).toBe(false);
-    expect(await completed.promise).toBe("http://localhost/auth/callback?code=fresh-code");
+    expect(Redacted.value(await completed.promise)).toBe("http://localhost/auth/callback?code=fresh-code");
+    login.dispose();
+  });
+
+  test("a refused token publishes each reason once and leaves the field open for another input (PI-MODEL-112)", async () => {
+    const notices: AuthOperationNotice[] = [];
+    const entered: string[] = [];
+    let published = Promise.withResolvers<void>();
+    const flow: ProviderOAuthLogin = {
+      flow: "browser", token: { prefix: "made-up-", hint: "Paste a made-up token instead." },
+      login: async (ports) => {
+        ports.onAuthorizeUrl?.({ url: "https://example.invalid/authorize" });
+        for (const refusal of [undefined, "Refused.", "Refused."]) {
+          const input = await ports.onManualCodeInput?.(refusal);
+          if (input !== undefined) entered.push(Redacted.value(input));
+        }
+        return testAuthContext();
+      },
+      reconnect: async () => true,
+    };
+    const login = service([provider({ providerId: "anthropic_sub", loginMethod: "browser-auth" })], new Map([["anthropic_sub", flow]]), async (notice) => {
+      if (notice === undefined) return;
+      notices.push(notice);
+      published.resolve();
+    });
+
+    const result = await login.login({ providerId: "anthropic_sub" });
+    if (result.kind !== "browser") throw new Error(`Expected browser login, got ${result.kind}`);
+    expect(result.token).toEqual({ prefix: "made-up-", hint: "Paste a made-up token instead." });
+    for (const input of ["made-up-1", "made-up-2", "made-up-3"]) {
+      published = Promise.withResolvers<void>();
+      expect(login.completeBrowserLogin(result.operationId, Redacted.make(input))).toBe(true);
+      await published.promise;
+    }
+
+    const refusal = { kind: "input-refused", operationId: result.operationId, providerId: "anthropic_sub", message: "Refused." } as const;
+    expect(notices).toEqual([{ ...refusal, attempt: 1 }, { ...refusal, attempt: 2 }, { kind: "completed", operationId: result.operationId, providerId: "anthropic_sub" }]);
+    expect(entered).toEqual(["made-up-1", "made-up-2", "made-up-3"]);
+    login.dispose();
+  });
+
+  test("a refusal that cannot be published ends the login, so no client waits on a field that nobody reopened", async () => {
+    const ended = Promise.withResolvers<unknown>();
+    const flow: ProviderOAuthLogin = {
+      flow: "browser",
+      login: async (ports) => {
+        ports.onAuthorizeUrl?.({ url: "https://example.invalid/authorize" });
+        ports.signal?.addEventListener("abort", () => { ended.resolve(ports.signal?.aborted); }, { once: true });
+        await ports.onManualCodeInput?.();
+        await ports.onManualCodeInput?.("Refused.");
+        return testAuthContext();
+      },
+      reconnect: async () => true,
+    };
+    const login = service([provider({ providerId: "chatgpt", loginMethod: "browser-auth" })], new Map([["chatgpt", flow]]), async (notice) => {
+      if (notice?.kind === "input-refused") throw new Error("the client is gone");
+    });
+    const result = await login.login({ providerId: "chatgpt" });
+    if (result.kind !== "browser") throw new Error(`Expected browser login, got ${result.kind}`);
+    login.completeBrowserLogin(result.operationId, Redacted.make("made-up-1"));
+
+    expect(await ended.promise).toBe(true);
+    expect(login.completeBrowserLogin(result.operationId, Redacted.make("made-up-2"))).toBe(false);
     login.dispose();
   });
 

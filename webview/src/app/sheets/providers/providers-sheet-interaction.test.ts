@@ -276,6 +276,22 @@ test("a resumed manual login names the selected account and closes if that accou
   } finally { mounted.dispose() }
 })
 
+test("a login that puts another account in the place of the one that logs in again finishes", async () => {
+  const mounted = mountProviderBrowserLogin(undefined, [{ ...provider, accounts: [{ ...provider.accounts[0], expired: true }] }])
+  try {
+    mounted.clickButton("Add or reconnect")
+    await mounted.ready()
+    mounted.typeCompletion("page-code")
+    mounted.submit()
+    await mounted.ready()
+    // The runtime publishes the stored account before the login's end.
+    mounted.publishProviders([{ ...provider, accounts: [{ ...provider.accounts[0], instanceId: "new", accountCorrelationId: "new" }] }])
+    await mounted.settleSuccess()
+    assert.deepEqual(mounted.mutations().map(({ type }) => type), ["auth.login", "auth.login.complete"])
+    assert.deepEqual(mounted.reports(), [{ severity: "info", message: "Connected to ChatGPT." }])
+  } finally { mounted.dispose() }
+})
+
 test("paid-use review waits for defaults and focuses only the named account and mode", async () => {
   const mounted = mountProviderBrowserLogin(undefined, [provider], undefined, undefined, { consent, response: async () => ({ kind: "committed", consent }) })
   const intent = { kind: "review-paid-use", providerId: "chatgpt", accountCorrelationId: "opaque:work", envelopeId: "work-automatic" } as const
@@ -387,6 +403,61 @@ test("the shared Authentication sheet submits and settles browser completion", a
       severity: "warning",
       message: "Flywheel could not connect ChatGPT: OAuth state mismatch. Log in again.",
     }])
+  } finally {
+    mounted.dispose()
+  }
+})
+
+test("a refused login token shows its reason in place, and the same field takes the next one (PI-MODEL-112)", async () => {
+  const hint = "No browser here? Paste a token from claude setup-token instead."
+  const mounted = mountProviderBrowserLogin(undefined, undefined, { question: recoveryQuestion, manualResponse: Promise.resolve({
+    kind: "browser", operationId: "browser-operation", providerId: "chatgpt", authorizeUri: "https://provider.example/authorize", token: { prefix: "made-up-", hint },
+  }) })
+  try {
+    await mounted.ready()
+    assert.ok(mounted.text().includes(hint))
+    const field = mounted.field(BROWSER_LOGIN_COPY.placeholder)
+    const submit = async (token: string) => { mounted.typeCompletion(token); mounted.submit(); await mounted.ready() }
+
+    await submit("made-up-first")
+    assert.equal(field.properties.type, "password")
+    assert.equal(field.properties.readOnly, true)
+    assert.match(mounted.text(), /Finishing login/)
+    await mounted.refuse("Claude refused this token.", 1)
+    assert.match(mounted.text(), /Claude refused this token\./)
+    assert.doesNotMatch(mounted.text(), /Finishing login/)
+    assert.equal(field.properties.readOnly, false)
+    assert.equal(field.properties.value, "")
+
+    // The next publication carries no notice, and the reason stays until the person tries again.
+    await mounted.publishNoNotice()
+    assert.match(mounted.text(), /Claude refused this token\./)
+
+    await submit("made-up-second")
+    assert.doesNotMatch(mounted.text(), /Claude refused this token\./)
+    assert.match(mounted.text(), /Finishing login/)
+    // An equal reason is a new refusal.
+    await mounted.refuse("Claude refused this token.", 2)
+    assert.match(mounted.text(), /Claude refused this token\./)
+    assert.equal(field.properties.readOnly, false)
+
+    assert.equal(mounted.field(BROWSER_LOGIN_COPY.placeholder), field, "a refusal must not replace the field")
+    assert.deepEqual(mounted.completionInputs(), ["made-up-first", "made-up-second"])
+    assert.ok(!mounted.mutations().some(({ type }) => type === "auth.login.cancel"))
+    assert.deepEqual(mounted.reports(), [])
+    await mounted.settleSuccess()
+    assert.deepEqual(mounted.reports(), [{ severity: "info", message: "Connected to ChatGPT." }])
+  } finally {
+    mounted.dispose()
+  }
+})
+
+test("a login that takes no token offers none", async () => {
+  const mounted = mountProviderBrowserLogin()
+  try {
+    await mounted.ready()
+    assert.equal(mounted.inputLabel(), "Code or address")
+    assert.doesNotMatch(mounted.text(), /token/)
   } finally {
     mounted.dispose()
   }

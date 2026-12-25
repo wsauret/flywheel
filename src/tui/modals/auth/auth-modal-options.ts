@@ -5,7 +5,7 @@ import type { AuthProfileScopeLabel } from "../../hooks/overlays/modals/profile/
 import type { RuntimeAuthProfileWriteScope } from "../../../protocol/auth/auth-profile-selection-protocol-types.js"
 import type { ProviderCatalogDiscovery, ProviderModelRow, ProviderModelTarget, ProviderModelView } from "../../../protocol/auth/provider-model-preference-protocol-types.js"
 import { authStatusPresentation } from "./auth-status-presentation.js"
-import type { RuntimeAuthLoginPrompt } from "../../../protocol/auth/auth-login-protocol-types.js"
+import type { RuntimeAuthLoginPrompt, RuntimeAuthLoginToken } from "../../../protocol/auth/auth-login-protocol-types.js"
 
 import type { SubscriptionSpendConsentView } from "../../../protocol/auth/subscription-spend-consent-protocol-types.js"
 
@@ -87,8 +87,9 @@ export type AuthView =
   | { kind: "login-confirmation"; providerId: CredentialProviderId; label: string; ownerLabel?: string; message: string; choice: "replace" | "keep"; submitting?: true }
   | { kind: "device-code"; providerId: CredentialProviderId; label: string; ownerLabel?: string; userCode?: string; url: string; question?: RuntimeAuthLoginQuestion }
   /** A browser login, with the field for the code or address that the provider's page shows; `submitted` once the
-   *  person gave one, while the login checks it. */
-  | { kind: "browser-auth"; providerId: CredentialProviderId; label: string; ownerLabel?: string; url: string; returnMode?: "automatic" | "manual"; submitted?: true; question?: RuntimeAuthLoginQuestion }
+   *  person gave one, while the login checks it. With `token`, the field takes a login token too, and `refusal` says
+   *  why the runtime did not accept the last one. */
+  | { kind: "browser-auth"; providerId: CredentialProviderId; label: string; ownerLabel?: string; url: string; returnMode?: "automatic" | "manual"; token?: RuntimeAuthLoginToken; submitted?: true; refusal?: string; question?: RuntimeAuthLoginQuestion }
 
 /** The provider a nested view belongs to, so a provider that leaves the
  *  published list takes its view with it. */

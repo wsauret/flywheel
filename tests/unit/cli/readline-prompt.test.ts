@@ -187,6 +187,75 @@ describe("promptFromReadline secret answers on a terminal", () => {
   })
 })
 
+describe("promptFromReadline where the answer can be a login token", () => {
+  const PREFIX = "BCDF"
+  const FIRST_ROW = `${PREFIX}${KEY}`
+  const LAST_ROW = "GHJLM"
+  const TOKEN = `${FIRST_ROW}${LAST_ROW}`
+  const CODE_QUESTION = "Paste the code: "
+  /** What a person can read: the line editor's cursor movements hold letters of the key alphabet. */
+  const readable = (text: string) => Bun.stripANSI(text)
+
+  test.each([
+    ["one row", [`${TOKEN}${ENTER}`]],
+    ["two rows", [`${FIRST_ROW}${ENTER}${LAST_ROW}${ENTER}`]],
+    ["two rows with line feeds", [`${FIRST_ROW}\n${LAST_ROW}\n`]],
+    ["a terminal that sends the paste in two parts", [`${FIRST_ROW}${ENTER}`, `${LAST_ROW}${ENTER}`]],
+  ])("takes the whole token and shows only its count: %s", async (_name, parts) => {
+    const terminal = fakeTerminal()
+    const answer = promptFromReadline(CODE_QUESTION, { tokenPrefix: PREFIX }, terminal)
+    for (const part of parts) {
+      terminal.input.write(part)
+      await settle()
+    }
+
+    expect(await answer).toBe(TOKEN)
+    expect(terminal.counter()).toBe(`${TOKEN.length} characters`)
+    expect(readable(terminal.written())).toStartWith(CODE_QUESTION)
+    expect(keyCharacters(readable(terminal.written()))).toBe("")
+    expect(terminal.written()).not.toContain("Received")
+  })
+
+  test.each([{}, { secret: true, keyHint: false }] as const)("waits for Enter when the last row of the paste has no line end (%j)", async (options) => {
+    const terminal = fakeTerminal()
+    let settled = false
+    const answer = promptFromReadline(CODE_QUESTION, { ...options, tokenPrefix: PREFIX }, terminal).finally(() => { settled = true })
+    terminal.input.write(`${FIRST_ROW}${ENTER}${LAST_ROW}`)
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    expect(settled).toBe(false)
+    expect(terminal.counter()).toBe(`${TOKEN.length} characters`)
+    terminal.input.write(ENTER)
+
+    expect(await answer).toBe(TOKEN)
+    expect(keyCharacters(readable(terminal.written()))).toBe("")
+  })
+
+  test("shows any other answer exactly as a prompt that takes no token does", async () => {
+    const outputs: string[] = []
+    for (const options of [{}, { tokenPrefix: PREFIX }]) {
+      const terminal = fakeTerminal({ columns: 24 })
+      const answer = promptFromReadline(CODE_QUESTION, options, terminal)
+      expect(readable(terminal.written())).toBe(CODE_QUESTION)
+      for (const part of ["code-1", "2345#sta", `${BACKSPACE}ate`, "\u001b[D", "x", ENTER]) {
+        terminal.input.write(part)
+        await settle()
+      }
+      expect(await answer).toBe("code-12345#statxe")
+      outputs.push(terminal.written())
+    }
+    expect(readable(outputs[1]!)).toContain("code-1")
+    expect(outputs[1]).toBe(outputs[0]!)
+  })
+
+  test("cancels with Ctrl+C and leaves no token text", async () => {
+    const terminal = fakeTerminal()
+    const answer = promptFromReadline(CODE_QUESTION, { tokenPrefix: PREFIX }, terminal)
+    terminal.input.write(`${TOKEN}${CTRL_C}`)
+
+    await expect(answer).rejects.toMatchObject({ reason: "interrupt" })
+    expect(keyCharacters(readable(terminal.written()))).toBe("")
+  })
+})
 describe("chooseStartupDirectory", () => {
   test("maps terminal project choices, asks again after an invalid answer, and cancels on an empty one", async () => {
     expect(await chooseStartupDirectory(STARTUP_CANDIDATES, async () => "1")).toBe("git-root")

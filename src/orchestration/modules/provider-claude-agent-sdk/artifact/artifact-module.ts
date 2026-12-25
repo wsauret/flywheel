@@ -24,17 +24,21 @@ export function createArtifactRuntime(launcher: LauncherScope | undefined): Arti
 }
 
 /** The Claude sign-ins of the request's auth profile, in the profile's order, each with the engine launch that
- *  serves it. The read is of the profile's login folders, as the provider's own account list reads them, so a sign-in
- *  that the person adds or ends counts at the next request. */
-function profileLogins(kernel: Pick<KernelToolDeps, "userDataRoot" | "runtimeConfig">, launcher: LauncherScope, seams: ClaudeAgentSdkSeams): readonly ArtifactLogin[] {
-  return profileClaudeAccounts(authDir(kernel.userDataRoot, kernel.runtimeConfig.profileId), seams.account?.().home).flatMap((account) => {
+ *  serves it, or why there is none. A setup token can only make model requests, so it publishes no artifact. The read is
+ *  of the profile's login folders, as the provider's own account list reads them, so a sign-in that the person adds or
+ *  ends counts at the next request. */
+function profileLogins(kernel: Pick<KernelToolDeps, "userDataRoot" | "runtimeConfig">, launcher: LauncherScope, seams: ClaudeAgentSdkSeams): readonly ArtifactLogin[] | { readonly reason: string } {
+  const accounts = profileClaudeAccounts(authDir(kernel.userDataRoot, kernel.runtimeConfig.profileId), seams.account?.().home);
+  const logins = accounts.filter(({ token }) => token === undefined).flatMap((account) => {
     const launch = cliLaunch({ type: "external", configDir: account.configDir }, launcher, seams);
     return launch.kind === "ready" ? [{ accountId: account.accountId, ...(account.billing === undefined ? {} : { billing: account.billing }), config: launch.config }] : [];
   });
+  if (logins.length > 0) return logins;
+  return { reason: accounts.some(({ token }) => token !== undefined) ? "a Claude setup token cannot publish artifacts, and the auth profile has no other Claude sign-in" : "the auth profile has no Claude sign-in" };
 }
 
 /** The artifact tool's policy and its one registration. The tool is omitted, with the reason, for a runner that can
- *  start no engine and for a profile with no Claude sign-in (PI-CAP-024). */
+ *  start no engine and for a profile with no Claude sign-in other than a setup token (PI-CAP-024). */
 export function artifactToolDeclaration(seams: ClaudeAgentSdkSeams) {
   return {
     category: "opt-in",
@@ -51,7 +55,7 @@ export function artifactToolDeclaration(seams: ClaudeAgentSdkSeams) {
           const runtime = modules.get(artifactRuntime);
           if (runtime === undefined) return { reason: "this runner holds no launch authority for the Claude engine" };
           const logins = profileLogins(kernel, runtime.launcher, seams);
-          if (logins.length === 0) return { reason: "the auth profile has no Claude sign-in" };
+          if ("reason" in logins) return logins;
           return { tool: createArtifactTool({
             logins,
             owners: runtime.owners,

@@ -15,7 +15,7 @@ import { ownedClaudeProcess, type OwnedClaudeProcess } from "../../../../infra/p
 import { agentHostEnvironment, cliEnvironment, planUsageEnvironment, projectConfigRoot, type CliEnvironmentConfig } from "./cli-environment.js";
 import type { BridgeRequest, CliBlock } from "../cli-view.js";
 import { serveStepGate, type PluginGateServer, type StepGate, type StepGateEvidence } from "./step-gate.js";
-import { countTokensRefusesModel } from "./stderr-signals.js";
+import { countTokensFailureStatus, countTokensRefusesModel } from "./stderr-signals.js";
 import type { CliAssistantMessage } from "./transcript.js";
 import { usageReplyWindows, type UsageReply } from "../account-usage.js";
 
@@ -459,10 +459,12 @@ export function readCliUsage(config: QueryLauncherConfig, signal: AbortSignal, s
 }
 
 /** What one access probe of a model observed: the engine's token count for the model, which is 0 when the count
- *  failed, and whether the engine's debug output reported that the service does not serve the model to the login. */
+ *  failed, whether the engine's debug output reported that the service does not serve the model to the login, and the
+ *  HTTP status of a failed count, absent when none failed with an answer. */
 export interface CliModelProbe {
   readonly totalTokens: number;
   readonly refused: boolean;
+  readonly failedStatus?: number;
 }
 
 /**
@@ -476,11 +478,13 @@ export interface CliModelProbe {
  */
 export async function probeCliModel(config: QueryLauncherConfig, wireModelId: string, signal: AbortSignal, sdkQuery: QueryFunction = query, files: StopFiles = configDirFiles(config)): Promise<CliModelProbe> {
   let refused = false;
+  let failedStatus: number | undefined;
   const onStderrLine = (line: string): void => {
     refused ||= countTokensRefusesModel(line, wireModelId);
+    failedStatus = countTokensFailureStatus(line) ?? failedStatus;
   };
   const totalTokens = await askIdleCli(config, signal, { purpose: "access-probe", model: wireModelId, onStderrLine }, async (started) => (await started.getContextUsage()).totalTokens, sdkQuery, files);
-  return { totalTokens, refused };
+  return { totalTokens, refused, ...(failedStatus === undefined ? {} : { failedStatus }) };
 }
 
 /** Why the caller starts an idle CLI. The access probe's engine also takes the probed model and reads its own debug

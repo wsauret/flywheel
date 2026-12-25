@@ -28,12 +28,15 @@ interface AskingQuestion extends OwnedQuestion {
 }
 
 /** The login the person accepted: its operation once the runtime starts it,
- *  and whether the person submitted the code that completes it. */
+ *  the page it shows, whether the person submitted the input that completes
+ *  it, and how many inputs the runtime refused. */
 interface LoginInProgress extends OwnedQuestion {
   readonly phase: "login"
   readonly waiting: AbortController
   operationId?: string
-  submitted?: true
+  page?: Extract<AuthView, { kind: "browser-auth" }>
+  submitted: boolean
+  refusals: number
 }
 
 /** Owns one modal's runtime login, not the account's answer authority. */
@@ -67,6 +70,14 @@ export function createAuthModalLoginQuestion(deps: LoginQuestionDeps) {
       finish(owned)
       return
     }
+    const refusal = auth.inputRefusal
+    if (owned.page !== undefined && refusal !== undefined && refusal.operationId === owned.operationId && refusal.attempt > owned.refusals) {
+      owned.refusals = refusal.attempt
+      owned.submitted = false
+      deps.setView({ ...owned.page, refusal: refusal.message })
+      deps.prepareInput()
+      return
+    }
     const settlement = auth.settlement
     if (owned.operationId === undefined || settlement?.operationId !== owned.operationId || settlement.providerId !== owned.question.providerId) return
     if (settlement.kind === "failed") finish(owned, settlement.message)
@@ -97,7 +108,8 @@ export function createAuthModalLoginQuestion(deps: LoginQuestionDeps) {
         owned.operationId = result.operationId
         const { address, ...page } = await prepareBrowserLogin(deps.signInPage, result.authorizeUri, owned.waiting.signal)
         if (current !== owned) return
-        const view = { kind: "browser-auth", providerId: question.providerId, label: question.providerDisplayName, question, ...page } as const
+        const view = { kind: "browser-auth", providerId: question.providerId, label: question.providerDisplayName, question, ...page, ...(result.token === undefined ? {} : { token: result.token }) } as const
+        owned.page = view
         deps.setView(view)
         deps.openSignInPage(result.authorizeUri)
         deps.prepareInput()
@@ -139,7 +151,7 @@ export function createAuthModalLoginQuestion(deps: LoginQuestionDeps) {
       const owned = current
       if (owned?.phase !== "asking") return
       if (!yes) { cancel(); deps.close(); return }
-      const accepted: LoginInProgress = { ...owned, phase: "login", waiting: new AbortController() }
+      const accepted: LoginInProgress = { ...owned, phase: "login", waiting: new AbortController(), submitted: false, refusals: 0 }
       current = accepted
       deps.setView({ kind: "login-question", question: accepted.question, choice: "login", submitting: true })
       void login(accepted)

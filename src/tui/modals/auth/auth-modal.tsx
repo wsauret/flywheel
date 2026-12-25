@@ -18,6 +18,7 @@ import { authStatusPresentation } from "./auth-status-presentation.js"
 import { ModalFooter } from "../../components/modal/modal-footer.js"
 import { AUTH_LIST_FOOTERS, listFooter } from "./auth-list-footer.js"
 import { ModelAccountsView, ProviderModelsView, providerModelsFooterRows } from "./available-models.js"
+import { MaskedLength } from "./masked-length.js"
 import { ServerDialogView } from "./server-dialog.js"
 import { SERVER_COPY, serverApiNote } from "../../../protocol/client/auth/server-copy.js"
 import { Facts, Section, type Fact } from "../../components/modal/modal-section.js"
@@ -551,19 +552,30 @@ function DeviceCodeView(props: { userCode?: string | undefined; url: string; que
 }
 
 /** The provider's page wraps in full, so a person can open it from any terminal width, and the field takes the code
- *  or address that the page shows. */
+ *  or address that the page shows, or a login token where the login takes one. */
 function BrowserAuthView(props: { view: Extract<AuthView, { kind: "browser-auth" }>; presentation: TextEditorPresentation; width: number }) {
   const { theme } = useTheme()
   const instructions = () => props.view.returnMode === "automatic" ? BROWSER_LOGIN_COPY.waiting
     : props.view.returnMode === "manual" ? BROWSER_LOGIN_COPY.paste : BROWSER_LOGIN_COPY.localPaste
+  const lead = () => props.view.question ? LOGIN_QUESTION_COPY.lead(props.view.question) : BROWSER_LOGIN_COPY.lead(props.view.label)
+  // The long address fills most of a small screen, so a refusal takes the rows of the instructions, which would
+  // otherwise push it or the footer out of view.
+  const instructed = () => props.view.refusal === undefined
 
   return (
     <box flexDirection="column" gap={1}>
       <text ref={(el: TextRenderable) => { createEffect(() => { el.content = new StyledText([stLink(props.view.url)(stFg(theme.primary)(props.view.url))]) }) }} wrapMode="char" />
-      <text fg={theme.textMuted} wrapMode="word">{`${props.view.question ? LOGIN_QUESTION_COPY.lead(props.view.question) : BROWSER_LOGIN_COPY.lead(props.view.label)} ${instructions()}`}</text>
+      <box flexDirection="column">
+        <text fg={theme.textMuted} wrapMode="word">{instructed() ? `${lead()} ${instructions()}` : lead()}</text>
+        <Show when={instructed() ? props.view.token : undefined}>{(token) => <text fg={theme.textMuted} wrapMode="word">{token().hint}</text>}</Show>
+      </box>
       <Show when={!props.view.submitted} fallback={<text fg={theme.textMuted}>{BROWSER_LOGIN_COPY.submitted}</text>}>
-        <box border={["top", "bottom", "left", "right"]} borderStyle="rounded" borderColor={theme.primary} paddingLeft={1} paddingRight={1}>
-          <ControlledTextField presentation={props.presentation} focused selectionForeground={theme.selectionForeground} selectionBackground={theme.selectionBackground} placeholder={BROWSER_LOGIN_COPY.placeholder} width={props.width} textColor={theme.text} placeholderColor={theme.textMuted} />
+        <Show when={props.view.refusal}>{(refusal) => <text fg={theme.error} wrapMode="word">{refusal()}</text>}</Show>
+        <box flexDirection="column">
+          <box border={["top", "bottom", "left", "right"]} borderStyle="rounded" borderColor={theme.primary} paddingLeft={1} paddingRight={1}>
+            <ControlledTextField presentation={props.presentation} focused selectionForeground={theme.selectionForeground} selectionBackground={theme.selectionBackground} placeholder={BROWSER_LOGIN_COPY.placeholder} width={props.width} textColor={theme.text} placeholderColor={theme.textMuted} />
+          </box>
+          <MaskedLength presentation={props.presentation} />
         </box>
       </Show>
       <ModalFooter rows={[props.view.question ? LOGIN_QUESTION_COPY.finishHint : AUTH_CONTROL_COPY.browserCode]} align="left" />

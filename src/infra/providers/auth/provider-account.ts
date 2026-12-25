@@ -1,3 +1,5 @@
+import type { Redacted } from "effect";
+
 /** How the terminal names a credential provider: the `flywheel auth login
  *  --<flag>` spelling and the provider's plain name, which the command line
  *  joins with the sign-in method that the provider's login flow declares. A
@@ -8,8 +10,8 @@ export interface CredentialProviderCli {
 }
 
 /** One account of a login that another program owns. Flywheel holds none of
- *  the login's secrets: it knows only which account it is and where the
- *  program keeps it. */
+ *  the login's secrets, except a token that the person pasted for it: it knows
+ *  only which account it is and where the program keeps it. */
 export interface ExternalAccount {
   /** The program's stable id for the account. */
   readonly accountId: string;
@@ -17,6 +19,9 @@ export interface ExternalAccount {
   readonly identity: string;
   /** The directory in which the program keeps this login. */
   readonly configDir: string;
+  /** The token that the person pasted for this login, which only the program receives (ARCH-BOUNDARIES-012). Absent
+   *  for a login that the program keeps itself. */
+  readonly token?: Redacted.Redacted<string>;
   /** The account's plan as the program names it, such as "Claude Max", when the program states it. */
   readonly plan?: string;
   /** The program explicitly classifies this account as usage-only, with no included allowance or paid rollover. */

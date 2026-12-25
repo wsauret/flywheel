@@ -28,6 +28,7 @@ async function settlementFixture() {
       return models.prepare({ profileId: prepared.id, inputRevision: { auth: "a", preferences: "p" }, catalogs: new Map(), accountCatalogs: new Map(), inventoryCandidates: new Map(), releaseDates: new Map() })
     },
     moduleSelection: () => composeFirstPartyModules(),
+    renewAccount: (profileId, { instanceId }) => { calls.push(`renew:${profileId}:${instanceId}`) },
     refreshUsage: async () => { calls.push("usage") },
     admitCredentials: async (settled) => { admitted.push(settled) },
   })
@@ -53,5 +54,18 @@ describe("runtime login settlement", () => {
     expect(getAuthStatus(profile.directory).find((status) => status.providerId === "anthropic_api")?.source).toBe("unconfigured")
     expect(calls).toEqual([{ mode: "fresh", freshAccount: { kind: "singleton", providerId: "anthropic_api" } }])
     expect(admitted).toEqual([])
+  })
+
+  // The token stays stored when the settlement fails, and the same token is refused as a duplicate, so no later login could lift the mark.
+  test("renews an account whose token was replaced even when its catalog cannot be read, and no other account that logs in again", async () => {
+    const { profile, settle, calls } = await settlementFixture()
+    const account = { kind: "subscription", providerId: "claude_agent_sdk", instanceId: "login-a" } as const
+    const prepared = { mode: "fresh", freshAccount: account }
+
+    await expect(settle(account, profile.directory)).rejects.toThrow("No usable model catalog is available")
+    expect(calls).toMatchObject([prepared])
+
+    await expect(settle({ ...account, renewedToken: true }, profile.directory)).rejects.toThrow("No usable model catalog is available")
+    expect(calls).toMatchObject([prepared, `renew:${profile.id}:login-a`, prepared])
   })
 })

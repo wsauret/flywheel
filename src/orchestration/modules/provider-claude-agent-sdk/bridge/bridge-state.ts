@@ -28,6 +28,9 @@ export interface BridgeConfig {
   readonly launchQuery: (launch: QueryLaunch) => LaunchedQuery;
   /** The account's `CLAUDE_CONFIG_DIR`, where rotation transcripts go. */
   readonly configDir: string;
+  /** Names the setup token that the login holds now (`QueryIdentity.loginGeneration`), read for each request. Absent
+   *  for a login that the engine keeps. */
+  readonly loginGeneration?: () => string;
   /** Whether a live query's CLI version may rotate in place (rule 13). */
   readonly inPlace: InPlaceGate;
   /** The canonical environment of a working directory now (`environmentFacts`), which an in-place rotation that

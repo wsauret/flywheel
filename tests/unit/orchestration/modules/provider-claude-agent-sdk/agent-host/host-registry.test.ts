@@ -75,6 +75,7 @@ describe("the agent host registry", () => {
   test("gives each accepted split its own host and one split record that names its fields as an exception, and names any other difference as no exception", async () => {
     const splits: readonly (readonly [HostPlace, readonly string[]])[] = [
       [place({ configDir: "/other-login" }), ["configDir"]],
+      [place({ loginGeneration: "renewed" }), ["loginGeneration"]],
       [place({ extraUsage: "allow" }), ["extraUsage"]],
       [place({ gitRepository: false }), ["gitRepository"]],
       [place({}, { thinking: { type: "adaptive", display: "omitted" } }), ["values.thinking.display"]],
