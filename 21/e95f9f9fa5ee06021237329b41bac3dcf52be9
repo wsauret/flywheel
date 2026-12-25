@@ -1,0 +1,16 @@
+src/orchestration/app-service/account/projects/project-control-client.ts
+  h_4b47e9e4a8b456 713-714,716
+tests/unit/orchestration/app-service/project-control-session-holds.test.ts
+  h_4b47e9e4a8b456 25,183,188,201,205,212,214,219
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "21e95f9f9fa5ee06021237329b41bac3dcf52be9",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
