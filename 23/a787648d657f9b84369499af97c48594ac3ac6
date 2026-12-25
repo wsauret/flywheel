@@ -1,0 +1,24 @@
+docs/architecture.md
+  h_4b47e9e4a8b456 575
+src/cli/account-service/terminal-handoff.ts
+  h_4b47e9e4a8b456 96,109-113,147,162
+src/infra/update/distribution/launch-state.ts
+  h_4b47e9e4a8b456 5-11,13,18-19,23-26,98-100,132-144,155,157-163,165,167-169,173-199,204-206,208,211,215-216
+tests/unit/cli/account-service/terminal-handoff.test.ts
+  h_4b47e9e4a8b456 2,4,41-43,55,58-59,61-66,71,123,136-137,151-152,224,244
+tests/unit/cli/startup/startup.test.ts
+  h_4b47e9e4a8b456 2,209
+tests/unit/infra/update/distribution/launch-state.test.ts
+  h_4b47e9e4a8b456 2,47,67,69,71-86,89-130,133-135,183
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "23a787648d657f9b84369499af97c48594ac3ac6",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
