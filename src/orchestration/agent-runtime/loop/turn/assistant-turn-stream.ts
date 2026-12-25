@@ -173,7 +173,9 @@ export async function streamAssistantTurn<T>(input: AssistantTurnRequest<T> | (R
   const revision = requestRevision<PreparedExecution<T>>(input);
   // The leaf that the last preparation assembled its messages from. The walk resamples a prepared request without
   // preparing it again, so each of its attempts records this leaf, not the one that an earlier attempt's partial moved.
+  // A request without a durable tree records its history of that moment in the same way.
   let treeLeafEntryId: string | null | undefined;
+  let history: readonly ConversationMessage[] | undefined;
   let callerAnswers = false;
   return request.run<T | AssistantTurnResult>({
     signal: input.signal,
@@ -185,7 +187,8 @@ export async function streamAssistantTurn<T>(input: AssistantTurnRequest<T> | (R
     }),
     prepare: async (attempt) => {
       const prepared = await revision.prepare(attempt);
-      const { requestAudit, requestCaller } = revision.current().input;
+      const { requestAudit, requestCaller, history: live } = revision.current().input;
+      history = requestAudit && !requestAudit.captureTreeLeaf && live ? [...live] : undefined;
       treeLeafEntryId = await requestAudit?.captureTreeLeaf?.();
       callerAnswers = requestCaller !== undefined;
       return prepared;
@@ -218,7 +221,7 @@ export async function streamAssistantTurn<T>(input: AssistantTurnRequest<T> | (R
     const current = revision.current();
     const fold = async <Value>(executionInput: Partial<ExecutionInput>, settle: (attempt: Attempt) => Promise<SettledAttempt<Value>>): Promise<AdmittedModelRequestExecution<Value>> => {
       const attemptInput: AssistantAttemptInput = {
-        ...current.input, ...executionInput, cacheRetention: candidate.prepared.cacheRetention,
+        ...current.input, ...executionInput, cacheRetention: candidate.prepared.cacheRetention, history,
         ...(treeLeafEntryId === undefined ? {} : { treeLeafEntryId }),
         ...(ticket === undefined ? {} : { prefixHoldTicket: ticket }),
       };

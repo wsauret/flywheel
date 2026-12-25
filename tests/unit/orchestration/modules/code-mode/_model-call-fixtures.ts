@@ -11,6 +11,7 @@ import { createModelReminders } from "../../../../../src/orchestration/agent-run
 import { withStreamAttempt } from "../../../../../src/orchestration/agent-runtime/llm/stream/stream-attempt.js"
 import { FUNCTION_TOOL_PRESENTATION, type LLMClient, type ProviderStreamEvent, type StreamOptions } from "../../../../../src/orchestration/agent-runtime/llm/types.js"
 import { renderSystemPrompt } from "../../../../../src/orchestration/agent-runtime/llm/system-prompt-tiers.js"
+import { reconstructProviderRequestPrompt } from "../../../../../src/orchestration/agent-runtime/loop/provider-request-audit-reconstruction.js"
 import { runAgentTurn } from "../../../../../src/orchestration/agent-runtime/runner/turn-host/agent-turn.js"
 import { failureTerminal, type AgentOptions } from "../../../../../src/orchestration/agent-runtime/types.js"
 import type { CodeModeService } from "../../../../../src/orchestration/modules/code-mode/service.js"
@@ -146,6 +147,16 @@ export function modelCallHarnesses(service: () => CodeModeService) {
       facts: (type: string) => store.read({ aggregateId: `session:${SESSION}`, types: [type] }),
       /** The audit of every request on the session, which fails when a request names a body that no fact holds. */
       audit: () => loadProviderRequestAuditFromEvents(store.read({ aggregateId: `session:${SESSION}` })),
+      /** Every request that a script's call sent, rebuilt from the store. */
+      async rebuilt() {
+        const sessionEvents = store.read({ aggregateId: `session:${SESSION}` })
+        const scriptCalls = loadProviderRequestAuditFromEvents(sessionEvents).filter(({ prompt }) => prompt?.requestPurpose === "script-call")
+        return Promise.all(scriptCalls.map(async (entry) => {
+          const result = await reconstructProviderRequestPrompt({ entry, store, sessionEvents })
+          if (result.kind !== "reconstructed") throw new Error(result.detail)
+          return result
+        }))
+      },
       /** Runs one script as the agent's one `code` call. Resolves to the text that the agent reads. */
       async script(input: string, run: ScriptRun = {}): Promise<string> {
         source = input

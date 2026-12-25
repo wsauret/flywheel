@@ -62,6 +62,18 @@ describe("llm() in a script", () => {
     } finally { await fixture.close() }
   })
 
+  it("records what each request sent, without the credentials that the script passed", async () => {
+    const answers = ["not JSON", "{\"kind\": \"bug\"}"]
+    const fixture = open(() => answers.shift() ?? "")
+    try {
+      await fixture.script(`await llm("Classify sk-ant-api03-abcdefghijklmnopqrstuvwxyz", { schema: ${SCHEMA} })`)
+      const rebuilt = await fixture.rebuilt()
+      expect(rebuilt.map(({ verified }) => verified)).toEqual([true, true])
+      expect(rebuilt.map(({ messages }) => messages)).toEqual(fixture.sent.map(({ messages }) => [...messages]))
+      expect(JSON.stringify(rebuilt)).toContain("Classify [redacted secret]")
+    } finally { await fixture.close() }
+  })
+
   it("asks again with the problems until the answer matches the schema, and gives the script the checked value", async () => {
     const answers = ["it is a bug", "```json\n{\"kind\": \"chore\"}\n```", "{\"kind\": \"bug\"}"]
     const fixture = open(() => answers.shift() ?? "")
@@ -242,7 +254,7 @@ throw new Error("later")`)
       const labels = fixture.facts("tool.input.completed").filter(({ payload }) => payload.toolName === "llm").map(({ payload }) => isRecord(payload.input) ? payload.input.label : undefined)
       expect(labels).toEqual(["[redacted secret] is the key", "Sort"])
       expect(fixture.live.join("\n")).not.toContain("eyJ")
-      expect(fixture.sent[0]?.text).toContain(credential)
+      expect(fixture.sent[0]?.text).not.toContain("eyJ")
     } finally { await fixture.close() }
   })
 

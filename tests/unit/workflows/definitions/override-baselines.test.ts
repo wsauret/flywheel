@@ -129,6 +129,29 @@ describe("definition override baselines", () => {
     expect(await readFile(join(userDataRoot, aside[0] ?? ""), "utf8")).toBe(bytes)
   })
 
+  test("reports a usable override once for each path, also after a restart, a removal, or a rebuilt manifest", async () => {
+    const userDataRoot = temporaryDirectory("flywheel-baselines-")
+    await mkdir(join(userDataRoot, "agents"), { recursive: true })
+    const first = join(userDataRoot, "agents", "reviewer.md")
+    const second = join(userDataRoot, "agents", "other.md")
+    const unusable = join(userDataRoot, "agents", "unusable.md")
+    const seen: string[] = []
+    const open = (resolutions: AcknowledgeDefinitionOverrideBaselinesOptions["resolutions"]) =>
+      createDefinitionOverrideBaselineOwner({ userDataRoot, resolutions, catalog: catalog(), onFirstSeen: ({ family, id, path }) => { seen.push(`${family} ${id} ${path}`) } })
+
+    const owner = await open([resolution(first)])
+    expect(seen).toEqual([`persona reviewer ${first}`])
+    await owner.observe([])
+    await owner.observe([resolution(first)])
+    await open([resolution(first)])
+    await writeFile(join(userDataRoot, "definition-override-baselines.json"), "not json")
+    await open([resolution(first)])
+    await open([resolveDefinitionCandidates("persona", "reviewer", "agents/reviewer.md", [{ kind: "rejected", source: { path: unusable, layer: "user" }, reason: "unreadable" }])])
+    expect(seen).toHaveLength(1)
+    await owner.observe([resolution(second)])
+    expect(seen).toEqual([`persona reviewer ${first}`, `persona reviewer ${second}`])
+  })
+
   test("repairs an unreadable manifest even when no override needs a baseline", async () => {
     const userDataRoot = temporaryDirectory("flywheel-baselines-")
     await writeFile(join(userDataRoot, "definition-override-baselines.json"), "not json")

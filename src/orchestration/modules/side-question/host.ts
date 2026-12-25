@@ -8,11 +8,15 @@ import { bridgeExternalPromise } from "../../agent-runtime/external-promise-brid
 import { failureTerminal, type AgentRunResult } from "../../agent-runtime/types.js"
 import { formatAgentFailure } from "../../agent-runtime/runner/failure-message.js"
 import type { ConversationMessage } from "../../../infra/providers/llm/conversation/conversation-message.js"
+import { redactMessage } from "../../session/conversation/redact-message.js"
+import type { ConversationCapture } from "../../session/conversation/tree/conversation-tree-context.js"
 import { sideQuestionReminder, sideQuestionSource } from "./context.js"
 
 export interface SideQuestionRun {
   readonly id: string
   readonly messages: readonly ConversationMessage[]
+  /** The main conversation that `messages` starts with. */
+  readonly continues: ConversationCapture
   readonly signal: AbortSignal
   /** The whole answer so far, when it changed other than by growing. */
   readonly onAnswer: (answer: string) => void
@@ -30,7 +34,7 @@ export type SideQuestionHostChange =
 
 interface SideQuestionHostDeps {
   readonly signal: AbortSignal
-  readonly capture: () => Promise<readonly ConversationMessage[]>
+  readonly capture: () => Promise<ConversationCapture>
   readonly run: (request: SideQuestionRun) => Promise<AgentRunResult>
 }
 
@@ -47,9 +51,10 @@ export interface SideQuestionHost extends ChatModuleHost {
 export const sideQuestionHost = moduleRuntimeHandle<SideQuestionHost>("side-question")
 const log = Log.create({ service: "side-question" })
 
+/** The answers come from the live output, so they are redacted here like every other produced message. */
 function exchangesAsMessages(exchanges: readonly SideQuestionExchange[]): ConversationMessage[] {
   return exchanges.flatMap((exchange): ConversationMessage[] => [
-    { kind: "user", origin: "human", content: exchange.question }, { kind: "assistant", content: exchange.answer },
+    { kind: "user", origin: "human", content: exchange.question }, redactMessage({ kind: "assistant", content: exchange.answer }, false),
   ])
 }
 
@@ -98,7 +103,8 @@ export function createSideQuestionHost(deps: SideQuestionHostDeps): SideQuestion
         if (deps.signal.aborted) throw new Error("Side questions are unavailable")
         if (!question.trim()) throw new Error("Enter a side question")
         await stopActive()
-        const source = sideQuestionSource(await deps.capture())
+        const continues = await deps.capture()
+        const source = sideQuestionSource(continues.messages)
         if (deps.signal.aborted) throw new Error("Side questions are unavailable")
         const prefix = exchangesAsMessages(history)
         const id = randomUUID()
@@ -108,7 +114,7 @@ export function createSideQuestionHost(deps: SideQuestionHostDeps): SideQuestion
         const bridge = bridgeExternalPromise(async (signal) => {
           let result: AgentRunResult
           try {
-            result = await deps.run({ id, messages, signal,
+            result = await deps.run({ id, messages, continues, signal,
               onAnswer: (answer) => {
                 if (current?.id !== id || signal.aborted || current.answer === answer) return
                 current = { ...current, answer }

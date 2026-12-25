@@ -69,6 +69,18 @@ export interface SessionContext {
   messages: ConversationMessage[];
 }
 
+/** Model history with what the durable conversation holds of it. */
+export interface ConversationCapture extends SessionContext {
+  /** The first `count` messages are the ones that the branch ending at `leafEntryId` rebuilds to. The messages after
+   *  them belong to an open turn and are not committed. */
+  readonly committed: { readonly conversationId: string; readonly leafEntryId: string | null; readonly count: number };
+}
+
+/** How many of `entries` the model reads as messages. */
+export function countModelMessages(entries: readonly ConversationEntry[]): number {
+  return entries.filter((entry) => entryToMessage(entry) !== undefined).length;
+}
+
 export class AssistantPrefillSessionContextError extends Error {
   constructor() {
     super("buildSessionContext: provider context must end with a user message, not assistant prefill");

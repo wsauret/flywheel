@@ -34,6 +34,7 @@ import { subscribeSessionRuntimeFacts } from "../../../../../src/orchestration/s
 import { agentCapabilityCheck } from "../../../../../src/orchestration/agent-runtime/request/prompt/capability-checks.js";
 import type { CapabilityCheck } from "../../../../../src/infra/definitions/capability-text.js";
 import { discardingSessionFactWriter } from "../../../../helpers/event-writer-doubles.js";
+import { uncommittedContext } from "../../chat/_chat-session-agent-runtime-fixtures.js";
 import { chatInputContent } from "../../../../../src/infra/substrate/events/chat-input.js";
 
 interface UnknownRecord { [key: string]: unknown }
@@ -336,6 +337,7 @@ function testSubagentSessionAuthority(getDeps: () => SubagentDispatchDeps): Chil
       const conversation = {
         ...memory,
         ...provided,
+        buildContext: async (options?: { allowAssistantTail?: boolean }) => uncommittedContext((await (provided ?? memory).buildContext(options)).messages),
         captureCommittedForkMessages: async () => [...await (provided ?? memory).captureCommittedForkMessages()],
         recordCompaction: async (compaction: Parameters<ConversationTreeWriterController["recordCompaction"]>[0]) => {
           const result = await (provided ?? memory).recordCompaction(compaction)
@@ -448,9 +450,9 @@ function memoryConversation(): ConversationTreeWriterController {
     ownQueuedUserInputs: () => {},
     flushSavePoint: async () => {},
     closeAbandonedExchange: async () => 0,
-    buildContext: async () => ({ messages: [...messages] }),
+    buildContext: async () => uncommittedContext([...messages]),
     captureCommittedForkMessages: async () => [...messages],
-    captureRawLiveMessages: async () => [...messages],
+    captureLiveContext: async () => uncommittedContext([...messages]),
     recordCompaction: async () => null,
     getLeafId: async () => null,
     // The fake stores nothing, so its durable tree is empty.

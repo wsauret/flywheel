@@ -24,6 +24,13 @@ export const ToolStateReferenceSchema = Schema.Struct({
   outlivesError: Schema.optionalKey(Schema.Literal(true)),
 })
 export type ToolStateReference = typeof ToolStateReferenceSchema.Type
+
+/** One conversation message that no conversation holds, stored as JSON. */
+export const StoredMessageReferenceSchema = Schema.Struct({
+  type: Schema.Literal("message_reference"),
+  content: SessionContentReferenceSchema,
+})
+export type StoredMessageReference = typeof StoredMessageReferenceSchema.Type
 export const SessionContentManifestReferenceSchema = Schema.Struct({
   version: Schema.Literal(1), root: Hash, bytes: Count, entries: Count,
 })

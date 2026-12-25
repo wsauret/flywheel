@@ -4,16 +4,19 @@ import { parseProviderRequestAuditFact } from "../../session/runtime-facts/provi
 import { hashAgentPrompt, hashSystemPrompt, hashToolSurface } from "../../session/diagnostics/provider-request-audit-hash.js"
 import { providerRequestBodyScope } from "../../session/runtime-facts/provider-request-audit-types.js"
 import type {
+  PromptMessagePart,
   ProviderRequestAuditEntry,
   ProviderRequestAuditTool,
 } from "../../session/runtime-facts/provider-request-audit-types.js"
-import { buildSessionContext, walkBranchFromLeaf } from "../../session/conversation/tree/conversation-tree-context.js"
+import { buildSessionContext, reconstructRawSessionMessages, walkBranchFromLeaf } from "../../session/conversation/tree/conversation-tree-context.js"
+import { readStoredMessage } from "../../session/diagnostics/request-history.js"
+import { runToCompletion } from "../../../infra/process/task-scheduling.js"
 import { replayHistoricalToolMasks } from "../compaction/historical-tool-masks.js"
 import { readConversationSnapshot } from "../../session/conversation/conversation-projection.js"
 import { errorMessage } from "../../../infra/diagnostics/error-message.js"
 import type { ConversationMessage } from "../../../infra/providers/llm/conversation/conversation-message.js"
 import type { ConversationEntry } from "../../session/conversation/conversation-entry-types.js"
-import { lowerToolHistoryById } from "../llm/history/tool-history-projection.js"
+import { lowerToolHistoryById, projectToolHistoryAsContext } from "../llm/history/tool-history-projection.js"
 import { applyContentSubstitutions } from "../llm/history/content-substitution.js"
 import { applyHistoryLowering } from "../llm/history/provider-history.js"
 import { FUNCTION_TOOL_PRESENTATION, presentToolHistory } from "../llm/types.js"
@@ -69,8 +72,10 @@ interface ReconstructDeps {
  * fold: fold the `conversation:<conversationId>` tree up to the recorded leaf
  * entry and assemble it through the same `buildSessionContext` path the runtime
  * used, then combine with the referenced system prompt and tool surface and
- * verify against the stored `promptSha256`. Throws when a referenced body or
- * conversation entry is missing or does not match its hash.
+ * verify against the stored `promptSha256`. A request that no conversation
+ * holds is assembled from the parts that it recorded (`readRecordedHistory`).
+ * Throws when a referenced body, message, or conversation entry is missing or
+ * does not match its hash.
  */
 export async function reconstructProviderRequestPrompt(
   deps: ReconstructDeps,
@@ -78,33 +83,37 @@ export async function reconstructProviderRequestPrompt(
   const { entry } = deps
   const prompt = entry.prompt
   if (!prompt) throw new Error(`provider request ${entry.requestId} has no prompt Ref to reconstruct`)
-  const prepared = preparationFact(deps.sessionEvents, entry.requestId)
+  const { event: prepared } = preparationFact(deps.sessionEvents, entry.requestId)
   const systemPrompt = resolveSystemPrompt(deps.sessionEvents, providerRequestBodyScope(entry.identity, prepared.aggregateId), prompt.systemPromptHash)
   if (hashSystemPrompt(systemPrompt) !== prompt.systemPromptHash) throw new Error(`system prompt body does not match hash ${prompt.systemPromptHash}`)
   if (!entry.toolSurface) throw new Error(`no stored tool surface for hash ${prompt.toolSurfaceHash}`)
   const { tools, omittedTools } = entry.toolSurface
   if (hashToolSurface(tools, omittedTools) !== prompt.toolSurfaceHash) throw new Error(`tool surface body does not match hash ${prompt.toolSurfaceHash}`)
 
-  const treePointer = prompt.treePointer
-  if (!treePointer) {
+  const { treePointer, messageParts } = prompt
+  if (!treePointer && !messageParts) {
     return {
       kind: "unavailable",
       reason: "no-durable-messages",
-      detail: `provider request ${entry.requestId} used a non-durable conversation, so its message bytes are not recoverable`,
+      detail: `provider request ${entry.requestId} used a non-durable conversation and recorded no messages, so its message bytes are not recoverable`,
       promptSha256: prompt.promptSha256,
       systemPrompt,
       tools,
     }
   }
 
-  const branch = await foldBranchToLeaf(deps.store, treePointer.conversationId, treePointer.leafEntryId, prepared.position)
   let assembled: ConversationMessage[]
-  try {
-    assembled = buildSessionContext(branch).messages
-  } catch (error) {
-    // A history that the strict check refuses at the request's position is
-    // reported, never thrown: the audit states what the store holds.
-    return { kind: "reconstructed", systemPrompt, messages: [], tools, computedSha256: "", verified: false, unverifiedReason: errorMessage(error) }
+  if (treePointer) {
+    const branch = await foldBranchToLeaf(deps.store, treePointer.conversationId, treePointer.leafEntryId, prepared.position)
+    try {
+      assembled = buildSessionContext(branch).messages
+    } catch (error) {
+      // A history that the strict check refuses at the request's position is
+      // reported, never thrown: the audit states what the store holds.
+      return { kind: "reconstructed", systemPrompt, messages: [], tools, computedSha256: "", verified: false, unverifiedReason: errorMessage(error) }
+    }
+  } else {
+    assembled = await readRecordedHistory(deps, entry.requestId)
   }
   const toolNames = new Map(tools.map((tool) => [tool.executableId, tool.name] as const))
   const verify = (history: ConversationMessage[]): ReconstructedProviderRequestPrompt => {
@@ -131,6 +140,34 @@ export async function reconstructProviderRequestPrompt(
   return result
 }
 
+/** The history of a request that no conversation holds, from the parts that it recorded (ARCH-CONTEXT-007). A range of
+ *  an earlier request reads that request's parts in turn. A conversation range is read as of the request that names it,
+ *  and without the strict check, because an open tool exchange can end it.
+ *  @throws {Error} When a part names something that the store does not hold. */
+async function readRecordedHistory(deps: ReconstructDeps, requestId: string): Promise<ConversationMessage[]> {
+  const { event, payload } = preparationFact(deps.sessionEvents, requestId)
+  if (!payload.messageParts) throw new Error(`provider request ${requestId} recorded no messages to continue from`)
+  const history: ConversationMessage[] = []
+  for (const part of payload.messageParts) {
+    if (part.type === "message_reference") {
+      history.push(readStoredMessage(deps.store.toolContent, event, part))
+      continue
+    }
+    const { holder, messages } = part.type === "request_messages"
+      ? { holder: `provider request ${part.requestId}`, messages: await readRecordedHistory(deps, part.requestId) }
+      : { holder: `conversation ${part.conversationId} at entry ${part.leafEntryId}`, messages: await readConversationRange(deps.store, part, event.position) }
+    const end = part.start + part.count
+    if (messages.length < end) throw new Error(`${holder} holds ${messages.length} messages, but provider request ${requestId} continues from message ${end}`)
+    history.push(...messages.slice(part.start, end))
+  }
+  return history
+}
+
+async function readConversationRange(store: EventStoreReadSurface, part: Extract<PromptMessagePart, { type: "conversation_messages" }>, throughPosition: number): Promise<ConversationMessage[]> {
+  const messages = runToCompletion(reconstructRawSessionMessages(await foldBranchToLeaf(store, part.conversationId, part.leafEntryId, throughPosition)))
+  return part.projection === "context-only" ? projectToolHistoryAsContext(messages) : messages
+}
+
 // Fold the recorded conversation tree through the request's own fact and up
 // to the recorded leaf via its parent chain, reproducing the branch as it
 // existed when the request was made, independent of later appends,
@@ -150,8 +187,8 @@ async function foldBranchToLeaf(
 
 /** The request's `prompt.assembled` fact. Its position follows its conversation's facts at that moment, and its
  *  aggregate owns the request. Matched by request id, because every request of one conversation shares its identity. */
-function preparationFact(sessionEvents: readonly StoredFact[], requestId: string): StoredFact {
-  for (const { event, payload } of preparationFacts(sessionEvents)) if (payload.requestId === requestId) return event
+function preparationFact(sessionEvents: readonly StoredFact[], requestId: string) {
+  for (const fact of preparationFacts(sessionEvents)) if (fact.payload.requestId === requestId) return fact
   throw new Error(`provider request ${requestId} has no prompt.assembled fact`)
 }
 

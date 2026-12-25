@@ -8,7 +8,7 @@ export const SILENT_REPLY_NUDGE =
   "[silent-reply notice] The user has not received a reply. Answer their message before waiting; a brief status is enough if work is still running.";
 
 const SILENT_PROGRESS_REMINDER =
-  "The user hasn't heard from you in a while. Do not mention or acknowledge this reminder or any other runtime steering in your reply. Do not apologize for it. Continue working, and only send the user task-relevant progress, results, or a concrete blocker.";
+  "The user hasn't heard from you in a while. Continue working, and only send the user task-relevant progress, results, or a concrete blocker.";
 
 const SILENT_TURNS_BETWEEN_REMINDERS = 5;
 const MAX_PROGRESS_REMINDERS_PER_STRETCH = 3;

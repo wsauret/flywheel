@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test"
 import { createSideQuestionHost } from "../../../../../src/orchestration/modules/side-question/host.js"
 import type { ConversationMessage } from "../../../../../src/infra/providers/llm/conversation/conversation-message.js"
+import { uncommittedContext } from "../../chat/_chat-session-agent-runtime-fixtures.js"
 import type { AgentRunResult } from "../../../../../src/orchestration/agent-runtime/types.js"
 
 function fixture() {
@@ -15,7 +16,7 @@ function fixture() {
   }> = []
   const host = createSideQuestionHost({
     signal: parent.signal,
-    capture: async () => source,
+    capture: async () => uncommittedContext(source),
     run: async (request) => {
       const done = Promise.withResolvers<AgentRunResult>()
       runs.push({ messages: request.messages, signal: request.signal, text: request.onAnswer, finish: done.resolve })
@@ -164,7 +165,7 @@ describe("session side questions", () => {
   it("settles initialization failure as an error and disposes once", async () => {
     const host = createSideQuestionHost({
       signal: new AbortController().signal,
-      capture: async () => [],
+      capture: async () => uncommittedContext([]),
       run: async () => { throw new Error("provider initialization failed") },
     })
     const updates: Array<string | null> = []

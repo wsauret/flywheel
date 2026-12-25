@@ -67,19 +67,25 @@ test("Ship alone requires the publication scope and reports an unverified handof
     ]
     let sealed = ""
     const notices: string[] = []
-    const { client, capturedMessages } = makeCaptureClient([1, 2].map(() => ({ events: [
-      { kind: "text_delta" as const, blockKey: "text", text: "Done." },
-      { kind: "done" as const, stopReason: "end_turn" as const },
-    ] })))
-    await runAgentLoop({
-      ...root, client, tools: new RequestToolMap(), systemPrompt: stableSystemPrompt("test"),
-      instruction: null, executionCwd: harness.projectRoot, userDataRoot: harness.projectRoot, projectRoot: harness.projectRoot,
-      providerSessionKey: "root", promptCacheKey: "root", artifactScopeId: "root", retrievalSessionId: "root",
-      seed: { kind: "resume", priorMessages: messages }, persistence: { history: { append: () => {} } },
-      sessionEventReader: asAsyncEventReadSurface(harness.store),
-      completeOnIdle: { seal: (answer) => { sealed = answer; return true } },
-      onEvent: () => {}, onSystemMessage: (notice) => notices.push(notice),
-    })
+    const runLoop = async (owner: { readonly sessionId: string; readonly conversationId?: string }) => {
+      const { client, capturedMessages } = makeCaptureClient([1, 2].map(() => ({ events: [
+        { kind: "text_delta" as const, blockKey: "text", text: "Done." },
+        { kind: "done" as const, stopReason: "end_turn" as const },
+      ] })))
+      await runAgentLoop({
+        ...owner, client, tools: new RequestToolMap(), systemPrompt: stableSystemPrompt("test"),
+        instruction: null, executionCwd: harness.projectRoot, userDataRoot: harness.projectRoot, projectRoot: harness.projectRoot,
+        providerSessionKey: "root", promptCacheKey: "root", artifactScopeId: "root", retrievalSessionId: "root",
+        seed: { kind: "resume", priorMessages: messages }, persistence: { history: { append: () => {} } },
+        sessionEventReader: asAsyncEventReadSurface(harness.store),
+        completeOnIdle: { seal: (answer) => { sealed = answer; return true } },
+        onEvent: () => {}, onSystemMessage: (notice) => notices.push(notice),
+      })
+      return capturedMessages
+    }
+    // A learning review runs beside the conversation, under the same session, and owes none of its publications.
+    expect(await runLoop({ sessionId: root.sessionId })).toHaveLength(1)
+    const capturedMessages = await runLoop(root)
     expect(capturedMessages).toHaveLength(2)
     expect(JSON.stringify(capturedMessages[1])).toContain("Publish whole selected files.")
     // A retry without progress gets no second reminder, and the runtime tells the person nothing itself.
@@ -91,6 +97,8 @@ test("Ship alone requires the publication scope and reports an unverified handof
     const unpublishable = await subagentTasks.completionReminder?.(harness.reader, root.sessionId, [], root.conversationId, (term) => term !== "persona:ship")
     expect(unpublishable).toContain("You cannot publish now. Tell the person that these files are not published, and why.")
     expect(unpublishable).not.toContain("delegate")
+    const cancelled: ConversationMessage[] = [...messages, { kind: "user", origin: "human", content: "Cancel publication." }]
+    expect(await subagentTasks.completionReminder?.(harness.reader, root.sessionId, cancelled, root.conversationId)).toBeUndefined()
     const conversation = createConversationTreeWriterController({
       ...root, projectRoot: harness.projectRoot, store: harness.reader, projectionReader: harness.reader, writer: harness.writer,
     })
@@ -98,8 +106,6 @@ test("Ship alone requires the publication scope and reports an unverified handof
       await conversation.commitSystemTurn(recovery)
       expect(await subagentTasks.completionReminder?.(asAsyncEventReadSurface(harness.store), root.sessionId, [], root.conversationId)).toBeUndefined()
     } finally { await conversation.dispose() }
-    messages.push({ kind: "user", origin: "human", content: "Cancel publication." })
-    expect(await subagentTasks.completionReminder?.(harness.reader, root.sessionId, messages)).toBeUndefined()
   } finally {
     for (const result of held.results) result.resolve({ servedRequests: 0, durationMs: 1, terminal: { kind: "aborted" } })
     await harness.close()

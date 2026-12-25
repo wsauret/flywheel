@@ -1,6 +1,6 @@
 import { Schema } from "effect"
 import { defineFact } from "../../../infra/substrate/facts/event-registry.js"
-import { ImageRequestAuditSchema, ProviderRequestErrorSchema, ProviderRequestIdentitySchema, ProviderRequestOmittedToolSchema, ProviderRequestOutcomeSchema, LowercaseSha256, ProviderRequestToolSchema, ProviderStreamSummarySchema, PromptStaleMaskingSchema, PromptToolHistoryProjectionSchema, PromptHistoryLoweringSchema, ProviderRequestAuditOptionsSchema, ProviderRequestServedSpeedSchema, ProviderTransportContextSchema } from "./provider-request-audit-types.js"
+import { ImageRequestAuditSchema, ProviderRequestErrorSchema, ProviderRequestIdentitySchema, ProviderRequestOmittedToolSchema, ProviderRequestOutcomeSchema, LowercaseSha256, ProviderRequestToolSchema, ProviderStreamSummarySchema, PromptMessagePartSchema, PromptStaleMaskingSchema, PromptToolHistoryProjectionSchema, PromptHistoryLoweringSchema, ProviderRequestAuditOptionsSchema, ProviderRequestServedSpeedSchema, ProviderTransportContextSchema } from "./provider-request-audit-types.js"
 import { RequestPurposeSchema } from "../../../infra/providers/llm/usage/request-purpose.js"
 import { ModelSpeedSchema } from "../../../infra/providers/llm/models/model-speed.js"
 import { AccessProviderCandidateSchema, AccessProviderCatalogProvenanceSchema } from "../../../infra/providers/llm/access/access-provider.js"
@@ -13,8 +13,8 @@ const NonEmptyString = Schema.String.check(Schema.isMinLength(1))
 // Tier-1 Ref fact. Always stores the hashes, sha, token counts, and tree
 // pointer. The `systemPrompt` body is present ONLY the first time a given
 // `systemPromptHash` is seen within a conversation; later identical prompts
-// carry the hash alone (within-conversation dedup). Subagent requests omit
-// `treeLeafEntryId`; their run facts cover inspectability.
+// carry the hash alone (within-conversation dedup). A request that no
+// conversation holds omits `treeLeafEntryId` and states `messageParts`.
 const PromptAssembledSchema = defineFact({
   type: "prompt.assembled", version: 5, actor: Schema.Literal("flywheel"),
   payload: Schema.Struct({
@@ -29,6 +29,8 @@ const PromptAssembledSchema = defineFact({
     // The tokenizer or the character estimate that counted those tokens. Absent on requests recorded through v0.1.7.
     tokenizer: Schema.optionalKey(NonEmptyString),
     contextWindow: PositiveInt, treeLeafEntryId: Schema.optionalKey(Schema.NullOr(NonEmptyString)),
+    // Absent on requests recorded through v0.1.7, whose messages are then unavailable.
+    messageParts: Schema.optionalKey(Schema.Array(PromptMessagePartSchema)),
     parentToolUseId: Schema.optionalKey(NonEmptyString), staleMasking: Schema.optionalKey(PromptStaleMaskingSchema),
     toolHistoryProjection: Schema.optionalKey(PromptToolHistoryProjectionSchema),
     // Absent on requests recorded before 2026-10-27 and on requests whose lowering withheld nothing.

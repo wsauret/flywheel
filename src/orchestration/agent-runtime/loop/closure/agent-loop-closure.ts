@@ -94,13 +94,14 @@ export function hasLiveBackgroundWork(tasks: BackgroundWorkRegistry | undefined)
   return (tasks?.awaitedTaskCount() ?? 0) > 0;
 }
 
-/** After managed work settles, a task can still owe an outcome. Keep its reminder in this turn and report true. */
+/** After managed work settles, a task can still owe an outcome. Keep its reminder in this turn and report true. Only the
+ *  run that owns the conversation owes it: a learning review and its audits run beside it, under the same session. */
 export async function remindUnfinishedTasks(options: AgentLoopOptions, turn: Awaited<ReturnType<typeof openRequestPreparation>>): Promise<boolean> {
-  const { sessionId, sessionEventReader, handoff, background } = options;
-  if (handoff || !sessionId || !sessionEventReader || hasLiveBackgroundWork(background?.tasks)) return false;
+  const { sessionId, conversationId, sessionEventReader, handoff, background } = options;
+  if (handoff || !sessionId || !conversationId || !sessionEventReader || hasLiveBackgroundWork(background?.tasks)) return false;
   const surface = options.tools.current();
   const tasks = agentTasksFromComposition(surface.moduleSnapshot);
-  const reminder = await tasks?.completionReminder?.(sessionEventReader, sessionId, turn.messages, options.conversationId, surface.capabilities);
+  const reminder = await tasks?.completionReminder?.(sessionEventReader, sessionId, turn.messages, conversationId, surface.capabilities);
   if (reminder) await turn.pushUser(reminder);
   return reminder !== undefined;
 }

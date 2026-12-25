@@ -48,6 +48,15 @@ export interface AcknowledgeDefinitionOverrideBaselinesOptions {
   readonly userDataRoot: string
   readonly resolutions: readonly DefinitionResolution<unknown>[]
   readonly catalog: BundledDefaultCatalog
+  /** Hears each usable override that Flywheel sees for the first time, once its record is durable. The record outlives
+   *  a restart and the file, so an override is new only once for each path. */
+  readonly onFirstSeen?: (override: FirstSeenOverride) => void
+}
+
+export interface FirstSeenOverride {
+  readonly family: DefinitionFamily
+  readonly id: string
+  readonly path: string
 }
 
 /** Completes initial observation before it exposes the manifest mutation authority. */
@@ -129,6 +138,7 @@ async function acknowledgeDefinitionOverrideBaselines(options: AcknowledgeDefini
     // A concurrent owner may have acknowledged these paths before this lock was acquired.
     const owned = readOwnedManifest(manifestPath)
     const records = { ...owned.records }
+    const firstSeen: FirstSeenOverride[] = []
     let changed = owned.repaired
     for (const resolution of options.resolutions) {
       const current = options.catalog.files[resolution.target]
@@ -140,6 +150,8 @@ async function acknowledgeDefinitionOverrideBaselines(options: AcknowledgeDefini
         const acknowledgedDefaultHash = snapshotIdentity ?? current.baseDefaultHash
         if (acknowledgedDefaultHash === current.baseDefaultHash && snapshotIdentity === undefined && !existsSync(snapshotPath)) {
           publishCurrentSnapshot(resolution.family, snapshotPath, resolution.target, options.catalog)
+          // Only an earlier observation leaves a snapshot, so a manifest rebuilt from snapshots makes no override new.
+          if (candidate.kind === "valid") firstSeen.push({ family: resolution.family, id: resolution.id, path: candidate.source.path })
         }
         records[candidate.source.path] = { acknowledged_default_hash: acknowledgedDefaultHash }
         changed = true
@@ -148,6 +160,7 @@ async function acknowledgeDefinitionOverrideBaselines(options: AcknowledgeDefini
     if (changed) {
       writeFileAtomic(manifestPath, `${JSON.stringify({ version: 1, records }, null, 2)}\n`, { mode: 0o600, durableDirectorySync: true })
     }
+    for (const override of firstSeen) options.onFirstSeen?.(override)
     return records
   } finally {
     releaseLock(ownership)

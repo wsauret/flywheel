@@ -73,6 +73,9 @@ export interface AssistantAttemptInput {
   /** The durable conversation-tree leaf that `messages` were assembled from, which every attempt of the prepared
    *  request records (`ProviderRequestAuditWriter.captureTreeLeaf`). Absent for a conversation without a durable tree. */
   treeLeafEntryId?: string | null;
+  /** The canonical history that `messages` were projected from, which a request without a durable tree records. The
+   *  request's owner can give its live history: the walk captures it when it prepares the request. */
+  history?: readonly ConversationMessage[] | undefined;
   estimatedContextTokens: number;
   /** The run's publisher: every event of the response passes it once. */
   onEvent: (event: ProviderStreamEvent) => void;
@@ -446,6 +449,7 @@ function recordAuditRequest(
     toolHistoryProjection: input.toolHistoryProjection,
     ...(historyLowering === undefined ? {} : { historyLowering }),
     ...(input.treeLeafEntryId === undefined ? {} : { treeLeafEntryId: input.treeLeafEntryId }),
+    ...(input.history === undefined ? {} : { history: input.history }),
   });
 }
 

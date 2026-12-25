@@ -76,7 +76,7 @@ describe("runHeadlessTask ownership", () => {
       captured.push(options)
       return {
         send() {
-          if (options.conversation.kind === "durable-tree" || options.conversation.kind === "ephemeral") options.conversation.append({
+          if (options.conversation.kind === "durable-tree") options.conversation.append({
             kind: "assistant",
             content: [{ type: "thinking", thinking: "internal" }, { type: "text", text: "headless " }, { type: "tool_use", id: "tool-1", name: "read", input: {} }, { type: "text", text: "complete" }],
           })

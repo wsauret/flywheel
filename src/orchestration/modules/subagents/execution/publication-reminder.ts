@@ -29,7 +29,7 @@ export const publicationReminder: NonNullable<ModuleAgentTasks["completionRemind
   const pending = new Map<string, Pending>()
   for (const toolUseId of runs.callsOf("ship")) {
     const run = runs.call(toolUseId)
-    if (run?.agentType !== "ship" || !run.prompt || (conversationId && run.parentConversationId !== conversationId)) continue
+    if (run?.agentType !== "ship" || !run.prompt || run.parentConversationId !== conversationId) continue
     for (const item of publicationScope(run.prompt) ?? []) {
       const target = item.destination
       const receipt = run.status === "completed" ? run.publications?.find((entry) => entry.repository === item.repository) : undefined
@@ -63,14 +63,12 @@ export const publicationReminder: NonNullable<ModuleAgentTasks["completionRemind
     const marker = /^\[publication recovery: ([^\]]+)\]/.exec(message.content)
     for (const id of marker?.[1]?.split(",") ?? []) reminded.add(id)
   }
-  if (conversationId) {
-    const tree = await createConversationTreeProjection(reader, conversationId).replay()
-    const oldest = Math.min(...Array.from(pending.values(), (item) => item.createdAt))
-    for (const entry of currentBranchNewestFirst(tree)) {
-      const timestamp = Date.parse(entry.timestamp)
-      if (timestamp < oldest) break
-      if (entry.kind === "message") observe(entry.message, timestamp)
-    }
+  const tree = await createConversationTreeProjection(reader, conversationId).replay()
+  const oldest = Math.min(...Array.from(pending.values(), (item) => item.createdAt))
+  for (const entry of currentBranchNewestFirst(tree)) {
+    const timestamp = Date.parse(entry.timestamp)
+    if (timestamp < oldest) break
+    if (entry.kind === "message") observe(entry.message, timestamp)
   }
   // The current turn's writes need not have reached the tree yet.
   for (const message of messages.toReversed()) {

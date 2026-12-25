@@ -4,6 +4,7 @@ import { ProviderErrorDiagnosticSchema, type ProviderErrorDiagnostic } from "../
 import type { ModelSpeed } from "../../../infra/providers/llm/models/model-speed.js"
 import type { RequestPurpose } from "../../../infra/providers/llm/usage/request-purpose.js"
 import type { ProviderRequestOptions } from "../../../infra/providers/llm/access/provider-options.js"
+import { StoredMessageReferenceSchema } from "../../../infra/substrate/session-content-schema.js"
 
 /** The id of an interaction profile that a request is served with (`resolveModelInteractionProfile`). */
 export type ModelInteractionProfileId = "default"
@@ -184,8 +185,8 @@ export const ProviderRequestErrorSchema = Schema.Struct({
 // Tier-1 tree pointer: where in the durable conversation tree this request's
 // messages live. The reconstruction helper folds the tree up to `leafEntryId`
 // to recover the exact model-visible history (historical-fold), so message
-// bytes are never copied into the audit fact. Subagent requests omit this;
-// their run facts carry inspectability.
+// bytes are never copied into the audit fact. A request that no conversation
+// holds omits it and records `PromptMessagePart`s instead.
 interface ProviderRequestTreePointer {
   readonly conversationId: string
   readonly leafEntryId: string | null
@@ -216,6 +217,21 @@ export const PromptHistoryLoweringSchema = Schema.Struct({
     reason: Schema.Literals(["claude-framing", "model-framing", "agent-host-framing", "foreign-deliberation", "thinking-prefix-mismatch", "progress-as-text", "foreign-thought-signature", "image-limit"]),
   })),
 })
+
+const PromptMessageRangeFields = { start: NonNegativeInt, count: PositiveInt }
+/** Where a request that no conversation holds keeps a part of its history (ARCH-CONTEXT-007). The parts are in the
+ *  order of the history, before the tool-history projection and the lowering. A part is one message that the store
+ *  keeps by content, or a range of the messages that a conversation entry or an earlier request rebuilds to.
+ *  `context-only` names the projection that the request read its conversation range through. */
+export const PromptMessagePartSchema = Schema.Union([
+  StoredMessageReferenceSchema,
+  Schema.Struct({
+    type: Schema.Literal("conversation_messages"), conversationId: NonEmptyString, leafEntryId: NonEmptyString,
+    projection: Schema.optionalKey(Schema.Literal("context-only")), ...PromptMessageRangeFields,
+  }),
+  Schema.Struct({ type: Schema.Literal("request_messages"), requestId: NonEmptyString, ...PromptMessageRangeFields }),
+])
+export type PromptMessagePart = typeof PromptMessagePartSchema.Type
 
 export type ProviderRequestAuditTool = typeof ProviderRequestToolSchema.Type
 export type ProviderRequestAuditOmittedTool = typeof ProviderRequestOmittedToolSchema.Type
@@ -299,9 +315,11 @@ export interface ProviderRequestAuditRequestInput {
   providerOptions?: ProviderRequestAuditOptions
   speed?: ModelSpeed
   parentToolUseId?: string
-  /** Durable conversation-tree leaf the assembled messages came from. Present
-   *  for chat and workflow workers; absent for subagents. */
+  /** Durable conversation-tree leaf the assembled messages came from. Absent
+   *  for a request that no conversation holds. */
   treeLeafEntryId?: string | null
+  /** Where the messages of a request that no conversation holds are kept. */
+  messageParts?: readonly PromptMessagePart[]
   toolHistoryProjection?: PromptToolHistoryProjection
   historyLowering?: PromptHistoryLowering
 }
@@ -397,8 +415,10 @@ export interface ProviderRequestAuditEntry {
     promptSha256: string
     systemPromptHash: string
     toolSurfaceHash: string
-    /** Absent for subagents; they record Tier-1 metadata only. */
+    /** Absent for a request that no conversation holds. */
     treePointer?: ProviderRequestTreePointer
+    /** Present instead of a tree pointer. A request with neither recorded no messages. */
+    messageParts?: readonly PromptMessagePart[]
     parentToolUseId?: string
     staleMasking?: PromptStaleMasking
     toolHistoryProjection?: PromptToolHistoryProjection

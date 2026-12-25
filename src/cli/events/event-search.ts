@@ -230,7 +230,8 @@ function toSearchQuery(options: EventSearchOptions): EventSearchQuery {
 }
 
 // Resolves the durable request audit reference, then folds the conversation tree
-// back to the recorded leaf to recover the bytes the model saw. A workflow
+// back to the recorded leaf, or reads the messages that the request recorded
+// itself, to recover the bytes the model saw. A workflow
 // member records its audit facts on `workflow:<id>`, so both aggregates feed
 // the fold in position order.
 async function reconstructPromptForRequest(

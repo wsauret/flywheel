@@ -9,7 +9,7 @@ import type { RuntimeUiPatchInput } from "../../../../../src/protocol/runtime/ru
 import { composeModuleRuntimes } from "../../../../../src/infra/definitions/modules/module-runtime.js"
 import { sideQuestionModule } from "../../../../../src/orchestration/modules/side-question/module.js"
 import type { CommandHost } from "../../../../../src/orchestration/app-service/definitions/commands/command-host.js"
-import { createSessionFactWriter, emptyEventReader } from "../../chat/_chat-session-agent-runtime-fixtures.js"
+import { createSessionFactWriter, emptyEventReader, uncommittedContext } from "../../chat/_chat-session-agent-runtime-fixtures.js"
 import { asAsyncEventReadSurface } from "../../../../../src/infra/substrate/store/event-store-types.js"
 import { testDirectories } from "../../../../helpers/directories.js"
 import type { ConversationSessionEntry } from "../../../../../src/orchestration/session-store/types.js"
@@ -39,7 +39,7 @@ function residentStore(sessions: { readonly [sessionId: string]: ConversationSes
 }
 
 function sideHost(run: Parameters<typeof createSideQuestionHost>[0]["run"] = async ({ onAnswer }) => { onAnswer("answer"); return { servedRequests: 0, durationMs: 0, terminal: { kind: "completed" } } }) {
-  return createSideQuestionHost({ signal: new AbortController().signal, capture: async () => [], run })
+  return createSideQuestionHost({ signal: new AbortController().signal, capture: async () => uncommittedContext([]), run })
 }
 
 test("snapshots stay silent until attachment, then both cursors follow the resident host", async () => {
@@ -127,7 +127,7 @@ test("session snapshot and whole patches share history, keep captured context, a
   const contribution: ChatModuleHostContribution = { handle: sideQuestionHost, create: () => {
     const created = createSideQuestionHost({
       signal: new AbortController().signal,
-      capture: async () => [{ kind: "user", content: "captured parent" }],
+      capture: async () => uncommittedContext([{ kind: "user", content: "captured parent" }]),
       run: async ({ onAnswer }) => { answer = onAnswer; await completed.promise; return { servedRequests: 0, durationMs: 0, terminal: { kind: "completed" } } },
     })
     const dispose = created.dispose
@@ -266,7 +266,7 @@ test("bare /btw opens the resident surface without a parent turn; an argument st
   let requests = 0
   const host = createSideQuestionHost({
     signal: new AbortController().signal,
-    capture: async () => [],
+    capture: async () => uncommittedContext([]),
     run: async ({ onAnswer }) => { requests++; onAnswer("answer"); return { servedRequests: 0, durationMs: 0, terminal: { kind: "completed" } } },
   })
   const command = sideQuestionModule.contributions.find((entry) => entry.domain === "commands")

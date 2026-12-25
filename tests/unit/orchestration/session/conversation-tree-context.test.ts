@@ -371,7 +371,7 @@ describe("context cache", () => {
 
   it("reuses a cached active-branch context until a mutation invalidates it", async () => {
     const tree = await openTree();
-    expect(await tree.buildContext()).toEqual({ messages: [] });
+    expect((await tree.buildContext()).messages).toEqual([]);
     await tree.appendMessage({ kind: "user", content: "alpha" });
     const first = await tree.buildContext();
     expect(first.messages).toEqual([{ kind: "user", content: "alpha" }]);

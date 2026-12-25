@@ -76,6 +76,7 @@ import { configuredAgentTypes, createDefinitionAvailability } from "../../../con
 import { loadBundledDefaultCatalog } from "../../../../workflows/definitions/bundled-defaults.js"
 import { readDefinitionStalenessReport } from "../../../../workflows/definitions/override-staleness.js"
 import { createDefinitionOverrideService } from "../../definitions/definition-overrides/override-service.js"
+import { systemPromptFileNotice } from "../../definitions/definition-overrides/system-prompt-notice.js"
 import { createDefinitionOverrideBaselineOwner } from "../../../../workflows/definitions/override-baselines.js"
 import { acquireSharedProviderAvailability, disposeSharedProviderAvailability, getSharedProviderAvailability } from "../../../agent-runtime/llm/routing/shared-provider-availability.js"
 import { composeSubscriptionNotifications } from "./subscription-notification-composition.js"
@@ -374,7 +375,7 @@ async function composeRuntime(options: RuntimeCompositionOptions, scope: Runtime
     settlePublication: async () => { await availability.settled() },
   }), async (projection) => { await projection.dispose() })
   const definitionCatalog = loadBundledDefaultCatalog(shippedDefinitionBundles())
-  const definitionBaselines = await createDefinitionOverrideBaselineOwner({ userDataRoot, resolutions: definitions.resolutions(), catalog: definitionCatalog })
+  const definitionBaselines = await createDefinitionOverrideBaselineOwner({ userDataRoot, resolutions: definitions.resolutions(), catalog: definitionCatalog, onFirstSeen: systemPromptFileNotice(notify) })
   const definitionOverrides = createDefinitionOverrideService({
     catalog: definitionCatalog,
     baselines: definitionBaselines,

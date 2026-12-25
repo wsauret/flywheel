@@ -115,6 +115,7 @@ function reduceProviderRequestAuditEvent(
           systemPromptHash: fact.payload.systemPromptHash,
           toolSurfaceHash: fact.payload.toolSurfaceHash,
           ...(treePointer ? { treePointer } : {}),
+          ...(fact.payload.messageParts ? { messageParts: fact.payload.messageParts } : {}),
           ...(fact.payload.parentToolUseId ? { parentToolUseId: fact.payload.parentToolUseId } : {}),
           ...(fact.payload.staleMasking ? { staleMasking: fact.payload.staleMasking } : {}),
           ...(fact.payload.toolHistoryProjection ? { toolHistoryProjection: fact.payload.toolHistoryProjection } : {}),

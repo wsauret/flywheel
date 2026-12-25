@@ -10,7 +10,7 @@ import type { MutationEvidence } from "../../infra/substrate/file-mutations/muta
 import type { BackgroundCommandRecord } from "../../infra/substrate/runtime-facts/runtime-fact-types.js"
 import { runInTaskSlices } from "../../infra/process/task-scheduling.js"
 import type { RecallPort, RecallInput, RecallResult } from "../../protocol/transcript/conversation-recall.js"
-import { buildSessionContextWork, type SessionContext } from "../session/conversation/tree/conversation-tree-context.js"
+import { buildSessionContextWork, type ConversationCapture } from "../session/conversation/tree/conversation-tree-context.js"
 import type { CompactionEntry, ConversationEntry } from "../session/conversation/conversation-entry-types.js"
 import { createConversationTree, persistDanglingToolResults, tryOpenConversationTree } from "../session/conversation/tree/conversation-tree-handle.js"
 import { decodeQueuedUserInput, dropQueuedUserInput as dropQueuedInput, holdQueuedUserInput as holdQueuedInput, hydrateHeldAttachments, personMessageKey, QUEUED_USER_INPUT_IN_FLIGHT_KIND, type QueuedUserInputCell, type QueuedUserInputCommitResult } from "../session/conversation/queued-user-inputs.js"
@@ -221,13 +221,13 @@ export interface ConversationTreeWriterController {
   /** Build the model-visible context from the active branch. Lazily opens
    *  the tree if no turn has run yet so a freshly-resumed chat sees the
    *  prior history before its first provider request. */
-  buildContext(options?: { allowAssistantTail?: boolean }): Promise<SessionContext>
+  buildContext(options?: { allowAssistantTail?: boolean }): Promise<ConversationCapture>
   /** Capture one validated committed branch for a child fork. Pending turn
    *  output is excluded; external committed appends are included by refresh. */
   captureCommittedForkMessages(): Promise<ConversationMessage[]>
   /** Detached committed and held context before adjacency repair. Does not
    * flush pending messages or recover unfinished work. */
-  captureRawLiveMessages(): Promise<ConversationMessage[]>
+  captureLiveContext(): Promise<ConversationCapture>
   /** Persist a context-reset compaction entry. Flushes pending in-turn writes
    *  FIRST so the source boundary is the post-flush leaf. The caller supplies
    *  `tokensBefore` from its own running token counter. Returns the rebuilt
@@ -555,7 +555,7 @@ export function createConversationTreeWriterController(
     return persistDanglingToolResults((await ensureResolved()).tree)
   }
 
-  async function buildContext(options?: { allowAssistantTail?: boolean }): Promise<SessionContext> {
+  async function buildContext(options?: { allowAssistantTail?: boolean }): Promise<ConversationCapture> {
     const { tree } = await ensureResolved()
     return tree.buildContext(options)
   }
@@ -565,9 +565,9 @@ export function createConversationTreeWriterController(
     return tree.captureCommittedForkMessages()
   }
 
-  async function captureRawLiveMessages(): Promise<ConversationMessage[]> {
+  async function captureLiveContext(): Promise<ConversationCapture> {
     const { writer } = await ensureResolved()
-    return writer.captureRawLiveMessages()
+    return writer.captureLiveContext()
   }
 
   async function recordCompaction(input: CompactionRecordInput): Promise<CompactionRecordResult | null> {
@@ -636,7 +636,7 @@ export function createConversationTreeWriterController(
     }
   }
 
-  return { commitUserTurn, commitQueuedUserInput, holdsForQuestion, awaitsAnswer, newestSincePersonMessage, readHeldMessages, releaseHeldInput, commitSystemTurn, commitBackgroundNotification, commitSystemMessage, commitTurnEnd, beginTurn, endTurn, recordCanonicalMessage, movedExecutionCwd: () => movedExecutionCwd, reserveMessageId, releaseMessageId, suspendPending, settleSuspendedTurn, holdQueuedUserInput, recordedPersonMessage, commitHeldMessage, holdBackgroundNotification, waitForBackgroundNotification, holdsBackgroundNotification: (key) => liveNotificationKeys.has(key), dropQueuedUserInputs, ownQueuedUserInputs: (owns) => { liveQueuedInputOwner = owns }, flushSavePoint, closeAbandonedExchange, buildContext, captureCommittedForkMessages, captureRawLiveMessages, recordCompaction, getLeafId, getState, recall, dispose }
+  return { commitUserTurn, commitQueuedUserInput, holdsForQuestion, awaitsAnswer, newestSincePersonMessage, readHeldMessages, releaseHeldInput, commitSystemTurn, commitBackgroundNotification, commitSystemMessage, commitTurnEnd, beginTurn, endTurn, recordCanonicalMessage, movedExecutionCwd: () => movedExecutionCwd, reserveMessageId, releaseMessageId, suspendPending, settleSuspendedTurn, holdQueuedUserInput, recordedPersonMessage, commitHeldMessage, holdBackgroundNotification, waitForBackgroundNotification, holdsBackgroundNotification: (key) => liveNotificationKeys.has(key), dropQueuedUserInputs, ownQueuedUserInputs: (owns) => { liveQueuedInputOwner = owns }, flushSavePoint, closeAbandonedExchange, buildContext, captureCommittedForkMessages, captureLiveContext, recordCompaction, getLeafId, getState, recall, dispose }
 }
 
 /** Post-compaction working history, computed from a hypothetical rebuild BEFORE

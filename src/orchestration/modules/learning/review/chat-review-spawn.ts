@@ -39,7 +39,7 @@ export function createLearningReviewSpawner(input: ChatModuleHostInput): (spec: 
       signal: background.signal,
       onBudgetEvent: usageAccounting.observe,
       captureProviderConnection: deps.captureProviderConnection,
-      treeRootSessionId: sessionId,
+      chat: { sessionId, writer: deps.infra.sessionEventWriter, reader: deps.infra.projectionReader },
     })
     const done = createAgentGeneration({ createRunner: reviewExecution.createAgent }).runTurn({
       createContextOptions: async () => {
@@ -61,6 +61,7 @@ export function createLearningReviewSpawner(input: ChatModuleHostInput): (spec: 
             kind: "replay",
             sessionId,
             priorMessages: [...replay, { kind: "user", content: instruction }],
+            continues: treeContext,
             ...(state.providerConversationId && !route.routed ? { providerSessionKey: state.providerConversationId } : {}),
           },
           purpose: {

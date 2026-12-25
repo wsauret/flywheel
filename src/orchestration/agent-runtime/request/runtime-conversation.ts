@@ -3,6 +3,7 @@ import { promptKindForPurpose } from "./prompt/agent-purpose.js";
 import { createProviderRequestAuditWriter } from "../llm/provider-request-audit.js";
 import type { AgentConversation, AgentOptions } from "../types.js";
 import { projectToolHistoryAsContext } from "../llm/history/tool-history-projection.js";
+import { conversationHistorySource, type RequestHistorySource } from "../../session/diagnostics/request-history.js";
 
 /** The keys that scope a conversation's provider session, artifacts, and retrieval. */
 export interface RuntimeConversationScopes {
@@ -16,6 +17,8 @@ export interface RuntimeConversation extends RuntimeConversationScopes {
   readonly aggregateId?: string;
   readonly requestAccounting?: Extract<AgentConversation, { kind: "replay" }>["requestAccounting"];
   readonly resolveLeafId?: () => Promise<string | null>;
+  /** The conversation that a replay continues from. */
+  readonly historySource?: RequestHistorySource | undefined;
   readonly flush?: (protectedToolUseIds?: ReadonlySet<string>) => Promise<void>;
   readonly awaitDurableFacts?: () => Promise<void>;
   readonly persistence: AgentLoopPersistence;
@@ -54,27 +57,19 @@ export function resolveRuntimeConversation(conversation: AgentConversation, fall
         },
         seed: () => ({ kind: "resume", priorMessages: [...conversation.priorMessages] }),
       };
-    case "replay":
+    case "replay": {
+      const contextOnly = conversation.historyProjection === "context-only";
+      const priorMessages = contextOnly ? projectToolHistoryAsContext(conversation.priorMessages) : [...conversation.priorMessages];
       return {
         ...sessionScopes(conversation.sessionId, fallbacks),
         providerSessionKey: conversation.providerSessionKey ?? fallbacks.providerSessionKey,
         sessionId: conversation.sessionId,
         persistence: EMPTY_PERSISTENCE,
         ...(conversation.requestAccounting ? { requestAccounting: conversation.requestAccounting } : {}),
-        seed: () => ({
-          kind: "resume",
-          priorMessages: conversation.historyProjection === "context-only"
-            ? projectToolHistoryAsContext(conversation.priorMessages)
-            : [...conversation.priorMessages],
-        }),
+        historySource: conversation.continues && conversationHistorySource(conversation.continues, conversation.priorMessages, priorMessages, contextOnly),
+        seed: () => ({ kind: "resume", priorMessages }),
       };
-    case "ephemeral":
-      return {
-        ...sessionScopes(undefined, fallbacks),
-        providerSessionKey: fallbacks.providerSessionKey,
-        persistence: { history: { append: conversation.append } },
-        seed: () => ({ kind: "fresh" }),
-      };
+    }
     case "stateless":
       return {
         ...sessionScopes(undefined, fallbacks),
@@ -102,6 +97,7 @@ export function createRuntimeRequestAudit(
     },
     promptKind: promptKindForPurpose(options.purpose),
     ...(conversation.resolveLeafId ? { resolveTreeLeafEntryId: conversation.resolveLeafId } : {}),
+    ...(conversation.historySource ? { historySource: conversation.historySource } : {}),
     ...(parentToolUseId ? { parentToolUseId } : {}),
     ...(options.auditObserver ? { observe: options.auditObserver } : {}),
   });

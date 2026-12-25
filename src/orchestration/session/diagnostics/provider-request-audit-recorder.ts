@@ -81,6 +81,7 @@ function buildProviderRequestFacts(
       ...(input.treeLeafEntryId !== undefined && "conversationId" in input.identity
         ? { treeLeafEntryId: input.treeLeafEntryId }
         : {}),
+      ...(input.messageParts ? { messageParts: input.messageParts } : {}),
       ...(input.parentToolUseId ? { parentToolUseId: input.parentToolUseId } : {}),
       ...(input.toolHistoryProjection ? { toolHistoryProjection: input.toolHistoryProjection } : {}),
       ...(input.historyLowering ? { historyLowering: input.historyLowering } : {}),
