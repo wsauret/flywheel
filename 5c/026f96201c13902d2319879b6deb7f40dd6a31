@@ -1,0 +1,16 @@
+src/cli/events/event-maintain.ts
+  h_4b47e9e4a8b456 297-298,303
+tests/unit/cli/events/event-maintain-project-root.test.ts
+  h_4b47e9e4a8b456 4,45-50,54,56,59,161-173
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "5c026f96201c13902d2319879b6deb7f40dd6a31",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
