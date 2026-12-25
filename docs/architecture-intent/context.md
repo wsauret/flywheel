@@ -248,3 +248,9 @@ Because: a tool that no reader of the shared list can call costs tokens on every
 
 The code tool's definition names no namespace, so its bytes do not depend on external servers. The system prompt lists each namespace with one line of text and no tool count. A namespace that is added, removed, or described later reaches an open conversation as an appended entry (ARCH-CONTEXT-044).
 Because: tools come first in a cached request, and external servers connect after a conversation opens.
+
+## ARCH-CONTEXT-053: Only Flywheel's reminder tag reaches the model unchanged
+
+Every request writes each recorded runtime reminder in one plain tag form that every provider route delivers unchanged. The shared lowering of provider history marks the same tag as quoted in any other user-role text, and stored history stays as it was. The shared agent guidelines tell every agent what the tag and the mark mean. Tool results keep their bytes, because their own role already marks them as data.
+Because: A model that is told to trust the tag also obeys a copy of it in pasted text.
+Not: Explaining the tag to the model without marking its copies.

@@ -56,11 +56,10 @@ import { anthropicThinkingBudget, anthropicThinkingDisplay, mapAnthropicAdaptive
 import { parseAnthropicToolInput } from "./anthropic-tool-input.js";
 import { anthropicUsageEvent, emptyAnthropicUsage, foldAnthropicMessageDeltaUsage, foldAnthropicMessageStartUsage } from "./anthropic-usage.js";
 import { definitionText, definitionValue } from "../../tool-definition-text.js";
-import type { ProviderHistoryTarget } from "../../history/provider-history.js";
+import { trailingRuntimeNotices, type ProviderHistoryTarget } from "../../history/provider-history.js";
 import { withinFastLimit } from "./anthropic-fast-limit.js";
 import { resolveAnthropicStopReason } from "./anthropic-stop-reason.js";
 import { FUNCTION_TOOL_PRESENTATION, immutablePreparedRequest, presentToolHistory, resolveCacheRetention, type Claim, type ConnectedClient, type LLMClient, type PreparedProviderRequest, type ProviderStreamEvent, type StreamOptions, type ToolChoice, type ToolPresentation, type TransportContextFrame } from "../../types.js";
-import { trailingRuntimeNotices } from "../../../../../infra/providers/llm/conversation/conversation-message.js";
 const log = Log.create({ service: "llm-anthropic" });
 
 interface StringHeaders {

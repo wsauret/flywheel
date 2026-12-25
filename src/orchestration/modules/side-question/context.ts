@@ -27,6 +27,7 @@ export function sideQuestionSource(messages: readonly ConversationMessage[]): Co
   return source
 }
 
+// Its own runtime entry before the question, so the question's text stays the person's.
 // Follow-ups are separate single-response requests, not turns of this runner.
 export const sideQuestionReminder = `<system-reminder>The user asked the question below on the side. The main conversation above is context for the answer, not work to continue.
 
@@ -40,6 +41,4 @@ How to answer:
 - Do not describe yourself as paused or interrupted, and do not talk about earlier work that you will resume.
 - Do not promise or announce an action, such as a check, a search, or a file read.
 - When the answer needs a file read, a command, or a search, say that a side question cannot check it, and suggest that the user ask in the main conversation.
-- When you do not know the answer, say so.</system-reminder>
-
-`
+- When you do not know the answer, say so.</system-reminder>`

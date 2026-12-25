@@ -6,7 +6,7 @@
 import { Effect, Exit, Scope } from "effect"
 import { providerModelInfo } from "../../../../../src/infra/providers/llm/catalog/provider-model-info.js"
 import type { AccessProviderBuild } from "../../../../../src/orchestration/agent-runtime/llm/routing/client-factory.js"
-import { lowerProviderHistory } from "../../../../../src/orchestration/agent-runtime/llm/history/provider-history.js"
+import { applyHistoryLowering, planHistoryLowering } from "../../../../../src/orchestration/agent-runtime/llm/history/provider-history.js"
 import { ProviderAttemptFailure } from "../../../../../src/orchestration/agent-runtime/llm/stream/provider-failure.js"
 import type { LLMClient, ProviderStreamEvent, StreamOptions } from "../../../../../src/orchestration/agent-runtime/llm/types.js"
 import type { ContentBlock, ConversationMessage } from "../../../../../src/infra/providers/llm/conversation/conversation-message.js"
@@ -107,23 +107,28 @@ export interface Sent {
   readonly audit: ProviderTransportContext | undefined
 }
 
-/** Sends one request, lowered for the client's history target as the attempt lowers it, and reads the answer back as
+/** The history of a request with the edits that the attempt applies before the client lowers it. */
+async function attemptHistory(client: LLMClient, options: StreamOptions): Promise<ConversationMessage[]> {
+  return [...applyHistoryLowering(options.messages, planHistoryLowering(options.messages, await client.historyTarget(options)))]
+}
+
+/** Sends one request, with the edits that the attempt applies, and reads the answer back as
  *  the assistant message that the agent loop records, stamped with `accessProvider`. */
 export async function send(client: LLMClient, request: Omit<StreamOptions, "messages"> & { readonly messages: readonly ConversationMessage[] }, accessProvider: string = PROVIDER_ID): Promise<Sent> {
   const options: StreamOptions = { ...request, messages: [...request.messages] }
-  const lowered = lowerProviderHistory(options.messages, await client.historyTarget(options))
+  const edited = await attemptHistory(client, options)
   const events: ProviderStreamEvent[] = []
-  for await (const event of client.streamWithTools({ ...options, messages: lowered })) events.push(event)
+  for await (const event of client.streamWithTools({ ...options, messages: edited })) events.push(event)
   return readBack(events, accessProvider)
 }
 
 /** `send`, for a request that must fail: its failure, and the events it streamed before. */
 export async function sendFailing(client: LLMClient, request: Parameters<typeof send>[1]): Promise<{ readonly error: unknown; readonly events: readonly ProviderStreamEvent[] }> {
   const options: StreamOptions = { ...request, messages: [...request.messages] }
-  const lowered = lowerProviderHistory(options.messages, await client.historyTarget(options))
+  const edited = await attemptHistory(client, options)
   const events: ProviderStreamEvent[] = []
   try {
-    for await (const event of client.streamWithTools({ ...options, messages: lowered })) events.push(event)
+    for await (const event of client.streamWithTools({ ...options, messages: edited })) events.push(event)
   } catch (error) {
     // The client's stream attempt types every provider failure (ARCH-PROVIDERS-090); the bridge's own error is its cause.
     return { error: error instanceof ProviderAttemptFailure ? error.cause : error, events }

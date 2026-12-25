@@ -2,6 +2,7 @@ import { Effect, Scope } from "effect"
 import type { AccessProviderCandidateAttribution } from "../../../infra/providers/llm/access/access-provider.js"
 import { ApiError } from "../../agent-runtime/llm/routing/runtime-errors.js"
 import { providerAdapter, type AccessProviderBuild } from "../../agent-runtime/llm/routing/client-factory.js"
+import { lowerProviderHistory } from "../../agent-runtime/llm/history/provider-history.js"
 import { describeProvider, requireModelMetadata } from "../../agent-runtime/llm/provider-description.js"
 import { withStreamAttempt } from "../../agent-runtime/llm/stream/stream-attempt.js"
 import { STREAM_IDLE_TIMEOUT_PATIENT_MS } from "../../agent-runtime/llm/stream/stream-liveness.js"
@@ -140,7 +141,7 @@ export function createAntigravityClient(build: AccessProviderBuild, deps: Antigr
           try {
             yield* bridge.stream({
               systemPrompt: options.systemPrompt,
-              messages: presentToolHistory(options.messages, enginePresentation),
+              messages: presentToolHistory(lowerProviderHistory(options.messages, historyTarget), enginePresentation),
               tools: projectTools(options.tools),
               model: build.wireModelId,
               ...effort === undefined ? {} : { effort },
