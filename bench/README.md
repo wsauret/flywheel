@@ -114,12 +114,12 @@ The coding and guidance workers report trial stages and tool activity from the m
 
 The `flywheel-coding` suite has 28 pinned DeepSWE 1.1 tasks. Nine are screen-only. The other 19 have a supplementary check. The status of each of these 19 cases comes from repeated trials of current Flywheel on DeepSeek V4.1 Flash high. A number shows the strict passes over the trials.
 
-Over ten trials, 1 to 6 passes make a hill-climb target, 7 is held in reserve, 8 or more make a regression case, and 0 is too hard. Three hill-climb targets have only six trials so far. A regression case detects the loss of behavior that current Flywheel has. `helm-array-merge-strategies` is currently too hard to show movement, so it is held in reserve. The `helm-array-merge-strategies` and `ipython-session-bundle-replay` numbers are regrades of saved patches with the current checks.
+Over ten trials, 1 to 6 passes make a hill-climb target, 7 is held in reserve, 8 or more make a regression case, and 0 is too hard. A regression case detects the loss of behavior that current Flywheel has. `helm-array-merge-strategies` is currently too hard to show movement, so it is held in reserve. The `helm-array-merge-strategies` and `ipython-session-bundle-replay` numbers are regrades of saved patches with the current checks.
 
 | Case | Status | Language | Extra behavior that the supplementary check covers |
 |---|---|---|---|
 | `anko-default-function-arguments` | regression | Go | explicit nil, fresh evaluation per call, declaration rules, plain REPL |
-| `dasel-html-document-format` | hill-climb, 4/6 | Go | nested lists and tables, entities, orphan content, command line use |
+| `dasel-html-document-format` | regression, 8/10 | Go | nested lists and tables, entities, orphan content, command line use |
 | `dateutil-rfc5545-timezone-interop` | regression, 10/10 | Python | round trips of every parameter and time zone, component order, set operations |
 | `helm-array-merge-strategies` | reserve, 0/10 | Go | values that templates receive, user values of a subchart, global scopes, value reuse, numeric merge keys |
 | `ink-grid-box-layout` | regression | TypeScript | created tracks, spans with gaps, `minmax` space distribution, borders and padding |
@@ -128,12 +128,12 @@ Over ten trials, 1 to 6 passes make a hill-climb target, 7 is held in reserve, 8
 | `kombu-virtual-queue-dead-lettering` | regression | Python | absolute expiry, dead-letter routing, cycles, redeclared queues |
 | `koota-deferred-mutation-buffer` | regression | TypeScript | every flush trigger, reads equal to the flushed state, one event per pair |
 | `koota-entity-snapshot-rollback` | regression | TypeScript | exact IDs after a rollback, deep copies |
-| `koota-pair-relation-tracking` | hill-climb, 2/6 | TypeScript | observation windows, combined constraints |
+| `koota-pair-relation-tracking` | hill-climb, 2/10 | TypeScript | observation windows, combined constraints |
 | `koota-query-predicates` | regression | TypeScript | deferral during iteration, truthiness transitions, combined trackers |
 | `meriyah-explicit-resource-declarations` | regression | TypeScript | nested scopes, sync and async contexts, line breaks, `using` as an identifier |
 | `pebble-durability-wait-apis` | regression | Go | every key of a batch, error precedence, sync time |
 | `python-statemachine-state-data-scoping` | regression, 9/10 | Python | history recall, parallel regions, change records, SCXML data, diagrams |
-| `scc-bounded-memory-spilling` | hill-climb, 4/6 | Go | measured live memory, sort order, spill directory exclusion |
+| `scc-bounded-memory-spilling` | regression, 8/10 | Go | measured live memory, sort order, spill directory exclusion |
 | `sqlfmt-create-table-ddl-formatting` | hill-climb, 2/10 | Python | whole statement layout, long columns, several statements, unchanged pass-through |
 | `termenv-preserve-ansi-resets` | regression | Go | rendered style after a reset, zero-width sequences, plain output under Ascii |
 | `textual-kitty-key-phases` | regression | Python | shifted text, aliases, legacy key names |
