@@ -1,0 +1,24 @@
+tests/integration/local/bash-mutations.test.ts
+  h_4b47e9e4a8b456 449,470
+tests/unit/orchestration/agent-runtime/tools/shell-runtime.test.ts
+  h_4b47e9e4a8b456 223-224
+tests/unit/orchestration/auth/auth-profile-manager.test.ts
+  h_4b47e9e4a8b456 84
+tests/unit/orchestration/modules/code-mode/code-background.test.ts
+  h_4b47e9e4a8b456 320
+tests/unit/orchestration/modules/subagents/script-agent.test.ts
+  h_4b47e9e4a8b456 502-503,509-510
+tests/unit/tui/components/composer/frame/prompt-text-entry.test.tsx
+  h_4b47e9e4a8b456 15-17,54-55,69,85
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "7432a269c1020979873698ab27f8738d6eee7d8e",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
