@@ -1,0 +1,26 @@
+scripts/build-binary.ts
+  h_4b47e9e4a8b456 165-167
+src/cli/account-service/serve.ts
+  h_4b47e9e4a8b456 69
+src/infra/platform/files/paths.ts
+  h_4b47e9e4a8b456 190
+src/infra/substrate/store/sqlite-event-store-core.ts
+  h_4b47e9e4a8b456 362
+src/orchestration/agent-runtime/request/prompt/prompt-baseline.ts
+  h_4b47e9e4a8b456 150
+src/orchestration/workspace-state/migrations/shared-prompt-text.ts
+  h_4b47e9e4a8b456 50-52
+src/protocol/installation.ts
+  h_4b47e9e4a8b456 11
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "ddf3cd48059b752e0b583091aa2cfdd1dbdd0ba2",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
