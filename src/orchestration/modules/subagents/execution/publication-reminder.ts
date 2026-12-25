@@ -3,7 +3,7 @@ import type { MessageEntry } from "../../../session/conversation/conversation-en
 import type { ModuleAgentTasks } from "../../../module-contract/module-agent-tasks.js"
 import { createConversationTreeProjection, currentBranchNewestFirst } from "../../../session/conversation/conversation-projection.js"
 import { readSubagentParentRuns } from "../history/subagent-history.js"
-import { publicationScope } from "./publication.js"
+import { publicationScope, repositoryId } from "./publication.js"
 
 interface Pending {
   runId: string
@@ -21,7 +21,8 @@ function cancelled(message: ConversationMessage | MessageEntry["message"]): bool
 
 /** A compacted prompt is not the ledger. Read the latest run of each publication call, then consult the
  *  parent branch for recovery instructions that have already been given, including before a context reset.
- *  A failure is pending per destination and file, so a later verified run of a file clears it under any selection.
+ *  A failure is pending per repository and file, so a later verified run of a file clears it from any checkout, under any
+ *  selection and destination.
  *  The reminder steers the agent only (PI-AGENT-009): a failure gets one reminder until a retry makes progress,
  *  and the agent reports a blocker to the person itself. */
 export const publicationReminder: NonNullable<ModuleAgentTasks["completionReminder"]> = async (reader, sessionId, messages, conversationId, has = () => true) => {
@@ -31,15 +32,14 @@ export const publicationReminder: NonNullable<ModuleAgentTasks["completionRemind
     const run = runs.call(toolUseId)
     if (run?.agentType !== "ship" || !run.prompt || run.parentConversationId !== conversationId) continue
     for (const item of publicationScope(run.prompt) ?? []) {
-      const target = item.destination
+      const repository = repositoryId(item)
       const receipt = run.status === "completed" ? run.publications?.find((entry) => entry.repository === item.repository) : undefined
       const settled = run.status === "stopped" || (receipt?.verified && receipt.commit && receipt.tip)
       const reason = receipt?.detail && receipt.recovery ? `${receipt.detail}. ${receipt.recovery}` : `Publication attempt ${run.childSessionId} has no verified handoff (${run.status}). Check the destination before retrying an interrupted push.`
       for (const file of item.files) {
-        const selection = [file, item.pull_request === true, item.remote, item.branch]
-        const request = JSON.stringify([run.executionCwd, item.repository, ...selection])
-        const key = target ? JSON.stringify([target.repositoryId, target.urlHash, ...selection]) : request
-        // Only an unbound request can be superseded by a newly configured destination.
+        const request = JSON.stringify([run.executionCwd, item.repository, file])
+        const key = repository ? JSON.stringify([repository, file]) : request
+        // A dispatch that found no repository is pending under its request, which a later run of the same request replaces.
         const previous = pending.get(key) ?? pending.get(request)
         pending.delete(request)
         if (settled) {
@@ -81,7 +81,7 @@ export const publicationReminder: NonNullable<ModuleAgentTasks["completionRemind
   const problems = [...new Set(fresh.map(({ reason }) => reason))].join("\n")
   // A chat that lost the shell or the Ship agent cannot retry, so it reports the state that the person must know.
   const next = has("persona:ship")
-    ? "Do not finish. Resolve the problem and delegate publication again before reporting completion. Do not repeat a failed action without progress. If no permitted recovery remains, ask for the exact decision needed."
+    ? "Do not finish. Follow each recovery below, and delegate publication again where it is still needed, before reporting completion. Do not repeat a failed action without progress. If no permitted recovery remains, ask for the exact decision needed."
     : "You cannot publish now. Tell the person that these files are not published, and why."
   return `[publication recovery: ${ids}] Publication is unverified. ${next}\n${problems}`
 }

@@ -21,7 +21,7 @@ You have no shell, so you cannot inspect, commit, or push. Change nothing and re
 {{end}}
 
 Return a short `summary`, `files_modified` listing only committed paths, and `publications` with one entry per repository in the publication scope, in order:
-- Published: give `repository`, configured `remote` name, destination `branch` without refs/heads/, and `commit` (the recorded destination.revision after a recheck, otherwise the full id of the selected change). Include the requested `pull_request` URL. State the commit header and any integration changes in `summary`.
+- Published: give `repository`, configured `remote` name, destination `branch` without refs/heads/, and `commit` (the full id of the commit that you pushed, which is the merge when there is one, or of the existing commit when the destination already held the change). Include the requested `pull_request` URL. State the commit header and any integration changes in `summary`.
 - Not published: give `repository`, `problem` (git, access or verification), `detail` stating the one precise condition that stopped publication and its evidence, and `recovery` with the exact safe action or decision. Include any existing commit and destination. State any mutation in `summary`.
 
 Do not restate verification, validator runs, diffs, command output, or process notes. The commit and the remote hold that evidence.

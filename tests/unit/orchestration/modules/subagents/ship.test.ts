@@ -1,10 +1,14 @@
 import { expect, test } from "bun:test"
-import { mkdir } from "node:fs/promises"
+import { existsSync } from "node:fs"
+import { mkdir, realpath, rm } from "node:fs/promises"
 import { join } from "node:path"
+import { temporaryDirectories } from "../../../../helpers/directories.js"
 import { repoDefinitions } from "../../../../helpers/project-definitions.js"
 import { makeContext, TEST_RATIONALE } from "../../agent-runtime/subagent/_fixtures.js"
 import { childIds, createRoot, heldRunner, runs, subagentChildHarnesses, waitForSettled } from "./_subagent-child-fixtures.js"
 import { deliverSessionInput } from "../../../../../src/orchestration/session/control/messaging/session-input-delivery.js"
+import { prepareSessionFactAppend } from "../../../../../src/orchestration/session/persistence/session-fact-writer.js"
+import { buildSubagentPrompted } from "../../../../../src/orchestration/modules/subagents/history/subagent-run-fact-writers.js"
 import { subagentTasks } from "../../../../../src/orchestration/modules/subagents/agent-tasks.js"
 import type { ConversationMessage } from "../../../../../src/infra/providers/llm/conversation/conversation-message.js"
 import { runAgentLoop } from "../../../../../src/orchestration/agent-runtime/loop/agent-loop.js"
@@ -20,21 +24,37 @@ import type { ToolContext } from "../../../../../src/orchestration/agent-runtime
 import { createConversationTreeWriterController } from "../../../../../src/orchestration/chat/tree-writer.js"
 
 const createHarness = subagentChildHarnesses()
+const temporaryDirectory = temporaryDirectories()
 const input = {
   persona: "ship", prompt: "Publish the verified change.", rationale: TEST_RATIONALE,
   publication: [{ repository: ".", files: ["selected.ts"] }],
 }
+const commit = "b".repeat(40)
+const tip = "c".repeat(40)
+const published = { repository: ".", remote: "origin", branch: "main", commit }
 
-/** Git for a repository at `root` whose branch main pushes to origin, where `merge` is the selected and remote revision. */
-function gitDouble(root: string, merge: string, remotes = "origin", ignored = ""): ToolContext["spawnOwned"] {
-  return async (args) => {
-    const output = new Map([
-      ["rev-parse", root], ["branch", "main"], ["for-each-ref", `${merge}\0origin\0`],
-      ["remote", args.includes("get-url") ? "local-remote" : remotes],
-      ["log", merge], ["ls-tree", "100644 blob integrated\tselected.ts\0"], ["ls-remote", `${merge}\trefs/heads/main`],
+/** Git for the checkout `root` of the repository `gitDirectory`. The remote's only branch, main, is at `tip` and holds `commit`, which this checkout's HEAD does not contain. */
+function gitDouble(root: string, gitDirectory: string, { ignored = "", unreadable = false } = {}): NonNullable<ToolContext["spawnOwned"]> {
+  return async (args, options) => {
+    if (!options?.cwd || !existsSync(options.cwd)) throw new Error("ENOENT")
+    const has = (word: string) => args.includes(word)
+    const answers = new Map<string, { code?: number; stdout?: string }>([
+      ["rev-parse", { stdout: `${root}\n${gitDirectory}\n` }],
+      ["check-ignore", { code: ignored ? 0 : 1, stdout: ignored }],
+      ["remote", { stdout: "https://user:secret@host.invalid/repository.git\n" }],
+      ["ls-remote", unreadable ? { code: 128 } : { stdout: has("refs/heads/main") ? `${tip}\trefs/heads/main\n` : "" }],
+      ["merge-base", { code: has(commit) && args.at(-1) === tip ? 0 : 128 }],
     ])
-    return makeMockOwnedProcess({ stdout: streamOf(args[2] === "check-ignore" ? ignored : output.get(args[3] ?? "") ?? "") })
+    const { code = 0, stdout = "" } = answers.get(args.find((word) => answers.has(word)) ?? "") ?? {}
+    return makeMockOwnedProcess({ stdout: streamOf(stdout), exited: Promise.resolve({ code, signal: null, statusOf: "payload", ownership: "surrendered" }) })
   }
+}
+
+/** Creates the Git directory that the named checkouts of one repository share, and then those checkouts. */
+async function checkouts(root: string, ...names: string[]) {
+  const paths = ["shared.git", ...names].map((name) => join(root, name))
+  await Promise.all(paths.map((path) => mkdir(path, { recursive: true })))
+  return paths
 }
 
 test("Ship alone requires the publication scope and reports an unverified handoff independently of child completion", async () => {
@@ -112,72 +132,95 @@ test("Ship alone requires the publication scope and reports an unverified handof
   }
 })
 
-test("configuring the missing remote clears the original failure even when unread input decorates the rechecked merge receipt", async () => {
+interface Attempt {
+  publication?: typeof input.publication
+  claim: object
+  executionCwd: string
+  spawnOwned?: ToolContext["spawnOwned"]
+  /** Runs while the Ship run is still open. */
+  beforeEnd?: (child: string, runId: string) => Promise<void>
+}
+
+/** Runs `use` in one chat. Each `ship` call ends a Ship run with the claim and gives the reminder that the chat then owes. */
+async function withShippingChat(use: (ship: (attempt: Attempt) => Promise<string | undefined>, harness: ReturnType<typeof createHarness>, root: Awaited<ReturnType<typeof createRoot>>) => Promise<void>) {
   const held = heldRunner()
   const harness = createHarness(held.createAgent)
   try {
     const root = await createRoot(harness.manager)
     const tool = harness.tool(root.sessionId, { agentRegistry: repoDefinitions().personas() })
-    const merge = "a".repeat(40)
-    const claim = { repository: ".", remote: "origin", branch: "main", commit: merge }
-    for (const attempt of [0, 1]) {
-      const spawnOwned = gitDouble(harness.projectRoot, merge, attempt ? "origin" : "")
-      const context = { ...makeContext({ conversationId: root.conversationId, executionCwd: harness.projectRoot, toolUseId: `publish-${attempt}` }), spawnOwned }
-      expect((await tool.execute(input, context)).outcome).toBe("ok")
+    await use(async ({ publication = input.publication, claim, executionCwd, spawnOwned, beforeEnd }) => {
+      const attempt = held.options.length
+      const context = { ...makeContext({ conversationId: root.conversationId, executionCwd, toolUseId: `publish-${attempt}` }), spawnOwned }
+      expect((await tool.execute({ ...input, publication }, context)).outcome).toBe("ok")
       const handoff = held.options[attempt]?.runtimeSurfaces?.handoff
       const child = (await childIds(harness.manager, root.sessionId)).at(-1)
-      if (!child || !handoff?.schema?.accept) throw new Error("Expected Ship")
-      const outcome = await handoff.schema.accept({ summary: "Published", files_modified: ["selected.ts"], publications: [claim] }, context)
+      const run = child && runs(harness.store, child)[0]
+      if (!run || !handoff?.schema?.accept) throw new Error("Expected Ship")
+      const outcome = await handoff.schema.accept({ summary: "Done", files_modified: [], publications: [claim] }, context)
       if (!outcome.ok) throw new Error(outcome.issues.join("\n"))
-      if (attempt) {
+      await beforeEnd?.(child, run.childRunId)
+      handoff.onContent(outcome.payload)
+      held.results[attempt]?.resolve({ servedRequests: 1, durationMs: 1, terminal: { kind: "completed" } })
+      await waitForSettled(harness, root.sessionId)
+      return subagentTasks.completionReminder?.(harness.reader, root.sessionId, [], root.conversationId)
+    }, harness, root)
+  } finally {
+    for (const result of held.results) result.resolve({ servedRequests: 0, durationMs: 1, terminal: { kind: "aborted" } })
+    await harness.close()
+  }
+}
+
+test("a retry with Git available clears the failure of a dispatch that found no repository, even when unread input decorates its receipt", async () => {
+  await withShippingChat(async (ship, harness, root) => {
+    const [gitDirectory = "", checkout = ""] = await checkouts(harness.projectRoot, "checkout")
+    expect(await ship({ claim: published, executionCwd: checkout })).toStartWith("[publication recovery:")
+    let decorated = ""
+    const reminder = await ship({
+      claim: published, executionCwd: checkout, spawnOwned: gitDouble(checkout, gitDirectory),
+      beforeEnd: async (child) => {
+        decorated = child
         const delivery = { manager: harness.manager, projectionReader: harness.reader, eventWriter: harness.writer }
         await deliverSessionInput(delivery, child, { text: "unread note", producer: { kind: "session", ...root, toolUseId: "question", hop: 0, envelope: { name: "Root", relation: "parent", waits: false } } })
-      }
-      handoff.onContent(outcome.payload)
-      held.results[attempt]?.resolve({ servedRequests: 1, durationMs: 1, terminal: { kind: "completed" } })
-      await waitForSettled(harness, root.sessionId)
-      const reminder = await subagentTasks.completionReminder?.(harness.reader, root.sessionId, [], root.conversationId)
-      if (attempt) {
-        expect(runs(harness.store, child)[0]?.result).toContain("<returned_messages")
-        expect(reminder).toBeUndefined()
-      } else expect(reminder).toStartWith("[publication recovery:")
-    }
-  } finally {
-    for (const result of held.results) result.resolve({ servedRequests: 0, durationMs: 1, terminal: { kind: "aborted" } })
-    await harness.close()
-  }
+      },
+    })
+    expect(runs(harness.store, decorated)[0]?.result).toContain("<returned_messages")
+    expect(reminder).toBeUndefined()
+  })
 })
 
-test("a verified publication of a failed file on the same destination clears the failure under another file list", async () => {
-  const held = heldRunner()
-  const harness = createHarness(held.createAgent)
-  try {
-    const root = await createRoot(harness.manager)
-    const tool = harness.tool(root.sessionId, { agentRegistry: repoDefinitions().personas() })
-    const merge = "a".repeat(40)
-    const spawnOwned = gitDouble(harness.projectRoot, merge)
-    const attempts = [
-      { files: ["selected.ts"], claim: { repository: ".", problem: "git", detail: "Concurrent changes", recovery: "Publish whole selected files." } },
-      { files: ["selected.ts", "other.ts"], claim: { repository: ".", remote: "origin", branch: "main", commit: merge } },
-    ]
-    for (const [attempt, { files, claim }] of attempts.entries()) {
-      const context = { ...makeContext({ conversationId: root.conversationId, executionCwd: harness.projectRoot, toolUseId: `publish-${attempt}` }), spawnOwned }
-      expect((await tool.execute({ ...input, publication: [{ repository: ".", files }] }, context)).outcome).toBe("ok")
-      const handoff = held.options[attempt]?.runtimeSurfaces?.handoff
-      if (!handoff?.schema?.accept) throw new Error("Expected Ship")
-      const outcome = await handoff.schema.accept({ summary: "Published", files_modified: files, publications: [claim] }, context)
-      if (!outcome.ok) throw new Error(outcome.issues.join("\n"))
-      handoff.onContent(outcome.payload)
-      held.results[attempt]?.resolve({ servedRequests: 1, durationMs: 1, terminal: { kind: "completed" } })
-      await waitForSettled(harness, root.sessionId)
-      const reminder = await subagentTasks.completionReminder?.(harness.reader, root.sessionId, [], root.conversationId)
-      if (attempt) expect(reminder).toBeUndefined()
-      else expect(reminder).toContain("Concurrent changes")
-    }
-  } finally {
-    for (const result of held.results) result.resolve({ servedRequests: 0, durationMs: 1, terminal: { kind: "aborted" } })
-    await harness.close()
-  }
+test("a verified publication of a failed file clears the failure from another checkout, file list, and destination, but not from another repository", async () => {
+  await withShippingChat(async (ship, harness) => {
+    const [gitDirectory = "", first = "", second = "", other = ""] = await checkouts(harness.projectRoot, "first", "second", "other")
+    const failure = { repository: ".", problem: "git", detail: "Concurrent changes", recovery: "Publish whole selected files." }
+    const named = [{ repository: ".", files: ["./selected.ts"], remote: "origin", branch: "side" }]
+    expect(await ship({ publication: named, claim: failure, executionCwd: first, spawnOwned: gitDouble(first, gitDirectory) })).toContain("Concurrent changes")
+    expect(await ship({ claim: published, executionCwd: other, spawnOwned: gitDouble(other, other) })).toContain("Concurrent changes")
+    const wider = [{ repository: ".", files: ["other.ts", "selected.ts"] }]
+    expect(await ship({ publication: wider, claim: published, executionCwd: second, spawnOwned: gitDouble(second, gitDirectory) })).toBeUndefined()
+  })
+})
+
+/** The first line that v0.1.7 recorded for a dispatch from a checkout of the repository `gitDirectory`. */
+const releasedLine = (gitDirectory: string) => `Publication scope: ${JSON.stringify([{
+  repository: ".", files: ["selected.ts"], remote: "origin", branch: "main",
+  destination: {
+    remote: "origin", branch: "main", urlHash: "1".repeat(64), repositoryId: new Bun.CryptoHasher("sha256").update(gitDirectory).digest("hex"),
+    base: "a".repeat(40), contents: "2".repeat(64),
+  },
+}])}\nPublish the verified change.`
+
+test("a failure that v0.1.7 recorded is cleared by a verified publication from another checkout", async () => {
+  await withShippingChat(async (ship, harness) => {
+    const [gitDirectory = "", first = "", second = ""] = await checkouts(harness.projectRoot, "first", "second")
+    const reminder = await ship({
+      claim: { repository: ".", problem: "verification", detail: "Destination does not match the recorded dispatch", recovery: "Retry publication." }, executionCwd: first,
+      beforeEnd: async (child, childRunId) => {
+        await harness.writer.append(prepareSessionFactAppend(child, buildSubagentPrompted({ childRunId, prompt: releasedLine(gitDirectory), task: input.prompt, toolNames: [] })))
+      },
+    })
+    expect(reminder).toContain("Destination does not match")
+    expect(await ship({ claim: published, executionCwd: second, spawnOwned: gitDouble(second, gitDirectory) })).toBeUndefined()
+  })
 })
 
 test("a Ship dispatch of files that a nested or ignoring repository owns is refused with the corrected selection", async () => {
@@ -187,7 +230,7 @@ test("a Ship dispatch of files that a nested or ignoring repository owns is refu
     const root = await createRoot(harness.manager)
     const tool = harness.tool(root.sessionId, { agentRegistry: repoDefinitions().personas() })
     await mkdir(join(harness.projectRoot, "private", ".git"), { recursive: true })
-    const spawnOwned = gitDouble(harness.projectRoot, "a".repeat(40), "origin", "secret.env\0")
+    const spawnOwned = gitDouble(harness.projectRoot, join(harness.projectRoot, ".git"), { ignored: "secret.env\0" })
     const context = { ...makeContext({ conversationId: root.conversationId, executionCwd: harness.projectRoot, toolUseId: "publish" }), spawnOwned }
     const files = ["private/scripts/sync-inspiration.ts", "./private/docs/plan.md", "secret.env", "selected.ts"]
     const result = await tool.execute({ ...input, publication: [{ repository: ".", files }] }, context)
@@ -199,50 +242,34 @@ test("a Ship dispatch of files that a nested or ignoring repository owns is refu
   }
 })
 
-test("an interrupted push needs fresh evidence of the selected commit, including after the destination advances", async () => {
-  const base = "a".repeat(40)
-  const commit = "b".repeat(40)
-  const tip = "c".repeat(40)
-  let contains = false
-  let stagedOnly = false
-  const executionCwd = makeContext().executionCwd
-  const spawnOwned: ToolContext["spawnOwned"] = async (args) => {
-    const output = new Map([
-      ["rev-parse", executionCwd], ["branch", "main"], ["for-each-ref", `${base}\0origin\0`],
-      ["remote", args.includes("get-url") ? "local-remote" : "origin"], ["status", " M selected.ts\0"],
-      ["ls-remote", `${tip}\trefs/heads/main`],
-      ["write-tree", "d".repeat(40)],
-      ["ls-tree", stagedOnly && args.includes(commit) ? "100644 blob partial\tselected.ts\0" : "100644 blob whole\tselected.ts\0"],
-    ])
-    const code = args.includes("merge-base") && args.at(-1) === tip && !contains ? 1 : 0
-    return makeMockOwnedProcess({
-      stdout: streamOf(output.get(args[3] ?? "") ?? ""),
-      exited: Promise.resolve({ code, signal: null, statusOf: "payload", ownership: "surrendered" }),
-    })
-  }
-  const brief = await publicationBrief(input.publication, input.prompt, { executionCwd, spawnOwned })
-  const scope = "brief" in brief ? publicationScope(brief.brief) : undefined
+const toMain = { ...input.publication[0], remote: "origin", branch: "main" }
+const missing = "d".repeat(40)
+test.each([
+  { name: "a merge that the caller's HEAD does not contain", selection: toMain },
+  { name: "a destination that the request did not name" },
+  { name: "a checkout that is gone at the check", removed: true },
+  { name: "a dispatch that v0.1.7 recorded", released: true },
+  { name: "another destination than the request named", selection: toMain, claim: { branch: "side" }, refused: "the request named origin/main, but the files were published to origin/side", recovery: "origin/main" },
+  { name: "a commit that the branch does not hold", claim: { commit: missing }, refused: "origin/main is at ccccccccc, which does not contain ddddddddd" },
+  { name: "a branch that the remote does not have", claim: { branch: "side" }, refused: "origin has no branch side" },
+  { name: "a remote that cannot be read", unreadable: true, refused: "could not read origin (git ls-remote failed with exit code 128)", recovery: "do not push again" },
+  { name: "a requested pull request without its URL", selection: { ...toMain, pull_request: true }, refused: "the report gives no URL of the requested pull request" },
+])("the check of $name asks the remote for the commit that Ship names", async ({ selection = input.publication[0], claim, removed, released, unreadable, refused, recovery = "" }) => {
+  const [gitDirectory = "", executionCwd = ""] = await checkouts(await realpath(temporaryDirectory("flywheel-ship-")), "checkout")
+  const spawnOwned = gitDouble(executionCwd, gitDirectory, { unreadable })
+  const dispatch = await publicationBrief([selection], input.prompt, { executionCwd, spawnOwned })
+  const scope = publicationScope(released ? releasedLine(gitDirectory) : "brief" in dispatch ? dispatch.brief : "")
   if (!scope) throw new Error("Missing the recorded scope")
+  if (removed) await rm(executionCwd, { recursive: true })
   const tool = createHandoffTool({ schema: publicationHandoff(scope) })
   const results: unknown[] = []
   const context = makeToolContext({ executionCwd, spawnOwned, handoff: { onContent: (result) => { results.push(result) } } })
-  const claim = (id: string) => ({
-    summary: "Published", files_modified: ["selected.ts"],
-    publications: [{ repository: ".", remote: "origin", branch: "main", commit: id }],
-  })
-  await tool.execute(claim(commit), { ...context, signal: AbortSignal.abort() })
+  const report = { summary: "Published", files_modified: ["selected.ts"], publications: [{ ...published, ...claim }] }
+  await tool.execute(report, { ...context, signal: AbortSignal.abort() })
   expect(results).toEqual([])
-  await dispatchTool(tool, claim(commit), context)
-  contains = true
-  await dispatchTool(tool, claim(base), context)
-  stagedOnly = true
-  await dispatchTool(tool, claim(commit), context)
-  stagedOnly = false
-  await dispatchTool(tool, claim(commit), context)
-  expect(results).toMatchObject([
-    { publications: [{ verified: false, problem: "verification" }] },
-    { publications: [{ verified: false }] },
-    { publications: [{ verified: false, detail: expect.stringContaining("contents") }] },
-    { publications: [{ verified: true, commit, tip }] },
-  ])
+  await dispatchTool(tool, report, context)
+  expect(results).toMatchObject([{ publications: [refused === undefined
+    ? { verified: true, commit, tip }
+    : { verified: false, problem: "verification", detail: refused, recovery: expect.stringContaining(recovery) }] }])
+  expect(JSON.stringify(results)).not.toContain("secret")
 })

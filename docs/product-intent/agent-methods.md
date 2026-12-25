@@ -128,7 +128,7 @@ With Commit and push on, the default, a Flywheel chat verifies, commits, and pus
 
 ## PI-AGENT-071: Ship publishes delegated changes
 
-After verification and review, the working agent sends Ship its changed files and a short summary of intent and implementation. It does no Git analysis and writes no commit message. Ship publishes whole selected files. Flywheel verifies the destination and reports an unsuccessful publication separately from agent completion. Ship inspects changes, writes the commit message, commits and pushes. It does not repeat verification, select hunks, or create worktrees.
+After verification and review, the working agent sends Ship its changed files and a short summary of intent and implementation. It does no Git analysis and writes no commit message. Ship publishes whole selected files. Flywheel confirms on the remote that the destination branch holds the commit that Ship names. It reports an unsuccessful publication separately from agent completion, and says what it looked for and what it found. Ship inspects changes, writes the commit message, commits and pushes. It does not repeat verification, select hunks, or create worktrees.
 
 ## PI-AGENT-190: A launched agent leaves publication to the chat
 
