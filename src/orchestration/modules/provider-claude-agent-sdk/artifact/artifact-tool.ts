@@ -21,16 +21,18 @@ export interface ArtifactLogin {
   readonly config: QueryLauncherConfig;
 }
 
-/** What the runner remembers of one artifact url: the login that answered for it, and the version that this chat last
- *  published or fetched, over which alone a publish may replace the live version. */
+/** What the runner remembers of one artifact, by its address without query and fragment: the login that answered for
+ *  it, and the version that this chat last published or fetched, over which alone a publish may replace the live
+ *  version. */
 export interface ArtifactOwner {
   readonly accountId: string;
   readonly version?: string;
 }
 
 /** What the artifact tool runs on. `run` runs one action on one login, and rejects with `ArtifactLoginHeld` when the
- *  login may not serve requests now. `owners` remembers each artifact url's login and version (`ArtifactOwner`), so a
- *  later action on that url tries that login first. */
+ *  login may not serve requests now. `owners` remembers each artifact's login and version (`ArtifactOwner`), so a
+ *  later action on that artifact tries that login first. Its key is the artifact's address without query and
+ *  fragment. */
 export interface ArtifactToolDeps {
   readonly logins: readonly ArtifactLogin[];
   readonly run: (login: ArtifactLogin, action: ArtifactAction, signal: AbortSignal) => Promise<readonly ArtifactToolCall[]>;
@@ -77,9 +79,16 @@ const ARTIFACT_INPUT_SCHEMA = {
 
 const DESCRIPTION = "Publish a page as a claude.ai artifact on the person's Claude sign-in, fetch an artifact's live page, read and answer the comments that viewers leave on it, and watch for new comments. A publish with the url of an artifact that this account owns updates that artifact in place. Every action runs inside Flywheel on the person's Claude sign-in and starts no browser. This tool is the only way for an agent to reach claude.ai artifacts.";
 
-/** An id for an artifact url in diagnostics and process ids, which hides the url. */
+/** The key of what the tool remembers of the artifact at `url`. A copied link can carry a share key or a fragment and
+ *  still names the same artifact. Only the key drops them: the engine gets the url as given, because it sends a share
+ *  link's `sk` key to claude.ai when it opens the artifact for a comments read. */
+function artifactKey(url: string): string {
+  return url.replace(/[?#].*$/su, "");
+}
+
+/** An id for an artifact in diagnostics and process ids, which hides its url. */
 function urlId(url: string): string {
-  return createHash("sha256").update(url).digest("hex").slice(0, 12);
+  return createHash("sha256").update(artifactKey(url)).digest("hex").slice(0, 12);
 }
 
 function failure(content: string): ToolResult {
@@ -106,13 +115,13 @@ function artifactUrl(input: RuntimeToolInput): string | ToolResult {
  * that answered is remembered for the url that `owned` names, beside the version remembered for it.
  */
 async function onOwner<T>(deps: ArtifactToolDeps, url: string | undefined, attempt: (login: ArtifactLogin) => Promise<T>, owned: (result: T) => string): Promise<T> {
-  const known = url === undefined ? undefined : deps.owners.get(url)?.accountId;
+  const known = url === undefined ? undefined : deps.owners.get(artifactKey(url))?.accountId;
   const ordered = [...deps.logins].sort((a, b) => Number(b.accountId === known) - Number(a.accountId === known));
   let passed: Error | undefined;
   for (const login of ordered) {
     try {
       const result = await attempt(login);
-      const answered = owned(result);
+      const answered = artifactKey(owned(result));
       deps.owners.set(answered, { ...deps.owners.get(answered), accountId: login.accountId });
       return result;
     } catch (error) {
@@ -159,8 +168,9 @@ function commentsContent(url: string, read: CommentRead): string {
 /** Remembers `version` as the version of `url` that this chat last published or fetched. A publish result without a
  *  version leaves none, so the next publish to the url fetches the live version first. */
 function rememberVersion(deps: ArtifactToolDeps, url: string, version: string | undefined): void {
-  const owner = deps.owners.get(url);
-  if (owner !== undefined) deps.owners.set(url, version === undefined ? { accountId: owner.accountId } : { ...owner, version });
+  const key = artifactKey(url);
+  const owner = deps.owners.get(key);
+  if (owner !== undefined) deps.owners.set(key, version === undefined ? { accountId: owner.accountId } : { ...owner, version });
 }
 
 /** Where a fetch saves the page of the live version `version` beside the page at `pagePath`: `<name>.live-<version>`
@@ -180,7 +190,7 @@ type UpdateOutcome =
  *  published or fetched, and otherwise saves the live version's page beside the page and publishes nothing. With no
  *  known version it only lists the versions before it saves the live page. */
 async function publishOverKnownVersion(deps: ArtifactToolDeps, login: ArtifactLogin, pagePath: string, url: string, signal: AbortSignal): Promise<UpdateOutcome> {
-  const known = deps.owners.get(url)?.version;
+  const known = deps.owners.get(artifactKey(url))?.version;
   const calls = await deps.run(login, known === undefined ? { kind: "versions", url } : { kind: "publish", pagePath, url, over: known }, signal);
   const live = liveVersion(calls);
   if (live === known) return { published: publishedArtifact(calls) };

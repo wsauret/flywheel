@@ -159,10 +159,11 @@ describe("the comment watch", () => {
     const context = makeContext({ backgroundTasks: tasks, toolUseId: "use-1" });
 
     expect((await tool.execute({ action: "watch", url: URL_A, on: true }, context)).outcome).toBe("ok");
-    expect(String((await tool.execute({ action: "watch", url: URL_A, on: true }, context)).content)).toContain("already runs");
+    // A copied link can carry a share key or a fragment, and still names the same artifact.
+    expect(String((await tool.execute({ action: "watch", url: `${URL_A}?sk=abc123`, on: true }, context)).content)).toContain("already runs");
     expect(tasks.processRecords()).toMatchObject([{ kind: "artifact_watch", status: "running" }]);
     expect([tasks.awaitedTaskCount(), tasks.assertHandoffReady()?.active]).toEqual([0, 1]);
-    expect((await tool.execute({ action: "watch", url: URL_A, on: false }, context)).outcome).toBe("ok");
+    expect(String((await tool.execute({ action: "watch", url: `${URL_A}#section`, on: false }, context)).content)).toContain("Stopped the watch");
 
     const watchRecords = await watchEnds(1);
     expect(watchRecords).toMatchObject([{ event: "started" }, { event: "ended", end: "stopped", polls: 1 }]);
