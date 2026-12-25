@@ -1,0 +1,56 @@
+docs/product-intent/agent-methods.md
+  h_4b47e9e4a8b456 764
+docs/product-intent/interaction.md
+  h_4b47e9e4a8b456 997
+tests/unit/cli/account-service/runtime-launch.test.ts
+  h_4b47e9e4a8b456 4,18
+tests/unit/cli/account-service/serve-admission.test.ts
+  h_4b47e9e4a8b456 119
+tests/unit/cli/events/event-search-command.test.ts
+  h_4b47e9e4a8b456 80-81
+tests/unit/cli/events/event-search-reconstruct.test.ts
+  h_4b47e9e4a8b456 161
+tests/unit/infra/substrate/store/search/event-store-search.test.ts
+  h_4b47e9e4a8b456 318
+tests/unit/orchestration/agent-runtime/prompt-sections.test.ts
+  h_4b47e9e4a8b456 9,25,35,41-42
+tests/unit/orchestration/app-service/account/account-service.test.ts
+  h_4b47e9e4a8b456 283,288,311
+tests/unit/orchestration/app-service/account/projects/project-serving-lane.test.ts
+  h_4b47e9e4a8b456 137,140,143,232-233,252-256
+tests/unit/orchestration/app-service/background/closed-project-chats.test.ts
+  h_4b47e9e4a8b456 7,455,462
+tests/unit/orchestration/app-service/background/runtime-maintenance-worker.test.ts
+  h_4b47e9e4a8b456 213
+tests/unit/orchestration/app-service/project-state-worker-scheduler.test.ts
+  h_4b47e9e4a8b456 7,164,167,176
+tests/unit/orchestration/app-service/project-state/project-state-reader.test.ts
+  h_4b47e9e4a8b456 104
+tests/unit/orchestration/app-service/project-state/worker/command-folds.test.ts
+  h_4b47e9e4a8b456 9,194
+tests/unit/orchestration/session/control/messaging/model-payer-notices.test.ts
+  h_4b47e9e4a8b456 11,97
+tests/unit/orchestration/session/persistence/storage/deleted-session-erase.test.ts
+  h_4b47e9e4a8b456 303,317,322,331,339-340
+tests/unit/orchestration/session/session-fork-evidence.test.ts
+  h_4b47e9e4a8b456 100,352
+tests/unit/orchestration/workspace-state/migrations/shared-prompt-text.test.ts
+  h_4b47e9e4a8b456 13-14,30,119,125
+tests/unit/orchestration/workspace-state/project-state-lease.test.ts
+  h_4b47e9e4a8b456 8,52,67,84,91,94,96,100,108,112,114,122,137,182
+tests/unit/orchestration/workspace-state/store-reclaim.test.ts
+  h_4b47e9e4a8b456 152-153,167,175
+tests/unit/orchestration/workspace-state/workspace-state-epoch-probe.test.ts
+  h_4b47e9e4a8b456 106,132
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "30e9fe0ec5fd586a969fc30739d3b74ca72a1b3e",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
