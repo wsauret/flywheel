@@ -5,31 +5,33 @@
  * byte for byte when the send's last message is the one the pre-start used.
  */
 
-import { liveExecutionCwd } from "../../types.js";
+import { liveExecutionCwd } from "../../../types.js";
 import { randomUUID } from "node:crypto";
-import type { CapabilityCheck } from "../../../../infra/definitions/capability-text.js";
-import { REASONING_EFFORTS, type ReasoningEffort } from "../../../../infra/providers/llm/models/models.js";
-import { prepareLocalTokenizer } from "../../../../infra/providers/local-tokenizer.js";
-import type { ProjectDefinitionRegistry } from "../../../../workflows/definitions/definition-registry.js";
-import type { AgentLoopOptions, HistorySink } from "../../agent-loop-types.js";
-import type { ImagePart } from "../../llm/image-ids.js";
-import type { CommittedTree } from "../../../session/conversation/conversation-projection.js";
-import { appendEntries, appendProviderHistory, createLoopMessageWriters } from "./agent-loop-history.js";
-import { turnContextEntry } from "../../request/prompt/agent-loop-turn-context.js";
-import { createActiveRequestContext, prepareActiveRequestVariant } from "../../request/active-request-context.js";
-import type { OutgoingContextSnapshot } from "../../request/context-token-anchor.js";
-import { prepareAssistantTurn, type PreparedRequest } from "./assistant-turn-stream.js";
-import type { AssistantAttemptInput, ImageLimitCutRecord } from "./assistant-turn-attempt.js";
-import type { CaptureModelRuntime } from "../../request/model-runtime-capture.js";
-import type { ServingAttempt } from "../../llm/types.js";
-import type { ConversationMessage } from "../../../../infra/providers/llm/conversation/conversation-message.js";
-import { resolveModelInteractionProfile, type ModelInteractionProfile } from "../../request/prompt/model-interaction-profile.js";
-import type { ProviderSession } from "../../request/provider-runtime-cache.js";
-import type { RequestToolSurfaceOwner } from "../../request/request-tool-surface.js";
-import { openRequestInputs, planRunCapabilities, type RequestInputs } from "../../request/request-inputs.js";
-import { resolveRuntimeConversation } from "../../request/runtime-conversation.js";
-import { toolOutputOwners } from "./tool-output-recovery.js";
-import type { Agent, AgentOptions, RunnableAgentOptions } from "../../types.js";
+import type { CapabilityCheck } from "../../../../../infra/definitions/capability-text.js";
+import { REASONING_EFFORTS, type ReasoningEffort } from "../../../../../infra/providers/llm/models/models.js";
+import { prepareLocalTokenizer } from "../../../../../infra/providers/local-tokenizer.js";
+import type { ProjectDefinitionRegistry } from "../../../../../workflows/definitions/definition-registry.js";
+import type { AgentLoopOptions, HistorySink } from "../../../agent-loop-types.js";
+import type { ImagePart } from "../../../llm/image-ids.js";
+import type { CommittedTree } from "../../../../session/conversation/conversation-projection.js";
+import { appendEntries, appendProviderHistory, createLoopMessageWriters } from "../agent-loop-history.js";
+import { turnContextEntry } from "../../../request/prompt/agent-loop-turn-context.js";
+import { createActiveRequestContext, prepareActiveRequestVariant } from "../../../request/active-request-context.js";
+import type { OutgoingContextSnapshot } from "../../../request/context-token-anchor.js";
+import { prepareAssistantTurn, type PreparedRequest } from "../assistant-turn-stream.js";
+import type { AssistantAttemptInput, ImageLimitCutRecord } from "../assistant-turn-attempt.js";
+import type { CaptureModelRuntime } from "../../../request/model-runtime-capture.js";
+import type { ServingAttempt } from "../../../llm/types.js";
+import type { ConversationMessage } from "../../../../../infra/providers/llm/conversation/conversation-message.js";
+import { resolveModelInteractionProfile, type ModelInteractionProfile } from "../../../request/prompt/model-interaction-profile.js";
+import type { ProviderSession } from "../../../request/provider-runtime-cache.js";
+import type { RequestToolSurfaceOwner } from "../../../request/request-tool-surface.js";
+import { openRequestInputs, planRunCapabilities, type RequestInputs } from "../../../request/request-inputs.js";
+import { previewPromptSections } from "./section-preview.js";
+import { resolveRuntimeConversation } from "../../../request/runtime-conversation.js";
+import { toolOutputOwners } from "../tool-output-recovery.js";
+import type { Agent, AgentOptions, RunnableAgentOptions } from "../../../types.js";
+import type { PromptSectionPreview } from "../../../../../protocol/settings/prompt-sections.js";
 
 type ResolvedSurface = Awaited<ReturnType<RequestToolSurfaceOwner["resolve"]>>;
 
@@ -305,6 +307,15 @@ function runConversationSource(input: RunSource) {
 /** `CapabilityPlanner` over the authorities that build the run's requests. */
 export function planCapabilitiesOfRun(input: RunSource): Promise<CapabilityCheck> {
   return planRunCapabilities(runConversationSource(input));
+}
+
+/** Reads what each switch of the built-in instructions turns on and off for the chat that `options` describe
+ *  (`previewPromptSections`). Like a capability plan, it needs no model route and writes no fact. */
+export type PromptSectionPreviewer = (options: AgentOptions) => Promise<readonly PromptSectionPreview[]>;
+
+/** `PromptSectionPreviewer` over the authorities that build the run's requests. */
+export function previewPromptSectionsOfRun(input: RunSource): Promise<readonly PromptSectionPreview[]> {
+  return previewPromptSections(runConversationSource(input));
 }
 
 async function openRunRequestInputs(input: RunRequestPreparation): ReturnType<typeof openRequestInputs> {

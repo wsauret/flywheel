@@ -90,6 +90,10 @@ export interface KernelToolDeps {
    *  `moduleSnapshot` contributes, because tool text is built before planning settles the advertised set; its
    *  definition terms are `definitionAvailability.tree`. Every agent of one tree reads the same answers. */
   readonly treeCapabilities: CapabilityCheck;
+  /** The sections of the built-in instructions that are off for this request (`promptSectionsOff`): the tree's
+   *  captured selection for a tree-hosted request, else the selection of the chat's current turn
+   *  (ARCH-CONTEXT-051). */
+  readonly promptSectionsOff: readonly string[];
   /** The skill revision this request advertises and executes. Read once when
    *  the request is planned, so the catalog and the tool agree. */
   readonly skills?: SkillRegistryRevision;

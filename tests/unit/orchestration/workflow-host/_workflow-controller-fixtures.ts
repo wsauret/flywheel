@@ -399,7 +399,7 @@ export function makeWorkflowDeps(): WorkflowDeps {
     createAgent,
     createLLMClient,
     prepareRequest: () => { throw new Error("This fixture prepares no pre-start") },
-    planCapabilities: planEveryCapability,
+    planCapabilities: planEveryCapability, previewPromptSections: async () => [],
     awaitModelAccessSettled: async () => {},
     captureProviderConnection: async () => ({
       connection,

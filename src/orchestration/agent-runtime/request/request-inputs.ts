@@ -29,13 +29,14 @@ import { skillLoadedFact } from "../../../workflows/skills/skill-facts.js";
 import { selectedToolNames } from "../tools/dispatch/tool-dispatch.js";
 import { callerToolGrant, planToolExposure, type ToolGrant } from "../tools/dispatch/tool-exposure-planner.js";
 import { deriveChildRuntimeSurfaces, learningReviewToolNames, toolRegistryFromComposition } from "../tools/dispatch/tool-registry.js";
-import type { ServingModel } from "../tools/kernel-tool-deps.js";
+import type { KernelToolDeps, ServingModel } from "../tools/kernel-tool-deps.js";
+import { promptSectionsOff } from "../../../protocol/settings/prompt-sections.js";
 import { defaultCacheRetention, requestKernel, sharesTreeHost, type KernelRequestFacts, type KernelRunFacts } from "./request-kernel.js";
 import type { CapabilityCheck } from "../../../infra/definitions/capability-text.js";
 import { createModuleRuntimeServices, type ChildCapabilityRun } from "./module-services/module-runtime-services.js";
 import { createRequestToolSurface, requestCapabilities, requestModelSelectionKey, type PlannedRequest, type RequestCapture, type RequestModelSelection, type RequestProviderRuntime } from "./request-tool-surface.js";
 import { resolveModelInteractionProfile } from "./prompt/model-interaction-profile.js";
-import type { Agent, AgentOptions, RoleHold, RunnableAgentOptions, RuntimeToolSurfaces } from "../types.js";
+import type { Agent, AgentOptions, RunnableAgentOptions, RuntimeToolSurfaces } from "../types.js";
 import { createChildSlotRegistry } from "./module-services/child-slot-registry.js";
 import { loadAgentInstructions } from "./prompt/instructions/project-instructions.js";
 import { buildSystemPromptParts, type BuildSystemPromptOptions, type SystemPromptPart } from "./prompt/system-prompt.js";
@@ -54,13 +55,11 @@ import { resolveCapturedRole } from "../../config/models/role-resolution.js";
 import { ModelUnavailable } from "../llm/routing/runtime-errors.js";
 import { AllCandidatesExhaustedError } from "../llm/errors.js";
 import { SAFE_RECHECK_MS } from "../llm/routing/provider-availability.js";
-import { isModelTierReference } from "../../../protocol/auth/model-tier-reference.js";
-import { conversationRolePicks, rolePickSettingKey } from "../../session/conversation-records/conversation-role-pick.js";
-import type { RolePickSetting } from "../../session/persistence/conversation-role-pick-facts.js";
+import { conversationOwner, NO_EFFORT, openRoleSetting, runRolePick } from "./roles/role-pick.js";
 import { commitToolNotice, toolNotice } from "./tool-notice.js";
 import { createCapabilityNarrowing, narrowingStatements, recordingNarrowings } from "./prompt/capability-narrowing.js";
 import { agentTypesTurnedOffSince } from "../../config/policy/definition-availability.js";
-import { holdSharedTree, treeLogin, type SharedTree, type SharedTreeCapture } from "./shared-tree.js";
+import { chatSectionsOff, holdSharedTree, shareChatSections, treeLogin, type SharedTree, type SharedTreeCapture } from "./shared-tree.js";
 
 /** What builds the inputs of a run's requests: the same for a send and for a pre-start. */
 export interface RequestInputsSource {
@@ -115,7 +114,7 @@ interface AssembledRequestInputs {
   readonly moduleRuntimes: ModuleRuntimes;
   readonly checkpoint: AgentLoopOptions["checkpoint"];
   readonly scratchDir: string | undefined;
-  /** Reloads memory and project instructions at the person's next turn. */
+  /** Reads memory, project instructions, and the selected instruction sections again at the person's next turn. */
   readonly onPersonTurn: (() => void) | undefined;
 }
 
@@ -124,9 +123,6 @@ interface AssembledRequestInputs {
 const LEARNING_REVIEW_GRANT: ToolGrant = { tools: learningReviewToolNames(createToolRegistry()), ambient: false };
 // A side call answers in text: it is advertised its tree's tools and calls none.
 const SIDE_CALL_GRANT: ToolGrant = { tools: new Set(), ambient: false };
-
-/** What a request and a recorded pick state for a role whose model takes no effort (`ResolvedRole.effort`). */
-const NO_EFFORT = "off" satisfies ReasoningEffort;
 
 // Runner options carry effort as free-form config text (external boundary);
 // the provider request takes the canonical vocabulary or nothing.
@@ -161,17 +157,16 @@ const treeHolds = new WeakMap<Scope.Scope, SharedTree>();
 
 /** The provider lifetime of a runner of the chat tree rooted at `rootSessionId`. Every such runner, the tree's chat
  *  included, prefers the login of the tree's live host; only a tree-hosted runner shares that host, and it holds the
- *  tree's shared state until its owner scope closes: its run's scope (`runScope`), or else the scope of its provider
- *  lifetime, such as the provider session of a shown session, which a pre-start takes. A host that the run opened
- *  holds the tree while it lives. */
-function treeLifetime(lifetime: ProviderSessionLifetime, runScope: Scope.Scope | undefined, rootSessionId: string | undefined, treeHosted: boolean, capture: () => SharedTreeCapture): ProviderSessionLifetime {
+ *  tree's shared state until `owner` closes: its run's scope (`runScope`), or else the scope of its provider lifetime,
+ *  such as the provider session of a shown session, which a pre-start takes. A host that the run opened holds the tree
+ *  while it lives. `sends` is false for a pre-start, which runs no agent. */
+function treeLifetime(lifetime: ProviderSessionLifetime, owner: Scope.Scope, rootSessionId: string | undefined, treeHosted: boolean, capture: (treeRoot: string) => SharedTreeCapture, sends: boolean): ProviderSessionLifetime {
   if (rootSessionId === undefined) return lifetime;
   const routed: ProviderSessionLifetime = { ...lifetime, treeRootSessionId: rootSessionId, treeLogin: () => treeLogin(rootSessionId) };
   if (!treeHosted) return routed;
-  const owner = runScope ?? lifetime.scope;
   let tree = treeHolds.get(owner);
   if (tree === undefined) {
-    const hold = holdSharedTree(rootSessionId, capture);
+    const hold = holdSharedTree(rootSessionId, () => capture(rootSessionId), sends);
     Effect.runSync(Scope.addFinalizer(owner, Effect.sync(hold.release)));
     tree = hold.tree;
     treeHolds.set(owner, tree);
@@ -222,9 +217,11 @@ function requestModulesOf(options: RunnableAgentOptions, tree: SharedTree | unde
   };
 }
 
-function treeCaptureOf(options: RunnableAgentOptions): SharedTreeCapture {
+const configuredSectionsOff = (options: RunnableAgentOptions): readonly string[] => promptSectionsOff(options.captureRuntimeConfig().disabledPromptSections);
+
+function treeCaptureOf(options: RunnableAgentOptions, treeRoot: string): SharedTreeCapture {
   const config = options.captureRuntimeConfig();
-  return { modules: options.moduleSelection(), shellWriteGuard: config.shellWriteGuard, allowPersistentProcesses: config.allowPersistentProcesses, disabledTypes: disabledAgentTypes(config.moduleSections) };
+  return { modules: options.moduleSelection(), shellWriteGuard: config.shellWriteGuard, allowPersistentProcesses: config.allowPersistentProcesses, disabledTypes: disabledAgentTypes(config.moduleSections), promptSectionsOff: chatSectionsOff(treeRoot) ?? promptSectionsOff(config.disabledPromptSections) };
 }
 
 async function runtimeIdentityOf(options: RunnableAgentOptions, sessionId: string | undefined): Promise<Awaited<ReturnType<NonNullable<RuntimeToolSurfaces["sessions"]>["identity"]>> | undefined> {
@@ -236,7 +233,7 @@ const PLANNED_CHILD_HANDOFF: NonNullable<RuntimeToolSurfaces["handoff"]> = { onC
 
 /** The options that the first request of a child that `options` start plans from: this run's options with the
  *  child's purpose and grant, and the runtime surfaces that a child gets (`deriveChildRuntimeSurfaces`). */
-function childRunOptions(options: RunnableAgentOptions, child: ChildCapabilityRun): RunnableAgentOptions {
+export function childRunOptions(options: RunnableAgentOptions, child: ChildCapabilityRun): RunnableAgentOptions {
   const { toolNames: _names, toolActions: _actions, toolProfile: _profile, toolGrant: _grant, withheldTools: _withheld, savedWorkToolGrant: _savedWork, readOnly: _readOnly, allowedSubagentTypes: _types, ...run } = options;
   const surfaces = options.runtimeSurfaces;
   return {
@@ -257,7 +254,7 @@ function heldPromptBuild(): (options: BuildSystemPromptOptions) => readonly Syst
       ...options,
       tools: options.tools.map((tool) => ({
         name: tool.name, action: tool.action, description: tool.description, promptGuidelines: tool.promptGuidelines,
-        livePromptGuidelines: tool.livePromptGuidelines?.(), promptCatalog: tool.promptCatalog, promptExamples: tool.promptExamples,
+        livePromptGuidelines: tool.livePromptGuidelines?.(), promptCatalog: tool.promptCatalog, promptCatalogSections: tool.promptCatalogSections, promptExamples: tool.promptExamples,
       })),
     };
     if (held && sameValue(held.key, key)) return held.parts;
@@ -266,10 +263,10 @@ function heldPromptBuild(): (options: BuildSystemPromptOptions) => readonly Syst
   };
 }
 
-/** What renders the prompt again when it changes: the code, the serving model, and the tool definitions that the
- *  request sends (ARCH-CONTEXT-044). */
-function promptIdentity(model: string, surface: { definitionsIdentity(): string }): string {
-  return `${runningDisplayBuildId()}\n${model}\n${surface.definitionsIdentity()}`;
+/** What renders the prompt again when it changes: the code, the serving model, the tool definitions that the request
+ *  sends, and the sections that the person turned off (ARCH-CONTEXT-044). */
+function promptIdentity(model: string, surface: { definitionsIdentity(): string; readonly kernel: Pick<KernelToolDeps, "promptSectionsOff"> }): string {
+  return [runningDisplayBuildId(), model, surface.definitionsIdentity(), ...surface.kernel.promptSectionsOff].join("\n");
 }
 
 /** Deep equality of plain data, with functions and other leaves compared by identity. */
@@ -375,6 +372,9 @@ function runToolPlanner(source: RunToolsSource) {
     },
     onSkillLoad,
   };
+  // A change of the person's selection applies from the chat's next message (PI-CAP-037), so a turn reads it once and
+  // every request of the turn keeps it, as the turn keeps its memory and instructions.
+  let sectionsOff = tree?.promptSectionsOff ?? configuredSectionsOff(options);
   const planRequestTools = async (request: RequestCapture): Promise<PlannedRequest> => {
     const requestModuleSnapshot = request.moduleSnapshot;
     const live = liveModules(requestModuleSnapshot);
@@ -387,6 +387,7 @@ function runToolPlanner(source: RunToolsSource) {
       shellWriteGuard: tree?.shellWriteGuard ?? runtimeConfig.shellWriteGuard,
       persistentProcessesAdvertised: tree?.allowPersistentProcesses ?? runtimeConfig.allowPersistentProcesses,
       treeDisabledTypes: tree?.disabledTypes ?? disabledAgentTypes(runtimeConfig.moduleSections),
+      promptSectionsOff: sectionsOff,
       ...source.serving(providerRuntime),
     });
     const plan = await planToolExposure({
@@ -400,33 +401,51 @@ function runToolPlanner(source: RunToolsSource) {
     });
     return { ...plan, kernel };
   };
-  return { planRequestTools, moduleRuntimesFor, moduleRuntimes, checkpoint };
+  return {
+    planRequestTools, moduleRuntimesFor, moduleRuntimes, checkpoint,
+    sectionsOff: () => sectionsOff,
+    onPersonTurn: () => { sectionsOff = configuredSectionsOff(options); },
+  };
 }
 
 /** What a capability plan reads: the run's options and conversation and the authorities that build its runs. */
 export type RunCapabilitySource = Pick<RequestInputsSource, "options" | "definitions" | "conversation" | "personas" | "captureModelRuntime" | "createRunner">;
 
+/** The tool plan of a run's first request, the module runtimes that it plans with, and who the run's session is. */
+interface FirstRequestPlan {
+  readonly request: PlannedRequest;
+  readonly moduleSnapshot: FirstPartyModuleComposition;
+  readonly modules: ModuleRuntimes;
+  readonly sessionIdentity: Awaited<ReturnType<typeof runtimeIdentityOf>>;
+}
+
 /**
- * The agent check of the first request of the run that `options` describe (ARCH-CONTEXT-033): that request's tool
- * plan, through the path that the request takes, with no model route. It resolves no model and no provider client,
- * so it never waits for model access, and it sends no request and writes no fact. A tool's logical identity does not
- * depend on the serving model: the registrations that a model's interaction profile selects between, such as `edit`
- * and `apply_patch`, are one tool. A tree-hosted run plans from its chat tree's shared state and holds that state
- * only while it plans. The module runtimes that it creates end with the plan, and no `onRuntimeAssembled` announces
- * them. The text that only the run's agent reads, such as its opening turn, renders from the answer.
+ * The tool plan of the first request of the run that `options` describe, through the path that the request takes, with
+ * no model route. It resolves no model and no provider client, so it never waits for model access, and it sends no
+ * request and writes no fact. A tool's logical identity does not depend on the serving model: the registrations that a
+ * model's interaction profile selects between, such as `edit` and `apply_patch`, are one tool. A tree-hosted run plans
+ * from its chat tree's shared state and holds that state only while it plans. The module runtimes that it creates live
+ * only as long as the plan, and no `onRuntimeAssembled` announces them.
  */
-export async function planRunCapabilities(input: RunCapabilitySource): Promise<CapabilityCheck> {
+export async function planFirstRequest(input: RunCapabilitySource): Promise<FirstRequestPlan> {
   const { options, conversation } = input;
   const runtimeIdentity = await runtimeIdentityOf(options, conversation.sessionId);
   const treeRoot = runtimeIdentity?.rootSessionId ?? options.treeRootSessionId;
-  const hold = sharesTreeHost(options.purpose) && treeRoot !== undefined ? holdSharedTree(treeRoot, () => treeCaptureOf(options)) : undefined;
+  const hold = sharesTreeHost(options.purpose) && treeRoot !== undefined ? holdSharedTree(treeRoot, () => treeCaptureOf(options, treeRoot), true) : undefined;
   try {
-    const { planRequestTools } = runToolPlanner({ input, tree: hold?.tree, serving: () => ({}) });
-    const { requestModules } = requestModulesOf(options, hold?.tree);
-    return requestCapabilities(await planRequestTools({ moduleSnapshot: requestModules(), runtimeConfig: options.captureRuntimeConfig() }));
+    const { planRequestTools, moduleRuntimesFor } = runToolPlanner({ input, tree: hold?.tree, serving: () => ({}) });
+    const moduleSnapshot = requestModulesOf(options, hold?.tree).requestModules();
+    const request = await planRequestTools({ moduleSnapshot, runtimeConfig: options.captureRuntimeConfig() });
+    return { request, moduleSnapshot, modules: await moduleRuntimesFor(moduleSnapshot), sessionIdentity: runtimeIdentity };
   } finally {
     hold?.release();
   }
+}
+
+/** The agent check of the first request of the run that `options` describe (ARCH-CONTEXT-033), from that request's tool
+ *  plan (`planFirstRequest`). The text that only the run's agent reads, such as its opening turn, renders from it. */
+export async function planRunCapabilities(input: RunCapabilitySource): Promise<CapabilityCheck> {
+  return requestCapabilities((await planFirstRequest(input)).request);
 }
 
 /** The inputs of a run's requests, opened: the serving attempt that the run's first request plans, which the model
@@ -453,21 +472,7 @@ export async function openRequestInputs(input: RequestInputsSource, use: Request
 
   const { runtimeSurfaces } = options;
   const providerRuntimeCache = input.providerRuntimeCache ?? new ProviderRuntimeCache<ModelClient>();
-  const roleHold = options.roleHold ?? {};
-  // The pick of a setting that names no concrete model lives beside the agent's conversation, so the agent keeps it
-  // across its runs and a restart (ARCH-RUNTIME-082). A run that keeps no durable conversation holds it in memory.
-  const pickOwner = conversation.requestAccounting?.owner ?? (sessionId ? { kind: "session" as const, sessionId } : undefined);
-  const recordedPicks = pickOwner && conversationAggregateId && options.sessionEventWriter
-    ? conversationRolePicks(options.sessionEventReader, options.sessionEventWriter, pickOwner, conversationAggregateId)
-    : undefined;
-  const heldPick = async (setting: RolePickSetting): Promise<RoleHold["held"]> => {
-    const key = rolePickSettingKey(setting);
-    if (roleHold.held?.setting === key) return roleHold.held;
-    const recorded = await recordedPicks?.read();
-    if (recorded === undefined || rolePickSettingKey(recorded.setting) !== key) return undefined;
-    roleHold.held = { setting: key, model: recorded.model, ...(recorded.effort === NO_EFFORT ? {} : { effort: recorded.effort }) };
-    return roleHold.held;
-  };
+  const rolePick = runRolePick(options, conversation);
   const captureSelection = async (runtimeConfig: RuntimeConfigRequestCapture, moduleSnapshot: FirstPartyModuleComposition): Promise<RequestModelSelection> => {
     const runtime = await input.captureModelRuntime();
     const connection = await runtime.captureProviderConnection?.(runtimeConfig, liveModules(moduleSnapshot));
@@ -488,15 +493,8 @@ export async function openRequestInputs(input: RequestInputsSource, use: Request
     if (turn && options.onRuntimeConfigCapture) await options.onRuntimeConfigCapture(runtimeConfig);
     const setting = authored.setting ?? authored;
     const roleId = authored.roleId ?? "chat";
-    // A setting that names no concrete model resolves once, and the agent keeps that pair until the setting changes.
-    const pickSetting: RolePickSetting = {
-      roleId,
-      ...(setting.model === undefined ? {} : { model: setting.model }),
-      ...(setting.effort === undefined ? {} : { effort: setting.effort }),
-      ...(authored.setting?.defaultEffort === undefined ? {} : { defaultEffort: authored.setting.defaultEffort }),
-    };
-    const picks = capture !== undefined && options.requestSelection !== undefined && (setting.model === undefined || isModelTierReference(setting.model));
-    const held = picks ? await heldPick(pickSetting) : undefined;
+    const openSetting = capture !== undefined && options.requestSelection !== undefined ? openRoleSetting(authored) : undefined;
+    const held = openSetting && await rolePick.held(openSetting);
     const resolved = capture && options.requestSelection
       ? await resolveCapturedRole(roleId, held === undefined
         ? { model: setting.model, effort: setting.effort, speed: setting.speed, provider_options: setting.providerOptions, defaultEffort: authored.setting?.defaultEffort, fixedModel: authored.fixedModel }
@@ -508,10 +506,7 @@ export async function openRequestInputs(input: RequestInputsSource, use: Request
       message: resolved.kind === "access-pending" ? "Model access is still being checked." : "The active profile has no reachable model.",
     });
     // Only a send records the pick: a pre-start sends nothing, and the send after it picks again from the same capture.
-    if (picks && resolved !== undefined && held === undefined && turn !== undefined) {
-      roleHold.held = { setting: rolePickSettingKey(pickSetting), model: resolved.role.model, effort: resolved.role.effort };
-      await recordedPicks?.record({ setting: pickSetting, model: resolved.role.model, effort: resolved.role.effort ?? NO_EFFORT });
-    }
+    if (openSetting !== undefined && resolved !== undefined && held === undefined && turn !== undefined) await rolePick.record(openSetting, resolved.role);
     if (resolved?.kind === "unserved") throw notOfferedFailure(options, resolved.role.model, resolved.listed, authored.fixedModel);
     const selection = resolved?.kind === "selected" ? { ...resolved.role, effort: mapEffort(resolved.role.effort ?? NO_EFFORT) } : authored;
     const { model, providerOptions, speed } = selection;
@@ -601,7 +596,8 @@ export async function openRequestInputs(input: RequestInputsSource, use: Request
   // whatever provider serves it, because a failover can move any request of
   // the tree onto the host, and the host must then see the same tools.
   const treeRoot = runtimeIdentity?.rootSessionId ?? options.treeRootSessionId;
-  const providerSessionLifetime = treeLifetime(input.providerSessionLifetime, input.runScope, treeRoot, treeHosted, () => treeCaptureOf(options));
+  const runScope = input.runScope ?? input.providerSessionLifetime.scope;
+  const providerSessionLifetime = treeLifetime(input.providerSessionLifetime, runScope, treeRoot, treeHosted, (root) => treeCaptureOf(options, root), turn !== undefined);
   const tree = providerSessionLifetime.sharedHost;
   const { requestModules, liveModules } = requestModulesOf(options, tree);
   const moduleSnapshot = requestModules();
@@ -614,7 +610,7 @@ export async function openRequestInputs(input: RequestInputsSource, use: Request
       const initialRuntimeConfig = initialProviderRuntime.runtimeConfig ?? options.captureRuntimeConfig();
       const client = initialProviderRuntime.mainRoute.client;
       const planned = initialProviderRuntime.plannedAttempt;
-      const { planRequestTools, moduleRuntimesFor, moduleRuntimes, checkpoint } = runToolPlanner({
+      const planner = runToolPlanner({
         input, tree, ...(turn ? { turn } : {}),
         servingModel: {
           model: client.model,
@@ -637,6 +633,11 @@ export async function openRequestInputs(input: RequestInputsSource, use: Request
           };
         },
       });
+      const { planRequestTools, moduleRuntimesFor, moduleRuntimes, checkpoint } = planner;
+      // The root chat of a tree decides the sections of the agents that it starts. A pre-start is no turn of the chat.
+      if (turn && !treeHosted && treeRoot !== undefined && treeRoot === sessionId) {
+        Effect.runSync(Scope.addFinalizer(runScope, Effect.sync(shareChatSections(treeRoot, planner.sectionsOff))));
+      }
       const scratchDir = options.sessionDir ? sessionScratchDir(options.sessionDir) : undefined;
       await moduleRuntimesFor(moduleSnapshot);
 
@@ -657,8 +658,9 @@ export async function openRequestInputs(input: RequestInputsSource, use: Request
       const literalPrompt = headlessPrompt?.kind === "literal" ? stableSystemPrompt(headlessPrompt.systemPrompt) : undefined;
       // A durable conversation keeps its fixed prompt beside it, so every later run of it sends the same bytes. A
       // pre-start reads it and records nothing.
-      const recordedBaselines = pickOwner && conversationAggregateId && options.sessionEventWriter
-        ? conversationPromptBaselines(options.sessionEventReader, options.sessionEventWriter, pickOwner, conversationAggregateId)
+      const owner = conversationOwner(conversation);
+      const recordedBaselines = owner && conversationAggregateId && options.sessionEventWriter
+        ? conversationPromptBaselines(options.sessionEventReader, options.sessionEventWriter, owner, conversationAggregateId)
         : undefined;
       const promptBaseline = createPromptBaseline(
         recordedBaselines && (use.kind === "send" ? recordedBaselines : { read: recordedBaselines.read }),
@@ -771,7 +773,7 @@ export async function openRequestInputs(input: RequestInputsSource, use: Request
         moduleRuntimes,
         checkpoint,
         scratchDir,
-        onPersonTurn: refreshesAtPersonTurn ? onPersonTurn : undefined,
+        onPersonTurn: refreshesAtPersonTurn ? () => { onPersonTurn(); planner.onPersonTurn(); } : undefined,
       };
     },
   };

@@ -22,13 +22,14 @@ import { cycleRowActions, simpleSettingRow, type SettingsEditResult, type Settin
 import { capabilityRows } from "./settings-capability-rows.js"
 import type { ShellServices } from "../../../state/shell-state.js"
 import type { OpenSettingsDestination } from "../../../../modals/settings/settings-destination.js"
-import type { RuntimeClient } from "../../../../../protocol/runtime/app-service-types.js"
+import type { AttachedRuntimeClient, RuntimeClient } from "../../../../../protocol/runtime/app-service-types.js"
 import type { ModuleSettingsRow } from "../../../../../protocol/protocol-module.js"
 import { annotateConfigDiagnostic, createWriteRefusals } from "./settings-diagnostic-projection.js"
 import { groupDigits, parseDigits, sanitizeDigitInput, sanitizeDigitPaste } from "./settings-digit-input.js"
 import { createGitAiAttributionRow } from "./settings-git-ai-attribution-row.js"
 import { createProviderSettingRow } from "./settings-provider-setting-row.js"
 import { createHeaderRow } from "./settings-header-row.js"
+import { createInstructionsRow } from "./settings-instructions-row.js"
 import { createTrainingRoutesRow } from "./settings-training-routes-row.js"
 import { prepareSettingsReset, resetSettingsDetail, RESET_POLICIES_PENDING, RESET_PROFILE_CHANGED } from "../../../../../protocol/settings/settings-reset.js"
 import { autoInstallCopy, persistentProcessesCopy } from "../../../../../protocol/client/runtime/copy/runtime-policy-copy.js"
@@ -44,6 +45,8 @@ interface SettingsModalDeps {
   settings: SettingsStore
   /** The canonical root of the project that a project setting changes. */
   projectRoot: Accessor<string>
+  /** The chat in front, or the chat that started the session in front. */
+  foregroundChatId: Accessor<string | undefined>
   operations: SettingsOperations
   currentThemeName: Accessor<string>
   openThemeModal: () => void
@@ -60,7 +63,7 @@ interface SettingsModalDeps {
   /** The runtime's complete effective-profile projection. Profile rows never
    *  retain a client-side selection. */
   auth: Accessor<RuntimeAuthView | undefined>
-  appService: Pick<RuntimeClient, "dispatch" | "query"> & Partial<Pick<RuntimeClient, "subscribe">>
+  appService: Pick<AttachedRuntimeClient, "dispatch" | "query" | "onLane"> & Partial<Pick<RuntimeClient, "subscribe">>
   gitAiAttributionStatus: Accessor<GitAiAttributionStatus | undefined>
   authProfileSelection: AuthProfileSelection
   /** The runtime's published capability projection and the three mutations a
@@ -348,6 +351,12 @@ export function useSettingsModal(deps: SettingsModalDeps): SettingsModalHook {
   })
   const allowTrainingRoutesRow = createTrainingRoutesRow({ row: named("allow-training-routes"), profileId: activeProfileId, profileName: activeProfileName, profilePendingReason: AUTH_PROFILE_PENDING, settings, save: saveRuntimePolicy })
 
+  const instructionsRow = createInstructionsRow({
+    row: named("disabled-prompt-sections"), settings, pendingReason: configPendingReason, chatId: deps.foregroundChatId, client: deps.appService, modal: deps.modal,
+    onNotice: (message) => deps.showToast({ message, variant: "warning" }),
+    onRefused: (message) => reportRefusal("disabled-prompt-sections", settingCatalogRow("disabled-prompt-sections").label, message),
+  })
+
   /** Every Settings entry the terminal shows, by catalog id (ARCH-PROTOCOL-066). */
   const renderers: SettingRenderers<SettingsRow> = {
     "auth-profile": () => [{
@@ -464,6 +473,7 @@ export function useSettingsModal(deps: SettingsModalDeps): SettingsModalHook {
       },
     }],
     "idle-compaction": () => [simpleRow("idleCompaction")],
+    "disabled-prompt-sections": () => [instructionsRow],
     "auto-delete-session-days": () => {
       const row = named("auto-delete-session-days")
       const days = () => settings.projectSetting("autoDeleteSessionDays")

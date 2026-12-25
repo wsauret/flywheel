@@ -1,6 +1,7 @@
 ---
 description: Use before any edit in a Git repository.
 attended: true
+section: worktrees
 related: ship
 ---
 
@@ -8,13 +9,13 @@ related: ship
 
 A worktree is temporary isolation, not disposable work. Preserve ownership, destination, and every diff until it is on a remote branch, and, when the work integrates, until integration is proved.
 
-{{if:workflow}}
+{{if:section:worktrees&workflow}}
 Every edit to a file that Git tracks is made in a worktree, never in the project's checkout. This holds for your own edits and for those of each agent and workflow that you start. How you divide the work is your choice: one worktree for each agent, workflow, or independent piece of work keeps parallel work apart, and agents can share one when their files do not overlap. A chat moves into a worktree with `change_directory` for its own edits, starts other agents with `cwd` set to theirs, and keeps each path and destination in its checkpoint. Work in the project's checkout only when the person asks for uncommitted changes there, or when the directory has no Git history.
 {{end}}
-{{if:subagent&!workflow}}
+{{if:section:worktrees&subagent&!workflow}}
 Every edit to a file that Git tracks is made in a worktree, never in the project's checkout. This holds for your own edits and for those of each agent that you start. How you divide the work is your choice: one worktree for each agent or independent piece of work keeps parallel work apart, and agents can share one when their files do not overlap. A chat moves into a worktree with `change_directory` for its own edits, starts other agents with `cwd` set to theirs, and keeps each path and destination in its checkpoint. Work in the project's checkout only when the person asks for uncommitted changes there, or when the directory has no Git history.
 {{end}}
-{{if:!subagent&!workflow}}
+{{if:section:worktrees&!subagent&!workflow}}
 Every edit to a file that Git tracks is made in a worktree, never in the project's checkout. How you divide the work is your choice: one worktree for each independent piece of work keeps parallel work apart. A chat moves into a worktree with `change_directory` for its own edits and keeps each path and destination in its checkpoint. Work in the project's checkout only when the person asks for uncommitted changes there, or when the directory has no Git history.
 {{end}}
 

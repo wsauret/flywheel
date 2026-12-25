@@ -8,6 +8,8 @@ import { createFlywheelAppService } from "../../../../src/orchestration/app-serv
 import { createFrontendProjection } from "../../../../src/orchestration/app-service/projections/frontend-projection.js"
 import { createRuntimeUiBus } from "../../../../src/orchestration/app-service/projections/runtime-ui-bus.js"
 import { SessionForkRefusal } from "../../../../src/orchestration/session/manager.js"
+import type { PromptSectionPreview } from "../../../../src/protocol/settings/prompt-sections.js"
+import { mockRunner } from "../../../fixtures/runtime-supervisor-fixtures.js"
 import type { Session } from "../../../../src/orchestration/session/metadata/schemas.js"
 import type { SessionEntry } from "../../../../src/orchestration/session-store/types.js"
 import { chatEntry, fakeManager, fakeProjections, fakeSessionStore, runtimeSupervisor } from "./app-service-doubles.js"
@@ -315,6 +317,36 @@ describe("FlywheelAppService session hydration", () => {
 
     await expect(service.query({ type: "recallQueuedMessage", sessionId: "chat-1" })).resolves.toBe("recalled draft")
     await expect(service.query({ type: "recallQueuedMessage", sessionId: "absent" })).resolves.toBeNull()
+  })
+
+  test("promptSections answers from the runner of the chat that the query names, and activates a chat that is not resident first", async () => {
+    const preview: PromptSectionPreview = { id: "logging", texts: [{ reader: { kind: "chat" }, passages: [{ on: "Log each decision.", off: "" }] }] }
+    const entries = new Map<string, SessionEntry>([["open", chatEntry()]])
+    const activated: string[] = []
+    const service = createFlywheelAppService({
+      projectRoot: tmpdir(),
+      projection: createFrontendProjection({ projectRoot: tmpdir(), sessionStore: fakeSessionStore(entries), manager: fakeManager() }),
+      bus: createRuntimeUiBus(),
+      ...fakeProjections(),
+      runtimeSupervisor: runtimeSupervisor({
+        activateSession: async (sessionId) => {
+          activated.push(sessionId)
+          if (sessionId !== "closed") return false
+          entries.set(sessionId, chatEntry())
+          return true
+        },
+        ensureChatRunner: async (sessionId) => {
+          if (!entries.has(sessionId)) throw new Error(`No chat shell for ${sessionId}`)
+          return mockRunner(sessionId, { promptSections: async () => sessionId === "open" ? [preview] : [{ ...preview, id: "design" }] })
+        },
+      }),
+    })
+
+    await expect(service.query({ type: "promptSections", sessionId: "open" })).resolves.toEqual([preview])
+    expect(activated).toEqual([])
+    await expect(service.query({ type: "promptSections", sessionId: "closed" })).resolves.toEqual([{ ...preview, id: "design" }])
+    await expect(service.query({ type: "promptSections", sessionId: "deleted" })).rejects.toThrow("Session deleted is no longer available")
+    expect(activated).toEqual(["closed", "deleted"])
   })
 
   test("session.close publishes an inactive row when the chat remains durable", async () => {

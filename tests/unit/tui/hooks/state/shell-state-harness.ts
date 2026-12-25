@@ -98,6 +98,7 @@ export function createMockChatRunner(sessionId: string): ChatRunner {
     requestWithContext: () => false,
     hold: async () => NO_MODULE_RUNTIMES,
     capabilities: async () => () => true,
+    promptSections: async () => [],
     holdsRunningTurn: () => false,
     interruptExitCut: async () => "ended",
     releaseForegroundBash: () => false,

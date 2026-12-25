@@ -1,6 +1,6 @@
 import type { AgentLoopOptions, AgentLoopTerminal } from "../../agent-loop-types.js";
 import { agentTasksFromComposition } from "../../../module-contract/module-agent-tasks.js";
-import type { openRequestPreparation } from "../turn/request-preparation.js";
+import type { openRequestPreparation } from "../turn/preparation/request-preparation.js";
 import type { BackgroundWorkRegistry } from "../../../session/control/background-work/background-work.js";
 import type { ConversationMessage } from "../../../../infra/providers/llm/conversation/conversation-message.js";
 import { handoffNudge } from "../../../../workflows/shared/handoff-observer.js";

@@ -58,6 +58,7 @@ import type { RuntimeGitSnapshotResult } from "../git/git-protocol-types.js"
 import type { CommandUsageRecordMutation, RuntimeCommandUsageSnapshotResult } from "../commands/command-usage-protocol-types.js"
 import type { ServeStartRefusal } from "./serve-handshake.js"
 import type { RuntimeRelease } from "../rpc/runtime-protocol-schemas.js"
+import type { PromptSectionPreview } from "../settings/prompt-sections.js"
 
 export type Unsubscribe = () => void
 
@@ -109,6 +110,9 @@ type RuntimeKernelQuery =
   | { readonly type: "fontStatus" }
   | { readonly type: "moduleSnapshot" }
   | { readonly type: "configSnapshot" }
+  /** What each switch of the built-in instructions turns on and off for the chat `sessionId` (PI-CAP-036). One read
+   *  gives every switch, so a client reads it when its view opens and again after a switch changed. */
+  | { readonly type: "promptSections"; readonly sessionId: string }
   | { readonly type: "gitAiAttributionSnapshot" }
   | { readonly type: "gitSnapshot" }
   | { readonly type: "commandUsageSnapshot" }
@@ -157,6 +161,7 @@ export type RuntimeQueryResult<Q extends RuntimeQuery> =
                         : Q extends { readonly type: "fontStatus" } ? { readonly installed: boolean; readonly installable: boolean; readonly message: string }
                           : Q extends { readonly type: "moduleSnapshot" } ? RuntimeModuleSnapshotResult
                           : Q extends { readonly type: "configSnapshot" } ? RuntimeConfigSnapshotResult
+                              : Q extends { readonly type: "promptSections" } ? readonly PromptSectionPreview[]
                               : Q extends { readonly type: "gitAiAttributionSnapshot" } ? RuntimeGitAiAttributionSnapshotResult
                               : Q extends { readonly type: "gitSnapshot" } ? RuntimeGitSnapshotResult
                               : Q extends { readonly type: "commandUsageSnapshot" } ? RuntimeCommandUsageSnapshotResult

@@ -51,6 +51,7 @@ function createMockChatRunner(sessionId: string): ChatRunner & { calls: string[]
     interruptExitCut: async () => "running",
     hold: async () => NO_MODULE_RUNTIMES,
     capabilities: async () => () => true,
+    promptSections: async () => [],
     seedDisplayBlocks: () => {},
     calls,
   }

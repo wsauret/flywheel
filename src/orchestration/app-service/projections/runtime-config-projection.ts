@@ -87,6 +87,7 @@ function projectRuntimeConfig(snapshot: RuntimeConfigSnapshot, projectRoot: stri
     header: config.header,
     headerTabs: config.header_tabs,
     moduleSelection: config.modules,
+    disabledPromptSections: config.disabled_prompt_sections,
     allowPersistentProcesses: config.allow_persistent_processes,
     shellWriteGuard: config.shell_write_guard,
     foregroundBashHoldSeconds: config.foreground_bash_hold_seconds,

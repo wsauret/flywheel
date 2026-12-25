@@ -13,6 +13,7 @@ import { configPath as displayConfigPath, configReference, configReferenceEntry,
 import { applyEnvOverrides } from "./env.js";
 import { configRoleRetention } from "./roles.js";
 import { headerReadingIds } from "../../protocol/client/session/header/header-composition.js";
+import { isPromptSectionSwitch, PROMPT_SECTION_SWITCHES } from "../../protocol/settings/prompt-sections.js";
 import { convertRetiredConfig, hasRetiredConfig, readUnconverted, withCurrentValues } from "./retired-config-tables.js";
 import { type FlywheelConfig, installedConfigSchema } from "./schema/schema.js";
 import { isPersistedSettingId, PERSISTED_SETTING_DEFINITIONS, projectSettingIdOfKey, type PersistedSettingId, type ProjectSettingId } from "./schema/setting-definitions.js";
@@ -153,6 +154,7 @@ export function decodeConfigObject(raw: UnknownObject, warnings: string[], guide
   }
   warnings.push(...buildCustomProvidersFromConfig(result.success).warnings);
   warnUnknownHeaderReadings(result.success.header, warnings, diagnostics);
+  warnUnknownPromptSections(result.success.disabled_prompt_sections, warnings, diagnostics);
   for (const { path, message } of installedConfigSections().flatMap((section) => section.ownerWarnings?.(raw[section.key]) ?? [])) {
     warnings.push(`WARNING: Config key "${displayPath(path)}": ${message}`);
     diagnostics.push({ kind: "document", reason: "unmapped-setting" });
@@ -198,6 +200,14 @@ function warnUnknownHeaderReadings(header: readonly string[], warnings: string[]
   if (unknown.length === 0) return;
   warnings.push(`WARNING: Unknown header reading: ${unknown.join(", ")}. The header skips it and flywheel.toml keeps it. Recognized readings: ${known.join(", ")}.`);
   diagnostics.push({ kind: "setting", settingId: "header", path: ["header"], reason: "unknown-entry" });
+}
+
+/** A section that a newer Flywheel names stays in the file, so it is off again when that release runs. */
+function warnUnknownPromptSections(disabled: readonly string[], warnings: string[], diagnostics: ConfigDiagnostic[]): void {
+  const unknown = disabled.filter((id) => !isPromptSectionSwitch(id));
+  if (unknown.length === 0) return;
+  warnings.push(`WARNING: Unknown section in "disabled_prompt_sections": ${unknown.join(", ")}. It turns nothing off and flywheel.toml keeps it. Recognized sections: ${PROMPT_SECTION_SWITCHES.map(({ id }) => id).join(", ")}.`);
+  diagnostics.push({ kind: "setting", settingId: "disabledPromptSections", path: ["disabled_prompt_sections"], reason: "unknown-entry" });
 }
 
 function stripInactiveRoleKeys(raw: UnknownObject, warnings: string[]): void {

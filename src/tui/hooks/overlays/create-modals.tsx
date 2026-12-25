@@ -30,6 +30,7 @@ import { createAuthProfileSelection } from "./modals/profile/auth-profile-select
 import { automaticDialogsEnabled } from "./questions/automatic-dialogs.js"
 import { createLazyController } from "./lazy-controller.js"
 import type { SessionActivationResult } from "../foreground/session-activation.js"
+import { chatRowOf } from "../state/chat-row-of.js"
 import type { SessionCreationSettlement } from "../sessions/create-session-creator.js"
 import { settingsPlace, type SettingsDestination } from "../../modals/settings/settings-destination.js"
 import { kernelModalControllers, LazyAuthModal, LazyBackgroundModal, LazyCommandPalette, LazyModalHelp, LazyModelModal, LazyProfileModal, LazySessionModal, LazySettingsModal, LazyStatusModal, LazyThemeModal } from "../../modals/lazy-modal-registry.js"
@@ -500,6 +501,11 @@ export function createModalModals(deps: ModalsDeps) {
       authProfileSelection,
       settings: deps.settings,
       projectRoot: signals.projectRoot,
+      foregroundChatId: () => {
+        const id = signals.foregroundId()
+        // A new chat stands for itself until the catalog holds its row.
+        return id === undefined ? undefined : chatRowOf(signals.sessionRow, id)?.id ?? id
+      },
       operations: deps.settingsOperations,
       updateStatus: signals.updateStatus,
       auth: signals.auth,

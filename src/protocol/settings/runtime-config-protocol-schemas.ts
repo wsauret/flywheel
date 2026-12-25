@@ -9,10 +9,21 @@ import type {
   RuntimeConfigSnapshotResult,
   RuntimeConfigView,
 } from "./runtime-config-protocol-types.js"
+import { PROMPT_SECTION_SWITCHES, type PromptSectionPreview } from "./prompt-sections.js"
 import { WriteSyntaxThemeIdSchema } from "./write-syntax-theme.js"
 
 const NonNegativeInt = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
 const ReleaseVersionSchema = Schema.String.check(Schema.makeFilter((value) => parseReleaseVersion(value)?.precedence !== undefined || "expected a release version"))
+const PromptSectionPreviewSchema: Schema.Codec<PromptSectionPreview> = Schema.Struct({
+  id: Schema.Literals(PROMPT_SECTION_SWITCHES.map(({ id }) => id)),
+  texts: Schema.Array(Schema.Struct({
+    reader: Schema.Union([Schema.Struct({ kind: Schema.Literal("chat") }), Schema.Struct({ kind: Schema.Literal("agents"), models: Schema.optionalKey(Schema.Array(Schema.String)) })]),
+    passages: Schema.Array(Schema.Struct({ on: Schema.String, off: Schema.String })),
+  })),
+  reason: Schema.optionalKey(Schema.String),
+})
+/** The answer of the `promptSections` query: one preview for each switch, in the order that Settings lists them. */
+export const PromptSectionPreviewsSchema = Schema.Array(PromptSectionPreviewSchema)
 const ConfigStatusSchema = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("valid") }),
   Schema.Struct({ kind: Schema.Literal("missing"), message: Schema.Literal("The configuration file is missing. Default values are active.") }),
@@ -22,7 +33,7 @@ const ConfigStatusSchema = Schema.Union([
 ])
 const TierConfigViewSchema = Schema.Struct({ model: Schema.optionalKey(Schema.String), effort: Schema.optionalKey(EffortSchema) })
 const RuntimeConfigValuesSchema = Schema.Struct({
-  theme: Schema.optionalKey(Schema.String), header: Schema.Array(Schema.String), headerTabs: NonNegativeInt, moduleSelection: Schema.Array(Schema.String), allowPersistentProcesses: Schema.Boolean, shellWriteGuard: Schema.Boolean, foregroundBashHoldSeconds: Schema.Int,
+  theme: Schema.optionalKey(Schema.String), header: Schema.Array(Schema.String), headerTabs: NonNegativeInt, moduleSelection: Schema.Array(Schema.String), disabledPromptSections: Schema.Array(Schema.String), allowPersistentProcesses: Schema.Boolean, shellWriteGuard: Schema.Boolean, foregroundBashHoldSeconds: Schema.Int,
   showThinking: Schema.Boolean, idleCompaction: Schema.Boolean, writeSyntaxTheme: WriteSyntaxThemeIdSchema, requireWorkflowConfirmation: Schema.Boolean, diffColors: Schema.Literals(["theme", "standard"]), compatibleRendering: Schema.Literals(["auto", "on", "off"]), webSearchProvider: Schema.Literals(["chatgpt", "exa"]),
   fontTipDismissed: Schema.Boolean, tabsHintDismissed: Schema.Boolean, proactiveCompactionThreshold: Schema.Int, autoDeleteSessionDays: NonNegativeInt, showBuild: Schema.Boolean, moduleSections: Schema.Record(Schema.String, Schema.Record(Schema.String, Schema.Union([Schema.Boolean, Schema.Array(Schema.Int)]))), autoInstall: Schema.Boolean, notificationsDesktop: Schema.Boolean,
   acknowledgedReleaseVersion: Schema.optionalKey(ReleaseVersionSchema),
@@ -34,7 +45,7 @@ const RuntimeConfigValuesSchema = Schema.Struct({
   budget: Schema.Struct({ max_invocations: NonNegativeInt, max_tokens: NonNegativeInt, max_wall_clock_minutes: NonNegativeInt }), workflow: Schema.Struct({ max_attempts: NonNegativeInt }),
 })
 const RuntimeConfigSettingIdSchema = Schema.Literals([
-  "theme", "header", "moduleSelection", "allowPersistentProcesses", "shellWriteGuard", "foregroundBashHoldSeconds", "showThinking", "idleCompaction", "writeSyntaxTheme",
+  "theme", "header", "moduleSelection", "disabledPromptSections", "allowPersistentProcesses", "shellWriteGuard", "foregroundBashHoldSeconds", "showThinking", "idleCompaction", "writeSyntaxTheme",
   "requireWorkflowConfirmation", "diffColors", "compatibleRendering", "webSearchProvider",
   "fontTipDismissed", "tabsHintDismissed", "acknowledgedReleaseVersion", "proactiveCompactionThreshold", "allowTrainingRoutes",
   "autoInstall", "notificationsDesktop", "showBuild", "autoDeleteSessionDays",
@@ -54,7 +65,7 @@ const configExpectedSchema = <S extends Schema.Top>(value: S) => Schema.Union([
 const configSettingMutationSchema = <Id extends string, S extends Schema.Top>(id: Id, value: S) => Schema.Struct({ id: Schema.Literal(id), expected: configExpectedSchema(value), desired: value })
 const moduleSettingMutationSchema = Schema.Struct({ ...configSettingMutationSchema("module", Schema.Union([Schema.Boolean, Schema.Array(Schema.Number)])).fields, section: Schema.String, key: Schema.String })
 const workspaceSettingMutationSchema = Schema.Union([
-  configSettingMutationSchema("theme", Schema.String), configSettingMutationSchema("header", Schema.Array(Schema.String)), configSettingMutationSchema("headerTabs", NonNegativeInt), configSettingMutationSchema("moduleSelection", Schema.Array(Schema.String)), configSettingMutationSchema("allowPersistentProcesses", Schema.Boolean), configSettingMutationSchema("shellWriteGuard", Schema.Boolean),
+  configSettingMutationSchema("theme", Schema.String), configSettingMutationSchema("header", Schema.Array(Schema.String)), configSettingMutationSchema("headerTabs", NonNegativeInt), configSettingMutationSchema("moduleSelection", Schema.Array(Schema.String)), configSettingMutationSchema("disabledPromptSections", Schema.Array(Schema.String)), configSettingMutationSchema("allowPersistentProcesses", Schema.Boolean), configSettingMutationSchema("shellWriteGuard", Schema.Boolean),
   configSettingMutationSchema("foregroundBashHoldSeconds", Schema.Number), configSettingMutationSchema("showThinking", Schema.Boolean), configSettingMutationSchema("showBuild", Schema.Boolean), configSettingMutationSchema("idleCompaction", Schema.Boolean), configSettingMutationSchema("writeSyntaxTheme", WriteSyntaxThemeIdSchema),
   configSettingMutationSchema("requireWorkflowConfirmation", Schema.Boolean), configSettingMutationSchema("diffColors", Schema.Literals(["theme", "standard"])), configSettingMutationSchema("compatibleRendering", Schema.Literals(["auto", "on", "off"])),
   configSettingMutationSchema("webSearchProvider", Schema.Literals(["chatgpt", "exa"])), configSettingMutationSchema("fontTipDismissed", Schema.Boolean), configSettingMutationSchema("tabsHintDismissed", Schema.Boolean),

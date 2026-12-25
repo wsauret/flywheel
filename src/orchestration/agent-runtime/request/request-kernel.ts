@@ -96,6 +96,9 @@ export interface KernelRequestFacts {
   /** The agent types turned off for the tree's shared text: the tree's captured value for a tree-hosted request, else
    *  the request's configuration (`SharedTreeCapture`). */
   readonly treeDisabledTypes: readonly string[];
+  /** The sections of the built-in instructions that are off: the tree's captured selection for a tree-hosted request,
+   *  else the one that the run's current turn took (`SharedTreeCapture`). */
+  readonly promptSectionsOff: readonly string[];
   /** The definitions this request advertises and executes, read once when the request is planned. */
   readonly definitions: ProjectDefinitionRegistryRevision;
   /** Absent for a capability plan, which plans the run's tools with no model route (`planRunCapabilities`). */
@@ -158,7 +161,8 @@ export function requestKernel(run: KernelRunFacts, request: KernelRequestFacts):
     ...(request.fileEditContract ? { fileEditContract: request.fileEditContract } : {}),
     capabilities: { available },
     definitionAvailability: { tree, live },
-    treeCapabilities: treeCapabilityCheck(request.moduleSnapshot, tree, contributedToolIdentities(request.moduleSnapshot)),
+    treeCapabilities: treeCapabilityCheck(request.moduleSnapshot, tree, contributedToolIdentities(request.moduleSnapshot), request.promptSectionsOff),
+    promptSectionsOff: request.promptSectionsOff,
     skills: definitions.skills,
     ...(run.onSkillLoad ? { onSkillLoad: run.onSkillLoad } : {}),
     ...(surfaces.externalSkillChildGrant ? { externalSkillChildGrant: surfaces.externalSkillChildGrant } : {}),

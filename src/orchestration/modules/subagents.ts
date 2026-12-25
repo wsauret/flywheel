@@ -1,6 +1,6 @@
 import { migrateCompletions, migrateRunRecords } from "./subagents/migrations/run-records.js"
 import { subagentTasks } from "./subagents/agent-tasks.js"
-import { renderSubagentRoster } from "./subagents/execution/prompts.js"
+import { SUBAGENT_ROSTER_SECTION, subagentRosterRuns } from "./subagents/execution/prompts.js"
 import { scopedAgentRegistry } from "./subagents/execution/dispatch/dispatch-configuration.js"
 import { readChildExecutionMetrics } from "./subagents/history/efficiency.js"
 import { SubagentRunFactSchemas } from "./subagents/facts.js"
@@ -36,7 +36,7 @@ import { moduleProtocol, type ModuleProtocolRuntime, type ModuleProtocolServices
 import { subagentsProtocol } from "../../protocol/modules/subagents.js"
 import type { DefinitionAvailabilitySnapshot } from "../config/policy/definition-availability.js"
 import type { AgentDefinition } from "../../infra/definitions/agent-definition.js"
-import type { CapabilityCheck } from "../../infra/definitions/capability-text.js"
+import { runsText, type CapabilityCheck, type SectionRun } from "../../infra/definitions/capability-text.js"
 import { disabledTypesOf, subagentsConfigSection } from "./subagents/config.js"
 import { resumeWithinDeadline, type ResumeAnswer } from "../session/control/resume-deadline.js"
 
@@ -131,8 +131,8 @@ function rosterAgents(agents: ReadonlyMap<string, AgentDefinition>, has: Capabil
 }
 
 /** The catalog of the personas that `kernel`'s agent may dispatch. */
-function roster(kernel: KernelToolDeps, capabilities: CapabilityCheck): string {
-  return renderSubagentRoster(rosterAgents(scopedAgentRegistry(kernel.personas ?? new Map(), kernel.allowedSubagentTypes), capabilities), capabilities, kernel.unattendedTree === true)
+function roster(kernel: KernelToolDeps, capabilities: CapabilityCheck): readonly SectionRun[] {
+  return subagentRosterRuns(rosterAgents(scopedAgentRegistry(kernel.personas ?? new Map(), kernel.allowedSubagentTypes), capabilities), capabilities, kernel.unattendedTree === true)
 }
 
 /** Capabilities a child dispatch requires: this module and its dependencies. */
@@ -246,7 +246,7 @@ const subagent = {
           ? createSubagentTool(runtime.toolDeps(kernel.servingModel, kernel.definitionAvailability.live), kernel.treeCapabilities, unattendedChat)
           : subagentToolWith(planRunsNoTool, kernel.treeCapabilities, unattendedChat)
         // The catalog is this agent's own, so it belongs to the contract that its call reads, never to the tool bytes.
-        return { tool: { ...tool, contractReference: () => roster(kernel, kernel.treeCapabilities) } }
+        return { tool: { ...tool, contractReference: () => runsText(roster(kernel, kernel.treeCapabilities)) } }
       },
     },
     "subagent.script": {
@@ -326,7 +326,8 @@ export const subagentsModule = {
     // session tier and the dispatch tool's bytes stay shared (ARCH-CONTEXT-018). A
     // short-form dispatch tool, which every agent below the root of an attended tree
     // gets, carries it in its contract instead (ARCH-CONTEXT-039).
-    { domain: "promptFragments", id: "subagent-roster", value: {
+    { domain: "promptSections", id: SUBAGENT_ROSTER_SECTION, value: { name: "Subagents", description: "Which agents the chat can start, and when to use each one.", because: "It goes away with the Subagents switch in Agents & workflows." } },
+    { domain: "promptFragments", id: SUBAGENT_ROSTER_SECTION, value: {
       order: 0,
       render: ({ kernel, tools, capabilities }) => {
         const tool = tools.get("subagent")

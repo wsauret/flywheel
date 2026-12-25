@@ -1,4 +1,4 @@
-import type { CapabilityCheck } from "../../../../infra/definitions/capability-text.js";
+import { publishes, type CapabilityCheck } from "../../../../infra/definitions/capability-text.js";
 import type { SessionIdentity } from "../../../session/control/messaging/session-messaging.js";
 
 const KIND_NAMES = {
@@ -34,7 +34,7 @@ export function renderSessionIdentity(identity: SessionIdentity, has: Capability
       "- Reply to the session that asked you before you end your turn, after you ask the person if you need them first.",
       `- A completion notice ends the open questions of the session that it reports.${has("workflow") ? " A workflow completion is not a reply from one of its agents." : ""}`,
       "- Other root chats do separate work for the same person. Message one only when your person asks you to, when you need a fact that only that chat has, or when a check fails in a file that it owns. For a failed check, send one message without wait with the file, the check, and the exact error, and ask nothing. Then treat failures in that file as not yours, and do not wait for or ask about the fix.",
-      `- Answer questions about ${has("bash") ? "commits, publication, integration, or progress" : "progress"} from your own state and tools. Answer another root chat once${has("bash") ? ", say that each chat publishes its own work," : ""} and do not take on work for it. Never ask another chat to answer your person for you.`,
+      `- Answer questions about ${publishes(has) ? "commits, publication, integration, or progress" : "progress"} from your own state and tools. Answer another root chat once${publishes(has) ? ", say that each chat publishes its own work," : ""} and do not take on work for it. Never ask another chat to answer your person for you.`,
       "- When your person writes to you, stop any exchange with another root chat that they did not ask for.",
     ].join("\n"),
   ].join("\n\n");

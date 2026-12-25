@@ -7,7 +7,7 @@ import type { AgentOptions } from "../../../../../src/orchestration/agent-runtim
 import { SESSION_TITLE_PURPOSE } from "../../../../../src/orchestration/agent-runtime/session-title-generation.js"
 import type { ProviderSession } from "../../../../../src/orchestration/agent-runtime/request/provider-runtime-cache.js"
 import type { Claim } from "../../../../../src/orchestration/agent-runtime/llm/types.js"
-import type { RequestPreparer } from "../../../../../src/orchestration/agent-runtime/loop/turn/request-preparation.js"
+import type { RequestPreparer } from "../../../../../src/orchestration/agent-runtime/loop/turn/preparation/request-preparation.js"
 import { composeFirstPartyModules } from "../../../../../src/orchestration/module-contract/module-composition.js"
 import { testDirectories } from "../../../../helpers/directories.js"
 import { countStateRequests } from "../../../../helpers/state-requests.js"

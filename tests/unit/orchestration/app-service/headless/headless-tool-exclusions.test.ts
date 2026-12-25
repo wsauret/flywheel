@@ -4,7 +4,7 @@ import { composeFirstPartyModules } from "../../../../../src/orchestration/modul
 import { NO_MODULE_RUNTIMES } from "../../../../../src/infra/definitions/modules/module-runtime.js";
 import type { RuntimeTool } from "../../../../../src/orchestration/agent-runtime/tools/types.js";
 import { testKernelToolDeps } from "../../../../helpers/request-tool-surface.js";
-import { promptCapabilities } from "../../../../helpers/prompt-capabilities.js";
+import { fragmentText, promptCapabilities } from "../../../../helpers/prompt-capabilities.js";
 
 describe("headless tool exclusions", () => {
   test.each([
@@ -36,9 +36,9 @@ describe("headless tool exclusions", () => {
         name: entry.value.name, action: entry.value.declaration.action, description: "", inputSchema: { type: "object" },
         isConcurrencySafe: true, execute: async () => { throw new Error("Rendering must not execute tools"); },
       }]] : []));
-      const rendered = await fragment.value.render({
+      const rendered = fragmentText(await fragment.value.render({
         kernel: testKernelToolDeps({ moduleSnapshot: composition }), modules: NO_MODULE_RUNTIMES, tools, memorySnapshot: null, capabilities: promptCapabilities([...tools.values()]),
-      });
+      }));
       if (disabledTools.length === 0) expect(rendered).toContain("# Subagents");
       else expect(rendered).toBeUndefined();
     }

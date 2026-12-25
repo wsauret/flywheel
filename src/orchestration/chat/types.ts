@@ -50,9 +50,11 @@ export interface ChatSessionDeps {
   personas: ReadonlyMap<string, AgentDefinition>
   createAgent: AgentFactory
   /** Prepares the next request of the session's chat and its hosts for their pre-starts (`SessionEngines`). */
-  prepareRequest: import("../agent-runtime/loop/turn/request-preparation.js").RequestPreparer
+  prepareRequest: import("../agent-runtime/loop/turn/preparation/request-preparation.js").RequestPreparer
   /** Answers the agent check of the chat's next request for `ChatRunner.capabilities`. */
-  planCapabilities: import("../agent-runtime/loop/turn/request-preparation.js").CapabilityPlanner
+  planCapabilities: import("../agent-runtime/loop/turn/preparation/request-preparation.js").CapabilityPlanner
+  /** Reads what each switch of the built-in instructions changes for `ChatRunner.promptSections`. */
+  previewPromptSections: import("../agent-runtime/loop/turn/preparation/request-preparation.js").PromptSectionPreviewer
   createLLMClient: LLMClientFactory
   captureProviderConnection: import("../agent-runtime/request/model-runtime-capture.js").CaptureProviderConnection
   onNotification?: AgentOptions["onNotification"]

@@ -275,6 +275,11 @@ export function createFlywheelAppService(deps: FlywheelAppServiceDeps): Flywheel
       case "fontStatus": throw new Error(ACCOUNT_FONT_ONLY)
       case "moduleSnapshot": return { capabilities: deps.capabilities.view(), snapshotPosition: bus.snapshotPosition({ kind: "cursor", cursor: capabilitiesCursor() }) }
       case "configSnapshot": return { config: deps.config.view(), snapshotPosition: bus.snapshotPosition({ kind: "cursor", cursor: runtimeConfigCursor() }) }
+      case "promptSections": {
+        // A client can ask before its activation of the chat settles, or after another client closed the chat.
+        if (!deps.projection.hasLiveSession(request.sessionId) && !await deps.runtimeSupervisor.activateSession(request.sessionId)) throw new Error(`Session ${request.sessionId} is no longer available`)
+        return (await deps.runtimeSupervisor.ensureChatRunner(request.sessionId)).promptSections()
+      }
       case "gitAiAttributionSnapshot": return { status: deps.gitAiAttribution.view(), snapshotPosition: bus.snapshotPosition({ kind: "cursor", cursor: gitAiAttributionCursor() }) }
       case "gitSnapshot": throw new Error("Git directories are held through the account service, never through a project executor")
       case "commandUsageSnapshot": return { usage: deps.commandUsage.view(), snapshotPosition: bus.snapshotPosition({ kind: "cursor", cursor: commandUsageCursor() }) }

@@ -48,7 +48,7 @@ import {
 } from "../auth/model-assignment-protocol-schemas.js"
 import { FrontendOutputBlockSchema, QuestionBlockSchema, HydratedOutputGroupChildrenBatchSchema, HydratedOutputRangeSchema, HydratedOutputBlockBodySchema, OutputGroupChildrenRequestSchema, OutputRangeRequestSchema, OutputBlockBodyRequestSchema, TranscriptSearchRequestSchema, TranscriptSearchResultSchema, TranscriptFindRequestSchema, TranscriptFindResultSchema, ChatSearchRequestSchema, ChatSearchResultSchema, ProjectFilesRequestSchema, ProjectFilesResultSchema } from "../transcript/transcript-protocol-schemas.js"
 import { ProviderModelViewSchema, RuntimeDeselectAllProviderModelsMutationSchema, RuntimeProviderModelsQuerySchema, RuntimeRecheckProviderModelsMutationSchema, RuntimeSetProviderAutoEnableNewModelsMutationSchema, RuntimeSetProviderFreeRoutesMutationSchema, RuntimeSetProviderModelMutationSchema } from "../auth/provider-model-preference-protocol-schemas.js"
-import { RuntimeConfigMutationSchema, RuntimeConfigPatchPayloadSchema, RuntimeConfigSnapshotResultSchema } from "../settings/runtime-config-protocol-schemas.js"
+import { PromptSectionPreviewsSchema, RuntimeConfigMutationSchema, RuntimeConfigPatchPayloadSchema, RuntimeConfigSnapshotResultSchema } from "../settings/runtime-config-protocol-schemas.js"
 import { GitAiAttributionPatchPayloadSchema, RuntimeGitAiAttributionSnapshotResultSchema } from "../git/git-ai-attribution-protocol-schemas.js"
 import { GitPatchPayloadSchema, RuntimeGitSnapshotResultSchema } from "../git/git-protocol-schemas.js"
 import { CommandUsagePatchPayloadSchema, CommandUsageRecordMutationSchema, RuntimeCommandUsageSnapshotResultSchema } from "../commands/command-usage-protocol-schemas.js"
@@ -429,6 +429,7 @@ export const RuntimeQuerySchema: Schema.Codec<RuntimeQuery> = Schema.Union([
   exactStruct(Schema.Struct({ type: Schema.Literal("fontStatus") })),
   Schema.Struct({ type: Schema.Literal("moduleSnapshot") }),
   Schema.Struct({ type: Schema.Literal("configSnapshot") }),
+  Schema.Struct({ type: Schema.Literal("promptSections"), sessionId: Schema.String }),
   Schema.Struct({ type: Schema.Literal("gitAiAttributionSnapshot") }),
   Schema.Struct({ type: Schema.Literal("gitSnapshot") }),
   Schema.Struct({ type: Schema.Literal("commandUsageSnapshot") }),
@@ -558,6 +559,7 @@ const RUNTIME_QUERY_RESULT_SCHEMAS = {
   serverSuggestion: Schema.Struct({ address: Schema.NullOr(Schema.String) }),
   updateSnapshot: RuntimeUpdateSnapshotResultSchema, restartReadiness: RuntimeRestartReadinessSchema, moduleSnapshot: RuntimeModuleSnapshotResultSchema, configSnapshot: RuntimeConfigSnapshotResultSchema,
   fontStatus: Schema.Struct({ installed: Schema.Boolean, installable: Schema.Boolean, message: Schema.NonEmptyString }),
+  promptSections: PromptSectionPreviewsSchema,
   gitAiAttributionSnapshot: RuntimeGitAiAttributionSnapshotResultSchema, gitSnapshot: RuntimeGitSnapshotResultSchema,
   commandUsageSnapshot: RuntimeCommandUsageSnapshotResultSchema,
   sessionDetail: RuntimeSessionDetailResultSchema, recallQueuedMessage: Schema.NullOr(ProtocolChatInputSchema), commandCatalog: RuntimeCommandCatalogResultSchema,
@@ -586,7 +588,7 @@ export const RUNTIME_READ_DOMAINS = {
   outputRange: [], outputGroupChildren: [], outputBlockBody: [], transcriptSearch: [], transcriptFind: [], chatSearch: [], projectFiles: [],
   mutationFiles: [], mutationPatchWindow: [],
   authProfileDeletionPreview: [], serverSuggestion: [], sessionDetail: [], recallQueuedMessage: [], modelAssignments: [], modelOptions: [], effortOptions: [], modelRoles: [], "provider_models.query": [],
-  sessionModelPlan: [], chatSettlement: [], restartReadiness: [], fontStatus: [], questionImage: [],
+  sessionModelPlan: [], chatSettlement: [], promptSections: [], restartReadiness: [], fontStatus: [], questionImage: [],
   ...protocolQueryTable(PROTOCOL_MODULE_READS, (read) => PROTOCOL_MODULE_DOMAINS.filter((domain) => domain.snapshot.query === read.query).map((domain) => domain.domain)),
 } satisfies { readonly [Type in RuntimeQuery["type"]]: readonly RuntimeUiDomain[] }
 

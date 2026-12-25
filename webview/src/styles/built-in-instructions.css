@@ -1,0 +1,73 @@
+/* The built-in instructions: nine switches, and the text of the highlighted one.
+   There is one preview, and this file alone decides where it stands. On a narrow
+   container the list dissolves, and `order` puts the preview under the tapped
+   row. On a wide one the list and the preview are two panes that scroll apart. */
+
+.instructions { display: flex; flex-direction: column; }
+.instructions-list { display: contents; }
+.instructions-row { padding-block: 0; }
+/* The name is the row's target up to the switch, for a thumb too. */
+.instructions-name {
+  min-height: 44px;
+  justify-content: center;
+  padding: 7px 0;
+  background: transparent;
+  color: inherit;
+  font-size: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.instructions-row.tapped { background: var(--fw-list-active-bg); }
+
+.instructions-preview {
+  display: none;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--fw-code-bg);
+  border: 1px solid var(--fw-hairline);
+  border-radius: var(--fw-radius);
+}
+/* The box has one height for every text, so the rows under it never move while a text is read. */
+.instructions-preview.tapped { display: flex; height: min(18rem, 45cqh); margin-block: var(--fw-s1) var(--fw-s2); }
+.instructions-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--fw-s2);
+  padding: var(--fw-s2) var(--fw-s3);
+  border-bottom: 1px solid var(--fw-hairline);
+  font-size: var(--fw-text-sm);
+}
+.instructions-head > .sheet-row-detail { font-variant-numeric: tabular-nums; }
+.instructions-text {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--fw-s3);
+  font-size: var(--fw-text-sm);
+  line-height: var(--fw-leading);
+  user-select: text;
+}
+.instructions-text > div { display: flex; flex-direction: column; align-items: start; gap: var(--fw-s3); }
+/* The text as it is sent, with its own lines and indents. */
+.instructions-passage { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.instructions-remark { margin: 0; color: var(--fw-fg-muted); font-size: var(--fw-text-xs); font-weight: 600; }
+.instructions-replacement { padding-inline-start: var(--fw-s3); border-inline-start: 2px solid var(--fw-warning); }
+
+.sheet-footer:has(> .instructions-note) { flex: none; }
+.instructions-note { flex: 1 1 auto; align-self: center; color: var(--fw-fg-muted); font-size: var(--fw-text-xs); }
+.instructions-note + button { flex: none; }
+.instructions-note + [aria-disabled="true"] { cursor: default; opacity: 0.4; }
+
+@container client (min-width: 40rem) {
+  .sheet-body:has(.instructions) { overflow: hidden; }
+  .sheet-body:has(.instructions) > div { height: 100%; }
+  .instructions { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: var(--fw-s3); height: 100%; }
+  .instructions-list { display: flex; flex-direction: column; min-height: 0; overflow-y: auto; }
+  /* Two lines for each one, so a row keeps its height when it says why it is off. */
+  .instructions-row .sheet-row-detail { min-height: 2lh; }
+  .instructions-row.tapped { background: transparent; }
+  .instructions-row.shown { background: var(--fw-list-active-bg); }
+  .instructions-preview, .instructions-preview.tapped { display: flex; height: auto; margin-block: 0; }
+}

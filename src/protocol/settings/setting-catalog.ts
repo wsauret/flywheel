@@ -1,4 +1,5 @@
 import { KERNEL_COMMAND_NAMES, SETTINGS_COMMAND_ALIASES } from "../commands/command-names.js"
+import { PROMPT_SECTION_SWITCHES } from "./prompt-sections.js"
 import type { ModuleConfigSettingControl, ModuleProtocolRow, ModuleProviderSetting } from "../runtime/module-protocol-types.js"
 
 /** Where a setting goes (ARCH-PROTOCOL-066, PI-INTERACTION-081, PI-INTERACTION-204).
@@ -121,6 +122,7 @@ const ROWS = {
   "auto-delete-session-days": { setting: "autoDeleteSessionDays", topic: "Chats & storage", shortcutRank: 130, keywords: "retention cleanup old sessions", label: "Auto-delete unused chats", description: "Permanently delete chats after N inactive days. 0 turns it off.", control: "number", scope: "project" },
   "capability-preset": { topic: "Presets & reset", shortcutRank: 140, label: "Capabilities preset", description: "Minimal turns every module off. Full turns the defaults on.", control: "choice", scope: "account" },
   "workflow-mode": { topic: "Agents & workflows", shortcutRank: 150, label: "Workflow mode", description: "Whether agents may launch workflows, and whether they ask first.", control: "choice", scope: "account" },
+  "disabled-prompt-sections": { topic: "Agents & workflows", keywords: `prompt sections ${PROMPT_SECTION_SWITCHES.map(({ name }) => name).join(" ")}`, label: "Built-in instructions", description: "Turn off sections of the instructions that Flywheel gives its agents.", control: "screen", scope: "account", setting: "disabledPromptSections" },
   "allow-persistent-processes": { topic: "Tools & permissions", shortcutRank: 180, keywords: "background server", label: "Allow persistent processes", description: "Let selected processes outlive Flywheel; you must stop them.", control: "switch", scope: "account", setting: "allowPersistentProcesses" },
   "shell-write-guard": { topic: "Tools & permissions", shortcutRank: 170, keywords: "shell permissions", optionFor: "module-switch:bash", label: "Restrict Bash writes", description: "Refuse Bash commands that write outside the project.", control: "switch", scope: "account", setting: "shellWriteGuard" },
   "web-search-provider": { topic: "Tools & permissions", shortcutRank: 200, keywords: "backend", optionFor: "module-switch:web", label: "Web search provider", description: "The first web retrieval provider Flywheel tries.", control: "choice", scope: "account", setting: "webSearchProvider" },

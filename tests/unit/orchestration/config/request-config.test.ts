@@ -31,6 +31,7 @@ describe("runtime config request capture", () => {
       providerSettings: {},
       allowPersistentProcesses: source.config.allow_persistent_processes,
       shellWriteGuard: source.config.shell_write_guard,
+      disabledPromptSections: source.config.disabled_prompt_sections,
       profileRoles: {},
       gitAiAttribution: false,
       allowTrainingRoutes: false,

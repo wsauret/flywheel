@@ -46,6 +46,7 @@ const standardControls: AuthoredCopy[] = [
   ...MODAL_CONTROL_COPY.background.map((text) => ["background", text] as const),
   ...MODAL_CONTROL_COPY.commands.map((text) => ["commands", text] as const),
   ...Object.values(MODAL_CONTROL_COPY.header).map((text) => ["header", text] as const),
+  ...MODAL_CONTROL_COPY.instructions.map((text) => ["instructions", text] as const),
   ...MODAL_CONTROL_COPY.help.map((text) => ["help", text] as const),
   ...MODAL_CONTROL_COPY.profile.map((text) => ["profile", text] as const),
   ...Object.values(MODAL_CONTROL_COPY.settings).map((text) => ["settings", text] as const),

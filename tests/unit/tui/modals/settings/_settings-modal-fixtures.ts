@@ -1,5 +1,6 @@
 import { mock } from "bun:test"
 import type { ModuleSettingsRow, ModuleRowAction } from "../../../../../src/protocol/protocol-module.js"
+import type { PromptSectionPreview } from "../../../../../src/protocol/settings/prompt-sections.js"
 import { createSignal } from "solid-js"
 import { createModalStack } from "../../../../../src/tui/components/modal-stack.js"
 import { testDirectories } from "../../../../helpers/directories.js"
@@ -173,7 +174,7 @@ export function moduleRuntime(options: {
 
 export function configValues(overrides: Partial<RuntimeConfigValues> = {}): RuntimeConfigValues {
   return {
-    theme: "flywheel", header: [], headerTabs: 1, moduleSelection: [], allowPersistentProcesses: false, foregroundBashHoldSeconds: 2,
+    theme: "flywheel", header: [], headerTabs: 1, disabledPromptSections: [], moduleSelection: [], allowPersistentProcesses: false, foregroundBashHoldSeconds: 2,
     showThinking: true, idleCompaction: true, shellWriteGuard: true, autoDeleteSessionDays: 0, writeSyntaxTheme: "nord", requireWorkflowConfirmation: true,
     diffColors: "theme", compatibleRendering: "auto", webSearchProvider: "chatgpt",
     fontTipDismissed: false, tabsHintDismissed: false, proactiveCompactionThreshold: 500_000, showBuild: false,
@@ -199,6 +200,8 @@ export function createModal(options: {
   configStatus?: RuntimeConfigView["status"]
   configWarnings?: RuntimeConfigView["warnings"]
   configDiagnostics?: RuntimeConfigView["diagnostics"]
+  /** What each switch of the built-in instructions changes for the chat in front. */
+  promptSections?: readonly PromptSectionPreview[]
   /** The Settings rows the modules contribute. */
   moduleRows?: readonly ModuleSettingsRow[]
 } = {}) {
@@ -238,7 +241,9 @@ export function createModal(options: {
     subscriptionSpendConsent: { kind: "available", profileId: "default", usageGeneration: 0, authorityIncarnation: "test-authority", authorityRevision: 0, accounts: [] },
   }
   const [auth, publishAuth] = createSignal<RuntimeAuthView | undefined>(initialAuth)
-  const [foregroundSessionId] = createSignal(options.foregroundSessionId)
+  const lanes = fakeLanes()
+  const promptSections = mock(async (_query: { readonly sessionId: string }) => options.promptSections ?? [])
+  const [foregroundSessionId, setForegroundSessionId] = createSignal(options.foregroundSessionId)
   const [gitAiAttributionStatus] = createSignal({ kind: "available" as const })
   const dispatch = mock(async (command: RuntimeAuthProfileMutation): Promise<RuntimeAuthProfileMutationResult> => {
     if (command.type === "auth.profile.create") return { id: command.displayName }
@@ -316,6 +321,7 @@ export function createModal(options: {
     showToast,
     settings,
     projectRoot: () => "/work/tidewater",
+    foregroundChatId: foregroundSessionId,
     operations: settingsOperations,
     currentThemeName: () => "flywheel",
     openThemeModal,
@@ -326,14 +332,14 @@ export function createModal(options: {
     activateModuleRow,
     updateStatus,
     auth,
-    appService: { dispatch: authProfiles, query: runtimeQuery({ authProfileDeletionPreview: query }) },
+    appService: { dispatch: authProfiles, query: runtimeQuery({ authProfileDeletionPreview: query, promptSections }), onLane: lanes.onLane },
     authProfileSelection,
     setUpdateAutoInstall,
     capabilities: runtime.capabilities,
     gitAiAttributionStatus,
   })
   tree.bindRoot({ open: modal.openSettingsModal, isOpen: modal.settingsModalOpen })
-  return { modal, modals, profileModal, showToast, settings, runtime, activateModuleRow, openThemeModal, openAuthModal, openModelsModal, openSettingsDestination, openSessionsModal, openStatusModal, setUpdateAutoInstall, publishUpdateStatus, publishAuth, dispatch, query, configDispatch, publishConfig }
+  return { lanes, promptSections, setForegroundSessionId, modal, modals, profileModal, showToast, settings, runtime, activateModuleRow, openThemeModal, openAuthModal, openModelsModal, openSettingsDestination, openSessionsModal, openStatusModal, setUpdateAutoInstall, publishUpdateStatus, publishAuth, dispatch, query, configDispatch, publishConfig }
 }
 
 function flattenRows(modal: SettingsModalHook): readonly SettingsRow[] {

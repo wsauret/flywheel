@@ -4,6 +4,7 @@ import type { ChatSubmissions } from "../../../protocol/client/chat/chat-submiss
 import type { ChatInputLike } from "../../../infra/substrate/events/chat-input.js"
 import type { ComposerHandle } from "../../components/composer/composer-types.js"
 import { mergeInputIntoDraft, type DraftCache } from "../../components/composer/create-draft-cache.js"
+import { chatRowOf } from "../state/chat-row-of.js"
 import { onCleanup } from "solid-js"
 
 /** Binds claimed and locally refused child input to the terminal's existing
@@ -36,8 +37,7 @@ export function createTerminalComposerReturns(deps: {
   return {
     ...claims,
     returnDraft(sourceSessionId: string, input: ChatInputLike): void {
-      let row = deps.row(sourceSessionId)
-      while (row && row.kind !== "chat") row = row.parentSessionId ? deps.row(row.parentSessionId) : undefined
+      const row = chatRowOf(deps.row, sourceSessionId)
       if (row) append(row.id, input)
     },
   }

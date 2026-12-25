@@ -53,7 +53,7 @@ export function mountCapabilityPreset(sheet: "settings" | "capabilities") {
       capabilities: current, moduleIds: initialModuleIds, capabilitiesOn: 1, capabilitiesTotal: 2, capabilityPreset: "custom",
       workflowMode: "off", persistentProcesses: current.persistentProcesses, moduleSettings: [],
       compactionThreshold: 50_000, idleCompaction: true, shellWriteGuard: true, autoDeleteSessionDays: 0, webSearchProvider: "chatgpt",
-      header: [], headerTabs: 1, showThinking: true, showBuild: false, writeSyntaxTheme: "nord", diffColors: "theme", compatibleRendering: "auto", fontTipDismissed: false,
+      header: [], headerTabs: 1, disabledPromptSections: [], showThinking: true, showBuild: false, writeSyntaxTheme: "nord", diffColors: "theme", compatibleRendering: "auto", fontTipDismissed: false,
       profileId: "default", providerSettings: [], gitAiAttribution: false, allowTrainingRoutes: false, problems: [],
       profile: { displayName: "Default", count: 1 }, configProblems: [],
       seatSlot: { kind: "role", roleId: "chat" }, seatEfforts: [],

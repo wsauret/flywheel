@@ -12,5 +12,5 @@ it("includes the experiment fragment once in the session tier only for an active
 
   const active = { ...options, moduleFragments: [{ id: "experiments-active", text: activeFragment }] }
   expect(renderSystemPrompt(buildSystemPrompt(active)).split(activeFragment)).toHaveLength(2)
-  expect(buildSystemPromptParts(active)).toContainEqual({ label: "experiments-active", text: activeFragment, tier: "session", change: "replace" })
+  expect(buildSystemPromptParts(active)).toContainEqual({ label: "experiments-active", text: activeFragment, tier: "session", change: "replace", runs: [{ section: "experiments-active", text: activeFragment }] })
 })

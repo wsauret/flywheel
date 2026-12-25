@@ -50,6 +50,7 @@ function lifecycleStub(): ChatPorts {
     backgroundTasks: createBackgroundWorkRegistry({ kind: "chat", enqueueNotification: () => {}, onChange: () => {} }),
     hold: async () => NO_MODULE_RUNTIMES,
     capabilities: async () => () => true,
+    promptSections: async () => [],
     turnState: "active",
     enqueueInput(_input: ChatInputLike) {},
     deliverHeldMessage: async () => { throw new Error("unused") },

@@ -6,6 +6,7 @@ import { moduleProtocolRows, type FirstPartyModuleComposition } from "../../../.
 import { DEVELOPMENT_MODULES } from "../../../../src/orchestration/development-modules.js";
 import { MODULE_IDS, MODULE_PRESETS } from "../../../../src/protocol/runtime/module-ids.js";
 import { searchSettings, settingSections, settingShortcuts, type SettingTopic } from "../../../../src/protocol/settings/setting-catalog.js";
+import { PROMPT_SECTION_SWITCHES } from "../../../../src/protocol/settings/prompt-sections.js";
 import { settingScopeMark } from "../../../../src/protocol/client/format.js";
 import { moduleRows } from "../../../../src/protocol/modules.js";
 import { moduleDomainReader } from "../../../../src/protocol/client/modules/module-domain.js";
@@ -34,7 +35,7 @@ import { inMemoryEventReader } from "../../../helpers/in-memory-event-reader.js"
 import { asAsyncEventReadSurface } from "../../../../src/infra/substrate/store/event-store-types.js";
 import { unusedSessionMessaging } from "../../../helpers/child-session-control.js";
 import { asRecord } from "../../../../src/infra/guards/record.js";
-import { promptCapabilities } from "../../../helpers/prompt-capabilities.js";
+import { fragmentText, promptCapabilities } from "../../../helpers/prompt-capabilities.js";
 import { discardingSessionFactWriter } from "../../../helpers/event-writer-doubles.js";
 // Every module a source run composes: the shipped catalog plus the one the
 // source entry installs, so the development module's off-surface is held too.
@@ -295,6 +296,7 @@ describe("catalog-exhaustive complete-off behavior", () => {
         "Active profile", "Models", "Models", "Models", "Available models", "Available models", "Remote access pairing",
       ]);
       for (const term of ["/header", "/statusline", "widgets", "status line"]) expect(search(term)[0]).toBe("Header");
+      for (const { name } of PROMPT_SECTION_SWITCHES) expect(search(name)[0]).toBe("Built-in instructions");
       expect(search("files")[0]).toBe("File tools");
       expect(search("rename profile")[0]).toBe("Manage profiles");
       expect(search("Home")).toContain("Available models");
@@ -446,7 +448,8 @@ describe("catalog-exhaustive complete-off behavior", () => {
       const plan = await planToolExposure({ kernel, modules, registry: toolRegistryFromComposition(composition) });
       const source = asRecord(asRecord(plan.tools.get("workflow")?.inputSchema.properties)?.source);
       const fragments = await Promise.all(composition.contributions.flatMap((contribution) => contribution.domain === "promptFragments" ? [contribution.value] : [])
-        .map((fragment) => fragment.render({ kernel, modules, tools: plan.tools, memorySnapshot: "", capabilities: promptCapabilities([...plan.tools.values()]) })));
+        .map((fragment) => fragment.render({ kernel, modules, tools: plan.tools, memorySnapshot: "", capabilities: promptCapabilities([...plan.tools.values()]) })))
+        .then((rendered) => rendered.map(fragmentText));
       const orchestration = fragments.find((text) => text?.startsWith("# Orchestrating with workflows"));
       if (orchestration) {
         expect(orchestration).toContain("Start independent units of work at the same time.");

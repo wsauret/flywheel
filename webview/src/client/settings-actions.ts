@@ -11,6 +11,7 @@ import { RESET_POLICIES_PENDING, RESET_PROFILE_CHANGED, prepareSettingsReset } f
 import { stepWorkflowsMode, workflowModeUnavailableReason } from "../../../src/protocol/client/capabilities.js"
 import { autoInstallCopy, persistentProcessesCopy } from "../../../src/protocol/client/runtime/copy/runtime-policy-copy.js"
 import { changeHeaderChoice, type HeaderChange } from "../../../src/protocol/client/session/header/header-choice.js"
+import { changePromptSections, type PromptSectionChange } from "../../../src/protocol/settings/prompt-sections.js"
 import { actionKey } from "./action-key.js"
 
 /** The settings the client changes in place, without a picker.
@@ -42,6 +43,7 @@ export type InlineSettingAction =
   | { readonly kind: "set-diff-colors"; readonly mode: "theme" | "standard" }
   | { readonly kind: "change-header"; readonly change: HeaderChange }
   | { readonly kind: "set-header-tabs"; readonly count: number }
+  | { readonly kind: "change-prompt-sections"; readonly change: PromptSectionChange }
   | { readonly kind: "set-web-search"; readonly provider: "chatgpt" | "exa" }
   | { readonly kind: "set-provider-setting"; readonly profileId: string; readonly setting: PanelProviderSetting; readonly value: number }
   | { readonly kind: "set-module-number-list"; readonly setting: Extract<PanelModuleSetting, { readonly control: "config-number-list" }>; readonly value: readonly number[] }
@@ -63,7 +65,7 @@ export type SettingId =
   | "show-build" | "write-syntax-theme" | "diff-colors" | "git-attribution" | "training-routes" | "project-profile" | "reset" | "preset"
   | "idle-compaction" | "compatible-rendering"
   | "shell-write-guard"
-  | "auto-delete-session-days" | "header" | "header-tabs"
+  | "auto-delete-session-days" | "header" | "header-tabs" | "prompt-sections"
   | `provider-setting:${string}:${string}` | `module-setting:${string}` | `module:${string}`
 
 export function providerSettingId(setting: Pick<PanelProviderSetting, "providerId" | "key">): SettingId {
@@ -110,6 +112,7 @@ export function settingTarget(action: InlineSettingAction): SettingId {
     case "set-diff-colors": return "diff-colors"
     case "change-header": return "header"
     case "set-header-tabs": return "header-tabs"
+    case "change-prompt-sections": return "prompt-sections"
     case "set-provider-setting": return providerSettingId(action.setting)
     case "set-module-number-list":
     case "set-module-setting": return moduleSettingId(action.setting)
@@ -183,7 +186,8 @@ function settingValue(action: InlineSettingAction): string | undefined {
     case "set-write-syntax-theme": return action.theme
     case "set-compatible-rendering":
     case "set-diff-colors": return action.mode
-    case "change-header": return JSON.stringify(action.change)
+    case "change-header":
+    case "change-prompt-sections": return JSON.stringify(action.change)
     case "set-header-tabs": return String(action.count)
     case "set-web-search": return action.provider
     case "set-provider-setting": return String(action.value)
@@ -325,6 +329,8 @@ export async function applyInlineSetting(connection: RuntimeConnection, action: 
     case "change-header":
     case "set-header-tabs":
       return writeHeader(connection, current, action)
+    case "change-prompt-sections":
+      return writePromptSections(connection, current.disabledPromptSections, action.change)
     case "set-module-number-list": {
       const setting = moduleSettingInForce(current, action.setting)
       return writeSetting(connection, { id: "module", section: setting.section, key: setting.key, expected: { kind: "value", value: [...setting.value] }, desired: [...action.value] })
@@ -373,6 +379,13 @@ async function writeHeader(connection: RuntimeConnection, { header, headerTabs }
   const desired = changeHeaderChoice(header, action.change)
   if (desired === header) return { kind: "applied" }
   return writeSetting(connection, { id: "header", expected: { kind: "value", value: header }, desired })
+}
+
+/** Writes one edit of the built-in instructions against the list in force. */
+async function writePromptSections(connection: RuntimeConnection, value: readonly string[], change: PromptSectionChange): Promise<SettingOutcome> {
+  const desired = changePromptSections(value, change)
+  if (desired === value) return { kind: "applied" }
+  return writeSetting(connection, { id: "disabledPromptSections", expected: { kind: "value", value }, desired })
 }
 
 /** Saves one inline change of the snapshot's seat. The seat is the session's

@@ -231,6 +231,7 @@ async function createChatRunnerInner(deps: ChatRunnerDeps): Promise<ChatRunner> 
       createAgent: (options) => currentWorkflowDeps().createAgent(options),
       prepareRequest: (options, preparation) => currentWorkflowDeps().prepareRequest(options, preparation),
       planCapabilities: (options) => currentWorkflowDeps().planCapabilities(options),
+      previewPromptSections: (options) => currentWorkflowDeps().previewPromptSections(options),
       createLLMClient: (...args) => currentWorkflowDeps().createLLMClient(...args),
       onNotification: workflowDeps.onNotification,
       captureProviderConnection: () => currentWorkflowDeps().captureProviderConnection(),

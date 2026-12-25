@@ -54,7 +54,7 @@ test.each([
     definitions: repoDefinitions(),
     createLLMClient: () => { throw new Error("unused"); },
     prepareRequest: () => { throw new Error("This fixture prepares no pre-start") },
-    planCapabilities: planEveryCapability,
+    planCapabilities: planEveryCapability, previewPromptSections: async () => [],
     captureProviderConnection: async () => ({ ...roleCapture(["gpt-6.1-sol"]), connection }),
     runOwnedCommand: async () => { throw new Error("unused"); },
     resolveEnvSnapshot: async (scope) => ({

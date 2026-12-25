@@ -161,7 +161,7 @@ function fakeRuntime(options: {
       },
       createAgent: () => { throw new Error("only the admitted Agent factory may run"); },
       prepareRequest: () => { throw new Error("a benchmark prepares no pre-start"); },
-      planCapabilities: planEveryCapability,
+      planCapabilities: planEveryCapability, previewPromptSections: async () => [],
       createLLMClient: () => { throw new Error("no provider request may run"); },
       // Each persona call snapshots the research corpus; by default the snapshot commands succeed and extract nothing.
       runOwnedCommand: async (command) => ({

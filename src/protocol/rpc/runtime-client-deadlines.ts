@@ -48,6 +48,7 @@ export const runtimeCallPolicies = {
   fontStatus: controlRead,
   moduleSnapshot: controlRead,
   configSnapshot: controlRead,
+  promptSections: modelConfigRead,
   gitAiAttributionSnapshot: controlRead,
   gitSnapshot: controlRead,
   commandUsageSnapshot: controlRead,

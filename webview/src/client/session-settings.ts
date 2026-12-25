@@ -79,6 +79,8 @@ export interface WorkspaceSettings {
   readonly header: readonly string[]
   /** How many whole tabs the terminal header always shows. */
   readonly headerTabs: number
+  /** The account's list of the built-in instruction sections that are off, as its file names them. */
+  readonly disabledPromptSections: readonly string[]
   readonly compatibleRendering: "auto" | "on" | "off"
   readonly fontTipDismissed: boolean
   readonly diffColors: "theme" | "standard"
@@ -209,6 +211,7 @@ export async function readWorkspaceSettings(connection: Pick<RuntimeConnection, 
     ...(values.theme === undefined ? {} : { theme: values.theme }),
     header: values.header,
     headerTabs: values.headerTabs,
+    disabledPromptSections: values.disabledPromptSections,
     compatibleRendering: values.compatibleRendering,
     fontTipDismissed: values.fontTipDismissed,
     diffColors: values.diffColors,

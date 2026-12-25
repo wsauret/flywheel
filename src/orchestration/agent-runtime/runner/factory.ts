@@ -5,7 +5,7 @@ import type { ModelsClient } from "../../../infra/providers/llm/models/models.js
 import { getSharedModelsClient } from "../../config/models/llm-clients.js";
 import { captureAccountConnection, createAdmittedClient, createClient, type AdmittedClientOptions, type CreateClientOptions, type EffectiveProviderConnection } from "../llm/routing/client-factory.js";
 import { LiveAgent } from "./runner.js";
-import { planCapabilitiesOfRun, prepareRunRequest, type CapabilityPlanner, type RequestPreparer } from "../loop/turn/request-preparation.js";
+import { planCapabilitiesOfRun, prepareRunRequest, previewPromptSectionsOfRun, type CapabilityPlanner, type PromptSectionPreviewer, type RequestPreparer } from "../loop/turn/preparation/request-preparation.js";
 import type { AgentFactory, AgentOptions, HostToolSurfaces, RunnableAgentOptions, RuntimeToolSurfaces } from "../types.js";
 import type { ModuleServices } from "../../../infra/definitions/modules/module-service.js";
 import type { EnvCaptureResolver } from "../../../infra/environment/env-detection.js";
@@ -353,5 +353,6 @@ export function createAgentRuntime(deps: {
     return prepareRunRequest({ ...preparation, ...source, options: { ...source.options, providerSession: options.providerSession } });
   };
   const planCapabilities: CapabilityPlanner = (options) => planCapabilitiesOfRun(runSource(options));
-  return { moduleSelection, createAgent, prepareRequest, planCapabilities, createLLMClient, captureProviderConnection, usageProfile };
+  const previewPromptSections: PromptSectionPreviewer = (options) => previewPromptSectionsOfRun(runSource(options));
+  return { moduleSelection, createAgent, prepareRequest, planCapabilities, previewPromptSections, createLLMClient, captureProviderConnection, usageProfile };
 }

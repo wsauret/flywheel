@@ -5,7 +5,7 @@ import type { CapabilityCheck } from "../../../../src/infra/definitions/capabili
 import type { AgentOptions, AgentPurpose, RunnableAgentOptions } from "../../../../src/orchestration/agent-runtime/types"
 import type { LLMClientFactory } from "../../../../src/orchestration/agent-runtime/request/model-runtime-capture"
 import type { ProviderStreamEvent } from "../../../../src/orchestration/agent-runtime/llm/types"
-import { planCapabilitiesOfRun } from "../../../../src/orchestration/agent-runtime/loop/turn/request-preparation"
+import { planCapabilitiesOfRun } from "../../../../src/orchestration/agent-runtime/loop/turn/preparation/request-preparation"
 import { openRequestInputs } from "../../../../src/orchestration/agent-runtime/request/request-inputs"
 import { resolveRuntimeConversation } from "../../../../src/orchestration/agent-runtime/request/runtime-conversation"
 import { toolRegistryFromComposition } from "../../../../src/orchestration/agent-runtime/tools/dispatch/tool-registry"

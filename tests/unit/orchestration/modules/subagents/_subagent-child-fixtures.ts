@@ -135,7 +135,7 @@ export function continuationService(harness: SubagentChildHarness, createAgent: 
         availableModels: new Map(), modelInfos: new Map(), definitions: repoDefinitions(),
         moduleSelection: base.moduleSelection, captureRuntimeConfig: base.captureRuntimeConfig, createAgent,
         prepareRequest: () => { throw new Error("This fixture prepares no pre-start") },
-        planCapabilities: planEveryCapability,
+        planCapabilities: planEveryCapability, previewPromptSections: async () => [],
         createLLMClient: async (model) => asModelClient({
           model, modelFamily: "anthropic", accessProvider: "anthropic_api", contextLimit: 100_000,
           outputLimit: 8_000, supportsReasoning: false, 

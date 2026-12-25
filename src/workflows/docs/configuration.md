@@ -294,6 +294,21 @@ Turn off Flywheel modules that are on by default, by canonical module id. Every 
 disabled_modules = []
 ```
 
+## `disabled_prompt_sections`
+
+### `disabled_prompt_sections`
+
+- Type: `array`
+- Constraints: list of strings
+- Default: `[]`
+- Application: `next-request`. Applies when the next provider request captures configuration.
+
+Turn off sections of the instructions that Flywheel gives its agents.
+
+```toml
+disabled_prompt_sections = []
+```
+
 ## `enabled_modules`
 
 ### `enabled_modules`

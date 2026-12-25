@@ -260,7 +260,7 @@ function usableIdentities(plan: PlannedRequest): ReadonlySet<string> {
 /** The agent check of a planned request (ARCH-CONTEXT-033): the tools that it can call, the availability of the
  *  agent's own selection, and the personas it may dispatch. */
 export function requestCapabilities(plan: PlannedRequest): CapabilityCheck {
-  return agentCapabilityCheck(usableIdentities(plan), plan.kernel.definitionAvailability.live, plan.kernel.allowedSubagentTypes);
+  return agentCapabilityCheck(usableIdentities(plan), plan.kernel.definitionAvailability.live, plan.kernel.allowedSubagentTypes, plan.kernel.promptSectionsOff);
 }
 
 /** The presentation of `definitions` for `presentation`, held while the definitions and the registration ids that the

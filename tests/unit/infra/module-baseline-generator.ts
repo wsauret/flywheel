@@ -141,7 +141,7 @@ async function renderCapabilityModuleBaseline(): Promise<string> {
       envBlock: "stable environment",
       // A snapshot that holds a block opens with the block separator; the fragment states its reading rules only then.
       moduleFragments: [{ id: "learning-memory", text: learningMemoryPrompt(`${"═".repeat(46)}\nstable memory`) }],
-    })),
+    })).map(({ label, text, tier, change }) => ({ label, text, tier, change })),
     accessProviders: {
       ids: providerIds,
       definitions: providerIds.map((id) => ({ id, displayName: providers.displayName(id), shortName: providers.shortName(id), billing: providers.billing(id), catalogId: providers.catalogId(id) ?? null })),

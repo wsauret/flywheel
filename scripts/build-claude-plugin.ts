@@ -26,7 +26,7 @@ import * as yaml from "js-yaml";
 
 import { Log } from "../src/infra/diagnostics/log.js";
 import { isRecord } from "../src/infra/guards/record.js";
-import { renderCapabilityText, type CapabilityCheck } from "../src/infra/definitions/capability-text.js";
+import { renderCapabilityText, runsText, SECTION_TERM, type CapabilityCheck } from "../src/infra/definitions/capability-text.js";
 import { parentRoleId } from "../src/orchestration/config/roles.js";
 import { renderChatBody } from "../src/orchestration/agent-runtime/request/prompt/model-chat-body.js";
 import { resolveModelInteractionProfile } from "../src/orchestration/agent-runtime/request/prompt/model-interaction-profile.js";
@@ -147,7 +147,8 @@ export function buildClaudePlugin(version: string, author: string): ClaudePlugin
       const type = term.slice("type:".length);
       return NATIVE_TOOLS.has("subagent") && personas.some((persona) => (persona.role === type || parentRoleId(persona.role) === type) && !isExcluded("agent", persona.name));
     }
-    return NATIVE_TOOLS.has(term);
+    // The plugin has no Settings, so it holds every section.
+    return term.startsWith(SECTION_TERM) || NATIVE_TOOLS.has(term);
   };
   const rendered = (source: string): string => renderCapabilityText(source, has);
 
@@ -202,7 +203,7 @@ export function buildClaudePlugin(version: string, author: string): ClaudePlugin
   const hostText = (text: string): string => qualifyPluginNames(translateForHost(text, rewritten), CLAUDE_PLUGIN.name, pluginNames);
   const files = new Map<string, string>();
   files.set(".claude-plugin/plugin.json", `${JSON.stringify({ name: CLAUDE_PLUGIN.name, version, description: CLAUDE_PLUGIN_LISTING, author: { name: author } }, null, 2)}\n`);
-  const chatBody = renderChatBody(CHAT_GUIDANCE, has, CLAUDE_PLUGIN_HOST);
+  const chatBody = runsText(renderChatBody(CHAT_GUIDANCE, has, CLAUDE_PLUGIN_HOST));
   files.set(`agents/${CLAUDE_PLUGIN.name}.md`, frontmatter(
     { name: CLAUDE_PLUGIN.name, description: CLAUDE_PLUGIN.description },
     hostText([chatBody, rendered(readFileSync(DOCTRINE, "utf8")).trim()].join(SYSTEM_PROMPT_SEPARATOR)),

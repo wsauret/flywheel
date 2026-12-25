@@ -22,6 +22,10 @@ type RuntimeConfigRole = {
 export interface RuntimeConfigValues {
   readonly theme?: string
   readonly moduleSelection: readonly string[]
+  /** The ids of the sections of the built-in instructions that the person turned off (PI-CAP-036), as the file states
+   *  them. `promptSectionsOff` gives the sections that are off, and `changePromptSections` the list after an edit,
+   *  which keeps an id that this build does not know. */
+  readonly disabledPromptSections: readonly string[]
   readonly allowPersistentProcesses: boolean
   /** Whether a writing agent's shell refuses recognized writes outside the project (PI-AGENT-068). */
   readonly shellWriteGuard: boolean
@@ -72,7 +76,7 @@ interface RuntimeConfigWarning {
 }
 
 type RuntimeConfigSettingId =
-  | "theme" | "header" | "moduleSelection" | "allowPersistentProcesses" | "shellWriteGuard" | "foregroundBashHoldSeconds"
+  | "theme" | "header" | "moduleSelection" | "disabledPromptSections" | "allowPersistentProcesses" | "shellWriteGuard" | "foregroundBashHoldSeconds"
   | "showThinking" | "idleCompaction" | "writeSyntaxTheme" | "requireWorkflowConfirmation" | "diffColors" | "compatibleRendering"
   | "webSearchProvider" | "fontTipDismissed" | "tabsHintDismissed" | "acknowledgedReleaseVersion"
   | "proactiveCompactionThreshold" | "gitAiAttribution" | "allowTrainingRoutes"
@@ -117,6 +121,7 @@ type RuntimeConfigWorkspaceSetting =
   | RuntimeConfigSettingMutation<"header", readonly string[]>
   | RuntimeConfigSettingMutation<"headerTabs", number>
   | RuntimeConfigSettingMutation<"moduleSelection", readonly string[]>
+  | RuntimeConfigSettingMutation<"disabledPromptSections", readonly string[]>
   | RuntimeConfigSettingMutation<"allowPersistentProcesses", boolean>
   | RuntimeConfigSettingMutation<"shellWriteGuard", boolean>
   | RuntimeConfigSettingMutation<"foregroundBashHoldSeconds", number>

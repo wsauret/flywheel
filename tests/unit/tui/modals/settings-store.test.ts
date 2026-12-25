@@ -63,6 +63,24 @@ describe("createSettingsStore", () => {
     })
   })
 
+  it("applies quick changes of the instruction sections in order, keeps an unknown id, and writes nothing for no change", async () => {
+    clearMocks()
+    await createRoot(async (dispose) => {
+      const { settings, configDispatch, publishConfig } = createModal()
+      publishConfig({ revision: 2, values: configValues({ disabledPromptSections: ["later-section"] }), status: { kind: "valid" }, warnings: [], diagnostics: [] })
+      await Promise.all([
+        settings.changePromptSections({ kind: "turn", id: "design", on: false }),
+        settings.changePromptSections({ kind: "turn", id: "logging", on: false }),
+        settings.changePromptSections({ kind: "turn", id: "logging", on: false }),
+        settings.changePromptSections({ kind: "turn", id: "design", on: true }),
+      ])
+      expect(settings.disabledPromptSections()).toEqual(["later-section", "logging"])
+      expect(configDispatch).toHaveBeenCalledTimes(3)
+      expect(configDispatch).toHaveBeenLastCalledWith({ type: "config.mutate", setting: { id: "disabledPromptSections", expected: { kind: "value", value: ["later-section", "design", "logging"] }, desired: ["later-section", "logging"] } })
+      dispose()
+    })
+  })
+
   it("waits for matching publication before allowing a following mutation", async () => {
     clearMocks()
     await createRoot(async (dispose) => {

@@ -10,6 +10,7 @@ import { createBackgroundExecutionOwner } from "../../../../src/orchestration/ag
 import { createBackgroundWorkRegistry } from "../../../../src/orchestration/session/control/background-work/background-work.js";
 import { composeModuleRuntimes } from "../../../../src/infra/definitions/modules/module-runtime.js";
 import { planToolExposure } from "../../../../src/orchestration/agent-runtime/tools/dispatch/tool-exposure-planner.js";
+import { fragmentText } from "../../../helpers/prompt-capabilities.js";
 import { testKernelToolDeps } from "../../../helpers/request-tool-surface.js";
 import { codeModeRuntimeOver } from "../../../helpers/code-mode-worker.js";
 import { mcpPortsOver, mcpRuntimeOver } from "../../../helpers/mcp.js";
@@ -267,7 +268,7 @@ describe("persona tool grants", () => {
         memorySnapshot: null,
         capabilities: () => true,
       });
-      return rendered ?? "";
+      return fragmentText(rendered) ?? "";
     };
     // ARCH-TOOLS-011: the mark is the persona's declaration, so turning a module off does not change it.
     for (const rendered of [await roster([]), await roster(["discovery"]), await roster(["file-tools"])]) {

@@ -5,12 +5,17 @@ import type { HandoffToolSchema } from "../../../agent-runtime/tools/sessions/ha
 import type { ToolOutcome } from "../../../../infra/substrate/runtime-facts/tool-outcome.js";
 import { formatToolInputProblems } from "../../../agent-runtime/tools/input/validate-input.js";
 import { gitDisciplineRule, isReadOnlyPersona } from "../../../agent-runtime/request/prompt/persona-tool-rules.js";
-import type { CapabilityCheck } from "../../../../infra/definitions/capability-text.js";
+import { joinRuns, runsText, SECTION_TERM, type CapabilityCheck, type SectionRun } from "../../../../infra/definitions/capability-text.js";
 import { parseTurnBudgetInput, type TurnBudget } from "../../../../infra/definitions/turn-budget.js";
 
 interface DispatchInput {
   [key: string]: unknown;
 }
+
+/** The module's section of the built-in instructions that holds the roster, which is also its fragment's id. */
+export const SUBAGENT_ROSTER_SECTION = "subagent-roster";
+
+const inSection = (section: string, text: string): readonly SectionRun[] => [{ section, text }];
 
 /** The subagent catalog: which agent types in `agents` this session may dispatch and when to use them. It varies
  *  with the `subagents` of a brief and a child's granted roles, so it renders in the session tier and the dispatch
@@ -18,25 +23,32 @@ interface DispatchInput {
  *  that the tree check `has` refuses is left out: Ship publishes only through Bash. An unattended tree has no
  *  person who asks for publication, so it gets no publication use case (PI-AGENT-121). Each line names an agent
  *  type only by the name that dispatch accepts, never by its role, which several types can share, and marks a
- *  persona that can change no file (ARCH-TOOLS-011). */
-export function renderSubagentRoster(agents: ReadonlyMap<string, AgentDefinition>, has: CapabilityCheck, unattendedTree: boolean): string {
-  if (agents.size === 0) return "# Subagents\n\nNo agent type is available for you to dispatch here, so do the work directly.";
+ *  persona that can change no file (ARCH-TOOLS-011). The publication use case belongs to the Commit and push section
+ *  of the built-in instructions, which the person can turn off, and the rest to the module's own section. */
+export function subagentRosterRuns(agents: ReadonlyMap<string, AgentDefinition>, has: CapabilityCheck, unattendedTree: boolean): readonly SectionRun[] {
+  if (agents.size === 0) return inSection(SUBAGENT_ROSTER_SECTION, "# Subagents\n\nNo agent type is available for you to dispatch here, so do the work directly.");
   const agentList = Array.from(agents.values())
     .map((a) => `- ${a.name}${isReadOnlyPersona(a) ? " (read-only)" : ""}: ${a.description}${routing(a, has)}`)
     .join("\n");
   const personas = Array.from(agents.values()).filter((agent) => agent.kind === "persona");
   const offers = (role: string) => personas.some((agent) => roleCovers(role, agent.role));
-  const useCases: string[] = [];
-  if (offers("ship") && has("bash") && !unattendedTree) {
-    useCases.push("- Repository publication: after you complete implementation, review, and verification, use the Ship agent. Send only the files you changed, from your own tracked list, and a short summary of user intent and implemented design. Put the paths in publication, for example [{\"repository\":\".\",\"files\":[\"src/example.ts\"]}], and the summary in prompt. Give nested repositories separate entries with paths from their roots. Do not run Git analysis, prepare a commit message, or send verification evidence, and do not ask Ship to verify, select hunks, or create isolation worktrees. From a detached worktree, put the destination's remote and branch in publication. Add publication instructions only when the user requested a PR or a nondefault destination. For a PR, also send what changed from the approved design, the proof that the change works, and what that proof does not cover, as you wrote them for your reply; Ship puts it in the pull request description as written, without assessing it. A completed child is not publication. Check every verified result. Recover an unsuccessful publication before finishing. If integration changed selected contents, recheck those paths on the integrated commit before returning the same selection to Ship for push. For a detached merge checkout, pass its cwd and the original remote and branch. If the same problem persists without progress, surface the exact decision needed instead of repeating it.");
+  const useCases: (readonly SectionRun[])[] = [];
+  if (offers("ship") && has("bash") && !unattendedTree && has(`${SECTION_TERM}publishing`)) {
+    useCases.push(inSection("publishing", "- Repository publication: after you complete implementation, review, and verification, use the Ship agent. Send only the files you changed, from your own tracked list, and a short summary of user intent and implemented design. Put the paths in publication, for example [{\"repository\":\".\",\"files\":[\"src/example.ts\"]}], and the summary in prompt. Give nested repositories separate entries with paths from their roots. Do not run Git analysis, prepare a commit message, or send verification evidence, and do not ask Ship to verify, select hunks, or create isolation worktrees. From a detached worktree, put the destination's remote and branch in publication. Add publication instructions only when the user requested a PR or a nondefault destination. For a PR, also send what changed from the approved design, the proof that the change works, and what that proof does not cover, as you wrote them for your reply; Ship puts it in the pull request description as written, without assessing it. A completed child is not publication. Check every verified result. Recover an unsuccessful publication before finishing. If integration changed selected contents, recheck those paths on the integrated commit before returning the same selection to Ship for push. For a detached merge checkout, pass its cwd and the original remote and branch. If the same problem persists without progress, surface the exact decision needed instead of repeating it."));
   }
   if (offers("advisor")) {
-    useCases.push(`- Advisor consultation: use the advisor when two materially different approaches remain plausible and evidence does not decide between them, a consequential decision depends on an uncertain assumption, a focused attempt failed and the next move is unclear, or an independent second opinion is needed before an expensive, risky, or difficult-to-reverse action. Do not use it for factual lookup, keyword search, or repository discovery, an obvious or reversible local choice, implementation, or routine review of a finished diff or plan; a user-selected pre-approval design review is allowed. Send a concise decision packet: the exact decision, relevant context and project authority, plausible alternatives with the evidence for and against each, prior attempts and what they ruled out, and the uncertainty.${has("type:general") ? " Use fork: true only when accumulated conversation context is material evidence." : ""} Its guidance is private; you own the decision, execution, verification, and user communication. If it fails or is unavailable, continue with the evidence you have; do not retry or respawn it only for consultation.`);
+    useCases.push(inSection(SUBAGENT_ROSTER_SECTION, `- Advisor consultation: use the advisor when two materially different approaches remain plausible and evidence does not decide between them, a consequential decision depends on an uncertain assumption, a focused attempt failed and the next move is unclear, or an independent second opinion is needed before an expensive, risky, or difficult-to-reverse action. Do not use it for factual lookup, keyword search, or repository discovery, an obvious or reversible local choice, implementation, or routine review of a finished diff or plan; a user-selected pre-approval design review is allowed. Send a concise decision packet: the exact decision, relevant context and project authority, plausible alternatives with the evidence for and against each, prior attempts and what they ruled out, and the uncertainty.${has("type:general") ? " Use fork: true only when accumulated conversation context is material evidence." : ""} Its guidance is private; you own the decision, execution, verification, and user communication. If it fails or is unavailable, continue with the evidence you have; do not retry or respawn it only for consultation.`));
   }
 
-  return `# Subagents
+  return joinRuns([
+    inSection(SUBAGENT_ROSTER_SECTION, `# Subagents\n\n${agentList}${useCases.length > 0 ? "\n\nWhen to use:" : ""}`),
+    ...useCases,
+  ], "\n");
+}
 
-${agentList}${useCases.length > 0 ? `\n\nWhen to use:\n${useCases.join("\n")}` : ""}`;
+/** The text of `subagentRosterRuns`, for a reader that keeps no sections. */
+export function renderSubagentRoster(agents: ReadonlyMap<string, AgentDefinition>, has: CapabilityCheck, unattendedTree: boolean): string {
+  return runsText(subagentRosterRuns(agents, has, unattendedTree));
 }
 
 /** The sentence after the general agent's description that routes work to the other types: a description states only

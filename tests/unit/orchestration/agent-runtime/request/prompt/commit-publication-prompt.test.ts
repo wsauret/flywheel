@@ -91,7 +91,7 @@ describe("commit publication prompt contract", () => {
   // The rule sends a chat to the worktree method, so it renders only where the shell and that skill exist (PI-AGENT-178).
   it("requires a worktree for every edit, hidden from the person, only where an agent can load the method", () => {
     const render = (terms: readonly string[]) => renderSystemPrompt(buildSystemPrompt(promptOptions({
-      corePrompt: "core", engineeringDoctrine, promptKind: "chat", tools: [], capabilities: (term) => terms.includes(term),
+      corePrompt: "core", engineeringDoctrine, promptKind: "chat", tools: [], capabilities: (term) => term.startsWith("section:") || terms.includes(term),
     })));
     const worktrees = ["bash", "skill:worktree-lifecycle"];
     const rule = render([...worktrees, "subagent", "workflow"]);

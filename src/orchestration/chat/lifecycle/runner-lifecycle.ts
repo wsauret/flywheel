@@ -733,10 +733,8 @@ export function createChatRunnerLifecycle(lifecycleInput: ChatRunnerLifecycleInp
       // assembles the runtime, consumes the hold, and parks on background work.
       if (!hasActiveTurn()) startMaintenanceTurn()
     }),
-    async capabilities() {
-      const { options } = await requestOptions.prestart(engines.chat)
-      return deps.planCapabilities(options)
-    },
+    capabilities: async () => deps.planCapabilities((await requestOptions.prestart(engines.chat)).options),
+    promptSections: async () => deps.previewPromptSections((await requestOptions.prestart(engines.chat)).options),
     requestCompact: () => {
       if (deps.rootChatCompletion?.sealed) throw new Error("The one-shot Chat invocation has already completed")
       const queued = !mailbox.parked

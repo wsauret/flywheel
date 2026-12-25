@@ -18,7 +18,7 @@ import { createSettledBatchObservation, createWaitToolPolicy, restoreAgentLoopWa
 import { endsOpenWait, type OpenWaitInput } from "../../session/conversation/turn-end-record.js";
 import { createTurnEndResolution, hasLiveBackgroundWork, inputClosedTerminal, remindUnfinishedTasks, resolveAgentLoopClosureMode } from "./closure/agent-loop-closure.js";
 import { streamAssistantTurn, type AssistantTurnRequest } from "./turn/assistant-turn-stream.js";
-import { openRequestPreparation } from "./turn/request-preparation.js";
+import { openRequestPreparation } from "./turn/preparation/request-preparation.js";
 import { createSavedWorkDispatch, createTurnDispatcher, stampToolRegistration } from "./tool-calls/agent-loop-tools.js";
 import { repairToolName } from "../tools/dispatch/tool-dispatch.js";
 import { settleTurn, type SettledTurn } from "./tool-calls/agent-turn-settlement.js";

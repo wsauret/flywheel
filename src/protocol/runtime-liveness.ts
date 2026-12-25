@@ -401,8 +401,13 @@
  *  `profileId` and can answer `needsKey`. An auth row carries `server`, its
  *  entry, in place of `localProviderId`. An older peer rejects the names and
  *  the fields.
+ *  Version 119: the configuration view carries `disabledPromptSections`, the
+ *  sections of the built-in instructions that are off, a setting mutation
+ *  can change it, and the `promptSections` query gives the text that each
+ *  switch turns on and off. An older client rejects the view, and an older
+ *  runtime rejects the mutation and the query.
  */
-export const RUNTIME_PROTOCOL_VERSION = 118
+export const RUNTIME_PROTOCOL_VERSION = 119
 
 const RUNTIME_EVENT_HEARTBEAT_INTERVAL_MS = 5_000
 

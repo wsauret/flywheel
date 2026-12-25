@@ -6,6 +6,11 @@ const PromptPartSchema = Schema.Struct({
   tier: Schema.Literals(["stable", "session", "conversation"]),
   change: Schema.Literals(["replace", "catalog", "hold"]),
   text: Schema.String,
+  /** The sections of the built-in instructions that hold the text, in order: each run covers its next `length` UTF-16
+   *  units (ARCH-CONTEXT-051). A run without a section joined none. A prompt that was recorded without the runs does
+   *  not say what each sentence belonged to, so no pass can add them, and a reader names its parts by label only.
+   *  Compatibility: last written by v0.1.7. */
+  runs: Schema.optionalKey(Schema.Array(Schema.Struct({ section: Schema.optionalKey(Schema.NonEmptyString), length: Schema.Int.check(Schema.isGreaterThan(0)) }))),
 });
 
 export const ConversationPromptFixedFactSchema = defineFact({

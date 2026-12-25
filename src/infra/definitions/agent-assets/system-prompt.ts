@@ -7,7 +7,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { FLYWHEEL_DIR_NAME } from "../../platform/files/directory-authorities.js";
 import type { DefinitionResolution } from "../definition-resolution.js";
-import { loadAssetResolution } from "./loader.js";
+import { loadAssetResolution, readAssetResolution, type AgentAssetRoot } from "./loader.js";
 import { engineeringDoctrineText as bundledEngineeringDoctrine, systemPromptText as bundledSystemPrompt } from "./manifest.js";
 
 const sourceRoot = dirname(fileURLToPath(import.meta.url));
@@ -22,17 +22,15 @@ interface AssetDirectories {
  *  (the only layer present in a binary). Both overlay roots are
  *  startup-selected directory authorities (ARCH-DIRECTORIES-003), so this resolves no path
  *  of its own. */
-function loadAgentAssetResolution(directories: AssetDirectories, filename: string, bundledContent: string): DefinitionResolution<string> {
-  return loadAssetResolution([
-    { dir: join(directories.projectRoot, FLYWHEEL_DIR_NAME), layer: "project" },
-    { dir: directories.userDataRoot, layer: "user" },
-    { dir: sourceRoot, layer: "bundled" },
-  ], filename, bundledContent);
-}
+const agentAssetRoots = (directories: AssetDirectories): readonly AgentAssetRoot[] => [
+  { dir: join(directories.projectRoot, FLYWHEEL_DIR_NAME), layer: "project" },
+  { dir: directories.userDataRoot, layer: "user" },
+  { dir: sourceRoot, layer: "bundled" },
+];
 
 /** Universal system prompt of one project realm. */
 export function loadSystemPromptResolution(directories: AssetDirectories): DefinitionResolution<string> {
-  return loadAgentAssetResolution(directories, "system-prompt.md", bundledSystemPrompt);
+  return loadAssetResolution(agentAssetRoots(directories), "system-prompt.md", bundledSystemPrompt);
 }
 
 export function loadSystemPrompt(directories: AssetDirectories): string {
@@ -43,11 +41,21 @@ export function loadSystemPrompt(directories: AssetDirectories): string {
  *  anti-pattern guidance composed only into prompts of agents that author or
  *  judge code. Read-only research personas opt out via their definition. */
 export function loadEngineeringDoctrineResolution(directories: AssetDirectories): DefinitionResolution<string> {
-  return loadAgentAssetResolution(directories, "engineering-doctrine.md", bundledEngineeringDoctrine);
+  return loadAssetResolution(agentAssetRoots(directories), "engineering-doctrine.md", bundledEngineeringDoctrine);
 }
 
 export function loadEngineeringDoctrine(directories: AssetDirectories): string {
   return loadEngineeringDoctrineResolution(directories).selected?.value ?? "";
+}
+
+/** The system prompt and the engineering doctrine of one project realm, read without blocking the event loop. */
+export async function readPromptAssets(directories: AssetDirectories): Promise<{ readonly corePrompt: string; readonly engineeringDoctrine: string }> {
+  const roots = agentAssetRoots(directories);
+  const [corePrompt, engineeringDoctrine] = await Promise.all([
+    readAssetResolution(roots, "system-prompt.md", bundledSystemPrompt),
+    readAssetResolution(roots, "engineering-doctrine.md", bundledEngineeringDoctrine),
+  ]);
+  return { corePrompt: corePrompt.selected?.value ?? "", engineeringDoctrine: engineeringDoctrine.selected?.value ?? "" };
 }
 
 export type AgentAssetName = "system-prompt.md" | "engineering-doctrine.md";

@@ -26,7 +26,7 @@ import type { WorkflowHosts } from "../../../../src/orchestration/workflow-host/
 const configView = {
   revision: 0,
   values: {
-    header: [], headerTabs: 1, moduleSelection: [], allowPersistentProcesses: false, foregroundBashHoldSeconds: 240, showThinking: true, idleCompaction: true, shellWriteGuard: true, autoDeleteSessionDays: 0, writeSyntaxTheme: "nord" as const,
+    header: [], headerTabs: 1, disabledPromptSections: [], moduleSelection: [], allowPersistentProcesses: false, foregroundBashHoldSeconds: 240, showThinking: true, idleCompaction: true, shellWriteGuard: true, autoDeleteSessionDays: 0, writeSyntaxTheme: "nord" as const,
     requireWorkflowConfirmation: true, diffColors: "theme" as const, compatibleRendering: "auto" as const, webSearchProvider: "exa" as const,
     fontTipDismissed: false, tabsHintDismissed: false, proactiveCompactionThreshold: 270_000, showBuild: false,
     moduleSections: {}, autoInstall: true, roles: {}, profiles: {}, keybindings: {},

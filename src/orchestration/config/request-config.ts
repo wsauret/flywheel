@@ -16,6 +16,8 @@ export interface RuntimeConfigRequestCapture {
   readonly providerSettings: FlywheelConfig["profiles"][string]["providers"];
   readonly allowPersistentProcesses: FlywheelConfig["allow_persistent_processes"];
   readonly shellWriteGuard: FlywheelConfig["shell_write_guard"];
+  /** The ids of the sections of the built-in instructions that the person turned off, as the file states them. */
+  readonly disabledPromptSections: FlywheelConfig["disabled_prompt_sections"];
   readonly profileRoles: FlywheelConfig["profiles"][string]["roles"];
   readonly gitAiAttribution: boolean;
   readonly allowTrainingRoutes: boolean;
@@ -55,6 +57,7 @@ function captureRequest(snapshot: RuntimeConfigSnapshot, effectiveProfileId: str
     providerSettings: profile?.providers ?? {},
     allowPersistentProcesses: config.allow_persistent_processes || persistentProcessesForcedByCli,
     shellWriteGuard: config.shell_write_guard,
+    disabledPromptSections: config.disabled_prompt_sections,
     profileRoles: profileRoleSettings(profile?.roles),
     gitAiAttribution: profile?.git_ai_attribution ?? false,
     allowTrainingRoutes: profile?.allow_training_routes ?? false,

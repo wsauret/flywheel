@@ -36,7 +36,9 @@ import type { ModuleRetainedDiagnostics } from "./module-diagnostics.js"
 import type { ModuleAgentTasks } from "./module-agent-tasks.js"
 import type { ToolExecutionGate } from "../agent-runtime/tools/dispatch/tool-dispatch.js"
 import type { CapabilityCheck } from "../../infra/definitions/capability-text.js"
+import { KERNEL_PROMPT_SECTIONS, type PromptSection } from "../../protocol/settings/prompt-sections.js"
 import type { BatchObserver, ObservedAgent } from "../agent-runtime/loop/batch-observers.js"
+import type { ModulePromptFragment } from "../agent-runtime/request/prompt/system-prompt.js"
 import type { TurnReminderText } from "../agent-runtime/request/prompt/turn-reminders.js"
 
 /** What every installed module declares for its durable history. The catalog
@@ -276,6 +278,12 @@ export function disabledAgentTypes(config: { readonly [section: string]: unknown
     contribution.domain === "definitions" && "disabledTypes" in contribution.value ? contribution.value.disabledTypes(config) : []))
 }
 
+/** Every section of the built-in instructions that a request of `composition` can hold (ARCH-CONTEXT-051): the
+ *  kernel's, then those that the enabled modules contribute. */
+export function composedPromptSections(composition: Pick<FirstPartyModuleComposition, "contributions">): readonly PromptSection[] {
+  return [...KERNEL_PROMPT_SECTIONS, ...composition.contributions.flatMap((contribution) => contribution.domain === "promptSections" ? [{ id: contribution.id, ...contribution.value }] : [])]
+}
+
 /** Two modules cannot share a fact namespace: a prefix that is itself a
  *  prefix of another module's claim would give one family two owners. */
 export function validateModuleFactPrefixes(modules: readonly FirstPartyModule[]): void {
@@ -324,9 +332,15 @@ interface TurnReminderContribution {
 interface PromptFragmentContribution {
   /** Position among the enabled fragments, ascending. */
   readonly order: number
-  /** The fragment for this request, or undefined when it has nothing to say. */
-  readonly render: (input: PromptFragmentInput) => Promise<string | undefined> | string | undefined
+  /** The fragment for this request, or undefined when it has nothing to say. A string belongs to the module's section
+   *  with the contribution's id (`promptSections`). A fragment that also holds text of another section returns its
+   *  runs. */
+  readonly render: (input: PromptFragmentInput) => Promise<ModulePromptFragment["text"] | undefined> | ModulePromptFragment["text"] | undefined
 }
+
+/** One section of the module's own built-in instructions (ARCH-CONTEXT-051). It goes away with its module, so it has
+ *  no switch, and `because` tells a person what turns it off. */
+type PromptSectionContribution = Omit<PromptSection, "id" | "because"> & { readonly because: string }
 
 /** What the tool exposure gate reads before construction: it returns tool
  *  name to omission reason for tools the request must not advertise. */
@@ -369,6 +383,9 @@ interface FirstPartyContributionMap {
   readonly providers:
     { readonly definition: AccessProviderDefinition; readonly createClient: import("../agent-runtime/llm/routing/client-factory.js").AccessProviderFactory; readonly imageRoute?: import("../agent-runtime/llm/routing/image-route.js").ImageRoute; readonly usageReader?: SubscriptionUsageReader; readonly resetConsumer?: import("../../infra/providers/llm/usage/subscription-usage.js").SubscriptionUsageResetConsumer; readonly affordability?: import("../agent-runtime/llm/routing/provider-affordability.js").ProviderAffordabilityFactory; readonly allowance?: import("../agent-runtime/llm/routing/provider-availability-types.js").ProviderAllowanceFactory }
   readonly tools: { readonly kind: "tool"; readonly name: string; readonly declaration: ToolDeclaration<string>; readonly associatedPromptRosterIds?: readonly PromptRosterContribution["definition"][] }
+  /** Keyed by the id of the prompt fragment or the turn reminder that holds the text, or `<tool>-catalog` for the
+   *  catalog that a tool adds to the prompt. */
+  readonly promptSections: PromptSectionContribution
   readonly promptFragments: PromptFragmentContribution
   readonly turnReminders: TurnReminderContribution
   readonly promptRosters: PromptRosterContribution

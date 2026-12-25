@@ -36,7 +36,7 @@ export function dryRunBenchmarkRuntime(dispose: () => void): OwnedBenchmarkRunti
       moduleSelection: composeFirstPartyModules,
       createAgent: paidCall,
       prepareRequest: paidCall,
-      planCapabilities: paidCall,
+      planCapabilities: paidCall, previewPromptSections: paidCall,
       createLLMClient: paidCall,
       captureProviderConnection: paidCall,
       runOwnedCommand: paidCall,

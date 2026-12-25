@@ -327,6 +327,7 @@ function buildDefinition(dirName: string, contents: SkillPackage, source: SkillS
     ...(metadata.directOutput ? { directOutput: metadata.directOutput } : {}),
     ...(metadata.delegate ? { delegate: metadata.delegate } : {}),
     ...(metadata.attended ? { attended: true } : {}),
+    ...(metadata.section ? { section: metadata.section } : {}),
     modelInvocable: metadata.modelInvocable,
     ...(metadata.managed ? { managed: metadata.managed } : {}),
     ...(metadata.provenance ? { provenance: metadata.provenance } : {}),

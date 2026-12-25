@@ -7,6 +7,7 @@ import { formatAutoDeleteSessionDays, parseAutoDeleteSessionDays, settingScopeMa
 import { gitAiAttributionReading } from "../../../../../src/protocol/client/git-ai-attribution-copy.js"
 import { moduleUnavailableReason, workflowModeUnavailableReason } from "../../../../../src/protocol/client/capabilities.js"
 import { autoInstallCopy, persistentProcessesCopy } from "../../../../../src/protocol/client/runtime/copy/runtime-policy-copy.js"
+import { PROMPT_SECTION_RESULTS, promptSectionsSummary, promptSectionState } from "../../../../../src/protocol/settings/prompt-section-copy.js"
 import { describeUpdateStatus } from "../../../../../src/protocol/client/runtime/copy/update-status-copy.js"
 import type { ModuleProtocolRow, RuntimeModulesView } from "../../../../../src/protocol/runtime/module-protocol-types.js"
 import type { ModuleSettingsRow } from "../../../../../src/protocol/protocol-module.js"
@@ -26,6 +27,7 @@ import { headerChoiceSummary } from "../../../../../src/protocol/client/session/
 import { parseSettingNumber, moduleConfigId, moduleSettingId, parseProviderSetting, providerSettingId, settingKeys, settingRowKey, settingTarget, validCompactionThreshold, type InlineSettingAction, type SettingId, type SettingOutcome } from "../../../client/settings-actions.js"
 import type { ClientContextValue } from "../../client-context.js"
 import { applyCapabilityPreset, presetKeys, presetOptions, WORKFLOWS_MODE_OPTIONS } from "./capability-preset.js"
+import { openBuiltInInstructions } from "./instructions/built-in-instructions.js"
 import { SettingRow, SheetField, SheetSegment, SheetSwitch } from "../controls.js"
 import { ModuleRowView, ResultTopic, SheetRow } from "../sheet.js"
 
@@ -246,9 +248,11 @@ function bindSetting(entry: BrowserEntry, current: PanelSettings) {
 }
 
 type BoundSetting = NonNullable<ReturnType<typeof bindSetting>>
+/** A search also finds each switch of the built-in instructions, which has its place in the view behind their row. */
+type SettingResult = BoundSetting | (typeof PROMPT_SECTION_RESULTS)[number]
 
 /** The catalog id fixes the kind for the lifetime of the keyed accessor. */
-function hasKind<K extends BoundSetting["kind"]>(item: Accessor<BoundSetting>, kind: K): item is Accessor<Extract<BoundSetting, { kind: K }>> {
+function hasKind<K extends SettingResult["kind"]>(item: Accessor<SettingResult>, kind: K): item is Accessor<Extract<SettingResult, { kind: K }>> {
   return item().kind === kind
 }
 
@@ -443,6 +447,7 @@ function browserSettingParts(client: ClientContextValue, state: SettingRowState,
     "allow-persistent-processes": inPlace("allow-persistent-processes"),
     "shell-write-guard": inPlace("shell-write-guard"),
     "web-search-provider": inPlace("web-search-provider"),
+    "disabled-prompt-sections": entry => [<SheetRow label={entry.label} detail={current().problems.find(problem => problem.settingId === entry.setting)?.message ?? entry.description} value={promptSectionsSummary(current().disabledPromptSections)} onClick={() => openBuiltInInstructions(client)} />],
     sessions: () => [<SheetRow label={named("sessions").label} mark={mark(named("sessions").scope)} detail={named("sessions").description} value={`${client.state().sessions.length}`} onClick={() => client.openSheet("sessions")} />],
     "reset-defaults": () => [
       <SheetRow label={named("reset-defaults").label} mark={mark(named("reset-defaults").scope)} detail={named("reset-defaults").description} tone="warn" working={state.busy("reset")} disabled={state.busy("reset")} onClick={() => {
@@ -469,7 +474,7 @@ function browserSettingParts(client: ClientContextValue, state: SettingRowState,
   const hasUpdates = createMemo(() => client.state().update?.autoInstall !== undefined)
   const awaitsRuntime = (id: SettingRowId): boolean =>
     (id === "project-profile" && !hasProfile()) || (id === "auto-install" && !hasUpdates())
-  const moduleModel = (item: Accessor<BoundSetting>) => {
+  const moduleModel = (item: Accessor<SettingResult>) => {
     if (hasKind(item, "switch")) return moduleSwitchModel(client, () => current().capabilities, () => item().module)
     if (hasKind(item, "config")) return moduleSettingModel(() => item().setting, item().scope)
     if (hasKind(item, "provider")) return providerSettingModel(() => item().setting, item().scope, item().profileId)
@@ -517,12 +522,13 @@ export function SettingTopics(props: {
       }),
     })).filter((section) => !props.capabilitiesOnly || section.entries.length > 0)
   })
-  const hasWarning = (entries: readonly BoundSetting[]) => entries.some((entry) => {
+  const hasWarning = (entries: readonly SettingResult[]) => entries.some((entry) => {
     const id = entry.kind === "config" ? moduleConfigId(entry.setting)
       : entry.kind === "row" ? settingConfigId(entry) : undefined
     return id !== undefined && current().problems.some((problem) => problem.settingId === id)
   })
-  const render = (item: Accessor<BoundSetting>) => {
+  const render = (item: Accessor<SettingResult>) => {
+    if (hasKind(item, "prompt-section")) return <SheetRow label={item().label} detail={item().description} value={promptSectionState(item().section, current().disabledPromptSections).on ? "On" : "Off"} onClick={() => openBuiltInInstructions(client, item().section)} />
     if (hasKind(item, "row")) return [...renderSettingEntries([item()], parts.renderers)]
     if (hasKind(item, "host")) return <SheetRow label={item().link.label} detail={item().link.description} value={item().link.value} working={item().link.working} onClick={item().link.run} />
     if (hasKind(item, "protocol")) return <ModuleRowView row={item().link} onAction={(action) => { if (action.kind === "command") client.actions.invokeCommand(action.id); else client.openSurface(action.id) }} />
@@ -531,13 +537,13 @@ export function SettingTopics(props: {
   }
   const shortcuts = createMemo(() => index() ? settingQuickAccess(moduleIds()) : [])
   const ranked = createMemo(() => !props.capabilitiesOnly && props.query !== "" && props.query !== "/")
-  const rows = createMemo((): readonly BoundSetting[] => {
+  const rows = createMemo((): readonly SettingResult[] => {
     if (props.capabilitiesOnly) return sections().flatMap(section => section.entries)
     if (!props.query) return sections().find(section => section.title === props.topic)?.entries ?? []
     const searchable = sections().flatMap(section => section.entries.map(entry => ({
       ...entry, scopeMark: parts.mark(entry.scope),
     })))
-    return searchSettings(searchable, props.query)
+    return searchSettings(ranked() ? [...searchable, ...PROMPT_SECTION_RESULTS] : searchable, props.query)
   })
   return (
     <>

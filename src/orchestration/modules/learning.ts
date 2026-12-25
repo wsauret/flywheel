@@ -202,6 +202,7 @@ export const learningModule = {
     { domain: "tools", id: "skill_manage", value: { kind: "tool", name: "skill_manage", declaration: skillManage } },
     { domain: "cli", id: "skills", value: skillsNoun },
     { domain: "cli", id: "memory", value: memoryNoun },
+    { domain: "promptSections", id: "learning-memory", value: { name: "Memory", description: "What agents remember about you and the project, and how to keep it.", because: "It goes away with the Learning switch in Agents & workflows." } },
     { domain: "promptFragments", id: "learning-memory", value: {
       order: 0,
       render: ({ tools, memorySnapshot }) => memorySnapshot === null ? undefined : renderMemoryPromptFragment(memorySnapshot, tools.has("memory")),

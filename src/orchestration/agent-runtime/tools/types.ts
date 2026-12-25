@@ -200,6 +200,9 @@ export interface RuntimeTool {
   /** A catalog of `- id: text` lines under one heading line, which the system prompt renders as a part of its own.
    *  A conversation whose prompt is fixed learns of a later change as the changed lines only (ARCH-CONTEXT-044). */
   promptCatalog?: string;
+  /** The catalog lines, by id, that belong to another section of the built-in instructions than the catalog's own:
+   *  a line leaves the prompt while the person has its section off, and the tool still serves its entry. */
+  promptCatalogSections?: { readonly [id: string]: string };
   promptExamples?: string;
   /** Provider-facing JSON schema. The root is always one `type: "object"`
    *  schema: providers reject a union root (`oneOf`, `anyOf`, `allOf`), so

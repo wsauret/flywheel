@@ -1,4 +1,5 @@
 import type { CapabilityCheck } from "../../infra/definitions/capability-text.js"
+import type { PromptSectionPreview } from "../../protocol/settings/prompt-sections.js"
 import type { ChatInput, ChatInputLike } from "../../infra/substrate/events/chat-input.js"
 import type { ModuleRuntimes } from "../../infra/definitions/modules/module-runtime.js"
 import type { HeldBackgroundNotification } from "../session/conversation/queued-background-notifications.js"
@@ -22,6 +23,9 @@ export interface ChatPorts {
   /** The agent check (ARCH-CONTEXT-033) of the tool surface that the chat's next request would use, planned as a
    *  send plans it. It starts no turn, appends nothing to history, and changes no state. */
   capabilities(): Promise<CapabilityCheck>
+  /** What each switch of the built-in instructions turns on and off in the chat's next prompt (PI-CAP-036). Like
+   *  `capabilities`, it starts no turn and changes no state. */
+  promptSections(): Promise<readonly PromptSectionPreview[]>
   enqueueInput(input: ChatInputLike): void
   /** Takes one accepted message from another session (see `LiveSessionControl.deliver`). */
   deliverHeldMessage(input: ChatInput, decide: (state: LiveRecipientState) => DeliveryOutcome): Promise<DeliveryOutcome>

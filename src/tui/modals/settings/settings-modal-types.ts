@@ -66,6 +66,8 @@ interface InteractiveRow {
   /** Task terms from the catalog that the name and description do not cover. */
   keywords?: string
   tokens?: readonly string[]
+  /** The controls inside this row's own view. No list shows them, and a settings search finds each one. */
+  finds?: readonly (SettingsRow & { readonly topic: string })[]
   /** What the row's value applies to, shown beside its name: a chat scope,
    *  or the name of the project or the profile the row edits. Undefined for a row that
    *  applies to every project (PI-INTERACTION-199). */

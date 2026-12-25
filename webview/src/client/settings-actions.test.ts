@@ -63,6 +63,7 @@ const nordSettings: PanelSettings = {
   webSearchProvider: "chatgpt",
   header: ["context", "from-a-newer-build", "time"],
   headerTabs: 1,
+  disabledPromptSections: ["design", "from-a-newer-build"],
   showThinking: true,
   showBuild: false,
   writeSyntaxTheme: "nord",
@@ -465,4 +466,17 @@ test("a header edit writes the list that it makes of the readings in force, and 
     { type: "config.mutate", setting: { id: "header", expected, desired: ["time", "context", "from-a-newer-build"] } },
     { type: "config.mutate", setting: { id: "headerTabs", expected: { kind: "value", value: 1 }, desired: 2 } },
   ])
+})
+
+test("an edit of the built-in instructions keeps an id of a newer build, and one that changes nothing writes nothing", async () => {
+  const mutations: FrontendMutation[] = []
+  const dispatch = recordedDispatch((mutation) => { mutations.push(mutation) }, runtimeDispatch({ "config.mutate": async () => ({ kind: "committed" as const, revision: 1 }) }))
+  const connection: RuntimeConnection = { ...fakeConnection([]), dispatch }
+  for (const change of [
+    { kind: "turn", id: "logging", on: false },
+    { kind: "turn", id: "design", on: false },
+    { kind: "all-on" },
+  ] as const) assert.deepEqual(await applyInlineSetting(connection, { kind: "change-prompt-sections", change }, nordSettings, undefined), { kind: "applied" })
+  const written = (desired: readonly string[]) => ({ type: "config.mutate", setting: { id: "disabledPromptSections", expected: { kind: "value", value: nordSettings.disabledPromptSections }, desired } })
+  assert.deepEqual(mutations, [written(["design", "from-a-newer-build", "logging"]), written(["from-a-newer-build"])])
 })

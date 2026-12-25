@@ -7,7 +7,7 @@ import { coalesceRepeats } from "../../../infra/diagnostics/repeat-coalescer.js"
 import type { AgentOptions } from "../../agent-runtime/types.js"
 import type { Claim, ProviderDemand } from "../../agent-runtime/llm/types.js"
 import type { ConversationMessage } from "../../../infra/providers/llm/conversation/conversation-message.js"
-import type { RequestPreparer } from "../../agent-runtime/loop/turn/request-preparation.js"
+import type { RequestPreparer } from "../../agent-runtime/loop/turn/preparation/request-preparation.js"
 import { openProviderSession, type HeldProviderSession, type ProviderSession } from "../../agent-runtime/request/provider-runtime-cache.js"
 import type { ResolvedRole, RoleResolver } from "../../config/roles.js"
 

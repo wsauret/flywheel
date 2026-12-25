@@ -61,6 +61,7 @@ export const experimentsModule = {
     // answers such a call with its contract and runs nothing (ARCH-TOOLS-058).
     { domain: "tools", id: "run_experiment", value: { kind: "tool", name: "run_experiment", declaration: declaration("run_experiment", "shell_exec", "runExperiment", 93, { shellCommand: runExperimentShellCommand }) } },
     { domain: "tools", id: "log_experiment", value: { kind: "tool", name: "log_experiment", declaration: declaration("log_experiment", "ui_meta", "logExperiment", 94, { shortForm: "Settle and record the pending experiment result." }) } },
+    { domain: "promptSections", id: "experiments-active", value: { name: "Experiment loop", description: "How to run the experiment that is active.", because: "It is sent only while an experiment runs." } },
     { domain: "promptFragments", id: "experiments-active", value: {
       order: 1,
       render: async ({ modules }) => {

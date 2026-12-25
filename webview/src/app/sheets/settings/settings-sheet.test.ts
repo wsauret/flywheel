@@ -78,7 +78,7 @@ test("Settings shows every catalog row, by its catalog name and in catalog order
       ["Chats & storage", "Sessions", "Auto compact at", "Auto-delete unused chats", "Idle compaction"],
       ["Accounts & models", "Authentication", "Manage profiles", "Models", "Available models", "Active profile", "Profile for this project", "GitHub Copilot"],
       ["Usage & costs", "Copilot limit"],
-      ["Agents & workflows", "Subagents", "Workflow mode"],
+      ["Agents & workflows", "Built-in instructions", "Subagents", "Workflow mode"],
       ["Tools & permissions", "Allow persistent processes", "Bash", "Restrict Bash writes", "Steps", "Web search", "Web search provider", "Exa web search"],
       ["Privacy & reporting", "Allow training routes", "Git AI attribution"],
       ["Remote devices", "Machines", "Remote access pairing", "Enable remote access"],

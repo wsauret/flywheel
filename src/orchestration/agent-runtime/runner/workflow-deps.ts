@@ -12,7 +12,7 @@ import type { CaptureProviderConnection, CaptureSubscriptionAdmission, LLMClient
 import type { EffectiveProviderConnection, RecordModelRefusal } from "../llm/routing/client-factory.js"
 import type { CaptureRuntimeConfig } from "../../config/request-config.js"
 import type { AgentFactory, AgentOptions } from "../types.js"
-import type { CapabilityPlanner, RequestPreparer } from "../loop/turn/request-preparation.js"
+import type { CapabilityPlanner, PromptSectionPreviewer, RequestPreparer } from "../loop/turn/preparation/request-preparation.js"
 import type { ProjectDefinitionRegistry, ProjectDefinitionRegistryRevision } from "../../../workflows/definitions/definition-registry.js"
 import type { NotificationEpisodeInput } from "../../../infra/substrate/events/notification-episode.js"
 import { getSharedModelsClient } from "../../config/models/llm-clients.js"
@@ -57,6 +57,8 @@ export interface WorkflowDeps extends AccountDirectories {
   prepareRequest: RequestPreparer
   /** Answers the agent check of a session run's next request without sending it (`CapabilityPlanner`). */
   planCapabilities: CapabilityPlanner
+  /** Reads what each switch of the built-in instructions changes for a session run (`PromptSectionPreviewer`). */
+  previewPromptSections: PromptSectionPreviewer
   createLLMClient: LLMClientFactory
   /** The admitted runtime's guarded profile accounting authority. */
   readonly usageProfile?: AgentOptions["usageProfile"]
@@ -139,6 +141,11 @@ export function bindWorkflowDepsToSession(base: WorkflowDeps, source: SessionWor
       captureProviderConnection: async () => (await source.capture()).captureProviderConnection(),
     }, preparation),
     planCapabilities: (options) => base.planCapabilities({
+      ...options,
+      captureModelRuntime,
+      captureProviderConnection: async () => (await source.capture()).captureProviderConnection(),
+    }),
+    previewPromptSections: (options) => base.previewPromptSections({
       ...options,
       captureModelRuntime,
       captureProviderConnection: async () => (await source.capture()).captureProviderConnection(),
@@ -306,6 +313,7 @@ export async function prepareWorkflowDeps(input: PrepareWorkflowDepsInput): Prom
     createAgent: overrides?.createAgent ?? runtime.createAgent,
     prepareRequest: runtime.prepareRequest,
     planCapabilities: runtime.planCapabilities,
+    previewPromptSections: runtime.previewPromptSections,
     createLLMClient: overrides?.createLLMClient ?? runtime.createLLMClient,
     ...(runtime.usageProfile ? { usageProfile: runtime.usageProfile } : {}),
     captureProviderConnection: runtime.captureProviderConnection,

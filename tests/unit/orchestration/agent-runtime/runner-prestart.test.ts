@@ -12,7 +12,7 @@ import type { AgentConversation, AgentOptions } from "../../../../src/orchestrat
 import type { LLMClientFactory } from "../../../../src/orchestration/agent-runtime/request/model-runtime-capture.js"
 import { FUNCTION_TOOL_PRESENTATION, type Claim, type ModelClient, type ProviderDemand, type StreamOptions } from "../../../../src/orchestration/agent-runtime/llm/types.js"
 import type { ConversationMessage } from "../../../../src/infra/providers/llm/conversation/conversation-message.js"
-import { planCapabilitiesOfRun, prepareRunRequest, type AnticipatedRequest } from "../../../../src/orchestration/agent-runtime/loop/turn/request-preparation.js"
+import { planCapabilitiesOfRun, prepareRunRequest, type AnticipatedRequest } from "../../../../src/orchestration/agent-runtime/loop/turn/preparation/request-preparation.js"
 import { composeFirstPartyModules } from "../../../../src/orchestration/module-contract/module-composition.js"
 import { SHIPPED_MODULES } from "../../../../scripts/shipped-modules.js"
 import type { FirstPartyModule } from "../../../../src/orchestration/module-contract/module-catalog.js"
@@ -260,10 +260,10 @@ describe("a pre-start's request preparation", () => {
 
     await prepare(options, client).outcome
     await prepare(options, client).outcome
-    const later = holdSharedTree("prestart-tree", () => ({ modules: testCapabilityModules(), shellWriteGuard: true, allowPersistentProcesses: false, disabledTypes: [] }))
+    const later = holdSharedTree("prestart-tree", () => ({ modules: testCapabilityModules(), shellWriteGuard: true, allowPersistentProcesses: false, disabledTypes: [], promptSectionsOff: [] }))
     later.release()
     await session.close()
-    const afterClose = holdSharedTree("prestart-tree", () => ({ modules: testCapabilityModules(), shellWriteGuard: true, allowPersistentProcesses: false, disabledTypes: [] }))
+    const afterClose = holdSharedTree("prestart-tree", () => ({ modules: testCapabilityModules(), shellWriteGuard: true, allowPersistentProcesses: false, disabledTypes: [], promptSectionsOff: [] }))
     afterClose.release()
 
     expect(trees).toHaveLength(1)

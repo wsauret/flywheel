@@ -10,6 +10,7 @@ import type { RuntimeConfigMutation, RuntimeConfigMutationResult, RuntimeConfigS
 import type { RuntimeConfigCache } from "./runtime/create-runtime-config-cache.js"
 import { createOrderedLane } from "../../../infra/async/ordered-lane.js"
 import { changeHeaderChoice, type HeaderChange } from "../../../protocol/client/session/header/header-choice.js"
+import { changePromptSections, type PromptSectionChange } from "../../../protocol/settings/prompt-sections.js"
 
 type SectionBooleanControl = Extract<ModuleConfigSettingControl, { readonly section: string; readonly control: "config-boolean" }>
 type BooleanControl = ModuleConfigBooleanSettingId | SectionBooleanControl
@@ -33,7 +34,8 @@ function isLocalSettingsKey(key: string): key is LocalSettingsKey {
   return key in MODAL_SETTINGS_DEFAULTS
 }
 
-type HeaderSetting = Extract<Extract<RuntimeConfigMutation, { readonly target?: { readonly kind: "workspace" } }>["setting"], { readonly id: "header" | "headerTabs" }>
+/** A setting whose edits depend on the value that the edit before them left. */
+type OrderedSetting = Extract<Extract<RuntimeConfigMutation, { readonly target?: { readonly kind: "workspace" } }>["setting"], { readonly id: "header" | "headerTabs" | "disabledPromptSections" }>
 
 type SettingsPublication =
   | { readonly kind: "pending" }
@@ -72,6 +74,10 @@ export interface SettingsStore {
   changeHeader(change: HeaderChange): Promise<SettingsMutationResult>
   /** Saves how many whole tabs always show. The count in force writes nothing. */
   updateHeaderTabs(count: number): Promise<SettingsMutationResult>
+  /** The account's sections of the built-in instructions that are off, with ids that this build does not know, or undefined before the view is published. */
+  readonly disabledPromptSections: Accessor<readonly string[] | undefined>
+  /** Applies one edit to the sections that are off when it runs. Edits run in order, so quick ones all land. */
+  changePromptSections(change: PromptSectionChange): Promise<SettingsMutationResult>
   resetDefaults(profileId: string): Promise<SettingsMutationResult>
   presentation: {
     read(definitionId: string): boolean | string
@@ -227,20 +233,24 @@ export function createSettingsStore(config: RuntimeConfigCache, appService: Pick
       ? resultOf(result)
       : { ok: false, error: new Error("Configuration updates are unavailable.") }
   }
-  const headerWrites = createOrderedLane()
-  /** One header write against the values in force once the earlier ones settled. `setting` answers undefined for no change. */
-  const writeHeader = (setting: (values: RuntimeConfigValues) => HeaderSetting | undefined): Promise<SettingsMutationResult> => headerWrites.run(async () => {
+  const orderedWrites = createOrderedLane()
+  /** One write against the values in force once the earlier ones settled. `setting` answers undefined for no change. */
+  const writeInOrder = (setting: (values: RuntimeConfigValues) => OrderedSetting | undefined): Promise<SettingsMutationResult> => orderedWrites.run(async () => {
     const state = publication()
     if (state.kind !== "ready") return { ok: false, error: new Error(state.kind === "pending" ? "Configuration is still loading" : state.message) }
     const next = setting(state.view.values)
     return next === undefined ? { ok: true } : resultOf(await mutateRuntimeConfig(config, appService, { type: "config.mutate", setting: next }))
   })
-  const changeHeader = (change: HeaderChange) => writeHeader(({ header }) => {
+  const changeHeader = (change: HeaderChange) => writeInOrder(({ header }) => {
     const desired = changeHeaderChoice(header, change)
     return desired === header ? undefined : { id: "header", expected: { kind: "value", value: header }, desired }
   })
-  const updateHeaderTabs = (count: number) => writeHeader(({ headerTabs }) =>
+  const updateHeaderTabs = (count: number) => writeInOrder(({ headerTabs }) =>
     count === headerTabs ? undefined : { id: "headerTabs", expected: { kind: "value", value: headerTabs }, desired: count })
+  const changeSections = (change: PromptSectionChange) => writeInOrder(({ disabledPromptSections }) => {
+    const desired = changePromptSections(disabledPromptSections, change)
+    return desired === disabledPromptSections ? undefined : { id: "disabledPromptSections", expected: { kind: "value", value: disabledPromptSections }, desired }
+  })
   const projectSetting = <Id extends ProjectSettingId>(id: Id): RuntimeConfigValues[Id] | undefined => readyValues()?.[id]
   const updateProjectSetting: SettingsStore["updateProjectSetting"] = async (id, value) => {
     const state = publication()
@@ -275,6 +285,8 @@ export function createSettingsStore(config: RuntimeConfigCache, appService: Pick
     },
     changeHeader,
     updateHeaderTabs,
+    disabledPromptSections: () => readyValues()?.disabledPromptSections,
+    changePromptSections: changeSections,
     presentation: {
       read(definitionId) {
         if (!isLocalSettingsKey(definitionId)) throw new Error(`Unknown simple presentation setting: ${definitionId}`)

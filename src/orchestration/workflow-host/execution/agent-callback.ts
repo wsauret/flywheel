@@ -22,7 +22,7 @@ import { contextFilesLocation, recordedContextFiles, writeContextFiles } from ".
 import { Log } from "../../../infra/diagnostics/log.js"
 import type { CapabilityCheck } from "../../../infra/definitions/capability-text.js"
 import type { ObservedAgent } from "../../agent-runtime/loop/batch-observers.js"
-import type { CapabilityPlanner } from "../../agent-runtime/loop/turn/request-preparation.js"
+import type { CapabilityPlanner } from "../../agent-runtime/loop/turn/preparation/request-preparation.js"
 import { createAgentGeneration } from "../../agent-runtime/runner/turn-host/host.js"
 import { createBackgroundNotificationDelivery } from "./background-notification-delivery.js"
 import type { AgentHostContextOptions } from "../../agent-runtime/runner/turn-host/types.js"

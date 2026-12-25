@@ -459,7 +459,7 @@ describe("the narrowing statement of a tree-hosted agent", () => {
 
 describe("the login of a chat tree's shared host", () => {
   it("is the login of the newest live host that holds the tree, and no login once no host holds it", () => {
-    const { tree, release } = holdSharedTree("root-login", () => ({ modules: ALL, shellWriteGuard: true, allowPersistentProcesses: false, disabledTypes: [] }))
+    const { tree, release } = holdSharedTree("root-login", () => ({ modules: ALL, shellWriteGuard: true, allowPersistentProcesses: false, disabledTypes: [], promptSectionsOff: [] }))
     const endFirst = tree.hold("login-1")
     const endSecond = tree.hold("login-2")
     expect(tree.login).toBe("login-2")

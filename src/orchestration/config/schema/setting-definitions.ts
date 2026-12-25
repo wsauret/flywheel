@@ -11,6 +11,7 @@ import { changeHeaderChoice, DEFAULT_HEADER, DEFAULT_HEADER_TABS } from "../../.
 import { type FirstPartyModule, installedModules } from "../../module-contract/module-catalog.js";
 import { installedConfigSections } from "./config-section.js";
 import { COMPATIBLE_RENDERING_MODES, settingCatalogRowFor, type SettingCatalogRow } from "../../../protocol/settings/setting-catalog.js";
+import { changePromptSections } from "../../../protocol/settings/prompt-sections.js";
 import { DEFAULT_WRITE_SYNTAX_THEME_ID, WRITE_SYNTAX_THEME_IDS, WRITE_SYNTAX_THEME_OPTIONS, WriteSyntaxThemeIdSchema } from "../../../protocol/settings/write-syntax-theme.js";
 
 const DEFAULT_PROACTIVE_COMPACTION_THRESHOLD = 500_000;
@@ -71,7 +72,7 @@ type PersistedSettingBase = {
   readonly protocolExposure: ProtocolExposure;
   readonly seed?: true;
   /** What a settings reset writes: a value, or a rule that reads the configuration before the reset. */
-  readonly reset?: SettingValue | ((config: { readonly header: readonly string[] }) => SettingValue);
+  readonly reset?: SettingValue | ((config: { readonly header: readonly string[]; readonly disabled_prompt_sections: readonly string[] }) => SettingValue);
 };
 
 export type PersistedSettingDefinition =
@@ -85,6 +86,8 @@ const theme = { kind: "root-scalar", ownership: "generated-writer", id: "theme",
 // The ids are open strings: a closed list would reject the whole value for one id that a newer Flywheel wrote.
 const header = { kind: "root-scalar", ownership: "generated-writer", id: "header", path: ["header"], applications: [{ mode: "live", path: [] }], protocolExposure: "ui-safe", schema: Schema.Array(Schema.String).pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(DEFAULT_HEADER))), presentation: { kind: "custom-row" }, reset: (config) => changeHeaderChoice(config.header, { kind: "reset" }) } as const satisfies PersistedSettingDefinition;
 const headerTabs = { kind: "root-scalar", ownership: "generated-writer", id: "headerTabs", path: ["header_tabs"], applications: [{ mode: "live", path: [] }], protocolExposure: "ui-safe", schema: NonNegativeInt.pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(DEFAULT_HEADER_TABS)), Schema.annotate({ description: "How many whole tabs the terminal header always shows. The header readings use the room that is left." })), presentation: { kind: "none", sharedRow: "header" }, reset: DEFAULT_HEADER_TABS } as const satisfies PersistedSettingDefinition;
+// Open strings, as in `header`: a section that a newer Flywheel names stays in the file.
+const disabledPromptSections = { kind: "root-scalar", ownership: "generated-writer", id: "disabledPromptSections", path: ["disabled_prompt_sections"], applications: [{ mode: "next-request", path: [] }], protocolExposure: "ui-safe", schema: Schema.Array(Schema.String).pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed([]))), presentation: { kind: "custom-row" }, reset: (config) => changePromptSections(config.disabled_prompt_sections, { kind: "all-on" }) } as const satisfies PersistedSettingDefinition;
 const moduleSelection = { kind: "custom-writer", ownership: "custom-writer", id: "moduleSelection", path: ["disabled_modules"], applications: [{ mode: "next-request", path: [] }, { mode: "use-time-revalidate", path: [] }], protocolExposure: "ui-safe", schema: Schema.Array(Schema.String).pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(DEFAULT_MODULE_IDS)), Schema.annotate({ description: "Turn off Flywheel modules that are on by default, by canonical module id. Every such module is on unless this list names it." })), presentation: { kind: "none" } } as const satisfies PersistedSettingDefinition;
 const enabledModuleSelection = { kind: "custom-writer", ownership: "custom-writer", id: "enabledModuleSelection", path: ["enabled_modules"], applications: moduleSelection.applications, protocolExposure: "ui-safe", schema: Schema.Array(Schema.String).pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(DEFAULT_MODULE_IDS)), Schema.annotate({ description: "Turn on Flywheel modules that are off by default, by canonical module id. Every such module, such as provider-google-antigravity, is off unless this list names it." })), presentation: { kind: "none" } } as const satisfies PersistedSettingDefinition;
 const allowPersistentProcesses = { kind: "root-scalar", ownership: "generated-writer", id: "allowPersistentProcesses", path: ["allow_persistent_processes"], applications: [{ mode: "next-request", path: [] }, { mode: "use-time-revalidate", path: [] }], protocolExposure: "ui-safe", schema: Schema.Boolean.pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(false))), presentation: { kind: "custom-row" } } as const satisfies PersistedSettingDefinition;
@@ -105,7 +108,7 @@ const proactiveCompactionThreshold = { kind: "root-scalar", ownership: "generate
 const notificationsDesktop = { kind: "nested-scalar", ownership: "generated-writer", id: "notificationsDesktop", path: ["notifications", "desktop"], applications: [{ mode: "live", path: [] }], protocolExposure: "ui-safe", schema: Schema.Boolean.pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(true)), Schema.annotate({ description: "Notify on the desktop when a session asks a question or stops." })), presentation: { kind: "none" }, reset: true } as const satisfies PersistedSettingDefinition;
 const autoInstall = { kind: "nested-scalar", ownership: "generated-writer", id: "autoInstall", path: ["updates", "auto_install"], applications: [{ mode: "live", path: [] }, { mode: "use-time-revalidate", path: [] }], protocolExposure: "ui-safe", schema: Schema.Boolean.pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(true))), presentation: { kind: "custom-row" }, seed: true } as const satisfies PersistedSettingDefinition;
 
-const persistedSettingDefinitions = [theme, header, headerTabs, moduleSelection, enabledModuleSelection, allowPersistentProcesses, shellWriteGuard, foregroundBashHoldSeconds, showThinking, showBuild, idleCompaction, writeSyntaxTheme, requireWorkflowConfirmation, diffColors, compatibleRendering, webSearchProvider, fontTipDismissed, tabsHintDismissed, acknowledgedReleaseVersion, proactiveCompactionThreshold, autoInstall, notificationsDesktop] as const satisfies readonly PersistedSettingDefinition[];
+const persistedSettingDefinitions = [theme, header, headerTabs, moduleSelection, enabledModuleSelection, disabledPromptSections, allowPersistentProcesses, shellWriteGuard, foregroundBashHoldSeconds, showThinking, showBuild, idleCompaction, writeSyntaxTheme, requireWorkflowConfirmation, diffColors, compatibleRendering, webSearchProvider, fontTipDismissed, tabsHintDismissed, acknowledgedReleaseVersion, proactiveCompactionThreshold, autoInstall, notificationsDesktop] as const satisfies readonly PersistedSettingDefinition[];
 export const PERSISTED_SETTING_DEFINITIONS: readonly PersistedSettingDefinition[] = persistedSettingDefinitions;
 export type PersistedSettingId = (typeof persistedSettingDefinitions)[number]["id"];
 
@@ -149,6 +152,7 @@ export const DEFINITION_OWNED_SCHEMA_FIELDS = {
   header: header.schema,
   header_tabs: headerTabs.schema,
   modules: moduleSelection.schema,
+  disabled_prompt_sections: disabledPromptSections.schema,
   allow_persistent_processes: allowPersistentProcesses.schema,
   shell_write_guard: shellWriteGuard.schema,
   foreground_bash_hold_seconds: foregroundBashHoldSeconds.schema,

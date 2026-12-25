@@ -283,7 +283,7 @@ export function createTestChatSessionDeps(
     personas: repoDefinitions().personas(),
     createLLMClient: () => { throw new Error("createLLMClient not stubbed in this test") },
     prepareRequest: () => { throw new Error("prepareRequest not stubbed in this test") },
-    planCapabilities: planEveryCapability,
+    planCapabilities: planEveryCapability, previewPromptSections: async () => [],
     captureProviderConnection: () => { throw new Error("captureProviderConnection not provided in this test") },
     resolveEnvSnapshot: () => { throw new Error("resolveEnvSnapshot not provided in this test") },
     conversationId: `conversation-${overrides.sessionId}`,

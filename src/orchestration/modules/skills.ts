@@ -45,6 +45,7 @@ export const skillsModule = {
   dependencies: [],
   contributions: [
     { domain: "tools", id: "skill", value: { kind: "tool", name: "skill", declaration: skill, associatedPromptRosterIds: ["skills"] } },
+    { domain: "promptSections", id: "skill-catalog", value: { name: "Skill list", description: "The installed skills, each with when to use it.", because: "It goes away with the Skills switch in Agents & workflows." } },
     { domain: "promptRosters", id: "skills", value: { definition: "skills", visibility: "model-invocable" } },
     { domain: "definitions", id: "skills", value: { kind: "skill", retainInstalled: true } },
     { domain: "settings", id: "skills", value: { control: "binary", topic: "Agents & workflows", shortcutRank: 160, label: "Skills", description: "Load and manage reusable skill packages" } },

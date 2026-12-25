@@ -9,6 +9,7 @@ import { createRuntimeConfigProjection } from "../../../../../src/orchestration/
 import { runtimeQueryResultSchema } from "../../../../../src/protocol/rpc/runtime-protocol-schemas.js"
 import { RuntimeConfigMutationSchema, RuntimeConfigSnapshotResultSchema } from "../../../../../src/protocol/settings/runtime-config-protocol-schemas.js"
 import type { RuntimeConfigMutation } from "../../../../../src/protocol/settings/runtime-config-protocol-types.js"
+import { changePromptSections, type PromptSectionChange } from "../../../../../src/protocol/settings/prompt-sections.js"
 import { decodeRuntimeUiPatch } from "../../../../helpers/runtime-ui-patch.js"
 import { temporaryDirectories } from "../../../../helpers/directories.js"
 import { runtimeConfigView } from "../../../../helpers/runtime-config-view.js"
@@ -317,6 +318,36 @@ describe("runtime config projection", () => {
     }
   })
 
+  test("the list of instruction sections that are off is empty until a person sets it, and keeps an unknown id through edits and a reset", async () => {
+    const configPath = join(temporaryDirectory("config-sections-"), "flywheel.toml")
+    writeFileSync(configPath, "")
+    const owner = await createRuntimeConfigOwner({ configPath, watch: false, env: {} })
+    const projection = createRuntimeConfigProjection({ owner, projectRoot: PROJECT, publish: () => {} })
+    const write = (change: PromptSectionChange) => {
+      const { disabledPromptSections } = projection.view().values
+      return projection.mutate(Schema.decodeUnknownSync(RuntimeConfigMutationSchema)({ type: "config.mutate", setting: {
+        id: "disabledPromptSections", expected: { kind: "value", value: disabledPromptSections }, desired: changePromptSections(disabledPromptSections, change),
+      } }))
+    }
+    try {
+      expect(projection.view().values.disabledPromptSections).toEqual([])
+      expect((await write({ kind: "turn", id: "design", on: false })).kind).toBe("committed")
+      expect(readFileSync(configPath, "utf8")).toBe('disabled_prompt_sections = ["design"]\n')
+
+      writeFileSync(configPath, 'disabled_prompt_sections = ["design", "from-a-newer-build", "logging"] # mine\n')
+      const view = await projection.refresh()
+      expect(view.diagnostics).toEqual([{ kind: "setting", settingId: "disabledPromptSections", reason: "unknown-entry" }])
+      expect(Schema.decodeUnknownSync(RuntimeConfigSnapshotResultSchema, { onExcessProperty: "error" })({ snapshotPosition: 1, config: view }).config).toEqual(view)
+      expect((await write({ kind: "turn", id: "design", on: true })).kind).toBe("committed")
+      expect(readFileSync(configPath, "utf8")).toBe('disabled_prompt_sections = ["from-a-newer-build", "logging"] # mine\n')
+
+      expect((await projection.mutate({ type: "config.reset", profileId: "work" })).kind).toBe("committed")
+      expect(projection.view().values.disabledPromptSections).toEqual(["from-a-newer-build"])
+    } finally {
+      await projection.dispose()
+      await owner.dispose()
+    }
+  })
   test.each(["header_tabs = -1", 'header = ["time", 3]'])("%s warns on the Header row, which edits both settings", async (line) => {
     const configPath = join(temporaryDirectory("config-header-invalid-"), "flywheel.toml")
     writeFileSync(configPath, "")

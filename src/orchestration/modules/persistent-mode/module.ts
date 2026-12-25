@@ -45,6 +45,7 @@ export const persistentModule = {
       control: "binary", topic: "Agents & workflows", shortcutRank: 160, label: "Persistent mode",
       description: "Use /persistent to choose how deeply each chat or agent verifies its work",
     } },
+    { domain: "promptSections", id: "persistent", value: { name: "Persistent mode", description: "How deeply the chat or the agent verifies its work.", because: "It goes away with the Persistent mode switch, or with /persistent off." } },
     { domain: "promptFragments", id: "persistent", value: {
       order: 3,
       render: ({ modules }) => modules.get(persistentRuntime)?.render(),

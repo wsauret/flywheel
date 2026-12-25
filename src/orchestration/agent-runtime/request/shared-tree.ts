@@ -33,6 +33,10 @@ export interface SharedTreeCapture {
    *  every agent of the tree shares, so the tree keeps one value; dispatch refuses from each agent's current
    *  configuration (ARCH-CONTEXT-033). */
   readonly disabledTypes: readonly string[];
+  /** The sections of the built-in instructions that are off (`promptSectionsOff`): those of the chat's current turn, or
+   *  the configured ones while the chat does not run. Every agent of the tree shares one stable prompt, so the agents
+   *  that run keep the selection that the first of them started with (ARCH-CONTEXT-051). */
+  readonly promptSectionsOff: readonly string[];
 }
 
 /** One holder's use of its chat tree's shared state. */
@@ -42,27 +46,83 @@ export interface SharedTreeHold {
   readonly release: () => void;
 }
 
-const trees = new Map<string, SharedTree>();
+/** One chat tree's shared state, and what decides the instruction sections that its agents run with. */
+interface HeldTree {
+  readonly tree: SharedTree;
+  /** The runs of agents that hold the tree now. */
+  agentRuns: number;
+  sectionsOff: readonly string[];
+}
+
+const trees = new Map<string, HeldTree>();
+
+/** The instruction sections that are off in the current turn of each running chat, by the chat's session id, read from
+ *  the run that owns them. */
+const chatSections = new Map<string, () => readonly string[]>();
+
+/** Lets the agents that the chat `chatSessionId` starts take the sections that are off in its current turn, which
+ *  `sectionsOff` reads, until the returned release. A chat's later run replaces an earlier one, whose release then does
+ *  nothing. */
+export function shareChatSections(chatSessionId: string, sectionsOff: () => readonly string[]): () => void {
+  chatSections.set(chatSessionId, sectionsOff);
+  return () => {
+    if (chatSections.get(chatSessionId) === sectionsOff) chatSections.delete(chatSessionId);
+  };
+}
+
+/** The sections that are off in the current turn of the chat `chatSessionId`, or undefined while no run of it is live. */
+export function chatSectionsOff(chatSessionId: string): readonly string[] | undefined {
+  return chatSections.get(chatSessionId)?.();
+}
 
 /** The login of the live shared host of the chat tree rooted at `treeRootSessionId`, read without holding the tree, so
  *  the tree's chat, which keeps its own engine, prefers that login too. */
 export function treeLogin(treeRootSessionId: string): string | undefined {
-  return trees.get(treeRootSessionId)?.login;
+  return trees.get(treeRootSessionId)?.tree.login;
 }
 
 /**
  * Holds the shared state of the chat tree rooted at `treeRootSessionId`. The first holder creates it with what
  * `capture` returns; later holders get that capture, whatever the selection and the configuration are now. The state is
  * removed when its last holder releases it, so the next holder captures again.
+ *
+ * The instruction sections follow the tree's running agents, not its holders: `runsAgent` states that the holder runs
+ * an agent, or plans one, and the first such holder while no other runs takes the sections of `capture` again. A
+ * pre-start of a shown chat's host holds the tree for as long as a client shows the chat, and no agent runs in it.
  */
-export function holdSharedTree(treeRootSessionId: string, capture: () => SharedTreeCapture): SharedTreeHold {
-  let tree = trees.get(treeRootSessionId);
-  if (tree === undefined) {
-    let holders = 0;
-    // The logins of the live holders that name one, from the oldest.
-    const logins: { readonly login: string }[] = [];
-    const created: SharedTree = {
-      ...capture(),
+export function holdSharedTree(treeRootSessionId: string, capture: () => SharedTreeCapture, runsAgent = false): SharedTreeHold {
+  let held = trees.get(treeRootSessionId);
+  if (held === undefined) {
+    held = createTree(treeRootSessionId, capture());
+    trees.set(treeRootSessionId, held);
+  } else if (runsAgent && held.agentRuns === 0) held.sectionsOff = capture().promptSectionsOff;
+  const { tree } = held;
+  const releaseTree = tree.hold();
+  if (!runsAgent) return { tree, release: releaseTree };
+  const running = held;
+  running.agentRuns += 1;
+  let released = false;
+  return {
+    tree,
+    release: () => {
+      if (released) return;
+      released = true;
+      running.agentRuns -= 1;
+      releaseTree();
+    },
+  };
+}
+
+function createTree(treeRootSessionId: string, captured: SharedTreeCapture): HeldTree {
+  let holders = 0;
+  // The logins of the live holders that name one, from the oldest.
+  const logins: { readonly login: string }[] = [];
+  const created: HeldTree = {
+    agentRuns: 0,
+    sectionsOff: captured.promptSectionsOff,
+    tree: {
+      ...captured,
+      get promptSectionsOff() { return created.sectionsOff; },
       treeRootSessionId,
       get login() { return logins.at(-1)?.login; },
       hold(login) {
@@ -78,9 +138,7 @@ export function holdSharedTree(treeRootSessionId: string, capture: () => SharedT
           if (holders === 0 && trees.get(treeRootSessionId) === created) trees.delete(treeRootSessionId);
         };
       },
-    };
-    trees.set(treeRootSessionId, created);
-    tree = created;
-  }
-  return { tree, release: tree.hold() };
+    },
+  };
+  return created;
 }

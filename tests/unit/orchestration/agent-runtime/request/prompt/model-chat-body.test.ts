@@ -6,6 +6,7 @@ import { join, resolve } from "node:path";
 import { Schema } from "effect";
 
 import { buildSystemPromptParts, buildSystemPrompt as buildSystemPromptTiers, type BuildSystemPromptOptions } from "../../../../../../src/orchestration/agent-runtime/request/prompt/system-prompt.js";
+import { runsText } from "../../../../../../src/infra/definitions/capability-text.js";
 import { renderSystemPrompt } from "../../../../../../src/orchestration/agent-runtime/llm/system-prompt-tiers.js";
 import { resolveModelInteractionProfile } from "../../../../../../src/orchestration/agent-runtime/request/prompt/model-interaction-profile.js";
 import { FLYWHEEL_CHAT_HOST, MODEL_GUIDANCE, renderAgentGuidance, renderChatBody } from "../../../../../../src/orchestration/agent-runtime/request/prompt/model-chat-body.js";
@@ -499,7 +500,7 @@ describe("chat body", () => {
     const guided = MODEL_GUIDANCE.filter(([, guidance]) => [...guidance.chat, ...guidance.agent].some((block) => typeof block !== "string"));
     expect(guided.map(([model]) => model).toSorted()).toEqual([...CODEX_LEDGERS.keys()].toSorted());
     const has = (): boolean => true;
-    const base = renderChatBody([], has, FLYWHEEL_CHAT_HOST);
+    const base = runsText(renderChatBody([], has, FLYWHEEL_CHAT_HOST));
     const astra = templates.get("gpt-6.3-astra")!.split("\n");
     expect(SHARED_FINISHING_RULE).toBe(`${astra[42]!.split(". ")[1]}. ${astra[44]!.split(". ")[0]}.`);
     for (const [model, guidance] of guided) {
@@ -510,8 +511,8 @@ describe("chat body", () => {
       for (const line of ledger.edits.keys()) expect({ model, line, copied: chatLines.has(line) }).toEqual({ model, line, copied: true });
       const chat = guidance.chat.filter((block) => typeof block !== "string");
       const agent = guidance.agent.filter((block) => typeof block !== "string");
-      expect(renderChatBody(chat, has, FLYWHEEL_CHAT_HOST)).toBe(base.replace(FLYWHEEL_CHAT_HOST.commitmentsHeading, `${applyCodexLedger(template, ledger.chat, ledger.edits)}\n\n${FLYWHEEL_CHAT_HOST.commitmentsHeading}`));
-      expect(renderAgentGuidance(agent, true)).toBe(`${renderAgentGuidance([], true)}\n\n${applyCodexLedger(template, ledger.agent, ledger.edits)}`);
+      expect(runsText(renderChatBody(chat, has, FLYWHEEL_CHAT_HOST))).toBe(base.replace(FLYWHEEL_CHAT_HOST.commitmentsHeading, `${applyCodexLedger(template, ledger.chat, ledger.edits)}\n\n${FLYWHEEL_CHAT_HOST.commitmentsHeading}`));
+      expect(runsText(renderAgentGuidance(agent, true, has))).toBe(`${runsText(renderAgentGuidance([], true, has))}\n\n${applyCodexLedger(template, ledger.agent, ledger.edits)}`);
     }
   });
 });

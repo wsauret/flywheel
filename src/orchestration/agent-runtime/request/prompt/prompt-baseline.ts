@@ -144,6 +144,11 @@ export interface PromptBaseline {
   reset(): void;
 }
 
+/** `part` as the conversation records it, with the length of each of its runs. */
+function recordedPart({ label, tier, change, text, runs }: SystemPromptPart): ConversationPromptBaseline["parts"][number] {
+  return { label, tier, change, text, runs: runs.map((run) => ({ ...run.section === undefined ? {} : { section: run.section }, length: run.text.length })) };
+}
+
 export function createPromptBaseline(store: PromptBaselineStore | undefined, conversation: { readonly sessionId?: string | undefined; readonly conversationId?: string | undefined }): PromptBaseline {
   let restored: Promise<void> | undefined;
   let context: Context | undefined;
@@ -166,11 +171,11 @@ export function createPromptBaseline(store: PromptBaselineStore | undefined, con
       }
       if (context?.baseline.identity === identity) return context.tiers;
       const reason = context !== undefined ? "identity" : rendered ? "context" : "opened";
-      const held = new Map(context?.baseline.parts.flatMap((part) => part.change === "hold" ? [[part.label, part.text]] : []));
+      const held = new Map(context?.baseline.parts.flatMap((part) => part.change === "hold" ? [[part.label, part] as const] : []));
       const baseline: ConversationPromptBaseline = {
         opening: context?.baseline.opening ?? promptContextOpening(messages),
         identity,
-        parts: parts.map(({ label, tier, change, text }) => ({ label, tier, change, text: held.get(label) ?? text })),
+        parts: parts.map((part) => held.get(part.label) ?? recordedPart(part)),
       };
       const recorded = store?.record !== undefined;
       await store?.record?.(baseline);

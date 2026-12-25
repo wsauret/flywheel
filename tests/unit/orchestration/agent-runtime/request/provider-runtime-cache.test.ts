@@ -161,7 +161,7 @@ describe("provider runtime cache lifetimes", () => {
       lifetime: { providerSessionKey: "session-key", scope: parent, sharedHost: tree },
     });
 
-    const firstHold = holdSharedTree("cache-tree-root", () => ({ modules: composition, shellWriteGuard: true, allowPersistentProcesses: false, disabledTypes: [] }));
+    const firstHold = holdSharedTree("cache-tree-root", () => ({ modules: composition, shellWriteGuard: true, allowPersistentProcesses: false, disabledTypes: [], promptSectionsOff: [] }));
     const releaseFirstHost = firstHold.tree.hold("login-a");
     const first = await resolveIn(firstHold.tree);
     expect(first.providerSessionKey).toBe("session-key");
@@ -170,7 +170,7 @@ describe("provider runtime cache lifetimes", () => {
     releaseFirstHost();
     firstHold.release();
 
-    const secondHold = holdSharedTree("cache-tree-root", () => ({ modules: composition, shellWriteGuard: true, allowPersistentProcesses: false, disabledTypes: [] }));
+    const secondHold = holdSharedTree("cache-tree-root", () => ({ modules: composition, shellWriteGuard: true, allowPersistentProcesses: false, disabledTypes: [], promptSectionsOff: [] }));
     const releaseSecondHost = secondHold.tree.hold("login-b");
     const second = await resolveIn(secondHold.tree);
 

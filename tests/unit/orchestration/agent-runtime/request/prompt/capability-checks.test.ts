@@ -57,7 +57,7 @@ const siblingKernel = (live: FirstPartyModuleComposition, types: { readonly tree
   const config = testRuntimeConfigCapture()
   return requestKernel(
     { options: { userDataRoot: "/scratch/account", purpose: { kind: "subagent", renderAs: "subagent", parentToolUseId: "call" } }, surfaces: {}, personas: new Map(), treeHosted: true },
-    { moduleSnapshot: ALL, live, runtimeConfig: { ...config, moduleSections: { ...config.moduleSections, subagents: { disabled_types: types.live ?? [] } } }, shellWriteGuard: true, persistentProcessesAdvertised: false, treeDisabledTypes: types.tree ?? [], definitions, servingModel: { model: "test", modelFamily: "anthropic" }, fileEditContract: "edit" },
+    { moduleSnapshot: ALL, live, runtimeConfig: { ...config, moduleSections: { ...config.moduleSections, subagents: { disabled_types: types.live ?? [] } } }, shellWriteGuard: true, persistentProcessesAdvertised: false, treeDisabledTypes: types.tree ?? [], promptSectionsOff: [], definitions, servingModel: { model: "test", modelFamily: "anthropic" }, fileEditContract: "edit" },
   )
 }
 
@@ -70,7 +70,7 @@ describe("capability checks", () => {
     for (const term of ["subagent", "skill:code-review", "persona:implementer"]) expect(second.treeCapabilities(term)).toBe(true)
     // The tree check of the advertised tools is the same value for equal inputs, so shared prompt text agrees.
     const advertised = ["bash", "skill", "subagent"]
-    expect(treeCapabilityCheck(ALL, second.definitionAvailability.tree, advertised)).toBe(treeCapabilityCheck(ALL, first.definitionAvailability.tree, advertised.toReversed()))
+    expect(treeCapabilityCheck(ALL, second.definitionAvailability.tree, advertised, [])).toBe(treeCapabilityCheck(ALL, first.definitionAvailability.tree, advertised.toReversed(), []))
     // Each agent's own availability still follows its selection.
     expect(first.definitionAvailability.live.skills.get("code-review")?.available).toBe(true)
     expect(second.definitionAvailability.live.skills.get("code-review")?.available).toBe(false)
@@ -135,7 +135,7 @@ describe("capability checks", () => {
     const BASH_OFF = composeFirstPartyModules(undefined, ["bash"])
     const policyDenies = { available: () => false, admit: async () => { throw new Error("unused in this test") } }
     // A tree that a sibling agent holds, captured with every module on.
-    const sibling = holdSharedTree("workflow-tree", () => ({ modules: ALL, shellWriteGuard: true, allowPersistentProcesses: false, disabledTypes: [] }))
+    const sibling = holdSharedTree("workflow-tree", () => ({ modules: ALL, shellWriteGuard: true, allowPersistentProcesses: false, disabledTypes: [], promptSectionsOff: [] }))
     // An agent of a workflow has no workflow starter, and this host has no web retrieval backend.
     const cases = [
       { name: "all on" },

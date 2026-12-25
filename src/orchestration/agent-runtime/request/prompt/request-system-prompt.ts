@@ -61,7 +61,7 @@ export async function requestSystemPromptOptions(facts: RequestPromptFacts): Pro
   const { purpose, moduleSnapshot, tools } = facts;
   const memoryExcluded = purpose.kind === "subagent" || purpose.kind === "persona-benchmark";
   const memorySnapshot = memoryExcluded || !moduleSnapshot.contributions.some((contribution) => contribution.domain === "memory") ? null : facts.memory(moduleSnapshot);
-  const capabilities = treeCapabilityCheck(moduleSnapshot, facts.kernel.definitionAvailability.tree, [...tools.keys()].map((name) => facts.registrationIdentities.get(name) ?? name));
+  const capabilities = treeCapabilityCheck(moduleSnapshot, facts.kernel.definitionAvailability.tree, [...tools.keys()].map((name) => facts.registrationIdentities.get(name) ?? name), facts.kernel.promptSectionsOff);
   const fragmentInput = { kernel: facts.kernel, modules: facts.modules, tools, memorySnapshot, capabilities };
   const fragments = moduleSnapshot.contributions
     .flatMap((contribution) => contribution.domain === "promptFragments" ? [{ id: contribution.id, fragment: contribution.value }] : [])
@@ -72,7 +72,7 @@ export async function requestSystemPromptOptions(facts: RequestPromptFacts): Pro
   }))).flat();
   return {
     corePrompt: facts.corePrompt ?? "",
-    ...(facts.engineeringDoctrine ? { engineeringDoctrine: facts.engineeringDoctrine } : {}),
+    engineeringDoctrine: facts.engineeringDoctrine,
     agentsMd: facts.agentsMd,
     tools: [...tools.values()],
     ...(facts.envBlock ? { envBlock: facts.envBlock } : {}),

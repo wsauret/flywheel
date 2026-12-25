@@ -272,6 +272,7 @@ export function createChatSession(callbacks: ChatCallbacks, deps: ChatSessionDep
     onModuleRuntimesChange: lifecycle.onModuleRuntimesChange,
     hold: () => inSession(() => lifecycle.hold()),
     capabilities: () => inSession(() => lifecycle.capabilities()),
+    promptSections: () => inSession(() => lifecycle.promptSections()),
     setShown: (shown) => inSession(() => { lifecycle.setShown(shown) }),
     seedDisplayBlocks: (blocks: readonly AnyBlock[], sequenceStart: number, watchCommands?: WatchCommandSeed) => inSession(() => session.seedBlocks(blocks, sequenceStart, watchCommands)),
     publishCommittedNotice: (notice) => inSession(() => { session.pushSystemMessage(notice.message, notice.timestamp, { id: notice.id }); session.flush() }),

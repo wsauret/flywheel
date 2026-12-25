@@ -6,6 +6,7 @@ export const MODAL_FRAME_WIDTHS = {
   commands: 96,
   header: 66,
   help: 72,
+  instructions: 140,
   model: 66,
   profile: 44,
   session: 140,
@@ -48,6 +49,7 @@ export const MODAL_CONTROL_COPY = {
     tabs: "←→ fewer or more tabs · ↑↓ select · esc close",
     reset: "space reset · ↑↓ select · esc close",
   },
+  instructions: [`space on/off · ↑↓ select · pageup/pagedown text · ${MODAL_BACK_HINT} · esc close`],
   help: ["↑↓ scroll · pageup/pagedown page · enter/esc close"],
   profile: ["enter select · ↑↓ navigate", `${MODAL_BACK_HINT} · esc close`],
   settings: {

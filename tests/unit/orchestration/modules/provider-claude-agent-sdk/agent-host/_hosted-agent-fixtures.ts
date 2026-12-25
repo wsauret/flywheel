@@ -8,7 +8,7 @@ import type { BridgeRequest } from "../../../../../../src/orchestration/modules/
 import { silentVersions } from "../../../../../../src/orchestration/modules/provider-claude-agent-sdk/engine/stderr-signals.js";
 
 /** The chat tree of every agent of these suites, which stays held while they run. */
-export const TREE = holdSharedTree("tree", () => ({ modules: composeFirstPartyModules(), shellWriteGuard: true, allowPersistentProcesses: false, disabledTypes: [] })).tree;
+export const TREE = holdSharedTree("tree", () => ({ modules: composeFirstPartyModules(), shellWriteGuard: true, allowPersistentProcesses: false, disabledTypes: [], promptSectionsOff: [] })).tree;
 
 export const unused = (): never => { throw new Error("the bridge stops at the host it leased"); };
 

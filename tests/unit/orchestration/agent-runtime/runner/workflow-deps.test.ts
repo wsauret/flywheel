@@ -83,6 +83,7 @@ function depsInput(overrides: WorkflowDepsOverrides, account: AccountDirectories
       allowTrainingRoutes: false,
       allowPersistentProcesses: config.allow_persistent_processes,
       shellWriteGuard: config.shell_write_guard,
+      disabledPromptSections: config.disabled_prompt_sections,
       profileRoles: config.profiles.work?.roles ?? {},
       gitAiAttribution: config.profiles.work?.git_ai_attribution ?? false,
       budget: config.budget,

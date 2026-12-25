@@ -44,6 +44,7 @@ import { createMcpRuntime } from "../src/orchestration/modules/mcp/runtime.js";
 import type { DefinitionOverrideOperations } from "../src/workflows/definitions/override-staleness.js";
 import type { SubagentDispatchDeps } from "../src/orchestration/modules/subagents/execution/dispatch/dispatch-deps.js";
 import type { WorkflowsMode } from "../src/protocol/runtime/module-protocol-types.js";
+import { promptSectionsOff } from "../src/protocol/settings/prompt-sections.js";
 import { workflowLaunchTargets } from "../src/orchestration/workflow-host/lifecycle/launch-origin.js";
 import type { ProjectDefinitionRegistryRevision } from "../src/workflows/definitions/definition-registry.js";
 import type { SessionIdentity, SessionMessaging } from "../src/orchestration/session/control/messaging/session-messaging.js";
@@ -125,6 +126,7 @@ export async function planPromptRequest(assembly: PromptAssembly, input: PlanInp
     runtimeConfig: assembly.runtimeConfig,
     shellWriteGuard: assembly.runtimeConfig.shellWriteGuard,
     treeDisabledTypes: disabledAgentTypes(assembly.runtimeConfig.moduleSections),
+    promptSectionsOff: promptSectionsOff(assembly.runtimeConfig.disabledPromptSections),
     persistentProcessesAdvertised: assembly.runtimeConfig.allowPersistentProcesses,
     definitions: assembly.definitions,
     servingModel: assembly.servingModel,
@@ -228,7 +230,7 @@ function hostRuntimes(assembly: PromptAssembly, purpose: AgentPurpose): (readonl
 /** The agent check of a planned request, as its request surface derives it from the usable tools left in it. */
 export function plannedCapabilities(planned: PlannedRequest): CapabilityCheck {
   const usable = [...planned.usable].filter((name) => planned.tools.has(name));
-  return agentCapabilityCheck(new Set(usable.map((name) => planned.registrationIdentities.get(name) ?? name)), planned.kernel.definitionAvailability.live, planned.kernel.allowedSubagentTypes);
+  return agentCapabilityCheck(new Set(usable.map((name) => planned.registrationIdentities.get(name) ?? name)), planned.kernel.definitionAvailability.live, planned.kernel.allowedSubagentTypes, planned.kernel.promptSectionsOff);
 }
 
 /** The text sources of a system prompt that live outside the module capture. */

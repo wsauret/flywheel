@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { renderCapabilityText, type CapabilityCheck } from "../../../../src/infra/definitions/capability-text.js";
+import { joinRuns, renderCapabilitySections, renderCapabilityText, runsText, trimRuns, type CapabilityCheck } from "../../../../src/infra/definitions/capability-text.js";
 
 const holding = (...terms: string[]): CapabilityCheck => (term) => terms.includes(term);
 
@@ -38,5 +38,43 @@ describe("renderCapabilityText", () => {
     ["an empty negated term", "{{if:a&!}}\n{{end}}", /line 1 names an empty term/],
   ])("throws on %s", (_name, text, message) => {
     expect(() => renderCapabilityText(text, holding("a"))).toThrow(message);
+  });
+});
+
+describe("renderCapabilitySections", () => {
+  const text = [
+    "{{if:section:writing}}", "WRITING:", "- a", "{{end}}", "", "---", "",
+    "{{if:section:design&bash}}", "DESIGN:", "{{end}}", "{{if:!section:design&bash}}", "NO DESIGN:", "{{end}}", "", "---", "",
+    "loose line",
+  ].join("\n");
+
+  test("names the section of each run, and undefined for a line in no section", () => {
+    const runs = renderCapabilitySections(text, holding("section:writing", "section:design", "bash"));
+    expect(runs).toEqual([
+      { section: "writing", text: "WRITING:\n- a" },
+      { section: "design", text: "\n\n---\n\nDESIGN:" },
+      { section: undefined, text: "\n\n---\n\nloose line" },
+    ]);
+    expect(runsText(runs)).toBe(renderCapabilityText(text, holding("section:writing", "section:design", "bash")));
+  });
+
+  test("the text that stands in for a section that is off belongs to that section", () => {
+    expect(renderCapabilitySections(text, holding("section:writing", "bash"))[1]).toEqual({ section: "design", text: "\n\n---\n\nNO DESIGN:" });
+  });
+
+  test("a chapter that its blocks left empty goes away with its rule, wherever it stands", () => {
+    expect(renderCapabilityText(text, holding("section:writing"))).toBe("WRITING:\n- a\n\n---\n\nloose line");
+    expect(renderCapabilityText(text, holding("section:design", "bash"))).toBe("\nDESIGN:\n\n---\n\nloose line");
+    expect(renderCapabilityText("a\n\n---\n\n{{if:b}}\nb\n{{end}}", holding())).toBe("a\n");
+    // An empty chapter that no block emptied is the author's own.
+    expect(renderCapabilityText("a\n---\n\n---\nb", holding())).toBe("a\n---\n\n---\nb");
+  });
+});
+
+describe("joinRuns", () => {
+  test("puts no separator beside a part that is off, and joins neighbours of one section", () => {
+    const run = (section: string, value: string) => [{ section, text: value }];
+    expect(joinRuns([run("a", "1"), [], run("a", "2"), run("b", "3")], "\n")).toEqual([{ section: "a", text: "1\n2" }, { section: "b", text: "\n3" }]);
+    expect(trimRuns([{ section: "a", text: "\n " }, { section: "b", text: " x\n" }, { section: "c", text: "\n" }])).toEqual([{ section: "b", text: "x" }]);
   });
 });

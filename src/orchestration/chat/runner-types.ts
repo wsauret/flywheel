@@ -1,4 +1,5 @@
 import type { CapabilityCheck } from "../../infra/definitions/capability-text.js"
+import type { PromptSectionPreview } from "../../protocol/settings/prompt-sections.js"
 import type { ChatInput, ChatInputLike } from "../../infra/substrate/events/chat-input.js"
 import type { Runner } from "../agent-runtime/runner/runner-types.js"
 import type { AgentInputAnswers } from "../../protocol/session/question-protocol-types.js"
@@ -74,6 +75,9 @@ export interface ChatRunner extends Runner, PooledRunner {
   /** The agent check (ARCH-CONTEXT-033) of the tool surface that the chat's next request would use, planned as a
    *  send plans it. It starts no turn, appends nothing to history, and changes no state. */
   capabilities(): Promise<CapabilityCheck>
+  /** What each switch of the built-in instructions turns on and off in the chat's next prompt (PI-CAP-036). Like
+   *  `capabilities`, it starts no turn and changes no state. */
+  promptSections(): Promise<readonly PromptSectionPreview[]>
   /** A client shows the session (`true`), also again at a reattach, or the last client released it (`false`). The
    *  session's engines run only while it is shown (ARCH-PROVIDERS-070). */
   setShown(shown: boolean): void

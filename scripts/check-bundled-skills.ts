@@ -24,7 +24,7 @@ import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { bundledAgentAsset, type AgentAssetName } from "../src/infra/definitions/agent-assets/system-prompt.js";
-import { renderCapabilityText } from "../src/infra/definitions/capability-text.js";
+import { renderCapabilityText, SECTION_TERM } from "../src/infra/definitions/capability-text.js";
 import { errorMessage } from "../src/infra/diagnostics/error-message.js";
 import { inspectSkillLibrary } from "../src/workflows/skills/skill-health.js";
 import { loadSkillReferences, resolveSkillBody } from "../src/workflows/skills/skill-references.js";
@@ -44,6 +44,7 @@ import { installedPersonaToolEntries } from "../src/orchestration/agent-runtime/
 import { LAUNCHED_AGENT_TERM, UNATTENDED_CHAT_TERM } from "../src/orchestration/agent-runtime/request/prompt/system-prompt.js";
 import { agentTypeOf } from "../src/orchestration/config/policy/definition-availability.js";
 import { parentRoleId } from "../src/orchestration/config/roles.js";
+import { KERNEL_PROMPT_SECTIONS } from "../src/protocol/settings/prompt-sections.js";
 
 interface CheckDirectories {
   readonly projectRoot: string;
@@ -81,8 +82,9 @@ function markerFindings(subject: string, text: string, known: (term: string) => 
   return [...new Set(terms)].filter((term) => !known(term)).map((term) => `${subject}: capability marker names unknown term "${term}"`);
 }
 
-/** Whether `term` names a tool that an installed module contributes, a skill or persona of `registry`, or the agent
- *  type of one of its personas or the parent role that covers it. */
+/** Whether `term` names a tool that an installed module contributes, a skill or persona of `registry`, the agent
+ *  type of one of its personas or the parent role that covers it, or a section that the kernel states. Bundled text
+ *  belongs to no section of a module: a module names its own in its prompt fragments. */
 export function knownCapabilityTerm(registry: ProjectDefinitionRegistry): (term: string) => boolean {
   const skills = registry.skills().skills;
   const personas = registry.personas();
@@ -92,10 +94,12 @@ export function knownCapabilityTerm(registry: ProjectDefinitionRegistry): (term:
     return parent === undefined ? [type] : [type, parent];
   }));
   const tools = new Set(composeFirstPartyModules().contributions.flatMap((contribution) => contribution.domain === "tools" ? [contribution.value.name] : []));
+  const sections = new Set(KERNEL_PROMPT_SECTIONS.map(({ id }) => id));
   return (term) => {
     if (term.startsWith("skill:")) return skills.has(term.slice("skill:".length));
     if (term.startsWith("persona:")) return personas.has(term.slice("persona:".length));
     if (term.startsWith("type:")) return types.has(term.slice("type:".length));
+    if (term.startsWith(SECTION_TERM)) return sections.has(term.slice(SECTION_TERM.length));
     return tools.has(term);
   };
 }
@@ -117,6 +121,7 @@ function capabilityMarkerFindings(registry: ProjectDefinitionRegistry, roots: re
     const dir = bundledDir(skill, roots);
     if (dir === undefined) continue;
     findings.push(...markerFindings(`bundled-skill: ${skill.id}`, resolveSkillBody(skill), known));
+    if (skill.section !== undefined && !known(`${SECTION_TERM}${skill.section}`)) findings.push(`bundled-skill: ${skill.id}: frontmatter names unknown section "${skill.section}"`);
     for (const resource of skill.resources) findings.push(...markerFindings(`bundled-skill: ${skill.id}: resource ${resource.path}`, readFileSync(join(dir, resource.path), "utf8"), known));
   }
   for (const [name, text] of loadSkillReferences(BUNDLED_REFERENCE_DIR)) findings.push(...markerFindings(`bundled-reference: ${name}`, text, known));

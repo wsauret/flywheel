@@ -168,6 +168,7 @@ export function createClaudeAgentSdkModule(seams: ClaudeAgentSdkSeams = {}) {
       { domain: "providers", id: definition.id, value: { definition, createClient, usageReader: claudeUsageReader(seams) } },
       // The claude.ai artifact tool (PI-CAP-024), its chat guidance while the tool is exposed, and its skill.
       { domain: "tools", id: "artifact", value: { kind: "tool", name: "artifact", declaration: artifactToolDeclaration(seams) } },
+      { domain: "promptSections", id: "artifact", value: { name: "Claude artifacts", description: "How to publish a page on claude.ai.", because: "It goes away with the artifact tool." } },
       { domain: "promptFragments", id: "artifact", value: { order: 3, render: ({ tools }) => tools.has("artifact") ? artifactPromptFragment(tools.has("skill")) : undefined } },
       { domain: "definitions", id: CLAUDE_AGENT_SDK_MODULE_ID, value: { kind: "bundle", root: fileURLToPath(new URL("definitions", import.meta.url)) } },
       { domain: "health", id: CLAUDE_AGENT_SDK_MODULE_ID, value: {

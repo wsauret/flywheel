@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test"
 
 import { createChatSession } from "../../../../../src/orchestration/chat/session"
 import type { AgentRunResult, Agent, AgentOptions } from "../../../../../src/orchestration/agent-runtime/types"
-import type { CapabilityPlanner, RequestPreparer } from "../../../../../src/orchestration/agent-runtime/loop/turn/request-preparation"
+import type { CapabilityPlanner, RequestPreparer } from "../../../../../src/orchestration/agent-runtime/loop/turn/preparation/request-preparation"
 import type { ResolvedRoles } from "../../../../../src/orchestration/config/roles"
 import { createTestChatSessionDeps, makeMemoryTreeWriter } from "../_chat-session-agent-runtime-fixtures"
 import { flushMicrotasks } from "./_chat-runner-lifecycle-fixtures"
@@ -39,7 +39,8 @@ function makeChat() {
     }
     return { candidate: { attempt, client: { ...attempt, anticipate, streamWithTools: () => { throw new Error("a pre-start sends nothing") } }, prepared: preparedRequest(attempt) }, request: streamOptions }
   }
-  /** The options that each capability plan (`ChatRunner.capabilities`) planned, and the check it answers. */
+  /** The options that each capability plan and each read of the sections (`ChatRunner.promptSections`) planned, and
+   *  the check that a capability plan answers. */
   const capabilityPlans: AgentOptions[] = []
   const plannedCheck = (term: string) => term === "bash"
   const planCapabilities: CapabilityPlanner = async (options) => { capabilityPlans.push(options); return plannedCheck }
@@ -68,6 +69,7 @@ function makeChat() {
     createAgent,
     prepareRequest,
     planCapabilities,
+    previewPromptSections: async (options) => { capabilityPlans.push(options); return [] },
     treeWriter: makeMemoryTreeWriter(),
     resolveRoles: async () => roles,
     subscribeRoleChanges: (listener) => { roleChanged = listener; return async () => { roleChanged = undefined } },
@@ -128,10 +130,11 @@ describe("a chat runner's engines", () => {
     expect(h.planned().slice(5)).toEqual(["chat claude-haiku", "host claude-haiku"])
   })
 
-  it("answer the capabilities of the chat's next send without starting a turn or a pre-start", async () => {
+  it("answer the capabilities and the instruction sections of the chat's next send without starting a turn or a pre-start", async () => {
 
     expect(await h.chat.capabilities()).toBe(h.plannedCheck)
-    expect(h.capabilityPlans.map((options) => `${options.purpose.kind} ${options.model}`)).toEqual(["interactive-chat claude-opus"])
+    expect(await h.chat.promptSections()).toEqual([])
+    expect(h.capabilityPlans.map((options) => `${options.purpose.kind} ${options.model}`)).toEqual(["interactive-chat claude-opus", "interactive-chat claude-opus"])
     expect(h.capabilityPlans[0]?.conversation.kind).toBe("durable-tree")
     expect(h.sends).toEqual([])
     expect(h.prestarts).toEqual([])

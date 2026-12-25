@@ -213,7 +213,7 @@ describe("the registered Resume route", () => {
             moduleSelection: base.moduleSelection, captureRuntimeConfig: childCapture,
             createAgent: (input) => { runnerProfiles.push(profileId); return heldRunner(input) },
             prepareRequest: () => { throw new Error("This fixture prepares no pre-start") },
-            planCapabilities: planEveryCapability,
+            planCapabilities: planEveryCapability, previewPromptSections: async () => [],
             createLLMClient: async () => asModelClient({
               model: base.parentModel, modelFamily: "anthropic", accessProvider: "anthropic_api", contextLimit: 100_000,
               outputLimit: 8_000, supportsReasoning: false, 

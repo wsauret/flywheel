@@ -297,6 +297,9 @@ export interface SkillDefinition {
    *  leaves it, and each skill that composes it, out of its catalog and
    *  refuses to load them (PI-AGENT-121). */
   readonly attended?: true;
+  /** The section of Flywheel's built-in instructions that the package's catalog line belongs to (ARCH-CONTEXT-051):
+   *  the line leaves the prompt while the person has that section off, and the package still loads. */
+  readonly section?: string;
   readonly modelInvocable: boolean;
   /** `SKILL.md` body, byte-for-byte as authored. */
   readonly body: string;
@@ -419,6 +422,9 @@ const SkillFrontmatterSchema = Schema.Struct({
   // conversation, because it asks that person or waits for approval. Another
   // harness ignores the key.
   attended: Schema.optionalKey(Schema.Boolean),
+  // Flywheel's own field: the section of its built-in instructions that the
+  // catalog line belongs to. Only a bundled package's section counts.
+  section: Schema.optionalKey(Schema.String),
   // Flywheel's own write-contract fields, not cross-harness ones. Typed loose
   // because hand edits are legal and a malformed marker must not unpublish the
   // package: normalization degrades it to absent, and an unmarked package
@@ -446,6 +452,7 @@ export interface SkillMetadata {
   readonly directOutput: string | undefined;
   readonly delegate: string | undefined;
   readonly attended: boolean;
+  readonly section: string | undefined;
   readonly modelInvocable: boolean;
   /** The write contract: `flywheel` accepts autonomous review writes, `user`
    *  is pinned to user-directed writes, absent refuses every write. */
@@ -478,6 +485,7 @@ export function normalizeSkillFrontmatter(raw: SkillFrontmatterInput): SkillMeta
     directOutput: multiLine(frontmatter["direct-output"] ?? "") || undefined,
     delegate,
     attended: frontmatter.attended ?? false,
+    section: oneLine(frontmatter.section ?? "") || undefined,
     modelInvocable: delegate === undefined && !(frontmatter["disable-model-invocation"] ?? false),
     managed: frontmatter.managed === "flywheel" || frontmatter.managed === "user" ? frontmatter.managed : undefined,
     provenance: toProvenance(frontmatter.provenance),

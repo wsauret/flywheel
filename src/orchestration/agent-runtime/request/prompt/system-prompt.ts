@@ -15,7 +15,8 @@ import { GLOBAL_GUIDELINE_ID, renderGlobalGuidelines, type GlobalGuidelineId } f
 import { systemPromptText as bundledSystemPrompt } from "../../../../infra/definitions/agent-assets/manifest.js";
 import { bundledAgentAsset, type AgentAssetName } from "../../../../infra/definitions/agent-assets/system-prompt.js";
 import type { RuntimeTool } from "../../tools/types.js";
-import { renderCapabilityText, startsAgents, type CapabilityCheck } from "../../../../infra/definitions/capability-text.js";
+import { joinRuns, renderCapabilitySections, runsText, SECTION_TERM, startsAgents, trimRuns, type CapabilityCheck, type SectionRun } from "../../../../infra/definitions/capability-text.js";
+import type { KernelPromptSectionId } from "../../../../protocol/settings/prompt-sections.js";
 import type { SessionIdentity } from "../../../session/control/messaging/session-messaging.js";
 import { renderSessionIdentity } from "./session-identity-prompt.js";
 import { FLYWHEEL_CHAT_HOST, orchestrationRule, renderAgentGuidance, renderChatBody, type ModelGuidance } from "./model-chat-body.js";
@@ -24,22 +25,24 @@ import { LIST_SESSIONS_TOOL_NAME } from "../../tools/sessions/list-sessions.js";
 import type { AgentPurpose } from "../../types.js";
 import { checkpointRoleForPurpose, isLaunchedAgent } from "./agent-purpose.js";
 
-type ToolPromptFields = Pick<RuntimeTool, "name" | "action" | "description" | "promptGuidelines" | "livePromptGuidelines" | "promptCatalog" | "promptExamples">;
+type ToolPromptFields = Pick<RuntimeTool, "name" | "action" | "description" | "promptGuidelines" | "livePromptGuidelines" | "promptCatalog" | "promptCatalogSections" | "promptExamples">;
 
 export type PromptKind = "chat" | "workflow-agent" | "subagent" | "headless";
 
 
 // ── Rendering helpers ──────────────────────────────────────────────
 
+/** `text` as one run of the kernel's section `section`. */
+const inSection = (section: KernelPromptSectionId, text: string): readonly SectionRun[] => [{ section, text }];
+
 /** The guidelines and examples of the request's tools. It lists no tools: the tool definitions of the request are
  *  the one catalog (ARCH-CONTEXT-035). */
 function renderToolContext(
   tools: ReadonlyArray<ToolPromptFields>,
   extraGuidelines: readonly string[],
-): string | undefined {
-  if (tools.length === 0) return undefined;
-
-  const sections: string[] = [];
+  worktreeGuidelines: readonly string[],
+): readonly SectionRun[] {
+  if (tools.length === 0) return [];
 
   const allGuidelines: string[] = [];
   for (const t of tools) {
@@ -48,19 +51,17 @@ function renderToolContext(
   }
   allGuidelines.push(...extraGuidelines);
   const unique = [...new Set(allGuidelines)];
-  if (unique.length > 0) {
-    sections.push(`Guidelines:\n${unique.map((g) => `- ${g}`).join("\n")}`);
-  }
+  const list = (guidelines: readonly string[]): string => guidelines.map((g) => `- ${g}`).join("\n");
+  const guidelines = joinRuns([
+    unique.length > 0 ? inSection("tools", `Guidelines:\n${list(unique)}`) : [],
+    worktreeGuidelines.length > 0 ? inSection("worktrees", list(worktreeGuidelines)) : [],
+  ], "\n");
 
   const examples: string[] = [];
   for (const t of tools) {
     if (t.promptExamples) examples.push(`## ${t.name}\n${t.promptExamples}`);
   }
-  if (examples.length > 0) {
-    sections.push(`# Examples\n\n${examples.join("\n\n")}`);
-  }
-
-  return sections.join("\n\n");
+  return joinRuns([guidelines, examples.length > 0 ? inSection("tools", `# Examples\n\n${examples.join("\n\n")}`) : []], "\n\n");
 }
 
 function renderScratchpadBlock(scratchDir: string): string {
@@ -74,16 +75,25 @@ Put scratch scripts, intermediate data, and working files of an analysis, an exp
 Scratch is disposable, so nothing durable may depend on it. Create, overwrite, and delete files there freely. Flywheel deletes a large entry only after three days without a write, so the space stays used until then. Delete each large thing that you made, such as a repository clone, a project or store copy, a dependency install, a build output, or a sandbox home, as soon as the step that needed it is done, and before you end your turn.`;
 }
 
+/** The catalog that `tool` adds to the prompt, as the section `<tool>-catalog` of the module that owns the tool. */
+function renderCatalog({ name, promptCatalog = "", promptCatalogSections = {} }: ToolPromptFields, has: CapabilityCheck): readonly SectionRun[] {
+  const lines = new Map(Object.entries(promptCatalogSections).map(([id, section]) => [`- ${id}: `, section]));
+  return joinRuns(promptCatalog.split("\n").map((text) => {
+    const section = [...lines].find(([start]) => text.startsWith(start))?.[1];
+    return section === undefined ? [{ section: `${name}-catalog`, text }] : has(`${SECTION_TERM}${section}`) ? [{ section, text }] : [];
+  }), "\n");
+}
+
 // ── Defaults ──────────────────────────────────────────────────────
 
 /** The renderings of the bundled agent assets for each tree check. The tree check is memoized per capture, so every
  *  request of one tree renders each asset once. */
-const renderedAgentAssets = new WeakMap<CapabilityCheck, Map<AgentAssetName, string>>();
+const renderedAgentAssets = new WeakMap<CapabilityCheck, Map<AgentAssetName, readonly SectionRun[]>>();
 
 /** `text` as the prompt states it for `has`. Only the bundled asset carries capability markers (ARCH-CONTEXT-033): a
- *  text that a person wrote, which differs from the bundled bytes, goes out byte for byte. */
-function renderAgentAsset(text: string, name: AgentAssetName, has: CapabilityCheck): string {
-  if (text !== bundledAgentAsset(name)) return text;
+ *  text that a person wrote, which differs from the bundled bytes, goes out byte for byte, whatever sections are off. */
+function renderAgentAsset(text: string, name: AgentAssetName, has: CapabilityCheck): readonly SectionRun[] {
+  if (text !== bundledAgentAsset(name)) return inSection("own-instructions", text);
   let rendered = renderedAgentAssets.get(has);
   if (!rendered) {
     rendered = new Map();
@@ -91,7 +101,7 @@ function renderAgentAsset(text: string, name: AgentAssetName, has: CapabilityChe
   }
   let asset = rendered.get(name);
   if (asset === undefined) {
-    asset = renderCapabilityText(text, has);
+    asset = renderCapabilitySections(text, has);
     rendered.set(name, asset);
   }
   return asset;
@@ -138,13 +148,21 @@ const launchedAgentCheck = purposeCheck(LAUNCHED_AGENT_TERM);
 /** The doctrine that `opts` renders. An unattended chat leaves out the bundled doctrine, as a headless task does
  *  (PI-AGENT-121): its elegance and publication guidance serves a person who reviews the work. An agent that another
  *  agent started reads who publishes its changes in place of the publication procedure (PI-AGENT-190). A doctrine that
- *  a person wrote, which differs from the bundled bytes, still goes out byte for byte. */
-function renderedDoctrine(opts: BuildSystemPromptOptions): string | undefined {
-  const doctrine = opts.engineeringDoctrine;
-  if (!doctrine) return undefined;
-  if (opts.purpose?.kind === "unattended-chat" && doctrine === bundledAgentAsset("engineering-doctrine.md")) return undefined;
-  const launched = opts.purpose !== undefined && isLaunchedAgent(opts.purpose);
-  return renderAgentAsset(doctrine, "engineering-doctrine.md", launched ? launchedAgentCheck(opts.capabilities) : opts.capabilities);
+ *  a person wrote, which differs from the bundled bytes, still goes out whole. While Commit and push is off, the bundled
+ *  statement that edits stay uncommitted follows it (PI-AGENT-008), because the person's file replaces that statement
+ *  with the rest of the bundled doctrine. */
+function renderedDoctrine(opts: BuildSystemPromptOptions): readonly SectionRun[] {
+  const { engineeringDoctrine: doctrine } = opts;
+  if (doctrine === undefined) return [];
+  const has = opts.purpose !== undefined && isLaunchedAgent(opts.purpose) ? launchedAgentCheck(opts.capabilities) : opts.capabilities;
+  const bundled = bundledAgentAsset("engineering-doctrine.md");
+  const unattendedChat = opts.purpose?.kind === "unattended-chat";
+  const rendered = renderAgentAsset(doctrine, "engineering-doctrine.md", has);
+  if (doctrine === bundled) return unattendedChat ? [] : rendered;
+  if (unattendedChat || has("section:publishing")) return rendered;
+  // With every section off, the bundled doctrine is that statement alone, or nothing without a shell.
+  const uncommitted = renderCapabilitySections(bundled, (term) => !term.startsWith(SECTION_TERM) && has(term));
+  return joinRuns([trimRuns(rendered), trimRuns(uncommitted)], SYSTEM_PROMPT_SEPARATOR);
 }
 
 // ── Top-level builder ─────────────────────────────────────────────
@@ -158,8 +176,9 @@ export interface BuildSystemPromptOptions {
   corePrompt?: string;
   /** Engineering doctrine of this realm (writing, elegance, and anti-pattern
    *  guidance), resolved by `loadEngineeringDoctrine`. Absent for agents that
-   *  neither author nor judge code, whose prompt then omits it. A check agent
-   *  omits it even when it is given. */
+   *  neither author nor judge code, whose prompt then omits it. An empty text is
+   *  a person's empty file, not an absent doctrine. A check agent omits it even
+   *  when it is given. */
   engineeringDoctrine?: string;
   agentsMd?: string;
   /** The guidance blocks of the serving model, when it has an entry. A chat renders its chat blocks in the chat body;
@@ -196,10 +215,11 @@ export interface BuildSystemPromptOptions {
 }
 
 
-/** One module's prompt fragment and the id of the contribution that renders it. */
+/** One module's prompt fragment and the id of the contribution that renders it. A string belongs to the module's
+ *  section with that id. */
 export interface ModulePromptFragment {
   readonly id: string;
-  readonly text: string;
+  readonly text: string | readonly SectionRun[];
 }
 
 /** How a later change of a part reaches a conversation whose system prompt is fixed (ARCH-CONTEXT-044). Only a new
@@ -212,9 +232,10 @@ export type SystemPromptPartChange = "replace" | "catalog" | "hold";
 
 /** Labeled prompt part, in assembly order. The tier decides which prompt-cache
  *  block the part joins: every stable part precedes every session part, and
- *  every session part precedes every conversation part. The label is unique in one prompt.
+ *  every session part precedes every conversation part. The label is unique in one prompt. The runs name the section
+ *  of the built-in instructions that each piece of the text belongs to (ARCH-CONTEXT-051); joined, they are `text`.
  *  Diagnostic surface for prompt-size tooling (scripts/dump-prompt.ts). */
-export type SystemPromptPart = { label: string; text: string; tier: keyof SystemPromptTiers; change: SystemPromptPartChange };
+export type SystemPromptPart = { label: string; text: string; runs: readonly SectionRun[]; tier: keyof SystemPromptTiers; change: SystemPromptPartChange };
 
 /** Assemble the labeled parts of one system prompt. Every agent of a workflow
  *  gets the same stable tier, so sibling agents share one prompt-cache prefix.
@@ -230,38 +251,44 @@ export function buildSystemPromptParts(opts: BuildSystemPromptOptions): SystemPr
   const guidelines = [
     ...baseGuidelines,
     ...(selectedGuidelineIds === null && opts.selfDebug === true && hasShell ? [selfDebugGuideline(has("workflow") || opts.purpose?.kind === "workflow-agent")] : []),
-    ...(hasShell && tools.some((tool) => CHILD_STARTING_TOOLS.has(tool.name)) ? [WORKTREE_OWNERSHIP_GUIDELINE] : []),
   ];
-  const toolContext = renderToolContext(tools, guidelines);
+  const childrenUseWorktrees = has("section:worktrees") && hasShell && tools.some((tool) => CHILD_STARTING_TOOLS.has(tool.name));
+  const toolContext = renderToolContext(tools, guidelines, childrenUseWorktrees ? [WORKTREE_OWNERSHIP_GUIDELINE] : []);
 
+  // Each part is trimmed, so file-sourced blocks (trailing newlines) and template interpolation cannot double up blank
+  // lines around the separators. A part without text, such as one whose sections are all off, is left out, so no empty
+  // separator segment survives.
   const parts: SystemPromptPart[] = [];
-  const inTier = (tier: keyof SystemPromptTiers) => (label: string, text: string, change: SystemPromptPartChange = "replace"): void => { parts.push({ label, text, tier, change }); };
+  const inTier = (tier: keyof SystemPromptTiers) => (label: string, content: readonly SectionRun[], change: SystemPromptPartChange = "replace"): void => {
+    const runs = trimRuns(content);
+    if (runs.length > 0) parts.push({ label, text: runsText(runs), runs, tier, change });
+  };
   const stable = inTier("stable");
   const session = inTier("session");
   const conversation = inTier("conversation");
 
   const chat = opts.chatHost?.communication === true;
   const writesFiles = has("edit") || has("write");
-  const engineeringDoctrine = renderedDoctrine(opts);
+  const doctrine = (): void => stable("engineering doctrine", renderedDoctrine(opts));
   if (chat) {
     stable("chat body", renderChatBody(opts.modelGuidance?.chat ?? [], has, FLYWHEEL_CHAT_HOST));
-    if (engineeringDoctrine) stable("engineering doctrine", engineeringDoctrine);
+    doctrine();
   } else {
     stable("core system prompt", renderAgentAsset(opts.corePrompt ?? bundledSystemPrompt, "system-prompt.md", opts.purpose?.kind === "unattended-chat" ? unattendedChatCheck(has) : has));
     if (opts.purpose?.kind === "subagent" || opts.purpose?.kind === "workflow-agent") {
-      stable("agent guidance", renderAgentGuidance(opts.modelGuidance?.agent ?? [], hasMessageSession));
+      stable("agent guidance", renderAgentGuidance(opts.modelGuidance?.agent ?? [], hasMessageSession, has));
     }
-    if (engineeringDoctrine) stable("engineering doctrine", engineeringDoctrine);
+    doctrine();
     // The chat body states the same rule as a commitment. It appears only when the request can dispatch work through
     // the subagent or workflow tool: the actual request surface, not the runner kind, is the authority.
-    if (startsAgents(has)) stable("proportionality", `PROPORTIONALITY:\n${orchestrationRule(has)}`);
+    if (startsAgents(has)) stable("proportionality", inSection("delegation", `PROPORTIONALITY:\n${orchestrationRule(has)}`));
   }
-  if (toolContext) stable("tool context", toolContext);
-  for (const tool of tools) if (tool.promptCatalog) stable(`${tool.name} catalog`, tool.promptCatalog, "catalog");
-  if (opts.unattended && opts.purpose?.kind === "unattended-chat") stable("working unattended", UNATTENDED_CHAT_GUIDANCE);
-  if (agentsMd) stable("AGENTS.md instructions", `# AGENTS.md Instructions\n\n${agentsMd}\n\nThese files are loaded for you and every agent you start: do not read them again or restate them in a dispatch prompt. Before you change files in a directory that no section above names, read the AGENTS.md file that governs it.`);
+  stable("tool context", toolContext);
+  for (const tool of tools) if (tool.promptCatalog) stable(`${tool.name} catalog`, renderCatalog(tool, has), "catalog");
+  if (opts.unattended && opts.purpose?.kind === "unattended-chat") stable("working unattended", inSection("basics", UNATTENDED_CHAT_GUIDANCE));
+  if (agentsMd) stable("AGENTS.md instructions", inSection("own-instructions", `# AGENTS.md Instructions\n\n${agentsMd}\n\nThese files are loaded for you and every agent you start: do not read them again or restate them in a dispatch prompt. Before you change files in a directory that no section above names, read the AGENTS.md file that governs it.`));
   else if (hasShell || writesFiles) {
-    stable("AGENTS.md instructions", "No AGENTS.md file is loaded for your working directory. Before you change files in a directory below it, read the AGENTS.md file that governs it, if one exists.");
+    stable("AGENTS.md instructions", inSection("own-instructions", "No AGENTS.md file is loaded for your working directory. Before you change files in a directory below it, read the AGENTS.md file that governs it, if one exists."));
   }
 
   const workflowAgent = opts.purpose?.kind === "workflow-agent";
@@ -270,28 +297,22 @@ export function buildSystemPromptParts(opts: BuildSystemPromptOptions): SystemPr
     // An agent that can neither run a shell nor write files cannot touch the
     // scratchpad. A file writer needs its path: a `submit: file` output is
     // accepted only inside it.
-    if (opts.scratchDir && (hasShell || writesFiles)) append("scratchpad", renderScratchpadBlock(opts.scratchDir));
+    if (opts.scratchDir && (hasShell || writesFiles)) append("scratchpad", inSection("scratchpad", renderScratchpadBlock(opts.scratchDir)));
     // The section states how a session reaches the sessions around it that it did not start, which list_sessions
     // lists; an unattended chat that messages only its own children has neither.
-    if (opts.sessionIdentity && listsSessions) append("session identity", renderSessionIdentity(opts.sessionIdentity, has));
+    if (opts.sessionIdentity && listsSessions) append("session identity", inSection("session-identity", renderSessionIdentity(opts.sessionIdentity, has)));
   };
   if (!workflowAgent) privateContext();
   if ((opts.purpose?.kind === "workflow-agent" || opts.purpose?.kind === "subagent") && opts.purpose.inheritedIntent !== undefined) {
-    session("inherited design intent", opts.purpose.inheritedIntent);
+    session("inherited design intent", inSection("inherited-intent", opts.purpose.inheritedIntent));
   }
-  for (const fragment of opts.moduleFragments ?? []) session(fragment.id, fragment.text);
-  if (envBlock) session("env", envBlock, "hold");
+  for (const fragment of opts.moduleFragments ?? []) session(fragment.id, typeof fragment.text === "string" ? [{ section: fragment.id, text: fragment.text }] : fragment.text);
+  if (envBlock) session("env", inSection("environment", envBlock), "hold");
   if (workflowAgent) privateContext();
   if (hasCheckpoint) {
-    conversation("session checkpoint", renderSessionNotesGuidance({ has, role: opts.purpose === undefined ? "root" : checkpointRoleForPurpose(opts.purpose) }));
+    conversation("session checkpoint", inSection("checkpoint", renderSessionNotesGuidance({ has, role: opts.purpose === undefined ? "root" : checkpointRoleForPurpose(opts.purpose) })));
   }
-
-  // Trim each part so file-sourced blocks (trailing newlines) and template
-  // interpolation cannot double up blank lines around the separators; drop
-  // parts that were whitespace-only so no empty separator segment survives.
-  return parts
-    .map((part) => ({ ...part, text: part.text.trim() }))
-    .filter((part) => part.text.length > 0);
+  return parts;
 }
 
 /** The tiers that `parts` join into, in assembly order. */

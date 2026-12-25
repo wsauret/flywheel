@@ -5,7 +5,7 @@ import type { ResolvedRole, ResolvedRoles } from "../../../../../src/orchestrati
 import type { AccessProviderBuild } from "../../../../../src/orchestration/agent-runtime/llm/routing/client-factory.js"
 import type { LLMClientFactory } from "../../../../../src/orchestration/agent-runtime/request/model-runtime-capture.js"
 import { FUNCTION_TOOL_PRESENTATION, type ProviderSessionLifetime } from "../../../../../src/orchestration/agent-runtime/llm/types.js"
-import { prepareRunRequest } from "../../../../../src/orchestration/agent-runtime/loop/turn/request-preparation.js"
+import { prepareRunRequest } from "../../../../../src/orchestration/agent-runtime/loop/turn/preparation/request-preparation.js"
 import type { ProviderSession } from "../../../../../src/orchestration/agent-runtime/request/provider-runtime-cache.js"
 import { holdSharedTree, type SharedTree } from "../../../../../src/orchestration/agent-runtime/request/shared-tree.js"
 import type { AgentOptions } from "../../../../../src/orchestration/agent-runtime/types.js"
@@ -153,7 +153,7 @@ async function until(condition: () => boolean): Promise<void> {
 
 /** The tree that a run of the session holds now. */
 function currentTree(): SharedTree {
-  const held = holdSharedTree(TREE, () => ({ modules: testCapabilityModules(), shellWriteGuard: true, allowPersistentProcesses: false, disabledTypes: [] }))
+  const held = holdSharedTree(TREE, () => ({ modules: testCapabilityModules(), shellWriteGuard: true, allowPersistentProcesses: false, disabledTypes: [], promptSectionsOff: [] }))
   held.release()
   return held.tree
 }

@@ -22,13 +22,14 @@ const OPENING: Inputs = { skills: [["review", "Review a diff"], ["plan", "Plan w
 
 function partsOf(inputs: Inputs): SystemPromptPart[] {
   const skills = inputs.skills.map(([id, trigger]) => `- ${id}: ${trigger}`)
-  return [
+  const parts: readonly Omit<SystemPromptPart, "runs">[] = [
     { label: "chat body", text: inputs.body ?? "BODY", tier: "stable", change: "replace" },
     ...skills.length > 0 ? [{ label: "skill catalog", text: `Installed skills:\n${skills.join("\n")}`, tier: "stable" as const, change: "catalog" as const }] : [],
     { label: "AGENTS.md instructions", text: inputs.agents, tier: "stable", change: "replace" },
     ...inputs.memory === undefined ? [] : [{ label: "learning-memory", text: inputs.memory, tier: "session" as const, change: "replace" as const }],
     { label: "env", text: `<env>\nRepo snapshot: ${inputs.files}\n</env>`, tier: "session", change: "hold" },
   ]
+  return parts.map((part) => ({ ...part, runs: [{ section: "basics", text: part.text }] }))
 }
 
 const person = (content: string): ConversationMessage => ({ kind: "user", content, origin: "human" })
@@ -216,6 +217,22 @@ describe("a conversation's fixed system prompt", () => {
     }
   })
 
+  it("records the sections of each part, and sends the bytes of a prompt that an earlier release recorded without them", async () => {
+    const { store, close } = memoryStore()
+    try {
+      const first = conversation(store(), [person("first")])
+      const opening = await first.request(OPENING)
+      const recorded = await store().read()
+      if (!recorded) throw new Error("the prompt was not recorded")
+      for (const part of recorded.parts) expect(part.runs).toEqual([{ section: "basics", length: part.text.length }])
+
+      await store().record({ ...recorded, parts: recorded.parts.map(({ runs: _, ...part }) => part) })
+      const resumed = conversation(store(), [...first.history, reply("done"), person("second")])
+      expect(await resumed.request(OPENING)).toEqual({ prompt: opening.prompt, entries: [] })
+    } finally {
+      await close()
+    }
+  })
   it("reads its durable prompt once for a run, and its history once for each context, however long the history", async () => {
     const { counter, store, close } = memoryStore()
     try {
@@ -255,7 +272,7 @@ describe("a conversation's fixed system prompt", () => {
         const counter = countStateRequests(asAsyncEventReadSurface(events))
         const owner = { kind: "session" as const, sessionId: "s" }
         const of = (index: number) => conversationPromptBaselines(counter.reader, writer, owner, `c${index}`)
-        const baseline = { opening: "opening", identity: "identity", parts: partsOf(OPENING) }
+        const baseline = { opening: "opening", identity: "identity", parts: partsOf(OPENING).map(({ runs: _, ...part }) => part) }
         for (let index = 0; index < conversations; index += 1) await of(index).record(baseline)
         await of(0).read()
         counter.take()

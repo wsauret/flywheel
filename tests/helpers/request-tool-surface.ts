@@ -62,11 +62,12 @@ export function testKernelToolDeps(overrides: Partial<KernelToolDeps> = {}): Ker
     runtimeConfig: testRuntimeConfigCapture(),
     shellWriteGuard: true,
     persistentProcessesAdvertised: false,
+    promptSectionsOff: [],
     purpose: { kind: "interactive-chat" } as const,
     servingModel: { model: "test-model", modelFamily: "anthropic" } as const,
     ...overrides,
   };
-  return { treeCapabilities: treeCapabilityCheck(deps.moduleSnapshot, deps.definitionAvailability.tree, contributedToolIdentities(deps.moduleSnapshot)), ...deps };
+  return { treeCapabilities: treeCapabilityCheck(deps.moduleSnapshot, deps.definitionAvailability.tree, contributedToolIdentities(deps.moduleSnapshot), deps.promptSectionsOff), ...deps };
 }
 
 /** Creates one explicit plan-owned request surface for loop tests. */

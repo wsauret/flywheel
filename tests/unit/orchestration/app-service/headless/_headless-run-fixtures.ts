@@ -27,7 +27,7 @@ export function makeWorkflowDeps(createAgent: AgentFactory = () => { throw new E
     definitions: repoDefinitions(),
     createLLMClient: () => { throw new Error("unexpected LLM client creation") },
     prepareRequest: () => { throw new Error("This fixture prepares no pre-start") },
-    planCapabilities: planEveryCapability,
+    planCapabilities: planEveryCapability, previewPromptSections: async () => [],
     captureProviderConnection: async () => ({ connection, providers: testProviderRegistry(), eligibility: testProviderEligibility(), runtimeConfig: testRuntimeConfigCapture(), requestAdmission: async () => ({ subscriptionSpendAuthorizationFor: () => undefined }), standing: async () => ({ kind: "serves" as const }), admit: () => { throw new Error("unexpected provider admission") } }),
     runOwnedCommand: async () => { throw new Error("unexpected command") },
     resolveEnvSnapshot: async (scope) => ({

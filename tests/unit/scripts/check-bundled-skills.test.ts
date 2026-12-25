@@ -15,7 +15,7 @@ const mutated = (name: AgentAssetName, mutate: (text: string) => string) => (ass
 describe("agent asset capability markers", () => {
   for (const name of ["system-prompt.md", "engineering-doctrine.md"] as const) {
     test(`reject an unknown term and an unclosed block in ${name}`, () => {
-      expect(agentAssetMarkerFindings(known, mutated(name, (text) => text.replace("{{if:bash}}", "{{if:bsah}}")))).toEqual([
+      expect(agentAssetMarkerFindings(known, mutated(name, (text) => text.replace("&bash}}", "&bsah}}")))).toEqual([
         `bundled-agent-asset: ${name}: capability marker names unknown term "bsah"`,
       ]);
       const unclosed = agentAssetMarkerFindings(known, mutated(name, (text) => text.slice(0, text.lastIndexOf("{{end}}"))));
