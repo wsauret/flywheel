@@ -1,0 +1,14 @@
+tests/unit/protocol/protocol-closure-purity.test.ts
+  h_4b47e9e4a8b456 126
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "ef3c4dd4e167ca623534db056cdb637477bb90ea",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}

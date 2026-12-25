@@ -1,0 +1,14 @@
+tests/unit/orchestration/app-service/account/connections/account-feed.test.ts
+  h_4b47e9e4a8b456 236-237,239
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "cd093c01675dbaf062664733f83a1e6750a9d90f",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
