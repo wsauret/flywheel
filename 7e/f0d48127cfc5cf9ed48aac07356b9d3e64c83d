@@ -1,0 +1,16 @@
+bench/README.md
+  h_4b47e9e4a8b456 115,152,197,200,209
+bench/evals/coding_cases.json
+  h_4b47e9e4a8b456 984-987
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "7ef0d48127cfc5cf9ed48aac07356b9d3e64c83d",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
