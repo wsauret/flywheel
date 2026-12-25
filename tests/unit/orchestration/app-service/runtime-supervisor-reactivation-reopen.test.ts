@@ -197,7 +197,7 @@ describe("RuntimeSupervisor re-activation across SQLite reopen cycles", () => {
         { type: "tool_use", id: "checkpoint-1", name: "checkpoint_replace", input: {} },
         { type: "tool_use", id: "ask-1", name: "ask_user", input: {} },
       ] })
-      store.append({
+      await store.append({
         aggregateId: `session:${sessionId}`, sessionId, type: "agent_input.requested", version: 3, actor: "agent", timestamp: Date.now(),
         payload: { interactionId: "ask-1", conversationId: session.conversationId, toolUseId: "ask-1", request: [{ question: "Continue?", choices: [{ kind: "option", choiceId: "yes", label: "Yes" }], multiSelect: false }] },
       })

@@ -169,7 +169,7 @@ describe("the adoption sweep of a later executor generation", () => {
 
     test("lose each file that no row names, also a cut write, and keep the file of a row that this release cannot read", async () => {
       await save("chat", "conversation", "named")
-      ctx.store.putInFlight("chat", SAVED_WORK_IN_FLIGHT_KIND, "newer", { version: 2 })
+      await ctx.store.putInFlight("chat", SAVED_WORK_IN_FLIGHT_KIND, "newer", { version: 2 })
       for (const processId of ["newer", "orphan"]) writeFile("chat", processId)
       writeFile("gone", "orphan")
       writeFileSync(`${file("chat", "cut")}.tmp-1`, "half")
