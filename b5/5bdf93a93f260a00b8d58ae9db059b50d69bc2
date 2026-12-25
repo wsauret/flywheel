@@ -1,0 +1,42 @@
+src/orchestration/modules/workflows/history/tool-summary.ts
+  h_4b47e9e4a8b456 9,28-29,88,94,102,139,143-144,146,149,282,291,303-304,385-386,392-395,397-399,405,409-410,423-431,459-460,463,465,478,518-523
+src/orchestration/session-store/duration.ts
+  h_4b47e9e4a8b456 75-78,81,85-87,90
+src/orchestration/session/metadata/catalog/session-fork-summary.ts
+  h_4b47e9e4a8b456 65,69-70,81
+src/tui/modules/workflows/activity-block.tsx
+  h_4b47e9e4a8b456 112,124,137-138
+src/tui/modules/workflows/cards.ts
+  h_4b47e9e4a8b456 34-37,40,64-65,97-98
+src/tui/modules/workflows/index.tsx
+  h_4b47e9e4a8b456 9,25-26,31-36,89-92,96-98,100,102-103,106,110-111,115-116,122,126,129,134-137,140-142,150,155,167,173-174
+src/workflows/vm/recovery/workflow-view.ts
+  h_4b47e9e4a8b456 6,12,23,26-27,30-31,142-162
+src/workflows/vm/view/view-flatten.ts
+  h_4b47e9e4a8b456 7-8
+tests/unit/orchestration/session/_session-manager-fixtures.ts
+  h_4b47e9e4a8b456 33-34
+tests/unit/orchestration/session/session-fork-evidence.test.ts
+  h_4b47e9e4a8b456 2,16,23-26,29-31,73,77-78,315-319,323,326-341,343-351,353-357,362,364-369,371-374,376-385,387-389,392-394,396,398,401-402,405,407-410,413-414,421-422,426-430,432,434,436,438,440,453-466,470,476,484-488,492-493,506,513
+tests/unit/tui/child-viewer/_child-session-viewer-fixtures.ts
+  h_4b47e9e4a8b456 14
+tests/unit/tui/modules/workflows.test.tsx
+  h_4b47e9e4a8b456 76-78,83-84,90-91,95,97-101,106-113,163-179
+tests/unit/tui/transcript/output-blocks/agents/agent-group-read-runs.test.ts
+  h_4b47e9e4a8b456 311,445-446,452,456-457,466,468,495-496,502,504
+webview/src/modules/workflows/card.tsx
+  h_4b47e9e4a8b456 211,226,296-297,299-300,303
+webview/src/modules/workflows/inspection.test.ts
+  h_4b47e9e4a8b456 277-290,298-300
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "b55bdf93a93f260a00b8d58ae9db059b50d69bc2",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
