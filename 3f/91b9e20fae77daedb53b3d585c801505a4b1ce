@@ -1,0 +1,62 @@
+src/orchestration/session/control/background-work/foreground-bash-hold.ts
+  h_4b47e9e4a8b456 6-14,24-25
+src/tui/context/transcript/scroll-preserve.ts
+  h_4b47e9e4a8b456 4-14,17-18,20,22,24-25
+src/tui/modals/session-picker/session-preview-pane.tsx
+  h_4b47e9e4a8b456 12,126
+src/tui/transcript/output-blocks/tools/tool-run-block.tsx
+  h_4b47e9e4a8b456 12,14,47-50,59-69,74,125-132,134-140,142-157,170,172-174,184-186,200-211,214,216,218,227,231
+src/tui/transcript/output-blocks/use-body-toggle.ts
+  h_4b47e9e4a8b456 3,30
+src/tui/transcript/output-window/create-output-scroll-controller.ts
+  h_4b47e9e4a8b456 1,3,28,73,187,287-288,475-477,888-889
+src/tui/transcript/output-window/output-window-row-hold.ts
+  h_4b47e9e4a8b456 1-79
+src/tui/transcript/output-window/output-window-scroll.ts
+  h_4b47e9e4a8b456 342-344,435-442
+src/tui/transcript/output-window/output-window-viewport.tsx
+  h_4b47e9e4a8b456 70-111
+src/tui/transcript/output-window/output-window.tsx
+  h_4b47e9e4a8b456 10,374
+tests/unit/orchestration/agent-runtime/tools/bash/tools-bash-auto-yield.test.ts
+  h_4b47e9e4a8b456 2,12-15,177-208
+tests/unit/tui/transcript/output-blocks/merge-explore-reads.test.ts
+  h_4b47e9e4a8b456 112
+tests/unit/tui/transcript/output-blocks/tools/_bash-row-render.ts
+  h_4b47e9e4a8b456 43,57
+tests/unit/tui/transcript/output-blocks/tools/_tool-entry-render.tsx
+  h_4b47e9e4a8b456 105,124
+tests/unit/tui/transcript/output-blocks/tools/bash-output-row.test.ts
+  h_4b47e9e4a8b456 24,36
+tests/unit/tui/transcript/output-blocks/tools/call-line.test.ts
+  h_4b47e9e4a8b456 17-18,111-148
+tests/unit/tui/transcript/output-window/output-window-budgeted-mount.test.tsx
+  h_4b47e9e4a8b456 17
+tests/unit/tui/transcript/output-window/output-window-call-line-fold.test.tsx
+  h_4b47e9e4a8b456 1,3,17-20,27-29,32,35,47-54,57,60-69,106-118,130-197
+webview/src/app/transcript/blocks/blocks.tsx
+  h_4b47e9e4a8b456 353-354,547-548,555-556
+webview/src/app/transcript/blocks/process-actions.tsx
+  h_4b47e9e4a8b456 10-14,21-30,34,37,41-42,49,53-54,60
+webview/src/app/transcript/blocks/tools/call-line-ownership.test.ts
+  h_4b47e9e4a8b456 117-151,158-159,165,169-172,181-187,196,205-236,242
+webview/src/app/transcript/blocks/tools/tool-group.tsx
+  h_4b47e9e4a8b456 54-55,66
+webview/src/app/transcript/transcript-scroll.ts
+  h_4b47e9e4a8b456 140-150,153-154,156-158,164,167
+webview/src/app/transcript/transcript.tsx
+  h_4b47e9e4a8b456 22,377,380,390-391
+webview/src/styles/blocks.css
+  h_4b47e9e4a8b456 335-338,459
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "3f91b9e20fae77daedb53b3d585c801505a4b1ce",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
