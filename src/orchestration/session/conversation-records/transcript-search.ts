@@ -2,7 +2,7 @@ import type { Database } from "bun:sqlite"
 import type { ConversationSearchIndex } from "../../../infra/substrate/store/conversation-fts.js"
 import type { AsyncEventStateReadSurface } from "../../../infra/substrate/store/event-store-types.js"
 
-import { buildFtsMatch, countTranscriptIndex, indexedToolUseId, rankConversationsByBestMessage, searchTranscriptIndex, typedWordIsPrefix, type TranscriptIndexHit } from "../../../infra/substrate/store/conversation-recall-search.js"
+import { buildFtsMatch, countTranscriptIndex, indexedToolUseId, rankConversationsByBestMessage, searchTranscriptIndex, typedWordIsPrefix, type TranscriptIndexHit } from "../../../infra/substrate/store/search/conversation-recall-search.js"
 import type { ChatSearchRequest, ChatSearchResult, FoundChat, TranscriptSearchHit, TranscriptSearchRequest, TranscriptSearchResult } from "../../../protocol/transcript/transcript-protocol-types.js"
 import type { Session } from "../metadata/schemas.js"
 import { contentSearchable } from "../../../protocol/client/session/chat-content-search.js"

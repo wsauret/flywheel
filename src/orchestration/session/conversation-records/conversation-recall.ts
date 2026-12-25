@@ -6,7 +6,7 @@ import {
   searchConversationRecall,
   type RecallSearchHit,
   type RecallSearchQuery,
-} from "../../../infra/substrate/store/conversation-recall-search.js"
+} from "../../../infra/substrate/store/search/conversation-recall-search.js"
 import {
   RECALL_RANGE_DEFAULT_COUNT,
   RECALL_READ_DEFAULT_LIMIT,

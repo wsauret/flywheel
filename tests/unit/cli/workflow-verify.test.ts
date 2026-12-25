@@ -9,7 +9,7 @@ import * as fs from "node:fs"
 import * as os from "node:os"
 import * as path from "node:path"
 import { resolveEventStoreDbFile } from "../../../src/infra/platform/files/paths.js"
-import { WORKSPACE_STATE_EPOCH } from "../../../src/orchestration/workspace-state/workspace-state-generation.js"
+import { NEWEST_READABLE_STATE_EPOCH } from "../../../src/orchestration/workspace-state/workspace-state-generation.js"
 import { manifestPath } from "../../../src/orchestration/modules/learning/skills/skill-operation-manifest.js"
 import { ownedSkillStoreDirs } from "../../../src/workflows/skills/skills.js"
 import { SqliteVmDriver } from "../workflows/vm/_sqlite-vm-driver.js"
@@ -106,7 +106,7 @@ describe("workflow verification input resolution", () => {
     fs.mkdirSync(path.dirname(dbFile))
     const db = new Database(dbFile, { create: true })
     try {
-      db.exec(`PRAGMA user_version = ${WORKSPACE_STATE_EPOCH + 1}`)
+      db.exec(`PRAGMA user_version = ${NEWEST_READABLE_STATE_EPOCH + 1}`)
     } finally {
       db.close()
     }

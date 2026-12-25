@@ -179,13 +179,13 @@ Content that commits before a fact proves it carries a hold in the hold store, w
 
 Not: Reference counts, or a scan of history beside a live project.
 
-## ARCH-SUBSTRATE-063: Session content is compressed one row at a time
+## ARCH-SUBSTRATE-063: Session content is readable compressed one release before it is written so
 
-The session content store holds each content as its exact text or as one self-contained compressed frame of that text, whichever is smaller by a set margin. One seam at the store's statements compresses and restores. Every hash, size, budget, and reader states text, and no statement reads inside stored content. Existing content is compressed in idle reclaim steps and in the Reclaim storage run, never at project open.
+A session content row holds its exact text or one self-contained compressed frame of that text. One seam at the store's statements restores it. Every hash, size, budget, and reader states text, and no statement reads inside stored content. This release reads both forms and state generations 2 and 3, and it writes plain text and generation 2 only. A release that writes a frame first raises the store to generation 3.
 
-Because: Readers already verify the hash of the exact text, so a wrong frame cannot pass as content.
+Because: A build without this seam stops on a frame, so it must refuse the store instead.
 
-Not: A shared dictionary, which makes every row depend on one stored value.
+Not: Compressing in the release that first reads frames, which leaves no release to go back to.
 
 ## ARCH-SUBSTRATE-055: Text that sessions share has one project-wide owner
 
@@ -253,7 +253,7 @@ A module's historical migrations declare their phase and order. The kernel recor
 
 ## ARCH-SUBSTRATE-030: An unknown state generation is refused, never emptied
 
-A release opens only the storage generation that it knows. An older, newer, undeclared, corrupt, or unreadable generation is refused by name before any reader or writer opens the store, and its layout stays untouched. The refusal names the generation and the action that the person can take.
+A release opens only the storage generations that it knows. An older, newer, undeclared, corrupt, or unreadable generation is refused by name before any reader or writer opens the store, and its layout stays untouched. The refusal names the generation and the action that the person can take.
 
 Because: Emptying a store on the word of a manifest or a failed parse would delete user history on a reader bug.
 

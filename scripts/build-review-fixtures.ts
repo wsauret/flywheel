@@ -5,8 +5,9 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { homedir, hostname, tmpdir, userInfo } from "node:os";
 import { basename, dirname, join, posix, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { Schema } from "effect";
+import { Option, Schema } from "effect";
 import { exposurePatterns, exposures, publishedDiffLines, type PrivateIdentity } from "./review-fixture-publication.js";
+import { contentReader } from "../src/infra/substrate/store/packed-content.js";
 import { harnessLintFile, loadHarnessLint, type HarnessLint } from "../src/orchestration/modules/development/benchmark/records/harness-names.js";
 
 // Builds reviewer benchmark fixtures from real reviews recorded in a Flywheel
@@ -340,7 +341,20 @@ const decodeArtifact = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Str
   mutationId: optionalString, artifactKind: Schema.String,
   evidence: Schema.optionalKey(Schema.Struct({ patch: Schema.optionalKey(Schema.Struct({ kind: Schema.String, reference: Schema.optionalKey(Schema.Struct({ root: Schema.String })) })) })),
 })));
-const decodeContent = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Struct({ kind: Schema.String, text: optionalString })));
+const decodeContent = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({ kind: Schema.String, text: optionalString })));
+
+/** Reads the patch text of a content node of `db` by session and hash:
+ *  undefined when the session has no such node or its stored text does not
+ *  decode as one. No hash is checked here: `stateAt` checks the content that
+ *  the patch gives. */
+export function patchReader(db: Database): (session: string, root: string) => string | undefined {
+  const readContent = contentReader(db);
+  return (session, root) => {
+    const row = readContent(session, root);
+    const content = row ? Option.getOrUndefined(decodeContent(row.text)) : undefined;
+    return content?.kind === "text" ? content.text : undefined;
+  };
+}
 
 function loadStore(store: string, since: number) {
   // Read-only: the store is the live record of every session.
@@ -390,12 +404,10 @@ function loadStore(store: string, since: number) {
     if (payload.artifactKind !== "mutation_diff" || payload.evidence?.patch?.kind !== "retained" || !root || !payload.mutationId) continue;
     patches.set(payload.mutationId, { session: row.session_id, root });
   }
+  const readPatch = patchReader(db);
   const patchText = (mutationId: string): string | undefined => {
     const reference = patches.get(mutationId);
-    if (!reference) return undefined;
-    const row = db.query<{ content: string }, [string, string]>("select content from tool_content where session_id = ? and sha256 = ?").get(reference.session, reference.root);
-    const content = row ? decodeContent(row.content) : undefined;
-    return content?.kind === "text" ? content.text : undefined;
+    return reference && readPatch(reference.session, reference.root);
   };
   return { runs: [...runs.values()].filter((run) => run.result && run.prompt), parents, mutations, patchText, close: () => db.close() };
 }

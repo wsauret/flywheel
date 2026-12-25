@@ -1,7 +1,34 @@
+import { Database } from "bun:sqlite";
 import { describe, expect, it } from "bun:test";
-import { lineageChanges, parseFindings, parseLocations, promptRefusal, reverseApplyPatch } from "../../../scripts/build-review-fixtures.js";
+import { join } from "node:path";
+import { lineageChanges, parseFindings, parseLocations, patchReader, promptRefusal, reverseApplyPatch } from "../../../scripts/build-review-fixtures.js";
+import { planSessionContent } from "../../../src/infra/substrate/session-content.js";
+import { createSqliteEventStore } from "../../../src/infra/substrate/store/sqlite-event-store.js";
+import { temporaryDirectories } from "../../helpers/directories.js";
+import { DAMAGED_CONTENT, storeFrames } from "../../helpers/stored-content.js";
+
+const temporaryDirectory = temporaryDirectories();
 
 describe("build-review-fixtures", () => {
+  it("reads a mutation patch that is stored as text or as a frame, and reads a damaged one as a patch that is not retained", () => {
+    const path = join(temporaryDirectory("review-fixtures-"), "events.sqlite");
+    using cleanup = new DisposableStack();
+    const store = cleanup.adopt(createSqliteEventStore(path), (opened) => opened.close());
+    using db = new Database(path);
+    const patch = `@@ -1,300 +1,300 @@\n${"-one\n+two\n".repeat(300)}`;
+    const { reference, nodes } = planSessionContent(patch);
+    store.stageSessionContentNodes("s", nodes);
+    const readPatch = patchReader(db);
+    expect(readPatch("s", reference.root)).toBe(patch);
+    storeFrames(db);
+    expect(readPatch("s", reference.root)).toBe(patch);
+
+    for (const [name, content] of DAMAGED_CONTENT) {
+      db.query("update tool_content set content = ?").run(content);
+      expect(readPatch("s", reference.root), name).toBeUndefined();
+    }
+  });
+
   it("reverses a recorded mutation patch to the content before it, and refuses a patch that does not match", () => {
     const patch = "Index: /repo/a.ts\n===\n--- /repo/a.ts\n+++ /repo/a.ts\n@@ -1,3 +1,3 @@\n one\n-two\n+TWO\n three\n@@ -5,1 +5,2 @@\n five\n+six\n";
     expect(reverseApplyPatch("one\nTWO\nthree\nfour\nfive\nsix\n", patch)).toBe("one\ntwo\nthree\nfour\nfive\n");

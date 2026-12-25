@@ -25,7 +25,7 @@ Not: Passing over a model that cannot serve to another role preference.
 
 ## ARCH-RUNTIME-083: The project's control composition owns store usage and idle reclaim
 
-The project's control composition owns the store's usage as live state, which each maintenance job reports. Only idle reclaim looks for deleted chats and superseded rows, so no per-change path reads the history. It runs after the startup job, while executors report no work, hourly at most, except that a deletion makes a run due at once. It erases deleted chats, then superseded rows, then unnamed staged content, then moves inline prompt text to the shared store, then compresses stored content, then returns free pages. It writes through the state Worker in bounded steps and is withdrawn when work starts.
+The project's control composition owns the store's usage as live state, which each maintenance job reports. Only idle reclaim looks for deleted chats and superseded rows, so no per-change path reads the history. It runs after the startup job, while executors report no work, hourly at most, except that a deletion makes a run due at once. It erases deleted chats, then superseded rows, then unnamed staged content, then moves inline prompt text to the shared store, then returns free pages. It writes through the state Worker in bounded steps and is withdrawn when work starts.
 Because: Bounded steps keep a write's wait to one step.
 
 ## ARCH-RUNTIME-091: A full store rebuild runs only while the project is closed

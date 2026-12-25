@@ -25,6 +25,7 @@ import {
 } from "../../../../../../src/orchestration/session/persistence/storage/event-store-maintenance"
 import { vacuumEventStore } from "../../../../../../src/orchestration/session/persistence/storage/event-store-rebuild"
 import { openExistingContainedDirectory } from "../../../../../../src/infra/platform/files/descriptor-directory"
+import { contentForms, DAMAGED_CONTENT, storeFrames } from "../../../../../helpers/stored-content"
 
 interface EventPayload {
   [key: string]: unknown
@@ -179,7 +180,7 @@ describe("superseded-fact prune", () => {
     ].sort())
   })
 
-  test.each(["with the holds of its staged content", "that predates holds"])("deletes the content nodes that nothing names, in a store %s", async (age) => {
+  test.each(["with the holds of its staged content", "that predates holds", "whose content is stored as frames"])("deletes the content nodes that nothing names, in a store %s", async (age) => {
     const kept: SessionContentNodeRow[] = []
     const keep = async (rows: readonly SessionContentNodeRow[]) => { kept.push(...rows) }
     // A fact names a manifest, whose record names the root of a tree of several pieces.
@@ -205,6 +206,12 @@ describe("superseded-fact prune", () => {
       using db = new Database(dbPath)
       db.exec("delete from in_flight where kind = 'session.content.staged'")
     }
+    {
+      using db = new Database(dbPath)
+      const frames = age === "whose content is stored as frames"
+      if (frames) storeFrames(db)
+      expect(new Set(contentForms(db).map(({ form }) => form))).toEqual(new Set([frames ? "blob" : "text"]))
+    }
     const recorded: unknown[] = []
     using _record = collectionRecords(recorded)
 
@@ -217,6 +224,28 @@ describe("superseded-fact prune", () => {
     expect(recorded).toEqual([expect.objectContaining({ textRows: 1, textBytes: tail.bytes, nodes: 2 * unnamed.length, nodeBytes, complete: true })])
     expect(pruneSupersededFacts(dbPath).contentRowsDeleted).toBe(0)
     expect(recorded).toHaveLength(1)
+  })
+
+  test.each(DAMAGED_CONTENT)("a collection over a named index that holds %s deletes no node of its session, and an unnamed one blocks nothing", (_name, damaged) => {
+    const named = planSessionContent(numbered("named by a fact"))
+    const unnamed = planSessionContent(numbered("lost its fact"))
+    store.stageSessionContentNodes("session-a", [...named.nodes, ...unnamed.nodes])
+    store.stageSessionContentNodes("session-b", unnamed.nodes)
+    append("session-a", "tool.result.recorded", 3, "flywheel", 1_000, { evidence: named.reference })
+    const tail = contentRow("obsolete ordinary output")
+    appendOutput("session-a", "call-1", reference(tail), [tail])
+    appendOutput("session-a", "call-1", "settled")
+    using db = new Database(dbPath)
+    const damage = db.query("update tool_content set content = ? where session_id = ? and sha256 = ?")
+    damage.run(damaged, "session-a", named.reference.root)
+    damage.run(damaged, "session-b", unnamed.reference.root)
+    const recorded: unknown[] = []
+    using _record = collectionRecords(recorded)
+
+    expect(pruneSupersededFacts(dbPath).contentRowsDeleted).toBe(1 + unnamed.nodes.length)
+    expect(storedContent()).toEqual([...named.nodes, ...unnamed.nodes].map(({ sha256 }) => `session-a:${sha256}`).sort())
+    expect(db.query("select content from tool_content where sha256 = ?").get(named.reference.root)).toEqual({ content: typeof damaged === "string" ? damaged : new Uint8Array(damaged) })
+    expect(recorded).toEqual([expect.objectContaining({ textRows: 1, nodes: unnamed.nodes.length, damagedSessions: 1, complete: true })])
   })
 
   test("a collection that fails after some commits leaves each stored index with its children and records what it deleted", () => {

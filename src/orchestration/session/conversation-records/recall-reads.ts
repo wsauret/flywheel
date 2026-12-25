@@ -1,6 +1,6 @@
 import type { Database } from "bun:sqlite"
 import { CorruptEventRowError, type AsyncEventReadSurface } from "../../../infra/substrate/store/event-store-types.js"
-import { indexRowAtOrAfter, indexRowidEnd, matchingRowsBetween, type RecallRowFilter } from "../../../infra/substrate/store/conversation-recall-search.js"
+import { indexRowAtOrAfter, indexRowidEnd, matchingRowsBetween, type RecallRowFilter } from "../../../infra/substrate/store/search/conversation-recall-search.js"
 import { CHECKPOINT_TOOL_NAMES } from "../../../infra/definitions/agent-assets/session-notes.js"
 import { branchVisibleTranscriptEntries, readConversationSnapshot } from "../conversation/conversation-projection.js"
 import type { DegradedTranscriptRecord } from "../conversation/indexes/degraded-records.js"

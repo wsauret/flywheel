@@ -4,11 +4,11 @@ import * as fs from "node:fs"
 import * as os from "node:os"
 import * as path from "node:path"
 
-import { asAsyncEventReadSurface, type AsyncEventReadSurface, type LocalSqliteEventStore } from "../../../../../src/infra/substrate/store/event-store-types.js"
-import { createSqliteEventStore } from "../../../../../src/infra/substrate/store/sqlite-event-store.js"
-import { acquireConversationSearchIndex, CONVERSATION_FTS_TABLE } from "../../../../../src/infra/substrate/store/conversation-fts.js"
-import { buildFtsMatch, countConversationRecall as count, indexRowAtOrAfter, indexRowidEnd, searchConversationRecall as search, type RecallSearchQuery } from "../../../../../src/infra/substrate/store/conversation-recall-search.js"
-import { DebugLog, type DebugLogRecordInput } from "../../../../../src/infra/diagnostics/debug-log.js"
+import { asAsyncEventReadSurface, type AsyncEventReadSurface, type LocalSqliteEventStore } from "../../../../../../src/infra/substrate/store/event-store-types.js"
+import { createSqliteEventStore } from "../../../../../../src/infra/substrate/store/sqlite-event-store.js"
+import { acquireConversationSearchIndex, CONVERSATION_FTS_TABLE } from "../../../../../../src/infra/substrate/store/conversation-fts.js"
+import { buildFtsMatch, countConversationRecall as count, indexRowAtOrAfter, indexRowidEnd, searchConversationRecall as search, type RecallSearchQuery } from "../../../../../../src/infra/substrate/store/search/conversation-recall-search.js"
+import { DebugLog, type DebugLogRecordInput } from "../../../../../../src/infra/diagnostics/debug-log.js"
 
 const CONVERSATION_ID = "conv-1"
 const AGGREGATE = `conversation:${CONVERSATION_ID}`

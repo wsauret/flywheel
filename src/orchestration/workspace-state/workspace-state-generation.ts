@@ -1,7 +1,7 @@
 /** The state generation of a project: the entries of `.flywheel` that belong to
  *  one epoch of the storage layout.
  *
- *  A release opens only the generation it knows (ARCH-SUBSTRATE-030). Any other
+ *  A release opens only the generations it knows (ARCH-SUBSTRATE-030). Any other
  *  is refused with its exact layout kept, because emptying a store on the word
  *  of a failed read would delete the person's history on a reader bug. */
 
@@ -17,7 +17,15 @@ import { ServeStartupFailure, type ServeStartRefusal } from "../../protocol/runt
 import { redactSecrets } from "../../infra/redact-secrets.js"
 import { DATABASE_MEMBERS, EVENT_STORE_MEMBER } from "./store-files.js"
 
-export const WORKSPACE_STATE_EPOCH = 2
+/** The epoch of every store that this release creates, and the oldest that it
+ *  reads. No open raises or lowers the epoch of a store. */
+export const CREATED_STATE_EPOCH = 2
+
+/** The newest epoch that this release reads. In a store of epoch 3, session
+ *  content can be compressed (ARCH-SUBSTRATE-063). */
+export const NEWEST_READABLE_STATE_EPOCH = 3
+
+const isReadable = (epoch: number): boolean => epoch >= CREATED_STATE_EPOCH && epoch <= NEWEST_READABLE_STATE_EPOCH
 
 /** A refusal reason is an operator-facing string. It is redacted and bounded
  *  because it can carry a filesystem error. */
@@ -45,7 +53,7 @@ export function settleWorkspaceGeneration(flywheel: ContainedDirectory, dbFile: 
   return "current"
 }
 
-/** Refuse unless the held generation is the one this release reads.
+/** Refuse unless the held generation is one that this release reads.
  *
  *  Every database member is admitted through the descriptor first, so a link at
  *  the database, its write-ahead log, or its shared-memory file is refused
@@ -67,13 +75,13 @@ function checkGeneration(flywheel: ContainedDirectory, dbFile: string, present: 
   const { epoch, contentSchema } = stamp
   // Only a later release stamps an epoch above this one, and only updating
   // Flywheel opens its state; resetting the service never does.
-  if (epoch > WORKSPACE_STATE_EPOCH) {
+  if (epoch > NEWEST_READABLE_STATE_EPOCH) {
     throw generationRefusal(
-      `a newer release wrote workspace state epoch ${epoch}; this release reads epoch ${WORKSPACE_STATE_EPOCH}`,
-      { kind: "state-from-newer-release", stateEpoch: epoch, readableEpoch: WORKSPACE_STATE_EPOCH },
+      `a newer release wrote workspace state epoch ${epoch}; this release reads no epoch above ${NEWEST_READABLE_STATE_EPOCH}`,
+      { kind: "state-from-newer-release", stateEpoch: epoch, readableEpoch: NEWEST_READABLE_STATE_EPOCH },
     )
   }
-  if (epoch < WORKSPACE_STATE_EPOCH || contentSchema === "old") {
+  if (epoch < CREATED_STATE_EPOCH || contentSchema === "old") {
     throw generationRefusal(
       `an earlier release wrote this workspace state (epoch ${epoch}), and this release no longer reads it. Move the .flywheel folder of the project aside, then open the project again.`,
       { kind: "state-from-older-release", stateEpoch: epoch },
@@ -96,12 +104,14 @@ function readGenerationStamp(dbFile: string, hasWal: boolean, otherOwnersLive: b
   // column. So the main file alone answers, except in two states that need its
   // log: a missing table or column can be an uncheckpointed upgrade, and a
   // checkpoint that is running or was cut can leave a main file that is
-  // readable only with its log.
+  // readable only with its log. A later release can raise the epoch of a store
+  // in WAL mode. A raise inside the readable range changes no answer here, and
+  // a raise beyond it is seen only once that release folded its log.
   try {
     // Bun's bundled SQLite on Linux and Windows reads a file: URI only with SQLITE_OPEN_URI;
     // without it the URI is taken as a relative file name and the open fails.
     const main = inspectStore(`${pathToFileURL(dbFile).href}?immutable=1`, sqlite.SQLITE_OPEN_READONLY | sqlite.SQLITE_OPEN_URI)
-    if (main.epoch !== WORKSPACE_STATE_EPOCH || main.contentSchema === "current" || !hasWal) return main
+    if (!isReadable(main.epoch) || main.contentSchema === "current" || !hasWal) return main
   } catch (err) {
     if (!hasWal) throw err
   }
@@ -126,7 +136,7 @@ function inspectStore(file: string, options: ConstructorParameters<typeof Databa
   try {
     const epoch = db.query<{ user_version: number }, []>("pragma user_version").get()?.user_version
     if (epoch === undefined) throw new Error("the event store states no epoch")
-    if (epoch !== WORKSPACE_STATE_EPOCH) return { epoch }
+    if (!isReadable(epoch)) return { epoch }
     const columns = db.query<{ name: string }, []>("pragma table_info(tool_content)").all()
     if (columns.length === 0) return { epoch, contentSchema: "absent" }
     return { epoch, contentSchema: columns.some(({ name }) => name === "session_content_node") ? "current" : "old" }
@@ -135,7 +145,7 @@ function inspectStore(file: string, options: ConstructorParameters<typeof Databa
   }
 }
 
-/** Create the empty event store and stamp it with the current epoch. The entry
+/** Create the empty event store and stamp it with `CREATED_STATE_EPOCH`. The entry
  *  is created through the descriptor, so the file SQLite then opens by path is
  *  the one this start just made, and the bytes are flushed before any caller is
  *  told the database exists. */
@@ -149,7 +159,7 @@ function createStampedDatabase(flywheel: ContainedDirectory, dbFile: string): vo
     // page is written, so it is set before the epoch stamp; an older store
     // changes mode only through a rebuild.
     db.exec("PRAGMA auto_vacuum = INCREMENTAL")
-    db.exec(`PRAGMA user_version = ${WORKSPACE_STATE_EPOCH}`)
+    db.exec(`PRAGMA user_version = ${CREATED_STATE_EPOCH}`)
   } finally {
     db.close()
   }

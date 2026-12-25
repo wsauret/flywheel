@@ -13,6 +13,7 @@ import { extractContent } from "../../../../../../src/infra/substrate/runtime-fa
 import * as debugLog from "../../../../../../src/infra/diagnostics/debug-log"
 import { formatEventSearchMatch } from "../../../../../../src/cli/events/event-search-format"
 import { promptAssembled, section } from "../../../../../helpers/shared-prompt-facts"
+import { DAMAGED_CONTENT, storeFrames } from "../../../../../helpers/stored-content"
 
 const roots: string[] = []
 afterEach(() => {
@@ -347,7 +348,7 @@ describe("incremental event-store search", () => {
     }
   })
 
-  it("resolves only selected or matcher-needed references and marks a corrupt row without ending the search", () => {
+  it.each(DAMAGED_CONTENT)("resolves only selected or matcher-needed references and marks a corrupt row that holds %s without ending the search", (_name, damaged) => {
     const { baseDir, dbPath, store } = workspace()
     const extracted = extractContent("large tool text ".repeat(500))
     if (extracted.kind !== "reference") throw new Error("expected reference fixture")
@@ -360,7 +361,7 @@ describe("incremental event-store search", () => {
     append(store, 2, { payload: { requestId: "wanted", outcome: "error" } })
     store.close()
     const db = new Database(dbPath)
-    db.query("update tool_content set content = ?").run("x".repeat(extracted.row.bytes))
+    db.query("update tool_content set content = ?").run(damaged)
     db.close()
     const querySpy = spyOn(Database.prototype, "query")
     const logScan = spyOn(debugLog, "scanDebugLogFiles").mockImplementation(function* () {
@@ -370,7 +371,7 @@ describe("incremental event-store search", () => {
       expect(searchEvents({ baseDir, requestId: "wanted", limit: 1 }).matches.map(rowTimestamp)).toEqual([2])
       expect(searchEvents({ baseDir, errorsOnly: true, limit: 1 }).matches.map(rowTimestamp)).toEqual([2])
       expect(searchEvents({ baseDir, limit: 1 }).matches.map(rowType)).toEqual(["log.info"])
-      expect(querySpy.mock.calls.some(([sql]) => sql.includes("select content from tool_content"))).toBe(false)
+      expect(querySpy.mock.calls.some(([sql]) => sql.includes("from tool_content"))).toBe(false)
       const message = "resolved to sha256"
       const [marked] = searchEvents({ baseDir, typePatterns: ["tool.execution_output"], limit: 1 }).matches
       if (marked?.source !== "store") throw new Error("expected the store row")
@@ -388,7 +389,7 @@ describe("incremental event-store search", () => {
     }
   })
 
-  it("returns raw references from scan and hydrates selected output before closing", () => {
+  it.each(["plain text", "a frame"])("returns raw references from scan and hydrates selected output that is stored as %s before closing", (form) => {
     const { baseDir, dbPath, store } = workspace()
     const text = "exact content ".repeat(500)
     const extracted = extractContent(text)
@@ -400,6 +401,10 @@ describe("incremental event-store search", () => {
       contentRows: [extracted.row],
     })
     store.close()
+    if (form === "a frame") {
+      using db = new Database(dbPath)
+      storeFrames(db)
+    }
     const connection = openEventSearch(dbPath)!
     try {
       const facts = [...connection.scan({})]
@@ -415,7 +420,7 @@ describe("incremental event-store search", () => {
         const matches = searchEvents({ baseDir, ...query, limit: 1 }).matches
         expect(matches[0]?.source === "store" && matches[0].fact.payload.content).toBe(text)
         expect(matches[0]?.source === "store" && matches[0].fact.version).toBe(3)
-        expect(querySpy.mock.calls.filter(([sql]) => sql.includes("select content from tool_content"))).toHaveLength(1)
+        expect(querySpy.mock.calls.filter(([sql]) => sql.includes("from tool_content"))).toHaveLength(1)
       }
     } finally {
       querySpy.mockRestore()

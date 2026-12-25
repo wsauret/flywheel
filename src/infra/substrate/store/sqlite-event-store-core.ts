@@ -14,6 +14,7 @@ import { CONTENT_HOLD_IN_FLIGHT_KIND, contentHoldPayload, createInFlightKindInde
 import { shareFactText, type SharedText } from "../runtime-facts/shared-text/shared-text-facts.js"
 import { createSharedTextTables, sharedTextWriter } from "../runtime-facts/shared-text/shared-text-store.js"
 import { DebugLog } from "../../diagnostics/debug-log.js"
+import { contentReader } from "./packed-content.js"
 
 export interface SqliteEventInsert extends GuardedEventStoreAppend {
   readonly id: string
@@ -83,29 +84,21 @@ export function createSqliteEventInserter(db: Database, openId: string = crypto.
     values ($aggregateId, $seq)
     on conflict(aggregate_id) do update set seq = excluded.seq
   `)
+  const readContent = contentReader(db)
   // Idempotent by primary key: the second through nth writers of the same
   // text within a session insert nothing and store only their reference.
-  const insertContent = db.query<unknown, { $sessionId: string; $sha256: string; $content: string; $bytes: number }>(`
-    insert into tool_content (session_id, sha256, content, bytes)
-    values ($sessionId, $sha256, $content, $bytes)
+  const insertContent = db.query<unknown, { $sessionId: string; $sha256: string; $content: string; $bytes: number; $node: number }>(`
+    insert into tool_content (session_id, sha256, content, bytes, session_content_node)
+    values ($sessionId, $sha256, $content, $bytes, $node)
     on conflict (session_id, sha256) do nothing
   `)
-  const selectContent = db.query<{ content: string; node: number } | null, { $sessionId: string; $sha256: string }>(
-    "select content, session_content_node as node from tool_content where session_id = $sessionId and sha256 = $sha256",
+  const promoteToNode = db.query<unknown, { $sessionId: string; $sha256: string; $bytes: number }>(
+    "update tool_content set session_content_node = 1 where session_id = $sessionId and sha256 = $sha256 and bytes = $bytes",
   )
-  const selectNode = db.query<{ content: string } | null, { $sessionId: string; $sha256: string }>(
-    "select content from tool_content where session_id = $sessionId and sha256 = $sha256 and session_content_node = 1",
-  )
-  const insertNode = db.query<unknown, { $sessionId: string; $sha256: string; $content: string; $bytes: number }>(`
-    insert into tool_content (session_id, sha256, content, bytes, session_content_node)
-    values ($sessionId, $sha256, $content, $bytes, 1)
-    on conflict(session_id, sha256) do update set session_content_node = 1
-    where tool_content.content = excluded.content and tool_content.bytes = excluded.bytes
-  `)
   // oxlint-disable-next-line anti-slop/no-unknown-returns -- boundary: closure proof must validate stored node bytes against their referenced hash and length.
   function readNode(sessionId: string, sha256: string): unknown | null {
-    const row = selectNode.get({ $sessionId: sessionId, $sha256: sha256 })
-    return row ? JSON.parse(row.content) : null
+    const row = readContent(sessionId, sha256)
+    return row?.node ? JSON.parse(row.text) : null
   }
   const renewHold = db.query<unknown, { $sessionId: string; $sha256: string; $stamp: string }>(
     `update in_flight set payload = $stamp where session_id = $sessionId and kind = '${CONTENT_HOLD_IN_FLIGHT_KIND}' and key = $sha256`,
@@ -143,12 +136,15 @@ export function createSqliteEventInserter(db: Database, openId: string = crypto.
     for (const raw of nodes) {
       const row = parseSessionContentNodeRow(raw)
       assertSessionContentNodeChildren(row, sha256 => readNode(sessionId, sha256))
-      const content = JSON.stringify(row.node)
-      const existing = selectContent.get({ $sessionId: sessionId, $sha256: row.sha256 })
-      if (existing && existing.content !== content) throw new Error("Session content hash has different stored bytes")
-      insertNode.run({ $sessionId: sessionId, $sha256: row.sha256, $content: content, $bytes: Buffer.byteLength(content) })
-      if (readNode(sessionId, row.sha256) === null) throw new Error("Session content role promotion refused")
-      settleHold(row.sha256, existing === null)
+      const text = JSON.stringify(row.node)
+      const bytes = Buffer.byteLength(text)
+      const stored = readContent(sessionId, row.sha256)
+      if (stored === null) insertContent.run({ $sessionId: sessionId, $sha256: row.sha256, $content: text, $bytes: bytes, $node: 1 })
+      else if (stored.text !== text) throw new Error("Session content hash has different stored bytes")
+      else if (!stored.node && promoteToNode.run({ $sessionId: sessionId, $sha256: row.sha256, $bytes: bytes }).changes === 0) {
+        throw new Error("Session content role promotion refused")
+      }
+      settleHold(row.sha256, stored === null)
     }
   }
 
@@ -318,8 +314,8 @@ export function createSqliteEventInserter(db: Database, openId: string = crypto.
     for (const event of events) {
       admitSessionContentNodes(event.sessionId, event.sessionContentNodes ?? [])
       for (const row of event.contentRows ?? []) {
-        const { changes } = insertContent.run({ $sessionId: event.sessionId, $sha256: row.sha256, $content: row.content, $bytes: row.bytes })
-        // The stored row can be a staged node with the same bytes, which this fact names from now on.
+        const { changes } = insertContent.run({ $sessionId: event.sessionId, $sha256: row.sha256, $content: row.content, $bytes: row.bytes, $node: 0 })
+        // The stored row can be a staged node with the same text, which this fact names from now on.
         if (changes === 0) retireHold.run({ $sessionId: event.sessionId, $sha256: row.sha256 })
       }
       // In the same unit as the fact that makes them true, so a fact saying an
@@ -332,9 +328,9 @@ export function createSqliteEventInserter(db: Database, openId: string = crypto.
 
     const toolContent = {
       resolve: (sessionId: string, sha256: string) => {
-        const row = selectContent.get({ $sessionId: sessionId, $sha256: sha256 })
-        if (row?.node === 1) retireHold.run({ $sessionId: sessionId, $sha256: sha256 })
-        return row?.content ?? null
+        const row = readContent(sessionId, sha256)
+        if (row?.node) retireHold.run({ $sessionId: sessionId, $sha256: sha256 })
+        return row?.text ?? null
       },
       resolveSessionContent: (sessionId: string, reference: SessionContentReference) =>
         readSessionContentTextSync(reference, sha256 => readProvenNode(sessionId, sha256)),
@@ -576,9 +572,11 @@ function createInFlightTable(db: Database): void {
 
 
 /** Session-scoped content-addressed tool text (tool output dedup): facts and
- *  chat entries store a reference; these rows hold the bytes, once per
+ *  chat entries store a reference; these rows hold the text, once per
  *  (session, sha256). Session scoping lets deletion drop a session's content
- *  exactly like its facts, with no reference counting. */
+ *  exactly like its facts, with no reference counting. The storage class of
+ *  `content` states its form (`packed-content.ts`), and `bytes` is always the
+ *  size of the text. */
 function createToolContentTable(db: Database): void {
   db.exec(`
     create table if not exists tool_content (

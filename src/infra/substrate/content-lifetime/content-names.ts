@@ -30,16 +30,21 @@ export function markNamedIn(text: string, nodes: NamedContentNodes): string[] {
 type ReadNodeText = (sha256: string) => string | null
 
 /** Marks every node that a marked node names, directly or through other
- *  nodes. It reads marked nodes only, so its cost follows the content that
- *  stays. */
-export function markReachable(nodes: NamedContentNodes, read: ReadNodeText): void {
+ *  nodes, and answers whether each of them still has the text of its hash. A
+ *  damaged text can have lost the names that it held, so after `false` no
+ *  unmarked node is proven unnamed. It reads marked nodes only, so its cost
+ *  follows the content that stays, and damage to any other node changes
+ *  nothing. */
+export function markReachable(nodes: NamedContentNodes, read: ReadNodeText): boolean {
   const waiting = [...nodes].flatMap(([sha256, named]) => named ? [sha256] : [])
   for (let sha256 = waiting.pop(); sha256 !== undefined; sha256 = waiting.pop()) {
     const text = read(sha256)
     if (text === null) continue
+    if (new Bun.CryptoHasher("sha256").update(text).digest("hex") !== sha256) return false
     waiting.push(...markNamedIn(text, nodes))
     for (const boundary of textBoundaries(text, read)) waiting.push(...markNamedIn(boundary, nodes))
   }
+  return true
 }
 
 /** The text on both sides of each boundary between two pieces of an index

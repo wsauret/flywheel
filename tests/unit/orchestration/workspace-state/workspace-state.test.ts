@@ -1,5 +1,5 @@
 /** What one start decides about the state generation it finds: it opens the
- *  generation this release reads, creates one where there is none, and refuses
+ *  generations this release reads, creates one where there is none, and refuses
  *  anything else with its exact layout kept. */
 
 import { afterEach, describe, expect, it } from "bun:test"
@@ -10,16 +10,20 @@ import * as fs from "node:fs"
 import * as os from "node:os"
 import * as path from "node:path"
 import { Worker } from "node:worker_threads"
+import { extractContent } from "../../../../src/infra/substrate/runtime-facts/tool-content.js"
+import { planSessionContent } from "../../../../src/infra/substrate/session-content.js"
+import type { LocalSqliteEventStore } from "../../../../src/infra/substrate/store/event-store-types.js"
 import { createSqliteEventStore } from "../../../../src/infra/substrate/store/sqlite-event-store.js"
 import { resolveEventStoreDbFile } from "../../../../src/infra/platform/files/paths.js"
 import { createSessionManager } from "../../../../src/orchestration/session/manager.js"
 import { prepareWorkspaceState } from "../../../../src/orchestration/workspace-state/workspace-state.js"
-import { WORKSPACE_STATE_EPOCH } from "../../../../src/orchestration/workspace-state/workspace-state-generation.js"
+import { CREATED_STATE_EPOCH, NEWEST_READABLE_STATE_EPOCH } from "../../../../src/orchestration/workspace-state/workspace-state-generation.js"
 import { ServeStartupFailure, startRefusalOf } from "../../../../src/protocol/runtime/serve-handshake.js"
 import { openContainedDirectory } from "../../../../src/infra/platform/files/descriptor-directory.js"
 import { releaseLockSyncIn } from "../../../../src/infra/process/locks/lock-steps.js"
 import { LockRefusal, tryAcquireLockSyncIn } from "../../../../src/infra/process/locks/ownership-file-lock.js"
 import { testDirectories } from "../../../helpers/directories.js"
+import { contentForms, storeFrames } from "../../../helpers/stored-content.js"
 import type { ProjectDirectories } from "../../../../src/infra/platform/files/directory-authorities.js"
 import { startupPhase, type StartupReached } from "../../../../src/protocol/runtime/startup-steps.js"
 
@@ -42,10 +46,10 @@ describe("prepareWorkspaceState", () => {
   it.each([
     { written: "an earlier epoch", prepare: (dbFile: string) => { stampEpoch(dbFile, 1) }, epoch: 1 },
     { written: "no epoch stamp", prepare: () => {}, epoch: 0 },
-    {
-      written: "the current epoch, by v0.0.12",
+    ...[CREATED_STATE_EPOCH, NEWEST_READABLE_STATE_EPOCH].map((epoch) => ({
+      written: `readable epoch ${epoch} and the content schema of v0.0.12`,
       prepare: (dbFile: string) => {
-        stampEpoch(dbFile, WORKSPACE_STATE_EPOCH)
+        stampEpoch(dbFile, epoch)
         const db = new Database(dbFile)
         try {
           db.exec("ALTER TABLE tool_content DROP COLUMN session_content_node")
@@ -53,8 +57,8 @@ describe("prepareWorkspaceState", () => {
           db.close()
         }
       },
-      epoch: WORKSPACE_STATE_EPOCH,
-    },
+      epoch,
+    })),
   ])("refuses a store of an earlier release with $written, names the remedy, and leaves every byte as it was", async ({ prepare, epoch }) => {
     const directories = makeWorkspace()
     const baseDir = directories.projectRoot
@@ -121,7 +125,7 @@ describe("prepareWorkspaceState", () => {
 
     const reopened = createSqliteEventStore(result.dbFile)
     try {
-      expect(readEpoch(result.dbFile)).toBe(WORKSPACE_STATE_EPOCH)
+      expect(readEpoch(result.dbFile)).toBe(CREATED_STATE_EPOCH)
       expect(fs.existsSync(path.join(flywheelDir(baseDir), "sessions", sessionId))).toBe(true)
       const manager = createSessionManager({ projectRoot: baseDir, executionCwd: baseDir, store: reopened })
       expect((await manager.listMetadata()).sessions.map(({ id }) => id).sort()).toEqual([healthyId, sessionId].sort())
@@ -180,20 +184,70 @@ describe("prepareWorkspaceState", () => {
     }
   })
 
-  it("refuses a generation that a newer release wrote", () => {
+  it("refuses the first generation that it cannot read, which a newer release wrote, and leaves every byte as it was", async () => {
     const directories = makeWorkspace()
     const baseDir = directories.projectRoot
     const dbFile = resolveEventStoreDbFile(baseDir)
     fs.mkdirSync(path.dirname(dbFile), { recursive: true })
-    stampEpoch(dbFile, WORKSPACE_STATE_EPOCH + 5)
+    await seedChatSession(baseDir, dbFile)
+    stampEpoch(dbFile, 4)
+    const before = stateSnapshot(baseDir)
 
     // Only a later release stamps a higher epoch, so the refusal names that
     // cause for the person instead of the lane reset, which cannot open it.
     const refused = refusalOf(directories)
-    expect(refused).toMatchObject({ message: `workspace state cannot be prepared: a newer release wrote workspace state epoch ${WORKSPACE_STATE_EPOCH + 5}; this release reads epoch ${WORKSPACE_STATE_EPOCH}` })
-    expect(startRefusalOf(refused)).toEqual({ kind: "state-from-newer-release", stateEpoch: WORKSPACE_STATE_EPOCH + 5, readableEpoch: WORKSPACE_STATE_EPOCH })
+    expect(refused).toMatchObject({ message: "workspace state cannot be prepared: a newer release wrote workspace state epoch 4; this release reads no epoch above 3" })
+    expect(startRefusalOf(refused)).toEqual({ kind: "state-from-newer-release", stateEpoch: 4, readableEpoch: 3 })
 
-    expect(stateEntries(baseDir)).toEqual(["flywheel.sqlite"])
+    expect(stateSnapshot(baseDir)).toEqual(before)
+  })
+
+  it("opens a store that a newer release raised to generation 3, reads its frames, writes plain text into it, and raises or lowers no store", () => {
+    const directories = makeWorkspace()
+    const append = (store: LocalSqliteEventStore, text: string) => {
+      const extracted = extractContent(text)
+      if (extracted.kind !== "reference") throw new Error("expected text above the inline limit")
+      store.append({
+        aggregateId: "session:s", sessionId: "s", type: "tool.execution_output.recorded", version: 4, actor: "flywheel", timestamp: 1,
+        payload: { toolUseId: text.slice(0, 5), output: extracted.reference }, contentRows: [extracted.row],
+      })
+      return extracted.reference.sha256
+    }
+    /** One open of the project, and the epoch that it leaves. */
+    const open = <T>(work: (store: LocalSqliteEventStore, db: Database) => T): [T, number] => {
+      const { dbFile, generation } = prepareWorkspaceState(directories)
+      const store = createSqliteEventStore(dbFile)
+      const db = new Database(dbFile)
+      try {
+        return [work(store, db), readEpoch(dbFile)]
+      } finally {
+        db.close()
+        store.close()
+        generation.release()
+      }
+    }
+    const [first, second] = ["first output line\n".repeat(300), "second output line\n".repeat(300)]
+
+    const [framed, created] = open((store, db) => {
+      const sha256 = append(store, first)
+      storeFrames(db)
+      return sha256
+    })
+    expect(created).toBe(CREATED_STATE_EPOCH)
+    stampEpoch(resolveEventStoreDbFile(directories.projectRoot), NEWEST_READABLE_STATE_EPOCH)
+
+    const node = planSessionContent("a staged node")
+    const [plain, raised] = open((store) => {
+      expect(store.toolContent.resolve("s", framed)).toBe(first)
+      store.stageSessionContentNodes("s", node.nodes)
+      return append(store, second)
+    })
+    expect(raised).toBe(NEWEST_READABLE_STATE_EPOCH)
+
+    expect(open((store, db) => {
+      expect(store.toolContent.resolve("s", plain)).toBe(second)
+      return contentForms(db)
+    })).toEqual([[{ sha256: framed, form: "blob" }, { sha256: node.reference.root, form: "text" }, { sha256: plain, form: "text" }], NEWEST_READABLE_STATE_EPOCH])
   })
 
   it("creates private workspace storage in incremental auto-vacuum mode", () => {

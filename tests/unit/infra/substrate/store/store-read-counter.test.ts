@@ -3,10 +3,14 @@ import { afterEach, beforeEach, expect, mock, setSystemTime, test } from "bun:te
 import { createSqliteEventReadSurface } from "../../../../../src/infra/substrate/store/sqlite-event-read-surface.js"
 import { createSqliteEventInserter } from "../../../../../src/infra/substrate/store/sqlite-event-store-core.js"
 import { createStoreReadCounter, READ_WINDOW_SESSION_LIMIT, type ReadWindow } from "../../../../../src/infra/diagnostics/store-read-counter.js"
+import { contentForms, storeFrames } from "../../../../helpers/stored-content.js"
 
 const NOW = Date.UTC(2026, 0, 100)
 const HOUR = 3_600_000
 const DAY = 24 * HOUR
+
+/** Text that session "two" stores as a frame, with characters of one to four bytes. */
+const FRAMED = "a line of output é漢😀\n".repeat(200)
 
 let db: Database
 
@@ -20,9 +24,13 @@ beforeEach(() => {
     { sessionId: "run", aggregateId: "workflow:run", type: "noted", timestamp: NOW },
     { sessionId: "one", aggregateId: "conversation:alpha", type: "said", timestamp: NOW - 40 * DAY },
   ].map((fact, index) => ({ ...fact, id: `event-${index}`, version: 1, actor: "test", payload: { text: "a" } })))
-  const content = db.query("insert into tool_content (session_id, sha256, content, bytes, session_content_node) values (?1, ?2, ?3, 5, ?4)")
-  content.run("one", "text", "hello", 0)
-  content.run("one", "node", "[\"a\"]", 1)
+  const insert = db.query("insert into tool_content (session_id, sha256, content, bytes, session_content_node) values (?, ?, ?, ?, ?)")
+  const content = (sessionId: string, sha256: string, text: string, node: number) => insert.run(sessionId, sha256, text, Buffer.byteLength(text), node)
+  content("two", "text", FRAMED, 0)
+  content("two", "node", JSON.stringify(FRAMED), 1)
+  storeFrames(db)
+  content("one", "text", "héllo", 0)
+  content("one", "node", "[\"é\"]", 1)
 })
 
 afterEach(() => {
@@ -61,17 +69,23 @@ test("counts every fact row that a read returns, by family and row age, under th
   expect(rowsOf(counter.take())).toEqual({ "* noted": [2, 1, 0, 0, 0, 0, 1], "* said": [0, 0, 0, 1, 0, 0, 0] })
 })
 
-test("counts every content row that a read returns, without an age", () => {
+test("counts every content row that a read returns with the exact bytes of its text, a frame or plain, without an age", () => {
   const counter = createStoreReadCounter()
   const reader = createSqliteEventReadSurface(db, counter)
+  expect(contentForms(db).map(({ form }) => form)).toEqual(["blob", "blob", "text", "text"])
 
-  expect(reader.toolContent.resolve("one", "text")).toBe("hello")
+  expect(reader.toolContent.resolve("one", "text")).toBe("héllo")
   expect(reader.toolContent.resolve("one", "absent")).toBeNull()
-  expect(reader.readSessionContentNode?.("one", "node")).toEqual(["a"])
+  expect(reader.readSessionContentNode?.("one", "node")).toEqual(["é"])
   expect(reader.readSessionContentNode?.("one", "text")).toBeNull()
 
-  const one = counter.take()?.sessions.get("one")
-  expect(one?.content).toEqual({ text: { rows: 1, bytes: 5 }, node: { rows: 1, bytes: 5 } })
+  expect(reader.toolContent.resolve("two", "text")).toBe(FRAMED)
+  expect(reader.readSessionContentNode?.("two", "node")).toBe(FRAMED)
+
+  const { sessions } = counter.take()!
+  expect(sessions.get("two")?.content).toEqual({ text: { rows: 1, bytes: Buffer.byteLength(FRAMED) }, node: { rows: 1, bytes: Buffer.byteLength(JSON.stringify(FRAMED)) } })
+  const one = sessions.get("one")
+  expect(one?.content).toEqual({ text: { rows: 1, bytes: 6 }, node: { rows: 1, bytes: 6 } })
   expect(one?.families.size).toBe(0)
 })
 
@@ -100,7 +114,7 @@ test("each window that reaches the session limit calls the callback once", () =>
   readSessions(0, READ_WINDOW_SESSION_LIMIT - 1)
   readSessions(0, READ_WINDOW_SESSION_LIMIT - 1)
   expect(onSessionLimit).toHaveBeenCalledTimes(0)
-  counter.content("content-only", "text", "hello")
+  counter.content("content-only", "text", 5)
   expect(onSessionLimit).toHaveBeenCalledTimes(1)
   readSessions(0, READ_WINDOW_SESSION_LIMIT + 5)
   expect(onSessionLimit).toHaveBeenCalledTimes(1)

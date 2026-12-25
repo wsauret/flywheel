@@ -14,7 +14,7 @@ import { openExistingContainedDirectory } from "../../../../src/infra/platform/f
 import { registerSharedHolderIn, releaseSharedHolderIn } from "../../../../src/infra/process/locks/lock-steps.js"
 import { createSqliteEventStore } from "../../../../src/infra/substrate/store/sqlite-event-store.js"
 import { acquireProjectStateGeneration } from "../../../../src/orchestration/workspace-state/project-state-lease.js"
-import { WORKSPACE_STATE_EPOCH } from "../../../../src/orchestration/workspace-state/workspace-state-generation.js"
+import { CREATED_STATE_EPOCH } from "../../../../src/orchestration/workspace-state/workspace-state-generation.js"
 
 const created: string[] = []
 
@@ -26,7 +26,7 @@ function repository(): string {
 }
 
 /** A closed store at the project's own path, stamped with `epoch`. */
-function closedStore(root: string, epoch = WORKSPACE_STATE_EPOCH): string {
+function closedStore(root: string, epoch = CREATED_STATE_EPOCH): string {
   const dbPath = resolveEventStoreDbFile(root)
   createSqliteEventStore(dbPath).close()
   const db = new Database(dbPath)
