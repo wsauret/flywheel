@@ -1,0 +1,18 @@
+docs/architecture-intent/runtime.md
+  h_4b47e9e4a8b456 28
+docs/architecture-intent/substrate.md
+  h_4b47e9e4a8b456 144-151,173-180,217-224
+docs/product-intent/interaction.md
+  h_4b47e9e4a8b456 349,959
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "0cffbad2aba7ae5625d43f50679e43537d219950",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
