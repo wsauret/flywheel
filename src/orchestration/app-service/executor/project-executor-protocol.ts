@@ -151,11 +151,15 @@ const ReplacementStateSchema: Schema.Codec<ReplacementState> = Schema.Union([
  *  saved: commands that an earlier build handed over, work that an exit cut,
  *  and due capacity waits (ARCH-SESSIONS-039). A `saved_work_continued` event
  *  under its id answers it.
- *  `processor_holds` is the complete set of this executor's containers that
- *  processor admission holds (ARCH-TOOLS-051), each with the number of heavy
- *  containers of every project that wait before it, sent whenever the set
- *  changes and again on every reattach. */
-const PROJECT_EXECUTOR_COMMAND_KINDS = ["start", "start_chat_default", "stop", "blockers", "replacement", "capacity_wake_recorded", "continue_saved_work", "login_shell_path", "processor_holds"] as const
+ *  `processor_turns` is the complete set of this executor's containers that
+ *  take turns for processor time or were held before (ARCH-TOOLS-092).
+ *  `others` is the number of other containers, of every project, that one
+ *  takes turns with, and is absent once its turns ended. `held` says whether
+ *  it is held now. `heldMs` is how long it was held in all since this
+ *  executor claimed it, as the account measured it: a duration, because the
+ *  message can arrive late. The set answers every `processor_claims`, and is
+ *  sent whenever anything but a duration changes. */
+const PROJECT_EXECUTOR_COMMAND_KINDS = ["start", "start_chat_default", "stop", "blockers", "replacement", "capacity_wake_recorded", "continue_saved_work", "login_shell_path", "processor_turns"] as const
 const ProjectExecutorCommandSchema = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("start"), chatDefault: RuntimeChatDefaultSchema }),
   Schema.Struct({ kind: Schema.Literal("start_chat_default") }),
@@ -165,7 +169,7 @@ const ProjectExecutorCommandSchema = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("capacity_wake_recorded"), id: PositiveInteger, error: Schema.optionalKey(NonEmptyString) }),
   Schema.Struct({ kind: Schema.Literal("continue_saved_work"), id: PositiveInteger }),
   Schema.Struct({ kind: Schema.Literal("login_shell_path"), path: NonEmptyString }),
-  Schema.Struct({ kind: Schema.Literal("processor_holds"), held: Schema.Array(Schema.Struct({ token: NonEmptyString, ahead: NonNegativeInteger })) }),
+  Schema.Struct({ kind: Schema.Literal("processor_turns"), turns: Schema.Array(Schema.Struct({ token: NonEmptyString, others: Schema.optionalKey(NonNegativeInteger), held: Schema.Boolean, heldMs: NonNegativeInteger })) }),
 ])
 
 /** `process` names the executor's own pid, once, as its first lifecycle

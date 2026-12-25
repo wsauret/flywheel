@@ -6,7 +6,7 @@ import { createForegroundBashHoldController, type ForegroundBashHoldController }
 import { createShellRuntime } from "../../../../../../src/orchestration/agent-runtime/background-execution/shell-runtime.js";
 import { executeDispatchedTool } from "../../../../../../src/orchestration/agent-runtime/tools/dispatch/nested-tool-dispatch.js";
 import { startManagedCommand, type ManagedCommand } from "../../../../../../src/orchestration/agent-runtime/tools/bash/execution/managed-command.js";
-import type { HeldTime } from "../../../../../../src/orchestration/agent-runtime/tools/bash/execution/processor-claims.js";
+import type { ProcessorTime } from "../../../../../../src/orchestration/agent-runtime/tools/bash/execution/processor-claims.js";
 import { createToolConcurrencyGate } from "../../../../../../src/orchestration/agent-runtime/tools/dispatch/tool-concurrency-gate.js";
 import { prepareToolCall } from "../../../../../../src/orchestration/agent-runtime/tools/dispatch/tool-dispatch.js";
 import type { BashOperations, RuntimeTool, RuntimeToolInput, ToolContext, ToolDispatchContext, ToolResult } from "../../../../../../src/orchestration/agent-runtime/tools/types.js";
@@ -201,7 +201,7 @@ export async function unendingCommand(tasks: BackgroundWorkRegistry, input: {
   readonly toolUseId?: string;
   readonly logPath?: string;
   readonly watch?: true;
-  readonly heldTime?: HeldTime;
+  readonly heldTime?: ProcessorTime;
 }): Promise<ManagedCommand> {
   const command = startManagedCommand({
     source: { owned: makeMockOwnedProcess({ exited: new Promise(() => {}) }) },

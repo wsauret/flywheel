@@ -1,14 +1,20 @@
 /** Processor admission for owned command containers (ARCH-TOOLS-051).
  *
  *  A saturated scheduler gives every runnable process a slice, so when many
- *  processor-heavy commands run at once each one slows and none finishes
- *  sooner. Admission turns that into first-in-first-out service: the oldest
- *  heavy containers run at full speed and the newer ones are held until
- *  processor time frees. Measured on an 11-core Mac, twelve four-process jobs
- *  finished in the same total time either way, but held in order their mean
- *  completion fell by a third and a foreground task slowed 1.2 times instead
- *  of 2 to 2.7 times. */
+ *  processor-heavy commands run at once each one slows, and so does the work
+ *  that a person waits for. Admission runs only as many heavy containers as
+ *  the budget serves and lets them take turns (ARCH-TOOLS-092). A turn is one
+ *  reading long, and no hold outlasts `HOLD_BOUND_MS`, because a held
+ *  command's own clocks keep running: with a test limit of five seconds, a
+ *  test of one second passed after a hold of three seconds and failed after
+ *  one of five. Measured on an 11-core Mac with twelve four-process jobs, a
+ *  foreground task slowed 2.5 times under turns and 3.2 times with no holds. */
 
+/** The time between two readings, after each of which admission decides. A
+ *  container that runs thus runs for at least this long. */
+export const READING_MS = 1_000
+/** No container is held for longer than this. */
+export const HOLD_BOUND_MS = 3_000
 /** A container is heavy when it both asks for processor time and uses it. A
  *  light container is never held and is not counted, so a `grep` or a
  *  command that waits on the network never queues behind heavy work.
@@ -41,12 +47,16 @@ const HEAVY_USED = 0.1
 /** Below this processor time, in cores, a heavy container is light again. */
 const LIGHT_USED = 0.05
 
-/** What admission knows about one container. */
+/** What admission knows about one container at one reading. */
 export interface ProcessorClaim {
   /** The container's ownership token. */
   readonly id: string
-  /** Launch order: a smaller value launched earlier. */
-  readonly order: number
+  /** Its place in the queue: the time at which it last gave way, else its
+   *  launch time. A smaller value runs earlier. */
+  readonly place: number
+  /** Its position among the containers that gave way at that same time, which
+   *  keeps their order in the queue. Zero for one that never gave way. */
+  readonly rank: number
   /** The container's demand while it runs: its threads that are ready to
    *  run, smoothed over recent readings. A held container keeps the value
    *  measured before its hold, because a held container runs nothing and its
@@ -55,13 +65,17 @@ export interface ProcessorClaim {
   /** The processor time the container really used while it ran, in cores,
    *  smoothed over recent readings, and kept across a hold as `cores` is. */
   readonly used: number
+  /** Its threads that were ready at the last reading while it ran. */
+  readonly ready: number
   /** Whether the decision before this one classed the container as heavy.
    *  A held container keeps the load from before its hold, at which it was
-   *  heavy, so it stays heavy until its release. */
+   *  heavy, so it stays heavy, and its next turn is smoothed into that load. */
   readonly heavy: boolean
   /** A container that a chat's own turn started. It is never held, and its
    *  demand counts toward the budget. */
   readonly exempt: boolean
+  /** How long the container has been held, or nothing while it runs. */
+  readonly heldMs: number | undefined
 }
 
 /** One admission decision, with the demand that filled the budget. */
@@ -72,7 +86,14 @@ export interface AdmissionDecision {
   readonly heavy: ReadonlySet<string>
   /** The heavy containers that must be held. */
   readonly held: ReadonlySet<string>
-  /** How many heavy containers run. */
+  /** The heavy containers that ran and go behind those that wait, in the
+   *  order of the queue: the time of this decision is their new place, and
+   *  their position here their new rank. */
+  readonly gaveWay: ReadonlySet<string>
+  /** The containers that run past the budget because the bound ends their
+   *  hold. While there is one, the overload goes on although none waits. */
+  readonly forced: ReadonlySet<string>
+  /** How many heavy containers run and have demand. */
   readonly admitted: number
   /** Their demand. */
   readonly admittedCores: number
@@ -85,34 +106,64 @@ export interface AdmissionDecision {
 /** Decides which heavy containers must be held so that Flywheel's processor
  *  demand stays near `budget` runnable threads.
  *
- *  Exempt demand is counted first. Then heavy containers are admitted oldest
- *  first while demand stays under the budget, so the last one admitted may
- *  pass it by its own demand: stopping short would leave cores idle whenever
- *  jobs are larger than what remains. Once one container waits, every newer
- *  one waits too, so a small newer job never passes a held older one. The
- *  oldest heavy container always runs, so work progresses even when exempt
- *  demand alone fills the budget. */
+ *  Exempt demand is counted first. Then the heavy containers run from the
+ *  front of the queue while demand stays under the budget, so the last one
+ *  admitted may pass it by its own demand: stopping short would leave cores
+ *  idle whenever jobs are larger than what remains. Once one container waits,
+ *  every one behind it waits too, so a small job never passes a large one.
+ *  The first heavy container always runs, so work progresses even when exempt
+ *  demand alone fills the budget.
+ *
+ *  When the budget cannot serve every container, each one that ran since the
+ *  last reading first goes behind those that already wait. A container whose
+ *  hold reached the bound never waits. One with no thread ready never waits
+ *  either and fills no budget, whatever its smoothed demand still says: it is
+ *  blocked, so a hold of it would free nothing. */
 export function admit(claims: readonly ProcessorClaim[], budget: number): AdmissionDecision {
   let exempt = 0
   let exemptCores = 0
   for (const claim of claims) {
-    if (!claim.exempt || claim.cores === 0) continue
+    if (!claim.exempt || claim.ready === 0 || claim.cores === 0) continue
     exempt += 1
     exemptCores += claim.cores
   }
-  const queue = claims
-    .filter((claim) => !claim.exempt && (claim.heavy ? claim.used >= LIGHT_USED : claim.cores > HEAVY_CORES && claim.used > HEAVY_USED))
-    .sort((a, b) => a.order - b.order)
-  const held = new Set<string>()
-  let admitted = 0
-  let admittedCores = 0
-  for (const claim of queue) {
-    if (held.size === 0 && (exemptCores + admittedCores < budget || admitted === 0)) {
+  const fill = (queue: readonly ProcessorClaim[]) => {
+    const held = new Set<string>()
+    const forced = new Set<string>()
+    let admitted = 0
+    let admittedCores = 0
+    for (const claim of queue) {
+      if (claim.ready === 0) continue
+      if (held.size > 0 || (exemptCores + admittedCores >= budget && admitted > 0)) {
+        if (!boundReached(claim)) {
+          held.add(claim.id)
+          continue
+        }
+        forced.add(claim.id)
+      }
       admittedCores += claim.cores
       admitted += 1
-    } else {
-      held.add(claim.id)
     }
+    return { held, forced, admitted, admittedCores }
   }
-  return { heavy: new Set(queue.map((claim) => claim.id)), held, admitted, admittedCores, exempt, exemptCores }
+  const queue = claims
+    .filter((claim) => !claim.exempt && (claim.heavy ? claim.used >= LIGHT_USED : claim.cores > HEAVY_CORES && claim.used > HEAVY_USED))
+    .sort((a, b) => a.place - b.place || a.rank - b.rank)
+  const ran = queue.filter((claim) => claim.heldMs === undefined)
+  const stays = fill(queue)
+  // A container at the bound waited for this reading as much as a held one.
+  const givesWay = stays.held.size > 0 || stays.forced.size > 0
+  return {
+    heavy: new Set(queue.map((claim) => claim.id)),
+    gaveWay: new Set(givesWay ? ran.map((claim) => claim.id) : []),
+    ...(givesWay ? fill([...queue.filter((claim) => claim.heldMs !== undefined), ...ran]) : stays),
+    exempt,
+    exemptCores,
+  }
+}
+
+/** A timer fires a little early or late, so the reading nearest the bound
+ *  ends the hold. */
+function boundReached(claim: ProcessorClaim): boolean {
+  return claim.heldMs !== undefined && claim.heldMs >= HOLD_BOUND_MS - READING_MS / 2
 }

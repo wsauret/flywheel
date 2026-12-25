@@ -8,14 +8,14 @@ import { ChatTurnMailbox } from "../../../../../src/orchestration/chat/turn-mail
 import { createBackgroundWorkRegistry } from "../../../../../src/orchestration/session/control/background-work/background-work.js"
 import type { BackgroundWorkResult } from "../../../../../src/orchestration/session/control/background-work/background-work-types.js"
 import { consumeAgentLoopMessageInput } from "../../../../../src/orchestration/agent-runtime/loop/agent-loop-input.js"
-import type { HeldTime } from "../../../../../src/orchestration/agent-runtime/tools/bash/execution/processor-claims.js"
+import type { ProcessorTime } from "../../../../../src/orchestration/agent-runtime/tools/bash/execution/processor-claims.js"
 import { temporaryDirectories } from "../../../../helpers/directories.js"
 import { unendingCommand } from "../tools/bash/_bash-fixtures.js"
 
 const temporaryDirectory = temporaryDirectories()
 
 type WaiterInput = Parameters<typeof createAgentLoopInputWaiter>[0]
-type RunningTask = { readonly id: string; readonly type: string; readonly ageSeconds: number; readonly heldTime?: HeldTime }
+type RunningTask = { readonly id: string; readonly type: string; readonly ageSeconds: number; readonly heldTime?: ProcessorTime }
 
 /** A registry that holds each task for good, started `ageSeconds` ago. */
 function registryRunning(tasks: readonly RunningTask[]) {
@@ -148,13 +148,14 @@ describe("agent loop input wait reservations", () => {
     expect(await parkedAgain(3700)).toMatchObject({ lasted: 0, notice: expect.stringContaining("This wait expired once.") })
   })
 
-  it("asks nothing while the agent's commands wait for processor time, and says that they do", async () => {
-    const held = { heldMs: () => 100_000, hold: () => ({ ahead: 2 }), released: () => new Promise<void>(() => {}) }
-    const { lasted, notice } = await expiredPark([{ id: "suite", type: "background_command", ageSeconds: 100, heldTime: held }], 600)
+  it("asks nothing while the agent's commands take turns for processor time, and says that they do", async () => {
+    // It runs its turn, and its turns do not end.
+    const turns = { heldMs: () => 100_000, hold: () => undefined, wait: () => new Promise<void>(() => {}), others: () => 2 }
+    const { lasted, notice } = await expiredPark([{ id: "suite", type: "background_command", ageSeconds: 100, heldTime: turns }], 600)
     expect(lasted).toBe(600)
     expect(notice).toContain("This wait expired once. Expiry does not stop managed work.")
     expect(notice).not.toContain("Do you expect it to take this long?")
-    expect(notice).toContain("<processor>It waits for processor time, with 2 commands ahead of it.</processor>")
+    expect(notice).toContain("<processor>It takes turns for processor time with 2 other commands.</processor>")
     expect(notice).toContain("<processes>[]</processes>")
   })
 

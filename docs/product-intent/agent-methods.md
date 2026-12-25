@@ -688,11 +688,11 @@ Installed skills keep their own descriptions. A skill that a person installs fro
 
 ## PI-AGENT-052: A command that waits for processor time says so
 
-A held command shows that it waits for processor time and keeps its output. The time that it waits counts neither against its timeout nor toward how long it has run. When it reaches the foreground limit, or a wait on it ends, the agent learns that it waits for processor time and how many commands are ahead of it.
+A command that takes turns for processor time shows that it waits for processor time until its turns end, and keeps its output. The time that it is held counts neither against its timeout nor toward how long it has run. When it reaches the foreground limit, or a wait on it ends, the agent learns that it takes turns and with how many commands.
 
-## PI-AGENT-063: Commands that need more processor time than the machine has wait their turn
+## PI-AGENT-063: Commands that need more processor time than the machine has take turns
 
-When agent commands need more processor time than the machine has, Flywheel runs as many as its processor budget serves and holds the rest, so they finish in turn instead of all slowing together. The budget is the machine's logical core count of ready-to-run threads from Flywheel's own commands, and other programs on the machine do not reduce it. A held command resumes oldest first when the budget frees, and a command that rarely has work ready to run never waits. A command that a chat's own turn starts is never held, and its demand counts toward the budget.
+When agent commands need more processor time than the machine has, Flywheel runs as many as its processor budget serves and holds the rest. Each second, the commands that ran give way to those that waited longest, and none stays held for more than three seconds. The budget is the machine's logical core count of ready-to-run threads from Flywheel's own commands, and other programs on the machine do not reduce it. A command that rarely has work ready to run never waits. A command that a chat's own turn starts is never held, and its demand counts toward the budget.
 
 ## PI-AGENT-131: Rarely used tools show their full instructions on first use
 

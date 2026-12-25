@@ -12,7 +12,7 @@ import { boundedExecutionOutputTail, createShellOutputAccumulator, createTailEmi
 import type { TerminatedProcess } from "../../../../../infra/process/container/process-container.js";
 import type { PrivateCopy, ProjectMutationLanding } from "./shell-runtime-types.js";
 import { createStderrTail, drainStderr, silentFailureStderr } from "./shell-stderr.js";
-import { armUnheldDeadline, NEVER_HELD, type HeldTime } from "./processor-claims.js";
+import { armUnheldDeadline, NEVER_HELD, ranMs, type ProcessorTime } from "./processor-claims.js";
 import { Log } from "../../../../../infra/diagnostics/log.js";
 import { watchEndKey } from "../../../../../infra/substrate/events/watch-notices.js";
 import { formatWatchEnded } from "../../../../session/control/background-work/background-work-notifications.js";
@@ -96,7 +96,7 @@ interface ManagedCommandInput {
   /** The processor holds of the owned container, which move the deadline
    *  later by the time held (ARCH-TOOLS-033). Absent, the container is never
    *  held. */
-  readonly heldTime?: HeldTime;
+  readonly heldTime?: ProcessorTime;
   readonly identity: ToolCallIdentity & { readonly toolUseId?: string };
   readonly registry?: BackgroundWorkRegistry;
   readonly emitLiveTail?: (text: string) => void;
@@ -126,6 +126,7 @@ interface ManagedCommandInput {
 interface ManagedSettlement {
   readonly end: ManagedCommandEnd;
   readonly output: SettledShellOutput;
+  /** How long the command ran, without the time that it was held. */
   readonly durationMs: number;
   readonly evidence: ExitEvidence;
   readonly landing?: ProjectMutationLanding;
@@ -182,7 +183,7 @@ export interface ManagedCommand {
   watchForHandover(): WatchPlace | undefined;
   deadlineExpired(): boolean;
   /** The processor holds of the container (ARCH-TOOLS-051). */
-  readonly heldTime: HeldTime;
+  readonly heldTime: ProcessorTime;
   /** Who asked the registry to end the command, if anyone did. */
   stoppedBy(): BackgroundKillSource | undefined;
   stderrTail(): string;
@@ -446,7 +447,7 @@ export function startManagedCommand(input: ManagedCommandInput): ManagedCommand 
     const landing = released ? undefined : await input.privateCopy?.land({ interrupted: interrupted || end.kind !== "exited", signal: input.landingSignal, output: shellObservation(description, output.foreground, true).text });
     const displayOutput = settledLandingOutput(output.executionOutputTail, landing);
     if (!released && displayOutput !== output.executionOutputTail) emitTail?.(displayOutput);
-    return { end, output, durationMs: endedAtMs - startedAtMs, evidence, ...(landing ? { landing } : {}) };
+    return { end, output, durationMs: ranMs(startedAtMs, heldTime, endedAtMs), evidence, ...(landing ? { landing } : {}) };
   })();
   /** Whether the watch's deadline passed, which bounds how long its ending
    *  waits for a turn, also after the command exited on its own. */

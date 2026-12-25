@@ -341,9 +341,15 @@ A remote call that ends without an answer has an unknown outcome. Its result say
 
 ## ARCH-TOOLS-051: Processor admission is measured, never declared
 
-Independent of agent and workflow caps, one governor in the account service measures the processor demand of each owned command container, its ready threads, against a budget of the machine's logical core count. While Flywheel's processor-heavy containers exceed that budget, it holds the newest by stopping their payload processes, never their supervisor, and releases the oldest held one when budget frees. A held or blocked container has no ready threads and frees budget, so a hold never deadlocks running work. A container that a chat's own turn starts is never held and counts toward the budget.
+Independent of agent and workflow caps, one governor in the account service measures the processor demand of each owned command container, its ready threads, against a budget of the machine's logical core count. While Flywheel's processor-heavy containers exceed that budget, it holds those that wait their turn (ARCH-TOOLS-092) by stopping their payload processes, never their supervisor. A held or blocked container has no ready threads and frees budget, so a hold never deadlocks running work. A container that a chat's own turn starts is never held and counts toward the budget.
 Because: On a saturated machine every command slows and none finishes, and processor time then measures only each container's share of the machine, not its demand.
 Not: Launch-time command slots or a cost that the agent declares, because a command's cost is unknown before it runs.
+
+## ARCH-TOOLS-092: Held containers take turns, and no hold outlasts three seconds
+
+The governor runs its processor-heavy containers from the front of one queue, in launch order at first, while their demand stays under the budget. At each one-second reading, every container that ran a full second goes behind those that wait. A container held for three seconds runs at the next reading, even past the budget.
+Because: A held command's own clocks keep running, so a long hold makes its tests and network calls time out although nothing failed.
+Not: Holding the newest containers until the oldest finish, because a hold then has no maximum.
 
 ## ARCH-TOOLS-052: One rule set bounds every agent file search
 

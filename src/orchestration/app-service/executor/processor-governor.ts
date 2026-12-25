@@ -2,21 +2,24 @@ import { availableParallelism } from "node:os"
 import { containerProcessor, type ContainerProcessor, type ProcessorReading } from "../../../infra/process/container/container-processor.js"
 import { DebugLog } from "../../../infra/diagnostics/debug-log.js"
 import type { ContainerRef } from "../../../infra/process/container/process-container.js"
-import { admit, type AdmissionDecision, type ProcessorClaim } from "../../../infra/process/processor-admission.js"
+import { admit, HOLD_BOUND_MS, READING_MS, type AdmissionDecision, type ProcessorClaim } from "../../../infra/process/processor-admission.js"
 import { coalesceRepeats } from "../../../infra/diagnostics/repeat-coalescer.js"
 import type { ProjectExecutorCommand, ProjectExecutorEvent } from "./project-executor-protocol.js"
 
 /** One executor generation's complete set of shell containers. */
 type ProcessorClaims = Extract<ProjectExecutorEvent, { kind: "processor_claims" }>["claims"]
-/** One executor generation's complete set of held containers. */
-type ProcessorHolds = Extract<ProjectExecutorCommand, { kind: "processor_holds" }>["held"]
+/** One executor generation's complete set of containers that take turns. */
+type ProcessorTurns = Extract<ProjectExecutorCommand, { kind: "processor_turns" }>["turns"]
 
-/** Short enough that a burst of new heavy work is held within about a second. */
-const TICK_MS = 1_000
 /** Ready threads are read at one instant and processor time over one tick,
  *  so a container's load is smoothed over the last few readings: a reading
  *  counts for this share, the earlier load for the rest. */
 const LOAD_WEIGHT = 0.5
+/** An overload ends after this many readings in a row at which no container
+ *  had to wait, which takes as long as the longest hold. Bursty commands near
+ *  the budget exceed it every few seconds, and that is one overload: its
+ *  records, and what a person reads of it, do not go off and on. */
+const CALM_READINGS = HOLD_BOUND_MS / READING_MS
 /** A hold that keeps failing on one container records once in this window. */
 const HOLD_FAILURE_WINDOW_MS = 60_000
 
@@ -26,7 +29,7 @@ const scheduleInterval = setInterval
 const cancelInterval = clearInterval
 const monotonicNow = performance.now.bind(performance)
 
-/** The clock of the governor: a time in milliseconds that only moves
+/** The clock of the governor: a time in epoch milliseconds that only moves
  *  forward, and a repeating timer that returns the function that cancels
  *  it. */
 export interface ProcessorGovernorClock {
@@ -37,11 +40,11 @@ export interface ProcessorGovernorClock {
 /** What one executor generation holds in the governor. */
 interface ProcessorAdmissionMember {
   /** The generation's complete current claim set. A container that left
-   *  the set is continued if it was held and no other generation claims it. */
+   *  the set is continued if it was held and no other generation claims it.
+   *  Every report is answered with the generation's complete set of turns as
+   *  it is now, so a generation that reports again after a reattach learns
+   *  what it missed. */
   claim(claims: ProcessorClaims): void
-  /** Sends the generation the complete held set it was last sent, as its
-   *  lifecycle channel asks after a reattach. */
-  resend(): void
   /** The generation ended: every container it claimed is continued and
    *  forgotten, and later claims are ignored. */
   leave(): void
@@ -49,9 +52,11 @@ interface ProcessorAdmissionMember {
 
 /** The account's processor admission as an executor generation sees it. */
 export interface ProcessorAdmission {
-  /** `send` receives the generation's complete held set each time it
-   *  changes. */
-  join(executor: { readonly projectId: string; readonly generation: number; readonly send: (held: ProcessorHolds) => void }): ProcessorAdmissionMember
+  /** `send` receives the generation's complete set of containers that take
+   *  turns or were held, after each claim report and each time a container's
+   *  turns change. A set that cannot be sent may be dropped: the next report
+   *  of the generation is answered again. */
+  join(executor: { readonly projectId: string; readonly generation: number; readonly send: (turns: ProcessorTurns) => void }): ProcessorAdmissionMember
 }
 
 export interface ProcessorGovernor extends ProcessorAdmission {
@@ -62,34 +67,65 @@ export interface ProcessorGovernor extends ProcessorAdmission {
 interface Member {
   readonly projectId: string
   readonly generation: number
-  readonly send: (held: ProcessorHolds) => void
-  claims: ReadonlyMap<string, ProcessorClaims[number]>
-  sent: ProcessorHolds
+  readonly send: (turns: ProcessorTurns) => void
+  claims: ReadonlyMap<string, Claimed>
+  sent: ProcessorTurns
   left: boolean
 }
 
-/** The smoothed load of one container: its demand in runnable threads, and
- *  the processor time it really used in cores. */
-type Load = Pick<ProcessorClaim, "cores" | "used">
-
-interface Measure {
-  /** The container's processor time at its last reading, and when that
-   *  reading was taken. */
-  readonly seconds: number
-  readonly at: number
-  /** Absent until one full interval between two readings has passed since
-   *  the container was first read, or since its last release. Until then the
-   *  container counts nothing, so a short `rg` caught at one tick is never
-   *  held, and neither is a command before it has used processor time. */
-  readonly load: Load | undefined
+/** One generation's claim. During a handover the old and the new generation
+ *  can both claim one container, and both then name the same one here. */
+interface Claimed {
+  readonly claim: ProcessorClaims[number]
+  readonly container: Container
+  /** How long the container had been held when this generation claimed it,
+   *  which no clock of this generation counts. */
+  readonly heldBeforeMs: number
 }
 
-interface Hold {
+/** What the governor knows of one claimed container. */
+interface Container {
   readonly ref: ContainerRef
-  readonly order: number
+  /** Its place in the queue: when it last gave way, else its launch time. */
+  place: number
+  /** Its position among those that gave way at that same time. */
+  rank: number
+  /** Its processor time at the last reading, and when that was taken. */
+  last: { readonly seconds: number; readonly at: number } | undefined
+  /** Its smoothed load: its demand in runnable threads, and the processor
+   *  time it really used in cores. Absent until one full interval between two
+   *  readings has passed since the container was first read. Until then the
+   *  container counts nothing, so a short `rg` caught at one tick is never
+   *  held, and neither is a command before it has used processor time. A
+   *  hold leaves it as it is, and it counts from the continue on: uncounted,
+   *  the container would let every other one run beside it. */
+  load: Pick<ProcessorClaim, "cores" | "used"> | undefined
+  /** Its ready threads at the last reading while it ran. */
+  ready: number
+  /** Whether the last decision classed it as heavy. A heavy container stays
+   *  heavy until it uses clearly less than what made it heavy. */
+  heavy: boolean
+  /** Since when it is held, or nothing while it runs. */
+  heldSince: number | undefined
+  /** How long its holds that ended lasted, over every overload. */
+  heldMs: number
+  /** Its turns, from its first hold of an overload until that overload ends,
+   *  it leaves the queue, or its last claim ends. */
+  turns: Turns | undefined
 }
 
-type ReleaseReason = "budget" | "claim_ended" | "executor_closed" | "service_stopped"
+/** What the holds of one container in one overload were. */
+interface Turns {
+  holds: number
+  heldMs: number
+  longestHoldMs: number
+  /** The holds that only their bound ended, past the budget. */
+  forced: number
+}
+
+type ReleaseReason = "overload_ended" | "light" | "exempt" | "claim_ended" | "executor_closed" | "service_stopped"
+/** The demand that filled the budget at the decision of a tick. */
+type Filled = Pick<AdmissionDecision, "admitted" | "admittedCores" | "exempt" | "exemptCores">
 
 /** The account's one processor admission (ARCH-TOOLS-051, ARCH-RUNTIME-046).
  *
@@ -106,12 +142,14 @@ export function createProcessorGovernor(options: {
   const clock = options.clock ?? systemClock
   const budget = options.budget ?? availableParallelism()
   const members = new Set<Member>()
-  const measures = new Map<string, Measure>()
-  const held = new Map<string, Hold>()
-  /** The containers that the last decision classed as heavy. A heavy
-   *  container stays heavy until it uses clearly less than what made it
-   *  heavy, so each decision needs the class from the decision before it. */
-  let heavy: ReadonlySet<string> = new Set()
+  const containers = new Map<string, Container>()
+  /** How many heavy containers the last overloaded decision queued: those
+   *  that take turns with each other until the overload ends. */
+  let queued = 0
+  /** How many decisions in a row since then made no container wait. */
+  let calm = 0
+  /** How many containers are held now. */
+  let waiting = 0
   let cancelTick: (() => void) | undefined
 
   const failures = coalesceRepeats<{ readonly member: Member; readonly cores: number }>({
@@ -124,59 +162,91 @@ export function createProcessorGovernor(options: {
     },
   })
 
-  /** Every live claim by token. During a handover the old and the new
-   *  generation can both claim one container, and either one serves. */
-  const claimed = (): Map<string, { readonly claim: ProcessorClaims[number]; readonly member: Member }> => {
-    const all = new Map<string, { readonly claim: ProcessorClaims[number]; readonly member: Member }>()
-    for (const member of members) for (const claim of member.claims.values()) if (!all.has(claim.token)) all.set(claim.token, { claim, member })
+  /** Every live claim by token. During a handover either generation serves. */
+  const claimed = (): Map<string, Claimed & { readonly member: Member }> => {
+    const all = new Map<string, Claimed & { readonly member: Member }>()
+    for (const member of members) for (const [token, entry] of member.claims) if (!all.has(token)) all.set(token, { ...entry, member })
     return all
   }
 
-  /** `load` is what the decision rested on, which for a release is the load
-   *  from before the hold. A decision of a tick adds the demand that filled
-   *  the budget. */
   const record = (
     type: "runtime.processor_admission.held" | "runtime.processor_admission.released",
-    member: Pick<Member, "projectId" | "generation"> | undefined,
-    token: string,
-    load: Load | undefined,
-    fields: { readonly reason?: ReleaseReason } & Partial<Omit<AdmissionDecision, "heavy" | "held">>,
+    member: Member | undefined,
+    { ref: { token }, load }: Container,
+    fields: Partial<Filled & Turns & { readonly reason: ReleaseReason }>,
   ): void => {
     DebugLog.record({
       type,
       payload: {
         ...(member === undefined ? {} : { projectId: member.projectId, generation: member.generation }),
-        token, cores: rounded(load?.cores ?? 0), used: rounded(load?.used ?? 0), budget, waiting: held.size, ...fields,
+        token, cores: rounded(load?.cores ?? 0), used: rounded(load?.used ?? 0), budget, waiting, ...fields,
       },
     })
   }
 
-  /** Continues a held container whose last claim is gone and drops what the
-   *  governor knew of it. */
-  const forget = (token: string, member: Member, reason: ReleaseReason): void => {
-    for (const other of members) if (other.claims.has(token)) return
-    failures.end(token)
-    const hold = held.get(token)
-    if (hold !== undefined) {
-      processor.release(hold.ref)
-      held.delete(token)
-      record("runtime.processor_admission.released", member, token, measures.get(token)?.load, { reason })
-    }
-    measures.delete(token)
+  /** Continues a container if it is held. Its turns go on. */
+  const release = (container: Container, now: number): void => {
+    const { turns, heldSince } = container
+    if (turns === undefined || heldSince === undefined) return
+    processor.release(container.ref)
+    waiting -= 1
+    container.heldMs = heldTotal(container, now)
+    const heldMs = Math.round(now - heldSince)
+    turns.holds += 1
+    turns.heldMs += heldMs
+    turns.longestHoldMs = Math.max(turns.longestHoldMs, heldMs)
+    container.heldSince = undefined
+    // Its processor time counts from this instant on, also when the kernel
+    // did not answer for it at this tick.
+    if (container.last !== undefined) container.last = { ...container.last, at: now }
   }
 
-  /** Sends each generation whose held set changed its complete new set. A
-   *  release changes `ahead` for every newer held container, of every
-   *  project. */
-  const publish = (): void => {
-    const queue = [...held].sort(([, a], [, b]) => a.order - b.order)
-    const ahead = new Map(queue.map(([token], index) => [token, index]))
+  /** Ends the turns of a container if it takes them: it runs on, and one
+   *  record states what its turns were. */
+  const endTurns = (container: Container, member: Member | undefined, reason: ReleaseReason, filled?: Filled): void => {
+    release(container, clock.now())
+    const { turns } = container
+    if (turns === undefined) return
+    container.turns = undefined
+    failures.end(container.ref.token)
+    record("runtime.processor_admission.released", member, container, { ...filled, reason, ...turns })
+  }
+
+  /** Drops what the governor knew of a container whose last claim is gone. */
+  const forget = (container: Container, member: Member, reason: ReleaseReason): void => {
+    const { token } = container.ref
+    for (const other of members) if (other.claims.has(token)) return
+    endTurns(container, member, reason)
+    failures.end(token)
+    containers.delete(token)
+  }
+
+  /** The container of a claim. A governor that ended without releasing, such
+   *  as a service that crashed, can have left a container stopped that an
+   *  executor now claims again. Continuing a running container does nothing,
+   *  so every container new to this governor is continued once. */
+  const containerOf = ({ token, pid, order }: ProcessorClaims[number]): Container => {
+    const known = containers.get(token)
+    if (known !== undefined) return known
+    const container: Container = { ref: { token, pid }, place: order, rank: 0, last: undefined, load: undefined, ready: 0, heavy: false, heldSince: undefined, heldMs: 0, turns: undefined }
+    containers.set(token, container)
+    processor.release(container.ref)
+    return container
+  }
+
+  /** Sends each generation whose containers' turns changed, and `reporter` in
+   *  any case, its complete set as it is now. A container takes turns with
+   *  those of every project. */
+  const publish = (reporter?: Member): void => {
+    const now = clock.now()
+    const others = queued - 1
     for (const member of members) {
-      const next: ProcessorHolds = [...member.claims.keys()].flatMap((token) => {
-        const position = ahead.get(token)
-        return position === undefined ? [] : [{ token, ahead: position }]
-      }).sort((a, b) => a.ahead - b.ahead)
-      if (sameHolds(member.sent, next)) continue
+      const next = [...member.claims].flatMap(([token, { container, heldBeforeMs }]): ProcessorTurns => {
+        const heldMs = Math.round(heldTotal(container, now) - heldBeforeMs)
+        if (container.turns === undefined) return heldMs === 0 ? [] : [{ token, held: false, heldMs }]
+        return [{ token, others, held: container.heldSince !== undefined, heldMs }]
+      })
+      if (member !== reporter && sameTurns(member.sent, next)) continue
       member.sent = next
       member.send(next)
     }
@@ -193,52 +263,65 @@ export function createProcessorGovernor(options: {
       stopTicking()
       return
     }
+    const readings = processor.measure([...claims.values()].map(({ container }) => container.ref))
+    // Read after the listing of processes, which can take long: every
+    // continue and stop of this tick follows at once.
     const now = clock.now()
-    const readings = processor.measure([...claims.values()].map(({ claim }) => ({ token: claim.token, pid: claim.pid })))
-    for (const [token, reading] of readings) {
-      const last = measures.get(token)
-      // A held container runs nothing, so it keeps the load it had before
-      // its hold: that is what it would ask for again once released.
-      measures.set(token, last === undefined || held.has(token) ? { seconds: reading.seconds, at: now, load: last?.load } : measured(last, reading, now))
+    for (const [token, { container }] of claims) {
+      const reading = readings.get(token)
+      if (reading !== undefined) read(container, reading, now)
     }
-    const asked = new Map<string, ProcessorClaim>()
-    for (const { claim } of claims.values()) {
-      const load = measures.get(claim.token)?.load
-      asked.set(claim.token, { id: claim.token, order: claim.order, exempt: claim.exempt, heavy: heavy.has(claim.token), cores: load?.cores ?? 0, used: load?.used ?? 0 })
-    }
-    const decision = admit([...asked.values()], budget)
-    heavy = decision.heavy
-    const holds: string[] = []
-    const releases: string[] = []
-    for (const token of decision.held) {
-      const entry = claims.get(token)
-      if (entry === undefined || held.has(token)) continue
-      const ref = { token, pid: entry.claim.pid }
-      if (processor.hold(ref)) {
-        held.set(token, { ref, order: entry.claim.order })
-        holds.push(token)
-      } else {
-        failures.observe(token, { member: entry.member, cores: asked.get(token)?.cores ?? 0 })
+    const decision = admit([...claims].map(([id, { claim, container }]) => ({
+      id, place: container.place, rank: container.rank, exempt: claim.exempt,
+      cores: container.load?.cores ?? 0, used: container.load?.used ?? 0, ready: container.ready, heavy: container.heavy,
+      heldMs: container.heldSince === undefined ? undefined : now - container.heldSince,
+    })), budget)
+    if (decision.held.size > 0 || decision.forced.size > 0) {
+      queued = decision.heavy.size
+      calm = 0
+    } else calm += 1
+    const ranks = new Map([...decision.gaveWay].map((token, rank) => [token, rank]))
+    const starting: (Claimed & { readonly member: Member })[] = []
+    // Whoever runs next is continued before anyone is stopped: a hold lists
+    // the processes again, and that time would shorten each of these turns.
+    for (const [token, entry] of claims) {
+      const { container } = entry
+      container.heavy = decision.heavy.has(token)
+      const rank = ranks.get(token)
+      if (rank !== undefined) {
+        container.place = now
+        container.rank = rank
       }
+      if (decision.held.has(token)) {
+        if (container.heldSince === undefined) starting.push(entry)
+        continue
+      }
+      release(container, now)
+      if (container.turns !== undefined && decision.forced.has(token)) container.turns.forced += 1
     }
-    for (const [token, hold] of held) {
-      if (decision.held.has(token)) continue
-      processor.release(hold.ref)
-      held.delete(token)
-      failures.end(token)
-      // What a container asked for before its hold does not prove what it
-      // asks for now, so its load is measured again from this instant on,
-      // also when the kernel did not answer for it at this tick.
-      const measure = measures.get(token)
-      if (measure !== undefined) measures.set(token, { ...measure, at: now, load: undefined })
-      releases.push(token)
+    // One call holds every container that begins to wait, because one listing
+    // of processes can serve them all.
+    const held = processor.hold(starting.map(({ container }) => container.ref))
+    const begun = new Set<Container>()
+    for (const { container, member } of starting) {
+      if (!held.has(container.ref.token)) {
+        failures.observe(container.ref.token, { member, cores: container.load?.cores ?? 0 })
+        continue
+      }
+      waiting += 1
+      container.heldSince = now
+      if (container.turns === undefined) begun.add(container)
+      container.turns ??= { holds: 0, heldMs: 0, longestHoldMs: 0, forced: 0 }
     }
     // Recorded once every decision of the tick is made, so each record
     // states how many containers wait after it.
     const filled = { admitted: decision.admitted, admittedCores: rounded(decision.admittedCores), exempt: decision.exempt, exemptCores: rounded(decision.exemptCores) }
-    for (const token of holds) record("runtime.processor_admission.held", claims.get(token)?.member, token, asked.get(token), filled)
-    for (const token of releases) record("runtime.processor_admission.released", claims.get(token)?.member, token, asked.get(token), { ...filled, reason: "budget" })
-    if (holds.length + releases.length > 0) publish()
+    for (const { claim, container, member } of claims.values()) {
+      if (begun.has(container)) record("runtime.processor_admission.held", member, container, filled)
+      if (!container.heavy) endTurns(container, member, claim.exempt ? "exempt" : "light", filled)
+      else if (calm >= CALM_READINGS) endTurns(container, member, "overload_ended", filled)
+    }
+    publish()
   }
 
   return {
@@ -249,25 +332,20 @@ export function createProcessorGovernor(options: {
         claim(claims) {
           if (member.left) return
           const previous = member.claims
-          const known = claimed()
-          member.claims = new Map(claims.map((claim) => [claim.token, claim]))
-          // A governor that ended without releasing, such as a service that
-          // crashed, can have left a container stopped that an executor now
-          // claims again. Continuing a running container does nothing, so
-          // every container new to this governor is continued once.
-          for (const claim of claims) if (!known.has(claim.token)) processor.release({ token: claim.token, pid: claim.pid })
-          for (const token of previous.keys()) if (!member.claims.has(token)) forget(token, member, "claim_ended")
-          if (member.claims.size > 0 && cancelTick === undefined) cancelTick = clock.every(tick, TICK_MS)
-          publish()
+          const now = clock.now()
+          member.claims = new Map(claims.map((claim) => {
+            const container = containerOf(claim)
+            return [claim.token, { claim, container, heldBeforeMs: previous.get(claim.token)?.heldBeforeMs ?? heldTotal(container, now) }]
+          }))
+          for (const [token, { container }] of previous) if (!member.claims.has(token)) forget(container, member, "claim_ended")
+          if (member.claims.size > 0 && cancelTick === undefined) cancelTick = clock.every(tick, READING_MS)
+          publish(member)
         },
-        resend: () => { member.send(member.sent) },
         leave() {
           if (member.left) return
           member.left = true
           members.delete(member)
-          const claims = member.claims
-          member.claims = new Map()
-          for (const token of claims.keys()) forget(token, member, "executor_closed")
+          for (const { container } of member.claims.values()) forget(container, member, "executor_closed")
           publish()
           if (claimed().size === 0) stopTicking()
         },
@@ -275,13 +353,11 @@ export function createProcessorGovernor(options: {
     },
     dispose() {
       stopTicking()
-      for (const [token, hold] of held) {
-        processor.release(hold.ref)
-        held.delete(token)
-        record("runtime.processor_admission.released", undefined, token, measures.get(token)?.load, { reason: "service_stopped" })
-      }
+      const now = clock.now()
+      for (const container of containers.values()) release(container, now)
+      for (const container of containers.values()) endTurns(container, undefined, "service_stopped")
       failures.end()
-      measures.clear()
+      containers.clear()
       for (const member of members) member.left = true
       members.clear()
     },
@@ -289,7 +365,8 @@ export function createProcessorGovernor(options: {
 }
 
 const systemClock: ProcessorGovernorClock = {
-  now: monotonicNow,
+  // On the scale of a launch time, because a place in the queue is either.
+  now: () => performance.timeOrigin + monotonicNow(),
   every(run, ms) {
     const timer = scheduleInterval(run, ms)
     // Admission never holds the account service open.
@@ -298,28 +375,43 @@ const systemClock: ProcessorGovernorClock = {
   },
 }
 
-/** The measure of a running container after one more reading. Processor
+/** Adds one reading to what the governor knows of a container. Processor
  *  time is what the container used between the last reading and this one.
  *  The first interval seeds the load in full: a load that ramped up from
- *  zero would admit too much and then stop commands that already run. */
-function measured(last: Measure, reading: ProcessorReading, now: number): Measure {
-  const elapsed = now - last.at
+ *  zero would admit too much and then stop commands that already run. Every
+ *  later one is smoothed into it, also the first after a hold: under turns a
+ *  container runs for only a second or so between two holds, and one idle
+ *  second of a bursty command must not make it light. */
+function read(container: Container, reading: ProcessorReading, now: number): void {
+  const { last, load } = container
   // Two readings at one instant span no interval to measure. The earlier
   // one stays, so the next reading measures the whole time since it.
-  if (elapsed <= 0) return last
+  if (last !== undefined && now <= last.at) return
+  container.last = { seconds: reading.seconds, at: now }
+  // A held container runs nothing, so it keeps the load it had before its
+  // hold: that is what it would ask for again once continued.
+  if (container.heldSince !== undefined) return
+  container.ready = reading.threads
+  if (last === undefined) return
   // A member that ended and that no other member collected takes its
   // processor time with it, so the container's total can fall.
-  const used = Math.max(0, reading.seconds - last.seconds) * 1_000 / elapsed
-  const load = last.load === undefined
+  const used = Math.max(0, reading.seconds - last.seconds) * 1_000 / (now - last.at)
+  container.load = load === undefined
     ? { cores: reading.threads, used }
-    : { cores: last.load.cores * (1 - LOAD_WEIGHT) + reading.threads * LOAD_WEIGHT, used: last.load.used * (1 - LOAD_WEIGHT) + used * LOAD_WEIGHT }
-  return { seconds: reading.seconds, at: now, load }
+    : { cores: load.cores * (1 - LOAD_WEIGHT) + reading.threads * LOAD_WEIGHT, used: load.used * (1 - LOAD_WEIGHT) + used * LOAD_WEIGHT }
+}
+
+/** How long the container has been held up to `now`, over every overload. */
+function heldTotal({ heldMs, heldSince }: Container, now: number): number {
+  return heldMs + (heldSince === undefined ? 0 : now - heldSince)
 }
 
 function rounded(cores: number): number {
   return Math.round(cores * 100) / 100
 }
 
-function sameHolds(a: ProcessorHolds, b: ProcessorHolds): boolean {
-  return a.length === b.length && a.every((hold, index) => hold.token === b[index]?.token && hold.ahead === b[index]?.ahead)
+/** Whether two sets differ at most in how long their containers were held,
+ *  which changes all the time and is no reason to send one. */
+function sameTurns(a: ProcessorTurns, b: ProcessorTurns): boolean {
+  return a.length === b.length && a.every((turn, index) => turn.token === b[index]?.token && turn.others === b[index]?.others && turn.held === b[index]?.held)
 }

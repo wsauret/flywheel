@@ -38,22 +38,31 @@ export interface ContainerProcessor {
   /** One reading of each given container. A container the kernel did not
    *  answer for is absent. */
   measure(containers: readonly ContainerRef[]): ReadonlyMap<string, ProcessorReading>
-  /** Stops every member except the supervisor. False when the members could
-   *  not be listed or kept starting new ones, in which case whatever was
-   *  stopped is resumed again. */
-  hold(container: ContainerRef): boolean
+  /** Stops every member of each container except the supervisor, and answers
+   *  the tokens of the containers that are held. A container is not held when
+   *  its members could not be listed or stopped, or kept starting new ones,
+   *  and whatever was stopped of it is resumed again. On Linux, the holds that
+   *  follow a reading start from that reading's listing and list `/proc` once
+   *  more for all of them, so a child that a member starts at the instant of
+   *  its own stop can run on until the container's next turn. */
+  hold(containers: readonly ContainerRef[]): ReadonlySet<string>
   /** Resumes every member this reader stopped, or every member except the
    *  supervisor when this reader stopped none, which also undoes a hold that
    *  an earlier reader left behind. */
   release(container: ContainerRef): void
 }
 
-/** What one platform answers for a container. */
+/** The members of each container, the supervisor included, by token. A
+ *  container whose listing did not answer is absent. */
+type MemberListing = ReadonlyMap<string, readonly number[]>
+
+/** What one platform answers for containers. */
 export interface ProcessorPlatform {
-  measure(containers: readonly ContainerRef[]): ReadonlyMap<string, ProcessorReading>
-  /** The container's members, the supervisor included, or nothing when the
-   *  listing did not answer. */
-  members(container: ContainerRef): readonly number[] | undefined
+  /** One reading. It carries its `listing` where one listing reads every
+   *  process of the machine, whatever it is asked for, so that the holds that
+   *  follow the reading need no second one to start from. */
+  measure(containers: readonly ContainerRef[]): { readonly readings: ReadonlyMap<string, ProcessorReading>; readonly listing?: MemberListing }
+  members(containers: readonly ContainerRef[]): MemberListing
   /** False when the member could not be stopped. */
   stop(container: ContainerRef, pid: number): boolean
   /** Resumes `stopped`, the members this reader stopped in `container`. */
@@ -62,35 +71,48 @@ export interface ProcessorPlatform {
 
 export function containerProcessor(platform: ProcessorPlatform | undefined = hostProcessorPlatform()): ContainerProcessor {
   const stopped = new Map<string, number[]>()
+  let listing: MemberListing | undefined
   return {
-    measure: (containers) => platform?.measure(containers) ?? new Map(),
-    hold(container) {
-      if (platform === undefined) return false
-      const done: number[] = []
-      for (let pass = 0; pass < HOLD_PASSES; pass += 1) {
-        const members = platform.members(container)
-        if (members === undefined) break
-        const fresh = members.filter((pid) => pid !== container.pid && !done.includes(pid))
-        if (fresh.length === 0) {
-          stopped.set(container.token, done)
-          return true
-        }
-        // A member that cannot be stopped, such as one that changed its
-        // user, keeps running, so the container is not held at all.
-        for (const pid of fresh) {
-          if (!platform.stop(container, pid)) {
+    measure(containers) {
+      const reading = platform?.measure(containers)
+      listing = reading?.listing
+      return reading?.readings ?? new Map()
+    },
+    hold(containers) {
+      const held = new Set<string>()
+      if (platform === undefined) return held
+      // One listing that reads every process of the machine is too costly to
+      // repeat until nothing is new, so its second pass is the last one.
+      const passes = listing === undefined ? HOLD_PASSES : 2
+      let open: { readonly container: ContainerRef; readonly done: number[] }[] = containers.map((container) => ({ container, done: [] }))
+      for (let pass = 1; pass <= passes && open.length > 0; pass += 1) {
+        const members = (pass === 1 ? listing : undefined) ?? platform.members(open.map(({ container }) => container))
+        const again: typeof open = []
+        for (const { container, done } of open) {
+          const fresh = members.get(container.token)?.filter((pid) => pid !== container.pid && !done.includes(pid))
+          // A member that cannot be stopped, such as one that changed its
+          // user, keeps running, so the container is not held at all.
+          const allStopped = fresh?.every((pid) => {
+            const stops = platform.stop(container, pid)
+            if (stops) done.push(pid)
+            return stops
+          }) ?? false
+          if (allStopped && (fresh?.length === 0 || (pass === passes && listing !== undefined))) {
+            stopped.set(container.token, done)
+            held.add(container.token)
+          } else if (allStopped && pass < passes) {
+            again.push({ container, done })
+          } else {
             platform.resume(container, done)
-            return false
           }
-          done.push(pid)
         }
+        open = again
       }
-      platform.resume(container, done)
-      return false
+      return held
     },
     release(container) {
       if (platform === undefined) return
-      const done = stopped.get(container.token) ?? platform.members(container)?.filter((pid) => pid !== container.pid) ?? []
+      const done = stopped.get(container.token) ?? platform.members([container]).get(container.token)?.filter((pid) => pid !== container.pid) ?? []
       platform.resume(container, done)
       stopped.delete(container.token)
     },
@@ -116,22 +138,21 @@ export function posixProcessorPlatform(
   const runnable = probe.libproc ? (pid: number) => probe.libproc?.runnableThreads(pid) ?? 0 : linuxRunnableThreads
   return {
     measure(containers) {
-      const listing = listGroups(containers.map((container) => container.pid))
+      const groups = listGroups(containers.map((container) => container.pid))
+      const listing = byToken(containers, groups)
       const readings = new Map<string, ProcessorReading>()
-      for (const container of containers) {
-        const members = listing.members.get(container.pid)
-        if (members === undefined) continue
+      for (const [token, members] of listing) {
         let threads = 0
         let seconds = 0
         for (const pid of members) {
           threads += runnable(pid)
-          seconds += listing.seconds(pid)
+          seconds += groups.seconds(pid)
         }
-        readings.set(container.token, { threads, seconds })
+        readings.set(token, { threads, seconds })
       }
-      return readings
+      return probe.procfs ? { readings, listing } : { readings }
     },
-    members: (container) => listGroups([container.pid]).members.get(container.pid),
+    members: (containers) => byToken(containers, listGroups(containers.map((container) => container.pid))),
     stop: (_container, pid) => signal(pid, "SIGSTOP"),
     // Continuing the whole group also reaches a member stopped by anything
     // else, which a held command never wants left stopped.
@@ -155,10 +176,10 @@ export function windowsProcessorPlatform(jobs: WindowsJobApi, processes: Pick<Wi
   return {
     measure(containers) {
       const readings = new Map<string, ProcessorReading>()
-      if (containers.length === 0) return readings
+      if (containers.length === 0) return { readings }
       // One snapshot of the system answers every container.
       const runnable = processes.runnableThreads()
-      if (runnable === undefined) return readings
+      if (runnable === undefined) return { readings }
       for (const container of containers) {
         const reading = withJob(container, (job) => {
           const members = job.pids()
@@ -170,12 +191,23 @@ export function windowsProcessorPlatform(jobs: WindowsJobApi, processes: Pick<Wi
         })
         if (reading !== undefined) readings.set(container.token, reading)
       }
-      return readings
+      return { readings }
     },
-    members: (container) => withJob(container, (job) => job.pids()),
+    members: (containers) => new Map(containers.flatMap((container) => {
+      const members = withJob(container, (job) => job.pids())
+      return members === undefined ? [] : [[container.token, members] as const]
+    })),
     stop: (container, pid) => withJob(container, (job) => job.suspend(pid)) === true,
     resume: (container, stopped) => { withJob(container, (job) => { for (const pid of stopped) job.resume(pid) }) },
   }
+}
+
+/** The groups of `listing` by the token of the container that each one is. */
+function byToken(containers: readonly ContainerRef[], listing: GroupListing): MemberListing {
+  return new Map(containers.flatMap((container) => {
+    const members = listing.members.get(container.pid)
+    return members === undefined ? [] : [[container.token, members] as const]
+  }))
 }
 
 /** One listing of process groups. */

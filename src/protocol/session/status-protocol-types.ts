@@ -36,8 +36,9 @@ export interface StatusView {
   readonly replyWaits: readonly ReplyWaitView[]
   readonly activeBackgroundCommands: readonly ActiveBackgroundCommandView[]
   readonly activeForegroundBashToolCallIds: readonly string[]
-  /** The tool call ids of this session's shell commands that processor
-   *  admission holds, foreground and background (PI-AGENT-052). */
+  /** The tool call ids of this session's shell commands that wait for
+   *  processor time, foreground and background: each one from its first hold
+   *  until its turns end (PI-AGENT-052). */
   readonly processorHeldToolCallIds: readonly string[]
   readonly startedAt: number
   readonly streamingStartedAt: number | null

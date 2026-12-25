@@ -20,7 +20,7 @@ import { landingEvidence, settledLandingOutput, startManagedCommand } from "./ma
 import { runningCommand, runningWorkFacts, runningWorkQuestion } from "./running-work-check.js";
 import { toolCallIdentity, type ToolResult } from "../../types.js";
 import type { ManagedShellExecutionOptions, OwnedSpawn, ProjectMutationLanding } from "./shell-runtime-types.js";
-import type { ProcessorClaims } from "./processor-claims.js";
+import { ranMs, type ProcessorClaims } from "./processor-claims.js";
 import { WATCH_LIMITS } from "./watch-stream.js";
 
 const log = Log.create({ service: "shell-runtime" });
@@ -221,6 +221,6 @@ export async function runManagedShell(options: ManagedShellExecutionOptions & Ex
       ...(releaseReason === "runtime_cap" ? [await runningWorkFacts([work]), runningWorkQuestion([work])] : []),
     ].filter((line) => line !== undefined).join("\n"),
     outcome: "ok",
-    details: releaseReason ? { background: true, durationMs: Date.now() - startedAtMs, releaseReason } : { background: true },
+    details: releaseReason ? { background: true, durationMs: ranMs(startedAtMs, heldTime), releaseReason } : { background: true },
   };
 }

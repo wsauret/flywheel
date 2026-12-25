@@ -3,8 +3,8 @@
  * still run, so that it can decide whether they should (PI-AGENT-174): which
  * work a check covers, when new work ends a wait early, its facts, and the
  * question. A check only asks. Nothing here stops, slows, or limits the work,
- * because a build can need hours. The time that a command waits for processor time never
- * counts against it, because no other command would have run meanwhile
+ * because a build can need hours. The time that a command is held never counts
+ * against it, and it waits for processor time until its turns end
  * (PI-AGENT-052).
  */
 
@@ -20,7 +20,7 @@ import type { BackgroundProcessRecord } from "../../../../session/control/backgr
 import { escapeXml } from "../../../../../infra/providers/llm/runtime-notifications.js";
 import { DEFAULT_WAIT_SECONDS, type WaitExpiry } from "../../../../session/conversation/turn-end-record.js";
 import type { ManagedCommand } from "./managed-command.js";
-import { armUnheldDeadline, type HeldTime } from "./processor-claims.js";
+import { armUnheldDeadline, type HeldTime, type ProcessorTime } from "./processor-claims.js";
 
 const log = Log.create({ service: "running-work-check" });
 
@@ -40,16 +40,15 @@ const RUNNING_WORK_QUESTION = "Do you expect it to take this long? Decide before
 /** What a check reads of a running script (PI-AGENT-174). */
 export interface RunningScript {
   /** The time that the script waited for a Worker, which is no time that it ran. */
-  readonly workerWait: HeldTime<true>;
+  readonly workerWait: HeldTime;
   /** The last line that it logged, and when. */
   latestOutput(): { readonly text: string; readonly atMs: number } | undefined;
 }
 
-/** One command or script as a check reads it. A script that waits for its Worker has not run, as a command that waits
- *  for processor time. */
+/** One command or script as a check reads it. */
 export type RunningWork = RunningWorkFacts & (
-  | { readonly kind: "command"; readonly heldTime: HeldTime }
-  | { readonly kind: "script"; readonly heldTime: HeldTime<true> }
+  | { readonly kind: "command"; readonly heldTime: ProcessorTime }
+  | { readonly kind: "script"; readonly heldTime: HeldTime }
 );
 interface RunningWorkFacts {
   readonly meta: { readonly id: string; readonly description: string; readonly summary?: string };
@@ -82,21 +81,22 @@ export function checkedWork(tasks: Pick<BackgroundWorkRegistry, "liveCommands" |
 /** Calls `look` once one item of `work` that was new as the wait opened has run
  *  for the default wait duration since then. The opening follows from the wait
  *  itself, so a wait that a restart restores ends at the same time. Work that
- *  started later does not end a wait early. Answers the cancel. */
+ *  started later does not end a wait early, and neither does work that waits:
+ *  its look comes once it waits no more. Answers the cancel. */
 export function armEarlyLook({ seconds, deadlineMs }: WaitExpiry, work: readonly Pick<RunningWork, "startedAtMs" | "heldTime">[], look: () => void): () => void {
   const openedAtMs = deadlineMs - seconds * 1000;
   const cancels = work.flatMap(({ startedAtMs, heldTime }) => {
     const heldBeforeMs = heldTime.heldMs(openedAtMs);
     const isNew = startedAtMs <= openedAtMs && openedAtMs - startedAtMs - heldBeforeMs < NEW_WORK_SECONDS * 1000;
     // An unheld deadline moves by every hold of the command, so the holds before the wait come off it.
-    return isNew ? [armUnheldDeadline(openedAtMs + DEFAULT_WAIT_SECONDS * 1000 - heldBeforeMs, heldTime, look)] : [];
+    return isNew ? [armUnheldDeadline(openedAtMs + DEFAULT_WAIT_SECONDS * 1000 - heldBeforeMs, { heldMs: heldTime.heldMs, hold: heldTime.wait }, look)] : [];
   });
   return () => { for (const cancel of cancels) cancel(); };
 }
 
-/** The question about `work`, or nothing while all of it waits to run: then there is nothing for the agent to correct. */
+/** The question about `work`, or nothing while all of it waits: then there is nothing for the agent to correct. */
 export function runningWorkQuestion(work: readonly RunningWork[]): string | undefined {
-  return work.some(({ heldTime }) => heldTime.hold() === undefined) ? RUNNING_WORK_QUESTION : undefined;
+  return work.some(({ heldTime }) => heldTime.wait() === undefined) ? RUNNING_WORK_QUESTION : undefined;
 }
 
 /** A log that cannot be read says so in the text, because a check never fails
@@ -119,10 +119,11 @@ function nameOf({ summary, description }: RunningWork["meta"]): string {
   return line.length > NAME_CHARS ? `${line.slice(0, NAME_CHARS - 3)}...` : line;
 }
 
-function holdLine(work: RunningWork): string[] {
-  if (work.kind === "script") return work.heldTime.hold() ? ["<worker>It has not started. It waits for a script worker, because other scripts use all of them.</worker>"] : [];
-  const hold = work.heldTime.hold();
-  return hold ? [`<processor>It waits for processor time, with ${hold.ahead} ${hold.ahead === 1 ? "command" : "commands"} ahead of it.</processor>`] : [];
+function waitLine(work: RunningWork): string[] {
+  if (work.heldTime.wait() === undefined) return [];
+  if (work.kind === "script") return ["<worker>It has not started. It waits for a script worker, because other scripts use all of them.</worker>"];
+  const others = work.heldTime.others();
+  return [`<processor>It takes turns for processor time with ${others} other ${others === 1 ? "command" : "commands"}.</processor>`];
 }
 
 async function workFacts(work: RunningWork): Promise<string> {
@@ -133,7 +134,7 @@ async function workFacts(work: RunningWork): Promise<string> {
     `<process_id>${escapeXml(work.meta.id)}</process_id>`,
     `<${NAME_ELEMENT[work.kind]}>${escapeXml(nameOf(work.meta))}</${NAME_ELEMENT[work.kind]}>`,
     `<running_for>${formatDuration(Math.max(0, Date.now() - work.startedAtMs - heldMs))}${heldMs < 1000 ? "" : `, not counting ${formatDuration(heldMs)} of waiting for ${work.kind === "command" ? "processor time" : "a script worker"}`}</running_for>`,
-    ...holdLine(work),
+    ...waitLine(work),
     `<last_output>${output ? `${formatDuration(Math.max(0, Date.now() - output.atMs))} ago` : "none yet"}</last_output>`,
     ...(output ? [`<latest_output>\n${escapeXml(output.text.length > OUTPUT_CHARS ? `...${output.text.slice(3 - OUTPUT_CHARS)}` : output.text)}\n</latest_output>`] : []),
     `</running_${work.kind}>`,

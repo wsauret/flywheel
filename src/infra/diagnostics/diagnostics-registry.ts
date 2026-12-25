@@ -116,14 +116,16 @@ const DIAGNOSTICS: ReadonlyMap<string, DiagnosticDeclaration> = new Map([
   // folder, and counts and bytes by session kind, fact family, and row age.
   ["event_store.reads.counted", { tier: "info" }],
   ["runtime.account_project.lifecycle", { tier: "debug" }],
-  // One record per processor admission decision of the account's governor: a
-  // container held, a container released with its reason, and a hold that
-  // failed, whose repeats coalesce into one count. The token, the container's
-  // demand in cores and the processor time it used, the budget, and how many
-  // containers wait. A hold or a release that a tick decides also states the
-  // demand that filled the budget: how many heavy containers run and how many
-  // exempt ones ask, with the cores of each. A tick that changes nothing
-  // records nothing.
+  // The processor admission of the account's governor. A container writes one
+  // `held` record at its first hold of an overload and one `released` record,
+  // with the reason, when its turns end, and none for a turn. The release
+  // states what the turns were: the number of holds, their total and longest
+  // time, and how many only the three-second bound ended. A hold that failed
+  // records once, and its repeats coalesce into one count. Each record has
+  // the token, the container's demand in cores and the processor time it used,
+  // the budget, and how many containers wait. One that a tick decides also
+  // states the demand that filled the budget: how many heavy containers run
+  // and how many exempt ones ask, with the cores of each.
   ["runtime.processor_admission.held", { tier: "info" }],
   ["runtime.processor_admission.released", { tier: "info" }],
   ["runtime.processor_admission.hold_failed", { tier: "info" }],

@@ -212,7 +212,7 @@ describe("status projection", () => {
     projection.dispose()
   })
 
-  test("a processor hold change republishes the held tool calls of its session only", async () => {
+  test("a command that begins or ends its turns for processor time republishes the held tool calls of its session only", async () => {
     const s = store({ "chat-1": entry({ runnerState: "streaming" }), "chat-2": entry({ runnerState: "streaming" }) })
     const out = sink()
     const claims = await freshProcessorClaims()
@@ -220,13 +220,15 @@ describe("status projection", () => {
     claims.claim(makeMockOwnedProcess({ token: "owned:a", exited: new Promise(() => {}) }), { order: 1, exempt: false, sessionId: "chat-1", toolUseId: "toolu_1" })
     expect((await projection.snapshot("chat-1"))?.processorHeldToolCallIds).toEqual([])
 
-    claims.applyHolds([{ token: "owned:a", ahead: 2 }])
+    claims.applyTurns([{ token: "owned:a", others: 2, held: true, heldMs: 0 }])
+    // Its own turn ends the hold and not its turns.
+    claims.applyTurns([{ token: "owned:a", others: 2, held: false, heldMs: 1_000 }])
     await until("the held patch", () => out.patches.length === 1)
     expect(out.patches[0]?.cursor).toEqual({ scope: "session", domain: "status", sessionId: "chat-1" })
     expect(out.patches[0]?.payload).toMatchObject({ kind: "status.updated", status: { processorHeldToolCallIds: ["toolu_1"] } })
     expect((await projection.snapshot("chat-2"))?.processorHeldToolCallIds).toEqual([])
 
-    claims.applyHolds([])
+    claims.applyTurns([{ token: "owned:a", held: false, heldMs: 1_000 }])
     await until("the released patch", () => out.patches.length === 2)
     expect(out.patches[1]?.payload).toMatchObject({ kind: "status.updated", status: { processorHeldToolCallIds: [] } })
     projection.dispose()

@@ -40,11 +40,11 @@ interface ProjectExecutorLifecycle {
  *  ends the generation, since nothing serves until a start succeeds. A stop
  *  ends the generation on its own terms. */
 export function serveProjectExecutorLifecycle(input: {
-  readonly lifecycle: Pick<ReattachableProcessEndpoint<unknown, unknown>, "send" | "onMessage" | "onReattach">
+  readonly lifecycle: Pick<ReattachableProcessEndpoint<unknown, unknown>, "send" | "onMessage" | "onDetach" | "onReattach">
   readonly handlers: ProjectExecutorLifecycleHandlers
   /** The executor's shell containers, which the account admits to processor
    *  time (ARCH-TOOLS-051). */
-  readonly processor: Pick<ProcessorClaims, "claims" | "onClaimsChanged" | "applyHolds">
+  readonly processor: Pick<ProcessorClaims, "claims" | "onClaimsChanged" | "applyTurns" | "accountDetached">
   readonly log: Pick<ReturnType<typeof Log.create>, "warn">
   /** Ends the generation after its start failed. */
   readonly end: (reason: string) => Promise<void>
@@ -100,10 +100,12 @@ export function serveProjectExecutorLifecycle(input: {
     return sendWake(id, at).then(() => reply.promise).finally(() => { wakeRequests.delete(id) })
   }
   // An account that the lost transport separated from this executor may have
-  // restarted, so it learns the whole set again. A wake time or its answer
+  // restarted, so it learns the whole set again, and its answer states what
+  // it did to these containers meanwhile. A wake time or its answer
   // that the lost transport carried has an unknown outcome, so each
   // unanswered time is sent again, in the order it was asked: the account
   // records a time it already holds as a no-op and answers it.
+  lifecycle.onDetach(() => { input.processor.accountDetached() })
   lifecycle.onReattach(() => {
     sendClaims()
     for (const [id, { at }] of wakeRequests) sendWake(id, at).catch(() => {})
@@ -137,8 +139,8 @@ export function serveProjectExecutorLifecycle(input: {
       case "login_shell_path":
         handlers.adoptLoginShellPath(command.path)
         return
-      case "processor_holds":
-        input.processor.applyHolds(command.held)
+      case "processor_turns":
+        input.processor.applyTurns(command.turns)
         return
       case "capacity_wake_recorded": {
         const reply = wakeRequests.get(command.id)?.reply

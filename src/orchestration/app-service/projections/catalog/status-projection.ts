@@ -58,8 +58,8 @@ export interface StatusProjectionDeps {
     addressees(sessionId: string): Promise<readonly OpenReplyWaitView[]>
     onChange(listener: (sessionId: string) => void): () => void
   }
-  /** The tool calls of each session's shell commands that processor
-   *  admission holds, and the word that they changed, which no store change
+  /** The tool calls of each session's shell commands that take turns for
+   *  processor time, and the word that they changed, which no store change
    *  carries (PI-AGENT-052). */
   readonly processorHolds: Pick<ProcessorClaims, "heldToolCallIds" | "onHoldsChanged">
 }

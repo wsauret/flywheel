@@ -131,6 +131,7 @@ export function startScript(launch: ScriptLaunch, host: ScriptHost): ScriptRun {
     waitedUntilMs ??= Date.now()
     waited.resolve()
   }
+  const forWorker = (): Promise<void> | undefined => waitedUntilMs === undefined ? waited.promise : undefined
   /** The time on the Workers before the current one. */
   let activeMs = 0
   const bash = context.capabilities?.("bash") === true
@@ -303,8 +304,8 @@ export function startScript(launch: ScriptLaunch, host: ScriptHost): ScriptRun {
     progress: {
       workerWait: {
         heldMs: (untilMs = Date.now()) => Math.max(0, Math.min(waitedUntilMs ?? untilMs, untilMs) - startedAtMs),
-        hold: () => waitedUntilMs === undefined ? true : undefined,
-        released: () => waited.promise,
+        hold: forWorker,
+        wait: forWorker,
       },
       latestOutput: logs.latest,
     },

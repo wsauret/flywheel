@@ -13,12 +13,12 @@ function stat(pid: number, pgid: number, ticks: { readonly user?: number; readon
   return `${pid} (job) R 1 ${pgid} ${pgid} 0 0 0 0 0 0 0 ${ticks.user ?? 0} ${ticks.system ?? 0} ${ticks.childUser ?? 0} ${ticks.childSystem ?? 0} 20 0 1 0 100`
 }
 
-function procfsProbe(table: Map<number, string>, reads: number[] = []): ContainerProbe {
+function procfsProbe(table: Map<number, string>, reads: number[] = [], listed: () => void = () => {}): ContainerProbe {
   return {
     signal: () => undefined,
     groupExists: () => true,
     procfs: {
-      listPids: () => [...table.keys()],
+      listPids: () => { listed(); return [...table.keys()] },
       readStat: (pid) => {
         reads.push(pid)
         const text = table.get(pid)
@@ -72,7 +72,7 @@ describe("container processor", () => {
       if (pid === 11 && name === "SIGSTOP") table.set(12, stat(12, 10))
       return true
     }))
-    expect(reader.hold({ pid: 10, token: "a" })).toBe(true)
+    expect(reader.hold([{ pid: 10, token: "a" }])).toEqual(new Set(["a"]))
     expect(signals).toEqual(["SIGSTOP 11", "SIGSTOP 12"])
     reader.release({ pid: 10, token: "a" })
     expect(signals.at(-1)).toBe("SIGCONT -10")
@@ -87,7 +87,7 @@ describe("container processor", () => {
       if (name === "SIGSTOP") table.set(++next, stat(next, 10))
       return true
     }))
-    expect(reader.hold({ pid: 10, token: "a" })).toBe(false)
+    expect(reader.hold([{ pid: 10, token: "a" }])).toEqual(new Set())
     expect(signals.at(-1)).toBe("SIGCONT -10")
   })
 
@@ -98,7 +98,7 @@ describe("container processor", () => {
       signals.push(`${name} ${pid}`)
       return pid !== 12
     }))
-    expect(reader.hold({ pid: 10, token: "a" })).toBe(false)
+    expect(reader.hold([{ pid: 10, token: "a" }])).toEqual(new Set())
     expect(signals).toEqual(["SIGSTOP 11", "SIGSTOP 12", "SIGCONT -10"])
   })
 
@@ -110,6 +110,30 @@ describe("container processor", () => {
     expect(signals).toEqual(["SIGCONT -10"])
   })
 
+  it("on Linux, serves a reading and all of its holds and releases with that reading's listing of /proc and one more", () => {
+    const table = new Map([10, 20, 30].flatMap((pid) => [[pid, stat(pid, pid)] as const, [pid + 1, stat(pid + 1, pid)] as const]))
+    const signals: string[] = []
+    let listings = 0
+    const probe = procfsProbe(table, [], () => { listings += 1 })
+    const reader = containerProcessor(posixProcessorPlatform(probe, (pid, name) => {
+      signals.push(`${name} ${pid}`)
+      // Member 11 started a child just before it stopped.
+      if (pid === 11 && name === "SIGSTOP") table.set(12, stat(12, 10))
+      return pid !== 31
+    }, () => 1))
+    const [a, b, c] = [{ pid: 10, token: "a" }, { pid: 20, token: "b" }, { pid: 30, token: "c" }]
+    reader.measure([a, b, c])
+    // Member 31 refuses its stop, so c is not held and the other two are.
+    expect(reader.hold([a, b, c])).toEqual(new Set(["a", "b"]))
+    expect(signals).toEqual(["SIGSTOP 11", "SIGSTOP 21", "SIGSTOP 31", "SIGCONT -30", "SIGSTOP 12"])
+    expect(listings).toBe(2)
+
+    reader.measure([a, b, c])
+    reader.release(a)
+    reader.release(b)
+    expect(signals.slice(5)).toEqual(["SIGCONT -10", "SIGCONT -20"])
+    expect(listings).toBe(3)
+  })
   it("sums a Windows job's members from one system snapshot, reads the job's processor time, and suspends and resumes each member except the supervisor", () => {
     const calls: string[] = []
     const members = [10, 11, 12]
@@ -135,7 +159,7 @@ describe("container processor", () => {
     const container = { pid: 10, token: "t" }
     expect(reader.measure([container, { pid: 20, token: "u" }])).toEqual(new Map([["t", { threads: 4, seconds: 12.5 }], ["u", { threads: 4, seconds: 12.5 }]]))
     expect(snapshots).toBe(1)
-    expect(reader.hold(container)).toBe(true)
+    expect(reader.hold([container])).toEqual(new Set(["t"]))
     reader.release(container)
     expect(calls.filter((call) => call.startsWith("suspend") || call.startsWith("resume"))).toEqual(["suspend 11", "suspend 12", "resume 11", "resume 12"])
     // Every open is closed again, so no handle here keeps the job alive.

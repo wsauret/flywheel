@@ -459,11 +459,12 @@ export function createProjectExecutorClient(input: {
     return facade
   }
   const channels = { control: channel("control"), state: channel("state"), output: channel("output"), lifecycle: channel("lifecycle") }
-  // The executor's held set is the account's decision, and a send in flight
-  // when the lifecycle socket detaches has an unknown outcome, so every
-  // reattach sends the complete set again; the executor's adopt is idempotent.
-  const processorAdmission = input.processorAdmission.join({ projectId: input.projectId, generation: input.generation, send: (held) => { void channels.lifecycle.send({ kind: "processor_holds", held }).catch(() => {}) } })
-  channels.lifecycle.onReattach(() => { processorAdmission.resend() })
+  // A set of turns states how long each container was held at the instant it
+  // is sent, so none waits for a lost lifecycle socket. The executor reports
+  // its claims again once it reattached, and the answer is a current set.
+  const processorAdmission = input.processorAdmission.join({ projectId: input.projectId, generation: input.generation, send: (turns) => {
+    if (channels.lifecycle.attached) void channels.lifecycle.send({ kind: "processor_turns", turns }).catch(() => {})
+  } })
   channels.lifecycle.onDetach((reason) => { requests.detached(reason) })
   channels.lifecycle.onMessage((value) => {
     const frame = decodeProjectExecutorEvent(value)

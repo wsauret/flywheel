@@ -2,12 +2,17 @@ import { describe, expect, it } from "bun:test"
 
 import { admit, type ProcessorClaim } from "../../../../src/infra/process/processor-admission.js"
 
-/** A container that uses as much processor time as it has ready threads, as
- *  on a machine with processors to spare, and that was not heavy before. */
+/** A running container that uses as much processor time as it has ready
+ *  threads, as on a machine with processors to spare, that never gave way,
+ *  and that was not heavy before. */
 function claim(id: string, order: number, cores: number, extra: Partial<ProcessorClaim> = {}): ProcessorClaim {
-  return { id, order, cores, used: cores, exempt: false, heavy: false, ...extra }
+  return { id, place: order, rank: 0, cores, used: cores, ready: Math.ceil(cores), exempt: false, heavy: false, heldMs: undefined, ...extra }
 }
 
+/** A heavy container that gave way at `place` and has been held for `heldMs`. */
+function waiting(id: string, place: number, cores: number, heldMs = 1_000): ProcessorClaim {
+  return claim(id, 1, cores, { place, heavy: true, heldMs })
+}
 /** A command that rarely has work ready. On a saturated machine its thread
  *  still reads as ready while it waits for a processor. */
 function light(id: string, order: number, used = 0.05): ProcessorClaim {
@@ -19,20 +24,64 @@ describe("processor admission", () => {
     expect([...admit([claim("a", 1, 4), claim("b", 2, 4)], 11).held]).toEqual([])
   })
 
-  it("admits oldest first while budget remains and holds every newer heavy container", () => {
+  it("admits containers that never gave way in launch order while budget remains and holds the rest", () => {
     const claims = [claim("d", 4, 4), claim("b", 2, 4), claim("a", 1, 4), claim("c", 3, 4), claim("e", 5, 4)]
     // a, b, c start with 0, 4, and 8 cores in use, all under 11; d starts at 12.
     expect([...admit(claims, 11).held].sort()).toEqual(["d", "e"])
   })
 
-  it("keeps first-in-first-out order: a smaller newer container never passes a held older one", () => {
+  it("keeps the order of the queue: a smaller container never passes one that waits before it", () => {
     const claims = [claim("a", 1, 10), claim("b", 2, 4), claim("c", 3, 1)]
     expect([...admit(claims, 11).held].sort()).toEqual(["c"])
     const crowded = [claim("a", 1, 12), claim("b", 2, 6), claim("c", 3, 1)]
     expect([...admit(crowded, 11).held].sort()).toEqual(["b", "c"])
   })
 
-  it("always runs the oldest heavy container, even when exempt work fills the budget", () => {
+  it("runs the containers that wait before those that ran, in the order in which they gave way", () => {
+    const claims = [claim("a", 1, 4, { heavy: true }), claim("b", 2, 4, { heavy: true }), waiting("e", 30, 4), waiting("d", 10, 4), waiting("c", 20, 4)]
+    const decision = admit(claims, 8)
+    expect([...decision.held]).toEqual(["e", "a", "b"])
+    expect([...decision.gaveWay]).toEqual(["a", "b"])
+    expect([...decision.forced]).toEqual([])
+  })
+
+  it("keeps the order of the queue among containers that gave way at one reading, and places one that never gave way by its launch time", () => {
+    const claims = [claim("late", 25, 4), claim("second", 1, 4, { place: 20, rank: 1 }), claim("first", 2, 4, { place: 20, rank: 0 }), claim("last", 3, 4, { place: 30 })]
+    expect([...admit(claims, 1).held]).toEqual(["second", "late", "last"])
+  })
+
+  it("lets a container run on while nothing else has to wait", () => {
+    const decision = admit([claim("a", 1, 4, { heavy: true }), waiting("b", 5, 4)], 8)
+    expect([...decision.held]).toEqual([])
+    expect([...decision.gaveWay]).toEqual([])
+  })
+
+  it("runs a container held for three seconds past the budget, also when the reading comes a little early, and no other one", () => {
+    const claims = [claim("a", 1, 4, { heavy: true }), waiting("b", 5, 4, 2_999.6), waiting("c", 6, 4, 2_999.6), waiting("d", 7, 4, 2_000)]
+    const decision = admit(claims, 4)
+    expect([...decision.held]).toEqual(["d", "a"])
+    // b runs in its turn, and only the bound continues c.
+    expect([...decision.forced]).toEqual(["c"])
+    expect(decision).toMatchObject({ admitted: 2, admittedCores: 8 })
+  })
+
+  it("runs the container at the bound in its turn when it is the only one that waits, and the one that ran gives way", () => {
+    const decision = admit([claim("a", 1, 4, { heavy: true }), waiting("b", 5, 4, 3_000)], 4)
+    expect([...decision.held]).toEqual(["a"])
+    expect([...decision.gaveWay]).toEqual(["a"])
+    expect([...decision.forced]).toEqual([])
+    expect(decision).toMatchObject({ admitted: 1, admittedCores: 4 })
+  })
+
+  it("neither holds nor counts a container that has no thread ready, however large its earlier demand was", () => {
+    const blocked = (id: string, exempt: boolean) => claim(id, 1, 20, { ready: 0, heavy: !exempt, exempt })
+    const decision = admit([blocked("build", false), blocked("chat", true), claim("a", 2, 4), claim("b", 3, 4)], 8)
+    expect([...decision.held]).toEqual([])
+    expect([...decision.heavy]).toEqual(["build", "a", "b"])
+    expect(decision).toMatchObject({ admitted: 2, admittedCores: 8, exempt: 0, exemptCores: 0 })
+    expect([...admit([claim("a", 1, 4), blocked("build", false), claim("b", 3, 4)], 4).held]).toEqual(["b"])
+  })
+  it("always runs the first heavy container of the queue, even when exempt work fills the budget", () => {
     const claims = [claim("chat", 5, 12, { exempt: true }), claim("a", 1, 4), claim("b", 2, 4)]
     expect([...admit(claims, 11).held]).toEqual(["b"])
   })
@@ -95,8 +144,8 @@ describe("processor admission", () => {
     expect([...admit(starved(true), 1).held]).toEqual(["b"])
     expect([...admit(starved(false), 1).heavy]).toEqual([])
     // A held container runs nothing and keeps the load from before its hold,
-    // at which it was heavy, so it stays queued behind the oldest one.
-    expect([...admit([claim("a", 1, 12), claim("b", 2, 1, { used: 0.07, heavy: true })], 11).held]).toEqual(["b"])
+    // at which it was heavy, so it stays in the queue and takes its turn.
+    expect([...admit([claim("a", 1, 12), claim("b", 2, 1, { used: 0.07, heavy: true, heldMs: 1_000 }), claim("c", 3, 12)], 11).held]).toEqual(["c"])
     // A heavy container that stopped working is light, whatever threads of it
     // still read as ready, and it frees its budget for the next one.
     const done = admit([claim("a", 1, 12, { used: 0.04, heavy: true }), claim("b", 2, 4, { heavy: true })], 11)
@@ -106,6 +155,6 @@ describe("processor admission", () => {
 
   it("states the heavy containers and the demand that filled the budget: the heavy ones that run and the exempt ones", () => {
     const claims = [claim("chat", 9, 8, { exempt: true }), claim("idle", 8, 0, { exempt: true }), claim("a", 1, 2), claim("b", 2, 4), claim("c", 3, 4), claim("ls", 4, 0.1)]
-    expect(admit(claims, 11)).toEqual({ heavy: new Set(["a", "b", "c"]), held: new Set(["c"]), admitted: 2, admittedCores: 6, exempt: 1, exemptCores: 8 })
+    expect(admit(claims, 11)).toEqual({ heavy: new Set(["a", "b", "c"]), held: new Set(["c"]), gaveWay: new Set(["a", "b", "c"]), forced: new Set(), admitted: 2, admittedCores: 6, exempt: 1, exemptCores: 8 })
   })
 })

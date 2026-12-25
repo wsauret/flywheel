@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import { createBackgroundWorkRegistry } from "../../../../../../../src/orchestration/session/control/background-work/background-work.js";
 import { createShellRuntime } from "../../../../../../../src/orchestration/agent-runtime/background-execution/shell-runtime.js";
-import { sharedProcessorClaims, type ProcessorClaims } from "../../../../../../../src/orchestration/agent-runtime/tools/bash/execution/processor-claims.js";
+import { NEVER_HELD, sharedProcessorClaims, type ProcessorClaims } from "../../../../../../../src/orchestration/agent-runtime/tools/bash/execution/processor-claims.js";
 import { startManagedCommand } from "../../../../../../../src/orchestration/agent-runtime/tools/bash/execution/managed-command.js";
 import { createForegroundBashHoldController } from "../../../../../../../src/orchestration/session/control/background-work/foreground-bash-hold.js";
 import { createBackgroundExecutionOwner } from "../../../../../../../src/orchestration/agent-runtime/background-execution/background-execution-owner.js";
@@ -62,7 +62,7 @@ describe("shell container processor claims", () => {
       }
       if (mode !== "foreground") expect((await execution).details).toMatchObject({ background: true });
       expect(claims.claims()).toEqual([{ token, pid: 12345, order: expect.any(Number), exempt: false }]);
-      claims.applyHolds([{ token, ahead: 0 }]);
+      claims.applyTurns([{ token, others: 1, held: true, heldMs: 0 }]);
       expect(claims.heldToolCallIds("session-a")).toEqual(["toolu_held"]);
       exit.resolve(EXITED);
       await execution;
@@ -92,7 +92,7 @@ describe("shell container processor claims", () => {
     expect(await launch(undefined, "owned:workflow-agent")).toBe(false);
   });
 
-  it("tells the agent that a held command waits for processor time when it reaches the foreground cap", async () => {
+  it("tells the agent that a command takes turns for processor time when it reaches the foreground cap, also while it runs its turn", async () => {
     const tasks = createBackgroundWorkRegistry({ kind: "chat", enqueueNotification: () => {} });
     const claims = await freshProcessorClaims();
     const runtime = createShellRuntime(tasks, { processorClaims: claims });
@@ -101,9 +101,11 @@ describe("shell container processor claims", () => {
     const execution = runtime.client.run({ ...options, context: { ...options.context, toolUseId: "toolu_capped" }, foreground: true, foregroundBashHold: createForegroundBashHoldController(() => {}), totalYieldMs: 20, rawOutput: false });
     try {
       await claimed(claims, "owned:capped");
-      claims.applyHolds([{ token: "owned:capped", ahead: 3 }]);
-      const { content } = await execution;
-      expect(content).toContain("It waits for processor time, with 3 commands ahead of it.");
+      claims.applyTurns([{ token: "owned:capped", others: 3, held: false, heldMs: 60_000 }]);
+      const { content, details } = await execution;
+      // It was held for longer than this call waited, so it has not run yet.
+      expect(details).toMatchObject({ background: true, durationMs: 0 });
+      expect(content).toContain("It takes turns for processor time with 3 other commands.");
       expect(content).not.toContain("Do you expect it to take this long?");
     } finally {
       exit.resolve(EXITED);
@@ -125,7 +127,7 @@ describe("shell container processor claims", () => {
     const holdOnClaim = claims.onClaimsChanged(() => {
       if (claims.claims().some((claim) => claim.token === token)) {
         holdOnClaim();
-        claims.applyHolds([{ token, ahead: 0 }]);
+        claims.applyTurns([{ token, others: 1, held: true, heldMs: 0 }]);
       }
     });
     const options = shellOptions("session-a", async () => makeMockOwnedProcess({ token, exited: exit.promise, terminate: async () => { terminations++; exit.resolve({ ...EXITED, code: 143 }); return exit.promise; } }));
@@ -136,8 +138,10 @@ describe("shell container processor claims", () => {
       await claimed(claims, token);
       await Bun.sleep(25);
       expect(terminations).toBe(0);
-      claims.applyHolds([]);
-      await Bun.sleep(25);
+      claims.applyTurns([{ token, held: false, heldMs: claims.heldTime(token).heldMs() }]);
+      // The 10 ms deadline counts on from the release, and its expiry ends the
+      // command. A loaded machine can take longer than a short sleep to fire it.
+      await exit.promise;
       expect(terminations).toBe(1);
     } finally {
       exit.resolve(EXITED);
@@ -152,7 +156,7 @@ describe("shell container processor claims", () => {
     const command = startManagedCommand({
       source: { owned: makeMockOwnedProcess({ exited: new Promise(() => {}) }) },
       processId: "process-held", description: "held", logPath: "/scratch/held.log", startedAtMs: 1_000, deadlineAtMs: 61_000,
-      heldTime: { heldMs: () => heldMs, hold: () => undefined, released: () => Promise.resolve() },
+      heldTime: { ...NEVER_HELD, heldMs: () => heldMs },
       identity: {}, executionOutputThrottleMs: 0, postExitDrainGraceMs: 0,
     });
     try {
@@ -162,6 +166,19 @@ describe("shell container processor claims", () => {
     } finally {
       command.release();
     }
+  });
+
+  it("states how long a command ran without the time that it was held, up to its end", async () => {
+    const startedAtMs = Date.now() - 5_000;
+    const command = startManagedCommand({
+      source: { observed: Promise.resolve({ kind: "exited", code: 0, signal: null, recorded: { deadlineExpired: false, endedAtMs: startedAtMs + 5_000 } }) },
+      processId: "process-turns", description: "suite", logPath: "/scratch/turns.log", startedAtMs,
+      // Held from its first second to its fourth, and again after its end.
+      heldTime: { ...NEVER_HELD, heldMs: (untilMs = Date.now()) => Math.min(3_000, Math.max(0, untilMs - startedAtMs - 1_000)) + Math.max(0, untilMs - startedAtMs - 5_000) },
+      identity: {}, executionOutputThrottleMs: 0, postExitDrainGraceMs: 0,
+    });
+    expect((await command.settlement).durationMs).toBe(2_000);
+    expect((await command.done).content).toContain("Background command exited with code 0 after 2.0s: suite");
   });
 
   it.each(["caller", "runtime", "owner"] as const)("launches nothing after a %s abort", async (source) => {

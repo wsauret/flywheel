@@ -71,7 +71,7 @@ export function fixture(options: {
   const observations: string[] = []
   const starts: Extract<ProjectExecutorCommand, { kind: "start" }>[] = []
   const loginShellPaths: string[] = []
-  const processorHolds: Parameters<Parameters<ProcessorAdmission["join"]>[0]["send"]>[0][] = []
+  const processorTurns: Parameters<Parameters<ProcessorAdmission["join"]>[0]["send"]>[0][] = []
   const blockersRequests: number[] = []
   const savedWorkRequests: number[] = []
   const launched = Promise.withResolvers<void>()
@@ -143,7 +143,7 @@ export function fixture(options: {
             await peer.send(options.startupFailure ? { kind: "failed", reason: "composition failed" } : { kind: "ready" })
           }
           if (command.kind === "login_shell_path") loginShellPaths.push(command.path)
-          if (command.kind === "processor_holds") processorHolds.push(command.held)
+          if (command.kind === "processor_turns") processorTurns.push(command.turns)
           if (command.kind === "start_chat_default") options.chatDefaultStarted?.()
           if (command.kind === "stop" && !options.wedged) {
             await options.stopAnswer
@@ -207,8 +207,8 @@ export function fixture(options: {
     observations,
     starts,
     loginShellPaths,
-    /** Each complete held set the executor was sent, in order. */
-    processorHolds,
+    /** Each complete set of turns the executor was sent, in order. */
+    processorTurns,
     clock,
     /** The executor side of the lifecycle channel, to send what an executor would. */
     lifecyclePeer: () => connectionByKind.get("lifecycle")?.peer,
@@ -261,7 +261,7 @@ export function fixture(options: {
         peer.onMessage(async (value) => {
           const command = decodeProjectExecutorCommand(value)
           if (command?.kind === "login_shell_path") loginShellPaths.push(command.path)
-          if (command?.kind === "processor_holds") processorHolds.push(command.held)
+          if (command?.kind === "processor_turns") processorTurns.push(command.turns)
           if (command?.kind === "blockers") await peer.send({ kind: "blockers", id: command.id, blockers: [] })
           if (command?.kind === "continue_saved_work") await answerSavedWork(peer, command.id)
           if (command?.kind === "stop") await peer.send({ kind: "stopped" })
@@ -284,7 +284,7 @@ export function fixture(options: {
       notify: async () => {},
       chatDefault: () => options.chatDefault ?? { kind: "pending" },
       loginShellPath: options.loginShellPath ?? createLoginShellPath(),
-      processorAdmission: options.processorAdmission ?? { join: () => ({ claim() {}, resend() {}, leave() {} }) },
+      processorAdmission: options.processorAdmission ?? { join: () => ({ claim() {}, leave() {} }) },
       clientsHold: () => false,
       watchedOutput: () => [],
       state: { ...createProjectStateClient({

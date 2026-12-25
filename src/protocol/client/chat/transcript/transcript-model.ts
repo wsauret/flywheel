@@ -43,9 +43,9 @@ export function toolProcess(
 export const PROCESSOR_WAIT_NOTE = "Waiting for CPU"
 
 /** Whether a row shows that its command waits for processor time
- *  (PI-AGENT-052). Processor admission can hold a foreground or a background
- *  shell command. A held command is still running work, so the hold adds the
- *  note and changes nothing else: the row keeps its running marker and its
+ *  (PI-AGENT-052). A foreground or a background shell command can take turns
+ *  for processor time. It is still running work, so its turns add the note
+ *  and change nothing else: the row keeps its running marker and its
  *  control. A row that has stopped running never shows the note, even when
  *  the status has not yet dropped its id. */
 export function waitsForProcessor(activity: { readonly active: boolean }, processorHeld: boolean): boolean {

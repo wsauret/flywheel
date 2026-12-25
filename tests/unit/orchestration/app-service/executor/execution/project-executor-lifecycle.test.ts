@@ -18,7 +18,7 @@ type ProjectExecutorLifecycleHandlers = Parameters<typeof serveProjectExecutorLi
 type ExecutorProcessor = Parameters<typeof serveProjectExecutorLifecycle>[0]["processor"]
 
 /** An executor that has launched no shell container. */
-const NO_CONTAINERS: ExecutorProcessor = { claims: () => [], onClaimsChanged: () => () => {}, applyHolds: () => {} }
+const NO_CONTAINERS: ExecutorProcessor = { claims: () => [], onClaimsChanged: () => () => {}, applyTurns: () => {}, accountDetached: () => {} }
 
 /** The executor's end of the lifecycle channel, with the account's side as a list. */
 function lifecycleFixture(handlers: Partial<ProjectExecutorLifecycleHandlers> = {}, processor: ExecutorProcessor = NO_CONTAINERS) {
@@ -26,11 +26,13 @@ function lifecycleFixture(handlers: Partial<ProjectExecutorLifecycleHandlers> = 
   const ended: string[] = []
   // oxlint-disable-next-line anti-slop/no-unknown-parameters -- boundary: a message over the executor internal process channel
   let deliver: ((value: unknown) => void | Promise<void>) | undefined
+  const detached = new Set<(reason: Error) => void>()
   const reattached = new Set<() => void>()
   const served = serveProjectExecutorLifecycle({
     lifecycle: {
       async send(message) { sent.push(message) },
       onMessage(handler) { deliver = handler; return () => { deliver = undefined } },
+      onDetach(handler) { detached.add(handler); return () => { detached.delete(handler) } },
       onReattach(handler) { reattached.add(handler); return () => { reattached.delete(handler) } },
     },
     processor,
@@ -51,6 +53,8 @@ function lifecycleFixture(handlers: Partial<ProjectExecutorLifecycleHandlers> = 
     /** The runtime reports, unasked, that its blockers changed. */
     reportBlockers: () => served.reportBlockers(),
     recordCapacityWake: (at: number | null) => served.recordCapacityWake(at),
+    /** The transport of the lifecycle channel is lost. */
+    detach: () => { for (const handler of detached) handler(new Error("socket reset")) },
     /** A new transport carries the lifecycle channel again. */
     reattach: () => { for (const handler of reattached) handler() },
   }
@@ -176,7 +180,7 @@ describe("executor lifecycle commands", () => {
 })
 
 describe("executor processor admission messages", () => {
-  test("the whole claimed set is sent at each change and again at each reattach, and a held set from the account reaches the claims", async () => {
+  test("the whole claimed set is sent at each change and again at each reattach, and the account's word on which take turns, and its absence during a detach, reach the claims", async () => {
     const claims = await freshProcessorClaims()
     const executor = lifecycleFixture({}, claims)
     const exit = Promise.withResolvers<{ code: number; signal: null; statusOf: "payload"; ownership: "surrendered" }>()
@@ -190,14 +194,23 @@ describe("executor processor admission messages", () => {
     ] }])
     exit.resolve({ code: 0, signal: null, statusOf: "payload", ownership: "surrendered" })
     await Bun.sleep(0)
+    executor.detach()
+    // Whether b runs or is held is unknown until the account answers the report of the reattach.
+    let heard = false
+    void claims.heldTime("owned:b").hold()?.then(() => { heard = true })
     executor.reattach()
     await Bun.sleep(0)
+    expect(claims.heldTime("owned:b").hold()).toBeDefined()
+    expect(heard).toBe(false)
     const onlyB = { kind: "processor_claims", claims: [{ token: "owned:b", pid: 42, order: 20, exempt: false }] }
     expect(executor.sent.slice(1)).toEqual([onlyB, onlyB])
 
-    await executor.command({ kind: "processor_holds", held: [{ token: "owned:b", ahead: 3 }] })
+    await executor.command({ kind: "processor_turns", turns: [{ token: "owned:b", others: 3, held: false, heldMs: 2_000 }] })
+    expect(heard).toBe(true)
+    expect(claims.heldTime("owned:b").hold()).toBeUndefined()
+    expect(claims.heldTime("owned:b").heldMs()).toBe(2_000)
     expect(claims.heldToolCallIds("s-1")).toEqual(["toolu_b"])
-    expect(claims.heldTime("owned:b").hold()).toEqual({ ahead: 3 })
+    expect(claims.heldTime("owned:b").others()).toBe(3)
     expect(executor.sent).toHaveLength(3)
   })
 })
