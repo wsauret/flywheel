@@ -1,0 +1,67 @@
+webview/src/app/transcript/transcript.tsx
+  h_4b47e9e4a8b456 22,349,352,376-384,482-484,683
+src/tui/transcript/output-window/output-window-scroll.ts
+  h_4b47e9e4a8b456 342-344,353-355,362-367,370,394-397,438-445,447-464,483,486-488,504-511,528-533
+webview/src/app/transcript/blocks/tools/tool-group.tsx
+  h_4b47e9e4a8b456 24-25,54-55,66,120
+webview/src/app/transcript/blocks/process-actions.tsx
+  h_4b47e9e4a8b456 10-14,21-30,34,37,41-42,49,53-54,60
+tests/unit/tui/transcript/output-blocks/tools/bash-output-row.test.ts
+  h_4b47e9e4a8b456 24,36
+tests/unit/tui/transcript/output-blocks/tools/_bash-row-render.ts
+  h_4b47e9e4a8b456 43,57
+tests/unit/tui/transcript/output-window/output-window-budgeted-mount.test.tsx
+  h_4b47e9e4a8b456 17
+src/tui/transcript/output-blocks/use-body-toggle.ts
+  h_4b47e9e4a8b456 3,30
+src/tui/transcript/output-window/output-window.tsx
+  h_4b47e9e4a8b456 377
+src/tui/transcript/output-blocks/tools/tool-run-block.tsx
+  h_4b47e9e4a8b456 6,12,14,43-70,75,126-184,194-197,210-222,224-226,228-235,237-246,258
+tests/unit/tui/transcript/output-blocks/tools/_tool-entry-render.tsx
+  h_4b47e9e4a8b456 105,124
+tests/unit/tui/transcript/output-blocks/tools/call-line.test.ts
+  h_4b47e9e4a8b456 17-18,94-148
+src/tui/context/transcript/scroll-preserve.ts
+  h_4b47e9e4a8b456 1,4-14,17-18,20,24-25
+  h_4b47e9e4a8b456 15
+tests/unit/tui/transcript/output-window/output-window-call-line-fold.test.tsx
+  h_4b47e9e4a8b456 1-229
+src/tui/modals/session-picker/session-preview-pane.tsx
+  h_4b47e9e4a8b456 12,126
+webview/src/app/transcript/blocks/blocks.tsx
+  h_4b47e9e4a8b456 1,353-354,381-383,385-388,406,410,550-551,558-559
+src/tui/transcript/output-window/output-window-row-hold.ts
+  h_4b47e9e4a8b456 1-79
+webview/src/app/transcript/transcript-scroll.ts
+  h_4b47e9e4a8b456 184-229
+webview/src/styles/blocks.css
+  h_4b47e9e4a8b456 335-338,459
+src/tui/transcript/output-window/output-window-viewport.tsx
+  h_4b47e9e4a8b456 70-111
+tests/unit/tui/transcript/output-blocks/merge-explore-reads.test.ts
+  h_4b47e9e4a8b456 112
+src/orchestration/session/control/background-work/foreground-bash-hold.ts
+  h_4b47e9e4a8b456 6-14,24-25
+tests/unit/orchestration/agent-runtime/tools/bash/tools-bash-auto-yield.test.ts
+  h_4b47e9e4a8b456 2,12-15,154-208
+src/tui/transcript/output-window/create-output-scroll-controller.ts
+  h_4b47e9e4a8b456 3,12,28,73,187,287-288,475-477,888-889
+src/orchestration/agent-runtime/tools/bash/bash.ts
+  h_4b47e9e4a8b456 23,414,435-438,443-445
+webview/src/test-support/render-ownership-host-fixture.ts
+  h_4b47e9e4a8b456 293,312-315
+webview/src/app/transcript/blocks/tools/call-line-ownership.test.ts
+  h_4b47e9e4a8b456 116-352
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "4670e0fc3a951cb63c0ca9d04c293d5aca47fd47",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
