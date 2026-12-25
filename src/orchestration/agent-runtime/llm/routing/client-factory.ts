@@ -348,6 +348,10 @@ export function bindAccounts({ providers, connection, observeAuthConditions, ava
     requestAdmission: admission,
     availability: (availability ?? getSharedProviderAvailability()).forCandidates(connection.profileId, candidates, () => [model]),
     credentialLineage: (candidate) => candidateCredentialLineage(connection, candidate),
+    accountLabel: (candidate) => {
+      const account = candidate.kind === "subscription" ? connection.subscriptionCredentials.get(candidate.providerId)?.find(({ instanceId }) => instanceId === candidate.instanceId) : undefined;
+      return account?.label || account?.identity;
+    },
     conditions: connection.auth.conditions,
     ...(observeAuthConditions === undefined ? {} : { observeAuthConditions }),
     ...(admission.subscriptionAllowanceFor === undefined ? {} : { subscriptionAllowanceFor: admission.subscriptionAllowanceFor }),

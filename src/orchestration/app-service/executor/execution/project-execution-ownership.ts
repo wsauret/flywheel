@@ -17,6 +17,7 @@ export function completeProjectExecutionOwnership(scope: RuntimeOwnership, input
     "transcript-cache",
     "subscription-spend-consent-notification-materializer",
     "auth-attention-publisher",
+    "model-payer-notices",
     "module-services",
     "event-store-writer-lane",
   ])

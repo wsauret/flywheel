@@ -51,6 +51,7 @@ export async function prepareRuntimeUsage(
   }
   // A child with its own conversation charges it under that conversation's identity, not under the parent's call.
   const durableParentToolUseId = aggregateId ? undefined : requestAccounting?.parentToolUseId ?? parentToolUseId;
+  const observeServed = usageProfile.observeServed;
   const usageSettlement: UsageSettlementContext = {
     settlement,
     profileId: usageProfile.profileId,
@@ -61,6 +62,7 @@ export async function prepareRuntimeUsage(
     },
     ...(options.purpose.kind === "workflow-agent" ? { workflowAttemptId: options.purpose.workflowAttemptId } : {}),
     ...(durableParentToolUseId ? { parentToolUseId: durableParentToolUseId } : {}),
+    ...(durable && observeServed ? { onServed: (served) => { observeServed(durable.owner, served); } } : {}),
   };
   return { usageTracker, usageSettlement, budgetStreamId };
 }

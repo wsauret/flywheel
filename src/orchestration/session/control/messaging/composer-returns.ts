@@ -7,7 +7,7 @@ import { readStoredAttachment, stageStoredAttachments, StoredAttachmentSchema } 
 import { owningChat } from "../../metadata/session-metadata-projection.js"
 import { tryOpenConversationTree } from "../../conversation/tree/conversation-tree-handle.js"
 import { QUEUED_USER_INPUT_IN_FLIGHT_KIND, queuedInputPayload, type QueuedUserInputCell } from "../../conversation/queued-user-inputs.js"
-import { liveSessionControl } from "../live-session-control.js"
+import { publishTranscriptNotice } from "./transcript-notice.js"
 
 const COMPOSER_RETURN_KIND = "chat.composer_return"
 /** Version 1 holds attachment bytes inline. A current writer uses it only
@@ -59,26 +59,13 @@ export async function returnUnreadHumanInput(store: {
         ? StoredCellSchema.make({ version: 2, ...fields, input: { ...input, attachments: await stageStoredAttachments(store.writer, parent.id, attachments) } })
         : InlineCellSchema.make({ version: 1, ...fields, input })
       const message = `Subagent "${source.name}" finished before reading your message:\n\n${cell.text}`
-      const timestamp = new Date().toISOString()
-      for (;;) {
-        const appends = await tree.prepareDisplayNoticeAppend(noticeId, message, timestamp)
-        if (appends.length === 0) break
-        try {
-          const result = await store.writer.appendBatchGuarded(appends.map((append) => ({
-            ...append, inFlight: [
-              { op: "swap", sessionId: source.sessionId, kind: QUEUED_USER_INPUT_IN_FLIGHT_KIND, key: cell.key, expectedRaw: cell.raw, payload: null },
-              { op: "put", kind: COMPOSER_RETURN_KIND, key: noticeId, payload },
-            ],
-          })))
-          if (result.kind === "conflict") continue
-        } catch (cause) {
-          if (await tree.getEntry(noticeId)) break
-          throw cause
-        }
-        liveSessionControl(store.reader, parent.id)?.publishCommittedNotice?.({ id: noticeId, message, timestamp: Date.parse(timestamp) })
-        log.info("unread input return published", { sourceSessionId: source.sessionId, parentSessionId: parent.id, noticeId })
-        break
-      }
+      const published = await publishTranscriptNotice(store, parent.id, tree, { id: noticeId, message }, (appends) => appends.map((append) => ({
+        ...append, inFlight: [
+          { op: "swap", sessionId: source.sessionId, kind: QUEUED_USER_INPUT_IN_FLIGHT_KIND, key: cell.key, expectedRaw: cell.raw, payload: null },
+          { op: "put", kind: COMPOSER_RETURN_KIND, key: noticeId, payload },
+        ],
+      })))
+      if (published) log.info("unread input return published", { sourceSessionId: source.sessionId, parentSessionId: parent.id, noticeId })
     }
   } finally { tree.dispose() }
 }

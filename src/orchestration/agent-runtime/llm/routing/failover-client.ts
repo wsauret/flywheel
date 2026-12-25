@@ -39,8 +39,12 @@
  * too long to wait out in place. A request that meets an outage itself asks
  * no other account of that provider.
  *
- * Provider selection and failover are silent. They are implementation details of
- * the request, while audit records retain the provider used by each attempt.
+ * Provider selection and failover are silent, with one exception. They are
+ * implementation details of the request, while audit records retain the
+ * provider used by each attempt. But who pays is the person's concern, so the
+ * walk reports the route that served and the routes it passed (`onServed`),
+ * and the chat says when a paid key takes over a model from a subscription
+ * (PI-MODEL-114).
  * The diagnostics record a routing decision when it changes, not per
  * request: the first request that skips a candidate or fails over records
  * the candidate it chose and why each earlier one was passed, the first that
@@ -65,7 +69,7 @@ import { ModelAccessRefusedError, QuotaExhaustedError, SUBSCRIPTION_PAID_REVIEW_
 import type { ModelRefusal } from "../../../../infra/providers/auth/provider-models/provider-model-catalog-store.js";
 import type { AuthStoreCondition } from "../../../../infra/providers/auth/store/auth-store.js";
 import { isFailoverFailure, isProviderAttributedFailure, normalizeProviderAttemptFailure, RETRY_AFTER_MAX_MS, type FailoverFailure, type ProviderFailure } from "../stream/provider-failure.js";
-import { exhaustedChainError, resetOf, type SkippedCandidate, type UnavailableState } from "./exhausted-chain.js";
+import { exhaustedChainError, passedRoute, resetOf, type SkippedCandidate, type UnavailableState } from "./exhausted-chain.js";
 import type { ProviderAvailability, QuotaProbe, RecheckPending, RequestAdmission, SubscriptionAllowanceResolver, SubscriptionSpendAuthorizationResolver } from "./provider-availability-types.js";
 import type {
   ModelClient,
@@ -102,6 +106,8 @@ export interface ProviderChainDeps<Kind extends RequestKind = ModelRequestKind> 
   readonly affordability?: Pick<ReadonlyMap<AccessProviderId, ProviderAffordabilityCapability<Kind["prepared"]>>, "get">;
   readonly requestAdmission?: RequestAdmission;
   readonly shortName?: (provider: AccessProviderId) => string;
+  /** The subscription account of a candidate as a person reads it, for `AdmittedModelRequestRun.onServed`. */
+  readonly accountLabel?: (candidate: AccessProviderCandidate) => string | undefined;
   /** The availability owner bound to the accounts this client's credentials
    *  name. Selection and every observation this chain makes target those
    *  accounts, so a second client on other credentials shares none of it. */
@@ -208,7 +214,8 @@ type Selection<Kind extends RequestKind> = {
    *  failure, released on anything that said nothing about it. */
   readonly probes: readonly QuotaProbe[];
 } & (
-  | { readonly connected: true; readonly client: Kind["client"]; readonly prepared: Kind["prepared"] }
+  /** `passed` holds the candidates that the walk passed when it chose this one, at `chosenAtMs`. */
+  | { readonly connected: true; readonly client: Kind["client"]; readonly prepared: Kind["prepared"]; readonly passed: readonly SkippedCandidate[]; readonly chosenAtMs: number }
   | { readonly connected: false }
 );
 
@@ -218,6 +225,11 @@ type Selection<Kind extends RequestKind> = {
  *  only a request is routed. A preparing walk otherwise selects, builds, checks, and connects as a serving walk does,
  *  and waits on a pending recheck as it does. */
 type WalkMode = "serves" | "prepares" | "plans";
+
+/** A candidate that this request passes because another request holds the recheck of its spent quota. */
+function recheckedElsewhere({ attribution, recheck }: { readonly attribution: AccessProviderCandidateAttribution; readonly recheck: RecheckPending }): SkippedCandidate {
+  return { candidate: attribution.candidate, state: { available: false, kind: "terminal", reason: "unavailable", detail: "another request is checking whether it can serve again.", reset: { atMs: recheck.untilMs, hold: { kind: "recheck" } }, ownReset: true } };
+}
 
 /** What live state says about one candidate serving a request now. `ready`
  *  can serve; its due flags name the fleet rechecks that a serving request
@@ -358,9 +370,9 @@ export function createFailoverClient<Kind extends RequestKind = ModelRequestKind
       return false;
     }
 
-    function select(attribution: AccessProviderCandidateAttribution, servingAttempt: Kind["attempt"], client: Kind["client"], prepared: Kind["prepared"], probes: readonly QuotaProbe[]): Selection<Kind> {
+    function select(attribution: AccessProviderCandidateAttribution, servingAttempt: Kind["attempt"], client: Kind["client"], prepared: Kind["prepared"], probes: readonly QuotaProbe[], passed: readonly SkippedCandidate[]): Selection<Kind> {
       attempted.add(routeKey(attribution));
-      return { connected: true, candidate: attribution.candidate, attribution, client, servingAttempt, prepared, probes };
+      return { connected: true, candidate: attribution.candidate, attribution, client, servingAttempt, prepared, probes, passed, chosenAtMs: Date.now() };
     }
 
     function coalescedPending(entries: readonly RecheckPending[]): RecheckPending {
@@ -468,9 +480,10 @@ export function createFailoverClient<Kind extends RequestKind = ModelRequestKind
               const client = await staged.connect();
               // A request stopped while its candidate connected is neither served nor prepared.
               waitSignal.throwIfAborted();
-              if (mode === "serves") deps.routing.record({ kind: "served", model: deps.model, chosen: provider, passed: passedCandidates(last ? spent : [...spent, ...deferred.values()], omitsProviderWords()) });
+              const passed = last ? spent : [...spent, ...deferred.values()];
+              if (mode === "serves") deps.routing.record({ kind: "served", model: deps.model, chosen: provider, passed: passedCandidates(passed, omitsProviderWords()) });
               handedOff = true;
-              return select(attribution, staged.attempt, client, prepared, probes);
+              return select(attribution, staged.attempt, client, prepared, probes, [...passed, ...pending.map(recheckedElsewhere)]);
             } catch (error) {
               // A construction that the caller's abort cut ends on that abort,
               // never on the failure that the abort caused, as the stream
@@ -503,9 +516,7 @@ export function createFailoverClient<Kind extends RequestKind = ModelRequestKind
           await availability.waitForChange(coalescedPending(pending.map(({ recheck }) => recheck)), waitSignal);
           continue;
         }
-        for (const { attribution, recheck } of pending) {
-          recordSpent({ candidate: attribution.candidate, state: { available: false, kind: "terminal", reason: "unavailable", detail: "another request is checking whether it can serve again.", reset: { atMs: recheck.untilMs, hold: { kind: "recheck" } }, ownReset: true } });
-        }
+        for (const entry of pending) recordSpent(recheckedElsewhere(entry));
         if (mode === "serves") deps.routing.record({ kind: "refused", model: deps.model, passed: passedCandidates(spent, omitsProviderWords()) });
         throw exhaustedChainError(deps.model, spent, shortName, availability, deps.requestAdmission?.bankedResetFor);
       }
@@ -628,6 +639,11 @@ export function createFailoverClient<Kind extends RequestKind = ModelRequestKind
                 concluded = true;
                 admit(attempt);
               }
+              const accountLabel = deps.accountLabel?.(attempt.candidate);
+              request.onServed?.({
+                model: deps.model, attribution: attempt.attribution, ...(accountLabel === undefined ? {} : { accountLabel }),
+                passed: attempt.passed.map(passedRoute), chosenAtMs: attempt.chosenAtMs,
+              });
               return result.value;
             }
             if (result.kind === "login_refused") {

@@ -20,6 +20,7 @@ import { createReplacementReport, type ReplacementBlocker, type ReplacementState
 import { continueOwedWork } from "./owed-work-continuation.js"
 import { continueCapacityWaits } from "./capacity-wait-continuation.js"
 import { createSavedWorkContinuation, type SavedWorkContinuation } from "./saved-work-continuation.js"
+import { createModelPayerNotices } from "../../../session/control/messaging/model-payer-notices.js"
 import { registerCapacityWaits } from "../../../session/control/capacity-wait.js"
 import { createKeyedLanes } from "../../../../infra/async/ordered-lane.js"
 import type { ProjectStateSessionManager } from "../../project-state/project-state-sessions.js"
@@ -356,6 +357,8 @@ async function composeRuntime(options: RuntimeCompositionOptions, scope: Runtime
   const gitAiAttributionService = scope.own("git-ai-attribution-service", createGitAiAttributionService({ runOwnedCommand: ownedCommandRunner(backgroundLauncher(options.launcher)), runDaemonizingCommand }), (service) => service.dispose())
   const gitAiAttribution = scope.own("git-ai-attribution-projection", createGitAiAttributionProjection({ service: gitAiAttributionService, publish: bus.publish }), (projection) => { projection.dispose() })
 
+  const modelPayerNotices = scope.own("model-payer-notices", createModelPayerNotices({ reader: eventReader, writer: eventWriter, providers: () => accessProviderRegistry(moduleSelection()).selection }), (notices) => notices.settled())
+
   const persistentPolicy = await persistentProcessPolicy({ userDataRoot, forcedByCli: options.allowPersistentProcesses, owner: runtimeConfig })
   // The permission in force at use time: the config file is re-read, so a
   // setting saved mid-session applies to the next launch.
@@ -436,6 +439,7 @@ async function composeRuntime(options: RuntimeCompositionOptions, scope: Runtime
       streamingEditValidation,
       breadcrumbMaintenance,
       onNotification: notify,
+      observeServed: modelPayerNotices.observe,
       ...(options.interactive === true ? {} : { headless: true }),
     },
   }), (owner) => owner.disposeCore())
