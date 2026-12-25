@@ -1,0 +1,32 @@
+bench/README.md
+  h_4b47e9e4a8b456 115,150,164,171,193-208
+bench/evals/Dockerfile.coding
+  h_4b47e9e4a8b456 11-12,24-25,28,43-44,46-47,49-53,60-67,70
+bench/evals/coding_cases.json
+  h_4b47e9e4a8b456 908-1034
+bench/evals/coding_image.py
+  h_4b47e9e4a8b456 17-19,93
+bench/evals/swe_rebench/convert.py
+  h_4b47e9e4a8b456 1-128
+bench/evals/swe_rebench/report.py
+  h_4b47e9e4a8b456 1-25
+bench/evals/swe_rebench/test.sh
+  h_4b47e9e4a8b456 1-13
+bench/evals/tests/test_coding.py
+  h_4b47e9e4a8b456 39,46,50-52
+bench/evals/tests/test_coding_image.py
+  h_4b47e9e4a8b456 61-62,79,170-190,192-193,197-202,204-205,208,212,221-229
+bench/evals/tests/test_swe_rebench.py
+  h_4b47e9e4a8b456 1-123
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "a3537bd463e728145a31f229e08322b473983b58",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
