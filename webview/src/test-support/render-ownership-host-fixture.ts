@@ -60,6 +60,8 @@ interface Node {
   setPointerCapture(pointerId: number): void
   /** The one DOM method components call on a ref; records the request under `properties.scrolledIntoView`. */
   scrollIntoView(options?: boolean | ScrollIntoViewOptions): void
+  /** The transitions that a test states under `properties.animations`, as a browser lists those that run on the element; none run otherwise. */
+  getAnimations(): readonly { readonly finished: Promise<unknown> }[]
   /** A dialog's modal opening and closing; records the state under `properties.modal`. */
   showModal(): void
   close(): void
@@ -276,6 +278,7 @@ function createNode(tag: string | undefined, text?: string): Node {
     setPointerCapture() {},
     select() { created.properties.textSelected = true },
     scrollIntoView(options) { created.properties.scrolledIntoView = options },
+    getAnimations() { return Array.isArray(created.properties.animations) ? created.properties.animations : [] },
     showModal() { created.properties.modal = true },
     close() { created.properties.modal = false },
     scrollTo(options) { created.scrollTop = options.top },

@@ -27,12 +27,14 @@ interface ActivityStatusProps {
   readonly waitingOn?: string | undefined
 }
 
-/** Shows current activity until the transcript applies the settled output cursor. */
+/** Shows current activity until the transcript applies the settled output cursor.
+ *  The row stays mounted while the session is idle, hidden and without text. */
 export function ActivityStatus(props: ActivityStatusProps) {
   type Lifecycle = "active" | "holding" | "exiting"
   const [lifecycle, setLifecycle] = createSignal<Lifecycle>("exiting")
   const [verb, setVerb] = createSignal("")
   const sharedClock = useContext(TranscriptClock)
+  let row!: HTMLDivElement
   let observedActive = false
   let renderedFrame: number | undefined
   let exitFrame: number | undefined
@@ -55,6 +57,12 @@ export function ActivityStatus(props: ActivityStatusProps) {
         exitScheduled = false
         observedActive = false
         setLifecycle("exiting")
+        // The verb fades with the row, so it stays until the collapse ends. A
+        // collapse that a new activity cuts leaves that activity's verb, and
+        // reduced motion runs no transition, so the row empties at once.
+        void Promise.allSettled(row.getAnimations().map((transition) => transition.finished)).then(() => {
+          if (lifecycle() === "exiting") setVerb("")
+        })
       })
     })
   }
@@ -93,7 +101,7 @@ export function ActivityStatus(props: ActivityStatusProps) {
   }
 
   return (
-    <div class="activity-status" classList={{ hidden: lifecycle() === "exiting" }} aria-hidden={lifecycle() === "exiting"}>
+    <div ref={element => { row = element }} class="activity-status" classList={{ hidden: lifecycle() === "exiting" }} aria-hidden={lifecycle() === "exiting"}>
       <div class="working">
         <span class="working-marker" />
         <span>{verb()}</span>

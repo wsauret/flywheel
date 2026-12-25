@@ -432,7 +432,19 @@ export function mountActivityStatus(initial: ActivityFrame = DEFAULT_ACTIVITY_FR
         return typeof classList === "object" && classList !== null && "hidden" in classList && classList.hidden === true
       },
       statusHidden: () => status()?.properties["aria-hidden"] === true,
+      statusNode: status,
       statusText,
+      /** Runs a transition on the row, as a browser does while the row collapses or opens, until the test ends it. */
+      transition() {
+        const row = status()
+        const running = Promise.withResolvers<void>()
+        if (row !== undefined) row.properties.animations = [{ finished: running.promise }]
+        const end = () => { if (row !== undefined) row.properties.animations = [] }
+        return {
+          finish() { end(); running.resolve() },
+          cancel() { end(); running.reject(new DOMException("The transition was cancelled.", "AbortError")) },
+        }
+      },
       text: () => `${frame().transcriptText}${status()?.properties["aria-hidden"] === true ? "" : statusText()}`,
     }
   })

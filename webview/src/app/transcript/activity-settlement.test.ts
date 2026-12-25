@@ -2,6 +2,8 @@ import assert from "node:assert/strict"
 import { describe, test } from "node:test"
 import { mountActivityStatus } from "./render-ownership-loader-fixture.js"
 
+const settle = async () => { for (let i = 0; i < 10; i++) await Promise.resolve() }
+
 describe("mounted activity settlement", () => {
   test("the runtime start survives a mid-status mount and each new status restarts its count and reassurance", () => {
     const frame = { sessionId: "session-a", activity: "thinking", activityStartedAt: 1000, now: 26000, transcriptAvailable: true, atTail: true, settledOutputPosition: null, appliedOutputPosition: 1, transcriptText: "" } as const
@@ -35,6 +37,53 @@ describe("mounted activity settlement", () => {
       mounted.flushFrame()
       mounted.flushFrame()
       assert.equal(mounted.statusExiting(), true)
+    } finally {
+      mounted.dispose()
+    }
+  })
+
+  test("a hidden row keeps its verb only while it collapses, also when the wait ends across a restart", async () => {
+    const waiting = { sessionId: "session-a", activity: "waiting", transcriptAvailable: true, atTail: true, settledOutputPosition: null, appliedOutputPosition: 1, transcriptText: "" } as const
+    const idle = { ...waiting, activity: "idle" } as const
+    const mounted = mountActivityStatus(waiting)
+    try {
+      const row = mounted.statusNode()
+      assert.equal(mounted.text(), "Waiting…")
+      // A restarted service states the end of the turn as a recovery barrier,
+      // and the row holds until the transcript covers it.
+      mounted.setFrame({ ...idle, settledOutputPosition: { recovery: "2:session-a:4" } })
+      assert.equal(mounted.text(), "Waiting…")
+      mounted.setFrame(idle)
+      const collapse = mounted.transition()
+      mounted.flushFrame()
+      mounted.flushFrame()
+      await settle()
+      assert.equal(mounted.statusExiting(), true)
+      assert.equal(mounted.statusHidden(), true)
+      assert.equal(mounted.statusText(), "Waiting…", "the verb fades with the row")
+      collapse.finish()
+      await settle()
+      assert.equal(mounted.statusText(), "", "an idle session's row holds no text")
+      assert.equal(mounted.statusNode(), row, "the row stays mounted")
+
+      // Without a transition, as under reduced motion, nothing ends later.
+      mounted.setFrame({ ...idle, waitingOn: "Waiting" })
+      assert.equal(mounted.text(), "Waiting")
+      mounted.setFrame(idle)
+      mounted.flushFrame()
+      mounted.flushFrame()
+      await settle()
+      assert.equal(mounted.statusText(), "")
+
+      mounted.setFrame(waiting)
+      mounted.setFrame(idle)
+      const cut = mounted.transition()
+      mounted.flushFrame()
+      mounted.flushFrame()
+      mounted.setFrame({ ...waiting, activity: "generating" })
+      cut.cancel()
+      await settle()
+      assert.equal(mounted.text(), "Generating…", "a turn that starts during the collapse keeps its verb")
     } finally {
       mounted.dispose()
     }
