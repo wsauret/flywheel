@@ -1,0 +1,77 @@
+src/orchestration/app-service/executor/execution/project-executor-lifecycle.ts
+  h_4b47e9e4a8b456 43,47,103-104,108,142-143
+src/orchestration/app-service/executor/project-executor-protocol.ts
+  h_4b47e9e4a8b456 154-162,172
+tests/unit/orchestration/agent-runtime/tools/bash/execution/processor-claims.test.ts
+  h_4b47e9e4a8b456 16-19,37,45,47,52-57,59,61-77,82-99,106,128,134-135,137,151-240
+src/orchestration/agent-runtime/tools/bash/execution/shell-execution.ts
+  h_4b47e9e4a8b456 23,224
+tests/unit/infra/process/container/container-processor.test.ts
+  h_4b47e9e4a8b456 16,21,75,90,101,113-136,162
+src/orchestration/agent-runtime/tools/bash/execution/running-work-check.ts
+  h_4b47e9e4a8b456 6-7,23,43,48,50-51,84-85,92,97,99,122-126,137
+tests/unit/orchestration/app-service/executor/processor-governor.test.ts
+  h_4b47e9e4a8b456 3,6,14-150,153,162,166,170,173,178,181,183-185,188,195,198-202,205,207,218,220-227,241,252,254-257,268-269,271-274,291,297-303,306-307,314,318-320,324-327,330,337-339,372,379-380,382-384,387-394,412,421-423,427-428,443-444,449,457,463
+tests/unit/orchestration/app-service/executor/processor-governor-records.test.ts
+  h_4b47e9e4a8b456 1-218
+src/infra/process/processor-admission.ts
+  h_4b47e9e4a8b456 4-11,13-17,50,54-59,68-69,72,77-78,89-96,109-121,126,130-143,147-161,163-168
+src/orchestration/agent-runtime/tools/bash/execution/managed-command.ts
+  h_4b47e9e4a8b456 15,99,129,186,450
+docs/product-intent/agent-methods.md
+  h_4b47e9e4a8b456 691,693,695
+src/protocol/session/status-protocol-types.ts
+  h_4b47e9e4a8b456 39-41
+src/orchestration/agent-runtime/tools/bash/execution/processor-claims.ts
+  h_4b47e9e4a8b456 9-15,30-33,36-59,79,81,86-94,96,100,103-104,106-109,116,120-123,125-126,128-129,140-161,167-168,170,184-185,187,189,196-208,236-237,240-248,251-253,255-256,259-260,280-285,288-292,295,298-300,304-305,307
+src/orchestration/modules/code-mode/invocation/script-run.ts
+  h_4b47e9e4a8b456 134,307-308
+src/infra/process/container/container-processor.ts
+  h_4b47e9e4a8b456 41-48,55-59,61-65,74,76-105,109,111,115,141-142,144,149,151,153,155,179,182,194,196-199,205-212
+tests/unit/orchestration/agent-runtime/tools/bash/execution/running-work-check.test.ts
+  h_4b47e9e4a8b456 60-61,63-66,110-139,148,161,173,177,184
+tests/unit/orchestration/agent-runtime/loop/agent-loop-input-consumer.test.ts
+  h_4b47e9e4a8b456 11,18,151-154,158
+tests/unit/orchestration/app-service/_project-executor-fixture.ts
+  h_4b47e9e4a8b456 74,146,210-211,264,287
+src/orchestration/app-service/executor/processor-governor.ts
+  h_4b47e9e4a8b456 5,11-12,18-22,32,43-46,55-59,70-72,76-84,86-97,99-114,117-123,126-128,145-152,165-168,174-176,182,187-217,219,221-234,237-242,244-249,266-268,270-272,274-297,299-300,302-314,319-324,335-342,348,356-358,360,368-369,378,381-386,389-395,398-399,401-406,413-416
+src/orchestration/app-service/executor/project-executor-client.ts
+  h_4b47e9e4a8b456 462-467
+tests/unit/orchestration/agent-runtime/tools/bash/_bash-fixtures.ts
+  h_4b47e9e4a8b456 9,204
+tests/unit/orchestration/app-service/executor/_processor-governor-fixture.ts
+  h_4b47e9e4a8b456 1-109
+tests/unit/orchestration/app-service/projections/catalog/status-projection.test.ts
+  h_4b47e9e4a8b456 215,223-225,231
+tests/unit/orchestration/agent-runtime/tools/bash/execution/shell-resource-admission.test.ts
+  h_4b47e9e4a8b456 4,65,95,104-108,130,141,159,171-183
+  h_4b47e9e4a8b456 142-144
+src/orchestration/app-service/projections/catalog/status-projection.ts
+  h_4b47e9e4a8b456 61-62
+tests/unit/orchestration/agent-runtime/tools/sessions/process.test.ts
+  h_4b47e9e4a8b456 211
+docs/architecture-intent/tools.md
+  h_4b47e9e4a8b456 344,348-353
+src/infra/diagnostics/diagnostics-registry.ts
+  h_4b47e9e4a8b456 119-128
+tests/unit/orchestration/app-service/executor/execution/project-executor-lifecycle.test.ts
+  h_4b47e9e4a8b456 21,29,35,56-57,183,197-200,203-204,208-211,213
+tests/unit/orchestration/app-service/project-executor-processor-admission.test.ts
+  h_4b47e9e4a8b456 7,18,25-31,36,39-41,45-47,50
+tests/unit/infra/process/processor-admission.test.ts
+  h_4b47e9e4a8b456 5-7,9,12-15,27,33,40-84,147-148,158
+src/protocol/client/chat/transcript/transcript-model.ts
+  h_4b47e9e4a8b456 46-48
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "0e0d6fe89593a110ba7bc4e34aac3046557ba8f1",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
