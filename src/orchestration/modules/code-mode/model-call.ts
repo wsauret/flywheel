@@ -182,6 +182,6 @@ function readAnswer(expected: AnswerSchema | undefined, text: string): Result.Re
   if (text === "") return Result.fail("- the answer was empty")
   if (!expected) return Result.succeed(text)
   const { input, parseError } = parseToolArguments(text)
-  if (parseError !== undefined) return Result.fail("- the answer is not one JSON object")
+  if (parseError !== undefined) return Result.fail(`- the answer is not one JSON object: ${parseError}`)
   return Result.map(checkAnswer(expected, input), toScriptValue)
 }
