@@ -1,0 +1,90 @@
+AGENTS.md
+  h_4b47e9e4a8b456 145
+THIRD-PARTY-NOTICES.md
+  h_4b47e9e4a8b456 60-61
+docs/architecture-intent/agency.md
+  h_4b47e9e4a8b456 63
+docs/architecture.md
+  h_4b47e9e4a8b456 259
+docs/product-intent/agent-methods.md
+  h_4b47e9e4a8b456 59-63,127,133-136,205-208
+scripts/check-bundled-skills.ts
+  h_4b47e9e4a8b456 44,103-104,107,109
+scripts/claude-plugin-host.ts
+  h_4b47e9e4a8b456 10,49-50
+src/agent-skills/design/SKILL.md
+  h_4b47e9e4a8b456 16,26,42-43,80-81,84,98
+src/agent-skills/implementation-planning/SKILL.md
+  h_4b47e9e4a8b456 9-14,27,40-43
+src/agent-skills/implementation/SKILL.md
+  h_4b47e9e4a8b456 51-52
+src/infra/definitions/agent-assets/engineering-doctrine.md
+  h_4b47e9e4a8b456 34-38
+src/infra/definitions/agent-assets/person-words.ts
+  h_4b47e9e4a8b456 23-25,27
+src/infra/definitions/agent-assets/session-notes.ts
+  h_4b47e9e4a8b456 46
+src/infra/definitions/capability-text.ts
+  h_4b47e9e4a8b456 9-11
+src/orchestration/agent-runtime/llm/history/provider-history.ts
+  h_4b47e9e4a8b456 1,66-68,72-75
+src/orchestration/agent-runtime/request/prompt/agent-purpose.ts
+  h_4b47e9e4a8b456 82-87
+src/orchestration/agent-runtime/request/prompt/system-prompt.ts
+  h_4b47e9e4a8b456 25,115,117-133,135-136,139-141,146-147
+src/orchestration/modules/subagents/execution/dispatch/dispatch-preparation.ts
+  h_4b47e9e4a8b456 146
+src/orchestration/modules/subagents/execution/prompts.ts
+  h_4b47e9e4a8b456 54-58,69,71,73,88,90,242,253
+src/orchestration/modules/subagents/tool.ts
+  h_4b47e9e4a8b456 91
+src/orchestration/modules/workflows/definitions/skills/workflow-authoring/SKILL.md
+  h_4b47e9e4a8b456 118-122
+src/orchestration/modules/workflows/definitions/skills/workflow-authoring/references/implement-briefs.md
+  h_4b47e9e4a8b456 32
+src/orchestration/session/conversation/tree/brief-entry.ts
+  h_4b47e9e4a8b456 1,52-54
+src/workflows/context-bundle/prompt-assembly.ts
+  h_4b47e9e4a8b456 33-34,43,71-72,77
+tests/fixtures/modules/baseline.json
+  h_4b47e9e4a8b456 840,887
+tests/fixtures/upstream/plan-writing/excerpts.json
+  h_4b47e9e4a8b456 1-20
+tests/unit/orchestration/agent-runtime/llm/llm-converters.test.ts
+  h_4b47e9e4a8b456 9,83,85,90-91,94
+tests/unit/orchestration/agent-runtime/request/prompt/commit-publication-prompt.test.ts
+  h_4b47e9e4a8b456 6,8,39-63
+tests/unit/orchestration/agent-runtime/request/prompt/workflow-agent-system-prompt.test.ts
+  h_4b47e9e4a8b456 55
+tests/unit/orchestration/agent-runtime/subagent/execute-construction.test.ts
+  h_4b47e9e4a8b456 273
+tests/unit/orchestration/agent-runtime/subagent/execute-validation.test.ts
+  h_4b47e9e4a8b456 5,45-48
+tests/unit/orchestration/agent-runtime/subagent/prompts.test.ts
+  h_4b47e9e4a8b456 3,61-65
+tests/unit/orchestration/modules/subagents/launch-inheritance.test.ts
+  h_4b47e9e4a8b456 88-89,119,170
+tests/unit/workflows/built-in-skills.test.ts
+  h_4b47e9e4a8b456 203
+tests/unit/workflows/definitions/prompt-assembly.test.ts
+  h_4b47e9e4a8b456 30-31
+tests/unit/workflows/plan-writing-upstream.test.ts
+  h_4b47e9e4a8b456 1-62
+tests/unit/workflows/queue/pipeline-audit.test.ts
+  h_4b47e9e4a8b456 106
+tests/unit/workflows/skills/skill-composition.test.ts
+  h_4b47e9e4a8b456 165
+tests/unit/workflows/vm/host/attempt-runner-prompt-parity.test.ts
+  h_4b47e9e4a8b456 60
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "ab73e16b16dce35b012b1f4509fa3bd34cff0b31",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
