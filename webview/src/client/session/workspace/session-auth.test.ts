@@ -130,6 +130,35 @@ test("auth intake holds early settlement patches and rejects stale ones", async 
   session.dispose()
 })
 
+test("a login's notice outlives the views that follow it before the next paint, until another notice replaces it", async () => {
+  const listeners = new Set<(event: FrontendEvent) => void>()
+  const session = createRuntimeSession({ connection: {
+    ...fakeConnection([]),
+    subscribe(listener) { listeners.add(listener); return () => { listeners.delete(listener) } },
+  } })
+  try {
+    await settle()
+    let position = session.authStatus?.snapshotPosition ?? 0
+    const publish = (auth: RuntimeAuthStatusSnapshotResult["auth"]) => {
+      for (const listener of listeners) listener({ type: "patch", patch: {
+        cursor: { scope: "workspace", domain: "auth" }, position: position + 1, prevPosition: position, payload: { kind: "auth.changed", auth },
+      } })
+      position += 1
+    }
+    const login = { operationId: "login", providerId: "chatgpt" }
+    const inputRefusal = { ...login, kind: "input-refused" as const, message: "Refused.", attempt: 1 }
+    const settlement = { ...login, kind: "completed" as const }
+    publish({ ...authView([]), inputRefusal })
+    publish({ ...authView([]), settlement })
+    // The runtime publishes the login's end and the renewed provider list within a few milliseconds.
+    publish(authView([provider({ providerId: "chatgpt" })]))
+    assert.equal(session.authStatus?.snapshotPosition, position)
+    assert.deepEqual(session.authStatus?.auth.providers.map(({ providerId }) => providerId), ["chatgpt"])
+    assert.deepEqual(session.authStatus?.auth.settlement, settlement)
+    assert.equal(session.authStatus?.auth.inputRefusal, undefined)
+  } finally { session.dispose() }
+})
+
 test("only model providers appear in display order, and none of these credentials can serve a chat", async () => {
   const session = createRuntimeSession({
     connection: fakeConnection([

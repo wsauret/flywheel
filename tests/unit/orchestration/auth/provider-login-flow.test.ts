@@ -1,13 +1,14 @@
 import { describe, expect, test } from "bun:test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
+import { Redacted } from "effect";
 
 import type { AccessProviderDefinition, ExternalLoginPorts } from "../../../../src/infra/providers/llm/access/access-provider.js";
-import { logoutProfileExternalLogins, providerLoginFlow } from "../../../../src/orchestration/auth/auth-actions.js";
+import { logoutProfileExternalLogins, providerLoginFlow, type SettledLogin } from "../../../../src/orchestration/auth/auth-actions.js";
 import { SHIPPED_MODULES } from "../../../../scripts/shipped-modules.js";
 import { temporaryDirectories } from "../../../helpers/directories.js";
 import { refusingLauncher } from "../../../helpers/launcher-fake.js";
-import type { AccessProviderAccountIdentity, ExternalAccount } from "../../../../src/infra/providers/auth/provider-account.js";
+import type { ExternalAccount } from "../../../../src/infra/providers/auth/provider-account.js";
 
 /** The login flow a client is shown is a fold over the enabled definitions:
  *  a provider that declares OAuth answers with the flow its definition
@@ -39,10 +40,13 @@ describe("provider login flow", () => {
     expect(providerLoginFlow("no-such-provider")).toBeUndefined();
   });
 
-  test("an external login answers a browser flow that runs its program and settles the account the program then holds", async () => {
+  test("an external login answers a browser flow that runs its program and settles the account the program then holds, and names a renewed token", async () => {
     const authDir = join(temporaryDirectory("flywheel-external-login-"), "work");
     mkdirSync(authDir, { mode: 0o700 });
-    const held: ExternalAccount[] = [{ accountId: "uuid-a", identity: "a@example.com", configDir: "/scratch/a" }];
+    const held: ExternalAccount[] = [
+      { accountId: "uuid-a", identity: "a@example.com", configDir: "/scratch/a" },
+      { accountId: "token", identity: "Setup token", configDir: "/scratch/token", token: Redacted.make("made-up") },
+    ];
     const logins: { readonly previous: ExternalAccount | undefined; readonly ports: ExternalLoginPorts }[] = [];
     const base = providerDefinitions.find(({ billing }) => billing === "subscription");
     if (base === undefined) throw new Error("expected a subscription provider");
@@ -70,14 +74,14 @@ describe("provider login flow", () => {
         logoutProfile: async () => {},
       },
     };
-    const settled: AccessProviderAccountIdentity[] = [];
+    const settled: SettledLogin[] = [];
     const options = {
       authDir,
       profileId: "work",
       resolveKey: async () => undefined,
       openBrowser: async () => true,
       launcher: refusingLauncher,
-      settle: async (account: AccessProviderAccountIdentity) => { settled.push(account); },
+      settle: async (account: SettledLogin) => { settled.push(account); },
     };
 
     const flow = providerLoginFlow("external_login", [{ definition: external }]);
@@ -85,15 +89,18 @@ describe("provider login flow", () => {
     if (flow?.flow !== "browser") return;
     await flow.login(options);
     expect(await flow.reconnect("uuid-a", options)).toBe(true);
+    expect(await flow.reconnect("token", options)).toBe(true);
     await expect(flow.reconnect("uuid-gone", options)).rejects.toThrow("no longer holds this account");
 
     expect(logins.map(({ previous, ports }) => ({ previous: previous?.accountId, launcher: ports.launcher }))).toEqual([
       { previous: undefined, launcher: refusingLauncher },
       { previous: "uuid-a", launcher: refusingLauncher },
+      { previous: "token", launcher: refusingLauncher },
     ]);
     expect(settled).toEqual([
       { kind: "subscription", providerId: "external_login", instanceId: "uuid-b" },
       { kind: "subscription", providerId: "external_login", instanceId: "uuid-a" },
+      { kind: "subscription", providerId: "external_login", instanceId: "token", renewedToken: true },
     ]);
   });
 

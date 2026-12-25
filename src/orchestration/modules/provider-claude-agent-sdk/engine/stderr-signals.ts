@@ -154,6 +154,13 @@ export function countTokensRefusesModel(line: string, wireModelId: string): bool
   }
 }
 
+/** The HTTP status with which the service failed a token count, as a line of the engine's `--debug-to-stderr` output
+ *  reports it, or undefined for any other line, a count that got no answer included. */
+export function countTokensFailureStatus(line: string): number | undefined {
+  const status = /\[ERROR\] countTokens API call failed: (\d{3}) /u.exec(line)?.[1];
+  return status === undefined ? undefined : Number(status);
+}
+
 function bodyRequestId(body: string): string | undefined {
   try {
     const parsed: unknown = JSON.parse(body);

@@ -1,3 +1,4 @@
+import { Redacted } from "effect";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, type Dirent } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
 import { DebugLog } from "../../../../infra/diagnostics/debug-log.js";
@@ -18,7 +19,8 @@ import type { LauncherScope } from "../../../../infra/process-supervisor.js";
 import type { EngineHost } from "../../../../infra/providers/claude-engine.js";
 import { cliLoginEnvironment } from "../engine/cli-environment.js";
 import type { LoginKey } from "../login-observations.js";
-import { globalConfigPath, LOGIN_ACCOUNTS_DIRECTORY } from "../names.js";
+import { pastedSetupToken, readSetupToken, removeSetupToken, setupTokenAccount, SetupTokenError, writeSetupToken } from "./setup-token.js";
+import { globalConfigPath, LOGIN_ACCOUNTS_DIRECTORY, setupTokenPath } from "../names.js";
 import type { ExternalAccount } from "../../../../infra/providers/auth/provider-account.js";
 
 const REFERENCE_SUFFIX = ".reference.json";
@@ -63,7 +65,7 @@ function referencePathOf(account: Pick<ExternalAccount, "configDir"> | undefined
   return account !== undefined && "referencePath" in account && typeof account.referencePath === "string" ? account.referencePath : undefined;
 }
 
-/** The token-free account details of one login. */
+/** The account details of one login. */
 export interface CliLogin {
   readonly account: ExternalAccount;
   readonly extraUsage: CliExtraUsage;
@@ -133,9 +135,11 @@ function parseLogin(text: string, configDir: string): CliLogin | undefined {
 }
 
 /**
- * The login that the CLI holds in `configDir`, or undefined when it holds none. It reads only the `oauthAccount`
+ * The login in `configDir`, or undefined when it holds none: the setup token that the person pasted there, else the
+ * login that the CLI holds. Of a CLI's login it reads only the `oauthAccount`
  * object, whose `planDisplayName` some CLI releases record after a login (CLI 2.1.295) and whose `billingType` names how the account pays, and the extra-usage state of the CLI's global config, which name the account and hold no token. The token
  * stays in the CLI's own store, which Flywheel never reads. A missing, unreadable, or malformed file holds no login.
+ * No file states the extra usage of a setup token, whose usage reports state it instead (CLI 2.1.306).
  */
 export function cliLogin(configDir: string): CliLogin | undefined {
   try {
@@ -147,6 +151,8 @@ export function cliLogin(configDir: string): CliLogin | undefined {
 
 /** `cliLogin`, which throws when the file is there and cannot be read. */
 function readCliLogin(configDir: string): CliLogin | undefined {
+  const token = readSetupToken(configDir);
+  if (token !== undefined) return { account: setupTokenAccount(configDir, token), extraUsage: "unknown", reportsExtraUsage: true, windowsCredentialManager: false };
   const path = globalConfigPath(configDir);
   const stats = statSync(path, { throwIfNoEntry: false });
   if (stats === undefined) return undefined;
@@ -158,7 +164,7 @@ function readCliLogin(configDir: string): CliLogin | undefined {
   return login;
 }
 
-/** The account that the CLI's login in `configDir` holds (`cliLogin`). */
+/** The account that the login in `configDir` holds (`cliLogin`). */
 export function cliLoginAccount(configDir: string): ExternalAccount | undefined {
   return cliLogin(configDir)?.account;
 }
@@ -220,13 +226,13 @@ function referencedConfigDir(folder: ContainedDirectory, name: string): string {
   return reference.configDir;
 }
 
-/** The files, relative to `authDir`, that the profile's logins derive from beside the login folder: the config of
- *  each login, each reference, and the directories from the home of a referenced login down to it, because a link in
+/** The files, relative to `authDir`, that the profile's logins derive from beside the login folder: the config and
+ *  the setup token of each login, each reference, and the directories from the home of a referenced login down to it, because a link in
  *  place of one of them ends the reference. Throws when the folder or a reference cannot be read. */
 function loginInputs(authDir: string): readonly string[] {
   const root = join(authDir, LOGIN_ACCOUNTS_DIRECTORY);
   const entries = loginFolderEntries(authDir);
-  const paths = entries.filter((entry) => entry.isDirectory()).map(({ name }) => globalConfigPath(join(root, name)));
+  const paths = entries.filter((entry) => entry.isDirectory()).flatMap(({ name }) => [globalConfigPath(join(root, name)), setupTokenPath(join(root, name))]);
   const references = entries.filter(isReference);
   if (references.length > 0) {
     const folder = openExistingContainedDirectory(authDir, [LOGIN_ACCOUNTS_DIRECTORY], { noFollowBase: true });
@@ -294,19 +300,20 @@ function loginLocations(authDir: string, entries: readonly Dirent[], accountHome
   }
 }
 
-/** The profile's own login folders and validated shared login targets, in name order. Reads no token. */
+/** The profile's own login folders and validated shared login targets, in name order. */
 export function loginDirectories(authDir: string, accountHome?: string): readonly string[] {
   return profileLogins(authDir, accountHome).locations.map(({ configDir }) => configDir);
 }
 
-/** Writes references to every Claude login of `sourceProfile` into `destinationProfile`. Reads no token and leaves source logins unchanged. Rejects if a destination reference cannot be created.
+/** Writes references to every login of `sourceProfile` that the engine keeps into `destinationProfile`, and leaves source logins unchanged. A setup token serves only the profile that the person pasted it into. Rejects if a destination reference cannot be created.
  *
  *  @public
  *  `scripts/uat/harness.ts` calls it to give an isolated UAT home the subscription of the profile it clones. Knip does
  *  not trace scripts into the production project, so this export is not dead. */
 export function writeClaudeLoginReferences(sourceProfile: string, destinationProfile: string): void {
   for (const configDir of loginDirectories(sourceProfile)) {
-    if (cliLoginAccount(configDir) === undefined) continue;
+    const account = cliLoginAccount(configDir);
+    if (account === undefined || account.token !== undefined) continue;
     const references = openContainedDirectory(destinationProfile, [LOGIN_ACCOUNTS_DIRECTORY], { privateDirectories: true, noFollowBase: true });
     try {
       if (!references.createExclusive(`${crypto.randomUUID()}${REFERENCE_SUFFIX}`, JSON.stringify({ version: 1, configDir }))) throw new Error("Claude login reference already exists");
@@ -336,9 +343,10 @@ function failureReason(stderr: string): string {
 const SIGN_IN_URL = /https:\/\/\S+/u;
 // oxlint-disable-next-line no-control-regex -- boundary: the CLI's output can carry terminal escape sequences
 const TERMINAL_ESCAPES = /\u001B\[[0-9;?]*[A-Za-z]|\u001B\][^\u0007\u001B]*(?:\u0007|\u001B\\)/gu;
-/** What the CLI writes to stderr for a pasted line that it cannot read as `code#state` (CLI 2.1.295). The CLI then
- *  waits for another line, which a login that asks the person once never sends. */
-const REJECTED_CODE = /^Invalid code\b/u;
+/** What the CLI writes to stderr for a pasted line that it cannot read as `code#state`: a part of the code, a web
+ *  address, or the short code of a verification message (CLI 2.1.332). The CLI then waits for another line, which a
+ *  login that asks the person once never sends. */
+const REJECTED_CODE = /^That(?: doesn't look like the full code|'s a web address| looks like a verification code)\b/u;
 
 /** Calls `onLine` with each line of `stream`, without terminal escape sequences, and returns the stream's last text. */
 async function readText(stream: ReadableStream<Uint8Array> | undefined, onLine?: (line: string) => void): Promise<string> {
@@ -414,11 +422,17 @@ function openHandoff(handoff: BrowserHandoff, openBrowser: ExternalUrlOpener): v
  * the CLI opens no page here and that client opens the printed URL. The URL it prints goes to `onAuthorizeUrl`, and a
  * code that the person pastes goes to the
  * CLI's standard input as `codeLine` writes it: the code is useless without the PKCE verifier that only this CLI
- * holds. Flywheel never sees the token. The person is asked once, so a pasted code that Flywheel or the CLI refuses
- * ends the CLI with the reason, and the CLI never waits for a line that does not come. Resolves when the CLI exits
- * after a login, and rejects when it fails, refuses the code, or the signal ends it.
+ * holds. Flywheel never sees the token of that login. A code goes in once, so a pasted code that Flywheel or the CLI
+ * refuses ends the CLI with the reason, and the CLI never waits for a line that does not come.
+ *
+ * A pasted setup token goes to `takeToken` and never to the CLI. When `takeToken` refuses it, the CLI still waits, so
+ * the person reads why and is asked again. When it takes the token, the CLI has nothing left to do and ends. The end
+ * of the CLI aborts the signal of a `takeToken` that still runs, which then stores nothing.
+ *
+ * Resolves with what the person logged in with, a login that the CLI now holds or a setup token, and rejects when the
+ * CLI fails, refuses the code, or the signal ends it.
  */
-async function runCliLogin(configDir: string, host: EngineHost, ports: ExternalLoginPorts): Promise<void> {
+async function runCliLogin(configDir: string, host: EngineHost, ports: ExternalLoginPorts, takeToken: (token: Redacted.Redacted<string>, signal: AbortSignal) => Promise<void>): Promise<"cli-login" | "setup-token"> {
   const browser = ports.openBrowser === undefined ? undefined : loginBrowser(host, ports.openBrowser);
   const env = {
     ...cliLoginEnvironment({ ...host, configDir }),
@@ -436,22 +450,44 @@ async function runCliLogin(configDir: string, host: EngineHost, ports: ExternalL
     end();
   };
   ports.signal?.addEventListener("abort", end, { once: true });
+  const ended = new AbortController();
+  const stopped = ports.signal === undefined ? ended.signal : AbortSignal.any([ended.signal, ports.signal]);
+  let taking: Promise<string | undefined> | undefined;
+  let tokenTaken = false;
+  /** Asks for the code or a setup token until the person gives one that is not refused. */
+  const askForCode = async (url: string, ask: NonNullable<ExternalLoginPorts["onManualCodeInput"]>): Promise<void> => {
+    for (let tokenRefusal: string | undefined; ;) {
+      const pasted = await ask(tokenRefusal);
+      const token = pastedSetupToken(pasted);
+      if (token === undefined) {
+        const answer = codeLine(Redacted.value(pasted), url);
+        if (answer instanceof Error) {
+          refuse(answer.message);
+          return;
+        }
+        // The pasted code goes to the CLI and nowhere else: it is never logged or kept.
+        owned.stdin?.write(`${answer}\n`);
+        void owned.stdin?.flush();
+        return;
+      }
+      taking = takeToken(token, stopped).then(() => undefined, errorMessage);
+      tokenRefusal = await taking;
+      if (tokenRefusal === undefined) {
+        tokenTaken = true;
+        end();
+        return;
+      }
+      if (stopped.aborted) return;
+    }
+  };
   let reported = false;
   const reportUrl = (line: string): void => {
     const url = SIGN_IN_URL.exec(line)?.[0];
     if (url === undefined || reported) return;
     reported = true;
     ports.onAuthorizeUrl?.({ url });
-    // The pasted code goes to the CLI and nowhere else: it is never logged or kept.
-    void ports.onManualCodeInput?.().then((pasted) => {
-      const answer = codeLine(pasted, url);
-      if (answer instanceof Error) {
-        refuse(answer.message);
-        return;
-      }
-      owned.stdin?.write(`${answer}\n`);
-      void owned.stdin?.flush();
-    }, () => {});
+    // A client that ends its question without an answer leaves the login to the browser.
+    if (ports.onManualCodeInput !== undefined) void askForCode(url, ports.onManualCodeInput).catch(() => {});
   };
   const reportRejection = (line: string): void => {
     const text = line.trim();
@@ -461,8 +497,12 @@ async function runCliLogin(configDir: string, host: EngineHost, ports: ExternalL
     const [, stderr, exit] = await Promise.all([readText(owned.stdout, reportUrl), readText(owned.stderr, reportRejection), owned.exited]);
     if (ports.signal?.aborted) throw new Error("Login cancelled");
     if (refusal !== undefined) throw new Error(refusal);
+    if (tokenTaken) return "setup-token";
     if (exit.code !== 0) throw new Error(`The Claude CLI login did not complete${failureReason(stderr)}`);
+    return "cli-login";
   } finally {
+    ended.abort();
+    await taking;
     stopRelay?.();
     ports.signal?.removeEventListener("abort", end);
     void owned.stdin?.end();
@@ -475,6 +515,8 @@ export interface ClaudeProfile {
   readonly host: EngineHost;
   /** The home whose Flywheel profiles a reference may name; this process's OS account's home when absent. */
   readonly accountHome?: string;
+  /** Asks Claude whether it accepts a setup token, before Flywheel stores it (`checkSetupToken`). */
+  readonly checkToken: (configDir: string, token: Redacted.Redacted<string>, ports: { readonly launcher: LauncherScope; readonly signal: AbortSignal }) => Promise<void>;
   /** Forgets what this process observed about a login that ended (`LoginObservations.forget`). */
   readonly forget: (login: LoginKey) => void;
 }
@@ -505,69 +547,123 @@ function throwFailures(failures: readonly unknown[], summary: string): void {
   if (failures.length > 1) throw new AggregateError(failures, `${failures.length} ${summary}`);
 }
 
+/** Makes the folder of a new login of the profile, when it is not there yet. */
+function makeLoginFolder(authDir: string, configDir: string): void {
+  mkdirSync(configDir, { recursive: true, mode: 0o700 });
+  noteLoginChange(authDir);
+}
+
+/** Throws when the profile already holds `token`, or no longer holds `previous`, the account to log in again. It reads
+ *  the files themselves, because a watch reports a change of another process only later. The account decides, and not
+ *  its folder: a CLI that still waits for its code makes a removed folder again (CLI 2.1.332). */
+function requireStorable({ authDir, accountHome }: ClaudeProfile, token: Redacted.Redacted<string>, previous: ExternalAccount | undefined): void {
+  const { accounts } = readProfileLogins(authDir, accountHome);
+  if (previous !== undefined && !accounts.some(({ accountId }) => accountId === previous.accountId)) {
+    throw new SetupTokenError("account-gone", "This account is no longer in the profile. Nothing was stored. Cancel this login, then add the token as a new account.");
+  }
+  if (accounts.some((account) => account.token !== undefined && Redacted.value(account.token) === Redacted.value(token))) {
+    throw new SetupTokenError("duplicate", "This profile already holds this token. Nothing was stored.");
+  }
+}
+
 /**
- * Logs in with the CLI's own command and returns the account that the CLI then holds. `previous` logs in again in
- * that account's location. Without it, the login uses a new directory of this profile, so the login belongs to
- * this profile alone, even when the person's own `claude` installation or another profile holds the same account.
+ * Stores a setup token that the person pasted as the login in `configDir`, after Claude accepted it. Rejects with the
+ * reason, and stores nothing, when Claude does not accept it and when the profile cannot take it (`requireStorable`).
+ */
+async function takeSetupToken(profile: ClaudeProfile, configDir: string, previous: ExternalAccount | undefined, token: Redacted.Redacted<string>, ports: { readonly launcher: LauncherScope; readonly signal: AbortSignal }): Promise<void> {
+  const record = (outcome: "stored" | SetupTokenError["fault"] | "cancelled" | "failed"): void => {
+    DebugLog.record({ type: "provider.claude_sdk.login.setup_token", payload: { login: basename(configDir), outcome } });
+  };
+  try {
+    requireStorable(profile, token, previous);
+    makeLoginFolder(profile.authDir, configDir);
+    await profile.checkToken(configDir, token, ports);
+    ports.signal.throwIfAborted();
+    // Another sign-in or a Disconnect can have changed the profile during the check.
+    requireStorable(profile, token, previous);
+    writeSetupToken(configDir, token);
+    record("stored");
+  } catch (error) {
+    record(error instanceof SetupTokenError ? error.fault : ports.signal.aborted ? "cancelled" : "failed");
+    throw error;
+  }
+}
+
+/**
+ * Logs in with the CLI's own command, or with a setup token that the person pastes in place of the CLI's code, and
+ * returns the account that the profile then holds. `previous` logs in again in that account's location. Without it, the
+ * login uses a new directory of this profile, so the login belongs to this profile alone, even when the person's own
+ * `claude` installation or another profile holds the same account.
+ *
+ * A setup token does not say whose it is, so in place of a login that the CLI keeps it is an account of its own, in a
+ * new directory, and `previous` then ends as Disconnect would end it. A login that already is a setup token keeps its
+ * directory and its account.
  *
  * One account has one location per profile. A new directory that the login does not leave as a new account is
  * removed: a failed login leaves nothing in it, and a completed login that holds no account, or an account that
  * another location of the profile already holds, logs out first. Without that logout the CLI would keep a stored
  * login that Flywheel never shows and can never end. A login again that leaves `previous`'s location with an account
  * that another location of the profile holds keeps the location that the person just logged in, and retires the
- * other one as Disconnect would end it. It rejects, after it tried every such location, when one of them did not end.
+ * other one as Disconnect would end it. It rejects, after it tried every location that must end, when one of them did
+ * not, and the login that the person just made stays.
  * A login again that leaves `previous`'s location with another account, or with none, forgets `previous`'s login
  * there (`ClaudeProfile.forget`).
  */
 export async function loginClaudeAccount(profile: ClaudeProfile, ports: ExternalLoginPorts, previous?: ExternalAccount): Promise<ClaudeAccount> {
   const { authDir, host } = profile;
   const referencePath = referencePathOf(previous);
-  const configDir = previous?.configDir ?? join(authDir, LOGIN_ACCOUNTS_DIRECTORY, crypto.randomUUID());
+  const newDirectory = join(authDir, LOGIN_ACCOUNTS_DIRECTORY, crypto.randomUUID());
+  const cliDirectory = previous?.configDir ?? newDirectory;
+  const tokenDirectory = previous?.token === undefined ? newDirectory : cliDirectory;
   const created = previous === undefined;
-  if (created) {
-    mkdirSync(configDir, { recursive: true, mode: 0o700 });
-    noteLoginChange(authDir);
-  }
+  if (created) makeLoginFolder(authDir, cliDirectory);
+  let configDir: string | undefined;
   try {
-    await runCliLogin(configDir, host, ports);
-  } catch (error) {
-    if (created) rmSync(configDir, { recursive: true, force: true });
-    throw error;
+    const held = await runCliLogin(cliDirectory, host, ports, (token, signal) => takeSetupToken(profile, tokenDirectory, previous, token, { launcher: ports.launcher, signal }));
+    // The CLI now holds a login of its own there, so a setup token that the location held serves no more.
+    if (held === "cli-login") removeSetupToken(cliDirectory);
+    configDir = held === "cli-login" ? cliDirectory : tokenDirectory;
   } finally {
+    if (configDir !== newDirectory) rmSync(newDirectory, { recursive: true, force: true });
     noteLoginChange(authDir);
     // A shared login changed in the profile that owns it too.
-    if (referencePath !== undefined) noteLoginChange(dirname(dirname(configDir)));
+    if (referencePath !== undefined) noteLoginChange(dirname(dirname(cliDirectory)));
   }
   const account = cliLoginAccount(configDir);
+  /** The account whose login the person replaced with a token in a new directory. */
+  const replaced = configDir === cliDirectory ? undefined : previous;
   // The location no longer holds `previous`'s account, so that login ended here: its question and waiting runs end.
-  if (previous !== undefined && account?.accountId !== previous.accountId) profile.forget({ configDir, accountId: previous.accountId });
-  const location = { configDir, ...(referencePath === undefined ? {} : { referencePath }) };
-  const duplicates = account === undefined ? [] : locationsOf(profile, account.accountId, location);
-  if (account === undefined || (created && duplicates.length > 0)) {
+  if (previous !== undefined && replaced === undefined && account?.accountId !== previous.accountId) profile.forget({ configDir, accountId: previous.accountId });
+  const location = { configDir, ...(referencePath === undefined || replaced !== undefined ? {} : { referencePath }) };
+  const ending = account === undefined ? [] : locationsOf(profile, (replaced ?? account).accountId, location);
+  if (account === undefined || (created && ending.length > 0)) {
     if (created) await endLocation({ configDir }, profile, ports);
     throw new Error(account === undefined ? "The Claude CLI completed its login but holds no account" : `The Claude account ${account.identity} is already added`);
   }
   // Routing serves an account from its first location in name order, so the login completes only when it is the
-  // account's one location. A duplicate that does not end keeps its files for the person's next attempt.
+  // account's one location. A location that does not end keeps its files for the person's next attempt.
   const failures: unknown[] = [];
-  for (const duplicate of duplicates) {
-    const outcome = await endLocation(duplicate, profile, ports).then(() => "retired" as const, (error: unknown) => {
+  for (const old of ending) {
+    const outcome = await endLocation(old, profile, ports).then(() => "retired" as const, (error: unknown) => {
       failures.push(error);
       return "failed" as const;
     });
     DebugLog.record({ type: "provider.claude_sdk.login.retired", payload: {
-      kind: duplicate.referencePath === undefined ? "directory" : "reference", retired: basename(locationPath(duplicate)), kept: basename(locationPath(location)), outcome,
+      kind: old.referencePath === undefined ? "directory" : "reference", retired: basename(locationPath(old)), kept: basename(locationPath(location)), outcome,
     } });
   }
   if (failures.length > 0) {
+    const reasons = failures.map(errorMessage).join("; ");
+    // The same token again is refused as one that the profile holds, so only Disconnect ends the replaced account.
+    if (replaced !== undefined) throw new AggregateError(failures, `This profile now holds ${account.identity}, but the login of ${replaced.identity} did not end (${reasons}). Disconnect ${replaced.identity} to retry.`);
     const others = failures.length === 1 ? "another login of the account in this profile" : `${failures.length} other logins of the account in this profile`;
-    throw new AggregateError(failures, `The Claude CLI logged in to ${account.identity}, but ${others} did not end (${failures.map(errorMessage).join("; ")}). Log in to the account again to retry.`);
+    throw new AggregateError(failures, `The Claude CLI logged in to ${account.identity}, but ${others} did not end (${reasons}). Log in to the account again to retry.`);
   }
   return { ...account, ...location };
 }
 
 /** Ends one location: removes a shared login's reference without running the CLI, or else logs its login out with
- *  the CLI's own command and removes the login's directory, which holds nothing else that Flywheel or the person
+ *  the CLI's own command, unless the login is a setup token, of which the CLI keeps nothing, and removes the login's directory, which holds nothing else that Flywheel or the person
  *  needs. Then it forgets what this process observed about the login, so no waiting request or question of this
  *  profile outlives the location. The login of the same account in another profile, or in the person's own `claude`
  *  installation, has its own directory and keychain item, so it stays. */
@@ -577,9 +673,9 @@ async function endLocation(location: LoginLocation, { authDir, host, forget }: C
   try {
     if (referencePath !== undefined) rmSync(referencePath, { force: true });
     else {
-      const env = cliLoginEnvironment({ ...host, configDir });
-      const result = await runOwnedCommand(ports.launcher, [host.enginePath, "auth", "logout"], { env, cwd: host.temporaryDirectory, timeoutMs: LOGOUT_TIMEOUT_MS, ...(ports.signal === undefined ? {} : { signal: ports.signal }) });
-      if (result.exitCode !== 0) throw new Error(`The Claude CLI logout did not complete${failureReason(result.stderr)}`);
+      if (account?.token === undefined) await logoutCli(configDir, host, ports);
+      // First, so that a folder that cannot go, such as one that a running engine holds open on Windows, keeps no token.
+      else removeSetupToken(configDir);
       rmSync(configDir, { recursive: true, force: true });
     }
   } finally {
@@ -587,6 +683,13 @@ async function endLocation(location: LoginLocation, { authDir, host, forget }: C
     noteLoginChange(authDir);
   }
   if (account !== undefined) forget({ configDir, accountId: account.accountId });
+}
+
+/** Logs out the login that the CLI holds in `configDir`, with the CLI's own command. */
+async function logoutCli(configDir: string, host: EngineHost, ports: LogoutPorts): Promise<void> {
+  const env = cliLoginEnvironment({ ...host, configDir });
+  const result = await runOwnedCommand(ports.launcher, [host.enginePath, "auth", "logout"], { env, cwd: host.temporaryDirectory, timeoutMs: LOGOUT_TIMEOUT_MS, ...(ports.signal === undefined ? {} : { signal: ports.signal }) });
+  if (result.exitCode !== 0) throw new Error(`The Claude CLI logout did not complete${failureReason(result.stderr)}`);
 }
 
 /** Disconnects one account from the profile: ends every location of the profile that holds `accountId`

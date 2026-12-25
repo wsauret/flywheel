@@ -1,5 +1,5 @@
-import type { RuntimeAuthLoginPrompt, RuntimeAuthLoginResult } from "../auth/auth-login-protocol-types.js"
-import type { AuthProviderStatus, RuntimeAuthView } from "../auth/auth-status-protocol-types.js"
+import type { RuntimeAuthLoginPrompt, RuntimeAuthLoginResult, RuntimeAuthLoginToken } from "../auth/auth-login-protocol-types.js"
+import type { AuthProviderAccountStatus, AuthProviderStatus, RuntimeAuthView } from "../auth/auth-status-protocol-types.js"
 
 /** Connecting a provider from a client, step by step.
  *
@@ -28,7 +28,8 @@ export type LoginStep =
   /** The flow asks this before it starts; `auth.login.answer` answers it. */
   | { readonly kind: "prompt"; readonly provider: LoginTarget; readonly operationId: string; readonly prompt: RuntimeAuthLoginPrompt }
   | { readonly kind: "device-code"; readonly provider: LoginTarget; readonly operationId: string; readonly userCode?: string; readonly verificationUri: string }
-  | { readonly kind: "browser"; readonly provider: LoginTarget; readonly operationId: string; readonly authorizeUri: string }
+  /** `token` is present when the field takes a login token too, and `refusal` once the runtime refused one. */
+  | { readonly kind: "browser"; readonly provider: LoginTarget; readonly operationId: string; readonly authorizeUri: string; readonly token?: RuntimeAuthLoginToken; readonly refusal?: NonNullable<RuntimeAuthView["inputRefusal"]> }
   /** The person signed in, and the runtime asks before it stores the account: `auth.login.answer` confirms and
    *  `auth.login.cancel` declines. */
   | { readonly kind: "confirm"; readonly provider: LoginTarget; readonly operationId: string; readonly message: string }
@@ -65,12 +66,28 @@ export function loginOutcome(result: RuntimeAuthLoginResult, provider: LoginTarg
     case "device_code":
       return { kind: "step", step: { kind: "device-code", provider, operationId: result.operationId, ...(result.userCode === undefined ? {} : { userCode: result.userCode }), verificationUri: result.verificationUri } }
     case "browser":
-      return { kind: "step", step: { kind: "browser", provider, operationId: result.operationId, authorizeUri: result.authorizeUri } }
+      return { kind: "step", step: { kind: "browser", provider, operationId: result.operationId, authorizeUri: result.authorizeUri, ...(result.token === undefined ? {} : { token: result.token }) } }
     case "unsupported":
       return { kind: "failed", provider, message: result.detail }
     case "failed":
       return { kind: "failed", provider, message: result.message }
   }
+}
+
+/** Whether `provider` still holds the account that a client acts on, or is still offered when the action names no
+ *  account. A login in progress also passes the ids of the accounts that the provider held when it started: the runtime
+ *  publishes the account that a login stored before the login's end, and that account can take the old one's place. An
+ *  account that was not there at the start is therefore the login's own result, not a change under it. */
+export function holdsTargetAccount(
+  provider: AuthProviderStatus | undefined,
+  target: Partial<Pick<AuthProviderAccountStatus, "instanceId" | "accountCorrelationId">> | undefined,
+  accountIdsAtLogin?: readonly string[],
+): boolean {
+  if (provider === undefined) return false
+  if (target?.instanceId === undefined) return true
+  return provider.accounts.some(({ instanceId, accountCorrelationId }) =>
+    (instanceId === target.instanceId && accountCorrelationId === target.accountCorrelationId)
+    || accountIdsAtLogin?.includes(instanceId) === false)
 }
 
 /** Returns the exact ordered patch that ends a login operation. */
@@ -83,6 +100,14 @@ export function loginSettlement(auth: RuntimeAuthView | undefined, operationId: 
 export function loginConfirmation(auth: RuntimeAuthView | undefined, provider: LoginTarget, operationId: string): Extract<LoginStep, { kind: "confirm" }> | undefined {
   const asked = auth?.confirmation
   return asked?.operationId === operationId ? { kind: "confirm", provider, operationId, message: asked.message } : undefined
+}
+
+/** The browser step with the refusal that the `auth` cursor carries for its login, or undefined when the view refuses
+ *  nothing for it or the step already shows that refusal. The step keeps the refusal, because the next publication of
+ *  the view no longer carries it. */
+export function loginRefusal(auth: RuntimeAuthView | undefined, step: Extract<LoginStep, { kind: "browser" }>): Extract<LoginStep, { kind: "browser" }> | undefined {
+  const refusal = auth?.inputRefusal
+  return refusal?.operationId === step.operationId && refusal.attempt !== step.refusal?.attempt ? { ...step, refusal } : undefined
 }
 
 /** What every client says when the person keeps the free-plan account instead of the paid account that would replace

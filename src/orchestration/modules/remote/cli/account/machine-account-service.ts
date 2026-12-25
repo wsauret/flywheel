@@ -124,7 +124,8 @@ async function openAccount({ directories, launcher: { scope: launcher } }: Machi
       publishProfileNotice: (_profileId, notice) => publish(notice),
       // The view is read again for each answer and notice, and no session here holds an earlier one.
       refresh: async () => {},
-      settleCatalog: createLoginSettlement({ resolveLoginProfile, prepareEligibility, moduleSelection, refreshUsage: async () => {}, admitCredentials: async () => {} }),
+      // Setup only adds accounts, so no login here renews one.
+      settleCatalog: createLoginSettlement({ resolveLoginProfile, prepareEligibility, moduleSelection, renewAccount: () => {}, refreshUsage: async () => {}, admitCredentials: async () => {} }),
     },
     resolveKey, launcher, admit: policy.admit, log,
   })

@@ -48,6 +48,14 @@ export interface RuntimeAuthLoginMutation {
   readonly openBrowser?: true
 }
 
+/** A long-lived login token that the field of a browser step takes in place of the page's code. */
+export interface RuntimeAuthLoginToken {
+  /** The start of every such token, and of no code: a client never shows a text that starts with it. */
+  readonly prefix: string
+  /** The sentence that offers the token, which a client shows beside the field. */
+  readonly hint: string
+}
+
 /** A question a login flow asks before it starts. */
 export interface RuntimeAuthLoginPrompt {
   readonly message: string
@@ -69,8 +77,10 @@ export type RuntimeAuthLoginResult =
   /** The flow waits for the person's answer to this question. */
   | { readonly kind: "prompt"; readonly operationId: string; readonly providerId: string; readonly prompt: RuntimeAuthLoginPrompt }
   /** The page to sign in on. The flow runs on until the callback lands or the
-   *  client supplies the page's code. */
-  | { readonly kind: "browser"; readonly operationId: string; readonly providerId: string; readonly authorizeUri: string }
+   *  client supplies the page's code with `auth.login.complete`, or a login token
+   *  when `token` is present. A refused token leaves the flow open, and the
+   *  `auth` cursor says why (`AuthOperationInputRefusal`). */
+  | { readonly kind: "browser"; readonly operationId: string; readonly providerId: string; readonly authorizeUri: string; readonly token?: RuntimeAuthLoginToken }
   | { readonly kind: "unsupported"; readonly providerId: string; readonly detail: string }
   | { readonly kind: "failed"; readonly providerId: string; readonly operationId?: string; readonly message: string }
 

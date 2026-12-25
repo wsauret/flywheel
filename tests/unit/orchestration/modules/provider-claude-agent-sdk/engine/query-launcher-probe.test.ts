@@ -57,10 +57,13 @@ describe("probing a model's access through the CLI", () => {
     expect(options?.env).toMatchObject({ ...SEPARATED, ANTHROPIC_CUSTOM_MODEL_OPTION: "claude-fable-5-2" });
 
     const refused = countingEngine([REFUSED_LINE], 0);
-    expect(await probeCliModel(refused.config, "claude-fable-5-2", new AbortController().signal, refused.sdkQuery, noLock)).toEqual({ totalTokens: 0, refused: true });
+    expect(await probeCliModel(refused.config, "claude-fable-5-2", new AbortController().signal, refused.sdkQuery, noLock)).toEqual({ totalTokens: 0, refused: true, failedStatus: 404 });
     // A failed count that does not refuse this model, such as a refusal that names another model, refuses nothing.
     const other = countingEngine([REFUSED_LINE.replace("claude-fable-5-2", "claude-opus-5-5"), "[ERROR] countTokens API call failed: 429 {\"type\":\"error\",\"error\":{\"type\":\"rate_limit_error\",\"message\":\"slow down\"}}"], 0);
-    expect(await probeCliModel(other.config, "claude-fable-5-2", new AbortController().signal, other.sdkQuery, noLock)).toEqual({ totalTokens: 0, refused: false });
+    expect(await probeCliModel(other.config, "claude-fable-5-2", new AbortController().signal, other.sdkQuery, noLock)).toEqual({ totalTokens: 0, refused: false, failedStatus: 429 });
+    // A count that got no answer states no status (engine 2.1.332 with a closed port).
+    const unanswered = countingEngine(["[ERROR] countTokens API call failed: Connection error."], 0);
+    expect(await probeCliModel(unanswered.config, "claude-fable-5-2", new AbortController().signal, unanswered.sdkQuery, noLock)).toEqual({ totalTokens: 0, refused: false });
   });
 
   test("an abort before the count answers rejects with its reason and closes the engine without an interrupt, and a clean stop writes no record at the default level", async () => {

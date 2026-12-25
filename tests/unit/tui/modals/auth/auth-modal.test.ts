@@ -27,6 +27,11 @@ async function openCopilotPrompt(modal: ReturnType<typeof createModal>["modal"])
   for (let i = 0; i < 5 && modal.authView().kind !== "login-prompt"; i++) await Bun.sleep(0)
 }
 
+/** A browser login whose field also takes a login token, which only its prefix tells from a code. */
+const TOKEN_LOGIN = { kind: "browser", operationId: "login", providerId: "chatgpt", authorizeUri: "https://auth.example/authorize", token: { prefix: "made-up-", hint: "Paste a made-up token instead." } } as const
+/** The view of {@link TOKEN_LOGIN} while its field is open. */
+const OPEN_FIELD = { kind: "browser-auth", providerId: "chatgpt", label: "ChatGPT Subscription", ownerLabel: "Profile: Default", url: TOKEN_LOGIN.authorizeUri, token: TOKEN_LOGIN.token } as const
+
 describe("useAuthModal", () => {
   beforeEach(clearMocks)
 
@@ -120,6 +125,108 @@ describe("useAuthModal", () => {
       const completion = sent("auth.login.complete")
       expect(completion.map(({ operationId }) => operationId)).toEqual(["chatgpt-operation"])
       expect(completion.map(({ input }) => Redacted.value(input))).toEqual(["code-from-the-page#state"])
+      dispose()
+    })
+  })
+
+  it("hides a login token, reopens the field with each refusal, and connects with the next token in the same login (PI-MODEL-112)", async () => {
+    runtimeLogin.mockResolvedValueOnce(TOKEN_LOGIN)
+    await createRoot(async (dispose) => {
+      const { modal, modals, sent, settle, showToast, refuse } = createModal()
+      modal.openAuthModal()
+      modal.selectProvider(rowIndexOf(modal, "chatgpt"))
+      await flush()
+      expect(modal.authView()).toMatchObject({ kind: "browser-auth", token: TOKEN_LOGIN.token })
+
+      modals.paste(" made-up-first\n")
+      expect(modal.authInputPresentation()).toMatchObject({ value: "*".repeat(14), masked: true })
+      modals.input({ name: "return" })
+      await flush()
+      expect(modal.authView()).toMatchObject({ submitted: true })
+      expect(modal.authInputPresentation().value).toBe("")
+
+      refuse({ kind: "input-refused", operationId: "another-login", providerId: "chatgpt", message: "Not this one.", attempt: 1 })
+      await flush()
+      expect(modal.authView()).toMatchObject({ submitted: true })
+      for (const [attempt, input] of [[1, "made-up-second"], [2, "made-up-third"]] as const) {
+        // The same reason again is a new refusal.
+        refuse({ kind: "input-refused", operationId: "login", providerId: "chatgpt", message: "Claude refused this token.", attempt })
+        await flush()
+        expect(modal.authView()).toEqual({ ...OPEN_FIELD, refusal: "Claude refused this token." })
+        expect(modal.authInputPresentation().value).toBe("")
+        modals.paste(input)
+        modals.input({ name: "return" })
+        await flush()
+        expect(modal.authView()).toMatchObject({ submitted: true })
+      }
+      expect(sent("auth.login.complete").map(({ operationId, input }) => [operationId, Redacted.value(input)])).toEqual([["login", "made-up-first"], ["login", "made-up-second"], ["login", "made-up-third"]])
+      expect(sent("auth.login.cancel")).toEqual([])
+      expect(showToast).not.toHaveBeenCalled()
+
+      settle({ kind: "completed", operationId: "login", providerId: "chatgpt" })
+      await flush()
+      expect(modal.authView().kind).toBe("list")
+      expect(showToast.mock.calls).toEqual([[{ message: "ChatGPT Subscription auth active", variant: "success" }]])
+      dispose()
+    })
+  })
+
+  it("accepts a login that the browser finishes after a refused token, and stops one that the person leaves", async () => {
+    for (const end of ["browser", "escape"] as const) {
+      runtimeLogin.mockResolvedValueOnce(TOKEN_LOGIN)
+      await createRoot(async (dispose) => {
+        const { modal, modals, sent, settle, refuse, showToast } = createModal()
+        modal.openAuthModal()
+        modal.selectProvider(rowIndexOf(modal, "chatgpt"))
+        await flush()
+        modals.paste("made-up-first")
+        modals.input({ name: "return" })
+        await flush()
+        refuse({ kind: "input-refused", operationId: "login", providerId: "chatgpt", message: "Claude refused this token.", attempt: 1 })
+        await flush()
+        modals.paste("made-up-second")
+        if (end === "browser") settle({ kind: "completed", operationId: "login", providerId: "chatgpt" })
+        else modals.input({ name: "escape" })
+        await flush()
+        expect(sent("auth.login.complete")).toHaveLength(1)
+        expect(sent("auth.login.cancel")).toHaveLength(end === "browser" ? 0 : 1)
+        expect(modals.stack).toHaveLength(end === "browser" ? 1 : 0)
+        expect(showToast).toHaveBeenCalledTimes(end === "browser" ? 1 : 0)
+        // The draft of the closed field does not reach the next one.
+        expect(modal.authInputPresentation().value).toBe("")
+        dispose()
+      })
+    }
+  })
+
+  it("shows a code, hides a login token until the field is empty, and hides nothing where a login takes no token", async () => {
+    await createRoot(async (dispose) => {
+      const { modal, modals } = createModal()
+      modal.openAuthModal()
+      const open = async (login: Extract<RuntimeAuthLoginResult, { kind: "browser" }>) => {
+        runtimeLogin.mockResolvedValueOnce(login)
+        modal.openAuthModal()
+        modal.selectProvider(rowIndexOf(modal, "chatgpt"))
+        await flush()
+      }
+      await open(TOKEN_LOGIN)
+      modals.paste("code#state")
+      expect(modal.authInputPresentation()).toEqual({ value: "code#state", cursor: 10, selection: null, preferredVisualColumn: null })
+      modals.input({ name: "u", ctrl: true })
+      modals.paste("made-up-token")
+      expect(modal.authInputPresentation().value).toBe("*".repeat(13))
+      // Without its first character the text no longer starts like a token.
+      modals.input({ name: "home" })
+      modals.input({ name: "delete" })
+      expect(modal.authInputPresentation().value).toBe("*".repeat(12))
+      modals.input({ name: "k", ctrl: true })
+      modals.paste("code")
+      expect(modal.authInputPresentation().value).toBe("code")
+
+      const { token: _token, ...codeOnly } = TOKEN_LOGIN
+      await open(codeOnly)
+      modals.paste("made-up-token")
+      expect(modal.authInputPresentation().value).toBe("made-up-token")
       dispose()
     })
   })

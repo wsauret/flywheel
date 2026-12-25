@@ -339,7 +339,7 @@ describe("MCP modal", () => {
       expect(lines[top]).toBe("u  Use claude.ai connectors  off")
       const empty = lines.indexOf("No MCP servers configured.")
       expect(empty).toBeGreaterThan(top)
-      expect(lines.slice(top + 1, empty - 1).join(" ")).toBe("Adds the connectors of your Claude logins as MCP servers. Connector data goes to whichever model uses their tools.")
+      expect(lines.slice(top + 1, empty - 1).join(" ")).toBe("Adds the connectors of your Claude logins (not setup tokens) as MCP servers. Whichever model uses them gets their data.")
       expect(lines.some((line) => line.includes("u connectors"))).toBe(true)
       const spans = () => rendered.captureSpans().lines.flatMap((line) => line.spans)
       expect(spans().some((span) => span.text.startsWith("u ") && span.fg.equals(colors!.primary))).toBe(true)

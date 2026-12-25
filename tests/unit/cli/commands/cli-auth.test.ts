@@ -71,7 +71,7 @@ const lines: string[] = []
 const errorLines: string[] = []
 let promptAnswer = ""
 let promptAnswers: (string | PromptCancelled)[] = []
-const promptCalls: { readonly question: string; readonly secret: boolean; readonly signal?: AbortSignal }[] = []
+const promptCalls: { readonly question: string; readonly secret: boolean; readonly tokenPrefix?: string; readonly signal?: AbortSignal }[] = []
 const exitCodes: number[] = []
 
 const dependencies: AuthCommandDependencies = {
@@ -85,7 +85,7 @@ const dependencies: AuthCommandDependencies = {
     providerLoginFlow: mockProviderLoginFlow,
   },
   prompt: async (question, options) => {
-    promptCalls.push({ question, secret: options?.secret === true, ...(options?.signal === undefined ? {} : { signal: options.signal }) })
+    promptCalls.push({ question, secret: options?.secret === true, ...(options?.tokenPrefix === undefined ? {} : { tokenPrefix: options.tokenPrefix }), ...(options?.signal === undefined ? {} : { signal: options.signal }) })
     const next = promptAnswers.shift() ?? promptAnswer
     if (next instanceof PromptCancelled) throw next
     return next
@@ -288,7 +288,7 @@ describe("auth cli", () => {
     it("login --chatgpt offers a fallback URL, accepts a pasted code and closes the prompt", async () => {
       mockLoginWithChatGPT.mockImplementationOnce(async (options) => {
         options.onAuthorizeUrl?.({ url: "https://auth.openai.com/authorize?state=test" })
-        expect(await options.onManualCodeInput?.()).toBe("code#state")
+        expect(await options.onManualCodeInput?.()).toEqual(Redacted.make("code#state"))
         return AUTH_CONTEXT
       })
       promptAnswers = ["code#state"]
@@ -308,6 +308,30 @@ describe("auth cli", () => {
       expect(output).toContain("Logged in via ChatGPT Subscription")
       expect(promptCalls.map(({ question }) => question)).toEqual(["Paste the code that the page shows, or finish in the browser: "])
       expect(promptCalls[0]?.signal?.aborted).toBe(true)
+      // A code shows as the person enters it.
+      expect(promptCalls[0]?.secret).toBe(false)
+    })
+
+    it("a login that takes a token offers it, has the prompt hide only a token, and names a refusal before it asks again (PI-MODEL-112)", async () => {
+      const entered: string[] = []
+      mockProviderLoginFlow.mockImplementationOnce(() => ({
+        flow: "browser", token: { prefix: "made-up-", hint: "Paste a made-up token instead." }, reconnect: async () => true,
+        login: async (options) => {
+          options.onAuthorizeUrl?.({ url: "https://example.invalid/authorize" })
+          for (const refusal of [undefined, "The token was refused."]) {
+            const pasted = await options.onManualCodeInput?.(refusal)
+            if (pasted !== undefined) entered.push(Redacted.value(pasted))
+          }
+          return AUTH_CONTEXT
+        },
+      }))
+      promptAnswers = ["made-up-one", "made-up-two"]
+      await auth(["login", "--chatgpt"])
+      expect(entered).toEqual(["made-up-one", "made-up-two"])
+      expect(lines).toContain("Paste a made-up token instead.")
+      expect(errorLines).toEqual(["The token was refused."])
+      expect(promptCalls.map(({ secret, tokenPrefix }) => ({ secret, tokenPrefix }))).toEqual([{ secret: false, tokenPrefix: "made-up-" }, { secret: false, tokenPrefix: "made-up-" }])
+      expect([...lines, ...errorLines].join("\n")).not.toContain("made-up-one")
     })
 
     it("login --chatgpt closes the code prompt before it asks the replace question, and a no keeps the free-plan account (PI-MODEL-069)", async () => {

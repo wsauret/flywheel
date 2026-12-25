@@ -1,6 +1,7 @@
 import { describe, expect, spyOn, test } from "bun:test";
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { Redacted } from "effect";
 import { refusingLauncher } from "../../../../helpers/launcher-fake.js";
 import type { LauncherScope } from "../../../../../src/infra/process-supervisor.js";
 import { isExternalLoginDefinition } from "../../../../../src/infra/providers/auth/provider-account.js";
@@ -35,6 +36,14 @@ function loginDir(home: string): string {
 function writeLogin(home: string, text: string): void {
   mkdirSync(loginDir(home), { recursive: true });
   writeFileSync(join(loginDir(home), ".claude.json"), text);
+}
+
+const TOKEN = "sk-ant-oat01-made-up-1111";
+
+/** Writes a setup token as the login "a" of that home, as Flywheel does after Claude accepted a pasted one. */
+function writeSetupToken(home: string, token = TOKEN): void {
+  mkdirSync(loginDir(home), { recursive: true });
+  writeFileSync(join(loginDir(home), "setup-token.json"), JSON.stringify({ version: 1, token }));
 }
 
 /** The part of the Claude CLI's global config that the usage reader reads. */
@@ -548,6 +557,43 @@ describe("the Agent SDK provider module", () => {
     expect(await usage.read(LOGGED_IN)).toMatchObject({ kind: "success", report: { metrics: [{ metricKey: "five_hour", usedFraction: 0.6 }] } });
   });
 
+  test("asks no CLI about a setup token's usage, which is unknown until a response states it, then stands until its windows reset, and is unknown again for a renewed token", async () => {
+    const usage = usageFixture();
+    writeSetupToken(usage.home);
+    const now = Date.now();
+
+    expect(await usage.read({}, { accountId: "a" })).toMatchObject({ kind: "success", report: { identity: "Setup token ••••1111", providerStatus: "unknown", metrics: [], spendSources: [{ kind: "automatic-billing", enablement: "unknown" }] } });
+
+    usage.readings.record({ configDir: loginDir(usage.home), accountId: "a", token: Redacted.make(TOKEN) }, { fiveHour: { usedFraction: 0.25, resetsAtMs: now + 3_600_000 } }, now - 60 * 60_000);
+    expect(await usage.read({}, { accountId: "a" })).toMatchObject({ kind: "success", report: { observedAtMs: now - 60 * 60_000, providerStatus: "ok", metrics: [{ metricKey: "five_hour", usedFraction: 0.25 }] } });
+
+    // The new token keeps the login's folder and account, but it can belong to another subscription.
+    writeSetupToken(usage.home, "sk-ant-oat01-made-up-2222");
+    expect(await usage.read({}, { accountId: "a" })).toMatchObject({ kind: "success", report: { providerStatus: "unknown", metrics: [] } });
+    expect(usage.asked).toEqual([]);
+  });
+
+  test("its /doctor section names a setup token's file and never the token, and a token file that it cannot read", async () => {
+    const home = temporaryDirectory("claude-sdk-doctor-token-");
+    writeSetupToken(home);
+    const unreadable = join(loginDir(home), "..", "b");
+    mkdirSync(unreadable);
+    writeFileSync(join(unreadable, "setup-token.json"), "{");
+    const module = createClaudeAgentSdkModule({ account: () => ({ home, user: "tester" }), observations: observedLogins({ configDir: loginDir(home), accountId: "a" }) });
+    const health = module.contributions.find((contribution) => contribution.domain === "health")?.value;
+    if (health === undefined || !("check" in health)) throw new Error("the module contributes no health check");
+
+    const { attention, lines } = await health.check({ directories: testDirectories(home), authDirectory: () => join(home, ".flywheel", "auth", "profiles", "default"), runOwnedCommand: undefined });
+
+    expect(attention).toBe(false);
+    expect(lines.slice(1)).toEqual([
+      "Setup token ••••1111: logged in",
+      `Setup token ••••1111 login folder: ${loginDir(home)}. Token store: the setup token file ${join(loginDir(home), "setup-token.json")}. Last request in this process: none yet.`,
+      `Login folder ${unreadable} holds a setup token file that Flywheel cannot read: ${join(unreadable, "setup-token.json")}.`,
+    ]);
+    expect(lines.join("\n")).not.toContain(TOKEN);
+  });
+
   test("a CLI that holds no login reports an expired sign-in, and a reply it cannot read or a CLI it cannot start fails the read", async () => {
     const usage = usageFixture({ loggedIn: false });
     expect((await usage.read(LOGGED_IN)).kind).toBe("expired-auth");
@@ -635,11 +681,11 @@ function usageFixture(initial: CliUsage | Error = { loggedIn: true, reply: { rat
   return {
     home, readings, asked, scopes,
     answer: (next: CliUsage | Error) => { answer = next; },
-    read: (config: CliConfig, options: { readonly launcher?: false } = {}) => {
+    read: (config: CliConfig, options: { readonly launcher?: false; readonly accountId?: string } = {}) => {
       writeLogin(home, JSON.stringify({ projects: {}, ...config }));
       return provider.value.usageReader({
         providerId: "claude_agent_sdk", authDir: join(home, ".flywheel", "auth", "profiles", "default"), signal: new AbortController().signal,
-        account: { instanceId: "uuid-person", identity: "person@example.com", credential: { type: "external", configDir: loginDir(home) } },
+        account: { instanceId: options.accountId ?? "uuid-person", identity: options.accountId === undefined ? "person@example.com" : "Setup token ••••1111", credential: { type: "external", configDir: loginDir(home) } },
         compareAndSetTokens: async () => false,
         ...(options.launcher === false ? {} : { launcher }),
       });

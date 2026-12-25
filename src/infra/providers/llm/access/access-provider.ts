@@ -120,9 +120,11 @@ export interface DeviceCodeLoginPorts extends OAuthLoginPorts {
 
 export interface BrowserLoginPorts extends OAuthLoginPorts {
   readonly onAuthorizeUrl?: (instructions: { readonly url: string }) => void;
-  /** A user-pasted authorization code or redirect URL, raced against the
-   *  callback the browser delivers. */
-  readonly onManualCodeInput?: () => Promise<string>;
+  /** What the person pastes: an authorization code, a redirect URL, or a
+   *  login token (`PastedLoginToken`), raced against the callback the browser
+   *  delivers. A flow asks again after it refused a token, and then `refusal`
+   *  says why, for the client to show beside the field. */
+  readonly onManualCodeInput?: (refusal?: string) => Promise<Redacted.Redacted<string>>;
   readonly loginHint?: string;
 }
 
@@ -132,6 +134,14 @@ export interface BrowserLoginPorts extends OAuthLoginPorts {
 export interface OAuthLoginResult {
   readonly identity?: string;
   readonly credential: RuntimeOAuthCredential;
+}
+
+/** A long-lived token of the provider that a person can paste where a browser login asks for its code. */
+export interface PastedLoginToken {
+  /** The start of every such token, and of no code, so a client can hide the token as the person enters it. */
+  readonly prefix: string;
+  /** The sentence that offers the token, which every client shows beside the field. */
+  readonly hint: string;
 }
 
 /** The flow discriminant states what a client must show, a device code or an
@@ -180,7 +190,7 @@ export type ExternalLoginProblem =
  *  stores the token, and refreshes it. Flywheel finds the program's accounts
  *  and runs the program's own login and logout commands. It never reads,
  *  stores, or sends a token of such a login, except a `tokenLogin` that the
- *  person gives to a headless run.
+ *  person gives to it.
  *  The program's own login outside Flywheel is never one. */
 interface AccessProviderExternalLogin {
   /** The program as a person reads it: the product name of the vendor CLI that owns the login. Each client names it
@@ -215,18 +225,19 @@ interface AccessProviderExternalLogin {
    *  so removing the directory alone would leave a token that no surface can show or end. Rejects after it tried
    *  every login when one of them did not end. */
   readonly logoutProfile: (authDir: string, ports: { readonly launcher: LauncherScope }) => Promise<void>;
-  /** A login that the person made with the program itself as a long-lived token, for a headless run on a machine
-   *  that has no login of the program. A headless auth snapshot carries one or more such tokens, each its own
-   *  account of the run, and the run gives each only to the program. Absent, a snapshot carries nothing for the
-   *  provider. */
+  /** A login that the person made with the program itself as a long-lived token. The person can paste it where
+   *  `login` asks for a code, which keeps it as an account of the profile (`ExternalAccount.token`). For a headless
+   *  run on a machine that has no login of the program, a headless auth snapshot carries one or more such tokens, each
+   *  its own account of the run. Only the program receives a token. Absent, `login` takes no token and a snapshot
+   *  carries nothing for the provider. */
   readonly tokenLogin?: ExternalTokenLogin;
 }
 
 /** How a provider takes a token login (`AccessProviderExternalLogin.tokenLogin`). */
-export interface ExternalTokenLogin {
+export interface ExternalTokenLogin extends PastedLoginToken {
   /** The host environment variable from which `flywheel headless snapshot-auth` reads the tokens, one per line. */
   readonly hostVariable: string;
-  /** The account as a person reads it. The program states no account for a token. */
+  /** A headless run's account as a person reads it. The program states no account for a token. */
   readonly identity: string;
   /** Makes a new private directory in which the program keeps its state for the token whose fingerprint is
    *  `fingerprint`. The directory holds no token, and the run removes it when it ends. */

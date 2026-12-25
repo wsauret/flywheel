@@ -39,7 +39,7 @@ import { createUsageAuthority, type UsageAuthority } from "../../infra/providers
 import type { SubscriptionUsageSnapshot } from "../../infra/providers/llm/usage/subscription-usage-store-codec.js";
 import { keptFreePlanMessage } from "../../protocol/client/auth-login.js";
 import { errorMessage } from "../../infra/diagnostics/error-message.js";
-import { apiKeyRejectionReason, type AccessProviderDefinition, type BrowserLoginPorts, type DeviceCodeLoginPorts, type ExternalLoginDefinition, type OAuthLoginResult } from "../../infra/providers/llm/access/access-provider.js";
+import { apiKeyRejectionReason, type AccessProviderDefinition, type BrowserLoginPorts, type DeviceCodeLoginPorts, type ExternalLoginDefinition, type OAuthLoginResult, type PastedLoginToken } from "../../infra/providers/llm/access/access-provider.js";
 import type { LauncherScope } from "../../infra/process-supervisor.js";
 import { Log } from "../../infra/diagnostics/log.js";
 import { customProviderById, customProviderRejections, type CustomProviderRejection } from "../../infra/providers/llm/custom-provider-registry.js";
@@ -80,8 +80,13 @@ export class LoginRefusedError extends Error {
   readonly _tag = "LoginRefusedError" as const;
 }
 
+/** The account that a login leaves. With `renewedToken`, it is the account that the person logged in again, and a new
+ *  pasted token took the place of the token that it held, so what the provider refused under the old token no longer
+ *  concerns it. */
+export type SettledLogin = AccessProviderAccountIdentity & { readonly renewedToken?: true };
+
 /** Completes provider catalog reconciliation after a credential commit. */
-export type AuthCatalogSettlement = (account: AccessProviderAccountIdentity, authDirectory: string, signal?: AbortSignal) => Promise<void>;
+export type AuthCatalogSettlement = (account: SettledLogin, authDirectory: string, signal?: AbortSignal) => Promise<void>;
 
 class AuthSettlementConflictError extends Error {
   constructor(options: { readonly cause: unknown }) {
@@ -289,7 +294,8 @@ export interface ProviderAccountPorts {
 /** The definition whose OAuth flow a client drives, with the ports that flow declares. */
 export type ProviderOAuthLogin =
   | { readonly flow: "device-code"; readonly login: (options: OAuthLoginOptions & DeviceCodeLoginPorts) => Promise<AuthContext>; readonly reconnect: (instanceId: string, options: OAuthLoginOptions & DeviceCodeLoginPorts) => Promise<boolean> }
-  | { readonly flow: "browser"; readonly login: (options: OAuthLoginOptions & BrowserLoginPorts) => Promise<AuthContext>; readonly reconnect: (instanceId: string, options: OAuthLoginOptions & BrowserLoginPorts) => Promise<boolean> };
+  /** `token` is present when the flow takes a login token where it asks for a code. */
+  | { readonly flow: "browser"; readonly token?: PastedLoginToken; readonly login: (options: OAuthLoginOptions & BrowserLoginPorts) => Promise<AuthContext>; readonly reconnect: (instanceId: string, options: OAuthLoginOptions & BrowserLoginPorts) => Promise<boolean> };
 
 type OAuthDefinition = AccessProviderDefinition & { readonly auth: { readonly kind: "oauth" } };
 
@@ -475,7 +481,9 @@ async function loginWithExternal(definition: ExternalLoginDefinition, options: O
   if (!previous) await adoptDefaultsBeforeLogin(options.authDir, options.writeAccess);
   const account = await definition.auth.login(options.authDir, options, previous);
   if (options.signal?.aborted) throw new Error("Login cancelled");
-  await options.settle({ kind: "subscription", providerId: definition.id, instanceId: account.accountId }, options.authDir, options.signal);
+  // A login never takes a token that the profile already holds, so a kept account with a token holds a new one.
+  const renewedToken = account.token !== undefined && account.accountId === previous?.accountId;
+  await options.settle({ kind: "subscription", providerId: definition.id, instanceId: account.accountId, ...(renewedToken ? { renewedToken } : {}) }, options.authDir, options.signal);
   return freshContext(options.authDir, options.resolveKey);
 }
 
@@ -491,8 +499,10 @@ export function providerLoginFlow(providerId: string, providers: readonly LoginP
   if (provider === undefined) return undefined;
   const { definition, usageReader } = provider;
   if (isExternalLoginDefinition(definition)) {
+    const { tokenLogin } = definition.auth;
     return {
       flow: "browser",
+      ...(tokenLogin === undefined ? {} : { token: { prefix: tokenLogin.prefix, hint: tokenLogin.hint } }),
       login: (options) => loginWithExternal(definition, options),
       reconnect: async (instanceId, options) => {
         await loginWithExternal(definition, options, instanceId);

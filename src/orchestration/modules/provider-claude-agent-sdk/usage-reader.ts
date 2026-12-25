@@ -50,7 +50,8 @@ async function askCliIn(launcher: LauncherScope | undefined, context: Subscripti
  * The usage reader of the Claude accounts, which needs no Claude token. Its meters are the account's five-hour and
  * all-models seven-day plan windows, and the seven-day window of each model that has one. While the account serves
  * requests in this process, the windows come from the latest rate-limit report of its CLI (`UsageReadings`), so no
- * check starts a CLI; otherwise the reader asks the CLI that holds the login. The account's automatic-billing source
+ * check starts a CLI; otherwise the reader asks the CLI that holds the login. A setup token can only make model
+ * requests, so no CLI can read its usage: its last report stands, and without one, as after a renewal, its usage is unknown. The account's automatic-billing source
  * states whether Claude extra usage can bill it, from the CLI's token-free config, so the paid-use question can ask
  * about it (PI-MODEL-018) and the walk admits the account's paid route only after the person allows it. A login that
  * now holds another account states nothing about this one.
@@ -62,9 +63,11 @@ export function claudeUsageReader(seams: ClaudeAgentSdkSeams): SubscriptionUsage
     const configDir = account.credential.configDir;
     const login = cliLogin(configDir);
     if (login?.account.accountId !== account.instanceId) return { kind: "identity-unavailable" };
-    const read = processUsageReadings.recent({ configDir, accountId: account.instanceId }, Date.now()) ?? await askCli(context, seams);
+    const holder = { configDir, accountId: account.instanceId, token: login.account.token };
+    const read = login.account.token === undefined ? processUsageReadings.recent(holder, Date.now()) ?? await askCli(context, seams)
+      : processUsageReadings.latest(holder, Date.now()) ?? { windows: undefined, observedAtMs: Date.now() };
     if ("kind" in read) return read;
-    const plan = login.account.plan ?? observationsOf(seams).plan({ configDir, accountId: account.instanceId });
+    const plan = login.account.plan ?? observationsOf(seams).plan(holder);
     return { kind: "success", report: normalizeSubscriptionUsageReport({
       providerId, instanceId: account.instanceId, identity: account.identity, providerStatus: read.windows === undefined ? "unknown" : "ok", observedAtMs: read.observedAtMs,
       ...(plan === undefined ? {} : { plan }),

@@ -73,6 +73,9 @@ export interface QueryIdentity {
    *  the conversation, where native copies only the request's effort (`withPerTurnEffort`), so every turn of a query
    *  must run at one effort. */
   readonly effort: EffortLevel | undefined;
+  /** Which setup token the query's engine runs on (`tokenFingerprint`), absent for a login that the engine keeps. The
+   *  engine reads the token only at its start, so a token that the person renewed needs a new engine. */
+  readonly loginGeneration?: string;
 }
 
 /** A request reduced to what the CLI holds. */
@@ -97,10 +100,11 @@ export function isReminder(origin: BlockOrigin): boolean {
  * of each reminder. `origins` (`PreparedAnthropicRequest.origins`) decides which blocks are reminders, and only an
  * environment reminder sets the working directory, so a person's text with a reminder's bytes stays the person's text
  * (ARCH-PROVIDERS-067). `directory` is the working directory of a request without such a reminder, as a script's
- * model call is. The shared projection already sends each run of user messages as one message. The function
+ * model call is. `loginGeneration` is the identity's; a hosted agent gives none, because its host's place names it
+ * (`HostPlace.loginGeneration`). The shared projection already sends each run of user messages as one message. The function
  * throws a typed validation error for a request that the bridge cannot represent.
  */
-export function cliView(request: BridgeRequest, origins: BlockOrigins, directory: string): CliView {
+export function cliView(request: BridgeRequest, origins: BlockOrigins, directory: string, loginGeneration?: string): CliView {
   if (request.stop_sequences !== undefined && request.stop_sequences.length > 0) throw invalid("the CLI cannot send stop sequences");
   const messages: CliMessage[] = [];
   const reminders: PlacedReminder[] = [];
@@ -155,6 +159,7 @@ export function cliView(request: BridgeRequest, origins: BlockOrigins, directory
       eagerInputStreaming: tools.length > 0 && eager === tools.length,
       promptCaching: markedBlock || [...system, ...tools].some(marked),
       effort: request.output_config?.effort ?? undefined,
+      ...(loginGeneration === undefined ? {} : { loginGeneration }),
     },
   };
 }
@@ -181,7 +186,7 @@ export function sameCliValue(left: unknown, right: unknown): boolean {
 
 /** The first identity field that differs, or undefined when one query serves both. */
 export function identityDifference(held: QueryIdentity, requested: QueryIdentity): keyof QueryIdentity | undefined {
-  const fields: readonly (keyof QueryIdentity)[] = ["systemPrompt", "tools", "thinking", "toolChoice", "maxTokens", "extraBody", "cwd", "eagerInputStreaming", "promptCaching", "effort"];
+  const fields: readonly (keyof QueryIdentity)[] = ["systemPrompt", "tools", "thinking", "toolChoice", "maxTokens", "extraBody", "cwd", "eagerInputStreaming", "promptCaching", "effort", "loginGeneration"];
   return fields.find((field) => !sameCliValue(held[field], requested[field]));
 }
 

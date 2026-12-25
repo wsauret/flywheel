@@ -1,13 +1,11 @@
 import { describe, expect, spyOn, test } from "bun:test";
-import type { FileSink } from "bun";
+import { Redacted } from "effect";
 import * as fs from "node:fs";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { writeBrowserHandoff } from "../../../../../../src/infra/platform/browser-handoff.js";
 import { BROWSER_HANDOFF_VARIABLE } from "../../../../../../src/infra/platform/executable-roles.js";
 import type { ExternalLoginPorts } from "../../../../../../src/infra/providers/llm/access/access-provider.js";
 import type { OsAccount } from "../../../../../../src/infra/platform/os-account.js";
-import type { OwnedProcess, OwnedProcessExit } from "../../../../../../src/infra/supervision/launch/owned-subprocess.js";
 import type { LauncherScope } from "../../../../../../src/infra/process-supervisor.js";
 import { cliLogin, cliLoginAccount, loginClaudeAccount, loginDirectories, logoutClaudeAccount, logoutProfileClaudeAccounts, profileClaudeAccounts, type ClaudeProfile } from "../../../../../../src/orchestration/modules/provider-claude-agent-sdk/login/cli-login.js";
 import type { LoginKey } from "../../../../../../src/orchestration/modules/provider-claude-agent-sdk/login-observations.js";
@@ -18,127 +16,14 @@ import type { EngineHost } from "../../../../../../src/infra/providers/claude-en
 import { DebugLog } from "../../../../../../src/infra/diagnostics/debug-log.js";
 import { Log } from "../../../../../../src/infra/diagnostics/log.js";
 import { LOGIN_ACCOUNTS_DIRECTORY } from "../../../../../../src/orchestration/modules/provider-claude-agent-sdk/names.js";
+import { AUTHORIZE_URL, CLI, cliLoginFixtures, fakeCli, FLYWHEEL_EXECUTABLE, loginFailure, STATE, writeLogin } from "./_cli-login-fixtures.js";
 
 const temporaryDirectory = temporaryDirectories();
-const CLI = "/scratch/bin/claude";
-const STATE = "abc";
-const AUTHORIZE_URL = `https://claude.com/cai/oauth/authorize?code=true&state=${STATE}`;
-const FLYWHEEL_EXECUTABLE = "C:\\Flywheel\\flywheel.exe";
-
-/** The engine host of one test: the fake engine, the test's account, no host variables, and a private directory
- *  that the login and logout commands run in. */
-function engineHost(account: OsAccount): EngineHost {
-  return { enginePath: CLI, account, platform: "linux", hostEnvironment: {}, timeZone: "UTC", temporaryDirectory: temporaryDirectory("claude-login-tmp-") };
-}
-
-/** The profile in `authDir` of `account`'s Flywheel home, which adds each login that ends to `forgotten`. */
-function profile(authDir: string, account: OsAccount, forgotten: LoginKey[] = []): ClaudeProfile {
-  return { authDir, host: engineHost(account), accountHome: account.home, forget: (login) => { forgotten.push(login); } };
-}
-
-/** Writes the CLI's global config for a login, as the CLI does: a token-free `oauthAccount` beside other state. */
-// oxlint-disable-next-line anti-slop/no-unknown-parameters -- boundary: the oauthAccount that the Claude CLI writes, in any shape
-function writeLogin(path: string, oauthAccount: unknown): void {
-  mkdirSync(join(path, ".."), { recursive: true });
-  writeFileSync(path, JSON.stringify({ numStartups: 3, projects: {}, oauthAccount }));
-}
-
-/** A scratch OS account whose own `claude` is logged in, and the auth directories of two profiles in its Flywheel
- *  home. Flywheel never reads, lists, or changes that login. */
-function place() {
-  const home = temporaryDirectory("claude-cli-login-");
-  writeLogin(join(home, ".claude.json"), { accountUuid: "uuid-person", emailAddress: "person@example.com" });
-  const profiles = join(home, ".flywheel", "auth", "profiles");
-  return { account: { home, user: "tester" } satisfies OsAccount, authDir: join(profiles, "default"), otherAuthDir: join(profiles, "work") };
-}
+const { engineHost, place, profile } = cliLoginFixtures(temporaryDirectory);
 
 /** The global config of the person's own `claude`, which every test leaves as it was. */
 function ownClaudeConfig(account: OsAccount): string {
   return readFileSync(join(account.home, ".claude.json"), "utf8");
-}
-
-function stream() {
-  let controller!: ReadableStreamDefaultController<Uint8Array>;
-  const readable = new ReadableStream<Uint8Array>({ start(handle) { controller = handle; } });
-  return { readable, write: (text: string) => controller.enqueue(new TextEncoder().encode(text)), close: () => controller.close() };
-}
-
-interface FakeCliRun {
-  readonly command: readonly string[];
-  readonly env: { readonly [name: string]: string | undefined };
-}
-
-/**
- * A launcher that plays the CLI's `auth login`: like CLI 2.1.332, it prints the manual URL on its own line after
- * "visit:", waits for a pasted `code#state` line on stdin, then writes `onCode`'s login into the global config of the
- * directory it was started on and exits 0, or prints a failure to stderr and exits 1 when `onCode` returns a failure.
- * Like CLI 2.1.295, it reads every line of its piped stdin, and a line that is not `code#state` gets "Invalid code" on
- * stderr while the CLI waits on for another line. Like CLI 2.1.332, a login runs a `BROWSER` path with the URL as its
- * one argument and the CLI's environment; Flywheel's executable as `BROWSER` is the browser handoff helper. `auth
- * logout` exits with `logoutCode`.
- */
-function fakeCli(account: OsAccount, onCode: (code: string) => { readonly oauthAccount: unknown } | { readonly failure: string }, logoutCode = 0) {
-  const runs: FakeCliRun[] = [];
-  const pasted: string[] = [];
-  let terminated = 0;
-  const launcher: LauncherScope = {
-    spawnOwned: async (command, options) => {
-      const env = options?.env ?? {};
-      runs.push({ command, env });
-      const stdout = stream();
-      const stderr = stream();
-      const exit = Promise.withResolvers<OwnedProcessExit>();
-      const finish = (code: number): void => {
-        stdout.close();
-        stderr.close();
-        exit.resolve({ code, signal: null, statusOf: "payload", ownership: "surrendered" });
-      };
-      const configPath = env.CLAUDE_CONFIG_DIR === undefined ? join(account.home, ".claude.json") : join(env.CLAUDE_CONFIG_DIR, ".claude.json");
-      const stdin: FileSink = {
-        write: (chunk) => {
-          const line = (typeof chunk === "string" ? chunk : new TextDecoder().decode(chunk)).trim();
-          pasted.push(line);
-          const [code, state] = line.split("#");
-          if (!code || !state) {
-            stderr.write("Invalid code. Please make sure the full code was copied.\n");
-            return 0;
-          }
-          const outcome = onCode(line);
-          if ("failure" in outcome) {
-            stderr.write(`Login failed: ${outcome.failure}\n`);
-            finish(1);
-          } else {
-            writeLogin(configPath, outcome.oauthAccount);
-            stdout.write("Login successful.\n");
-            finish(0);
-          }
-          return 0;
-        },
-        flush: () => 0,
-        end: () => 0,
-        start: () => {},
-        ref: () => {},
-        unref: () => {},
-      };
-      if (command[2] === "logout") queueMicrotask(() => finish(logoutCode));
-      else {
-        if (env.BROWSER === FLYWHEEL_EXECUTABLE) writeBrowserHandoff([env.BROWSER, AUTHORIZE_URL], env);
-        stdout.write("Opening browser to sign in…\n");
-        stdout.write("If the browser didn't open, visit:\n");
-        stdout.write(`\u001B[1m${AUTHORIZE_URL}\u001B[22m\n`);
-        stdout.write("Paste code here if prompted > ");
-      }
-      const owned: OwnedProcess = {
-        pid: 4242, token: "token", stdin, stdout: stdout.readable, stderr: stderr.readable, exited: exit.promise,
-        terminate: async () => { terminated += 1; finish(143); return await exit.promise; },
-      };
-      return owned;
-    },
-    adoptOwned: () => Promise.reject(new Error("no adoption")),
-    open: () => launcher,
-    close: async () => ({ settled: true }),
-  };
-  return { launcher, runs, pasted, terminated: () => terminated };
 }
 
 /** Login ports whose person pastes `code` once the CLI's URL is shown. */
@@ -148,7 +33,7 @@ function ports(launcher: LauncherScope, code = `pasted-code#${STATE}`) {
     launcher,
     openBrowser: async () => true,
     onAuthorizeUrl: ({ url }) => { urls.push(url); },
-    onManualCodeInput: async () => `  ${code}\n`,
+    onManualCodeInput: async () => Redacted.make(`  ${code}\n`),
   };
   return { loginPorts, urls };
 }
@@ -409,7 +294,7 @@ describe("the Claude CLI's logins", () => {
           // The person pastes the code from the page that the browser opened.
           onManualCodeInput: async () => {
             await browserOpened.promise;
-            return `pasted-code#${STATE}`;
+            return Redacted.make(`pasted-code#${STATE}`);
           },
         });
 
@@ -469,14 +354,18 @@ describe("the Claude CLI's logins", () => {
     expect(readdirSync(join(authDir, LOGIN_ACCOUNTS_DIRECTORY))).toEqual([]);
   });
 
-  test("a code that the CLI rejects ends the CLI and the login with the CLI's reason, and leaves no directory behind", async () => {
+  // The three texts of CLI 2.1.332, observed on its stderr while it waited on.
+  test.each([
+    "That doesn't look like the full code. Copy all of it, including the # in the middle.",
+    "That's a web address, not the code. If it's a sign-in link, open it in your browser. If the last page shows a code, paste it here.",
+    "That looks like a verification code. Enter it in your browser, on the page that asks for it. If a page then shows a longer code, paste it here.",
+  ])("a paste that the CLI rejects ends the CLI and the login with the CLI's reason, and leaves no directory behind: %s", async (refusal) => {
     const { account, authDir } = place();
-    const cli = fakeCli(account, () => ({ oauthAccount: { accountUuid: "uuid-person" } }));
+    const cli = fakeCli(account, () => ({ refusal }));
 
-    await expect(loginClaudeAccount(profile(authDir, account), ports(cli.launcher, " ").loginPorts))
-      .rejects.toThrow("The Claude CLI did not accept the pasted code: Invalid code. Please make sure the full code was copied.");
+    expect(await loginFailure(loginClaudeAccount(profile(authDir, account), ports(cli.launcher).loginPorts)))
+      .toBe(`The Claude CLI did not accept the pasted code: ${refusal}`);
 
-    expect(cli.pasted).toEqual([`#${STATE}`]);
     expect(cli.terminated()).toBe(1);
     expect(readdirSync(join(authDir, LOGIN_ACCOUNTS_DIRECTORY))).toEqual([]);
   });
@@ -516,7 +405,7 @@ describe("the Claude CLI's logins", () => {
       signal: controller.signal,
       openBrowser: async () => true,
       onAuthorizeUrl: () => controller.abort(),
-      onManualCodeInput: () => new Promise<string>(() => {}),
+      onManualCodeInput: () => new Promise(() => {}),
     };
 
     await expect(loginClaudeAccount(profile(authDir, account), loginPorts)).rejects.toThrow("Login cancelled");

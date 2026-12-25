@@ -218,10 +218,11 @@ function storedInstances(value: AuthStore[string] | undefined, kind: Credential[
 
 /** The program owns an external login's token and its refreshes, so the
  *  account is its own lineage: what a catalog proved for the account stays
- *  the account's across every token the program holds for it. */
+ *  the account's across every token that serves it, a token that the person
+ *  pasted included. */
 function externalInstances(accounts: readonly ExternalAccount[]): readonly CapturedSubscriptionCredential[] {
-  return accounts.map(({ accountId, identity, configDir, billing }) => Object.freeze({
-    instanceId: accountId, identity, lineageId: accountId, ...(billing === undefined ? {} : { billing }), credential: Object.freeze({ type: "external", configDir }),
+  return accounts.map(({ accountId, identity, configDir, token, billing }) => Object.freeze({
+    instanceId: accountId, identity, lineageId: accountId, ...(billing === undefined ? {} : { billing }), credential: Object.freeze({ type: "external", configDir, ...(token === undefined ? {} : { token }) }),
   }));
 }
 

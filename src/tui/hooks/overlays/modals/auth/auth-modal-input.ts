@@ -1,4 +1,5 @@
-import { createControlledTextEditor, SINGLE_LINE_TEXT_ENTRY_POLICY, type ControlledTextEditor, type TextEditorPresentation } from "../../../../terminal/keymap/text-entry.js"
+import { createMemo } from "solid-js"
+import { createControlledTextEditor, maskedPresentation, SINGLE_LINE_TEXT_ENTRY_POLICY, type ControlledTextEditor, type TextEditorPresentation } from "../../../../terminal/keymap/text-entry.js"
 import type { ListModalKeyEvent } from "../../../../components/modal/select/modal-list-keys.js"
 import type { AuthView } from "../../../../modals/auth/auth-modal-options.js"
 
@@ -130,10 +131,20 @@ export function createAuthModalInput(deps: AuthModalInputDeps) {
     editor?.handlePaste(text)
   }
 
+  /** Whether the code field holds a login token. The text stays hidden until the field is empty, so an edit at the
+   *  start of a token does not show the rest of it. */
+  const holdsLoginToken = createMemo<boolean>((held) => {
+    const view = deps.view()
+    const { text } = deps.draft()
+    if (view.kind !== "browser-auth" || view.token === undefined || text === "") return false
+    return held || text.replace(/\s+/gu, "").includes(view.token.prefix)
+  }, false)
+
+  /** The field that the view shows, with a mark for each character of a secret. */
   function presentation(): TextEditorPresentation {
     const view = deps.view()
-    const editor = textEditorOf(view)
-    return editor?.presentation() ?? { value: "", cursor: 0, selection: null, preferredVisualColumn: null }
+    const shown = textEditorOf(view)?.presentation() ?? { value: "", cursor: 0, selection: null, preferredVisualColumn: null }
+    return view.kind === "api-key-input" || holdsLoginToken() ? maskedPresentation(shown) : shown
   }
 
   function prepare(): void {

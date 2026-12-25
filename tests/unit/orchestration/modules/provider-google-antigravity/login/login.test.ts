@@ -1,3 +1,4 @@
+import { Redacted } from "effect"
 import { describe, expect, spyOn, test } from "bun:test"
 import * as fs from "node:fs"
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
@@ -191,7 +192,7 @@ describe("a Google Antigravity login", () => {
       return await work()
     }
     const shown = Promise.withResolvers<void>()
-    const code = Promise.withResolvers<string>()
+    const code = Promise.withResolvers<Redacted.Redacted<string>>()
     const waiting = pastePorts(agy.launcher, GOOD_CODE, { onAuthorizeUrl: () => { shown.resolve() }, onManualCodeInput: () => code.promise })
 
     const reconnect = loginAntigravityAccount(profile(authDir, engineHost(home), undefined, withLoginReleased), waiting.ports, account)
@@ -203,7 +204,7 @@ describe("a Google Antigravity login", () => {
     await Bun.sleep(30)
     expect(seen).toEqual([])
 
-    code.resolve(`${GOOD_CODE}\n`)
+    code.resolve(Redacted.make(`${GOOD_CODE}\n`))
     expect(await reconnect).toEqual(account)
     await shared
     const after = readFileSync(recordPath, "utf8")

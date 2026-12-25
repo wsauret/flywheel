@@ -128,6 +128,40 @@ describe("auth modal profile capture", () => {
     })
   })
 
+  it("finishes a login that puts another account in the place of the one that logs in again", async () => {
+    await createRoot(async (dispose) => {
+      const holding = (id: string): RuntimeAuthView => {
+        setAuthStatuses({ providerId: "chatgpt", source: "oauth", accounts: [
+          { instanceId: id, accountCorrelationId: `Personal-${id}`, identity: `${id}@example.com`, displayLabel: id, expired: false, source: "oauth" },
+        ] })
+        const providers = currentAuthStatuses()
+        return { ...auth("Personal"), providers }
+      }
+      const before = holding("old")
+      const after = holding("new")
+      const [published, publish] = createSignal(before)
+      const { modal, modals, sent, showToast } = createModal("default", published)
+      modal.openAuthModal()
+      modal.selectProvider(rowIndexOf(modal, "chatgpt"))
+      modals.input({ name: "r" })
+      await flush()
+      expect(sent("auth.login")).toEqual([expect.objectContaining({ providerId: "chatgpt", instanceId: "old" })])
+      modals.paste("page-code")
+      modals.input({ name: "return" })
+      await flush()
+      // The runtime publishes the stored account before the login's end.
+      publish(after)
+      await flush()
+      expect(modal.authView()).toMatchObject({ kind: "browser-auth", submitted: true })
+      publish({ ...after, settlement: { kind: "completed", operationId: "chatgpt-operation", providerId: "chatgpt" } })
+      await flush()
+      expect(sent("auth.login.cancel")).toEqual([])
+      expect(showToast.mock.calls).toEqual([[{ message: "ChatGPT Subscription auth active", variant: "success" }]])
+      expect(modal.authView().kind).toBe("list")
+      dispose()
+    })
+  })
+
   it("opens the profile picker without cycling or changing scope", () => {
     createRoot((dispose) => {
       const openProfileSwitcher = mock(() => {})

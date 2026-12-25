@@ -152,11 +152,13 @@ export interface TextEditorPresentation {
   cursor: number
   selection: TextEntrySelection | null
   preferredVisualColumn: number | null
+  /** `value` holds marks in place of a secret's characters. */
+  masked?: true
 }
 
 /** A secret's field as a view shows it: one mark for each character, at the same cursor and selection. */
 export function maskedPresentation(presentation: TextEditorPresentation): TextEditorPresentation {
-  return { ...presentation, value: "*".repeat(presentation.value.length) }
+  return { ...presentation, value: "*".repeat(presentation.value.length), masked: true }
 }
 
 type TextEditorResult = "handled" | "submit" | "cancel" | "unhandled"

@@ -16,6 +16,8 @@ export const LOGIN_PROGRAM_LABEL = "Claude Code";
 /** The engine's documented variable for a long-lived token that `claude setup-token` makes. The snapshot export reads
  *  the token from it, and only the engine receives it under this name. */
 export const TOKEN_LOGIN_VARIABLE = "CLAUDE_CODE_OAUTH_TOKEN";
+/** The start of every token that `claude setup-token` prints. No code of the sign-in page starts with it. */
+export const SETUP_TOKEN_PREFIX = "sk-ant-oat";
 /** The directory, in an auth profile's directory, that holds the config directory of each Claude account of that
  *  profile. Each login has its own directory, so the CLI keeps a separate login, and a separate keychain item, for
  *  each. The CLI's default directory, which the person's own `claude` installation uses, is never one of them. The
@@ -30,6 +32,11 @@ export function globalConfigPath(configDir: string): string {
 /** The engine's plaintext token store in a login's config directory, which it uses where no OS store serves it. */
 export function credentialsFilePath(configDir: string): string {
   return join(configDir, ".credentials.json");
+}
+/** The setup token of a login in its config directory, which Flywheel writes when the person pastes one
+ *  (login/setup-token.ts). The engine never reads this file: it gets the token as `TOKEN_LOGIN_VARIABLE`. */
+export function setupTokenPath(configDir: string): string {
+  return join(configDir, "setup-token.json");
 }
 /** The file the CLI holds while it refreshes the login's token. A CLI that is
  *  signalled or loses its stdin while the file exists can exit before the

@@ -1,5 +1,4 @@
 import { Array as Arr, Redacted, Schema } from "effect"
-import { createHash } from "node:crypto"
 import { closeSync, constants, fchmodSync, fstatSync, lstatSync, openSync, readFileSync, rmSync, type Stats, unlinkSync, writeFileSync } from "node:fs"
 import { basename, dirname, isAbsolute } from "node:path"
 import { windowsDirectoryIsOwnerOnly } from "../../../../infra/platform/files/windows/windows-private-directory-acl.js"
@@ -17,6 +16,7 @@ import { Log } from "../../../../infra/diagnostics/log.js"
 import { AuthProfileManager } from "../../../auth/auth-profile-manager.js"
 import { installedCredentialProviderIds } from "../../../module-contract/module-composition.js"
 import { credentialIdOf, type AccessProviderAccountIdentity, accessProviderAccountKey } from "../../../../infra/providers/auth/provider-account.js"
+import { tokenFingerprint } from "../../../../infra/providers/auth/token-fingerprint.js"
 
 const MAX_BYTES = 64 * 1024
 const STAGE_PREFIX = "flywheel-auth-bundle-"
@@ -90,14 +90,6 @@ export interface HeadlessAuthSnapshot {
 function tokenLoginOf(providers: readonly AccessProviderDefinition[], providerId: string): ExternalTokenLogin | undefined {
   const definition = providers.find(({ id }) => id === providerId)
   return definition?.auth.kind === "external" ? definition.auth.tokenLogin : undefined
-}
-
-/** The public fingerprint of a token, which names its account, its engine directory, and its log records in place of
- *  the token. It has the shape of a name-based UUID, because an account id and its usage lineage are UUIDs. */
-function tokenFingerprint(token: Redacted.Redacted<string>): string {
-  const hex = createHash("sha256").update(Redacted.value(token)).digest("hex")
-  const variant = ((Number.parseInt(hex[16] ?? "0", 16) & 0x3) | 0x8).toString(16)
-  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-5${hex.slice(13, 16)}-${variant}${hex.slice(17, 20)}-${hex.slice(20, 32)}`
 }
 
 function isAccessCredentialCollection(value: AccessCredentialStore[string]): value is readonly AccessCredentialInstance[] {

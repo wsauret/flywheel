@@ -368,7 +368,7 @@ describe("refreshAccessToken", () => {
     stubTokenExchange(200);
     const flow = startBrowserFlow({
       openBrowser,
-      onManualCodeInput: async () => "http://localhost:1455/auth/callback?code=old-code&state=old-attempt",
+      onManualCodeInput: async () => Redacted.make("http://localhost:1455/auth/callback?code=old-code&state=old-attempt"),
     });
     await expect(flow).rejects.toThrow("This address belongs to a different sign-in attempt");
   });

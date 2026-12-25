@@ -139,7 +139,7 @@ export function mountProviderBrowserLogin(deviceCode?: { readonly userCode?: str
 }) {
   return createRoot((disposeRoot) => {
     const root = createElement("root")
-    const [auth, setAuth] = createSignal({ ...initialAuth, ...(providers === undefined ? {} : { providers }), ...(paidUse === undefined ? {} : { subscriptionSpendConsent: paidUse.consent }) })
+    const [auth, setAuth] = createSignal<RuntimeAuthView>({ ...initialAuth, ...(providers === undefined ? {} : { providers }), ...(paidUse === undefined ? {} : { subscriptionSpendConsent: paidUse.consent }) })
     const [defaults, setDefaults] = createSignal<RuntimeAuthView>()
     const [focus, setFocus] = createSignal<SheetFocus | undefined>(recovery && !recovery.manualResponse ? { kind: "reconnect-account", question: recovery.question } : providers === undefined ? { kind: "connect-provider", providerId: "chatgpt" } : undefined)
     const mutations: FrontendMutation[] = []
@@ -308,6 +308,16 @@ export function mountProviderBrowserLogin(deviceCode?: { readonly userCode?: str
       /** Publishes the question that the runtime asks after sign-in, before it stores the account. */
       async ask(message: string): Promise<void> {
         setAuth((current) => ({ ...current, confirmation: { kind: "confirmation", operationId: "browser-operation", providerId: "chatgpt", message } }))
+        await tick()
+      },
+      /** Publishes why the runtime refused what the person entered, while the login still waits. */
+      async refuse(message: string, attempt: number): Promise<void> {
+        setAuth((current) => ({ ...current, inputRefusal: { kind: "input-refused", operationId: "browser-operation", providerId: "chatgpt", message, attempt } }))
+        await tick()
+      },
+      /** Publishes the view without the notice of a login, as every publication after that notice is. */
+      async publishNoNotice(): Promise<void> {
+        setAuth(({ inputRefusal: _said, ...current }) => ({ ...current }))
         await tick()
       },
       /** Ends the login with a failure; `refused` marks a rule that refused the account, whose message is complete. */

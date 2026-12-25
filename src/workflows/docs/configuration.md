@@ -543,7 +543,7 @@ output_limit = 1
 - Default: `false`
 - Application: `replace-resource`. Applies after the replacement resource is ready.
 
-Use claude.ai connectors: add the connectors of the Claude logins of the auth profile as MCP servers. Connector data goes to whichever model uses their tools.
+Use claude.ai connectors: add the connectors of the Claude logins of the auth profile as MCP servers. A setup token gives no connectors. Connector data goes to whichever model uses their tools.
 
 ```toml
 [mcp]

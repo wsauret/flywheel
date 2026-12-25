@@ -53,10 +53,13 @@ export interface CliCommandContext {
   /** Asks one question on this process's terminal and resolves with the
    *  trimmed answer, or with `trim: false` the answer as typed, as a
    *  passphrase is. A `secret` answer is never echoed, and a secret that is
-   *  not a key passes `keyHint: false`, so no part of it is shown. `signal`
+   *  not a key passes `keyHint: false`, so no part of it is shown. A
+   *  question that also takes a login token passes the token's start as
+   *  `tokenPrefix`: an answer that holds it is never shown, and all rows of
+   *  its paste are the answer. `signal`
    *  ends the question when another source answered it first. Rejects when
    *  input ends, the person presses Ctrl+C, or `signal` aborts. */
-  readonly prompt: (question: string, options?: { readonly secret?: boolean; readonly keyHint?: false; readonly trim?: false; readonly signal?: AbortSignal }) => Promise<string>
+  readonly prompt: (question: string, options?: { readonly secret?: boolean; readonly keyHint?: false; readonly trim?: false; readonly signal?: AbortSignal; readonly tokenPrefix?: string }) => Promise<string>
   /** The exit status of a command that a rejection of `prompt` ended, when
    *  the person caused it: 130 for Ctrl+C, and 1 when input ended. Undefined
    *  for every other error, an aborted `signal` included. */

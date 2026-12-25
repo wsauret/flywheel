@@ -3,7 +3,7 @@ import { describe, expect, test } from "bun:test"
 import type { AuthProviderStatus } from "../../../../src/protocol/auth/auth-status-protocol-types.js"
 import { providerModelChoices } from "../../../../src/protocol/client/auth/provider-account-copy.js"
 import { providerModelTargetId, sameProviderModelTarget } from "../../../../src/protocol/auth/provider-model-preference-protocol-types.js"
-import { awaitsSettlement, initialLoginStep, loginConfirmation, loginOutcome, loginSettlement } from "../../../../src/protocol/client/auth-login.js"
+import { awaitsSettlement, holdsTargetAccount, initialLoginStep, loginConfirmation, loginOutcome, loginRefusal, loginSettlement } from "../../../../src/protocol/client/auth-login.js"
 
 /** The login flow's decisions, held to the shapes the runtime answers with, so
  *  a client never asks for a key from a browser provider or waits on a login
@@ -117,6 +117,41 @@ describe("loginOutcome", () => {
     expect(unsupported).toEqual({ kind: "failed", provider: current, message: "no flow" })
     const failed = loginOutcome({ kind: "failed", providerId: "copilot", message: "denied" }, current, undefined)
     expect(failed).toEqual({ kind: "failed", provider: current, message: "denied" })
+  })
+})
+
+describe("holdsTargetAccount", () => {
+  const { accounts: [old, other, added], ...rest } = provider(3)
+  const holding = (...accounts: readonly (typeof old)[]): AuthProviderStatus => ({ ...rest, accounts: accounts.map((account) => account!) })
+  const atLogin = ["instance-0", "instance-1"]
+
+  test("an account that appears during a login takes the old one's place, and only then", () => {
+    expect(holdsTargetAccount(holding(old, other), old, atLogin)).toBe(true)
+    expect(holdsTargetAccount(holding(other, added), old, atLogin)).toBe(true)
+    expect(holdsTargetAccount(holding(other), old, atLogin)).toBe(false)
+    expect(holdsTargetAccount(holding(other, added), old)).toBe(false)
+  })
+
+  test("a target without an account needs only its provider", () => {
+    expect(holdsTargetAccount(holding(), {}, atLogin)).toBe(true)
+    expect(holdsTargetAccount(undefined, undefined, atLogin)).toBe(false)
+  })
+})
+
+describe("loginRefusal", () => {
+  const auth = { providers: [], warnings: [], profile: { id: "p", displayName: "Personal", source: "default" as const, availableProfiles: [] }, subscriptionSpendConsent: { kind: "unavailable" as const, profileId: "p", message: "Flywheel could not read this profile's paid-use settings. Paid use is off until it can." as const } }
+  const outcome = loginOutcome({ kind: "browser", operationId: "op-1", providerId: "copilot", authorizeUri: "https://example.test/auth", token: { prefix: "made-up-", hint: "Paste a token instead." } }, provider(0), undefined)
+  if (outcome.kind !== "step" || outcome.step.kind !== "browser") throw new Error("The browser answer gave no browser step")
+  const step = outcome.step
+  const inputRefusal = { kind: "input-refused" as const, operationId: "op-1", providerId: "copilot", message: "Refused.", attempt: 1 }
+
+  test("a refusal joins the step of its own login once, and an equal reason counts as a new one", () => {
+    const refused = loginRefusal({ ...auth, inputRefusal }, step)
+    expect(refused).toEqual({ ...step, refusal: inputRefusal })
+    expect(loginRefusal({ ...auth, inputRefusal }, refused!)).toBe(undefined)
+    expect(loginRefusal({ ...auth, inputRefusal: { ...inputRefusal, attempt: 2 } }, refused!)?.refusal?.attempt).toBe(2)
+    expect(loginRefusal({ ...auth, inputRefusal: { ...inputRefusal, operationId: "op-2" } }, step)).toBe(undefined)
+    expect(loginRefusal(auth, refused!)).toBe(undefined)
   })
 })
 

@@ -410,8 +410,12 @@
  *  parts of a recorded model request with their sizes, and `context.text`,
  *  one page of a part's text. An older client rejects the module id, and an
  *  older runtime rejects the queries.
+ *  Version 121: the `browser` step of a login carries `token` when its field
+ *  also takes a login token, and the auth view carries `inputRefusal` when the
+ *  runtime refused one and the login still waits. An older client would wait
+ *  for an end that does not come.
  */
-export const RUNTIME_PROTOCOL_VERSION = 120
+export const RUNTIME_PROTOCOL_VERSION = 121
 
 const RUNTIME_EVENT_HEARTBEAT_INTERVAL_MS = 5_000
 

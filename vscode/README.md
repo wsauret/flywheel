@@ -50,7 +50,7 @@ Add several accounts of the same paid subscription. When one hits its usage cap 
 
 ## Claude, through Anthropic's own SDK.
 
-Flywheel signs in to your Claude subscription through the official Claude Agent SDK. Anthropic's engine holds the login: Flywheel never reads, stores, or sends your Claude token. Flywheel's tools, workflows, subagents, skills, and session recording all work on this route.
+Flywheel signs in to your Claude subscription through the official Claude Agent SDK. Anthropic's engine holds the login: Flywheel never reads, stores, or sends your Claude token, except a token from `claude setup-token` that you paste on a machine with no browser. Flywheel's tools, workflows, subagents, skills, and session recording all work on this route.
 
 - Sign in with **Flywheel: Authentication**.
 - Several Claude accounts rotate like any other subscription.

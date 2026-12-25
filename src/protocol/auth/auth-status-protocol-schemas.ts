@@ -133,5 +133,6 @@ export const RuntimeAuthViewSchema = Schema.Struct({
   settlement: Schema.optionalKey(AuthOperationSettlementSchema),
   progress: Schema.optionalKey(Schema.Struct({ kind: Schema.Literal("progress"), operationId: Schema.NonEmptyString, providerId: Schema.NonEmptyString, message: Schema.NonEmptyString })),
   confirmation: Schema.optionalKey(Schema.Struct({ kind: Schema.Literal("confirmation"), operationId: Schema.NonEmptyString, providerId: Schema.NonEmptyString, message: Schema.NonEmptyString })),
+  inputRefusal: Schema.optionalKey(Schema.Struct({ kind: Schema.Literal("input-refused"), operationId: Schema.NonEmptyString, providerId: Schema.NonEmptyString, message: Schema.NonEmptyString, attempt: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)) })),
 })
 export const RuntimeAuthStatusSnapshotResultSchema: Schema.Codec<RuntimeAuthStatusSnapshotResult> = Schema.Struct({ snapshotPosition: RuntimePositionSchema, auth: RuntimeAuthViewSchema })

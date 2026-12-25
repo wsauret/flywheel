@@ -1,3 +1,5 @@
+import type { Redacted } from "effect";
+import { tokenFingerprint } from "../../../infra/providers/auth/token-fingerprint.js";
 import { boundedProviderText, type SubscriptionUsageMetric } from "../../../infra/providers/llm/usage/subscription-usage.js";
 
 /** One plan window of a Claude account: the share of it used, and when it resets in epoch ms when the source says. */
@@ -143,10 +145,13 @@ export function usageMetrics(windows: UsageWindows | undefined): SubscriptionUsa
   })];
 }
 
-/** One account's login: its config directory and the Claude account that the login there holds. */
+/** One account's login: its config directory, the Claude account that the login there holds, and its setup token when
+ *  it has one. A renewed token keeps the directory and the account but can belong to another subscription, so each
+ *  token has its own readings. */
 interface UsageAccount {
   readonly configDir: string;
   readonly accountId: string;
+  readonly token?: Redacted.Redacted<string>;
 }
 
 /** The account's latest reading from a rate-limit event, and when the event came. */
@@ -166,7 +171,9 @@ interface UsageReadings {
   /** Records the model windows that a usage reply stated, which name the unnamed model window of later events. A
    *  reply that states nothing about them keeps the last ones. Returns the account's model windows at `nowMs`. */
   recordModels(account: UsageAccount, models: readonly ModelWindow[] | undefined, nowMs: number): readonly ModelWindow[];
-  /** The account's reading if it is recent at `nowMs`, without the windows whose reset has passed. */
+  /** The account's last reading at `nowMs`, without the windows whose reset has passed. */
+  latest(account: UsageAccount, nowMs: number): UsageReading | undefined;
+  /** The account's last reading (`latest`) if it is recent at `nowMs`. */
   recent(account: UsageAccount, nowMs: number): UsageReading | undefined;
 }
 
@@ -194,22 +201,27 @@ const RECENT_READING_MS = 5 * 60_000;
 function usageReadings(): UsageReadings {
   const readings = new Map<string, UsageReading>();
   const namedModels = new Map<string, readonly ModelWindow[]>();
-  const key = ({ configDir, accountId }: UsageAccount) => `${configDir}\0${accountId}`;
+  const key = ({ configDir, accountId, token }: UsageAccount) => `${configDir}\0${accountId}${token === undefined ? "" : `\0${tokenFingerprint(token)}`}`;
   // A reply can state a model window without its reset, so only a reset that is known to have passed removes one.
   const expired = (window: UsageWindow, nowMs: number) => window.resetsAtMs !== undefined && window.resetsAtMs <= nowMs;
+  const latest: UsageReadings["latest"] = (account, nowMs) => {
+    const reading = readings.get(key(account));
+    if (reading === undefined) return undefined;
+    const current = (window: UsageWindow | undefined) => window?.resetsAtMs !== undefined && window.resetsAtMs > nowMs;
+    const models = eventModelWindows(reading.windows.models, namedModels.get(key(account)) ?? []).filter((window) => !expired(window, nowMs));
+    const windows = windowsOf(({ key: name }) => current(reading.windows[name]) ? reading.windows[name] : undefined, models);
+    return windows === undefined ? undefined : { windows, observedAtMs: reading.observedAtMs };
+  };
   return {
     record: (account, windows, observedAtMs) => { readings.set(key(account), { windows, observedAtMs }); },
     recordModels: (account, models, nowMs) => {
       if (models !== undefined) namedModels.set(key(account), models);
       return (namedModels.get(key(account)) ?? []).filter((window) => !expired(window, nowMs));
     },
+    latest,
     recent: (account, nowMs) => {
-      const reading = readings.get(key(account));
-      if (reading === undefined || nowMs - reading.observedAtMs > RECENT_READING_MS) return undefined;
-      const current = (window: UsageWindow | undefined) => window?.resetsAtMs !== undefined && window.resetsAtMs > nowMs;
-      const models = eventModelWindows(reading.windows.models, namedModels.get(key(account)) ?? []).filter((window) => !expired(window, nowMs));
-      const windows = windowsOf(({ key: name }) => current(reading.windows[name]) ? reading.windows[name] : undefined, models);
-      return windows === undefined ? undefined : { windows, observedAtMs: reading.observedAtMs };
+      const reading = latest(account, nowMs);
+      return reading === undefined || nowMs - reading.observedAtMs > RECENT_READING_MS ? undefined : reading;
     },
   };
 }

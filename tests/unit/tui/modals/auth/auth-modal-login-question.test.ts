@@ -219,6 +219,43 @@ test("uses the exact hidden-profile question, accepts one code and correlates se
   expect(f.requests.filter((request) => request.type === "auth.login.cancel")).toEqual([])
 })
 
+test("a refused login token reopens the question's field with the reason, and the next one goes to the same login", async () => {
+  const token = { prefix: "made-up-", hint: "Paste a made-up token instead." }
+  const refused = (attempt: number, operationId = "op"): RuntimeAuthView => ({ ...auth(undefined, []), inputRefusal: { kind: "input-refused", operationId, providerId: question.providerId, message: "Claude refused this token.", attempt } })
+  const f = fixture(Promise.resolve({ kind: "browser", providerId: question.providerId, operationId: "op", authorizeUri: "https://example.com/login", token }))
+  await createRoot(async (dispose) => {
+    const [published, publish] = createSignal<RuntimeAuthView | undefined>(auth())
+    const { modal, modals } = createModal("default", published, { appService: { dispatch: f.dispatch, query: async () => { throw new Error("unexpected query") }, subscribe: () => () => {}, onLane: fakeLanes().onLane } })
+    try {
+      modal.openLoginQuestion("episode")
+      modals.input({ name: "return" })
+      await tick()
+      expect(modal.authView()).toMatchObject({ kind: "browser-auth", question, token })
+      modals.paste("made-up-first")
+      expect(modal.authInputPresentation()).toMatchObject({ value: "*".repeat(13), masked: true })
+      modals.input({ name: "return" })
+      expect(modal.authView()).toMatchObject({ submitted: true })
+      publish(refused(1, "other"))
+      expect(modal.authView()).toMatchObject({ submitted: true })
+      for (const [attempt, input] of [[1, "made-up-second"], [2, "made-up-third"]] as const) {
+        publish(refused(attempt))
+        expect(modal.authView()).toMatchObject({ kind: "browser-auth", question, refusal: "Claude refused this token." })
+        expect(modal.authView()).not.toHaveProperty("submitted")
+        expect(modal.authInputPresentation().value).toBe("")
+        modals.paste(input)
+        modals.input({ name: "return" })
+        // The refusal that the field already showed, published again, opens nothing.
+        publish(refused(attempt))
+        expect(modal.authView()).toMatchObject({ submitted: true })
+      }
+      expect(f.requests.flatMap((request) => request.type === "auth.login.complete" ? [[request.operationId, Redacted.value(request.input)]] : [])).toEqual([["op", "made-up-first"], ["op", "made-up-second"], ["op", "made-up-third"]])
+      publish(auth({ kind: "completed", operationId: "op", providerId: question.providerId }, []))
+      expect(modals.stack).toHaveLength(0)
+      expect(f.requests.filter((request) => request.type === "auth.login.cancel")).toEqual([])
+    } finally { dispose() }
+  })
+})
+
 test("close before URL cancels exactly its question and ignores a late response", async () => {
   const pending = Promise.withResolvers<{ readonly kind: "browser"; readonly providerId: string; readonly operationId: string; readonly authorizeUri: string }>()
   const f = fixture(pending.promise)

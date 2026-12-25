@@ -98,8 +98,9 @@ Servers that use Claude:
 claude.ai connectors:
   Turn on "Use claude.ai connectors" in /mcp, or set claude_ai_connectors = true
   in the [mcp] section of the config, to add the connectors of the Claude logins
-  of your auth profile as MCP servers. Connector data goes to whichever model uses
-  their tools. status lists them with their login; manage them at claude.ai.
+  of your auth profile as MCP servers. A setup token gives no connectors. Connector
+  data goes to whichever model uses their tools. status lists them with their
+  login; manage them at claude.ai.
 
 Examples:
   flywheel mcp add linear --url https://mcp.linear.app/mcp

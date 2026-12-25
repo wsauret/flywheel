@@ -1,17 +1,19 @@
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { createInterface, type Interface } from "node:readline";
 import { parseArgs } from "node:util";
 import { openExternalUrl } from "../../../../infra/substrate/output/notify/open-external-url.js";
-import type { LauncherScope } from "../../../../infra/process-supervisor.js";
-import type { CliNounContribution, CliVerb } from "../../../module-contract/cli-contribution.js";
+import type { CliCommandContext, CliNounContribution, CliVerb } from "../../../module-contract/cli-contribution.js";
 import { installedAccessProviderDefinitions } from "../../../module-contract/module-composition.js";
 import { CLAUDE_SDK_PROFILE, setupClaudeSdkHome, setupClaudeSdkProfile } from "../claude-sdk/setup.js";
+import { Redacted } from "effect";
 import { isExternalLoginDefinition, type ExternalAccount } from "../../../../infra/providers/auth/provider-account.js";
 
 const SCENARIO_NAMES = ["chat", "child", "title", "workflow", "stop"] as const;
 export type ScenarioName = (typeof SCENARIO_NAMES)[number];
+
+/** The status that `cancelledPromptStatus` gives for Ctrl+C. */
+const INTERRUPTED_STATUS = 130;
 
 /** The installed Agent SDK provider's external login. */
 function claudeLogin() {
@@ -25,27 +27,43 @@ function claudeAccounts(authDirectory: string): readonly ExternalAccount[] {
   return claudeLogin().accounts(authDirectory);
 }
 
-/** One line that the person types at the terminal, such as the code that the Claude sign-in page shows. A question
- *  that `lines` closes before an answer never settles, because the login that asked it no longer needs it. */
-function terminalLine(lines: Interface, question: string): Promise<string> {
-  return new Promise((settle) => { lines.question(question, settle); });
-}
-
 /** Logs in to a new Claude login of the profile in `authDirectory` with the provider's own login, as the login button
  *  of that profile does. This process's HOME stays the CLI's HOME, so the CLI keeps the token in the person's own
- *  keychain while the login's config directory lies in the prepared home. The terminal prompt for a pasted code
- *  closes when the login ends: a login that the browser finishes leaves no open prompt that keeps the command alive. */
-async function loginToProfile(authDirectory: string, launcher: LauncherScope): Promise<ExternalAccount> {
-  const lines = createInterface({ input: process.stdin, output: process.stdout });
+ *  keychain while the login's config directory lies in the prepared home. The terminal prompt for a pasted code or
+ *  setup token closes when the login ends: a login that the browser finishes leaves no open prompt that keeps the
+ *  command alive. Ctrl+C at the prompt ends the login and rejects with that cancellation. */
+async function loginToProfile(authDirectory: string, context: Pick<CliCommandContext, "launcher" | "prompt" | "cancelledPromptStatus">): Promise<ExternalAccount> {
+  const { login, tokenLogin } = claudeLogin();
+  const launcher = context.launcher.scope;
+  const ended = new AbortController();
+  let interrupted: unknown;
   try {
-    return await claudeLogin().login(authDirectory, {
+    return await login(authDirectory, {
       launcher,
+      signal: ended.signal,
       openBrowser: (url) => openExternalUrl(launcher, url),
-      onAuthorizeUrl: ({ url }) => { console.log(`If a browser did not open, open this URL:\n  ${url}`); },
-      onManualCodeInput: () => terminalLine(lines, "Paste the code that the page shows: "),
+      onAuthorizeUrl: ({ url }) => {
+        console.log(`If a browser did not open, open this URL:\n  ${url}`);
+        if (tokenLogin !== undefined) console.log(tokenLogin.hint);
+      },
+      onManualCodeInput: async (refusal) => {
+        if (refusal !== undefined) console.log(refusal);
+        try {
+          return Redacted.make(await context.prompt("Paste the code that the page shows: ", { signal: ended.signal, ...(tokenLogin === undefined ? {} : { tokenPrefix: tokenLogin.prefix }) }));
+        } catch (error) {
+          // The end of input only ends the question: the browser can still finish the login.
+          if (context.cancelledPromptStatus(error) === INTERRUPTED_STATUS) {
+            interrupted = error;
+            ended.abort();
+          }
+          throw error;
+        }
+      },
     });
+  } catch (error) {
+    throw interrupted ?? error;
   } finally {
-    lines.close();
+    ended.abort();
   }
 }
 
@@ -68,7 +86,18 @@ const setupVerb: CliVerb = {
     const result = profileOnly
       ? await setupClaudeSdkProfile({ userDataRoot, accounts: claudeAccounts })
       : await setupClaudeSdkHome({ userDataRoot, accounts: claudeAccounts, ...(values.model === undefined ? {} : { model: values.model }) });
-    const accounts = values.login === true ? [...result.accounts, await loginToProfile(result.authDirectory, context.launcher.scope)] : result.accounts;
+    let accounts = result.accounts;
+    if (values.login === true) {
+      try {
+        accounts = [...accounts, await loginToProfile(result.authDirectory, context)];
+      } catch (error) {
+        const cancelled = context.cancelledPromptStatus(error);
+        if (cancelled === undefined) throw error;
+        console.error(`Login cancelled. The Flywheel home is prepared: ${accountHome}`);
+        process.exitCode = cancelled;
+        return;
+      }
+    }
     console.log(`Flywheel home: ${accountHome}`);
     console.log(accounts.length === 0
       ? `Claude accounts: none. Run this setup again with --home ${accountHome} --login to log in to the ${CLAUDE_SDK_PROFILE} profile.`

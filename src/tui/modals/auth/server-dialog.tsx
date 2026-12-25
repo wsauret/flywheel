@@ -8,6 +8,7 @@ import { ControlledTextField } from "../../components/controls/controlled-text-f
 import { AUTH_CONTROL_COPY } from "../../components/modal/modal-copy.js"
 import { ModalFooter } from "../../components/modal/modal-footer.js"
 import type { ServerDialog } from "./auth-modal-options.js"
+import { MaskedLength } from "./masked-length.js"
 import type { TextEditorPresentation } from "../../terminal/keymap/text-entry.js"
 import { BOLD } from "../../terminal/text-attributes.js"
 
@@ -27,7 +28,7 @@ export function ServerDialogView(props: { dialog: ServerDialog; presentation: Te
         }}
       </Match>
       <Match when={props.dialog.kind === "key" ? props.dialog : undefined}>
-        {(step) => <ServerForm lead={SERVER_COPY.keyLead(step().address, step().profile.displayName)} placeholder={SERVER_COPY.keyPlaceholder} presentation={props.presentation} width={props.width} countCharacters
+        {(step) => <ServerForm lead={SERVER_COPY.keyLead(step().address, step().profile.displayName)} placeholder={SERVER_COPY.keyPlaceholder} presentation={props.presentation} width={props.width}
           status={step().checking ? SERVER_COPY.checking : step().answer?.text} problem={!step().checking && step().answer?.problem === true} checking={step().checking} footer={AUTH_CONTROL_COPY.addKey} />}
       </Match>
       <Match when={props.dialog.kind === "added" ? props.dialog : undefined}>
@@ -51,9 +52,8 @@ export function ServerDialogView(props: { dialog: ServerDialog; presentation: Te
 }
 
 /** One step of Add server: what to type, its field, and what the runtime says about it. */
-function ServerForm(props: { lead: string; placeholder: string; presentation: TextEditorPresentation; width: number; countCharacters?: boolean; status: string | undefined; problem: boolean; checking: boolean; footer: string }) {
+function ServerForm(props: { lead: string; placeholder: string; presentation: TextEditorPresentation; width: number; status: string | undefined; problem: boolean; checking: boolean; footer: string }) {
   const { theme } = useTheme()
-  const length = () => props.presentation.value.length
   return (
     <box flexDirection="column" gap={1}>
       <text fg={theme.textMuted} wrapMode="word">{props.lead}</text>
@@ -61,7 +61,7 @@ function ServerForm(props: { lead: string; placeholder: string; presentation: Te
         <box border={["top", "bottom", "left", "right"]} borderStyle="rounded" borderColor={theme.primary} paddingLeft={1} paddingRight={1} onMouseDown={(event) => event.stopPropagation()}>
           <ControlledTextField presentation={props.presentation} focused selectionForeground={theme.selectionForeground} selectionBackground={theme.selectionBackground} placeholder={props.placeholder} width={props.width} textColor={theme.text} placeholderColor={theme.textMuted} />
         </box>
-        <Show when={props.countCharacters && length() > 0}><text fg={theme.textMuted}>{`${length()} ${length() === 1 ? "character" : "characters"}`}</text></Show>
+        <MaskedLength presentation={props.presentation} />
       </box>
       <Show when={props.status}>{(text) => <text fg={props.problem ? theme.error : theme.textMuted} wrapMode="word">{text()}</text>}</Show>
       <Show when={!props.checking}><ModalFooter rows={[props.footer]} align="left" /></Show>

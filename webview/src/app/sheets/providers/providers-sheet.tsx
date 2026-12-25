@@ -4,14 +4,15 @@ import { createEffect, createMemo, createSignal, For, on, onCleanup, Show, untra
 
 import type { RuntimeAuthLoginResult } from "../../../../../src/protocol/auth/auth-login-protocol-types.js"
 import type { AuthProviderAccountStatus, AuthProviderStatus, AuthServerEntry, RuntimeAuthLoginQuestion, RuntimeAuthProfileView } from "../../../../../src/protocol/auth/auth-status-protocol-types.js"
-import { awaitsSettlement, initialLoginStep, keptFreePlanMessage, loginConfirmation, loginOutcome, loginSettlement, REPLACING_FREE_PLAN, type LoginStep, type LoginTarget } from "../../../../../src/protocol/client/auth-login.js"
+import { awaitsSettlement, holdsTargetAccount, initialLoginStep, keptFreePlanMessage, loginConfirmation, loginOutcome, loginRefusal, loginSettlement, REPLACING_FREE_PLAN, type LoginStep, type LoginTarget } from "../../../../../src/protocol/client/auth-login.js"
 import { actionKey } from "../../../client/action-key.js"
 import { describeFailure } from "../../../client/format/failure-message.js"
 import { buildProviderViewState, createProviderConsentMutation, firstProviderSetup, providerSheetSource } from "./provider-view-model.js"
-import { API_KEY_VARIABLE_NOTE, BROWSER_LOGIN_COPY, LOGIN_QUESTION_COPY, PAID_USE_SETTINGS_LOAD_FAILURE, providerModelChoices } from "../../../../../src/protocol/client/auth/provider-account-copy.js"
+import { API_KEY_VARIABLE_NOTE, LOGIN_QUESTION_COPY, PAID_USE_SETTINGS_LOAD_FAILURE, providerModelChoices } from "../../../../../src/protocol/client/auth/provider-account-copy.js"
 import { useClient, type WebSheetFocus } from "../../client-context.js"
 import { Sheet, SheetEmpty, SheetLoading, SheetRow } from "../sheet.js"
 import { SheetField } from "../controls.js"
+import { BrowserLoginStep } from "./browser-login-step.js"
 import { ServerPanel, type ServerPanelPhase } from "./server-panel.js"
 import { SERVER_COPY } from "../../../../../src/protocol/client/auth/server-copy.js"
 import "../../../styles/providers.css"
@@ -33,6 +34,8 @@ interface ManualLogin {
   readonly profile: RuntimeAuthProfileView
   readonly provider: AuthProviderStatus
   readonly account?: AuthProviderAccountStatus
+  /** The ids of the provider's accounts when the runtime's login started; absent while the person still chooses. */
+  readonly accountIdsAtLogin?: readonly string[]
 }
 
 interface RecoveryLogin {
@@ -162,13 +165,14 @@ export function ProvidersSheet() {
 
   // A device-code or browser login ends on the auth cursor, not on the
   // dispatch that started it.
-  createEffect(on(() => [step(), auth()?.settlement, auth()?.confirmation] as const, ([current]) => {
+  createEffect(on(() => [step(), auth()?.settlement, auth()?.confirmation, auth()?.inputRefusal] as const, ([current]) => {
     if (!awaitsSettlement(current)) return
     const settlement = loginSettlement(auth(), current.operationId)
     if (settlement === undefined) {
       // After the person signed in, the runtime may ask before it stores the account.
       const question = current.kind === "confirm" ? undefined : loginConfirmation(auth(), current.provider, current.operationId)
-      if (question !== undefined) setFlow({ owner: flow()!.owner, step: question })
+      const next = question ?? (current.kind === "browser" ? loginRefusal(auth(), current) : undefined)
+      if (next !== undefined) setFlow({ owner: flow()!.owner, step: next })
       return
     }
     setFlow(undefined)
@@ -181,12 +185,11 @@ export function ProvidersSheet() {
     const owner = manual()
     if (!owner || (!current && !changed)) return
     const provider = providerOf(owner.provider.providerId)
-    const stillPresent = (account: AuthProviderAccountStatus) => provider?.accounts.some(
-      candidate => candidate.instanceId === account.instanceId && candidate.accountCorrelationId === account.accountCorrelationId,
-    )
-    const accountsMatch = owner.account ? stillPresent(owner.account)
-      : step()?.kind !== "choose-account" || owner.provider.accounts.every(stillPresent)
-    if (current?.auth.profile.id === owner.profile.id && provider && accountsMatch) return
+    const kind = step()?.kind
+    const accountsMatch = kind === "choose-account" ? owner.provider.accounts.every((account) => holdsTargetAccount(provider, account))
+      // A form that waits for a key has no login in progress that could have replaced the account.
+      : holdsTargetAccount(provider, owner.account, kind === "needs-key" ? undefined : owner.accountIdsAtLogin)
+    if (current?.auth.profile.id === owner.profile.id && accountsMatch) return
     cancel()
     client.report("warning", "The profile or account changed. Reopen the login to continue.")
   }))
@@ -206,7 +209,8 @@ export function ProvidersSheet() {
   }
 
   async function login(owner: ManualLogin, apiKey?: string): Promise<void> {
-    await client.actions.run(loginKey, () => signIn(owner, apiKey))
+    const accountIdsAtLogin = providerOf(owner.provider.providerId)?.accounts.map(({ instanceId }) => instanceId) ?? []
+    await client.actions.run(loginKey, () => signIn({ ...owner, accountIdsAtLogin }, apiKey))
   }
 
   function signIn(owner: LoginOwner, apiKey?: string): Promise<void> {
@@ -549,21 +553,12 @@ function LoginPanel(props: {
   readonly onCopy: (text: string) => void
 }) {
   const [key, setKey] = createSignal("")
-  const [browserInput, setBrowserInput] = createSignal("")
-  const [browserInputSubmitted, setBrowserInputSubmitted] = createSignal(false)
   const [promptAnswer, setPromptAnswer] = createSignal("")
   const submitKey = () => {
     const trimmed = key().trim()
     if (trimmed.length === 0) return
     props.onKey(trimmed)
     setKey("")
-  }
-  const submitBrowserInput = (operationId: string) => {
-    const trimmed = browserInput().trim()
-    if (trimmed.length === 0 || browserInputSubmitted()) return
-    setBrowserInputSubmitted(true)
-    void props.onBrowserComplete(operationId, trimmed)
-    setBrowserInput("")
   }
   const submitPromptAnswer = (allowEmpty: boolean) => {
     const trimmed = promptAnswer().trim()
@@ -643,26 +638,7 @@ function LoginPanel(props: {
         }}
       </Show>
       <Show when={browserStep()}>
-        {(current) => {
-          const uri = () => current().authorizeUri
-          return (
-            <>
-              <p class="login-lead">{current().provider.lead ?? BROWSER_LOGIN_COPY.lead(current().provider.displayName)} {BROWSER_LOGIN_COPY.paste}</p>
-              <Show when={props.canOpen} fallback={<p class="login-lead">{uri()}</p>}>
-                <div class="login-actions">
-                  <button class="primary" type="button" onClick={() => props.onOpen(uri())}>{BROWSER_LOGIN_COPY.open}</button>
-                </div>
-              </Show>
-              <form class="login-form" onSubmit={(event) => { event.preventDefault(); submitBrowserInput(current().operationId) }}>
-                <input class="sheet-input" type="password" aria-label={BROWSER_LOGIN_COPY.placeholder} autocomplete="off" spellcheck={false} placeholder={BROWSER_LOGIN_COPY.placeholder} value={browserInput()} disabled={props.busy || browserInputSubmitted()} onInput={(event) => setBrowserInput(event.currentTarget.value)} />
-                <div class="login-actions">
-                  <button class="primary" type="submit" disabled={props.busy || browserInputSubmitted() || browserInput().trim().length === 0}>Finish login</button>
-                </div>
-              </form>
-              <p class="login-wait" aria-busy="true">{browserInputSubmitted() ? BROWSER_LOGIN_COPY.submitted : `Waiting for ${current().provider.displayName}…`}</p>
-            </>
-          )
-        }}
+        {(current) => <BrowserLoginStep step={current()} busy={props.busy} canOpen={props.canOpen} onOpen={props.onOpen} onComplete={props.onBrowserComplete} />}
       </Show>
     </div>
   )

@@ -1,17 +1,19 @@
 import { describe, expect, setSystemTime, test } from "bun:test";
-import { chmodSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Effect, Exit, Redacted, Scope } from "effect";
-import { answers, init, launchFakeQuery, settle, turnDone, until, type FakeQuery } from "./_bridge-harness.js";
+import { answers, init, launchFakeQuery, rateLimitReport, settle, turnDone, until, type FakeQuery } from "./_bridge-harness.js";
 import { localDateZone } from "../../../../../src/infra/environment/env-detection.js";
 import type { LauncherScope } from "../../../../../src/infra/process-supervisor.js";
 import { providerModelInfo } from "../../../../../src/infra/providers/llm/catalog/provider-model-info.js";
 import { createClaudeReminders } from "../../../../../src/orchestration/agent-runtime/llm/history/runtime-reminders.js";
 import type { AccessProviderBuild } from "../../../../../src/orchestration/agent-runtime/llm/routing/client-factory.js";
 import type { ConversationMessage } from "../../../../../src/infra/providers/llm/conversation/conversation-message.js";
+import { processUsageReadings } from "../../../../../src/orchestration/modules/provider-claude-agent-sdk/account-usage.js";
 import { createClaudeAgentSdkClient } from "../../../../../src/orchestration/modules/provider-claude-agent-sdk/client.js";
 import type { ClaudeAgentSdkSeams } from "../../../../../src/orchestration/modules/provider-claude-agent-sdk/cli-launch.js";
 import { enginePath } from "../../../../../src/infra/providers/claude-engine.js";
+import { LOGIN_ACCOUNTS_DIRECTORY } from "../../../../../src/orchestration/modules/provider-claude-agent-sdk/names.js";
 import type { QueryLaunch, QueryLauncherConfig } from "../../../../../src/orchestration/modules/provider-claude-agent-sdk/engine/query-launcher.js";
 import { fakeAvailability } from "../../agent-runtime/llm/_provider-chain-harness.js";
 import { temporaryDirectories } from "../../../../helpers/directories.js";
@@ -162,6 +164,79 @@ describe("the Agent SDK bridge client", () => {
     // The CLI adds its own system prefix and tool prefix, so the query holds the canonical prompt tiers and
     // Flywheel's tool names.
     expect(recorded.launches).toMatchObject([{ systemPrompt: ["Stable prompt.", "Session tail."], tools: [{ name: "read", description: "Reads a file." }], cwd: "/scratch/project", wireModelId: MODEL, contextLimit: 1_000_000 }]);
+  });
+
+  test("a client that lives on starts each engine with the setup token that its login holds then, keeps each engine's usage under its token, and starts none after the login is gone", async () => {
+    const lifetime = Effect.runSync(Scope.make());
+    const home = temporaryDirectory("claude-token-home-");
+    const authDir = join(home, ".flywheel", "auth", "profiles", "default");
+    const configDir = join(authDir, LOGIN_ACCOUNTS_DIRECTORY, "login");
+    mkdirSync(configDir, { recursive: true });
+    const hold = (token: string) => { writeFileSync(join(configDir, "setup-token.json"), JSON.stringify({ version: 1, token })); };
+    hold("sk-ant-oat01-made-up-1111");
+    const base = build({ launcher: noLaunch, lifetime, configDir });
+    const credential = { type: "external", configDir, token: Redacted.make("sk-ant-oat01-made-up-1111") } as const;
+    const queries: FakeQuery[] = [];
+    const tokens: (string | undefined)[] = [];
+    const staged = await stageClaudeClient({
+      ...base, projectRoot: temporaryDirectory("claude-token-project-"), connection: { ...base.connection, authDir, subscriptionCredentials: new Map([["claude_agent_sdk", [{ instanceId: "login", identity: "token login", lineageId: "login", credential }]]]) },
+    }, {
+      ...recordingLaunches().seams, account: () => ({ home, user: "tester" }), inPlaceGate: () => ({ status: () => Effect.succeed("unlisted") }),
+      createLauncher: ({ engineToken }) => (launch) => {
+        const { query, launched } = launchFakeQuery(launch, [], "auto");
+        queries.push(query);
+        tokens.push(engineToken === undefined ? undefined : Redacted.value(engineToken));
+        return launched;
+      },
+    });
+    const client = await staged.connect();
+    const messages: ConversationMessage[] = [];
+    const send = (text: string) => {
+      messages.push({ kind: "user", origin: "human", content: text });
+      return streamFailure(client.streamWithTools({ messages: [...messages], tools: [], systemPrompt: { stable: "Stable prompt.", session: "", conversation: "" } }));
+    };
+    const resetsAt = Math.floor(Date.now() / 1000) + 3600;
+    const usageOf = (token: string) => processUsageReadings.latest({ configDir, accountId: "login", token: Redacted.make(token) }, Date.now())?.windows.fiveHour?.usedFraction;
+    const ask = async (text: string, engines: number, beforeAnswer = () => {}) => {
+      const reply = send(text);
+      await until(() => queries.length === engines);
+      beforeAnswer();
+      queries.at(-1)?.emit(init, ...answers("Done."), rateLimitReport({ status: "allowed", resetsAt, rateLimitType: "five_hour", overageStatus: "allowed", isUsingOverage: false, unifiedWindows: { five_hour: { utilization: engines / 10, resetsAt } } }), turnDone);
+      expect(await reply).toBeUndefined();
+      messages.push({ kind: "assistant", content: [{ type: "text", text: "Done." }], accessProvider: "claude_agent_sdk" });
+      await settle();
+    };
+    try {
+      // The person renews the token while the first engine still answers: its report states the first token's usage.
+      await ask("One.", 1, () => { hold("sk-ant-oat01-made-up-2222"); });
+      expect([usageOf("sk-ant-oat01-made-up-1111"), usageOf("sk-ant-oat01-made-up-2222")]).toEqual([0.1, undefined]);
+      await ask("Two.", 2);
+      expect([usageOf("sk-ant-oat01-made-up-1111"), usageOf("sk-ant-oat01-made-up-2222")]).toEqual([0.1, 0.2]);
+      // Disconnect deletes the token, so the request goes to the next route and never to an engine on that token.
+      rmSync(join(configDir, "setup-token.json"));
+      expect(await send("Three.")).toMatchObject({ failure: { _tag: "RouteUnavailableFailure", message: "The Claude login of this account was disconnected" } });
+    } finally {
+      await Effect.runPromise(Scope.close(lifetime, Exit.void));
+    }
+
+    expect(tokens).toEqual(["sk-ant-oat01-made-up-1111", "sk-ant-oat01-made-up-2222"]);
+  });
+
+  test("a headless run's own token, which no profile holds, starts the engine", async () => {
+    const lifetime = Effect.runSync(Scope.make());
+    const recorded = recordingLaunches();
+    const configDir = temporaryDirectory("claude-headless-token-");
+    const base = build({ launcher: noLaunch, lifetime, configDir });
+    const credential = { type: "external", configDir, token: Redacted.make("sk-ant-oat01-made-up-1111") } as const;
+    const staged = await stageClaudeClient({
+      ...base, connection: { ...base.connection, authDir: temporaryDirectory("claude-headless-profile-"), subscriptionCredentials: new Map([["claude_agent_sdk", [{ instanceId: "login", identity: "token login", lineageId: "login", credential }]]]) },
+    }, recorded.seams);
+    const client = await staged.connect();
+    const failure = await streamFailure(client.streamWithTools({ messages: [{ kind: "user", origin: "human", content: "One." }], tools: [], systemPrompt: { stable: "Stable prompt.", session: "", conversation: "" } }));
+    await Effect.runPromise(Scope.close(lifetime, Exit.void));
+
+    expect(failure?.message).toContain("no CLI in a unit test");
+    expect(recorded.configs.map(({ engineToken }) => engineToken === undefined ? undefined : Redacted.value(engineToken))).toEqual(["sk-ant-oat01-made-up-1111"]);
   });
 
   test("each request on one adapter limits itself and starts its engine on the window of its own admission", async () => {

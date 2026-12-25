@@ -7,7 +7,7 @@ import type { AsyncEventWriter, AsyncEventStateReadSurface, StoredFact } from ".
 import type { ModulePolicy } from "../../config/policy/module-policy.js"
 import type { RuntimeConfigOwner } from "../../config/runtime-config-owner.js"
 import type { AuthProfileResolution } from "../../auth/auth-profile-manager.js"
-import { logoutProfileExternalLogins } from "../../auth/auth-actions.js"
+import { logoutProfileExternalLogins, type SettledLogin } from "../../auth/auth-actions.js"
 import type { SessionManager } from "../../session/manager.js"
 import { type FirstPartyModuleComposition, type FirstPartyModuleSnapshot, workflowRunReader, workflowRunWriter } from "../../module-contract/module-catalog.js"
 import { installedAccessProviderDefinitions, installedCredentialProviderIds, installedCredentialSlotClassifier } from "../../module-contract/module-composition.js"
@@ -60,9 +60,10 @@ import { connectionEligibilitySources } from "./headless/snapshot-eligibility.js
 
 import { accessProviderRegistry } from "../../config/models/access-provider-registry.js"
 import { capacityWaitRechecks, type CapacityWaits } from "./capacity-wait-rechecks.js"
+import { getSharedProviderAvailability } from "../../agent-runtime/llm/routing/shared-provider-availability.js"
 import type { RuntimeChatDefault } from "../../../protocol/runtime/app-service-types.js"
 import type { RuntimeModelCatalogRefreshScope } from "../../../protocol/auth/provider-model-preference-protocol-types.js"
-import { isExternalLoginDefinition, type AccessProviderAccountIdentity } from "../../../infra/providers/auth/provider-account.js"
+import { isExternalLoginDefinition } from "../../../infra/providers/auth/provider-account.js"
 import type { UsageAuthorityHost } from "../../../infra/providers/llm/usage/usage-authority-host.js"
 const log = Log.create({ service: "auth-runtime" })
 
@@ -134,7 +135,7 @@ export interface AuthRuntime {
   /** Publishes a login's progress or end on every scope one profile backs. */
   publishProfileNotice(profileId: string, notice: AuthOperationNotice): Promise<void>
   /** A login can retain its admitted provider composition while publication uses the live selection. */
-  settleCatalog(account: AccessProviderAccountIdentity, authDirectory: string, signal?: AbortSignal, composition?: FirstPartyModuleComposition): Promise<void>
+  settleCatalog(account: SettledLogin, authDirectory: string, signal?: AbortSignal, composition?: FirstPartyModuleComposition): Promise<void>
   refresh(profileId?: string): Promise<void>
   /** Resolves the requested profile and acknowledges owner-held catalog discovery,
    * without awaiting discovery or entering auth/usage/consent settlement. */
@@ -477,6 +478,7 @@ export async function createAuthRuntime(options: AuthRuntimeOptions): Promise<Au
   })
   const settleCatalog = createLoginSettlement({
     resolveLoginProfile, prepareEligibility, moduleSelection: options.moduleSelection,
+    renewAccount: (profileId, account) => { getSharedProviderAvailability().renewAccount(profileId, account) },
     refreshUsage: () => subscriptionUsagePool.refresh(),
     admitCredentials: async (profile) => {
       sessionAuthAdmission.invalidate(profile.id)

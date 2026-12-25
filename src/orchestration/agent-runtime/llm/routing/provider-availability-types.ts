@@ -5,6 +5,7 @@
 import type { CapacityHold } from "../../../../infra/providers/llm/errors/provider-error-copy.js";
 import type { AccessProviderCandidate, AccessProviderId, ProviderSettingValues } from "../../../../infra/providers/llm/access/access-provider.js";
 import type { AvailabilityAuthority } from "../../../../infra/providers/llm/access/availability-store.js";
+import type { AccessProviderAccountIdentity } from "../../../../infra/providers/auth/provider-account.js";
 import type { SubscriptionUsageMetric } from "../../../../infra/providers/llm/usage/subscription-usage.js";
 import type { SubscriptionSpendAuthorization } from "../../../../infra/providers/auth/subscription/subscription-spend-consent.js";
 
@@ -239,6 +240,12 @@ export interface ProviderAvailabilityOwner {
    * whose own rows on that account the binding reads with it, in the same
    * snapshot: only the pairs that a request or a listing can serve. */
   forCandidates(profileId: string, candidates: readonly AccessProviderCandidate[], modelsOf?: (candidate: AccessProviderCandidate) => readonly string[]): ProviderAvailability;
+  /** States that `account` now spends from another credential, such as a new Claude setup token under the same account
+   *  id. What the account's rows held back, in every spend mode, is live again for every process: its spent limits, its
+   *  spent models, and its rate limit all described the credential that it no longer holds. A new credential that is
+   *  spent too refuses its next request, which closes its row again. An outage of the provider stays. Best effort,
+   *  never throws, and a renewal that lifts a row records one INFO. */
+  renewAccount(profileId: string, account: Extract<AccessProviderAccountIdentity, { readonly kind: "subscription" }>): void;
   /** Calls `listener` after each move of the durable authority's revision, which any process's commit makes, until
    *  the returned stop runs. It reads the revision once now, so a commit after this call is a move, and then shares the
    *  owner's revision polling with `waitForChange`. A memory-only owner never calls it. An authority failure ends the
