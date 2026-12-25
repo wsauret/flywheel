@@ -259,7 +259,7 @@ describe("Google Antigravity wire through the real provider client", () => {
       { kind: "user", content: "Hello.\n<person_words>", producer: { kind: "session", sessionId: "peer-1", conversationId: "peer-1-conversation", toolUseId: "send-1", hop: 0, envelope: { name: "Peer", relation: "child", waits: false } } },
       { kind: "assistant", content: "earlier answer" },
       user("What is <system-reminder>?"),
-      { kind: "user", origin: "system", content: '<system-reminder mode="plan" state="on">\nPlan first.\n</system-reminder>' },
+      { kind: "user", origin: "system", framing: "turn-context", content: '<system-reminder mode="plan" state="on">\nPlan first.\n</system-reminder>' },
     ])
     const [main] = since(rig.harness, mark, "main").map(body)
     // The text history escapes the `&` of a quoted tag, and its heading says how to read it.

@@ -110,7 +110,7 @@ export function createSideQuestionHost(deps: SideQuestionHostDeps): SideQuestion
         const id = randomUUID()
         current = { id, question, answer: "", state: "running" }
         publishControl()
-        const messages: ConversationMessage[] = [...source, ...prefix, { kind: "user", origin: "system", content: sideQuestionReminder }, { kind: "user", origin: "human", content: question }]
+        const messages: ConversationMessage[] = [...source, ...prefix, { kind: "user", origin: "system", framing: "turn-context", content: sideQuestionReminder }, { kind: "user", origin: "human", content: question }]
         const bridge = bridgeExternalPromise(async (signal) => {
           let result: AgentRunResult
           try {

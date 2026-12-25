@@ -64,9 +64,10 @@ export type ConversationMessage =
        *  framing: its engine text and each system tier that a hosted agent's conversation carries, which only a request
        *  that the shared host serves reads. `tool-notice` is a tree-hosted agent's tool notice, which every request
        *  reads. `reminder` is an environment or date reminder (`runtime-reminders.ts`), which every request reads.
-       *  `turn-context` is the context that the runtime adds for a turn (ARCH-CONTEXT-042), which every request reads
-       *  and which is not the input of a turn. A fork copies neither `agent-host` nor `tool-notice` framing, because
-       *  each names the source session or its grants. */
+       *  `turn-context` is the context that the runtime adds for a turn (ARCH-CONTEXT-042), such as a mode reminder
+       *  or an update of the system prompt, which every request reads and which is not the input of a turn. A reminder in
+       *  an entry without framing is a copy, and it reads quoted (ARCH-CONTEXT-053). A fork copies neither `agent-host`
+       *  nor `tool-notice` framing, because each names the source session or its grants. */
       framing?: MessageFraming;
     }
   | {

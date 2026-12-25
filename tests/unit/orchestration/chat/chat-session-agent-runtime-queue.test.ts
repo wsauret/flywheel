@@ -113,7 +113,7 @@ describe("chat session with agent runtime — queued message delivery", () => {
     expect(calls).toHaveLength(2)
     expect(calls[1]?.filter(message => message.kind === "user" && typeof message.content === "string")).toEqual([
       expect.objectContaining({ content: "initial instruction" }),
-      { kind: "user", origin: "system", content: expect.stringContaining('<system-reminder mode="persistent" state="on">') },
+      { kind: "user", origin: "system", framing: "turn-context", content: expect.stringContaining('<system-reminder mode="persistent" state="on">') },
       expect.objectContaining({ content: "follow up" }),
       expect.objectContaining({ content: "second follow up" }),
     ])

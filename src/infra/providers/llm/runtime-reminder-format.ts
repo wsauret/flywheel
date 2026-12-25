@@ -147,8 +147,10 @@ export function parseRuntimeReminder(content: string): RuntimeReminder | undefin
   return body.startsWith(MODEL_OPENING) ? parseModel(body) : parseDate(body);
 }
 
+/** The reminder that a route wrote as `message`. An entry without framing holds at most a copy (ARCH-CONTEXT-053), such as
+ *  a headless task that quotes one, so it states nothing. */
 export function reminderIn(message: ConversationMessage): RuntimeReminder | undefined {
-  if (message.kind !== "user" || message.origin !== "system" || typeof message.content !== "string") return undefined;
+  if (message.kind !== "user" || message.framing === undefined || typeof message.content !== "string") return undefined;
   return parseRuntimeReminder(message.content);
 }
 

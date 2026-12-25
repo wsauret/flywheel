@@ -80,13 +80,14 @@ const WHOLE_REMINDER = new RegExp(`^()${REMINDER}`);
 const NOTICED_REMINDER = new RegExp(`^((?:[\\s\\S]*?\\n\\n)?)${REMINDER}`);
 
 /** The text of an entry that no other session wrote. Flywheel's own reminder goes out in the plain tag without the
- *  attributes that history keeps for its readers, because the Claude engine escapes a tag with attributes. The entry's
- *  recorded origin and framing decide whose text it is, never the text alone (ARCH-CONTEXT-053). */
+ *  attributes that history keeps for its readers, because the Claude engine escapes a tag with attributes. Only the
+ *  entry's recorded framing says that Flywheel wrote it (ARCH-CONTEXT-053). Its text never does, and neither does system
+ *  origin, which a headless task and the prompt of a script's model call have too. */
 function ownText(message: UserMessage): UserMessage["content"] {
   const { content, framing } = message;
   // The shared host finds its own entries by their exact bytes (`hostedView`).
   if (framing === "agent-host") return content;
-  if ((message.origin === "system" || framing !== undefined) && typeof content === "string") {
+  if (framing !== undefined && typeof content === "string") {
     const [, notice, body, end] = (framing === "tool-notice" ? NOTICED_REMINDER : WHOLE_REMINDER).exec(content) ?? [];
     if (body !== undefined) return `${notice}<system-reminder>${quoteReminderTags(body)}</system-reminder>${end}`;
     if (framing === "tool-notice") return content;

@@ -25,13 +25,13 @@ const MARKER = /^<system-reminder mode="([^"\n]+)" state="(on|still|off)">\n/;
 const isStatement = (value: string | undefined): value is TurnReminderStatement => value === "on" || value === "still" || value === "off";
 
 const statement = (id: string, state: TurnReminderStatement, body: string): SystemReminder =>
-  ({ kind: "user", origin: "system", content: `<system-reminder mode="${id}" state="${state}">\n${body}\n</system-reminder>` });
+  ({ kind: "user", origin: "system", framing: "turn-context", content: `<system-reminder mode="${id}" state="${state}">\n${body}\n</system-reminder>` });
 
-/** The mode that `content` states, or undefined for text that no turn reminder wrote. */
+/** The mode that the `turn-context` entry `content` states, or undefined for an entry that is no turn reminder. */
 export const turnReminderMode = (content: string): string | undefined => MARKER.exec(content)?.[1];
 
 function statementIn(message: ConversationMessage, state: TurnReminderState): TurnReminderStatement | undefined {
-  if (message.kind !== "user" || message.origin !== "system" || typeof message.content !== "string") return undefined;
+  if (message.kind !== "user" || message.framing !== "turn-context" || typeof message.content !== "string") return undefined;
   const marked = MARKER.exec(message.content);
   return marked?.[1] === state.id && isStatement(marked[2]) ? marked[2] : undefined;
 }

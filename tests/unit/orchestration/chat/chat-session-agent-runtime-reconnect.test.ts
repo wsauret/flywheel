@@ -35,7 +35,7 @@ function withStoreCells(deps: ChatSessionDeps, store: LocalSqliteEventStore): Ch
 
 describe("chat session with agent runtime request-owned recovery", () => {
   let session: ChatRunner | null = null
-  const persistentReminder = { kind: "user", origin: "system", content: expect.stringContaining('<system-reminder mode="persistent" state="on">') } as const
+  const persistentReminder = { kind: "user", origin: "system", framing: "turn-context", content: expect.stringContaining('<system-reminder mode="persistent" state="on">') } as const
 
   afterEach(async () => {
     await session?.dispose()

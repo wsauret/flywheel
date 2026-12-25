@@ -276,10 +276,10 @@ async function fixture(scenario: Scenario) {
 }
 
 function turnHistory(f: Awaited<ReturnType<typeof fixture>>): ConversationMessage[] {
-  return f.history.filter((message) => message.kind !== "user" || message.framing === undefined)
+  return f.history.filter((message) => message.kind !== "user" || message.framing === undefined || message.framing === "turn-context")
 }
 
-const persistentReminder = { kind: "user", origin: "system", content: expect.stringContaining('<system-reminder mode="persistent" state="on">') } as const
+const persistentReminder = { kind: "user", origin: "system", framing: "turn-context", content: expect.stringContaining('<system-reminder mode="persistent" state="on">') } as const
 
 function assertQuietSuccess(f: Awaited<ReturnType<typeof fixture>>) {
   assertNoVisibleNotice(f.notices)

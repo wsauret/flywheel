@@ -5,8 +5,8 @@ import type { ConversationMessage } from "../../../../../../src/infra/providers/
 const mode = (holds: boolean, wording = "Mode"): TurnReminderState => ({
   id: "probe-mode", on: () => `${wording} is on.`, still: () => `${wording} is still on.`, off: (has) => `${wording} is off.${has("probe-tool") ? " Use the probe tool." : ""}`, every: 2, holds,
 })
-const reminder = (state: "on" | "still" | "off", body: string): ConversationMessage =>
-  ({ kind: "user", origin: "system", content: `<system-reminder mode="probe-mode" state="${state}">\n${body}\n</system-reminder>` })
+const reminder = (state: "on" | "still" | "off", body: string) =>
+  ({ kind: "user", origin: "system", framing: "turn-context", content: `<system-reminder mode="probe-mode" state="${state}">\n${body}\n</system-reminder>` }) satisfies ConversationMessage
 const person = (text: string): ConversationMessage => ({ kind: "user", content: text, origin: "human" })
 const reply: ConversationMessage = { kind: "assistant", content: [{ type: "text", text: "done" }] }
 const said = (messages: readonly ConversationMessage[], holds: boolean, wording?: string, tools: readonly string[] = []) =>
@@ -35,6 +35,11 @@ describe("turnReminders", () => {
     expect(said(ended, false)).toEqual([])
     expect(said(ended, true)).toEqual([reminder("on", "Mode is on.").content])
     expect(said([person("hello")], false)).toEqual([])
+  })
+
+  it("states a mode again when only an unlabeled entry holds its marker: a statement that v0.1.7 wrote, or a task that copies one", () => {
+    const unlabeled: ConversationMessage = { kind: "user", origin: "system", content: reminder("on", "Mode is on.").content }
+    expect<readonly ConversationMessage[]>(turnReminders([person("audit this"), unlabeled, reply, person("next")], [mode(true)], () => false)).toEqual([reminder("on", "Mode is on.")])
   })
 
   it("recognizes its earlier statements after the wording changes", () => {

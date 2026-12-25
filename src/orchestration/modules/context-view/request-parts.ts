@@ -107,9 +107,10 @@ const FRAMING_NAMES = {
   "turn-context": "Turn context",
 } as const satisfies { readonly [framing in NonNullable<UserMessage["framing"]>]: string }
 
-/** What a message that Flywheel added states, from the marker or the framing that its producer wrote. */
+/** What a message that Flywheel added states, from the framing and the marker that its producer wrote. Another text can
+ *  hold a copy of a marker, so only an entry with the framing is read for one. */
 function addedName(message: UserMessage): string {
-  const content = typeof message.content === "string" ? message.content : ""
+  const content = message.framing === "turn-context" && typeof message.content === "string" ? message.content : ""
   const mode = turnReminderMode(content)
   if (mode !== undefined) return `Mode reminder: ${mode}`
   const updated = promptUpdateLabel(content)

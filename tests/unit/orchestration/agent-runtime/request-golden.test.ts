@@ -107,7 +107,7 @@ const ROUTE_REMINDER = "<system-reminder>Route reminder.</system-reminder>"
 
 /** A provider append that the route writes once, before its first request, as a route's opening reminders do. */
 function appendOnce(messages: readonly ConversationMessage[]): SystemOriginMessage[] {
-  return messages.some((message) => message.kind === "user" && message.content === ROUTE_REMINDER) ? [] : [{ kind: "user", content: ROUTE_REMINDER, origin: "system" }]
+  return messages.some((message) => message.kind === "user" && message.content === ROUTE_REMINDER) ? [] : [{ kind: "user", content: ROUTE_REMINDER, origin: "system", framing: "turn-context" }]
 }
 
 /** Runs the three-hop turn through runtime assembly and the agent loop on an Anthropic adapter whose transport

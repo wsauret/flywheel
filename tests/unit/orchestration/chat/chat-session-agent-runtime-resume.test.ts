@@ -319,7 +319,7 @@ describe("chat session with agent runtime — interrupt + resume", () => {
     expect(await session.deliverHeldMessage({ text: "from the parent", producer: { ...producer, toolUseId: "call-2" }, dispatchIds: ["msg:parent:call-2"] }, decide)).toEqual({ status: "delivered", startsTurn: true })
     await withTimeout(streams[2]!.promise, "the session message never woke the idle chat")
     expect(calls[2]!.at(-2)).toMatchObject({ kind: "user", content: "from the parent", producer: { ...producer, toolUseId: "call-2" } })
-    expect(calls[2]!.at(-1)).toEqual({ kind: "user", origin: "system", content: expect.stringContaining('<system-reminder mode="persistent" state="still">') })
+    expect(calls[2]!.at(-1)).toEqual({ kind: "user", origin: "system", framing: "turn-context", content: expect.stringContaining('<system-reminder mode="persistent" state="still">') })
     expect(origins.slice(before)).toEqual(["background"])
 
     // Idle again with an answered turn, under the runner's held turn slot: a

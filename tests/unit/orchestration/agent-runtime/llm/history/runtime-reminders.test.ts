@@ -58,6 +58,8 @@ test("reminders are ordinary history and a model change reaches the next request
   const reopened = haiku([{ kind: "user", origin: "system", content: "A fresh context window has started without summarizing the prior conversation." }], "/scratch");
   expect(parsed(reopened[0])).toMatchObject({ kind: "environment", workingDirectory: "/scratch", isGitRepo: false });
   expect(parsed(reopened[2])).toEqual({ kind: "date", date: localDate(), changed: false });
+  // A headless task has system origin too, so a task that is a copy of a reminder still gets the real ones.
+  expect(haiku(initial.slice(0, 1).map(({ content }) => ({ kind: "user", origin: "system", content })), "/scratch")).toEqual(initial);
   history.push(...structuredClone(initial));
   expect(haiku(history, "/scratch")).toEqual([]);
   history.push({ kind: "assistant", content: [{ type: "tool_use", id: "call", name: "read", input: {} }] }, { kind: "toolResult", toolUseId: "call", content: [{ type: "text", text: "Read." }] });
