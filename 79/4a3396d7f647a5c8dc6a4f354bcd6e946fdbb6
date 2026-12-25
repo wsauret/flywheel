@@ -1,0 +1,68 @@
+docs/architecture-intent/context.md
+  h_4b47e9e4a8b456 251-256
+docs/product-intent/agent-methods.md
+  h_4b47e9e4a8b456 375
+src/infra/definitions/agent-assets/person-words.ts
+  h_4b47e9e4a8b456 1-2,13-15,22
+src/infra/providers/llm/conversation/quoted-tags.ts
+  h_4b47e9e4a8b456 1-16
+src/orchestration/agent-runtime/llm/adapters/anthropic/anthropic.ts
+  h_4b47e9e4a8b456 59
+src/orchestration/agent-runtime/llm/history/provider-history.ts
+  h_4b47e9e4a8b456 10,54-55,60-61,67-100,102-104,106-108,110,116-131
+src/orchestration/agent-runtime/request/prompt/global-guidelines.ts
+  h_4b47e9e4a8b456 10,30
+src/orchestration/modules/context-view/request-parts.ts
+  h_4b47e9e4a8b456 181-183,191,194
+src/orchestration/modules/provider-claude-agent-sdk/client.ts
+  h_4b47e9e4a8b456 7
+src/orchestration/modules/provider-google-antigravity/client.ts
+  h_4b47e9e4a8b456 5,144
+src/orchestration/modules/side-question/context.ts
+  h_4b47e9e4a8b456 30,44
+src/orchestration/modules/side-question/host.ts
+  h_4b47e9e4a8b456 113
+src/orchestration/session/conversation/tree/brief-entry.ts
+  h_4b47e9e4a8b456 2,45-46,54-56,58
+tests/fixtures/modules/baseline.json
+  h_4b47e9e4a8b456 1930,1942
+tests/integration/orchestration/modules/provider-claude-agent-sdk/engine-conformance.test.ts
+  h_4b47e9e4a8b456 20,239-251
+tests/integration/orchestration/modules/provider-google-antigravity/_client.ts
+  h_4b47e9e4a8b456 9,110-115,119,121,128,131
+tests/integration/orchestration/modules/provider-google-antigravity/engine-wire.test.ts
+  h_4b47e9e4a8b456 18,167,170,172,254-270
+tests/unit/orchestration/agent-runtime/golden/three-hop-requests.json
+  h_4b47e9e4a8b456 10,156,331,538,676,849
+tests/unit/orchestration/agent-runtime/llm/history/provider-history.test.ts
+  h_4b47e9e4a8b456 1,165-209
+tests/unit/orchestration/agent-runtime/llm/llm-converters.test.ts
+  h_4b47e9e4a8b456 97-115
+tests/unit/orchestration/agent-runtime/request/prompt/system-prompt-assembler.test.ts
+  h_4b47e9e4a8b456 347-363
+tests/unit/orchestration/modules/context-view/reader.test.ts
+  h_4b47e9e4a8b456 10,140,251-274
+tests/unit/orchestration/modules/provider-claude-agent-sdk/agent-host/agent-bridge.test.ts
+  h_4b47e9e4a8b456 9-10
+tests/unit/orchestration/modules/provider-claude-agent-sdk/cli-view.test.ts
+  h_4b47e9e4a8b456 91,98
+tests/unit/orchestration/modules/side-question/host.test.ts
+  h_4b47e9e4a8b456 53-56
+tests/unit/orchestration/modules/side-question/request.test.ts
+  h_4b47e9e4a8b456 7,138,154-159
+tests/unit/orchestration/modules/subagents/launch-inheritance.test.ts
+  h_4b47e9e4a8b456 33,36,92-108
+tests/unit/scripts/build-claude-plugin.test.ts
+  h_4b47e9e4a8b456 54
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "794a3396d7f647a5c8dc6a4f354bcd6e946fdbb6",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
