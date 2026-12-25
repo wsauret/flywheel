@@ -61,6 +61,11 @@ const CLAUDE_ENCODINGS = {
   ClaudeV5Sonnet: Encoding.ClaudeV5Sonnet,
 } as const satisfies Readonly<{ [Identity in ClaudeTokenizerIdentity]: EncodingId }>
 
+/** Whether `identity` names a tokenizer of a Claude model. */
+export function isClaudeTokenizer(identity: string): identity is ClaudeTokenizerIdentity {
+  return Object.hasOwn(CLAUDE_ENCODINGS, identity)
+}
+
 function encodingForCanonicalModel(model: string, claudeIdentity?: ClaudeTokenizerIdentity): EncodingId | undefined {
   if (claudeIdentity) return CLAUDE_ENCODINGS[claudeIdentity]
   return O200K_MODEL_ENCODINGS.some((pattern) => pattern.test(model)) ? Encoding.O200k : undefined

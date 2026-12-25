@@ -2,7 +2,7 @@ import type { LearningReviewRun } from "./request/module-services/review-types.j
 import type { AgentDefinition } from "../../infra/definitions/agent-definition.js";
 import type { AuthContext } from "../../infra/providers/auth/auth-context.js";
 import type { AsyncEventStateReadSurface } from "../../infra/substrate/store/event-store-types.js";
-import type { AccessProviderId, ModelUnavailableMissing } from "../../infra/providers/llm/access/access-provider.js";
+import type { AccessProviderId, ModelUnavailableMissing, ServedRequest } from "../../infra/providers/llm/access/access-provider.js";
 import type { ModelFamily } from "../../infra/providers/llm/models/model-family.js";
 import type { ProviderErrorCopy, ProviderRecovery, RequestFault } from "../../infra/providers/llm/errors/provider-error-copy.js";
 import type { UnservedModel } from "./llm/errors.js";
@@ -372,6 +372,9 @@ interface AgentBaseOptions {
     readonly profileId: string
     readonly authorityIncarnation: string
     readonly acquireAuthority: (profileId: string) => Promise<UsageSettlementAuthorityLease>
+    /** Learns which route served each request, with the owner that the request charges. It returns at once and never
+     *  throws. Absent where no chat shows who pays, such as a headless task. */
+    readonly observeServed?: (owner: DurableOwner, served: ServedRequest) => void
   };
   maxLLMCalls?: number;
   /** The budget that an explicit Resume gives the run while it is parked,

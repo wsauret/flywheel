@@ -1,9 +1,9 @@
 import type { Schema } from "effect"
 import type { ChatInputLike } from "../../infra/substrate/events/chat-input.js"
-import type { AsyncEventStateReadSurface, AsyncEventWriter, EventReader, StoredFact } from "../../infra/substrate/store/event-store-types.js"
+import type { AsyncEventStateReadSurface, AsyncEventWriter, EventStoreReadSurface, StoredFact } from "../../infra/substrate/store/event-store-types.js"
 import type { ModuleServices } from "../../infra/definitions/modules/module-service.js"
-import type { ProtocolBackgroundDomain, ProtocolBackgroundSnapshot, ProtocolModuleMutation, ProtocolModuleMutationResult, ProtocolModuleMutationType, ProtocolModuleQuery, ProtocolModuleQueryResult, ProtocolModuleQueryType, ProtocolRegistryModule } from "../../protocol/modules.js"
-import type { BackgroundSnapshotOf, ProtocolDomainQuery, ProtocolDomainSnapshot, ProtocolModule, ProtocolMutationOf, ProtocolMutationRequest, ProtocolMutationResult, ProtocolQueryOf, ProtocolQueryRequest, ProtocolQueryResult } from "../../protocol/protocol-module.js"
+import type { ProtocolBackgroundDomain, ProtocolBackgroundQuery, ProtocolBackgroundQueryResult, ProtocolBackgroundSnapshot, ProtocolModuleMutation, ProtocolModuleMutationResult, ProtocolModuleMutationType, ProtocolModuleQuery, ProtocolModuleQueryResult, ProtocolModuleQueryType, ProtocolRegistryModule } from "../../protocol/modules.js"
+import type { BackgroundSnapshotOf, ProtocolBackgroundQueryOf, ProtocolDomainQuery, ProtocolDomainSnapshot, ProtocolModule, ProtocolMutationOf, ProtocolMutationRequest, ProtocolMutationResult, ProtocolQueryOf, ProtocolQueryRequest, ProtocolQueryResult } from "../../protocol/protocol-module.js"
 import type { RuntimeUiPatch, RuntimeUiPatchInput } from "../../protocol/runtime/runtime-ui-protocol-types.js"
 import type { RuntimeUiPatchSequencer } from "./projections/runtime-ui-patch-sequencer.js"
 import type { ProjectDefinitionRegistry } from "../../workflows/definitions/definition-registry.js"
@@ -63,12 +63,15 @@ export type AccountModuleProtocolServices = Pick<ModuleProtocolServices, "module
 
 type DomainsOf<M extends ProtocolModule> = M["domains"][number]
 type SnapshotsOf<M extends ProtocolModule> = ProtocolDomainQuery<DomainsOf<M>>
-type QueriesOf<M extends ProtocolModule> = ProtocolQueryOf<readonly [M]>
+type BackgroundQueriesOf<M extends ProtocolModule> = ProtocolBackgroundQueryOf<readonly [M]>
+/** The queries that the module's live half answers. The background Worker answers the others. */
+type QueriesOf<M extends ProtocolModule> = Exclude<ProtocolQueryOf<readonly [M]>, { readonly background: true }>
 type MutationsOf<M extends ProtocolModule> = ProtocolMutationOf<readonly [M]>
 type BackgroundDomainsOf<M extends ProtocolModule> = Extract<DomainsOf<M>, { readonly snapshot: { readonly background: Schema.Top } }>
 
 /** One server per read the module's contract declares: each domain's
- *  snapshot query and each module query. A declared read without a server is
+ *  snapshot query and each module query that it does not leave to the
+ *  background Worker. A declared read without a server is
  *  a compile error, which is what makes a domain complete only when its
  *  module can answer it. */
 type ModuleQueryServers<M extends ProtocolModule> =
@@ -112,10 +115,13 @@ export interface ModuleProtocolRuntime<M extends ProtocolModule> {
   dispose(): void
 }
 
-/** The durable half: one reader per domain that declares a background codec,
- *  constructed on the read-only background Worker where no session is live. */
+/** The durable half: one reader per domain that declares a background codec
+ *  and one per background query, constructed on the read-only background
+ *  Worker. */
 export type ModuleBackgroundReaders<M extends ProtocolModule> = {
   readonly [Name in BackgroundDomainsOf<M>["domain"]]: (sessionId: string) => Promise<BackgroundSnapshotOf<ProtocolDomainSnapshot<Extract<BackgroundDomainsOf<M>, { readonly domain: Name }>>>>
+} & {
+  readonly [Type in BackgroundQueriesOf<M>["query"]]: (query: Extract<ProtocolQueryRequest<BackgroundQueriesOf<M>>, { readonly type: Type }>) => Promise<ProtocolQueryResult<Extract<BackgroundQueriesOf<M>, { readonly query: Type }>>>
 }
 
 type ModuleProtocolDeclaration<M extends ProtocolRegistryModule, Services> =
@@ -123,14 +129,14 @@ type ModuleProtocolDeclaration<M extends ProtocolRegistryModule, Services> =
     readonly contract: M
     readonly create: (services: Services) => ModuleProtocolRuntime<M>
   }
-  & ([BackgroundDomainsOf<M>] extends [never]
+  & ([BackgroundDomainsOf<M> | BackgroundQueriesOf<M>] extends [never]
     ? { readonly background?: undefined }
-    : { readonly background: (reader: EventReader, context: { readonly projectRoot: string }) => ModuleBackgroundReaders<M> })
+    : { readonly background: (reader: EventStoreReadSurface, context: { readonly projectRoot: string }) => ModuleBackgroundReaders<M> })
 
 /** Any module read the registry declares, any mutation answer, and any background answer. */
 type ModuleReadAnswer = ProtocolModuleQueryResult<ProtocolModuleQueryType>
 type ModuleMutationAnswer = ProtocolModuleMutationResult<ProtocolModuleMutationType>
-type ModuleBackgroundAnswer = ProtocolBackgroundSnapshot<ProtocolBackgroundDomain>
+type ModuleBackgroundAnswer = ProtocolBackgroundSnapshot<ProtocolBackgroundDomain> | ProtocolBackgroundQueryResult<ProtocolBackgroundQuery["type"]>
 
 /** The declaration as composition reads it, with the per-query, per-mutation,
  *  and per-domain keys erased: composition routes by discriminant and never
@@ -143,7 +149,7 @@ export interface ModuleProtocolContribution<Services = ModuleProtocolServices> {
     readonly session?: ModuleSessionOwner
     dispose(): void
   }
-  readonly background?: (reader: EventReader, context: { readonly projectRoot: string }) => { readonly [domain: string]: (ownerId: string) => Promise<ModuleBackgroundAnswer> }
+  readonly background?: (reader: EventStoreReadSurface, context: { readonly projectRoot: string }) => { readonly [domainOrQuery: string]: (request: never) => Promise<ModuleBackgroundAnswer> }
 }
 
 /** Types a module's protocol declaration against its own contract, which must
@@ -223,12 +229,18 @@ function protocolRoutes(runtimes: readonly ReturnType<ModuleProtocolContribution
 }
 
 /** The background Worker's lookup: the durable reader every installed module
- *  declares for a domain, keyed by domain name. */
-export function composeModuleBackgroundReaders(modules: readonly FirstPartyModule[], reader: EventReader, context: { readonly projectRoot: string }): (domain: ProtocolBackgroundDomain, sessionId: string) => Promise<ModuleBackgroundAnswer> {
+ *  declares, keyed by the domain or the query that it answers. */
+export function composeModuleBackgroundReaders(modules: readonly FirstPartyModule[], reader: EventStoreReadSurface, context: { readonly projectRoot: string }) {
   const readers = new Map(modules.flatMap((module) => module.protocol?.background ? Object.entries(module.protocol.background(reader, context)) : []))
-  return (domain, sessionId) => {
-    const read = readers.get(domain)
-    if (!read) throw new Error(`No installed module serves the ${domain} domain from durable history`)
-    return read(sessionId)
+  const read = (name: string, request: string | ProtocolBackgroundQuery): Promise<ModuleBackgroundAnswer> => {
+    const answer = readers.get(name)
+    if (!answer) throw new Error(`No installed module serves ${name} from durable history`)
+    // SAFETY: the reader registered under `name` is the one its module declared for exactly that domain or query, so it accepts the domain's session id or that query; the map erases both.
+    // oxlint-disable-next-line typescript/consistent-type-assertions -- boundary: registry lookup by domain name or query discriminant
+    return answer(request as never)
+  }
+  return {
+    snapshot: (domain: ProtocolBackgroundDomain, sessionId: string) => read(domain, sessionId),
+    query: (query: ProtocolBackgroundQuery) => read(query.type, query),
   }
 }

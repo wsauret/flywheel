@@ -4,6 +4,7 @@ import type { CredentialLineages, CredentialSlotClassifier } from "../../auth/st
 import { credentialIdOf, type AccessProviderAccountIdentity, type CredentialProvider, type CredentialProviderCli, type CredentialStrategy, type ExternalAccount } from "../../auth/provider-account.js";
 import type { ExternalUrlOpener } from "../../../substrate/output/notify/open-external-url.js";
 import type { LauncherScope } from "../../../process-supervisor.js";
+import type { CapacityWaitReason } from "../../../substrate/events/session-notice.js";
 import type { CatalogDiscovery, ModelCatalogContribution } from "../catalog/model-catalog-resolution.js";
 import type { CatalogJsonValue, CatalogModelOffering, OfferingTransport } from "../../catalog-model-offering.js";
 import { offeringTransportFamily, type ModelFamily } from "../models/model-family.js";
@@ -46,6 +47,25 @@ export interface AccessProviderCandidateAttribution {
   readonly transport?: OfferingTransport;
   readonly eligibilityProfileId?: string;
   readonly eligibilityRevision?: number;
+}
+
+/** One candidate that a request walk passed before another one served the request: why it could not serve, and until
+ *  when, for a spent limit whose reset the provider stated or a rate limit. */
+export interface PassedRoute {
+  readonly candidate: AccessProviderCandidate;
+  readonly reason: CapacityWaitReason;
+  readonly untilMs?: number;
+}
+
+/** The route that served one request, as its walk reports it after the answer (`onServed` of a model request run). */
+export interface ServedRequest {
+  readonly model: string;
+  readonly attribution: AccessProviderCandidateAttribution;
+  /** The serving subscription account as a person reads it. Absent for a provider's single key. */
+  readonly accountLabel?: string;
+  readonly passed: readonly PassedRoute[];
+  /** When the walk chose the route, so that a slow answer cannot pass for news about a later choice. */
+  readonly chosenAtMs: number;
 }
 
 export const AccessProviderCandidateSchema = Schema.Union([

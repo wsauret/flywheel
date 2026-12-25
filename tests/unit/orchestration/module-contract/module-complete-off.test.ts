@@ -80,6 +80,7 @@ const COMPLETE_OFF_ROWS: CompleteOffTable = {
   development: { contributions: { tools: ["benchmark", "ios_simulator"], definitions: ["development"], settings: ["development"], cli: ["claude-sdk"] } },
   "code-mode": { contributions: { tools: ["code"] } },
   "computer-use": { contributions: { tools: ["computer"], settings: ["computer-use"] }, settlesAfterAdmission: ["computer-use"] },
+  "context-view": { contributions: { commands: ["context"], settings: ["context-view"] } },
   "definition-overrides": { contributions: { tools: ["definition_overrides"], settings: ["definition-overrides"] } },
   discovery: { contributions: { tools: ["list", "search"] } },
   experiments: {

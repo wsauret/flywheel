@@ -1,6 +1,6 @@
 import type { Scope } from "effect";
 import type { CapabilityCheck } from "../../../infra/definitions/capability-text.js";
-import type { AccessProviderCandidate, AccessProviderCandidateAttribution, AccessProviderCatalogProvenance, AccessProviderId, AccessProviderModelEligibility } from "../../../infra/providers/llm/access/access-provider.js";
+import type { AccessProviderCandidate, AccessProviderCandidateAttribution, AccessProviderCatalogProvenance, AccessProviderId, AccessProviderModelEligibility, ServedRequest } from "../../../infra/providers/llm/access/access-provider.js";
 import type { ModelFamily } from "../../../infra/providers/llm/models/model-family.js";
 import type { CacheRetentionPolicy, ProviderRequestOptions } from "../../../infra/providers/llm/access/provider-options.js";
 import type { ServedTier } from "../../../infra/providers/llm/models/llm-helpers.js";
@@ -716,6 +716,8 @@ export interface AdmittedModelRequestRun<T, Kind extends RequestKind = ModelRequ
   readonly onResample?: (resample: ProviderResample) => void;
   /** Brackets an account login wait after execution settles, outside stream deadlines. */
   readonly onLoginWait?: (waiting: boolean) => void;
+  /** Learns once, after the answer, which route served the request. It returns at once and never throws. */
+  readonly onServed?: (served: ServedRequest) => void;
   /** Whether the routing record of the request names only the kind of each failure, because its text can quote the
    *  request. Read when the record is written. */
   readonly omitsProviderWords?: () => boolean;

@@ -1,6 +1,6 @@
 import { Show } from "solid-js"
 
-import type { ContextGaugeCopy } from "../../../../../src/protocol/client/chat/context-compaction.js"
+import { SHOW_CONTEXT_CONTENTS_LABEL, type ContextGaugeCopy } from "../../../../../src/protocol/client/chat/context-compaction.js"
 
 const RING = 2 * Math.PI * 6
 
@@ -25,13 +25,16 @@ export function ContextRing(props: { readonly copy: ContextGaugeCopy | undefined
   </>
 }
 
-/** Explains the context reading before it offers compaction. */
-export function ContextExplanation(props: { readonly copy: ContextGaugeCopy; readonly compact: () => void }) {
+/** Explains the context reading before it offers what the chat sends, while a module shows that, and compaction. */
+export function ContextExplanation(props: { readonly copy: ContextGaugeCopy; readonly showContents: (() => void) | undefined; readonly compact: () => void }) {
   return (
     <div class="toolbar-popover" role="dialog" aria-label={props.copy.title}>
       <span>{props.copy.reading}</span>
       <span class="toolbar-popover-detail">{props.copy.detail}</span>
-      <button class="primary" onClick={() => props.compact()}>Compact now</button>
+      <div class="toolbar-popover-actions">
+        <Show when={props.showContents}>{(show) => <button class="secondary" onClick={() => show()()}>{SHOW_CONTEXT_CONTENTS_LABEL}</button>}</Show>
+        <button class="primary" onClick={() => props.compact()}>Compact now</button>
+      </div>
     </div>
   )
 }

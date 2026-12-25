@@ -208,7 +208,7 @@ export function createImageGeneration({ accounts, audit, usage: context }: Image
       let result: GeneratedImage | ImageRequestRefusedError;
       try {
         result = await connected.accounts.run({
-          model: connected.model, family: connected.family, signal,
+          model: connected.model, family: connected.family, signal, onServed: context?.onServed,
           routes: connected.routes.map(({ candidate, route }) => ({ candidate, connect: (connection) => route.connect({ candidate, connection }) })),
           execute: async (serving, client: ImageClient) => {
             const execution = await attempt(serving, client, outbound, signal);

@@ -28,6 +28,9 @@ export interface PromptBaselineStore {
 const MARKER = /^<system-reminder prompt-part="([^"\n]+)">\n/;
 const END = "\n</system-reminder>";
 
+/** The label of the prompt part that `content` updates, or undefined for text that is no update entry. */
+export const promptUpdateLabel = (content: string): string | undefined => MARKER.exec(content)?.[1];
+
 const replacedHeading = (label: string): string => `This replaces the "${label}" part of your system prompt.\n\n`;
 const removedBody = (label: string): string => `The "${label}" part of your system prompt no longer applies.`;
 const restoredBody = (label: string): string => `The "${label}" part of your system prompt is current again. Earlier updates to it no longer apply.`;
@@ -56,7 +59,7 @@ function catalogLines(text: string | undefined): Map<string, string> {
 /** Advances `stated` by one entry of the history. Every entry that `updates` returns passes through here as well, so
  *  a resumed history and a live one reach the same state. */
 function applyEntry(stated: Map<string, Stated>, content: string): void {
-  const label = MARKER.exec(content)?.[1];
+  const label = promptUpdateLabel(content);
   if (label === undefined || !content.endsWith(END)) return;
   const body = content.slice(content.indexOf("\n") + 1, -END.length);
   if (body === restoredBody(label)) stated.delete(label);

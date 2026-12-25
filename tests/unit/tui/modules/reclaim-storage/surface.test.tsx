@@ -5,6 +5,8 @@ import { moduleDomainReader } from "../../../../../src/protocol/client/modules/m
 import { storageDomain, type RuntimeStorageView, type StorageReclaimResult } from "../../../../../src/protocol/modules/reclaim-storage.js"
 import type { StorageReclaimPreview } from "../../../../../src/protocol/store-reclaim.js"
 import type { FrontendMutation } from "../../../../../src/protocol/runtime/app-service-types.js"
+import flywheelTheme from "../../../../../src/protocol/settings/themes/flywheel.json" with { type: "json" }
+import { resolveTheme } from "../../../../../src/tui/context/theme/resolve.js"
 const [{ testRender }, { createSignal }, { createComponent }, { ThemeProvider }, { createReclaimStorageSurface }, { createModalStack }] = await Promise.all([
   import("../../../../helpers/tui-render.js"), import("solid-js"), import("solid-js/web"), import("../../../../../src/tui/context/theme.js"),
   import("../../../../../src/tui/modules/reclaim-storage/surface.js"), import("../../../../../src/tui/components/modal-stack.js"),
@@ -43,6 +45,7 @@ async function openSurface(preview: StorageReclaimPreview, reclaim: StorageRecla
 }
 
 const preview = { storeBytes: 6 * GiB, reclaimableBytes: 3 * GiB, freeBytes: Math.round(16.8 * GiB), neededBytes: Math.round(3.1 * GiB) }
+const NOTHING_COUNTED = "No reclaimable space is counted now. A run can still find some, such as stored values that no record names."
 
 test("starts reclaim once and refreshes the preview when the outcome arrives", async () => {
   const surface = await openSurface(preview)
@@ -54,6 +57,7 @@ test("starts reclaim once and refreshes the preview when the outcome arrives", a
     expect(frame).toContain("Free disk: 16.8 GiB (needs 3.1 GiB)")
     expect(frame).toContain("Last run: Reclaimed 3.0 GiB: 4.0 GiB to 1.0 GiB")
     expect(frame).toContain("Its sessions pause and continue on their next message.")
+    expect(frame).not.toContain(NOTHING_COUNTED)
     await surface.press("return")
     expect(surface.commands).toEqual([{ type: "storage.reclaim" }])
     expect(surface.frame()).toContain("Reclaiming storage. The project opens again when it is done.")
@@ -72,6 +76,19 @@ test("starts reclaim once and refreshes the preview when the outcome arrives", a
     surface.publish(after, { usage: { storeBytes: 3 * GiB, reclaimableBytes: 0 }, lastReclaim: { outcome, at: 2 } })
     await surface.settle()
     expect(surface.previewReads()).toBe(reads)
+  } finally { surface.rendered.renderer.destroy() }
+})
+
+test("a preview that counts nothing to give back says why the run is still offered, and runs it", async () => {
+  // The count holds only what the service measured before a run, and a run always rebuilds the store.
+  const surface = await openSurface({ ...preview, reclaimableBytes: 0 })
+  try {
+    expect(surface.frame()).toContain("Reclaimable: 0 B")
+    expect(surface.frame()).toContain(`${NOTHING_COUNTED} The project closes while its store is rebuilt`)
+    const spans = surface.rendered.captureSpans().lines.flatMap((line) => line.spans)
+    expect(spans.find((span) => span.text.includes("No reclaimable space"))?.fg.equals(resolveTheme(flywheelTheme, "dark").textMuted)).toBe(true)
+    await surface.press("return")
+    expect(surface.commands).toEqual([{ type: "storage.reclaim" }])
   } finally { surface.rendered.renderer.destroy() }
 })
 

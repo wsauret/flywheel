@@ -1,7 +1,7 @@
 /** @jsxImportSource @opentui/solid */
 
 import { createEffect, Index, onCleanup, Show, type Accessor, type JSX } from "solid-js"
-import type { ContextGaugeCopy } from "../../../protocol/client/chat/context-compaction.js"
+import { SHOW_CONTEXT_CONTENTS_LABEL, type ContextGaugeCopy } from "../../../protocol/client/chat/context-compaction.js"
 import type { TotalValueCopy } from "../../../protocol/client/session/header/session-readings.js"
 import { useTerminalSize } from "../../context/terminal-size.js"
 import { useTheme } from "../../context/theme.js"
@@ -17,12 +17,16 @@ const AMOUNT_GAP = 2
 
 interface ExplanationCopy { readonly title: string }
 
+/** What each key does, by the key's name. */
+interface PopupKeys { readonly [key: string]: () => void }
+
 /** What the popup of one header reading shows. */
 interface ReadingExplanation<Copy extends ExplanationCopy> {
   /** Null while there is nothing to explain, which also closes an open popup. */
   readonly copy: Accessor<Copy | null>
   readonly body: (copy: Accessor<Copy>) => JSX.Element
-  readonly onEnter?: () => void
+  /** What each key does beside Escape, which closes the popup. */
+  readonly keys?: PopupKeys
 }
 
 interface ReadingPopup {
@@ -54,7 +58,7 @@ export function createReadingPopup(): ReadingPopup {
         anchor: () => ({ left: Math.max(0, Math.min(left, dimensions().width - width() - 1)), top: HEADER_ROWS }),
         onKey: (event) => {
           if (event.name === "escape") close()
-          else if (event.name === "return") explanation.onEnter?.()
+          else if (!event.ctrl && !event.meta) explanation.keys?.[event.name]?.()
           event.preventDefault?.()
         },
       })
@@ -62,15 +66,18 @@ export function createReadingPopup(): ReadingPopup {
   }
 }
 
-/** Explains the context reading before it offers compaction. */
-export function ContextExplanation(props: { readonly copy: ContextGaugeCopy; readonly compacting: boolean; readonly onCompact: () => void }) {
+/** Explains the context reading before it offers compaction and, with `onShowContents`, the view of what the chat sends. */
+export function ContextExplanation(props: { readonly copy: ContextGaugeCopy; readonly compacting: boolean; readonly onCompact: () => void; readonly onShowContents: (() => void) | undefined }) {
   const { theme } = useTheme()
   return <>
     <text fg={theme.text}>{props.copy.reading}</text>
     <text fg={theme.textMuted}>{props.copy.detail}</text>
-    <Show when={!props.compacting} fallback={<text fg={theme.textMuted}>Compacting…</text>}>
-      <Button label="Compact now" hotkey="enter" onPress={() => props.onCompact()} />
-    </Show>
+    <box flexDirection="row" flexShrink={0} gap={1} flexWrap="wrap">
+      <Show when={!props.compacting} fallback={<text flexShrink={0} fg={theme.textMuted}>Compacting…</text>}>
+        <Button label="Compact now" hotkey="enter" onPress={() => props.onCompact()} />
+      </Show>
+      <Show when={props.onShowContents}>{(show) => <Button label={SHOW_CONTEXT_CONTENTS_LABEL} hotkey="s" onPress={() => show()()} />}</Show>
+    </box>
   </>
 }
 

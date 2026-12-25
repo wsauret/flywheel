@@ -205,6 +205,9 @@ export interface PrepareWorkflowDepsInput extends AccountDirectories {
   acquireUsageSettlementAuthority?: (profile: { readonly profileDir: string; readonly profileId: string }) => Promise<import("../../session/history/usage-settlement.js").UsageSettlementAuthorityLease>
   /** Immutable identity of the profile Usage authority admitted for this runtime generation. */
   usageAuthority?: UsageAuthorityGeneration
+  /** Learns which route served each request of the runners these deps build, so the owning chat can say who pays
+   *  (PI-MODEL-114). Absent where no chat shows it. */
+  observeServed?: NonNullable<AgentOptions["usageProfile"]>["observeServed"]
   persistentProcesses?: PersistentProcessClient | BridgedPersistentProcessClient
   allowPersistentProcesses?: () => boolean | Promise<boolean>
   enforcedShellWriteGuard?: () => Promise<boolean>
@@ -284,6 +287,7 @@ export async function prepareWorkflowDeps(input: PrepareWorkflowDepsInput): Prom
     captureSubscriptionAdmission: input.captureSubscriptionAdmission,
     acquireUsageSettlementAuthority: input.acquireUsageSettlementAuthority,
     usageAuthority: input.usageAuthority,
+    ...(input.observeServed ? { observeServed: input.observeServed } : {}),
     gitAiAttribution: input.gitAiAttribution,
     ...(input.streamingEditValidation ? { streamingEditValidation: input.streamingEditValidation } : {}),
     ...(input.breadcrumbMaintenance ? { breadcrumbMaintenance: input.breadcrumbMaintenance } : {}),

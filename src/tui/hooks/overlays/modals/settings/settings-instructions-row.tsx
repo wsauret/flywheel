@@ -13,9 +13,15 @@ import type { SettingsRow } from "../../../../modals/settings/settings-modal-typ
 import { useInstructionTexts, type InstructionTextsClient } from "../../../../modals/settings/use-instruction-texts.js"
 import type { SettingsStore } from "../../../state/create-settings-store.js"
 
-/** Builds the row that opens the nine switches of the built-in instructions over Settings. A settings search also
- *  finds each switch, and opens the view on it (PI-INTERACTION-205). */
-export function createInstructionsRow(input: {
+interface InstructionSwitches {
+  readonly row: SettingsRow
+  readonly open: (first: PromptSectionSwitch) => void
+}
+
+/** Owns the view of the nine switches of the built-in instructions, which `open` puts over the modal in front, and
+ *  builds the Settings row that opens it. A settings search also finds each switch, and opens the view on it
+ *  (PI-INTERACTION-205). */
+export function createInstructionSwitches(input: {
   /** The catalog row this row presents. */
   readonly row: Pick<SettingCatalogRow, "id" | "label" | "description"> & { readonly scopeMark: Accessor<string | undefined> }
   readonly settings: Pick<SettingsStore, "disabledPromptSections" | "changePromptSections">
@@ -26,7 +32,7 @@ export function createInstructionsRow(input: {
   readonly modal: Pick<ModalContext, "push" | "clear">
   readonly onNotice: (message: string) => void
   readonly onRefused: (message: string) => void
-}): SettingsRow {
+}): InstructionSwitches {
   const { row, settings, modal, client, chatId } = input
   const [pending, setPending] = createSignal<readonly PromptSectionChange[]>([])
   // The configuration is unpublished while the runtime restarts. An open view stays as it was meanwhile (PI-INTERACTION-062).
@@ -91,13 +97,16 @@ export function createInstructionsRow(input: {
 
   const unavailableReason = () => settings.disabledPromptSections() === undefined ? input.pendingReason() : undefined
   return {
-    kind: "picker", id: row.id, label: row.label, description: row.description, scopeMark: row.scopeMark, unavailableReason,
-    value: () => promptSectionsSummary(saved()),
-    onActivate: () => open("publishing"),
-    finds: PROMPT_SECTION_RESULTS.map(({ id, label, description, topic, section }) => ({
-      kind: "picker", id, label, description, topic, unavailableReason,
-      value: () => promptSectionState(section, saved()).on ? "On" : "Off",
-      onActivate: () => open(section),
-    })),
+    open,
+    row: {
+      kind: "picker", id: row.id, label: row.label, description: row.description, scopeMark: row.scopeMark, unavailableReason,
+      value: () => promptSectionsSummary(saved()),
+      onActivate: () => open("publishing"),
+      finds: PROMPT_SECTION_RESULTS.map(({ id, label, description, topic, section }) => ({
+        kind: "picker", id, label, description, topic, unavailableReason,
+        value: () => promptSectionState(section, saved()).on ? "On" : "Off",
+        onActivate: () => open(section),
+      })),
+    },
   }
 }

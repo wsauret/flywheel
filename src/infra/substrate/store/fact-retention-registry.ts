@@ -77,6 +77,8 @@ const FACT_FAMILY_GROUPS: readonly FactFamilyGroup[] = [
     "chat.turn.started": REPLACE_LATEST,
     // How far the person has read a root chat (ARCH-SESSIONS-052): only the newest per session applies.
     "chat.read.recorded": REPLACE_LATEST,
+    // Who pays for a model in a root chat: only the newest of each model applies.
+    "chat.model_payer.recorded": { policy: "replace-latest-keyed", key: "$.model" },
 
     // Conversation trees (ARCH-SESSIONS-047): append-only by design.
     "chat.tree.created": HISTORY,

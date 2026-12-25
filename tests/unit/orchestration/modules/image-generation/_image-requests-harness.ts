@@ -35,6 +35,7 @@ export function imageRequests(answers: { readonly chatgpt?: Answer; readonly ope
   readonly onCheckpoint?: () => void;
   readonly audit?: Parameters<typeof createImageGeneration>[0]["audit"];
   readonly usage?: UsageSettlementContext;
+  readonly onServed?: NonNullable<UsageSettlementContext["onServed"]>;
   /** ChatGPT keeps one account, as a provider whose accounts never rotate does. */
   readonly chatGptNeverRotates?: true;
 } = {}) {
@@ -66,7 +67,7 @@ export function imageRequests(answers: { readonly chatgpt?: Answer; readonly ope
     onCommitted: (entry) => { settled.push(entry); },
   });
   const usage = {
-    profileId: "default", budgetStreamId: "stream", identity: { providerSessionKey: "session" },
+    profileId: "default", budgetStreamId: "stream", identity: { providerSessionKey: "session" }, onServed: hooks.onServed,
     settlement: {
       ...settlement,
       begin: async (draft: UsageSettlementDraft) => { await settlement.begin(draft); hooks.onBegin?.(draft.entry.attemptId); },

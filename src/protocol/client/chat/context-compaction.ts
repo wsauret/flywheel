@@ -43,6 +43,9 @@ export interface ContextGaugeCopy {
   readonly detail: string
 }
 
+/** The action beside the explanation that opens the view of what the chat sends. */
+export const SHOW_CONTEXT_CONTENTS_LABEL = "Show what is sent"
+
 /** Shared context explanation for terminal and web controls. */
 export function contextGaugeCopy(budget: { contextPercent: number; contextPromptTokens: number; compactionThreshold: number; compactionTriggerTokens?: number | undefined }): ContextGaugeCopy {
   const trigger = compactionTrigger(budget)

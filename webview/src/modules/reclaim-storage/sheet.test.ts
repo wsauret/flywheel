@@ -21,6 +21,7 @@ const { mountReclaimStorage }: typeof import("./sheet-fixture.js") = await impor
 const GiB = 1024 ** 3
 const preview = { storeBytes: 5 * GiB, reclaimableBytes: 2 * GiB, freeBytes: 16 * GiB, neededBytes: 3 * GiB }
 const refused = { kind: "refused" as const, reason: "busy" as const, message: "A reclaim already runs." }
+const NOTHING_COUNTED = "No reclaimable space is counted now. A run can still find some, such as stored values that no record names."
 
 test("a confirmed reclaim runs once and updates the last run and preview in place", async () => {
   const mounted = mountReclaimStorage({ preview, view: { usage: null, lastReclaim: { outcome: refused, at: 1 } } })
@@ -35,7 +36,8 @@ test("a confirmed reclaim runs once and updates the last run and preview in plac
     const confirm = mounted.button("Reclaim storage")
     assert.ok(last && confirm)
     const store = mounted.row("Store")
-    assert.ok(store)
+    const notice = mounted.paragraph("The project closes")
+    assert.ok(store && notice)
     mounted.click("Reclaim storage")
     mounted.click("Reclaim storage")
     await mounted.settle()
@@ -54,6 +56,9 @@ test("a confirmed reclaim runs once and updates the last run and preview in plac
     assert.match(mounted.text(), /Reclaimable0 B/)
     assert.doesNotMatch(mounted.text(), /Reclaiming storage\./)
     assert.equal(mounted.row("Store"), store)
+    // With nothing counted, the same paragraph says why the run is still offered.
+    assert.equal(mounted.paragraph(`${NOTHING_COUNTED} The project closes while its store is rebuilt`), notice)
+    assert.equal(notice.properties.class, undefined)
     assert.equal(mounted.button("Reclaim storage"), confirm)
     assert.equal(confirm?.properties.disabled, false)
     const reads = mounted.previewReads()

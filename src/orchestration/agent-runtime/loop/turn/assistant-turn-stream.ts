@@ -186,6 +186,7 @@ export async function streamAssistantTurn<T>(input: AssistantTurnRequest<T> | (R
       onRetry: (retry) => onEvent(streamRetryEvent(retry)),
       onResample: (resample: ProviderResample) => onEvent({ kind: "stream_resample", ...resample }),
     }),
+    onServed: (served) => { revision.current().input.usageSettlement?.onServed?.(served); },
     prepare: async (attempt) => {
       const prepared = await revision.prepare(attempt);
       const { requestAudit, requestCaller, history: live } = revision.current().input;

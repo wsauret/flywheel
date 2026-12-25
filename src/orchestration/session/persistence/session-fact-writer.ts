@@ -9,6 +9,7 @@ import type { SessionRuntimeFact, ToolContentReferenceFact } from "../runtime-fa
 import type { AgentInputFact } from "../agent-input/agent-input-facts.js"
 import type { ChatTurnStopFact } from "./chat-turn-stop-facts.js"
 import type { ChatReadRecordedFact } from "./chat-read-receipt-facts.js"
+import type { ChatModelPayerRecordedFact } from "./chat-model-payer-facts.js"
 import type { ProviderRequestAuditFact } from "../runtime-facts/provider-request-audit-facts.js"
 import { parseSessionFact } from "./session-fact-registry.js"
 import type { SessionContentNodeRow } from "../../../infra/substrate/session-content.js"
@@ -19,7 +20,7 @@ import { durableOwnerAggregate, durableOwnerId, type DurableOwner } from "../../
 import type { DurableToolInput } from "../../../infra/substrate/runtime-facts/durable-tool-input.js"
 import { inlineCommittedToolContentFact } from "../../../infra/substrate/store/tool-content-hydration.js"
 
-export type SessionFact = SessionRuntimeFact | ToolContentReferenceFact | FileMutationFact | AgentInputFact | ChatTurnStopFact | ChatReadRecordedFact | ProviderRequestAuditFact | ModuleSessionFact | ConversationCheckpointFact | ConversationRolePickFact | ConversationPromptFixedFact
+export type SessionFact = SessionRuntimeFact | ToolContentReferenceFact | FileMutationFact | AgentInputFact | ChatTurnStopFact | ChatReadRecordedFact | ChatModelPayerRecordedFact | ProviderRequestAuditFact | ModuleSessionFact | ConversationCheckpointFact | ConversationRolePickFact | ConversationPromptFixedFact
 const log = Log.create({ service: "session-fact-writer" })
 const MAX_ENQUEUE_ATTEMPTS = 4
 

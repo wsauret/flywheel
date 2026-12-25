@@ -9,7 +9,7 @@ import { createHash } from "node:crypto";
 import { Schema } from "effect";
 import { durableOwnerAggregate, type DurableOwner } from "../../../infra/substrate/facts/durable-owner.js";
 import { createEventProjection, parseProjectionFact } from "../../../infra/substrate/projection/event-projection.js";
-import type { AsyncEventReadSurface } from "../../../infra/substrate/store/event-store-types.js";
+import { CorruptEventRowError, type AsyncEventReadSurface, type AsyncEventStateReadSurface } from "../../../infra/substrate/store/event-store-types.js";
 import { heldProjection } from "../../../infra/substrate/projection/projection-registry.js";
 import type { ConversationMessage } from "../../../infra/providers/llm/conversation/conversation-message.js";
 import type { SessionFactWriter } from "../persistence/session-fact-writer.js";
@@ -58,6 +58,12 @@ function promptBaselineProjection(reader: AsyncEventReadSurface, owner: DurableO
 export async function readConversationPromptBaseline(reader: AsyncEventReadSurface, owner: DurableOwner, conversationId: string, messages?: readonly ConversationMessage[]): Promise<ConversationPromptBaseline | undefined> {
   const baseline = (await promptBaselineProjection(reader, owner).replay()).baselines.get(conversationId);
   return messages === undefined || baseline?.opening === promptContextOpening(messages) ? baseline : undefined;
+}
+
+/** The fixed prompts that the conversations of `owner` recorded last before `position`, newest first. */
+export async function readPromptBaselinesBefore(reader: AsyncEventStateReadSurface, owner: DurableOwner, position: number, limit: number): Promise<readonly ConversationPromptBaseline[]> {
+  const { facts } = await reader.readSlice({ aggregateId: durableOwnerAggregate(owner), types: ["conversation.prompt.fixed"], beforePosition: position, order: "desc", limit });
+  return facts.flatMap((fact) => fact instanceof CorruptEventRowError ? [] : [parseProjectionFact(fact, parseConversationPromptFixedFact).payload]);
 }
 
 /** The fact that records `baseline` as the fixed prompt of `conversationId`. A fork records its source's prompt for

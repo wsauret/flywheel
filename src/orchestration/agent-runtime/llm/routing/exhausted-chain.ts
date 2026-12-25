@@ -1,8 +1,8 @@
-/** How a request ends when no candidate served it: the state in which the walk passed each candidate, and the one
- *  terminal error that those states add up to. */
+/** The state in which a request walk passed each candidate, and what those states add up to: why a route was passed
+ *  when another one served, or the one terminal error when none did. */
 
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js";
-import { accessProviderCandidateKey, candidateProviderId, type AccessProviderCandidate, type AccessProviderId } from "../../../../infra/providers/llm/access/access-provider.js";
+import { accessProviderCandidateKey, candidateProviderId, type AccessProviderCandidate, type AccessProviderId, type PassedRoute } from "../../../../infra/providers/llm/access/access-provider.js";
 import { boundProviderDetail, exhaustedProvidersCopy, exhaustedProvidersRecovery, exhaustedRequestFault, waitingClears, type CapacityHold, type CapacityReset, type ProviderUnavailableCause } from "../../../../infra/providers/llm/errors/provider-error-copy.js";
 import { AllCandidatesExhaustedError, SUBSCRIPTION_PAID_REVIEW_DETAIL } from "../errors.js";
 import { failureCopyCause, providerAnswer, type FailoverFailure } from "../stream/provider-failure.js";
@@ -29,6 +29,19 @@ export interface SkippedCandidate {
   readonly candidate: AccessProviderCandidate;
   readonly wireModelId?: string;
   readonly state: UnavailableState;
+}
+
+/** Why the walk passed `skipped`, in the reasons that a capacity wait also states. Flywheel's own recheck moment is
+ *  no time at which the route serves again, so it is left out. */
+export function passedRoute({ candidate, state: { reason, reset } }: SkippedCandidate): PassedRoute {
+  const cause = typeof reason === "string" ? reason : failureCopyCause(reason);
+  const throttled = reset?.hold.kind === "rate_limit";
+  const stated = throttled || (reset?.hold.kind === "usage_limit" && reset.hold.stated);
+  return {
+    candidate,
+    reason: cause === "quota" ? "spent" : cause === "rate_limit" || throttled ? "rate_limited" : cause === "model_access" ? "not_offered" : "unavailable",
+    ...(stated ? { untilMs: reset.atMs } : {}),
+  };
 }
 
 /** The terminal error of a request that none of the `skipped` candidates served: why each one was passed, when a

@@ -9,7 +9,7 @@ import type { RuntimeBackgroundClient } from "../../../../../src/orchestration/a
 import { Context, Schema } from "effect"
 import { Rpc } from "effect/rpc"
 import { RuntimeBackgroundRpc } from "../../../../../src/protocol/rpc/runtime-protocol-schemas.js"
-import { protocolBackgroundSchema } from "../../../../../src/protocol/modules.js"
+import { protocolBackgroundQueryResultSchema, protocolBackgroundSchema } from "../../../../../src/protocol/modules.js"
 import type { ChatSearchResult, TranscriptSearchResult } from "../../../../../src/protocol/transcript/transcript-protocol-types.js"
 import { asAsyncEventReadSurface } from "../../../../../src/infra/substrate/store/event-store-types.js"
 import { resolveEventStoreDbFile, resolveSessionSummaryDbFile } from "../../../../../src/infra/platform/files/paths.js"
@@ -35,6 +35,7 @@ function backgroundClient(overrides: Partial<RuntimeBackgroundClient> = {}): Run
     findChats: async () => { throw new Error("Chat search is not used in this fixture") },
     recall: async () => { throw new Error("Recall is not used in this fixture") },
     moduleSnapshot: async () => { throw new Error("Module background snapshots are not used in this fixture") },
+    moduleQuery: async () => { throw new Error("Module background queries are not used in this fixture") },
     close: async () => {},
     ...overrides,
   }
@@ -380,7 +381,7 @@ describe("runtime background Worker lane", () => {
     }
   })
 
-  test("acquires the client only when the first module snapshot asks and forwards the domain and session", async () => {
+  test("acquires the client only when the first module read asks and forwards the domain and session, or the query", async () => {
     let clients = 0
     const asked: string[] = []
     const lane = createRuntimeBackgroundLane("/cwd", {
@@ -391,14 +392,19 @@ describe("runtime background Worker lane", () => {
             asked.push(`${domain}:${sessionId}`)
             return Schema.decodeUnknownSync(protocolBackgroundSchema(domain))({ experimentView: null })
           },
+          moduleQuery: async (query) => {
+            asked.push(`${query.type}:${query.sessionId}`)
+            return Schema.decodeUnknownSync(protocolBackgroundQueryResultSchema<(typeof query)["type"]>(query.type))({ text: "sent", next: null })
+          },
         })
       },
     })
 
     expect(clients).toBe(0)
     expect(await lane.moduleSnapshot("experiment_view", "old-chat")).toEqual({ experimentView: null })
+    expect(await serveRuntimeBackgroundQuery(lane, { type: "context.text", sessionId: "old-chat", requestId: "r1", part: "tool:read", offset: 0 }, 7)).toEqual({ text: "sent", next: null })
     expect(clients).toBe(1)
-    expect(asked).toEqual(["experiment_view:old-chat"])
+    expect(asked).toEqual(["experiment_view:old-chat", "context.text:old-chat"])
     await lane.dispose()
   })
 

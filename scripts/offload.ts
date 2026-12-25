@@ -116,7 +116,9 @@ async function startContainer(docker: readonly string[], image: string, name: st
  *  answer. Runs of every worktree take turns, two at a time, in a validation lane of the host. */
 async function offload(host: string, repoRoot: string, command: readonly string[]): Promise<number | undefined> {
   const docker = ["docker", "--host", `ssh://${host}`];
-  const leaveLane = await enterValidationLane(command.slice(0, 4).join(" "), { kind: "shared", directory: join(tmpdir(), `flywheel-validation-lane-${host}`) });
+  // Every waiting run prints the label of the run ahead, and a command can hold a whole script.
+  const label = command.join(" ").replaceAll(/\s+/g, " ").slice(0, 60);
+  const leaveLane = await enterValidationLane(label, { kind: "shared", directory: join(tmpdir(), `flywheel-validation-lane-${host}`) });
   let container: Awaited<ReturnType<typeof startContainer>> | undefined;
   try {
     if (!answers(host)) return undefined;
