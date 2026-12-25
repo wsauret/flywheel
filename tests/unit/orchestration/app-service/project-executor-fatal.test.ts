@@ -3,6 +3,7 @@ import { afterEach, describe, expect, jest, spyOn, test } from "bun:test"
 import * as crashPolicy from "../../../../src/infra/process/crash-policy.js"
 import * as internalProcessChannel from "../../../../src/infra/process/channels/internal-process-channel.js"
 import { Log } from "../../../../src/infra/diagnostics/log.js"
+import * as collectorRaiser from "../../../../src/infra/process/workers/collector-raiser.js"
 import { startLogWriter } from "../../../../src/infra/process/workers/log-writer.js"
 import * as processPriority from "../../../../src/infra/process/container/process-priority.js"
 import * as processWatchdog from "../../../../src/infra/supervision/process-watchdog.js"
@@ -53,6 +54,7 @@ function executor(order: string[], flushDurableState: () => Promise<void>, { pre
   spyOn(crashPolicy, "recordFatal").mockImplementation((_log, kind) => { order.push(`record ${kind}`) })
   spyOn(executorStopSignals, "listenForExecutorStopSignals").mockReturnValue({ serve() {} })
   spyOn(servingLane, "registerProjectExecutor").mockResolvedValue(() => {})
+  spyOn(collectorRaiser, "startCollectorRaiser").mockReturnValue(undefined)
   spyOn(processWatchdog, "createProcessWatchdog").mockReturnValue({ arm() {}, async dispose() {} })
   spyOn(internalProcessChannel, "connectInternalProcessChannel").mockImplementation(async (input) => {
     const pair = new MessageChannel()
@@ -155,6 +157,22 @@ describe("a project executor's start", () => {
     await settle()
     await run.stop()
     expect(order).toEqual(["ready", "prepare"])
+  })
+
+  test("starts the collector raiser once it is ready, and ends it with the executor", async () => {
+    const order: string[] = []
+    const run = executor(order, async () => {})
+    spyOn(collectorRaiser, "startCollectorRaiser").mockImplementation(() => {
+      order.push("raiser started")
+      return { dispose: async () => { order.push("raiser ended") } }
+    })
+
+    await run.start()
+    await settle()
+    expect(order).toEqual(["ready", "raiser started"])
+
+    await run.stop()
+    expect(order).toEqual(["ready", "raiser started", "raiser ended"])
   })
 
   test("prepares no tool libraries when a stop begins before the send of ready ends", async () => {

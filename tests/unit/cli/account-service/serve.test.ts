@@ -211,6 +211,7 @@ describe("flywheel serve", () => {
       userDataRoot,
     }, launcher, manager, false, {
       drainWatchdog: () => ({ arm() {}, dispose: async () => {} }),
+      collectorRaiser: () => undefined,
       loginShellPath: {
         ...createLoginShellPath(),
         probe: async () => {
@@ -317,6 +318,7 @@ describe("flywheel serve", () => {
       // and the serve resolves its own stop without a signal.
       exitCode = await runServe([], { executionCwd: temporaryRoot, projectRoot: temporaryRoot, accountHome, userDataRoot }, launcher, manager, false, {
         drainWatchdog: () => ({ arm() {}, dispose: async () => {} }),
+        collectorRaiser: () => undefined,
         loginShellPath: unprobedLoginShellPath(),
         startHub: () => ({ origin: "http://127.0.0.1:41000", held: () => true, stop() {} }),
         serveLifetime: () => new ServeLifetime({ resident: false, startupGraceMs: 20, idleGraceMs: 10 }),
@@ -356,6 +358,7 @@ describe("flywheel serve", () => {
     try {
       exitCode = await runServe([], { executionCwd: temporaryRoot, projectRoot: temporaryRoot, accountHome, userDataRoot }, unusedLauncher(), manager, false, {
         drainWatchdog: () => ({ arm() {}, dispose: async () => { events.push("drain watchdog disposed") } }),
+        collectorRaiser: () => undefined,
         loginShellPath: unprobedLoginShellPath(),
         startHub: () => ({ origin: "http://127.0.0.1:41000", held: () => true, stop() { events.push("hub stopped") } }),
         // No registration existed when it started, so it was resident; a
@@ -396,6 +399,7 @@ describe("flywheel serve", () => {
     try {
       const exitCode = await runServe([], { executionCwd: temporaryRoot, projectRoot: temporaryRoot, accountHome, userDataRoot }, unusedLauncher(), manager, false, {
         drainWatchdog: () => ({ arm() {}, dispose: async () => {} }),
+        collectorRaiser: () => undefined,
         loginShellPath: unprobedLoginShellPath(),
         startHub: () => ({
           origin: "http://127.0.0.1:41000", held: () => true,
@@ -437,6 +441,7 @@ describe("flywheel serve", () => {
     const manager = createPersistentProcessManager()
     const serving = runServe([], { executionCwd: temporaryRoot, projectRoot: temporaryRoot, accountHome, userDataRoot }, launcher, manager, false, {
       drainWatchdog: () => ({ arm() {}, dispose: async () => {} }),
+      collectorRaiser: () => undefined,
       loginShellPath: unprobedLoginShellPath(),
       startHub: () => ({ origin: "http://127.0.0.1:41000", held: () => true, stop() {} }),
       // Resident: nothing but the lost home retires it.

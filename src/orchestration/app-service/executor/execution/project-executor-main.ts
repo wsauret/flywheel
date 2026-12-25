@@ -8,6 +8,7 @@ import type { ShutdownSignal } from "../../../../infra/process/shutdown-signals.
 import { createReattachableProcessEndpoint, type ReattachableProcessEndpoint } from "../../../../infra/process/channels/reattachable-process-endpoint.js"
 import { connectOwnedProcessBridge } from "../../../../infra/owned-process-bridge.js"
 import { prioritizeEventLoop } from "../../../../infra/process/container/event-loop-priority.js"
+import { startCollectorRaiser, type CollectorRaiser } from "../../../../infra/process/workers/collector-raiser.js"
 import { startLogWriter } from "../../../../infra/process/workers/log-writer.js"
 import { createProcessWatchdog, type ProcessWatchdog } from "../../../../infra/supervision/process-watchdog.js"
 import { createInternalProcessSubchannel } from "../../../../infra/process/channels/internal-process-subchannel.js"
@@ -84,6 +85,7 @@ export async function runProjectExecutorMain(): Promise<void> {
   // guardian, so this watchdog watches no parent. Its decision names the
   // supervisor's container, which the account watches for this launch.
   let watchdog: ProcessWatchdog | undefined
+  let collectorRaiser: CollectorRaiser | undefined
   const shutdownWatchdog = (): ProcessWatchdog => {
     watchdog ??= createProcessWatchdog({ parentPid: 0, containerPid: supervisorPid, hardExitMs: RUNTIME_SHUTDOWN_HANDSHAKE_TIMEOUT_MS })
     return watchdog
@@ -242,6 +244,7 @@ export async function runProjectExecutorMain(): Promise<void> {
           await lifecycle.send({ kind: "ready" })
           if (stopping) return
           shutdownWatchdog()
+          collectorRaiser = startCollectorRaiser()
           // Off the path to readiness, as the watchdog is: the background
           // Worker loads the search addon and the image decoder, so the
           // first tool call that needs one finds its file validated and does
@@ -281,6 +284,8 @@ export async function runProjectExecutorMain(): Promise<void> {
     footprintSampler[Symbol.dispose]()
     for (const endpoint of endpoints.values()) endpoint.close()
     await Promise.all([...endpoints.values()].map((endpoint) => endpoint.closed))
+    // Before the watchdog, which bounds the wait for this thread's end.
+    await collectorRaiser?.dispose()
     await watchdog?.dispose()
     releaseProject()
   }

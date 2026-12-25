@@ -92,6 +92,7 @@ export function statusRecords(output: readonly string[]) {
  *  on its own, before its probation's minute, which never fires. */
 export const IDLE_SERVE = {
   drainWatchdog: () => ({ arm() {}, dispose: async () => {} }),
+  collectorRaiser: () => undefined,
   loginShellPath: unprobedLoginShellPath(),
   startHub: () => ({ origin: "http://127.0.0.1:41000", held: () => true, stop() {} }),
   serveLifetime: () => new ServeLifetime({ resident: false, startupGraceMs: 20, idleGraceMs: 10 }),

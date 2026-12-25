@@ -16,6 +16,7 @@ export const WORKER_GENERATION_BUDGETS = {
   "process-watchdog": 1,
   "hard-exit-clock": 1,
   "log-writer": 1,
+  "collector-raiser": 1,
   "update-installer": 1,
 } as const
 

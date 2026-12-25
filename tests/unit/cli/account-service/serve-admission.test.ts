@@ -106,6 +106,31 @@ describe("a start of the account service", () => {
     }
   }, 15_000)
 
+  test("starts its collector raiser only once it listens, and ends it with its drain, before the clock that bounds the drain", async () => {
+    const { root, accountHome: home, userDataRoot } = accountHome("fw-serve-raiser-")
+    const events: string[] = []
+    const write = spyOn(process.stdout, "write").mockImplementation((chunk) => {
+      if (String(chunk).includes('"flywheel":"serve.listening"')) events.push("listening")
+      return true
+    })
+    const manager = createPersistentProcessManager()
+    try {
+      await runServe([], { executionCwd: root, projectRoot: root, accountHome: home, userDataRoot }, unusedLauncher(), manager, false, {
+        ...IDLE_SERVE,
+        startHub: () => ({ origin: "http://127.0.0.1:41000", held: () => true, stop() { events.push("hub stopped") } }),
+        collectorRaiser: () => {
+          events.push("raiser started")
+          return { dispose: async () => { events.push("raiser ended") } }
+        },
+        drainWatchdog: () => ({ arm() {}, dispose: async () => { events.push("drain watchdog disposed") } }),
+      })
+    } finally {
+      manager.releaseAll()
+      write.mockRestore()
+    }
+    expect(events).toEqual(["listening", "raiser started", "hub stopped", "raiser ended", "drain watchdog disposed"])
+  }, 15_000)
+
   test("whose composition fails after its hub started stops the hub and its samplers, and the open that the hub requested claims nothing", async () => {
     const { directories, userDataRoot, projectRoot, projectId } = await accountWithProject("fw-serve-failed-")
     const events: string[] = []

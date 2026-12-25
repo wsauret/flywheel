@@ -14,6 +14,7 @@ import { spawnProjectStateWorker } from "../../../../../src/orchestration/app-se
 import { runProjectStateReadWorker } from "../../../../../src/orchestration/app-service/project-state/worker/project-state-read-service.js"
 import { runProjectStateWorker } from "../../../../../src/orchestration/app-service/project-state/worker/project-state-worker.js"
 import { READ_WINDOW_SESSION_LIMIT } from "../../../../../src/infra/diagnostics/store-read-counter.js"
+import { USER_INITIATED } from "../../../../../src/infra/process/container/event-loop-priority.js"
 import { temporaryDirectories, testDirectories } from "../../../../helpers/directories.js"
 import { InThreadWorker } from "../../../../helpers/in-thread-worker.js"
 
@@ -361,4 +362,27 @@ test("a request reads one snapshot, although a commit lands between two of its s
     // The next request reads the commit that the last one could not see.
     expect(await state.countByAggregate("session:s")).toBe(2)
   } finally { foreign.close() }
+})
+
+/** Loads the read Worker's entry, then answers the scheduling class of its thread. */
+const ENTRY_CLASS = `
+import { dlopen } from "bun:ffi"
+import ${JSON.stringify(new URL("../../../../../src/orchestration/app-service/project-state/worker/project-state-read-worker.ts", import.meta.url).href)}
+const { symbols } = dlopen("/usr/lib/libSystem.B.dylib", { qos_class_self: { args: [], returns: "u32" } })
+postMessage(symbols.qos_class_self())
+`
+
+test.skipIf(process.platform !== "darwin")("the read Worker's entry schedules its loop ahead of tool commands", async () => {
+  const url = URL.createObjectURL(new Blob([ENTRY_CLASS], { type: "application/typescript" }))
+  const worker = new RealWorker(url)
+  try {
+    const scheduled = await new Promise<number>((resolve, reject) => {
+      worker.addEventListener("message", (event) => { resolve(event.data) }, { once: true })
+      worker.addEventListener("error", (event) => { reject(new Error(event.message)) }, { once: true })
+    })
+    expect(scheduled).toBe(USER_INITIATED)
+  } finally {
+    worker.terminate()
+    URL.revokeObjectURL(url)
+  }
 })

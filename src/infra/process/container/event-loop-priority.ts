@@ -5,11 +5,10 @@ import { errorMessage } from "../../diagnostics/error-message.js"
 
 /** `QOS_CLASS_USER_INITIATED`. The user-interactive class above it measured
  *  no better under load. */
-const USER_INITIATED = 0x19
+export const USER_INITIATED = 0x19
 
 /** Schedules the calling thread's event loop ahead of tool commands, for a
- *  loop that carries an interrupt or that a turn waits on to settle its usage
- *  (ARCH-RUNTIME-021).
+ *  loop that an interrupt or a turn waits on (ARCH-RUNTIME-095).
  *
  *  macOS orders threads by their class, and there the nice value alone made
  *  no measurable difference under load. No child process and no Worker

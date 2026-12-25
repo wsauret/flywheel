@@ -92,6 +92,7 @@ async function clientBuildServe(prefix: string) {
   const manager = createPersistentProcessManager()
   const serving = runServe([], { executionCwd: temporaryRoot, projectRoot: temporaryRoot, accountHome, userDataRoot }, unusedLauncher(), manager, false, {
     drainWatchdog: () => ({ arm() {}, dispose: async () => {} }),
+    collectorRaiser: () => undefined,
     loginShellPath: unprobedLoginShellPath(),
     startHub: () => ({ origin: "http://127.0.0.1:41000", held: () => true, stop() {} }),
     serveLifetime: () => new RecordingLifetime({ resident: false, setTimer }),

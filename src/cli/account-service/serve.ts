@@ -17,6 +17,7 @@ import type { LauncherContext, LauncherScope } from "../../infra/process-supervi
 import type { PersistentProcessManager } from "../../infra/supervision/persistent/persistent-process-manager.js"
 import { createProcessWatchdog, type ProcessWatchdog } from "../../infra/supervision/process-watchdog.js"
 import { prioritizeEventLoop } from "../../infra/process/container/event-loop-priority.js"
+import { startCollectorRaiser, type CollectorRaiser } from "../../infra/process/workers/collector-raiser.js"
 import { shutdownSignals } from "../../infra/process/shutdown-signals.js"
 import { RUNTIME_PROTOCOL_VERSION } from "../../protocol/runtime-liveness.js"
 import { encodeServeStartFailure, encodeServeStatusRecord, ServeStartupFailure, startHeldByHost, type ServeStartRefusal } from "../../protocol/runtime/serve-handshake.js"
@@ -105,6 +106,9 @@ export function releaseHarnessRuntimeOptions(
  *  the state Worker it started before this module loaded. */
 export interface ServeSeams extends Pick<AccountServiceRuntimeOptions, "startHub" | "createUpdates" | "clientAssets" | "stateStandby"> {
   readonly drainWatchdog?: () => ProcessWatchdog
+  /** The thread that raises this process's garbage collector threads, in
+   *  place of the real one, which a test's short serve has no use for. */
+  readonly collectorRaiser?: () => CollectorRaiser | undefined
   readonly serveLifetime?: () => ServeLifetime
   /** The residency decision, in place of the one this lane's service makes. */
   readonly residency?: () => Promise<ServeResidency>
@@ -251,7 +255,7 @@ export async function runServe(
   if (!scheduledTask && args[0] !== undefined) return await runServeOperation(args[0], args, directories, launcher, allowPersistentProcesses, seams.serviceInstallation)
   if (args[1] !== undefined) return refuseServeArgument(args[1])
 
-  const { drainWatchdog, serveLifetime, residency: seamResidency, serviceInstallation: seamInstallation, ownBuildId: seamOwnBuild, installedBuild: seamBuildReader, registrationRefresh: seamRefresh, startSuccessor: seamSuccessor, buildCheckMs = BUILD_CHECK_MS, loginShellPath = processLoginShellPath, startLockBaseDelayMs, ownerAnswerMs = OWNER_ANSWER_MS, probation, ...runtimeOptions } = seams
+  const { drainWatchdog, collectorRaiser: startRaiser = startCollectorRaiser, serveLifetime, residency: seamResidency, serviceInstallation: seamInstallation, ownBuildId: seamOwnBuild, installedBuild: seamBuildReader, registrationRefresh: seamRefresh, startSuccessor: seamSuccessor, buildCheckMs = BUILD_CHECK_MS, loginShellPath = processLoginShellPath, startLockBaseDelayMs, ownerAnswerMs = OWNER_ANSWER_MS, probation, ...runtimeOptions } = seams
   // The build this service executes is the one its executable named when
   // this process started, never `current`: an install can activate a newer
   // build at any moment after that, and a service that named that build
@@ -312,6 +316,7 @@ export async function runServe(
   let ownsRendezvous = false
   let runtime: Awaited<ReturnType<typeof createAccountServiceRuntime>> | undefined
   let watchdog: ProcessWatchdog | undefined
+  let collectorRaiser: CollectorRaiser | undefined
   const stopped = Promise.withResolvers<ServeStop>()
   let stop: ServeStop | undefined
   let next: NextService = "none"
@@ -459,6 +464,9 @@ export async function runServe(
     // nobody will answer. The service outlives whoever started it by design
     // (ARCH-RUNTIME-037), so it watches no parent.
     watchdog = drainWatchdog ? drainWatchdog() : createProcessWatchdog({ parentPid: 0, hardExitMs: ACCOUNT_DRAIN_HARD_EXIT_MS })
+    // Off the attach path too. A loop stops for an idle collection only after
+    // ten quiet seconds, so nothing before the listen needs it.
+    collectorRaiser = startRaiser()
 
     const listeners = shutdownSignals(process.platform).map((signal) => {
       const listener = () => stopped.resolve("signaled")
@@ -549,6 +557,8 @@ export async function runServe(
     // The next service finds the address and the hub port free, and the
     // armed watchdog bounds a start that does not answer.
     await startNextService(next, { registration: serviceInstallation, successor: seamSuccessor ?? (() => startSuccessorService(directories, allowPersistentProcesses)) })
+    // Before the watchdog, which bounds the wait for this thread's end.
+    await collectorRaiser?.dispose()
     await watchdog?.dispose()
   }
 }

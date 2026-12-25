@@ -149,9 +149,15 @@ Process exit, observed through owned-process supervision, is the only death sign
 
 ## ARCH-RUNTIME-021: Tool commands run at lower priority inside a normal service class
 
-Tool commands and their supervisors run at a lower OS scheduling priority established before their payload starts. The account process, the state Worker, and the executor are not lowered, and event loops that carry an interrupt or settle a turn's usage are scheduled ahead of tool commands. On Windows, the account process, the executor, and the terminal client run one priority class above normal, which no command inherits. Every service registration runs the service tree at the normal interactive class, with no manager stop for elapsed time or battery state and no stop timeout shorter than the service's own drain.
+Tool commands and their supervisors run at a lower OS scheduling priority established before their payload starts. The account process, the state Worker, and the executor are not lowered. Every service registration runs the service tree at the normal interactive class, with no manager stop for elapsed time or battery state and no stop timeout shorter than the service's own drain.
 
 Not: A background-class service registration, which throttles every descendant with no way out.
+
+## ARCH-RUNTIME-095: Loops and their collector threads run ahead of tool commands
+
+Each event loop that an interrupt or a turn waits on is scheduled ahead of tool commands. In the account process and the executor, the garbage collector threads that can stop such a loop, and the thread that keeps them there, are scheduled with it, and no other thread is raised. On Windows, the account process, the executor, and the terminal client run one priority class above normal, which no command inherits.
+Because: A loop that is scheduled ahead of tool commands still waits behind them while a collector thread that stops it is scheduled with them.
+Not: Raising only the loops, because a loop then waits for seconds behind tool commands for a collector thread.
 
 ## ARCH-RUNTIME-022: Durable and diagnostic event delivery are separate lanes
 
