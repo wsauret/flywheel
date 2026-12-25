@@ -203,6 +203,26 @@ test("a disclosed session message keeps its native identity and body as a comman
   } finally { mounted.dispose() }
 })
 
+// PI-INTERACTION-200
+test("the group of a running script stays live between its calls, and open after a message ends it", () => {
+  const script: FrontendToolEntry = { ...call("script", "streaming"), name: "code", action: "shell_exec", status: "pending" }
+  const first: FrontendToolEntry = { ...call("first", "completed"), runCategoryOverride: "execute" }
+  const steer: FrontendOutputBlock = { kind: "userMessage", id: "steer", timestamp: 1, content: "Also check b", pending: false, injected: false }
+  const mounted = mountToolGroup([script, first])
+  try {
+    const header = mounted.header()
+    assert.ok(header)
+    const live = () => header.children.some(node => node.properties.class === "chevron" && node.children.some(marker => marker.properties.class === "marker-dot live"))
+    assert.equal(live(), true, "no call runs, and the script has not ended")
+    mounted.publish({ blocks: [script, first, steer] })
+    assert.equal(mounted.header(), header)
+    assert.equal(live(), true)
+    assert.equal(mounted.groupOpen(), true)
+    mounted.publish({ blocks: [{ ...script, status: "completed", showsCalls: true }, first, steer] })
+    assert.equal(live(), false)
+    assert.equal(mounted.groupOpen(), false)
+  } finally { mounted.dispose() }
+})
 test("a visible thought separates a script's calls without replacing the first heading", () => {
   const script: FrontendToolEntry = { ...call("script", "streaming"), name: "code", action: "shell_exec" }
   const thought: FrontendOutputBlock = { kind: "thinking", id: "thought", content: "Inspecting", timestamp: 1, status: "completed" }

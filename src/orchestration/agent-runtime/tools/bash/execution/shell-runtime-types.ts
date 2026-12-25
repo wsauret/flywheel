@@ -1,7 +1,7 @@
 import type { MutationEvidence } from "../../../../../infra/substrate/file-mutations/mutation-evidence.js";
 import type { NotAppliedFilesSummary } from "../../../../../infra/substrate/file-mutations/not-applied-files.js";
 import type { CommandHandoverHost, CommandWaiters } from "../../../background-execution/command-handover.js";
-import type { ForegroundBashHoldController } from "../../../../session/control/background-work/foreground-bash-hold.js";
+import type { ForegroundBashHold } from "../../../../session/control/background-work/foreground-bash-hold.js";
 import type { ForegroundView, ServerLaunch } from "./bash-output-tail.js";
 import type { PrivateCopyPool } from "../private-copy/bash-private-copy-pool.js";
 import type { CreatedWorktrees } from "../git/created-worktrees.js";
@@ -35,9 +35,10 @@ type ShellCommandHold =
   | { foreground: false }
   | {
       foreground: true;
-      /** The session authority the held command registers with for its whole
-       *  run, a launch that has not started included. */
-      foregroundBashHold: ForegroundBashHoldController;
+      /** The call's hold with the session authority, which the caller
+       *  registered and ends when the call returns. Absent for a call without
+       *  an id, which nobody can detach: its command transfers at launch. */
+      hold: ForegroundBashHold | undefined;
     };
 
 export type ManagedShellExecutionOptions = ShellCommandHold & {

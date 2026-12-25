@@ -61,6 +61,26 @@ export function processControlChunks(theme: TuiTheme, label: RowProcessControl["
   return [stFg(theme.warning)("  "), stBg(theme.warning)(stFg(theme.background)(label))]
 }
 
+/** The Detach label with every letter as its padding, so the blank cells wrap as the label does. */
+const RESERVED_TEXT = DETACH_TEXT.replace(/\S/gu, DETACH_TEXT.charAt(0))
+
+/** Whether the row of `entry` keeps the cells of a control that the call does not offer now. A shell call is held
+ *  from its start to its result, and the status that says so travels apart from the transcript, so its Detach can
+ *  arrive and leave while the row shows the call as running. With the cells kept, that never wraps or cuts the
+ *  row's text. `awaited` says that the row is a line whose script has not ended, so its next call can join it:
+ *  the line keeps the cells also between two calls. */
+export function reservesProcessControl(
+  controls: RowProcessControls | undefined,
+  entry: Pick<FrontendToolEntry, "action" | "status"> | undefined,
+  awaited = false,
+): boolean {
+  return controls !== undefined && entry?.action === "shell_exec" && (awaited || entry.status === "pending" || entry.status === "streaming")
+}
+
+export function reservedControlChunks(theme: TuiTheme): TextChunk[] {
+  return [stFg(theme.text)("  "), stFg(theme.text)(RESERVED_TEXT)]
+}
+
 /** Whether the row of one call shows that its command waits for processor time. */
 export function rowWaitsForProcessor(
   controls: RowProcessControls | undefined,

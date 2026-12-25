@@ -74,16 +74,18 @@ interface GroupOptions {
   readonly choice?: boolean | undefined
 }
 
-/** Bind the members once. An explicit choice overrides automatic disclosure
- *  while the group grows, runs or settles (PI-INTERACTION-200). */
-export function toolGroupView<Member extends StretchMember>(members: readonly Member[]) {
+/** Bind the members once. `working` says that the stretch is active without a
+ *  running member, as it is between two calls of a script that has not ended.
+ *  An explicit choice overrides automatic disclosure while the group grows,
+ *  runs or settles (PI-INTERACTION-200). */
+export function toolGroupView<Member extends StretchMember>(members: readonly Member[], working = false) {
   const summary = toolGroupSummaryParts(members)
   const outcomes: string[] = []
   if (summary.failed) outcomes.push(`${summary.failed} failed`)
   if (summary.interrupted) outcomes.push(`${summary.interrupted} interrupted`)
   const tally = { ...summary, outcome: outcomes.length ? `(${outcomes.join(", ")})` : "" }
   const ids = new Set<string>()
-  let running = false
+  let running = working
   for (const member of members) {
     if (member.kind !== "tool") continue
     ids.add(member.id)
@@ -110,6 +112,8 @@ export interface ToolStretch {
   readonly scriptIds: readonly string[]
   /** Absolute block index of each member, parallel to `members`. */
   readonly memberBlockIndices: readonly number[]
+  /** Active while a member runs, and between the calls of a script that has
+   *  not ended, on the stretch that its next call joins. */
   readonly status: "active" | "interrupted" | "completed"
   /** The first displayed member, or the interrupted script whose calls stand outside the group. */
   readonly firstBlock: StretchMember
@@ -176,7 +180,8 @@ export function isScriptCarrier(member: Pick<FrontendToolEntry, "name" | "action
   return member.status === "pending" || member.status === "streaming" || (member.status !== "error" && member.showsCalls === true)
 }
 
-function stretchStatus(members: readonly StretchMember[], scriptInterrupted: boolean): ToolStretch["status"] {
+function stretchStatus(members: readonly StretchMember[], scriptRuns: boolean, scriptInterrupted: boolean): ToolStretch["status"] {
+  if (scriptRuns) return "active"
   let interrupted = scriptInterrupted
   for (const member of members) {
     if (member.kind !== "tool") continue
@@ -231,7 +236,16 @@ export function foldTranscript(blocks: readonly FrontendOutputBlock[], showThink
     stretch.members.push(member)
     stretch.indices.push(index)
   }
-  const closeStretch = (endTimestamp: number | undefined): void => {
+  // A script that has not ended puts its next call after its last row. The
+  // stretch that holds that row is at work also while no call runs. A row that
+  // a script made and that closes a stretch leaves that stretch without a next
+  // call. Any other closing block stands after the rows of the script.
+  let scriptRuns = false
+  const closeStretch = (closing: FrontendOutputBlock | undefined): void => {
+    const scriptRow = closing?.kind === "agentGroup" || (closing?.kind === "tool" && closing.runCategoryOverride === "execute")
+    const works = scriptRuns && !scriptRow
+    if (!scriptRow) scriptRuns = false
+    const endTimestamp = closing?.timestamp
     if (open === null) return
     const { id, members, scriptIds, indices, interruption } = open
     open = null
@@ -246,7 +260,7 @@ export function foldTranscript(blocks: readonly FrontendOutputBlock[], showThink
       members,
       scriptIds,
       memberBlockIndices: indices,
-      status: stretchStatus(members, interruption !== undefined),
+      status: stretchStatus(members, works, interruption !== undefined),
       firstBlock,
       ...(endTimestamp === undefined ? {} : { endTimestamp: runEnd(members, endTimestamp) }),
     }, firstIndex)
@@ -259,7 +273,7 @@ export function foldTranscript(blocks: readonly FrontendOutputBlock[], showThink
       // A linked delivery updates the original command, even across pages.
       if (block.watch?.toolUseId !== undefined) { zeroHeightBlockIndices.push(index); continue }
       if (!current()?.members.length && !startsToolStretch(block)) {
-        closeStretch(block.timestamp)
+        closeStretch(block)
         pushRow(block, index)
       } else addMember(block, index)
       continue
@@ -281,6 +295,7 @@ export function foldTranscript(blocks: readonly FrontendOutputBlock[], showThink
       if (isScriptCarrier(block)) {
         const stretch = openStretch(block)
         stretch.scriptIds.push(blockIdentity(block))
+        scriptRuns = block.status === "pending" || block.status === "streaming"
         if (block.status === "interrupted" && !stretch.interruption) stretch.interruption = { block, index }
         else zeroHeightBlockIndices.push(index)
         continue
@@ -289,7 +304,7 @@ export function foldTranscript(blocks: readonly FrontendOutputBlock[], showThink
       addMember(block, index)
       continue
     }
-    closeStretch(block.timestamp)
+    closeStretch(block)
     // The provisional Ask User call becomes the question at the same index.
     if ((block.kind === "question" && block.answers === undefined && block.cancelled !== true)
       || (block.kind === "tool" && block.action === "ask_user" && (block.status === "streaming" || block.status === "pending"))) {

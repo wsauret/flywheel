@@ -53,7 +53,9 @@ describe("shell container processor claims", () => {
     const options = shellOptions("session-a", async () => makeMockOwnedProcess({ token, exited: exit.promise }));
     const context = { ...options.context, toolUseId: "toolu_held" };
     const totalYieldMs = { foreground: 60_000, "auto-yield": 1, detach: 30, background: 30 }[mode];
-    const execution = runtime.client.run({ ...options, context, ...(mode === "background" ? { foreground: false as const } : { foreground: true as const, foregroundBashHold: hold }), totalYieldMs, rawOutput: false, postExitDrainGraceMs: 10 });
+    // The caller of a foreground run owns the hold of its call.
+    const call = mode === "background" ? undefined : hold.register("toolu_held");
+    const execution = runtime.client.run({ ...options, context, ...(call ? { foreground: true as const, hold: call } : { foreground: false as const }), totalYieldMs, rawOutput: false, postExitDrainGraceMs: 10 });
     try {
       await claimed(claims, token);
       if (mode === "detach") {
@@ -73,6 +75,7 @@ describe("shell container processor claims", () => {
       await execution;
       await tasks.terminateAll();
       await runtime.close();
+      call?.cleanup();
       hold.dispose();
     }
   });
@@ -98,7 +101,7 @@ describe("shell container processor claims", () => {
     const runtime = createShellRuntime(tasks, { processorClaims: claims });
     const exit = Promise.withResolvers<OwnedExit>();
     const options = shellOptions("session-a", async () => makeMockOwnedProcess({ token: "owned:capped", exited: exit.promise }));
-    const execution = runtime.client.run({ ...options, context: { ...options.context, toolUseId: "toolu_capped" }, foreground: true, foregroundBashHold: createForegroundBashHoldController(() => {}), totalYieldMs: 20, rawOutput: false });
+    const execution = runtime.client.run({ ...options, context: { ...options.context, toolUseId: "toolu_capped" }, foreground: true, hold: createForegroundBashHoldController(() => {}).register("toolu_capped"), totalYieldMs: 20, rawOutput: false });
     try {
       await claimed(claims, "owned:capped");
       claims.applyTurns([{ token: "owned:capped", others: 3, held: false, heldMs: 60_000 }]);
@@ -132,7 +135,7 @@ describe("shell container processor claims", () => {
     });
     const options = shellOptions("session-a", async () => makeMockOwnedProcess({ token, exited: exit.promise, terminate: async () => { terminations++; exit.resolve({ ...EXITED, code: 143 }); return exit.promise; } }));
     const execution = mode === "foreground"
-      ? runtime.client.run({ ...options, context: { ...options.context, toolUseId: "toolu_timeout" }, foreground: true, foregroundBashHold: createForegroundBashHoldController(() => {}), totalYieldMs: 60_000, timeoutSec: 0.01, rawOutput: false, postExitDrainGraceMs: 0 })
+      ? runtime.client.run({ ...options, context: { ...options.context, toolUseId: "toolu_timeout" }, foreground: true, hold: createForegroundBashHoldController(() => {}).register("toolu_timeout"), totalYieldMs: 60_000, timeoutSec: 0.01, rawOutput: false, postExitDrainGraceMs: 0 })
       : runtime.client.run({ ...options, foreground: false, timeoutSec: 0.01, rawOutput: false });
     try {
       await claimed(claims, token);

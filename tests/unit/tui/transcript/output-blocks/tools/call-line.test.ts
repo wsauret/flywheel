@@ -138,4 +138,42 @@ describe("a line of repeated calls", () => {
       expect(trimmed(await paint(result))[1]).toBe("└ Bash Query the session's facts ×2 Interrupted ▸")
     } finally { result.renderer.destroy() }
   })
+
+  // A script's calls follow each other: each is held from its start to its result (PI-INTERACTION-139).
+  it("keeps a running call's text and height as its control arrives and leaves", async () => {
+    const step = (index: number, status: SettledEntry["status"]) => query(index, { id: `script#${index}`, status, presentation: { name: "Bash", summary: "Step run of the nightly build", detail: `step ${index}` } })
+    const script = query(0, { id: "script", name: "code", status: "pending", presentation: { name: "Code", detail: "for (const step of steps)" } })
+    const [run, publish] = createSignal(toolRunOf([script, step(1, "pending")]))
+    const [held, hold] = createSignal<ReadonlySet<string>>(new Set())
+    const result = await renderToolRun(run, { held, width: 44, height: 6 })
+    /** The rows of the group with the cells of the control blank, and the height of the call's row. */
+    const rows = async () => {
+      const text = (await paint(result)).replaceAll("\u00a0", " ").split("\n").slice(1).map(row => row.replace("detach", "").trimEnd())
+      return { text, height: textNodes(result.renderer.root).find(node => node.plainText.includes("Step run"))?.height }
+    }
+    try {
+      const single = await rows()
+      expect(single.text[0]).toBe("  ┗ Bash Step run of the nightly build ▸")
+      hold(new Set(["script#1"]))
+      expect(await paint(result)).toContain("detach")
+      expect(await rows()).toEqual(single)
+
+      publish(toolRunOf([script, step(1, "completed"), step(2, "pending")]))
+      hold(new Set(["script#2"]))
+      expect(await paint(result)).toContain("detach")
+      const line = await rows()
+      expect(line.text[0]).toMatch(/^ {2}┗ Bash Step run of the .*… ×2 ▸$/)
+      hold(new Set<string>())
+      expect(await paint(result)).not.toContain("detach")
+      expect(await rows()).toEqual(line)
+
+      // Between two calls no call runs, so the rail is light. The script has not ended, so the text stays cut and
+      // the heading stays live (PI-INTERACTION-200).
+      publish(toolRunOf([script, step(1, "completed"), step(2, "completed")]))
+      expect(await rows()).toEqual({ ...line, text: line.text.map(row => row.replace("┗", "└")) })
+      expect((await paint(result)).split("\n")[0]).toMatch(/^[^•]+ Ran 2 commands ▾/)
+      publish(toolRunOf([{ ...script, status: "completed", showsCalls: true }, step(1, "completed"), step(2, "completed")]))
+      expect(trimmed(await paint(result))).toEqual(["• Ran 2 commands ▾", "└ Bash Step run of the nightly build ×2 ▸"])
+    } finally { result.renderer.destroy() }
+  })
 })

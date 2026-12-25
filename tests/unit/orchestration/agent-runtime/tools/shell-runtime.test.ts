@@ -37,7 +37,7 @@ function shellContext(toolUseId: string) {
 function heldForeground(toolUseId: string) {
   return {
     foreground: true as const,
-    foregroundBashHold: createForegroundBashHoldController(() => {}),
+    hold: createForegroundBashHoldController(() => {}).register(toolUseId),
     timeoutSec: 60,
     totalYieldMs: 60_000,
     context: shellContext(toolUseId),
@@ -218,7 +218,7 @@ describe("shell runtime host generation", () => {
     const result = await runtime.client.run({
       command: "blocked",
       foreground: true,
-      foregroundBashHold: createForegroundBashHoldController(() => {}),
+      hold: undefined,
       rawOutput: false,
       timeoutSec: 0.005,
       totalYieldMs: 15,

@@ -26,7 +26,7 @@ import { useLandingBackground } from "@tui/context/transcript/landing-highlight.
 import { useRenderer } from "@opentui/solid"
 import { batch, createEffect, createMemo, Show, useContext } from "solid-js"
 import { chunkDisplayWidth, truncateChunks, wrapToolRowChunks } from "./tool-row-wrap.js"
-import { processControlChunks, processorWaitChunks, rowProcessControl, rowWaitsForProcessor, type RowProcessControl, type RowProcessControls } from "../stop-affordance.js"
+import { processControlChunks, processorWaitChunks, reservedControlChunks, reservesProcessControl, rowProcessControl, rowWaitsForProcessor, type RowProcessControl, type RowProcessControls } from "../stop-affordance.js"
 import { LIVE_EXECUTION_OUTPUT_TAIL_LIMIT, tailExecutionOutputLines, type ToolRenderEntry } from "../tool-entry-helpers.js"
 import { syntaxBodyStyledText } from "@tui/components/syntax-code.js"
 import { disclosedCommand, fileChangeDetail, fileChangeHeading, isShellMutationRunning, rowPresentation, rowWritePolicy, selectFileChangeBody } from "../../../../protocol/client/chat/transcript/file-change-body.js"
@@ -48,6 +48,8 @@ interface ToolRowProps {
    *  single call before, so it updates in place as calls join. Its owner
    *  renders the calls of an open line below it. */
   line?: { readonly shared: CallLine; readonly open: boolean; readonly toggle: () => void }
+  /** The row is the last of a group whose script has not ended, so the script's next call can join its line. */
+  awaitsCall?: boolean
   streamingToolText?: StreamingToolTextById
   interrupted?: boolean
   connector?: string
@@ -291,6 +293,7 @@ export function ToolRow(props: ToolRowProps) {
     if (!isInterrupted() && process && rowWaitsForProcessor(props.rowControls, process)) suffix.push(...processorWaitChunks(theme))
     const control = activeProcessControl()
     if (control !== undefined) suffix.push(...processControlChunks(theme, control.label))
+    else if (!isInterrupted() && (props.line && !props.line.open && props.awaitsCall ? reservesProcessControl(props.rowControls, props.tool, true) : reservesProcessControl(props.rowControls, process))) suffix.push(...reservedControlChunks(theme))
     if (avail === 0) return []
     const count = lineCountChunks(avail - chunkDisplayWidth(prefixChunks()) - chunkDisplayWidth(suffix))
     const wrapped = props.line || isRefusedLaunchEntry(props.tool)

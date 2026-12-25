@@ -22,7 +22,7 @@ import { checkNumericRange } from "../input/numeric-input.js";
 import { isNestedToolCall } from "../../../../infra/substrate/runtime-facts/runtime-tool-records.js";
 import { boundedStringCodeModeOutput, type AdvertisedTool, type BashOperations, type BoundedStringCodeModeOutput, type RuntimeTool, type RuntimeToolInput, type ShellCommand, type ToolAdmissionContext, type ToolContext, type ToolResult } from "../types.js";
 import type { RuntimePlatform } from "./bash-script.js";
-import type { ForegroundBashHoldController } from "../../../session/control/background-work/foreground-bash-hold.js";
+import type { ForegroundBashHold, ForegroundBashHoldController } from "../../../session/control/background-work/foreground-bash-hold.js";
 import { DEFAULT_FOREGROUND_HOLD_MS } from "../kernel-tool-deps.js";
 import type { LineRanker, ShellRuntimeClient } from "./execution/shell-runtime-types.js";
 import { DEFAULT_EXECUTION_OUTPUT_THROTTLE_MS, POST_EXIT_DRAIN_GRACE_MS } from "./execution/shell-execution.js";
@@ -303,7 +303,7 @@ export function createBashDefinition(options: BashAdvertisement & {
   // input object to `executionPolicy` and then to `execute`, and an entry lives only as long as that object.
   const resolvedCommands = new WeakMap<Readonly<RuntimeToolInput>, ResolvedShellCommands>();
 
-  async function runCommandInner(command: string, summary: string | undefined, background: boolean, persistence: "required" | "when-admitted" | false, context: ToolContext, timeoutSec: number | undefined, raw: boolean, mutates: boolean, resolved: ResolvedShellCommands | undefined, watch = false): Promise<ToolResult> {
+  async function runCommandInner(command: string, summary: string | undefined, background: boolean, persistence: "required" | "when-admitted" | false, context: ToolContext, timeoutSec: number | undefined, raw: boolean, mutates: boolean, resolved: ResolvedShellCommands | undefined, watch: boolean, hold: ForegroundBashHold | undefined): Promise<ToolResult> {
     // The wait comes first, so an interrupt that ends it starts no command.
     if (context.attributionIdentity && gitChanges(resolved).length > 0) {
       await withDeadline(awaitWithAbortSignal(context.attributionIdentity.service.readyForCommit(), context.signal), ATTRIBUTION_WAIT_MS).catch(() => undefined);
@@ -385,7 +385,7 @@ export function createBashDefinition(options: BashAdvertisement & {
       ...execution,
       ...isolated,
       ...(recordWorktrees ? { onExited: recordWorktrees } : {}),
-      ...(held ? { foreground: true as const, foregroundBashHold } : { foreground: false as const }),
+      ...(held ? { foreground: true as const, hold } : { foreground: false as const }),
       serverLaunch: backgroundCommands
         ? persistentProcesses ? "persistent" : "background"
         : context.capabilityAccess?.unattended ? "unattended-foreground" : "foreground",
@@ -432,7 +432,14 @@ export function createBashDefinition(options: BashAdvertisement & {
       if (background && backgroundRefusal !== undefined) return unavailableInput(watch ? "watch" : "background", backgroundRefusal);
       const effectiveContext = { ...context, executionCwd: bashCommandCwd(input, context.executionCwd) };
       // The summary is never a reason to refuse a call (PI-AGENT-158): a call without a usable one runs as written.
-      return runCommandInner(input.command, normalizeShellSummary(input.summary), background, persistent ? "required" : false, effectiveContext, watch ? timeout ?? WATCH_DEFAULT_DEADLINE_SEC : timeout, input.raw_output === true, mutates, resolvedCommands.get(input), watch);
+      // A foreground call is held from here until its result returns, so its row offers Detach for as long as it shows
+      // the call as running: a Detach before the launch moves the command as it starts, and one after its exit moves nothing.
+      const hold = !background && context.toolUseId ? foregroundBashHold.register(context.toolUseId) : undefined;
+      try {
+        return await runCommandInner(input.command, normalizeShellSummary(input.summary), background, persistent ? "required" : false, effectiveContext, watch ? timeout ?? WATCH_DEFAULT_DEADLINE_SEC : timeout, input.raw_output === true, mutates, resolvedCommands.get(input), watch, hold);
+      } finally {
+        hold?.cleanup();
+      }
     },
     async executionPolicy(input, context) {
       const shellCommand = bashShellCommand(input, context.executionCwd);

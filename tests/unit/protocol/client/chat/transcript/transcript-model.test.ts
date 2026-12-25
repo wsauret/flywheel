@@ -289,6 +289,37 @@ describe("foldTranscript: stretches of tool work", () => {
     for (const model of [failed, foldTranscript([script("pending", true), calls[0]!, done], false)]) expect(model.rows[0]).toMatchObject({ id: "tool:s" })
   })
 
+  // PI-INTERACTION-200, PI-INTERACTION-054
+  it("keeps the group that holds the last call of a running script at work between its calls", () => {
+    const projector = new OutputProjector({ executionCwd: "/workspace" })
+    const nested = (id: string, timestamp: number, name = "bash") => projector.apply({ type: "tool-input-complete", toolUseId: id, name, input: name === "bash" ? { command: id } : { path: "/workspace/x.txt", content: "1" }, timestamp, parentToolUseId: "code-1", nestedInCode: true })
+    const settle = (id: string, timestamp: number) => projector.apply({ type: "tool-result", toolUseId: id, outcome: "ok", content: [{ type: "text", text: "done" }], source: "render", timestamp, ...(id === "code-1" ? {} : { parentToolUseId: "code-1" }) })
+    const groups = (after: readonly FrontendOutputBlock[] = []) => foldTranscript([...projector.getBlocks(), ...after], false).rows.flatMap((row) => row.kind === "toolStretch" ? [`${row.members.map((member) => member.id).join(",")} ${row.status}`] : [])
+    const message = user("steer", 9)
+
+    projector.apply({ type: "tool-use", toolUseId: "code-1", name: "code", input: { input: "for (const id of ids) await tools.bash({ command: id })" }, timestamp: 1 })
+    nested("code-1#1", 2)
+    expect(groups()).toEqual(["code-1#1 active"])
+    settle("code-1#1", 3)
+    // No call runs now, and the script has not ended.
+    expect(groups()).toEqual(["code-1#1 active"])
+    // A message that the person sends to the running turn ends the group, and the next call still joins it.
+    expect(groups([message])).toEqual(["code-1#1 active"])
+    const working = toolGroupView(foldTranscript([...projector.getBlocks(), message], false).rows.flatMap((row) => row.kind === "toolStretch" ? row.members : []), true)
+    expect(working({ closed: true, tailCanGrow: true })).toMatchObject({ active: true, open: true })
+    nested("code-1#2", 4)
+    settle("code-1#2", 5)
+    // The script's own file change ends its first group, which gets no later call.
+    nested("code-1#3", 6, "write")
+    settle("code-1#3", 7)
+    expect(groups()).toEqual(["code-1#1,code-1#2 completed"])
+    nested("code-1#4", 8)
+    settle("code-1#4", 9)
+    expect(groups()).toEqual(["code-1#1,code-1#2 completed", "code-1#4 active"])
+    settle("code-1", 10)
+    expect(groups()).toEqual(["code-1#1,code-1#2 completed", "code-1#4 completed"])
+  })
+
   it("shows a shell call once its command text or summary arrives, also when it continues a run of shell calls", () => {
     const waiting = foldTranscript([bash("b1", 1, "streaming", "")], false)
     expect(waiting.rows).toEqual([])

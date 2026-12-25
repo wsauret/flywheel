@@ -3,15 +3,21 @@
  *  cut, which interrupts the turn, does not end it. */
 export type ForegroundBashReleaseReason = "user_detach" | "replacement";
 
-interface ForegroundBashHold {
+/** One foreground call's hold. It lasts from the call's start until its result
+ *  returns, so the call's row offers Detach for as long as it shows the call
+ *  as running. */
+export interface ForegroundBashHold {
   /** Resolves with the reason once the hold is released. */
   readonly released: Promise<ForegroundBashReleaseReason>;
   /** The held command's launch ran: a release from here on moves a running
    *  command, which reports through `cleanup()`. A launch that has not
    *  started has nothing to move. */
   running(): void;
-  /** Ends the hold: the command settled in its tool call, or, after a
-   *  release, the session registry tracks it. */
+  /** The command ended in its tool call, which still prepares its result: a
+   *  release from here on has nothing to move, and nothing waits for it. */
+  settled(): void;
+  /** Ends the hold: the call ended, or, after a release, the session
+   *  registry tracks its command. */
   cleanup(): void;
 }
 
@@ -83,6 +89,11 @@ export function createForegroundBashHoldController(
         running() {
           isRunning = true;
           transferIfMoving();
+        },
+        settled() {
+          isRunning = false;
+          transferring.delete(transferred.promise);
+          transferred.resolve();
         },
         cleanup() {
           if (cleaned) return;

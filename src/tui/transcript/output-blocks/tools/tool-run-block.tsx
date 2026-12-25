@@ -44,7 +44,7 @@ export function ToolRunBlock(props: ToolRunBlockProps) {
   const { theme } = useTheme()
   const disclosure = useBlockDisclosure()
   const key = () => toolRunDisclosureKey(props.block)
-  const group = createMemo(() => toolGroupView(props.block.children))
+  const group = createMemo(() => toolGroupView(props.block.children, props.block.status === "active"))
   const view = createMemo(() => group()({
     closed: props.block.closed,
     tailCanGrow: props.tailCanGrow,
@@ -140,7 +140,7 @@ export function ToolRunBlock(props: ToolRunBlockProps) {
             <FindBlockScope value={() => line() ? callLineKey(tool()) : rowIdentity(row())}>
               <ToolRow tool={tool()} line={heading()} onToggleOutput={list.onToggleOutput}
                 streamingToolText={props.streamingToolText} onHydrateBody={props.onHydrateBody}
-                rowControls={props.processControls} availWidth={list.width}
+                rowControls={props.processControls} availWidth={list.width} awaitsCall={isLast() && props.block.status === "active"}
                 interrupted={props.block.status === "paused"} hideStatusIcon padLeft={0}
                 connector={isLast() ? "└ " : "├ "} continuationConnector={isLast() ? undefined : "│"} />
             </FindBlockScope>

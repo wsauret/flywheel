@@ -76,6 +76,36 @@ describe("foreground Bash hold controller", () => {
     await stopTransfer;
   });
 
+  // The call of a command that exited still prepares its result, and its row
+  // still shows the call as running.
+  it("keeps the hold of a settled command until cleanup, with nothing left to move", async () => {
+    const publications: (readonly string[])[] = [];
+    const controller = createForegroundBashHoldController((ids) => publications.push(ids));
+    const detached = controller.register("toolu_detached");
+    const held = controller.register("toolu_held");
+    const moving = controller.register("toolu_moving");
+    for (const hold of [detached, held, moving]) hold.running();
+    detached.settled();
+    held.settled();
+    expect(publications.at(-1)).toEqual(["toolu_detached", "toolu_held", "toolu_moving"]);
+
+    expect(controller.release("toolu_detached")).toBe(true);
+    await expect(detached.released).resolves.toBe("user_detach");
+    expect(publications.at(-1)).toEqual(["toolu_held", "toolu_moving"]);
+
+    // A replacement waits only for the command that still runs, and its exit ends that wait.
+    let settled = false;
+    const transfer = controller.transferForReplacement().then(() => { settled = true; });
+    await Bun.sleep(1);
+    expect(settled).toBe(false);
+    moving.settled();
+    await transfer;
+    expect(publications.at(-1)).toEqual([]);
+
+    for (const hold of [detached, held, moving]) hold.cleanup();
+    controller.dispose();
+  });
+
   it("returns idempotent cleanup that cannot remove a later registration", () => {
     const publications: (readonly string[])[] = [];
     const controller = createForegroundBashHoldController((ids) => publications.push(ids));

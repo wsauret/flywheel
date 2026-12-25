@@ -111,7 +111,7 @@ export async function runManagedShell(options: ManagedShellExecutionOptions & Ex
       log.warn("failed to cleanup shell script", { path: scriptPath, error: errorMessage(cleanupError) });
     }
   };
-  const foregroundHold = options.foreground && context.toolUseId ? options.foregroundBashHold.register(context.toolUseId) : undefined;
+  const foregroundHold = options.foreground ? options.hold : undefined;
   let owned: Awaited<ReturnType<OwnedSpawn>>;
   try {
     await operations.writeScript(scriptPath, buildBackgroundScript(script, logPath, platform));
@@ -127,7 +127,6 @@ export async function runManagedShell(options: ManagedShellExecutionOptions & Ex
       throw error;
     }
   } catch (error) {
-    foregroundHold?.cleanup();
     await releaseSpool(false);
     throw error;
   }
@@ -198,7 +197,10 @@ export async function runManagedShell(options: ManagedShellExecutionOptions & Ex
     // A transfer reports through the hold's cleanup only once the registry
     // tracks the command, because a replacement interrupts the turn as soon
     // as each moved command reports, and that interrupt ends a held command.
-    if (first === "aborted" || first === "exited") foregroundHold?.cleanup();
+    // A command that exited stays held until its call returns, with nothing
+    // left to move.
+    if (first === "aborted") foregroundHold?.cleanup();
+    if (first === "exited") foregroundHold?.settled();
     if (first === "aborted") {
       await managed.interrupt();
       await managed.done;

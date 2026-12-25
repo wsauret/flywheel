@@ -32,7 +32,7 @@ export function ToolGroupBlock(props: {
     // Restored calls can have a choice from before their group had a heading.
     return props.disclosure.chosenKey(props.sessionId, rowBlockIdentities(props.group)) !== undefined ? true : undefined
   })
-  const group = createMemo(() => toolGroupView(props.group.members))
+  const group = createMemo(() => toolGroupView(props.group.members, props.group.status === "active"))
   const view = createMemo(() => group()({
     closed: props.group.endTimestamp !== undefined,
     tailCanGrow: props.tailCanGrow,

@@ -99,32 +99,51 @@ describe("bash automatic yield", () => {
     expect(await running).toMatchObject({ outcome: "ok", details: { background: false, exitCode: 0 } });
   });
 
-  it("shows Detach while its launch has not started, and moves the command to the background once it runs", async () => {
+  it("shows Detach from the start of its call, and moves a command detached before its launch to the background once it runs", async () => {
     const exit = Promise.withResolvers<OwnedExit>();
-    const launched = Promise.withResolvers<void>();
+    const prepared = Promise.withResolvers<void>();
     const activeIds: (readonly string[])[] = [];
     const foregroundBashHold = createForegroundBashHoldController((ids) => activeIds.push(ids));
     const registry = createBackgroundWorkRegistry({ kind: "chat", enqueueNotification() {} });
-    const def = createBashDefinition({ ...bashExecution(registry, foregroundBashHold), operations: makeMockOps(), totalYieldMs: 60_000 });
+    // The command's environment is the first thing its call prepares.
+    const def = createBashDefinition({ ...bashExecution(registry, foregroundBashHold), execPath: "/scratch/flywheel", operations: makeMockOps({ writeExecutable: () => prepared.promise }), totalYieldMs: 60_000 });
+    const spawn = ownedSpawnProbe(() => makeMockOwnedProcess({ exited: exit.promise }));
 
-    const execution = def.execute({ command: "bun dev-server.ts" }, backgroundContext({
-      toolUseId: "toolu_queued",
-      spawnOwned: async () => {
-        await launched.promise;
-        return makeMockOwnedProcess({ exited: exit.promise });
-      },
-    }));
-    await waitUntil(() => activeIds.length === 1);
+    const execution = def.execute({ command: "bun dev-server.ts" }, backgroundContext({ toolUseId: "toolu_queued", spawnOwned: spawn.spawnOwned }));
     expect(activeIds).toEqual([["toolu_queued"]]);
 
-    // Pressed while the launch still waits: the command transfers as it starts.
+    // Pressed while the call still prepares: the command transfers as it starts.
     expect(foregroundBashHold.release("toolu_queued")).toBe(true);
-    launched.resolve();
+    expect(spawn.launches).toEqual([]);
+    prepared.resolve();
     const result = await execution;
 
     expect(result.details).toMatchObject({ background: true, releaseReason: "user_detach" });
     expect(registry.activeTaskCount()).toBe(1);
     exit.resolve({ code: 0, signal: null, statusOf: "payload", ownership: "surrendered" });
+  });
+
+  it("shows Detach until its call returns, and a Detach after the command's exit moves nothing", async () => {
+    const reading = Promise.withResolvers<void>();
+    const removed = Promise.withResolvers<void>();
+    const activeIds: (readonly string[])[] = [];
+    const foregroundBashHold = createForegroundBashHoldController((ids) => activeIds.push(ids));
+    const registry = createBackgroundWorkRegistry({ kind: "chat", enqueueNotification() {} });
+    // The call removes its script after the command settled, while it prepares the result.
+    const operations = makeMockOps({ deleteScript: () => { reading.resolve(); return removed.promise; } });
+    const def = createBashDefinition({ ...bashExecution(registry, foregroundBashHold), operations, totalYieldMs: 60_000 });
+
+    const execution = def.execute({ command: "true" }, backgroundContext({ toolUseId: "toolu_exited", spawnOwned: ownedSpawnProbe().spawnOwned }));
+    await reading.promise;
+    expect(activeIds).toEqual([["toolu_exited"]]);
+
+    expect(foregroundBashHold.release("toolu_exited")).toBe(true);
+    expect(activeIds.at(-1)).toEqual([]);
+    removed.resolve();
+
+    expect(await execution).toMatchObject({ outcome: "ok", details: { background: false, exitCode: 0 } });
+    expect(registry.activeTaskCount()).toBe(0);
+    foregroundBashHold.dispose();
   });
 
   it("moves a held command to the background for a replacement and settles the move once the registry tracks it", async () => {
@@ -149,14 +168,13 @@ describe("bash automatic yield", () => {
     };
     const def = createBashDefinition({ ...bashExecution(registry, foregroundBashHold), operations: makeMockOps(), totalYieldMs: 60_000 });
 
-    const execution = def.execute({ command: "bun dev-server.ts" }, backgroundContext({
-      toolUseId: "toolu_replaced",
-      spawnOwned: ownedSpawnProbe(() => makeMockOwnedProcess({ exited: exit.promise })).spawnOwned,
-    }));
-    await waitUntil(() => activeIds.length === 1);
+    const spawn = ownedSpawnProbe(() => makeMockOwnedProcess({ exited: exit.promise }));
+    const execution = def.execute({ command: "bun dev-server.ts" }, backgroundContext({ toolUseId: "toolu_replaced", spawnOwned: spawn.spawnOwned }));
+    // The call is held from its start. A replacement moves a command that runs.
+    await waitUntil(() => spawn.launches.length === 1);
 
     await foregroundBashHold.transferForReplacement();
-    expect(trackedAtReport).toEqual([1]);
+    expect(trackedAtReport[0]).toBe(1);
     const result = await execution;
 
     expect(result.content).toMatch(/^Command is still running and transferred to managed process bash-bg-\w+ because the runtime was replaced\.\nA background_command_notification/);
