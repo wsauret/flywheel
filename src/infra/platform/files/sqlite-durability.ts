@@ -3,7 +3,8 @@ import { constants, type Database } from "bun:sqlite"
 /**
  * Durability contract shared by every Flywheel SQLite store: WAL lets
  * concurrent processes read while one writes, and NORMAL synchronous is the
- * WAL-safe fsync level. The busy timeout is each store's own lock posture, so
+ * WAL-safe fsync level. The log returns to at most `WAL_SIZE_LIMIT_BYTES`
+ * when it starts over. The busy timeout is each store's own lock posture, so
  * the caller states it: bun:sqlite blocks synchronously for the whole wait,
  * which an event store spends to land a write, an availability authority
  * spends only while it acquires its file, and a store the request path reads
@@ -21,9 +22,19 @@ export function applySqliteBusyTimeout(db: Database, busyTimeoutMs: number): voi
 /** Pause between two attempts of the switch to WAL. */
 const WAL_SWITCH_RETRY_MS = 5
 
+/** The size that the log file returns to at the first commit after a
+ *  checkpoint that lets the log start over (ARCH-SUBSTRATE-062). Without a
+ *  limit, SQLite on Linux and Windows never shrinks the `-wal` file while the
+ *  store is open, so one long read leaves it at its peak: 79 MB stayed in a
+ *  Linux container, and 8 MB with this limit. SQLite on macOS defaults to
+ *  32 KiB. The limit belongs to the connection, not to the file, so it holds
+ *  when a connection that states it starts the log over. */
+const WAL_SIZE_LIMIT_BYTES = 8 * 1024 * 1024
+
 export function applySqliteDurabilityPragmas(db: Database, busyTimeoutMs: number): void {
   applySqliteBusyTimeout(db, busyTimeoutMs)
   switchToWal(db, busyTimeoutMs)
+  db.exec(`PRAGMA journal_size_limit = ${WAL_SIZE_LIMIT_BYTES}`)
   db.exec("PRAGMA synchronous = NORMAL")
 }
 

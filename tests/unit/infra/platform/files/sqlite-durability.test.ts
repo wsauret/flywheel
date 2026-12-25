@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { Database } from "bun:sqlite"
-import { writeFileSync } from "node:fs"
+import { statSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { Worker } from "node:worker_threads"
 
@@ -12,6 +12,11 @@ const tempDir = temporaryDirectories()
 /** How long the peer keeps the new database locked after the switch starts.
  *  The switch meets the lock on its first attempt, and the case stays fast. */
 const PEER_HOLD_MS = 20
+
+const MIB = 1024 * 1024
+
+/** The size that the log of every store returns to (ARCH-SUBSTRATE-062). */
+const LOG_LIMIT_BYTES = 8 * MIB
 
 /** A new, empty store file, as `ensurePrivateFile` leaves it before the first
  *  connection configures it. */
@@ -80,6 +85,34 @@ describe("applySqliteDurabilityPragmas", () => {
       db.close()
       holder.exec("ROLLBACK")
       holder.close()
+    }
+  })
+
+  test("returns the log to its stated size after a held reader let it grow", () => {
+    const file = newStoreFile()
+    const logBytes = () => statSync(`${file}-wal`).size
+    const db = new Database(file)
+    try {
+      applySqliteDurabilityPragmas(db, 5_000)
+      expect(db.query("pragma journal_size_limit").get()).toEqual({ journal_size_limit: LOG_LIMIT_BYTES })
+      db.exec("create table item (body blob)")
+      const reader = new Database(file, { readonly: true })
+      try {
+        reader.exec("begin")
+        reader.query("select count(*) from item").get()
+        db.exec(`insert into item values (zeroblob(${24 * MIB}))`)
+        expect(logBytes()).toBeGreaterThan(LOG_LIMIT_BYTES)
+        reader.exec("rollback")
+      } finally {
+        reader.close()
+      }
+      // The commit of the first write checkpoints the whole log, so the second
+      // write starts the log over.
+      db.exec("insert into item values (zeroblob(1))")
+      db.exec("insert into item values (zeroblob(1))")
+      expect(logBytes()).toBeLessThanOrEqual(LOG_LIMIT_BYTES)
+    } finally {
+      db.close()
     }
   })
 })
