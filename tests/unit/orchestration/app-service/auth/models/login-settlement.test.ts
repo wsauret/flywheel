@@ -19,12 +19,12 @@ async function settlementFixture() {
   const profile = await new AuthProfileManager({ userDataRoot: home, projectRoot: home, env: {} }).resolve()
   mkdirSync(profile.directory, { recursive: true, mode: 0o700 })
   const models = createProviderModelPreferenceService({ ...unusedProviderModelWrites(), displayName: (id) => id, allowTrainingRoutes: () => false, persist: async () => "next", persistAllDeselected: async () => "next" })
-  const calls: string[] = []
+  const calls: unknown[] = []
   const admitted: AuthProfileResolution[] = []
   const settle = createLoginSettlement({
     resolveLoginProfile: (directory) => directory === profile.directory ? profile : undefined,
     prepareEligibility: async (prepared, options) => {
-      calls.push(`prepare:${options.mode}`)
+      calls.push({ mode: options.mode, freshAccount: options.freshAccount })
       return models.prepare({ profileId: prepared.id, inputRevision: { auth: "a", preferences: "p" }, catalogs: new Map(), accountCatalogs: new Map(), inventoryCandidates: new Map(), releaseDates: new Map() })
     },
     moduleSelection: () => composeFirstPartyModules(),
@@ -51,7 +51,7 @@ describe("runtime login settlement", () => {
     await expect(loginWithApiKey("anthropic_api", "sk-ant-key", profile.directory, resolveKey, undefined, settle)).rejects.toThrow("No usable model catalog is available")
 
     expect(getAuthStatus(profile.directory).find((status) => status.providerId === "anthropic_api")?.source).toBe("unconfigured")
-    expect(calls).toEqual(["prepare:fresh"])
+    expect(calls).toEqual([{ mode: "fresh", freshAccount: { kind: "singleton", providerId: "anthropic_api" } }])
     expect(admitted).toEqual([])
   })
 })

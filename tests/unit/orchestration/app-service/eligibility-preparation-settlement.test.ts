@@ -86,10 +86,10 @@ const audited = (options: AuditedOptions = {}) => {
 const turns = async () => { for (let turn = 0; turn < 50; turn += 1) await new Promise((resolve) => setImmediate(resolve)) }
 
 describe("eligibility preparation settlement", () => {
-  test("a login listing keeps its admitted composition after the live selection changes", async () => {
+  test("a login listing keeps its admitted composition after the live selection changes, and names the account that signs in", async () => {
     const captured = composeFirstPartyModules(undefined, []);
     const live = composeFirstPartyModules();
-    const seen: boolean[] = [];
+    const seen: unknown[] = [];
     const service = createProviderModelPreferenceService({ ...unusedProviderModelWrites(),
       displayName: (id) => id,
       allowTrainingRoutes: () => false,
@@ -105,14 +105,14 @@ describe("eligibility preparation settlement", () => {
       publish: service.publish,
       current: service.state,
       inputRevision: () => ({ auth: "auth-v1", preferences: "preferences-v1" }),
-      resolveCatalog: async ({ moduleSelection }) => {
-        seen.push(moduleSelection?.() === captured)
+      resolveCatalog: async ({ moduleSelection, freshAccount }) => {
+        seen.push({ admitted: moduleSelection?.() === captured, freshAccount })
         return { providers: new Map(), accounts: new Map(), inventoryCandidates: new Map(), modelInfos: new Map(), enabledModels: new Map() }
       },
     })
     try {
-      await prepare(PROFILE, { mode: "fresh", composition: captured })
-      expect(seen).toEqual([true])
+      await prepare(PROFILE, { mode: "fresh", composition: captured, freshAccount: PENDING })
+      expect(seen).toEqual([{ admitted: true, freshAccount: PENDING }])
     } finally {
       await prepare.dispose()
       await service.dispose()
