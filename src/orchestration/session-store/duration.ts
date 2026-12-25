@@ -2,6 +2,7 @@ import { CorruptEventRowError, type AsyncEventStateReadSurface, type AsyncEventW
 import { parseProjectionFact } from "../../infra/substrate/projection/event-projection.js"
 import { Log } from "../../infra/diagnostics/log.js"
 import type { SessionEntry } from "./types.js"
+import { SESSION_DURATION_FACT_TYPES } from "../session/runtime-facts/session-duration-projection.js"
 import { parseSessionRuntimeFact } from "../session/runtime-facts/session-runtime-event-types.js"
 
 /** The one version of `session.duration.recorded` this build writes and reads. */
@@ -33,7 +34,6 @@ async function appendLongerDuration(writer: AsyncEventWriter, sessionId: string,
     sessionId,
     payload: { accumulatedActiveMs: duration },
   })
-  await writer.pruneSupersededEvents(`session:${sessionId}`, "session.duration.recorded")
 }
 
 /** A provider request starts only inside an open episode: the active clock
@@ -65,14 +65,27 @@ export const EPISODE_EVIDENCE_FACT_TYPES = ["model.requested", "model.request.di
 export async function recordCutEpisode(store: AsyncEventStateReadSurface, writer: AsyncEventWriter, sessionId: string): Promise<number> {
   const latest = await latestRecordedDuration(store, sessionId)
   if (latest === undefined) return 0
-  const afterPosition = latest.position
-  const [first] = (await store.readSlice({ sessionId, types: EPISODE_START_FACT_TYPES, afterPosition, order: "asc", limit: 1 })).facts
-  if (!first || first instanceof CorruptEventRowError) return 0
-  const last = await readEpisodeEvidenceEnd(store, { sessionIds: [sessionId], afterPosition })
-  if (last === undefined) return 0
-  const cut = Math.max(0, last - first.timestamp)
+  const cut = await unrecordedEpisodeMs(store, sessionId, { afterPosition: latest.position })
   await appendLongerDuration(writer, sessionId, latest.accumulatedActiveMs, latest.accumulatedActiveMs + cut)
   return cut
+}
+
+/** The active time that the session had at store position `through`: the time
+ *  recorded by then, and the episode that ran at that position, measured as
+ *  `recordCutEpisode` measures an episode that an exit cut. */
+export async function readActiveMsAt(store: AsyncEventStateReadSurface, sessionId: string, through: number): Promise<number> {
+  const latest = await latestRecordedDuration(store, sessionId, through)
+  if (latest === undefined) return 0
+  return latest.accumulatedActiveMs + await unrecordedEpisodeMs(store, sessionId, { afterPosition: latest.position, beforePosition: through + 1 })
+}
+
+/** The length of the episode that began after `afterPosition` and that no
+ *  record ended, from its first request to the newest fact its loop wrote. */
+async function unrecordedEpisodeMs(store: AsyncEventStateReadSurface, sessionId: string, bounds: { readonly afterPosition: number; readonly beforePosition?: number }): Promise<number> {
+  const [first] = (await store.readSlice({ ...bounds, sessionId, types: EPISODE_START_FACT_TYPES, order: "asc", limit: 1 })).facts
+  if (!first || first instanceof CorruptEventRowError) return 0
+  const last = await readEpisodeEvidenceEnd(store, { ...bounds, sessionIds: [sessionId] })
+  return last === undefined ? 0 : Math.max(0, last - first.timestamp)
 }
 
 /** The latest running-loop evidence before a cut, excluding recovery and externally settled results. */
@@ -98,13 +111,18 @@ interface RecordedDuration {
   readonly position: number
 }
 
-/** The session's last recorded duration, 0 at position 0 when none is
- *  recorded. Undefined when the latest row has a version this build does
- *  not know, which a newer build wrote: this build never records over that
- *  row, because the prune after its own write would delete it. A row of this
- *  build's version that fails its strict parse throws an InvariantViolation. */
-async function latestRecordedDuration(store: AsyncEventStateReadSurface, sessionId: string): Promise<RecordedDuration | undefined> {
-  const event = (await store.readLatestByAggregateAndTypes(`session:${sessionId}`, ["session.duration.recorded"])).at(-1)
+/** The session's last recorded duration, or its last one at store position
+ *  `through`, 0 at position 0 when none is recorded. Undefined when that row
+ *  has a version this build does not know, which a newer build wrote: this
+ *  build never records over that row, because its own record would replace a
+ *  time that it cannot read. A row of this build's version that fails its
+ *  strict parse throws an InvariantViolation. */
+async function latestRecordedDuration(store: AsyncEventStateReadSurface, sessionId: string, through?: number): Promise<RecordedDuration | undefined> {
+  const aggregateId = `session:${sessionId}`
+  const [event] = through === undefined
+    ? (await store.readLatestByAggregateAndTypes(aggregateId, SESSION_DURATION_FACT_TYPES)).slice(-1)
+    : (await store.readSlice({ aggregateId, types: SESSION_DURATION_FACT_TYPES, beforePosition: through + 1, order: "desc", limit: 1 })).facts
+  if (event instanceof CorruptEventRowError) throw event
   if (!event) return { accumulatedActiveMs: 0, position: 0 }
   if (event.version !== DURATION_FACT_VERSION) {
     log.warn("session duration row has a shape this release cannot read; it is left in place", { sessionId, version: event.version, position: event.position })
