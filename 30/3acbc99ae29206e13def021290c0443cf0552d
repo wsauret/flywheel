@@ -1,0 +1,44 @@
+src/infra/providers/llm/conversation/conversation-message.ts
+  h_4b47e9e4a8b456 67-70
+src/infra/providers/llm/runtime-reminder-format.ts
+  h_4b47e9e4a8b456 150-151,153
+src/orchestration/agent-runtime/llm/history/provider-history.ts
+  h_4b47e9e4a8b456 83-85,90
+src/orchestration/agent-runtime/request/prompt/turn-reminders.ts
+  h_4b47e9e4a8b456 28,30,34
+src/orchestration/modules/context-view/request-parts.ts
+  h_4b47e9e4a8b456 110-111,113
+src/orchestration/modules/side-question/host.ts
+  h_4b47e9e4a8b456 113
+tests/integration/orchestration/modules/provider-google-antigravity/engine-wire.test.ts
+  h_4b47e9e4a8b456 262
+tests/unit/orchestration/agent-runtime/llm/history/provider-history.test.ts
+  h_4b47e9e4a8b456 141,149-152,154,160,170,176,183,197-198
+tests/unit/orchestration/agent-runtime/llm/history/runtime-reminders.test.ts
+  h_4b47e9e4a8b456 61-62
+tests/unit/orchestration/agent-runtime/request-golden.test.ts
+  h_4b47e9e4a8b456 110
+tests/unit/orchestration/agent-runtime/request-owned-fallback.test.ts
+  h_4b47e9e4a8b456 279,282
+tests/unit/orchestration/agent-runtime/request/prompt/turn-reminders.test.ts
+  h_4b47e9e4a8b456 8-9,40-44
+tests/unit/orchestration/chat/chat-session-agent-runtime-queue.test.ts
+  h_4b47e9e4a8b456 116
+tests/unit/orchestration/chat/chat-session-agent-runtime-reconnect.test.ts
+  h_4b47e9e4a8b456 38
+tests/unit/orchestration/chat/chat-session-agent-runtime-resume.test.ts
+  h_4b47e9e4a8b456 322
+tests/unit/orchestration/modules/context-view/reader.test.ts
+  h_4b47e9e4a8b456 254-255,265
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "303acbc99ae29206e13def021290c0443cf0552d",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
