@@ -218,7 +218,7 @@ test("the group of a running script stays live between its calls, and open after
     assert.equal(mounted.header(), header)
     assert.equal(live(), true)
     assert.equal(mounted.groupOpen(), true)
-    mounted.publish({ blocks: [{ ...script, status: "completed", showsCalls: true }, first, steer] })
+    mounted.publish({ blocks: [{ ...script, status: "completed", madeCalls: true }, first, steer] })
     assert.equal(live(), false)
     assert.equal(mounted.groupOpen(), false)
   } finally { mounted.dispose() }

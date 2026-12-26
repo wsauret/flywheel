@@ -72,9 +72,9 @@ describe("findInTranscript", () => {
 
   // PI-INTERACTION-149
   it("finds nothing of a script without a row, and a script with one by its title, code and result", async () => {
-    const script = (background: boolean, endedAt?: number, showsCalls = true): AnyBlock => ({
+    const script = (background: boolean, endedAt?: number, madeCalls = true): AnyBlock => ({
       kind: "tool", id: "code-1", name: "code", action: "shell_exec", presentation: { name: "Code", detail: "const rows = 1" }, status: "completed", timestamp: 1,
-      invocationBody: { content: "const rows = 1\nsecond line", filetype: "typescript" }, content: "a logged result", ...(background ? { background } : {}), ...(showsCalls ? { showsCalls } : {}), ...(endedAt === undefined ? {} : { endedAt }),
+      invocationBody: { content: "const rows = 1\nsecond line", filetype: "typescript" }, content: "a logged result", ...(background ? { background } : {}), ...(madeCalls ? { madeCalls } : {}), ...(endedAt === undefined ? {} : { endedAt }),
     })
     const hits = async (block: AnyBlock, pattern: string) => (await find([block], { pattern })).matches.length
     expect(await Promise.all(["Code", "const rows", "second line", "logged result"].map((pattern) => hits(script(false), pattern)))).toEqual([0, 0, 0, 0])

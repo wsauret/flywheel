@@ -122,7 +122,7 @@ describe("foldTranscript: stretches of tool work", () => {
       expect(closesToolStretch(notice)).toBe(false)
     }
     expect(listing(foldTranscript([text("t0", 1), review, read("r1", 3)], false))).toEqual(["text:t0", `system:${review.id}`, "stretch[r1]"])
-    const script = { ...tool("s", "code", "shell_exec", 1), showsCalls: true as const }
+    const script = { ...tool("s", "code", "shell_exec", 1), madeCalls: true as const }
     expect(listing(foldTranscript([script, review, text("done", 3)], false))).toEqual([`system:${review.id}`, "text:done"])
     const cut = foldTranscript([{ ...script, status: "interrupted" }, review, text("done", 3)], false)
     expect(cut.rows).toMatchObject([{ kind: "toolStretch", members: [], status: "interrupted" }, review, { kind: "text" }])
@@ -249,7 +249,7 @@ describe("foldTranscript: stretches of tool work", () => {
   })
 
   it("keys a group by its script and keeps a code contract lookup visible", () => {
-    const script = { ...tool("s", "code", "shell_exec", 1), showsCalls: true as const }
+    const script = { ...tool("s", "code", "shell_exec", 1), madeCalls: true as const }
     const lookup = tool("lookup", "code", "search", 3)
     const blocks = [script, { ...bash("nested", 2), runCategoryOverride: "execute" as const }, lookup]
     const model = foldTranscript(blocks, false, { startBlockIndex: 20 })
@@ -260,7 +260,7 @@ describe("foldTranscript: stretches of tool work", () => {
   })
 
   it("gives a script a row once it continues in the background, in the group that held its calls already", () => {
-    const script = { ...tool("s", "code", "shell_exec", 1), showsCalls: true as const }
+    const script = { ...tool("s", "code", "shell_exec", 1), madeCalls: true as const }
     const background = { ...script, background: true }
     const held = foldTranscript([script, bash("nested", 2), text("done", 3)], false)
     const moved = foldTranscript([background, bash("nested", 2), text("done", 3)], false)
@@ -269,9 +269,9 @@ describe("foldTranscript: stretches of tool work", () => {
     expect(toolActivity(background, { held: false, managed: true })).toEqual({ active: true, control: "stop" })
   })
 
-  it("gives a script that ended in its call a row only when it failed or shows no call, wherever its calls stand", () => {
+  it("gives a script that ended in its call a row only when it failed or made no call, wherever its calls stand", () => {
     const calls: readonly FrontendOutputBlock[] = [{ ...bash("nested", 2), runCategoryOverride: "execute" }, { ...agent("child", "Explorer"), timestamp: 2 }]
-    const script = (status: "completed" | "interrupted" | "error" | "pending" | "streaming", showsCalls: boolean) => ({ ...tool("s", "code", "shell_exec", 1, status), ...(showsCalls ? { showsCalls: true as const } : {}) })
+    const script = (status: "completed" | "interrupted" | "error" | "pending" | "streaming", madeCalls: boolean) => ({ ...tool("s", "code", "shell_exec", 1, status), ...(madeCalls ? { madeCalls: true as const } : {}) })
     const rows = (blocks: readonly FrontendOutputBlock[]) => listing(foldTranscript(blocks, false))
     const done = text("done", 3)
     for (const status of ["completed", "interrupted", "error"] as const) expect(rows([script(status, false), done])).toEqual(["stretch[s]", "text:done"])

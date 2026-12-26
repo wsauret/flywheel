@@ -459,9 +459,9 @@ export class StructuredOutputBuilder implements StandaloneToolSink {
     this.notifyChange();
     return idx - moved;
   }
-  /** States on the row of `script` that a call it made has a row, a tool row or an agent card. */
+  /** States on the row of `script` that it made a call, also one that the transcript hides. */
   noteScriptCall(script: string): void {
-    if (this.scriptRows.showCall(script, this.blocks, this.toolIndexById)) this.patchCommand(script, { showsCalls: true });
+    if (this.scriptRows.noteCall(script, this.blocks, this.toolIndexById)) this.patchCommand(script, { madeCalls: true });
   }
   startAgent(id: string, identity: AgentBlockIdentity, timestamp: number, toolUseId: string): void {
     this.completeThinking(timestamp);

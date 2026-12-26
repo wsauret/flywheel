@@ -16,7 +16,7 @@ function actionOf(name: string): ToolAction {
     default: return "ui_meta"
   }
 }
-const tool = (name: string, timestamp: number, over: Partial<Pick<FrontendToolEntry, "id" | "presentation" | "runCategoryOverride" | "invocationBody" | "showsCalls">> = {}): FrontendToolEntry => {
+const tool = (name: string, timestamp: number, over: Partial<Pick<FrontendToolEntry, "id" | "presentation" | "runCategoryOverride" | "invocationBody" | "madeCalls">> = {}): FrontendToolEntry => {
   return { kind: "tool", id: `${name}-${timestamp}`, name, action: actionOf(name), presentation: { name, detail: name }, status: "completed", timestamp, ...over }
 }
 const streaming = (name: string, timestamp: number, id: string, detail: string): FrontendToolEntry => ({ ...tool(name, timestamp, { id, presentation: { name, detail } }), status: "streaming" })
@@ -78,9 +78,9 @@ describe("terminal presentation: runs", () => {
     expect(continued.zeroHeightBlockIndices).toEqual([1])
   })
 
-  it("hides the scripts whose calls show and folds their nested rows into one run", () => {
+  it("hides the scripts that made calls and folds their nested rows into one run", () => {
     const nested = tool("linear.get_issue", 2, { runCategoryOverride: "execute" })
-    const projected = terminalTranscript([tool("code", 1, { showsCalls: true }), nested, tool("code", 3, { showsCalls: true }), tool("read", 4, { runCategoryOverride: "execute" }), tool("bash", 5)], false)
+    const projected = terminalTranscript([tool("code", 1, { madeCalls: true }), nested, tool("code", 3, { madeCalls: true }), tool("read", 4, { runCategoryOverride: "execute" }), tool("bash", 5)], false)
     expect(projected.timelineBlocks).toHaveLength(1)
     expect(run(projected.timelineBlocks[0]).children.map((child) => child.name)).toEqual(["linear.get_issue", "read", "bash"])
     expect(projected.zeroHeightBlockIndices).toEqual([0, 2, 3, 4])
@@ -143,8 +143,8 @@ describe("terminal presentation: runs", () => {
     expect(rows([tool("bash", 1), papercut, tool("bash", 3)], undefined)).toMatchObject([{ kind: "toolRun", children: [{ id: "bash-1" }, papercut, { id: "bash-3" }] }])
   })
 
-  it("retains the interruption of a script whose calls show without showing the script as a tool", () => {
-    const interrupted: FrontendToolEntry = { ...tool("code", 1, { showsCalls: true }), status: "interrupted" }
+  it("retains the interruption of a script that made calls without showing the script as a tool", () => {
+    const interrupted: FrontendToolEntry = { ...tool("code", 1, { madeCalls: true }), status: "interrupted" }
     const projected = rows([interrupted, tool("read", 2, { runCategoryOverride: "execute" })])
     expect(run(projected[0]).children.map(child => child.name)).toEqual(["read"])
     expect(run(rows([interrupted])[0])).toMatchObject({ status: "paused", children: [] })

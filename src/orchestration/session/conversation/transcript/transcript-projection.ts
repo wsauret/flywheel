@@ -442,7 +442,7 @@ export class SessionTranscriptProjection {
     const rendered = projection.render(scope, slot, collapsed)
     if (rendered.kind !== "tool" && rendered.kind !== "agentGroup") return rendered
     const call = callOf(scope.view.slot(slot))
-    const base = rendered.kind === "tool" && call?.inline && inlineChildren(meta, call).blockCount > 0 ? { ...rendered, showsCalls: true as const } : rendered
+    const base = rendered.kind === "tool" && call?.inline && inlineChildren(meta, call).totalCount > 0 ? { ...rendered, madeCalls: true as const } : rendered
     const source = meta.sources.get(rawToolUseId(base.id))
     return collapsed && base.kind === "tool"
       ? settleRead(projection.toolRowReader(base, scope, call), source && this.readRowMeta(meta, source), toolSummaries)

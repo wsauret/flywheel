@@ -9,6 +9,7 @@ import type { ToolEntry } from "../../../../../../src/infra/substrate/events/out
 import { buildMutationDiffEvidence, buildMutationDiffEntries } from "../../../../../../src/infra/substrate/file-mutations/mutation-diff-evidence";
 import { buildMutationEvidence, readMutationEvidenceFiles } from "../../../../../../src/infra/substrate/file-mutations/mutation-evidence";
 import { readSessionContentRange } from "../../../../../../src/infra/substrate/session-content";
+import { foldTranscript } from "../../../../../../src/protocol/client/chat/transcript/transcript-model";
 import { sessionContentFixture } from "../../../../../helpers/session-content";
 
 function firstTool(blocks: ReturnType<OutputProjector["getBlocks"]>): ToolEntry {
@@ -511,6 +512,25 @@ describe("code tool projection", () => {
       { kind: "tool", name: "code", status: "completed" },
       { kind: "tool", name: "list", runCategoryOverride: "execute", presentation: { name: "List", detail: "." }, content: "3 entries", status: "completed" },
     ]);
+  });
+
+  // PI-INTERACTION-149
+  it.each([
+    ["only a hidden call", ["process"], ["code-1"], []],
+    ["a hidden and a visible call", ["process", "bash"], ["code-1", "bash"], ["bash"]],
+    ["no call", [], ["code-1"], ["code-1"]],
+  ] as const)("shows a script that ended after %s, whose inputs streamed, by its visible calls or by its own row", (_calls, calls, blocks, shown) => {
+    const inputs = { process: { action: "list" }, bash: { command: "ls" } };
+    const projector = new OutputProjector({ executionCwd: "/workspace" });
+    projector.apply({ type: "tool-use", toolUseId: "code-1", name: "code", input: { input: "return 1" }, timestamp: 1 });
+    for (const name of calls) {
+      projector.apply({ type: "tool-use", toolUseId: name, name, input: {}, timestamp: 2, parentToolUseId: "code-1" });
+      projector.apply({ type: "tool-input-complete", toolUseId: name, name, input: inputs[name], timestamp: 2, parentToolUseId: "code-1" });
+      projector.apply({ type: "tool-result", toolUseId: name, outcome: "ok", content: [{ type: "text", text: "done" }], source: "render", timestamp: 3, parentToolUseId: "code-1" });
+    }
+    projector.apply({ type: "tool-result", toolUseId: "code-1", outcome: "ok", content: [{ type: "text", text: "1" }], source: "render", timestamp: 4 });
+    expect(projector.getBlocks().map((block) => "id" in block ? block.id : block.kind)).toEqual([...blocks]);
+    expect(foldTranscript(projector.getBlocks(), false).rows.flatMap((row) => row.kind === "toolStretch" ? row.members.map((member) => member.id) : [row.kind])).toEqual([...shown]);
   });
 
   it("honors the translator's nestedInCode stamp before the parent code call is known", () => {

@@ -115,7 +115,7 @@ export interface ToolStretch {
   /** Active while a member runs, and between the calls of a script that has
    *  not ended, on the stretch that its next call joins. */
   readonly status: "active" | "interrupted" | "completed"
-  /** The first displayed member, or the interrupted script whose calls stand outside the group. */
+  /** The first displayed member, or the interrupted script whose calls are hidden or stand outside the group. */
   readonly firstBlock: StretchMember
   readonly endTimestamp?: number
 }
@@ -172,12 +172,12 @@ export function isCommandMessage(block: FrontendOutputBlock): block is CommandMe
   return block.kind === "userMessage" && block.from !== undefined && block.from.relation !== "parent"
 }
 
-/** A script that has no row of its own (PI-INTERACTION-149): it runs in its call, or it ended without a failure and the
- *  rows of its calls show that it ran. One that failed, that ended without a call to show, or that continues in the
- *  background is a row like a command's. A contract lookup has the same name but is an ordinary search. */
-export function isScriptCarrier(member: Pick<FrontendToolEntry, "name" | "action" | "background" | "status" | "showsCalls">): boolean {
+/** A script that has no row of its own (PI-INTERACTION-149): it runs in its call, or it ended without a failure and made
+ *  a call, which shows or stays hidden as a direct call does. One that failed, that made no call, or that continues in
+ *  the background is a row like a command's. A contract lookup has the same name but is an ordinary search. */
+export function isScriptCarrier(member: Pick<FrontendToolEntry, "name" | "action" | "background" | "status" | "madeCalls">): boolean {
   if (member.name !== "code" || member.action === "search" || member.background === true) return false
-  return member.status === "pending" || member.status === "streaming" || (member.status !== "error" && member.showsCalls === true)
+  return member.status === "pending" || member.status === "streaming" || (member.status !== "error" && member.madeCalls === true)
 }
 
 function stretchStatus(members: readonly StretchMember[], scriptRuns: boolean, scriptInterrupted: boolean): ToolStretch["status"] {

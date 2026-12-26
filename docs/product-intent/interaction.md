@@ -120,7 +120,7 @@ A tool result that holds images previews them in its opened row on every client,
 
 ## PI-INTERACTION-149: A code-tool script reads as its tool calls
 
-A script the agent runs through the code tool has no row of its own while it runs in its call. When it ends, it gets one row in its group only if it failed or made no visible call. A script that continues in the background has one row that shows its state and offers Stop. The script's first line of code names its row. On every client, its calls group as direct calls do (PI-INTERACTION-157). Their summaries show at most two displayed lines, with an ellipsis for omitted input; ordinary shell command rows have no such limit.
+A code-tool script has no row while it runs in its call. When it ends, it gets one row in its group only if it failed or made no call. If all its calls are hidden, as when made directly, it has no row. A background script has one row that shows its state and offers Stop. The first line of code names the row. On every client, its calls group as direct calls do (PI-INTERACTION-157). Their summaries show at most two displayed lines, with an ellipsis for omitted input; ordinary shell command rows have no such limit.
 
 ## PI-INTERACTION-241: A script's file work and web requests show as rows
 

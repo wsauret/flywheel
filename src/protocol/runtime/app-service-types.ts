@@ -277,9 +277,9 @@ interface FrontendToolEntryBase {
   readonly timestamp: number
   /** Display-only run category assigned once from the invocation's parent relationship. */
   readonly runCategoryOverride?: "execute"
-  /** A call that this script made has a row, in this window or after it
-   *  (PI-INTERACTION-149). */
-  readonly showsCalls?: true
+  /** This script made a call. The call can stand after this window, or have
+   *  no row (PI-INTERACTION-149). */
+  readonly madeCalls?: true
   readonly invocationBody?: { readonly content: string; readonly filetype: string; readonly presentation?: "disclosure" }
   /** The directory that the call ran in, which the row's relative paths name
    *  (ARCH-DIRECTORIES-007). A later move of the chat never changes it.

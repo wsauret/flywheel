@@ -303,7 +303,7 @@ describe("tree -> output blocks re-projection", () => {
       entry({ kind: "assistant", content: calls.map((id) => ({ type: "tool_use" as const, id, name: "code", input: { input: "return 1" } })) }),
       ...calls.map((id) => entry({ kind: "toolResult", toolUseId: id, content: [{ type: "text", text: "text" }] })),
     ], { toolResultMeta: new Map([["left", { background: true, targetName: "return 1" }]]) })
-    expect(blocks.flatMap((block) => block.kind === "tool" && !isScriptCarrier({ ...block, showsCalls: true }) ? [[block.id, block.presentation.detail]] : [])).toEqual([["left", "return 1"]])
+    expect(blocks.flatMap((block) => block.kind === "tool" && !isScriptCarrier({ ...block, madeCalls: true }) ? [[block.id, block.presentation.detail]] : [])).toEqual([["left", "return 1"]])
   })
 
   it("keeps block identity unique when a damaged branch repeats a toolUseId", () => {

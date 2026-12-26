@@ -77,7 +77,7 @@ describe("a restored reading place", () => {
 
   // PI-INTERACTION-149, PI-INTERACTION-098
   test("keeps the call that the reader looks at in place when a failed script's row joins the open group above it", async () => {
-    const script = { ...tool("script"), name: "code", presentation: { name: "Code", detail: "const a = 1" }, showsCalls: true as const }
+    const script = { ...tool("script"), name: "code", presentation: { name: "Code", detail: "const a = 1" }, madeCalls: true as const }
     const calls = ["first", "second", "third"].map(tool)
     const mounted = mountToolGroup([{ ...script, status: "pending" }, ...calls], { sessionId: "render-ownership", following: false, top: { index: 1, offset: 0 }, open: ["toolGroup:tool:script"] })
     try {

@@ -275,7 +275,7 @@ describe("a line of repeated calls", () => {
       publish(toolRunOf([script, step(1, "completed"), step(2, "completed")]))
       expect(await rows()).toEqual({ ...line, text: line.text.map(row => row.replace("┗", "└")) })
       expect((await paint(result)).split("\n")[0]).toMatch(/^[^•]+ Ran 2 commands ▾/)
-      publish(toolRunOf([{ ...script, status: "completed", showsCalls: true }, step(1, "completed"), step(2, "completed")]))
+      publish(toolRunOf([{ ...script, status: "completed", madeCalls: true }, step(1, "completed"), step(2, "completed")]))
       expect(trimmed(await paint(result))).toEqual(["• Ran 2 commands ▾", "└ Bash Step run of the nightly build ×2 ▸"])
     } finally { result.renderer.destroy() }
   })

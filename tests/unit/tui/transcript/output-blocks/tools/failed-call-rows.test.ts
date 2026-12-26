@@ -65,7 +65,7 @@ it("names only the file on the row of a failed edit or write, with or without a 
 })
 
 // PI-INTERACTION-149
-it("gives an interrupted script that shows no call its own row", async () => {
+it("gives an interrupted script that made no call its own row", async () => {
   const script: FrontendToolEntry = { ...call("code", { input: "return 1" }), status: "interrupted" }
   expect(lines(await captureToolRun(runOf([script])))).toEqual(["• Ran a command (1 interrupted) ▾", "└ Code return 1 Interrupted"])
 })
@@ -74,7 +74,7 @@ it("gives an interrupted script that shows no call its own row", async () => {
 it("opens a failed script to its code above its error, each with its own preview", async () => {
   const source = Array.from({ length: 40 }, (_, index) => `const line${index} = ${index}`).join("\n")
   const failed: FrontendToolEntry = {
-    ...call("code", { input: source }), status: "error", errorMessage: "Boom", showsCalls: true,
+    ...call("code", { input: source }), status: "error", errorMessage: "Boom", madeCalls: true,
     content: "Error: boom\n    at <program>:3:1", invocationBody: { content: source, filetype: "javascript", presentation: "disclosure" },
   }
   const run = runOf([failed, { ...exec("ls"), runCategoryOverride: "execute" }])

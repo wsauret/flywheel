@@ -429,8 +429,11 @@
  *  Version 126: `cloud_agents.start_setup` confirms the project files and
  *  starts unattended setup. An older runtime rejects the request, and an
  *  older client cannot show the setup in progress.
+ *  Version 127: the row of a script carries `madeCalls` once the script made
+ *  a call, also one that the transcript hides, in place of `showsCalls`. A
+ *  peer of another version rejects the field.
  */
-export const RUNTIME_PROTOCOL_VERSION = 126
+export const RUNTIME_PROTOCOL_VERSION = 127
 
 const RUNTIME_EVENT_HEARTBEAT_INTERVAL_MS = 5_000
 

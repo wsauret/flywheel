@@ -169,7 +169,6 @@ export class OutputToolProjector {
     const toolUseId = event.toolUseId;
     const name = canonicalize(event.name);
     const contract = getToolDisplay(name);
-    if (isHiddenFromTranscript(contract, event.input)) return;
     const input = event.input;
     if (toolUseId && (this.trackedTools.has(toolUseId) || this.pendingTools.has(toolUseId))) {
       if (input && Object.keys(input).length > 0) this.handleToolInputComplete(toolUseId, name, input, event.timestamp, event.parentToolUseId, event.nestedInCode, event.leadingTextId);
@@ -196,6 +195,7 @@ export class OutputToolProjector {
     }
 
     if (event.parentToolUseId) this.builder.noteScriptCall(event.parentToolUseId);
+    if (isHiddenFromTranscript(contract, input)) return;
 
     const isStreamingStart = input !== undefined && Object.keys(input).length === 0;
     const rendersAsAgentBlock = typeof contract.rendersAsAgentBlock === "function"
