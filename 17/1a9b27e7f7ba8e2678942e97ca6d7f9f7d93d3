@@ -1,0 +1,170 @@
+knip.jsonc
+  h_4b47e9e4a8b456 10
+knip.production.jsonc
+  h_4b47e9e4a8b456 15
+scripts/aggregate-read-allowlist.ts
+  h_4b47e9e4a8b456 41
+scripts/binary-native-assets.ts
+  h_4b47e9e4a8b456 240-247,407,440-441,559
+scripts/build-binary.ts
+  h_4b47e9e4a8b456 32,275-277
+scripts/build-tool-host.ts
+  h_4b47e9e4a8b456 1-157
+scripts/bundle-asset-patch.ts
+  h_4b47e9e4a8b456 21-23,52-55,72
+src/infra/platform/cli-subprocess.ts
+  h_4b47e9e4a8b456 18-30,38
+src/infra/platform/native-assets.ts
+  h_4b47e9e4a8b456 4,120
+src/infra/substrate/facts/unique-id.ts
+  h_4b47e9e4a8b456 1-18
+src/infra/substrate/session-content.ts
+  h_4b47e9e4a8b456 163-169,174-180
+src/infra/supervision/launch/command-supervisor-entry.ts
+  h_4b47e9e4a8b456 6,105
+src/orchestration/agent-runtime/background-execution/background-execution-owner.ts
+  h_4b47e9e4a8b456 241
+src/orchestration/agent-runtime/background-execution/command-end.ts
+  h_4b47e9e4a8b456 9,21,29,32
+src/orchestration/agent-runtime/background-execution/command-handover.ts
+  h_4b47e9e4a8b456 46,188,337
+src/orchestration/agent-runtime/background-execution/saved-work.ts
+  h_4b47e9e4a8b456 25,46-48,226,311-312,316,319,326-330,334
+src/orchestration/agent-runtime/background-execution/shell-runtime.ts
+  h_4b47e9e4a8b456 4,35,102
+src/orchestration/agent-runtime/request/module-services/agent-shell.ts
+  h_4b47e9e4a8b456 1-35
+src/orchestration/agent-runtime/tools/bash/bash.ts
+  h_4b47e9e4a8b456 263-267,296,362,402
+src/orchestration/agent-runtime/tools/bash/execution/managed-command.ts
+  h_4b47e9e4a8b456 1,9,23,103,154-155,172-198,601,622-625
+src/orchestration/agent-runtime/tools/bash/execution/running-work-check.ts
+  h_4b47e9e4a8b456 20,59-61,103-106
+src/orchestration/agent-runtime/tools/bash/execution/shell-execution.ts
+  h_4b47e9e4a8b456 12,14,75,107,248
+src/orchestration/agent-runtime/tools/bash/execution/shell-runtime-types.ts
+  h_4b47e9e4a8b456 82-84
+src/orchestration/agent-runtime/tools/bash/fetch.ts
+  h_4b47e9e4a8b456 8-10
+src/orchestration/agent-runtime/tools/bash/git/bash-git-wrapper.ts
+  h_4b47e9e4a8b456 5,35-36,42
+src/orchestration/agent-runtime/tools/bash/shell-environment.ts
+  h_4b47e9e4a8b456 5,57-58
+src/orchestration/agent-runtime/tools/read/read.ts
+  h_4b47e9e4a8b456 312-314,324
+src/orchestration/app-service/runtime/command-keeper.ts
+  h_4b47e9e4a8b456 218
+src/orchestration/modules/bash/module.ts
+  h_4b47e9e4a8b456 3,8,27,54
+src/orchestration/modules/cloud-machines/connection/evidence-paths.ts
+  h_4b47e9e4a8b456 1-46
+src/orchestration/modules/cloud-machines/connection/machine-calls.ts
+  h_4b47e9e4a8b456 1-93
+src/orchestration/modules/cloud-machines/connection/machine-commands.ts
+  h_4b47e9e4a8b456 1-206
+src/orchestration/modules/cloud-machines/connection/machine-connection.ts
+  h_4b47e9e4a8b456 1-302
+src/orchestration/modules/cloud-machines/connection/machine-files.ts
+  h_4b47e9e4a8b456 1-191
+src/orchestration/modules/cloud-machines/connection/machine-paths.ts
+  h_4b47e9e4a8b456 1-147
+src/orchestration/modules/cloud-machines/connection/machine-records.ts
+  h_4b47e9e4a8b456 1-95
+src/orchestration/modules/cloud-machines/connection/machine-results.ts
+  h_4b47e9e4a8b456 1-57
+src/orchestration/modules/cloud-machines/connection/machine-session.ts
+  h_4b47e9e4a8b456 1-238
+src/orchestration/modules/cloud-machines/connection/machine-tool.ts
+  h_4b47e9e4a8b456 1-352
+src/orchestration/modules/cloud-machines/connection/machine.ts
+  h_4b47e9e4a8b456 1-162
+src/orchestration/modules/cloud-machines/connection/tool-host-bundle.ts
+  h_4b47e9e4a8b456 1-68
+src/orchestration/modules/cloud-machines/messages/envelope.ts
+  h_4b47e9e4a8b456 1-48
+src/orchestration/modules/cloud-machines/messages/handshake.ts
+  h_4b47e9e4a8b456 1-70
+src/orchestration/modules/cloud-machines/messages/message-stream.ts
+  h_4b47e9e4a8b456 1-151
+src/orchestration/modules/cloud-machines/messages/messages.ts
+  h_4b47e9e4a8b456 1-110
+src/orchestration/modules/cloud-machines/messages/values.ts
+  h_4b47e9e4a8b456 1-157
+src/orchestration/modules/cloud-machines/tool-host/host-calls.ts
+  h_4b47e9e4a8b456 1-183
+src/orchestration/modules/cloud-machines/tool-host/host-directories.ts
+  h_4b47e9e4a8b456 1-32
+src/orchestration/modules/cloud-machines/tool-host/host-files.ts
+  h_4b47e9e4a8b456 1-54
+src/orchestration/modules/cloud-machines/tool-host/host-session.ts
+  h_4b47e9e4a8b456 1-182
+src/orchestration/modules/cloud-machines/tool-host/main.ts
+  h_4b47e9e4a8b456 1-32
+src/orchestration/modules/cloud-machines/tool-host/replace-build.ts
+  h_4b47e9e4a8b456 1-39
+src/orchestration/modules/cloud-machines/tool-host/server.ts
+  h_4b47e9e4a8b456 1-55
+src/orchestration/modules/cloud-machines/tool-host/session-commands.ts
+  h_4b47e9e4a8b456 1-122
+src/orchestration/modules/cloud-machines/tool-host/session-records.ts
+  h_4b47e9e4a8b456 1-90
+src/orchestration/modules/cloud-machines/tool-host/suspended-time.ts
+  h_4b47e9e4a8b456 1-49
+src/orchestration/modules/cloud-machines/tool-host/tool-host.ts
+  h_4b47e9e4a8b456 1-310
+src/orchestration/modules/cloud-machines/tool-host/wire-result.ts
+  h_4b47e9e4a8b456 1-27
+src/orchestration/session/control/background-work/background-work-processes.ts
+  h_4b47e9e4a8b456 13,107,116,130
+src/orchestration/session/control/background-work/background-work.ts
+  h_4b47e9e4a8b456 32,99-101,129,134-137,154,170,219-220,241-243,271-274,327,349-353,397,405-406,508,543,803-804,815,879,881
+src/orchestration/session/control/background-work/foreground-bash-hold.ts
+  h_4b47e9e4a8b456 31-32,116,121
+src/orchestration/session/file-mutations/file-mutation-fact-writers.ts
+  h_4b47e9e4a8b456 1,76-77
+tests/unit/infra/platform/cli-subprocess.test.ts
+  h_4b47e9e4a8b456 5,21-28
+tests/unit/infra/substrate/facts/unique-id.test.ts
+  h_4b47e9e4a8b456 1-17
+tests/unit/orchestration/modules/cloud-machines/_in-memory-machine.ts
+  h_4b47e9e4a8b456 1-238
+tests/unit/orchestration/modules/cloud-machines/connection/evidence-paths.test.ts
+  h_4b47e9e4a8b456 1-26
+tests/unit/orchestration/modules/cloud-machines/connection/machine-connection.test.ts
+  h_4b47e9e4a8b456 1-100
+tests/unit/orchestration/modules/cloud-machines/connection/machine-files.test.ts
+  h_4b47e9e4a8b456 1-206
+tests/unit/orchestration/modules/cloud-machines/connection/machine-paths.test.ts
+  h_4b47e9e4a8b456 1-94
+tests/unit/orchestration/modules/cloud-machines/connection/machine-session.test.ts
+  h_4b47e9e4a8b456 1-191
+tests/unit/orchestration/modules/cloud-machines/machine.test.ts
+  h_4b47e9e4a8b456 1-614
+tests/unit/orchestration/modules/cloud-machines/messages/message-stream.test.ts
+  h_4b47e9e4a8b456 1-158
+tests/unit/orchestration/modules/cloud-machines/messages/messages.test.ts
+  h_4b47e9e4a8b456 1-45
+tests/unit/orchestration/modules/cloud-machines/tool-host/suspended-time.test.ts
+  h_4b47e9e4a8b456 1-31
+tests/unit/orchestration/modules/cloud-machines/tool-host/tool-host.test.ts
+  h_4b47e9e4a8b456 1-79
+tests/unit/orchestration/modules/code-mode/code-replacement.test.ts
+  h_4b47e9e4a8b456 9
+tests/unit/orchestration/modules/code-mode/saved-script.test.ts
+  h_4b47e9e4a8b456 7,178
+tests/unit/orchestration/session/control/background-work/background-work-notifications.test.ts
+  h_4b47e9e4a8b456 5,58-106
+tests/unit/scripts/build-tool-host.test.ts
+  h_4b47e9e4a8b456 1-45
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "171a9b27e7f7ba8e2678942e97ca6d7f9f7d93d3",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
