@@ -1,0 +1,64 @@
+docs/product-intent/interaction.md
+  h_4b47e9e4a8b456 123
+src/infra/substrate/events/output-blocks.ts
+  h_4b47e9e4a8b456 147-150
+src/infra/substrate/output/projector/output-tool-projector.ts
+  h_4b47e9e4a8b456 198
+src/infra/substrate/output/projector/structured-output-builder.ts
+  h_4b47e9e4a8b456 462,464
+src/infra/substrate/output/projector/structured-output-helpers.ts
+  h_4b47e9e4a8b456 90,96,98,102,104-105
+src/orchestration/session/conversation/transcript/transcript-projection.ts
+  h_4b47e9e4a8b456 445
+src/protocol/client/chat/transcript/transcript-model.ts
+  h_4b47e9e4a8b456 118,175-178,180
+src/protocol/runtime-liveness.ts
+  h_4b47e9e4a8b456 432-434,436
+src/protocol/runtime/app-service-types.ts
+  h_4b47e9e4a8b456 280-282
+src/protocol/transcript/transcript-protocol-schemas.ts
+  h_4b47e9e4a8b456 74
+tests/unit/infra/substrate/output/projector/output-projection.test.ts
+  h_4b47e9e4a8b456 12,517-535
+tests/unit/orchestration/app-service/projections/output/transcript-find.test.ts
+  h_4b47e9e4a8b456 75,77
+tests/unit/orchestration/session/conversation-block-projection.test.ts
+  h_4b47e9e4a8b456 306
+tests/unit/orchestration/session/transcript-projection-nested-rows.test.ts
+  h_4b47e9e4a8b456 76-79,81-84,87,93-94,97,99,107-109,117-118,123-125,127-131,137
+tests/unit/protocol/client/chat/transcript/transcript-model.test.ts
+  h_4b47e9e4a8b456 125,252,263,272,274
+tests/unit/tui/transcript/output-blocks/tools/call-line.test.ts
+  h_4b47e9e4a8b456 278
+tests/unit/tui/transcript/output-blocks/tools/failed-call-rows.test.ts
+  h_4b47e9e4a8b456 68,77
+tests/unit/tui/transcript/output-blocks/tools/tool-run-block.test.ts
+  h_4b47e9e4a8b456 638-639
+tests/unit/tui/transcript/output-blocks/visible-output-blocks.test.ts
+  h_4b47e9e4a8b456 19,81,83,146-147
+tests/unit/tui/transcript/output-window/output-window-projection.test.ts
+  h_4b47e9e4a8b456 179
+webview/src/app/transcript/blocks/tools/call-line-ownership.test.ts
+  h_4b47e9e4a8b456 192
+webview/src/app/transcript/blocks/tools/tool-group-render.test.ts
+  h_4b47e9e4a8b456 121
+webview/src/app/transcript/blocks/tools/tool-stretch-ownership.test.ts
+  h_4b47e9e4a8b456 221
+webview/src/app/transcript/blocks/tools/write-evidence-render.test.ts
+  h_4b47e9e4a8b456 140
+webview/src/client/reading/reading-place-ownership.test.ts
+  h_4b47e9e4a8b456 80
+webview/src/client/session/residents/tool-runs.test.ts
+  h_4b47e9e4a8b456 14,140
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "fbfbb4b93712061ca062420b80e103e9f41f4886",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
