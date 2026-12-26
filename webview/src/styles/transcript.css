@@ -94,7 +94,6 @@
   color: color-mix(in srgb, var(--fw-info) 75%, var(--fw-fg));
   padding: 3px var(--fw-s2);
 }
-.working-aside { color: var(--fw-fg-muted); font-style: italic; }
 .working-marker {
   width: 10px;
   flex: 0 0 auto;

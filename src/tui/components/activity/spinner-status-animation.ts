@@ -27,14 +27,6 @@ function activityLabel(activity: StreamPhase | null): string {
   return formatActivity(activity === "tool_executing" ? "executing_tools" : activity).padEnd(ACTIVITY_VERB_WIDTH)
 }
 
-function thinkingReassurance(elapsedMs: number): string {
-  if (elapsedMs >= 90_000) return "hang tight"
-  if (elapsedMs >= 45_000) return "almost there"
-  if (elapsedMs >= 30_000) return "this one's tricky"
-  if (elapsedMs >= 20_000) return "bear with me"
-  return "working on it"
-}
-
 interface SegmentInputs {
   activity: StreamPhase | null
   estimatedTokens: number
@@ -60,21 +52,15 @@ export function watchStatusWidth(lines: number, processes: number): number {
 
 function buildSegments(s: SegmentInputs): MetadataSegment[] {
   const segs: MetadataSegment[] = []
-  const thinkingElapsedMs = s.thinkingElapsedMs
-  const showThinkingHint = thinkingElapsedMs !== null && thinkingElapsedMs >= THINKING_RAMP_START_MS
 
-  if (showThinkingHint) {
-    segs.push({ text: `for ${formatElapsed(thinkingElapsedMs)}`, colored: false })
+  if (s.thinkingElapsedMs !== null && s.thinkingElapsedMs >= THINKING_RAMP_START_MS) {
+    segs.push({ text: `for ${formatElapsed(s.thinkingElapsedMs)}`, colored: false })
   }
 
   if (s.estimatedTokens > 0) {
     // ↑ means waiting for the first token; ↓ means response tokens are streaming.
     const arrow = s.activity === "waiting" ? "↑" : "↓"
     segs.push({ text: `${arrow} ${formatTokens(s.estimatedTokens, { preserveDecimal: true })} tokens`, colored: false })
-  }
-
-  if (showThinkingHint) {
-    segs.push({ text: thinkingReassurance(thinkingElapsedMs), colored: true })
   }
 
   if (s.completedThinkingMs !== null && s.completedThinkingMs >= 2000) {

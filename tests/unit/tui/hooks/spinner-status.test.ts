@@ -247,12 +247,8 @@ describe("spinner status", () => {
       expect(s).not.toBeNull()
       expect(s!.colorMode).not.toBe("stalled")
       expect(s!.verb).toContain("Thinking")
-      // After 10s of thinking, should show reassurance segment
-      const texts = segmentTexts(s!)
-      expect(texts.some((t) => t === "working on it")).toBe(true)
-      // Reassurance should be colored
-      const reassurance = s!.segments.find((seg) => seg.text === "working on it")
-      expect(reassurance?.colored).toBe(true)
+      // The line states only the measured time, never a phrase that the clock chose (PI-INTERACTION-032).
+      expect(segmentTexts(s!)).toEqual(["for 15s"])
       dispose()
     } finally {
       Date.now = realNow
