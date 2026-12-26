@@ -1,0 +1,34 @@
+docs/architecture-intent/runtime.md
+  h_4b47e9e4a8b456 354
+docs/product-intent/model-access.md
+  h_4b47e9e4a8b456 337
+src/orchestration/app-service/account/account-service-runtime.ts
+  h_4b47e9e4a8b456 490,514-518,540-541,550
+src/orchestration/app-service/account/projects/account-module-services.ts
+  h_4b47e9e4a8b456 84-87
+src/orchestration/modules/cloud-agents/agents/live/live-store.ts
+  h_4b47e9e4a8b456 42-43,53
+src/orchestration/modules/cloud-agents/agents/live/live-view.ts
+  h_4b47e9e4a8b456 5,9,37,62,107
+src/orchestration/modules/cloud-agents/image/prepare-image.ts
+  h_4b47e9e4a8b456 1,59
+src/orchestration/modules/cloud-agents/module.ts
+  h_4b47e9e4a8b456 39
+tests/integration/orchestration/modules/cloud-agents/landing/private-repository.test.ts
+  h_4b47e9e4a8b456 100,112
+tests/unit/orchestration/modules/cloud-agents/agents/live/live-view.test.ts
+  h_4b47e9e4a8b456 2,27-31,36
+tests/unit/orchestration/modules/module-service.test.ts
+  h_4b47e9e4a8b456 77
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "59682d4df2878443accd4c07698275431175490f",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
