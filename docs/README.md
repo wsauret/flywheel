@@ -1,8 +1,10 @@
 # Flywheel user documentation
 
-The command line, slash command, key, and configuration pages are generated from the code that defines them, so they match the release that you run. Flywheel also installs a copy of each Reference page in `~/.flywheel/`, next to `flywheel.toml`.
+Start with the [user guide](guide.md): accounts, workflows, chats, remote machines, and CI.
 
 ## Reference
+
+The command line, slash command, key, and configuration pages are generated from the code that defines them, so they match the release that you run. Flywheel also installs a copy of each Reference page in `~/.flywheel/`, next to `flywheel.toml`.
 
 - [Command line](../src/workflows/docs/cli.md): every `flywheel` subcommand and option, with its syntax.
 - [Slash commands](../src/workflows/docs/commands.md): every built-in command that you can type in the prompt, with its aliases and key.

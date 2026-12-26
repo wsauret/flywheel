@@ -51,6 +51,16 @@ The folder keeps the full films. Do not commit it. A new run needs a folder that
 
 The command does not write a file that shows your user name, your home path, your host name, a sandbox path, a pairing link, or an email address outside `example.com`. It prints what it found. It reads only text, so look at the browser and phone pictures yourself before you commit them.
 
+### Pictures of the repository's README
+
+The README on GitHub shows `public/media/hero.gif`, `usage.webp`, and `recall.webp`. `scripts/website/readme-pictures.ts` draws them with the page of the built site, so do not edit the pictures by hand. The two still screens come from `usage-dark.json` and `recall-dark.json`, which the scenes `usage` and `recall` also record, so that they match the dark clip. Every run of `bun run record:website` ends with this step. Run the step alone after you change how the page draws a terminal:
+
+```bash
+bun run record:website readme           # needs only agent-browser; records and spends nothing
+```
+
+The clip starts at its still frame, because some readers show only the first frame of an animated picture. Look at the three pictures on a light and on a dark GitHub page before you commit them.
+
 ## Deployment
 
 The maintainer deploys the site to Cloudflare. A pull request does not deploy anything, and a contributor does not need a Cloudflare account.

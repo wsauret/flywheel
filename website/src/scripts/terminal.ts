@@ -14,6 +14,9 @@ export interface Recording {
   frames: [time: number, changes: number[]][];
 }
 
+/** How long a clip rests on its last frame before it starts again. */
+export const HOLD_MS = 3500;
+
 const escape = (text: string) => text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 
 /** Braille dots as shapes, because the page font has no braille and fallback fonts differ in width. */

@@ -6,10 +6,11 @@ import { join } from "node:path"
 import sharp from "sharp"
 import { openTuiUatWeb, startTuiUat, stopTuiUat, type TuiUatOptions, type TuiUatSandbox } from "../uat/harness.js"
 import type { TmuxApp } from "../uat/tmux-driver.js"
+import { browser } from "./browser.js"
 import { closeFirstRunTips, press, startClient, type } from "./client.js"
 import { refusePrivate, type Publish } from "./publish.js"
 import { fastForward, plainText, toRecording, type Beat, type Frame } from "./recording.js"
-import { runToEnd, writeProject } from "./staged-account.js"
+import { writeProject } from "./staged-account.js"
 import { atPrompt } from "./terminals.js"
 
 const REQUEST = "Review this branch before I merge it, as a workflow. One reviewer per changed file, named after the file, lists the two or three things that look most suspicious. Then one agent per finding tries to refute it, and a last agent writes the report."
@@ -137,23 +138,21 @@ class Film {
   }
 }
 
-const browser = (size: string, ...args: string[]) => runToEnd(["agent-browser", "--session", `flywheel-website-${size}`, ...args])
-
 async function openBrowsers({ root }: TuiUatSandbox): Promise<void> {
   await Promise.all(BROWSERS.map(async ({ size, viewport }) => {
-    await browser(size, "set", "viewport", ...viewport, "2")
-    await browser(size, "open", await openTuiUatWeb(root))
+    await browser(size, ["set", "viewport", ...viewport, "2"])
+    await browser(size, ["open", await openTuiUatWeb(root)])
     // The hub lists its projects after its first paint.
-    await browser(size, "wait", "--fn", "[...document.links].some((link) => (link.ariaLabel ?? link.textContent).includes('Open shop'))")
-    await browser(size, "find", "role", "link", "click", "--name", "Open shop")
-    await browser(size, "wait", "--url", "**/session/*")
+    await browser(size, ["wait", "--fn", "[...document.links].some((link) => (link.ariaLabel ?? link.textContent).includes('Open shop'))"])
+    await browser(size, ["find", "role", "link", "click", "--name", "Open shop"])
+    await browser(size, ["wait", "--url", "**/session/*"])
   }))
 }
 
 async function photographBrowsers(take: string): Promise<void> {
   await Promise.all(BROWSERS.map(async ({ size }) => {
-    await browser(size, "screenshot", join(take, `web-${size}.png`))
-    refusePrivate(`the ${size} picture`, [await browser(size, "get", "text", "body")])
+    await browser(size, ["screenshot", join(take, `web-${size}.png`)])
+    refusePrivate(`the ${size} picture`, [await browser(size, ["get", "text", "body"])])
   }))
 }
 
@@ -233,7 +232,7 @@ export async function recordTake(take: string, stage: Omit<TuiUatOptions, "confi
     await Promise.all(films.map((each) => each.stop()))
   } finally {
     await Promise.allSettled(films.map((each) => each.stop()))
-    await Promise.allSettled(BROWSERS.map(({ size }) => browser(size, "close")))
+    await Promise.allSettled(BROWSERS.map(({ size }) => browser(size, ["close"])))
     await stopTuiUat(app.sandbox.root)
   }
 }

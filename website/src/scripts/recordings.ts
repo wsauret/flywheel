@@ -1,8 +1,7 @@
 /* Plays each recorded clip while it is in view, and switches the theme of the themed screen.
    Before this script, and whenever a download fails, each screen keeps the still picture that the server drew. */
-import { type Recording, rowHtml, rowsAt } from "./terminal.ts";
+import { HOLD_MS, type Recording, rowHtml, rowsAt } from "./terminal.ts";
 
-const HOLD_MS = 3500;
 const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
 /* The stylesheet shows the narrow recording of a clip up to this width, and the wide one above it. */
 const phone = matchMedia("(max-width: 700px)");

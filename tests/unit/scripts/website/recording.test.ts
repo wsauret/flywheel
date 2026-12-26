@@ -2,6 +2,7 @@ import { describe, expect, it } from "bun:test"
 import { readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { recordTake } from "../../../../scripts/website/live-scene.js"
+import { loopFromStill } from "../../../../scripts/website/readme-pictures.js"
 import { captureLines, fastForward, toRecording, type Frame } from "../../../../scripts/website/recording.js"
 import { privateTexts } from "../../../../scripts/website/private-texts.js"
 import { rowHtml, rowsAt, type Recording } from "../../../../website/src/scripts/terminal.js"
@@ -86,6 +87,13 @@ describe("fast forward", () => {
 
   it("fails when the recording never reaches the end of a beat", () => {
     expect(() => fastForward(run, [{ until: /never/, seconds: 1 }])).toThrow("never")
+  })
+})
+
+describe("the animated picture of a clip", () => {
+  it("starts at the still frame, rests on the last one, and lasts as long as the clip and its rest", () => {
+    const recording = toRecording([{ t: 0, pane: "$ " }, { t: 104, pane: "at work" }, { t: 208, pane: "more" }, { t: 312, pane: "done" }], { still: /at work/ })
+    expect(loopFromStill(recording)).toEqual([{ frame: 1, delay: 110 }, { frame: 2, delay: 100 }, { frame: 3, delay: 3_500 }, { frame: 0, delay: 100 }])
   })
 })
 

@@ -99,6 +99,9 @@ export const THEMES = ["system", "flywheel", "rosepine", "gruvbox", "solarized",
 /** Low enough that the person's message has scrolled away, as in the published screens. */
 const THEME_SIZES = { wide: { columns: 110, rows: 21 }, narrow: { columns: PHONE_COLUMNS, rows: 22 } }
 
+/** The screens that the README shows. */
+export const README_SCREENS: readonly string[] = ["usage", "recall"]
+
 export const STILL_NAMES: readonly string[] = [...SCREENS.map(({ name }) => name), "themes"]
 
 const shownGround = (client: TmuxApp) => groundOf(captureLines(client.captureStyled()))
@@ -106,8 +109,25 @@ const shownGround = (client: TmuxApp) => groundOf(captureLines(client.captureSty
 /** Every two neighbors in `THEMES` have different grounds, so a new ground shows that the client took the new theme. */
 const leaveGround = (client: TmuxApp, ground: string | undefined) => client.pollPane("the next theme", () => shownGround(client) !== ground, 30_000)
 
+/** The running client applies the setting, as it does for a person who edits the file. */
+const setTheme = (configFile: string, theme: string) => writeFileSync(configFile, readFileSync(configFile, "utf8").replace(/^theme = .*$/m, `theme = "${theme}"`))
+
+/** Captures the open screen again at desktop size in the colors of the live run, whose clip stands next to it in the README. */
+async function captureDark(client: TmuxApp, configFile: string, screen: Screen, publish: Publish): Promise<void> {
+  const light = shownGround(client)
+  setTheme(configFile, "flywheel")
+  await leaveGround(client, light)
+  const dark = shownGround(client)
+  client.resize(screen.wide.columns, screen.wide.rows)
+  await Bun.sleep(1_500)
+  await screen.open?.(client)
+  publish(`${screen.name}-dark`, toRecording([{ t: 0, pane: client.captureStyled() }], { crop: screen.crop }))
+  await screen.close?.(client)
+  setTheme(configFile, "system")
+  await leaveGround(client, dark)
+}
+
 async function captureThemes(client: TmuxApp, configFile: string, publish: Publish): Promise<void> {
-  const config = readFileSync(configFile, "utf8")
   client.resize(THEME_SIZES.wide.columns, THEME_SIZES.wide.rows)
   await Bun.sleep(1_000)
   // An opened edit holds the view where it is, so go back to the end of the chat, which then stays in view at each size.
@@ -120,8 +140,7 @@ async function captureThemes(client: TmuxApp, configFile: string, publish: Publi
   client.hover(1, 1)
   let shown: string | undefined
   for (const theme of THEMES) {
-    // The running client applies the setting, as it does for a person who edits the file.
-    writeFileSync(configFile, config.replace(/^theme = .*$/m, `theme = "${theme}"`))
+    setTheme(configFile, theme)
     for (const [width, { columns, rows }] of Object.entries(THEME_SIZES)) {
       client.resize(columns, rows)
       if (width === "wide") await leaveGround(client, shown)
@@ -150,6 +169,7 @@ export async function captureStills(options: { names: readonly string[]; scratch
     })
     try {
       const { home } = app.sandbox
+      const configFile = join(home, ".flywheel", "flywheel.toml")
       const client = app.openShell({ window: "stills", columns: 110, rows: 40, colors: PAPER, workDir: join(home, "code", "shop") })
       await startClient(client)
       await closeFirstRunTips(client)
@@ -163,9 +183,10 @@ export async function captureStills(options: { names: readonly string[]; scratch
           publish(width === "wide" ? screen.name : `${screen.name}-narrow`, toRecording([{ t: 0, pane: client.captureStyled() }], { crop: screen.crop }))
           await screen.close?.(client)
         }
+        if (README_SCREENS.includes(screen.name)) await captureDark(client, configFile, screen, publish)
         client.resize(110, 40)
       }
-      if (names.includes("themes")) await captureThemes(client, join(home, ".flywheel", "flywheel.toml"), publish)
+      if (names.includes("themes")) await captureThemes(client, configFile, publish)
     } catch (error) {
       console.error(plainText(app.capture()))
       throw error

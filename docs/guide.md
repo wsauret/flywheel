@@ -1,0 +1,131 @@
+# User guide
+
+This guide holds the details that the [README](../README.md) leaves out. For every command, key, and setting, see the reference pages in the [documentation index](README.md).
+
+## Accounts and quota
+
+Use `/auth` in Flywheel, or `flywheel auth login` in a shell, to connect an account. Flywheel works with:
+
+- subscriptions: Claude, ChatGPT, GitHub Copilot, SuperGrok, OpenCode Go, and OMP Pass
+- API keys: Anthropic, OpenAI, Google, Vertex AI express, DeepSeek, OpenRouter, or a [compatible endpoint](../src/workflows/docs/custom-providers.md)
+- a local OpenAI-compatible server that does not require a key
+
+For interactive Claude sign-in, Anthropic's Claude engine handles the login and keeps the token. The release includes that engine.
+
+To use Google Antigravity for Gemini, enable its separate route in Settings and confirm the warning. It uses Google's own sign-in and does not rotate between Antigravity accounts.
+
+### Order of use
+
+Flywheel tries your eligible accounts for a model before it spends money on extra usage. When a provider reports reset times, the account whose included quota expires soonest goes first. On OpenRouter and OpenCode Go, you can also prefer eligible free routes where they are available.
+
+### Paid usage
+
+Subscription overage starts off. Approve prepaid or automatic billing for each account and mode in Provider Settings. Paid routes that you authorized and API keys that you configured can serve when included quota cannot.
+
+`/usage` shows reported allowances, reset times, and usage history, and it separates estimated spend from included subscription value. You can set alerts for each profile. The Copilot monthly cap checks the pooled included credits that the provider reports, not Flywheel's own use or paid usage.
+
+### Profiles
+
+Work and Personal profiles can have their own accounts, model choices, and spend permissions. Use `/profile` to switch a chat or to change the default for new chats. You can give each project a private default.
+
+## Models
+
+`/model` shows eligible providers, known prices, and supported effort. Set a model and effort for each role, or override them for a workflow or an individual agent.
+
+`/stats` compares the measured streaming speed of each model and effort for the current chat and its agents.
+
+## Workflows
+
+A workflow is a team of agents that Flywheel starts from your chat. Set Workflows to **On**, **Ask**, or **Off**. With **Ask**, you approve each team before it starts. You can interrupt or resume individual agents in the terminal. Limits on time, attempts, or reported tokens stop new attempts from starting.
+
+Persistent mode decides how far the agent checks its own work, and it starts on **Auto**. `/persistent on` asks for deeper verification. It does not change your model, effort, or approvals.
+
+## Chats
+
+- `Ctrl+N` opens another chat tab.
+- `/find` searches the open transcript, and `Ctrl+S` finds earlier chats by content. In the web client, use Find > **All chats**.
+- `/btw` asks a side question without interrupting the job.
+- `/fork` branches the conversation.
+- `/compact` makes room in the context now.
+- **Interrupt** pauses a turn. **Close chat** closes the chat. Closing the terminal does neither.
+
+One chat can ask another about its work, or send instructions to a running workflow. The messages show in both transcripts.
+
+**Needs you** lists the chats with an open question and the chats that finished or failed since you last looked. The separate **Notifications** list of the project keeps notices for 48 hours.
+
+## Memory and skills
+
+Flywheel can remember a preference across chats and save a repeatable procedure as a skill.
+
+- `/learn` reviews a chat for lessons.
+- `/memory history` shows saved changes.
+- `flywheel skills why <name>` traces a skill's use.
+
+You can turn Learning off and still search earlier chats with Recall.
+
+## Browser, phone, and VS Code
+
+**Browser.** Run `flywheel web` in your project. In the browser that it opened, [remote.flywl.sh/local](https://remote.flywl.sh/local) opens the known projects on that machine again while the service runs.
+
+**Phone or another browser.** Run `/remote` in Flywheel, then scan the QR code or open the pairing link. Add the app to your Home Screen to keep the pairing. The phone can wake a known project or clone a repository with the machine's Git access. Push notifications are optional and need permission. On iOS, add the app to the Home Screen first. `flywheel remote devices` lists and revokes paired devices.
+
+**Relay.** The hosted relay carries end-to-end encrypted chats, sees routing data, and delivers the phone's client files. Read the [relay privacy details](privacy.md#remote-access) or [run your own relay](../relay/README.md#self-hosting-the-relay).
+
+**VS Code.** The [extension](https://marketplace.visualstudio.com/items?itemName=flywheel-core-team.flywheel) opens the same chats, and it can send an error from the lightbulb menu. It can install itself on SSH hosts through Microsoft Remote - SSH if you opt in.
+
+## Another machine
+
+`flywheel remote machines setup` prepares a cloud server or another computer over SSH and asks whether to clone or start fresh. `flywheel --remote` opens a project from a paired terminal.
+
+### Clone
+
+Choose a project, read the list of what setup sends, and press Enter to start. Approve the sign-ins in your browser, and the rest needs no input. The machine gets:
+
+- the project with its uncommitted files, branches, and stashes
+- all of the project's chats and the auth profiles they use
+- your settings, skills, and memory
+- the project's private files, each shown by path first
+
+Sign-in tokens never leave your computer. Chats that were working wait on the machine until you resume them. If the upload stops, run setup again to continue it.
+
+### Start fresh
+
+Starting fresh sends nothing from your computer. Setup signs the machine in to GitHub, clones the repository that you name, and installs its tools.
+
+### Requirements
+
+Setup installs the release that you are running if the machine needs it. If you run a source or local build, install Flywheel on the other machine first. Existing files on the machine stay as they are. Without SSH, use the link from `flywheel remote pair` on the other machine and start fresh.
+
+### Scripts
+
+Supply SSH access that does not prompt. `--clone` names the project, and `--copy-env` allows the private files. For a fresh start, use `--repository`. `flywheel remote machines setup --help` lists all options.
+
+```bash
+flywheel remote machines setup --clone my-app --copy-env --no-open ssh -i ~/keys/new.pem ubuntu@203.0.113.7
+```
+
+## CI and headless
+
+Run one task without opening the terminal interface. `--jsonl` writes versioned progress and result records to standard output.
+
+```bash
+flywheel --headless --task 'Summarize the changes in this branch' --jsonl
+```
+
+For an editor or automation client that speaks Agent Client Protocol, run `flywheel --headless` without `--task`. Add `--unattended` for one ACP prompt without interactive questions or waits for spent quota. `flywheel --help` lists the model, profile, deadline, and tool options.
+
+## Tools and capabilities
+
+Import your MCP servers with `flywheel mcp import .mcp.json`, and sign in to the servers that require OAuth. Optional claude.ai connectors can serve models from other providers.
+
+You can disable optional capabilities in Settings without losing their history.
+
+To try Flywheel's agent inside Claude Code, get the separate package from the [latest release](https://github.com/wsauret/flywheel/releases/latest). It holds the chat agent, the specialist agents, and the skills, not the full runtime.
+
+## Appearance
+
+Flywheel has about 40 themes, and you can switch between them without a restart. `flywheel font install` installs Monaspace Argon. Select it in your terminal's settings afterwards.
+
+## Updates
+
+The installer checks the release archive against its published SHA-256 checksum. Automatic updates are on by default. Change that in Settings.
