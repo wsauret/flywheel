@@ -118,7 +118,7 @@ export function ToolRunBlock(props: ToolRunBlockProps) {
   const lineOpen = (line: CallLine) => line.members.some(member =>
     disclosure.disclosure(callLineKey(member)) || disclosure.disclosure(toolRowBody(member, {}).key))
 
-  /** Each call holds the choice, so both parts stay open when a call in the middle fails. */
+  /** Each call holds the choice, so both parts stay open when a call in the middle leaves, as when it goes to the background. */
   const keepLineOpen = (line: CallLine) => {
     for (const member of line.members) disclosure.setDisclosure(callLineKey(member), true)
   }

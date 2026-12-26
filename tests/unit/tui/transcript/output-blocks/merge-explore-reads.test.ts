@@ -91,7 +91,7 @@ describe("terminal read rows", () => {
       await result.renderOnce()
       const expanded = result.captureCharFrame()
       expect(expanded).toContain("Used 2 tools (1 failed) ▾")
-      expect(expanded).toContain("└ Read a.ts, b.ts ▸")
+      expect(expanded).toContain("└ Read a.ts, b.ts (1 failed) ▸")
       expect(expanded).not.toMatch(/Show all|Show preview/)
       expect(fetched).toEqual([])
       const opened = await click(1)
@@ -143,7 +143,7 @@ describe("terminal read rows", () => {
   it("shows repeated names, then each range and outcome under the shared heading", async () => {
     const run = runOf(read("deep/a.ts:1-20", "error"), read("deep/a.ts:21-40", "interrupted"))
     const frame = await captureToolRun(run, 1)
-    expect(frame).toContain("└ Read a.ts, a.ts ▾")
+    expect(frame).toContain("└ Read a.ts, a.ts (1 failed) ▾")
     expect(frame).toContain(`a.ts:1-20 ${READ_ERROR}`)
     expect(frame).toContain("a.ts:21-40 Interrupted")
   })

@@ -79,14 +79,13 @@ describe("a line of repeated calls", () => {
       publish(toolRunOf([query(0), query(1), failedQuery(2, "Not found")]))
       expect(trimmed(await paint(result))).toEqual([
         "• Ran 3 commands (1 failed) ▾",
-        "├ Bash Query the session's facts ×2 ▾",
-        "│ ├ Bash Query the session's facts ▾", "│ │ sqlite3 facts 0", "│ │ result 0", "│ │",
-        "│ └ Bash Query the session's facts ▸",
-        "│",
+        "└ Bash Query the session's facts ×3 (1 failed) ▾",
+        "├ Bash Query the session's facts ▾", "│ sqlite3 facts 0", "│ result 0", "│",
+        "├ Bash Query the session's facts ▸",
         "└ Bash Query the session's facts Not found ▸",
       ])
       expect(trimmed(await clickAway(result, 2)).slice(1, 4)).toEqual([
-        "├ Bash Query the session's facts ×2 ▾", "│ ├ Bash Query the session's facts ▸", "│ └ Bash Query the session's facts ▸",
+        "└ Bash Query the session's facts ×3 (1 failed) ▾", "├ Bash Query the session's facts ▸", "├ Bash Query the session's facts ▸",
       ])
     } finally { result.renderer.destroy() }
   })
@@ -146,25 +145,70 @@ describe("a line of repeated calls", () => {
     } finally { result.renderer.destroy() }
   })
 
-  it("keeps both parts of an opened line open when a call in the middle fails", async () => {
-    const calls = (failed: FrontendToolEntry) => toolRunOf([query(0), query(1), failed, query(3), query(4)])
+  it("states scattered failures on the one row of the line, which opens to each call with its own outcome", async () => {
+    const measure = (index: number, extra: Partial<SettledEntry> = {}) => query(index, { presentation: { name: "Bash", summary: "Measure one folder", detail: `du -sk ${index}` }, ...extra })
+    const calls = Array.from({ length: 390 }, (_, index) => measure(index, index % 13 === 7 ? { exitCode: 1 } : index === 100 ? { exitCode: 124 } : {}))
+    const result = await renderToolRun(toolRunOf(calls), { height: 400 })
+    try {
+      expect(trimmed(await paint(result))).toEqual(["• Ran 390 commands (31 failed) ▾", "└ Bash Measure one folder ×390 (31 failed) ▸"])
+      const spans = result.captureSpans().lines.map(line => line.spans.find(span => span.text.includes("(31 failed)"))?.fg)
+      expect(spans[0]).toBeDefined()
+      expect(spans[1]).toEqual(spans[0])
+      const open = trimmed(await clickAway(result, 1))
+      expect(open).toHaveLength(392)
+      expect(open.slice(8, 11)).toEqual(["├ Bash Measure one folder ▸", "├ Bash Measure one folder (exit 1) ▸", "├ Bash Measure one folder ▸"])
+      expect(open.filter(line => line.includes("(exit 124)"))).toHaveLength(1)
+    } finally { result.renderer.destroy() }
+  })
+
+  it("keeps an opened line, an opened call and their mounted rows when a running call fails", async () => {
+    const calls = (settling: FrontendToolEntry) => toolRunOf([query(0), query(1), settling, query(3)])
+    const [run, publish] = createSignal(calls(query(2, { status: "pending" })))
+    const result = await renderToolRun(run)
+    const rows = () => textNodes(result.renderer.root).filter(text => /Bash|│/u.test(text.plainText))
+    try {
+      await result.renderOnce()
+      await clickAway(result, 1)
+      await clickAway(result, 3)
+      const mounted = rows()
+      publish(calls(failedQuery(2, "No such table")))
+      const single = "Bash Query the session's facts"
+      expect(trimmed(await paint(result))).toEqual([
+        "• Ran 4 commands (1 failed) ▾", `└ ${single} ×4 (1 failed) ▾`,
+        `├ ${single} ▸`, `├ ${single} ▾`, "│ sqlite3 facts 1", "│ result 1", "│", `├ ${single} No such table ▸`, `└ ${single} ▸`,
+      ])
+      expect(mounted).toHaveLength(7)
+      // Indices, because a matcher that fails on renderables prints the whole tree of each.
+      expect(rows().map(text => mounted.indexOf(text))).toEqual(mounted.map((_, index) => index))
+    } finally { result.renderer.destroy() }
+  })
+
+  it("states the failures of a line of reads, which names no reason until it opens", async () => {
+    const read = (file: string): SettledEntry => query(0, { id: file, name: "read", action: "file_read", presentation: { name: "Read", detail: file } })
+    const block = toolRunOf([read("a.ts"), { ...read("b.ts"), status: "error", errorMessage: "No such file" }, read("c.ts")])
+    expect(trimmed(await captureToolRun(block))[1]).toBe("└ Read a.ts, b.ts, c.ts (1 failed) ▸")
+    expect(trimmed(await captureToolRun(block, undefined, 30))[1]).toMatch(/^└ Read a.*… \(1 failed\) ▸$/)
+  })
+
+  it("keeps both parts of an opened line open when a call in the middle goes to the background", async () => {
+    const calls = (settling: FrontendToolEntry) => toolRunOf([query(0), query(1), settling, query(3), query(4)])
     const [run, publish] = createSignal(calls(query(2, { status: "pending" })))
     const result = await renderToolRun(run)
     try {
       await result.renderOnce()
       await clickAway(result, 1)
-      publish(calls(failedQuery(2, "No such table")))
+      publish(calls(query(2, { background: true })))
       const single = "Bash Query the session's facts"
       expect(trimmed(await paint(result))).toEqual([
-        "• Ran 5 commands (1 failed) ▾",
+        "• Ran 5 commands ▾",
         `├ ${single} ×2 ▾`, `│ ├ ${single} ▸`, `│ └ ${single} ▸`, "│",
-        `├ ${single} No such table ▸`,
+        `├ ${single} ▸`,
         `└ ${single} ×2 ▾`, `├ ${single} ▸`, `└ ${single} ▸`,
       ])
     } finally { result.renderer.destroy() }
   })
 
-  it("keeps the count and the shared ending when the row is narrow", async () => {
+  it("keeps the count, the failures and the shared ending when the row is narrow", async () => {
     const block = toolRunOf(["a", "b", "c"].map(id => query(0, {
       id, name: "llm", presentation: { name: "Model Call", detail: `report on every session ${id} (gpt-6.2-sol)` },
     })))
@@ -173,6 +217,10 @@ describe("a line of repeated calls", () => {
     expect(narrow).toHaveLength(2)
     expect(narrow[1]).toMatch(/^└ Model Call r.*… ×3 \(gpt-6\.2-sol\) ▸$/)
     expect(trimmed(await captureToolRun(block, undefined, 30))[1]).toMatch(/×3 \(.*… ▸$/)
+    const failing = { ...block, children: block.children.map((child, index) => index === 1 ? { ...child, exitCode: 1 } : child) }
+    expect(await captureToolRun(failing)).toContain("└ Model Call report on every session ×3 (gpt-6.2-sol) (1 failed) ▸")
+    expect(trimmed(await captureToolRun(failing, undefined, 56))[1]).toMatch(/^└ Model Call r.*… ×3 \(gpt-6\.2-sol\) \(1 failed\) ▸$/)
+    expect(trimmed(await captureToolRun(failing, undefined, 40))[1]).toMatch(/×3 \(.*… \(1 failed\) ▸$/)
   })
 
   it("offers the running call's control on a closed line, and on its own row in an open one", async () => {

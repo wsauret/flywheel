@@ -100,7 +100,7 @@ describe("repeated calls", () => {
   const model = (label: string, status?: Parameters<typeof call>[2]) => call("llm", { label }, status, status === "pending" ? undefined : "gpt-6.2-sol")
   /** The text that a client shows for each row. */
   const shown = (rows: readonly RunRow[]) => rows.map(row => row.kind === "callLine"
-    ? [row.presentation.name, row.presentation.detail, row.count, row.ending].filter(Boolean).join(" ")
+    ? [row.presentation.name, row.presentation.detail, row.count, row.ending, row.failures].filter(Boolean).join(" ")
     : `${row.presentation.name} ${row.presentation.summary ?? row.presentation.detail}`.trim())
   const texts = (entries: readonly FrontendToolEntry[]) => shown(foldCallRows(entries))
 
@@ -139,18 +139,65 @@ describe("repeated calls", () => {
     expect(texts([...loop, ...others])).toEqual(["Bash Query facts ×2", "Bash Check types +3 more"])
   })
 
-  it("gives a failed or waiting call its own row between two lines", () => {
+  it("gives a waiting call its own row between two lines", () => {
     const query = () => bash("Query facts")
-    const { status: _status, ...open } = query()
-    for (const alone of [
-      { ...open, status: "error", errorMessage: "No such table" }, { ...open, status: "blocked", statusMessage: "Held" },
-      { ...query(), exitCode: 2 },
-    ] satisfies FrontendToolEntry[]) {
-      const rows = foldCallRows([query(), query(), alone, query(), query(), query()])
-      expect(shown(rows)).toEqual(["Bash Query facts ×2", "Bash Query facts", "Bash Query facts ×3"])
-      expect(rows[1]).toBe(alone)
+    const waiting: FrontendToolEntry = { ...query(), status: "blocked", statusMessage: "Held" }
+    const rows = foldCallRows([query(), query(), waiting, query(), query(), query()])
+    expect(shown(rows)).toEqual(["Bash Query facts ×2", "Bash Query facts", "Bash Query facts ×3"])
+    expect(rows[1]).toBe(waiting)
+  })
+
+  const failed = (entry: FrontendToolEntry, errorMessage = "No such table"): FrontendToolEntry => ({ ...entry, status: "error", errorMessage })
+
+  it("counts failed calls in their line wherever they stand, and states how many failed", () => {
+    const measure = () => bash("Measure one folder")
+    // The failures of one script stand alone, in pairs and in longer runs between its other calls.
+    const script = Array.from({ length: 390 }, (_, index): FrontendToolEntry =>
+      index % 13 === 7 ? { ...measure(), exitCode: 1 } : index === 100 ? { ...measure(), exitCode: 124 } : measure())
+    expect(texts(script)).toEqual(["Bash Measure one folder ×390 (31 failed)"])
+    for (const order of ["xoo", "oxo", "oox", "xxo", "xxx"]) {
+      const mixed = [...order].map((mark, index) => mark === "o" ? measure() : index % 2 ? failed(measure()) : { ...measure(), exitCode: 2 })
+      expect(texts(mixed)).toEqual([`Bash Measure one folder ×3 (${order.replaceAll("o", "").length} failed)`])
+      const [line] = foldCallRows(mixed)
+      expect(line).toMatchObject({ kind: "callLine", status: "completed", members: mixed })
+      expect(line).not.toHaveProperty("errorMessage")
     }
-    expect(texts([query(), { ...query(), exitCode: 1, noMatch: true }])).toEqual(["Bash Query facts ×2"])
+    expect(texts([measure(), { ...measure(), exitCode: 1, noMatch: true }])).toEqual(["Bash Measure one folder ×2"])
+  })
+
+  it("joins a failed call by the text of its row, as any other call", () => {
+    const unlike = [bash("Run the unit tests"), failed(bash("Check types")), bash("List files"), bash("Commit")]
+    expect(texts(unlike.slice(0, 3))).toEqual(["Bash Run the unit tests", "Bash Check types", "Bash List files"])
+    expect(texts(unlike)).toEqual(["Bash Run the unit tests +3 more (1 failed)"])
+    expect(texts([bash("Run the linter"), failed(bash("Run the unit tests"))])).toEqual(["Bash Run the ×2 (1 failed)"])
+    // A model call that failed names no model, which leaves the ending of the others as it is.
+    expect(texts([model("report a"), failed(model("report b", "pending")), model("report c")])).toEqual(["Model Call report ×3 (gpt-6.2-sol) (1 failed)"])
+  })
+
+  it("keeps a running call in its line when it fails, also before its text arrived", () => {
+    const query = (status?: "pending") => bash("Query facts", status)
+    expect(foldCallRows([query(), failed(query()), query("pending")])[0]).toMatchObject({ status: "active", failures: "(1 failed)" })
+    const unnamed = call("bash", {}, "pending")
+    for (const [before, after] of [[[query()], []], [[], [query()]], [[query(), query()], [query()]]]) {
+      const around = (settling: FrontendToolEntry) => [...before!, settling, ...after!]
+      const [line, ...others] = texts(around(unnamed))
+      expect(others).toEqual([])
+      expect(texts(around(failed(unnamed, "A command is required")))).toEqual([`${line} (1 failed)`])
+    }
+  })
+
+  // PI-INTERACTION-224
+  it("leaves a failed edit, write, handoff, question or launch the row that states its reason", () => {
+    const launch = (id: string): FrontendToolEntry => ({ ...failed(call("subagent", {}), "Refused"), id, name: "refused_launch", action: "ui_meta", presentation: { name: "Subagent", detail: "[Explorer] Find the loader" } })
+    const twice = (entry: FrontendToolEntry) => [entry, { ...entry, id: `${entry.id}-again` }]
+    for (const pair of [
+      twice(failed(call("edit", { path: "src/a.ts" }))), twice(failed(call("write", { path: "src/a.ts" }))),
+      twice({ ...failed(call("skill_manage", { name: "docs" })), fileChangeKind: "create" }),
+      twice(failed(call("handoff", { summary: "Done" }))), twice(failed(call("ask_user", {}))), [launch("one"), launch("two")],
+      // A launch that a script makes is a call of its tool.
+      twice({ ...failed(call("subagent", { persona: "explorer", description: "Find the loader" })), runCategoryOverride: "execute" }),
+      twice({ ...failed(call("workflow", { path: "port.workflow.yaml" })), runCategoryOverride: "execute" }),
+    ]) expect(foldCallRows(pair)).toEqual(pair)
   })
 
   it("gives background work its own row, which holds its Stop", () => {

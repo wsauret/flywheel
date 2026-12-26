@@ -273,17 +273,19 @@ export function ToolRow(props: ToolRowProps) {
     const rail = props.continuationConnector ?? (props.connector && toggle.hovered() ? "│" : undefined)
     return rail ? [railChunk(rail)] : []
   })
-  /** The count of a line, then what its rows end with. A narrow row cuts the
-   *  shared text first, then the ending, and never the count. */
+  /** The count of a line, what its rows end with, then how many calls failed.
+   *  A narrow row cuts the shared text first, then the ending, and never the
+   *  count or the failures. */
   const lineCountChunks = (room: number): TextChunk[] => {
-    const { count, ending } = props.line?.shared ?? {}
-    if (count === undefined) return []
+    const { count, ending, failures } = props.line?.shared ?? {}
     const text = (part: string) => {
       const chunk = stFg(toggle.hovered() ? theme.textBright : theme.text)(part)
       return isInterrupted() ? stStrike(chunk) : chunk
     }
-    const counted = text(bodyChunks().detail.length > 0 ? ` ${count}` : count)
-    return [counted, ...(ending ? truncateChunks([text(` ${ending}`)], Math.max(0, room - chunkDisplayWidth([counted])), stFg(theme.textMuted)("…")) : [])]
+    const counted = count ? [text(bodyChunks().detail.length > 0 ? ` ${count}` : count)] : []
+    const failed = failures ? [stFg(theme.textMuted)(` ${failures}`)] : []
+    const cut = Math.max(0, room - chunkDisplayWidth(counted) - chunkDisplayWidth(failed))
+    return [...counted, ...(ending ? truncateChunks([text(` ${ending}`)], cut, stFg(theme.textMuted)("…")) : []), ...failed]
   }
   const rowChunks = createMemo(() => {
     const avail = Math.max(0, props.availWidth - (props.padLeft ?? 1))

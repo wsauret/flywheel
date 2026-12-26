@@ -14,9 +14,9 @@ const call = (name: string, extra: Partial<Call> = {}): FrontendToolEntry => ({
 const script = call("script", { name: "code", status: "streaming", presentation: { name: "Code", detail: "await tools.bash()" } })
 const output = Array.from({ length: 30 }, (_, line) => `line ${line}`).join("\n")
 
-/** Failed calls, which keep their own rows, so they end a line and add rows below it. */
-const failedCalls = (count: number) => Array.from({ length: count }, (_, index): FrontendToolEntry =>
-  ({ ...call(`Failed ${index}`), status: "error", errorMessage: "No such file" }))
+const waiting = (entry: FrontendToolEntry): FrontendToolEntry => ({ ...entry, status: "blocked", statusMessage: "Waits" })
+/** Calls that wait, which keep their own rows, so they end a line and add rows below it. */
+const waitingCalls = (count: number) => Array.from({ length: count }, (_, index) => waiting(call(`Waiting ${index}`)))
 
 /** A chat that ends in a running script's calls, in a view of 16 rows. */
 async function mount(calls: readonly FrontendToolEntry[]) {
@@ -104,7 +104,7 @@ describe("calls that fold into a line while a person reads", () => {
   })
 
   it("opens a closed line downward under its heading, which stays where the reader clicked it", async () => {
-    const window = await mount([call("First"), call("Second"), call("Third"), call("Fourth"), ...failedCalls(4)])
+    const window = await mount([call("First"), call("Second"), call("Third"), call("Fourth"), ...waitingCalls(4)])
     try {
       await window.paint()
       const before = await window.wheel(-2)
@@ -131,7 +131,7 @@ describe("calls that fold into a line while a person reads", () => {
   // The lengths around the width of a call's output, so some of them would wrap anew at two columns less.
   it.each([59, 60, 61, 62, 63])("keeps the reader's output row when a line forms below an output line of %i characters", async length => {
     const again = call("Same", { id: "again" })
-    const window = await mount([call("Same", { content: `${"x".repeat(length)}\n${output}` }), { ...again, status: "blocked", statusMessage: "Waits" }, ...failedCalls(20)])
+    const window = await mount([call("Same", { content: `${"x".repeat(length)}\n${output}` }), waiting(again), ...waitingCalls(20)])
     try {
       await window.wheelToTop("row 11")
       await window.click("Same action")
@@ -158,19 +158,22 @@ describe("calls that fold into a line while a person reads", () => {
     } finally { window.result.renderer.destroy() }
   })
 
-  it("keeps the reader's row in the first call's output when a failed call dissolves the opened line", async () => {
+  it.each([
+    ["goes to the background and dissolves the opened line", call("Fourth", { background: true }), "First action ▾"],
+    ["fails in the opened line", { ...call("Fourth"), status: "error", errorMessage: "No such file" }, "First action +3 more (1 failed) ▾"],
+  ] satisfies [string, FrontendToolEntry, string][])("keeps the reader's row in the first call's output when a call %s", async (_, settled, heading) => {
     const window = await mount([call("First", { content: output }), call("Second"), call("Third"), call("Fourth", { status: "streaming" })])
     try {
       await window.click("First action +3 more")
       await window.wheel(4)
       await window.click("First action ▸")
       const before = await window.wheelToTop("line 4", 1)
-      const dissolved = await window.arrive({ ...call("Fourth"), status: "error", errorMessage: "No such file" })
-      expect(dissolved.slice(0, 14).map(text)).toEqual(before.slice(0, 14).map(text))
-      expect(await window.paint()).toEqual(dissolved)
-      const above = (await window.wheel(-6)).map(text)
-      expect(above).toContain("Bash First action ▾")
-      expect(above.join("\n")).not.toContain("+3 more")
+      const after = await window.arrive(settled)
+      expect(after.slice(0, 14).map(text)).toEqual(before.slice(0, 14).map(text))
+      expect(await window.paint()).toEqual(after)
+      const above = (await window.wheel(-7)).map(text)
+      expect(above).toContain(`Bash ${heading}`)
+      expect(above.join("\n").includes("+3 more")).toBe(heading.includes("+3 more"))
     } finally { window.result.renderer.destroy() }
   })
 
@@ -190,30 +193,30 @@ describe("calls that fold into a line while a person reads", () => {
   })
 
   it.each(["Second", "Third", "Fourth"])("shows the heading of a closed line at the top when the line takes the reader's top row, %s", async name => {
-    const waiting = call("Fourth")
-    const window = await mount([call("First"), call("Second"), call("Third"), { ...waiting, status: "blocked", statusMessage: "Waits" }, ...failedCalls(20)])
+    const fourth = call("Fourth")
+    const window = await mount([call("First"), call("Second"), call("Third"), waiting(fourth), ...waitingCalls(20)])
     try {
       await window.wheelToTop(`${name} action`)
-      const folded = await window.arrive(waiting)
-      expect(folded.slice(0, 2).map(text)).toEqual(["Bash First action +3 more ▸", "Bash Failed 0 action No such file ▸"])
+      const folded = await window.arrive(fourth)
+      expect(folded.slice(0, 2).map(text)).toEqual(["Bash First action +3 more ▸", "Bash Waiting 0 action Waits ▸"])
       expect(await window.paint()).toEqual(folded)
       // The heading is the reader's row now.
       expect((await window.wheel(-1)).slice(1, 3).map(text)).toEqual(folded.slice(0, 2).map(text))
     } finally { window.result.renderer.destroy() }
   })
 
-  it.each(["row 11", "Failed 0"])("leaves the reader's top row, %s, where it is when a closed line forms elsewhere", async name => {
-    const waiting = call("Fourth")
-    const window = await mount([call("First"), call("Second"), call("Third"), { ...waiting, status: "blocked", statusMessage: "Waits" }, ...failedCalls(20)])
+  it.each(["row 11", "Waiting 0"])("leaves the reader's top row, %s, where it is when a closed line forms elsewhere", async name => {
+    const fourth = call("Fourth")
+    const window = await mount([call("First"), call("Second"), call("Third"), waiting(fourth), ...waitingCalls(20)])
     try {
       const before = await window.wheelToTop(name)
-      expect(text((await window.arrive(waiting))[0] ?? "")).toBe(text(before[0] ?? ""))
+      expect(text((await window.arrive(fourth))[0] ?? "")).toBe(text(before[0] ?? ""))
     } finally { window.result.renderer.destroy() }
   })
 
   it("reads as many layouts to hold the calls after two hundred earlier calls as after fifty", async () => {
     const reads = async (earlier: number) => {
-      const window = await mount([...failedCalls(earlier), call("First"), call("Second"), call("Third", { content: output })])
+      const window = await mount([...waitingCalls(earlier), call("First"), call("Second"), call("Third", { content: output })])
       try {
         const before = await window.click("Third action")
         window.change(call("Fourth", { status: "streaming" }))

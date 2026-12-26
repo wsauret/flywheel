@@ -4,6 +4,7 @@ import { canonicalize } from "../../../../infra/providers/canonical-name.js"
 import { fileName, readHeading, SKILL_ROW_NAMES, withoutSelector } from "../../../../infra/substrate/output/tools/tool-row-header.js"
 import type { FrontendOutputBlock, FrontendToolEntry } from "../../../runtime/app-service-types.js"
 import { blockIdentity } from "../../../transcript/block-identity.js"
+import { isRefusedLaunchEntry } from "../../../transcript/refused-launch.js"
 import { isShellMutationEntry, landedNothing, rowHeadline } from "./file-change-body.js"
 import type { StretchMember } from "./transcript-model.js"
 import { isReviewNoticeEntry, isSkillChangeEntry, isStretchNoticeEntry } from "../../../transcript/notice-rows.js"
@@ -26,13 +27,17 @@ function shellEdit(tool: GroupTool): boolean {
   return tool.watchCommand ? tool.watchCommand.outcome === undefined : tool.background === true && tool.endedAt === undefined
 }
 
+/** An edit, a write or a handoff, whose outcome a reader follows call by call. */
+function producesFile(tool: GroupTool): boolean {
+  return tool.fileChangeKind !== undefined || tool.action === "file_edit" || tool.action === "file_write" || tool.action === "handoff_write"
+}
+
 /** A person's commands, file changes, handoffs and provisional questions sit outside routine calls.
  * A file change or handoff that failed and landed nothing is a routine call (PI-INTERACTION-224).
  * Agent cards and the actual questions are separate block kinds. */
 export function toolRunCategoryFor(tool: GroupTool): ToolRunCategory | null {
   if (shellEdit(tool) || tool.personShell) return null
-  const produces = tool.fileChangeKind || tool.action === "file_edit" || tool.action === "file_write" || tool.action === "handoff_write"
-  if (produces && !(tool.status === "error" && landedNothing(tool.mutationEvidence))) return null
+  if (producesFile(tool) && !(tool.status === "error" && landedNothing(tool.mutationEvidence))) return null
   if (tool.action === "ask_user" && (tool.status === "pending" || tool.status === "streaming")) return null
   if (tool.runCategoryOverride) return tool.runCategoryOverride
   // A lookup of the code tool's contract explores rather than runs a script.
@@ -108,8 +113,11 @@ export interface CallLine {
   readonly count?: string
   /** What every row ends with, such as the model in parentheses. */
   readonly ending?: string
+  /** How many calls failed, as `(31 failed)`. Absent when none did. */
+  readonly failures?: string
   /** Active while a member still runs; the first read's error otherwise
-   *  wins, then an interruption, then completed. */
+   *  wins, then an interruption, then completed. Other calls state their
+   *  failures in `failures` alone. */
   readonly status: "active" | "error" | "interrupted" | "completed"
   readonly errorMessage?: string
   /** The only member that still runs. A closed line offers its controls. */
@@ -130,13 +138,20 @@ function callFailed(call: FrontendToolEntry): boolean {
   return call.status === "error" || (call.exitCode !== undefined && call.exitCode !== 0 && !call.noMatch)
 }
 
+/** A subagent or workflow launch. One that a script makes is a call of its tool. */
+function launchesChild(call: FrontendToolEntry): boolean {
+  return isRefusedLaunchEntry(call) || call.action === "task_subagent" || call.name === "workflow"
+}
+
 /** The tool that a call shares a line with, or undefined for a row of its own.
- *  A failed or waiting call states its reason there (PI-INTERACTION-224), and
- *  background work its state and Stop (PI-INTERACTION-149). */
+ *  There a waiting call states its reason, a failed edit, write, handoff,
+ *  question or launch does too (PI-INTERACTION-224), and background work its
+ *  state and Stop (PI-INTERACTION-149). */
 function lineTool(call: FrontendToolEntry): string | undefined {
   const { name, readKind } = call.presentation
   if (mergeableRead(call)) return `read:${name}:${readKind}`
-  if (callFailed(call) || call.status === "blocked" || call.background || call.watchCommand) return undefined
+  if (call.status === "blocked" || call.background || call.watchCommand) return undefined
+  if (callFailed(call) && (producesFile(call) || call.action === "ask_user" || launchesChild(call))) return undefined
   return `${call.name}:${name}`
 }
 
@@ -177,12 +192,18 @@ interface LineDraft {
   shared: string | undefined
 }
 
+/** The call has no text yet, or failed before it had one, so that a line that
+ *  it joined while it ran does not dissolve when it fails. */
+function unnamedCall(call: FrontendToolEntry): boolean {
+  return (call.status === "pending" || call.status === "error") && rowText(call).body === ""
+}
+
 /** Adds a call when its row begins as the line's rows do. A text that still
  *  arrives, from the call's input or its result, joins as far as it goes, so
  *  the call does not show first as a row of its own. */
 function joinLine(line: LineDraft, call: FrontendToolEntry): boolean {
   const { body } = rowText(call)
-  const unnamed = body === "" && (call.status === "pending" || (call.status === "streaming" && line.members.length > 1))
+  const unnamed = unnamedCall(call) || (body === "" && call.status === "streaming" && line.members.length > 1)
   const arriving = body !== "" && call.status === "streaming" && line.shared?.startsWith(body)
   if (!line.takesAll && !unnamed && !arriving) {
     const shared = line.shared === undefined ? body : sharedWords(line.shared, body)
@@ -197,21 +218,24 @@ function callLine({ members, takesAll, shared = "" }: LineDraft): CallLine {
   // SAFETY: a draft starts with the call that opened it.
   const first = members[0]!
   const { name } = first.presentation
+  const reads = mergeableRead(first)
   const running = members.filter(member => member.status === "pending" || member.status === "streaming")
-  const failed = members.find(member => member.status === "error")
+  const failed = members.filter(callFailed).length
+  const failedRead = reads ? members.find(member => member.status === "error") : undefined
   const base = {
-    kind: "callLine", id: blockIdentity(first), members,
-    status: running.length > 0 ? "active" : failed ? "error" : members.some(member => member.status === "interrupted") ? "interrupted" : "completed",
-    ...(failed?.status === "error" ? { errorMessage: failed.errorMessage } : {}),
+    kind: "callLine", id: blockIdentity(first), members, reads,
+    status: running.length > 0 ? "active" : failedRead ? "error" : members.some(member => member.status === "interrupted") ? "interrupted" : "completed",
+    ...(failedRead?.status === "error" ? { errorMessage: failedRead.errorMessage } : {}),
+    ...(failed > 0 ? { failures: `(${failed} failed)` } : {}),
     ...(running.length === 1 && running[0] ? { running: running[0] } : {}),
   } as const
-  if (mergeableRead(first)) return { ...base, reads: true, presentation: { name, detail: members.map(readSummaryLabel).join(", ") } }
-  if (takesAll) return { ...base, reads: false, presentation: { name, detail: rowText(first).whole }, count: `+${members.length - 1} more` }
+  if (reads) return { ...base, presentation: { name, detail: members.map(readSummaryLabel).join(", ") } }
+  if (takesAll) return { ...base, presentation: { name, detail: rowText(first).whole }, count: `+${members.length - 1} more` }
   const texts = members.map(member => ({ ...rowText(member), completed: member.status === "completed" }))
   const lastWords = sharedLastWords(texts.flatMap(({ body }) => body ? [body.slice(shared.length)] : []))
   const results = new Set(texts.flatMap(({ result, completed }) => completed || result ? [result] : []))
   const ending = [lastWords, results.size === 1 ? [...results][0] : undefined].filter(Boolean).join(" ")
-  return { ...base, reads: false, presentation: { name, detail: shared }, count: `×${members.length}`, ...(ending ? { ending } : {}) }
+  return { ...base, presentation: { name, detail: shared }, count: `×${members.length}`, ...(ending ? { ending } : {}) }
 }
 
 /** Folds consecutive calls of one tool in place, in the order they arrived. A
@@ -228,8 +252,7 @@ export function foldCallRows<Entry extends FoldEntry>(entries: readonly Entry[])
     }
     const last = rows.at(-1)?.line
     if (last?.tool === tool && joinLine(last, entry)) continue
-    const { body } = rowText(entry)
-    rows.push({ entry, line: { tool, members: [entry], takesAll: mergeableRead(entry), shared: body === "" && entry.status === "pending" ? undefined : body } })
+    rows.push({ entry, line: { tool, members: [entry], takesAll: mergeableRead(entry), shared: unnamedCall(entry) ? undefined : rowText(entry).body } })
     const recent = rows.slice(-1 - SEPARATE_CALLS)
     const calls = recent.flatMap(({ line }) => line?.tool === tool && line.members.length === 1 ? line.members : [])
     if (calls.length > SEPARATE_CALLS) rows.splice(-calls.length, calls.length, { entry: recent[0]?.entry ?? entry, line: { tool, members: calls, takesAll: true, shared: undefined } })
