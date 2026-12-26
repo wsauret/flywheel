@@ -114,8 +114,9 @@ export function agentProject(root: string) {
     release: async () => {},
   }
 
-  /** One runtime of Flywheel, which a crash ends without a word. */
-  const runtime = () => {
+  /** One runtime of Flywheel, which a crash ends without a word. `askMs` is how long a machine can be silent before AWS
+   *  is asked whether it lives. The machines here say nothing by themselves, so real time counts as silence. */
+  const runtime = ({ askMs = 60 }: { readonly askMs?: number } = {}) => {
     const leaving = new AbortController()
     const sleep = async (ms: number, signal: AbortSignal): Promise<void> => { await abortableSleep(ms > 60_000 ? 60_000 : 1, signal) }
     const owner = { installation: "here", lane: "installed", projectRoot: root } as const
@@ -135,7 +136,7 @@ export function agentProject(root: string) {
         return { url: microvmId, headers: Redacted.make({}) }
       },
       writerOf: (sessionId) => createSessionFactWriter({ sessionId, writer }),
-      connection: { openSocket: (address, events) => machineAt(address.url).sockets.openSocket(address, events), timings: { tickMs: 2, reopenMs: 10_000, askMs: 60, askAgainMs: 20, retryMs: 1, longestRetryMs: 2, firstRetryMs: 1 } },
+      connection: { openSocket: (address, events) => machineAt(address.url).sockets.openSocket(address, events), timings: { tickMs: 2, reopenMs: 10_000, askMs, askAgainMs: 20, retryMs: 1, longestRetryMs: 2, firstRetryMs: 1 } },
     }
     const registry = createBackgroundWorkRegistry({ kind: "chat", enqueueNotification: () => {} })
     const waits: (string | undefined)[] = []

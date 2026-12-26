@@ -20,8 +20,8 @@ function project(): Project {
   closers.push(made.close)
   return made
 }
-function runtimeOf(of: Project): Runtime {
-  const made = of.runtime()
+function runtimeOf(of: Project, options?: Parameters<Project["runtime"]>[0]): Runtime {
+  const made = of.runtime(options)
   closers.push(made.crash)
   return made
 }
@@ -140,7 +140,7 @@ describe("an agent's machine", () => {
 
 test.each([1, 8])("a call and the time that passes read no store and ask AWS nothing, with %p agents", async (count) => {
   const home = project()
-  const runtime = runtimeOf(home)
+  const runtime = runtimeOf(home, { askMs: 60_000 })
   const agents = await Promise.all(Array.from({ length: count }, async (_, index) => {
     const agent = await runtime.agent(`agent-${index + 1}`)
     closers.push(async () => { await agent.release("handed_over") })
