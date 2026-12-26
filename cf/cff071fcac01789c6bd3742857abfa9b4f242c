@@ -1,0 +1,20 @@
+src/tui/components/activity/spinner-status-animation.ts
+  h_4b47e9e4a8b456 56-57
+tests/unit/tui/components/activity/spinner-status-animation.test.ts
+  h_4b47e9e4a8b456 302,324
+tests/unit/tui/hooks/spinner-status.test.ts
+  h_4b47e9e4a8b456 250-251
+webview/src/app/transcript/activity/activity-settlement.test.ts
+  h_4b47e9e4a8b456 8,12
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "cfcff071fcac01789c6bd3742857abfa9b4f242c",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
