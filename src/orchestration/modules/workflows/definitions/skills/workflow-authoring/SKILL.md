@@ -139,7 +139,6 @@ A phase of one agent, a named agent in its long form, and a phase over a list ar
 | `reads` | Earlier outputs for this agent, by phase or agent id (section 7). |
 | `retry` | `{ max, stuck }`: `max` attempts in all, so `max: 1` never retries; `stuck: true` stops when the failure repeats word for word. |
 | `max_llm_calls` | LLM calls per run: an integer of at least 1, or `none`. |
-| `needs_this_computer` | `true`: the task needs a program, device, network, or file of the project's computer. |
 | `model` | A model id, or a tier name `cheap`, `mid`, or `powerful`. Unchecked at launch: an agent whose model no account offers fails. |
 | `effort` | `low`, `medium`, `high`, `xhigh`, `max`, or `ultra`, that the agent's model supports. |
 

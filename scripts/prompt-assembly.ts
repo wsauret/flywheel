@@ -9,7 +9,7 @@
  * carry the real persona registry and workflow summaries but cannot dispatch, and the handoff schema is the agent's
  * or the subagent's. With `hosts`, every optional module that needs a host to build its tool gets one that builds
  * but never runs: the memory and skill stores, the experiment loop, a web search provider, one MCP server with one
- * tool, the Code Mode service, an unresolved definition override, and the development tooling. Known approximation:
+ * tool, the Code Mode service, a project whose agents run on cloud machines, an unresolved definition override, and the development tooling. Known approximation:
  * the environment block, which a live run reads with git, is absent.
  */
 
@@ -220,6 +220,7 @@ function hostRuntimes(assembly: PromptAssembly, purpose: AgentPurpose): (readonl
     ["web", () => ({ available: () => true, run: notDispatched })],
     ["definition-overrides", overrides],
     ["code-mode", codeMode],
+    ["cloud-agents", { placesOnMachines: () => true }],
     ["mcp", createMcpRuntime({ modules: composeModuleServices([["mcp", mcp]]) })],
     // SAFETY: tool construction reads no field of the benchmark deps; only a launch does.
     // oxlint-disable-next-line typescript/consistent-type-assertions -- boundary: a stand-in host that never launches

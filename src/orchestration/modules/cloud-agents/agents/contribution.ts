@@ -25,7 +25,13 @@ interface Project {
   agents?: Promise<ProjectAgents>
 }
 
-export function createCloudEnvironments(lane: ServeLane, ports: ProjectAgentsPorts = {}): ModuleExecutionEnvironments {
+interface CloudEnvironments extends ModuleExecutionEnvironments {
+  /** Whether a new agent of the project starts on a cloud machine unless its own launch keeps it on the project's
+   *  computer: this runtime serves the project, its setting says cloud machines, and an image serves it. */
+  placesOnMachines(projectRoot: string): boolean
+}
+
+export function createCloudEnvironments(lane: ServeLane, ports: ProjectAgentsPorts = {}): CloudEnvironments {
   const projects = new Map<string, Project>()
 
   const agentsOf = (project: Project): Promise<ProjectAgents> => {
@@ -34,6 +40,18 @@ export function createCloudEnvironments(lane: ServeLane, ports: ProjectAgentsPor
   }
 
   return {
+    placesOnMachines(projectRoot) {
+      const project = projects.get(projectRoot)
+      if (!project) return false
+      const choice = cloudAgentsProjects(project.served.config).get(projectRoot)
+      try {
+        return choice?.agents === "cloud-machines" && project.hasImage(choice)
+      } catch (error) {
+        // An image file that a newer release wrote fails each launch with its reason. It must not fail a request of the chat.
+        log.debug("the machine image of the project could not be read", { kind: error instanceof Error ? error.name : typeof error })
+        return false
+      }
+    },
     async open(launch) {
       const project = projects.get(launch.projectRoot)
       if (!project) return undefined

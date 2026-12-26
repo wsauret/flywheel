@@ -1,4 +1,5 @@
 import { fileURLToPath } from "node:url"
+import { moduleRuntimeHandle } from "../../../infra/definitions/modules/module-runtime.js"
 import { ownedCommandRunner } from "../../../infra/owned-command.js"
 import { serveLaneFor } from "../../../infra/platform/cli-subprocess.js"
 import { CLOUD_AGENTS_COMMAND, CLOUD_AGENTS_COMMAND_NAME, CLOUD_AGENTS_SETUP_ARGUMENT, CLOUD_AGENTS_SURFACE, cloudAgentsProtocol } from "../../../protocol/modules/cloud-agents.js"
@@ -10,6 +11,7 @@ import { createCloudEnvironments } from "./agents/contribution.js"
 import { createLiveAccount } from "./agents/live/live-account.js"
 import { createLiveView } from "./agents/live/live-view.js"
 import { PlacementFactSchemas } from "./agents/placement.js"
+import { placementGuidance } from "./agents/placement-guidance.js"
 import { cloudAgentsNoun } from "./cli/noun.js"
 import { cloudAgentsConfigSection } from "./config.js"
 import { createCloudAgentsAccount } from "./control/account-server.js"
@@ -20,6 +22,13 @@ import { toolHostBundle } from "./connection/tool-host-bundle.js"
 import { createCloudAgentsProtocol } from "./protocol.js"
 import { cloudAgentsService, createCloudAgentsService } from "./service.js"
 
+const environments = createCloudEnvironments(serveLaneFor(process.execPath))
+
+const cloudAgentsRuntime = moduleRuntimeHandle<{
+  /** Whether the agents that this runner starts now go to cloud machines by default. */
+  placesOnMachines(): boolean
+}>("cloud-agents")
+
 /** Cloud machines for a project's agents in the person's own AWS account. On by default, and inactive until a person
  *  sets up a project (PI-CLOUD-001, PI-CLOUD-002). */
 export const cloudAgentsModule = {
@@ -27,6 +36,14 @@ export const cloudAgentsModule = {
   host: "account",
   facts: { prefixes: ["cloud_machine."], sessionSchemas: () => PlacementFactSchemas, folders: [{ type: "cloud_machine.placed", path: ["workTree"] }] },
   service: { handle: cloudAgentsService, create: createCloudAgentsService },
+  runtime: {
+    handle: cloudAgentsRuntime,
+    // An agent of a chat tree renders its prompt from the modules that the tree captured, and its launches read the
+    // live selection, so the guidance reads the live one too.
+    create: ({ projectRoot, moduleSelection }) => ({
+      placesOnMachines: () => moduleSelection().enabledModuleIds.includes("cloud-agents") && environments.placesOnMachines(projectRoot),
+    }),
+  },
   protocol: moduleProtocol({ contract: cloudAgentsProtocol, create: createCloudAgentsProtocol }),
   contributions: [
     {
@@ -44,7 +61,12 @@ export const cloudAgentsModule = {
         },
       },
     },
-    { domain: "executionEnvironments", id: "cloud-agents", value: createCloudEnvironments(serveLaneFor(process.execPath)) },
+    { domain: "executionEnvironments", id: "cloud-agents", value: environments },
+    { domain: "promptSections", id: "cloud-agents", value: { name: "Cloud agents", description: "Which agents run on cloud machines, and when one must run on this computer.", because: "It is sent only while the project's agents run on cloud machines." } },
+    { domain: "promptFragments", id: "cloud-agents", value: {
+      order: 3,
+      render: ({ modules, capabilities }) => modules.get(cloudAgentsRuntime)?.placesOnMachines() ? placementGuidance(capabilities) : undefined,
+    } },
     { domain: "config", id: cloudAgentsConfigSection.key, value: cloudAgentsConfigSection },
     { domain: "settings", id: "cloud-agents", value: { control: "binary", topic: "Agents & workflows", shortcutRank: 195, label: CLOUD_AGENTS_COMMAND_NAME, description: "Agents can run in your AWS account. Off runs new ones here." } },
     { domain: "commands", id: CLOUD_AGENTS_COMMAND, value: {

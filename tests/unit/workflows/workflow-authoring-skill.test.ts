@@ -141,8 +141,10 @@ describe("the workflow-authoring reference", () => {
     expect(planned.ok).toBe(false)
   })
 
-  it("lists every record key and every repeat key", () => {
-    expect(tableRows(grammar, "### Record keys").flatMap(([key]) => codeSpans(key)).filter((key) => key !== "output.submit").sort()).toEqual(Object.keys(RECORD_KEYS).sort())
+  // The cloud-agents module explains `needs_this_computer`, and only while the project's agents run on cloud machines
+  // (PI-CLOUD-005). A loaded skill stays in the conversation, so it could not take the key back.
+  it("lists every record key but the one that only cloud machines give a meaning, and every repeat key", () => {
+    expect(tableRows(grammar, "### Record keys").flatMap(([key]) => codeSpans(key)).filter((key) => key !== "output.submit").sort()).toEqual(Object.keys(RECORD_KEYS).filter((key) => key !== "needs_this_computer").sort())
     expect(tableRows(grammar, "### Repeats").flatMap(([key]) => codeSpans(key)).map((key) => key.replace(/^repeat\./u, "")).sort()).toEqual(Object.keys(LOOP_KEYS).sort())
   })
 

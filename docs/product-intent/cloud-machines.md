@@ -20,7 +20,7 @@ One setting of each project says whether its subagents and workflow agents run o
 
 ## PI-CLOUD-005: Some agents always run on the project's computer
 
-An agent runs on the project's computer, whatever the setting says, when its launch names publication, when its directory is outside the project's repository, or when it repeats the measurement of an experiment. The launching agent can also state that a task needs that computer, for a subagent and for an agent of a workflow.
+An agent runs on the project's computer, whatever the setting says, when its launch names publication, when its directory is outside the project's repository, or when it repeats the measurement of an experiment. The launching agent can also state that a task needs that computer, for a subagent and for an agent of a workflow. It does so only for work that no cloud machine can do, or when the person asks, and gives that work an agent of its own. Agents get guidance about this choice only while the project's new agents run on cloud machines.
 
 ## PI-CLOUD-006: An agent starts from the exact files of its directory
 
