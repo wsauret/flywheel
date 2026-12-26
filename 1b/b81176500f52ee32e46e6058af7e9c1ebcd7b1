@@ -1,0 +1,310 @@
+docs/architecture-intent/substrate.md
+  h_4b47e9e4a8b456 184
+docs/architecture.md
+  h_4b47e9e4a8b456 269-273,280-281,368,680
+scripts/check-terminology.ts
+  h_4b47e9e4a8b456 233,285,351
+scripts/state-directory-joins.ts
+  h_4b47e9e4a8b456 39
+src/cli/account-service/runtime-launch.ts
+  h_4b47e9e4a8b456 1-2,5,113-114,117-119,153
+src/cli/commands/auth.ts
+  h_4b47e9e4a8b456 167
+src/cli/commands/headless-snapshot-auth.ts
+  h_4b47e9e4a8b456 56
+src/cli/commands/sessions.ts
+  h_4b47e9e4a8b456 1-4,72-74
+src/cli/main.ts
+  h_4b47e9e4a8b456 1-2,17,87,89-90,100-101,138-152
+src/cli/remote-terminal.ts
+  h_4b47e9e4a8b456 1,86
+src/cli/startup/startup-directories.ts
+  h_4b47e9e4a8b456 3-4,72,80,86-87,96
+src/cli/startup/startup.ts
+  h_4b47e9e4a8b456 5,7-8,31,72,84-86,139,167-173,193,195,207,258-261,263
+src/infra/platform/files/directory-authorities.ts
+  h_4b47e9e4a8b456 6,23-26,38-40,50-53
+src/infra/platform/files/paths.ts
+  h_4b47e9e4a8b456 8,251-254,257-259,295-298,300-303,305-310
+src/infra/platform/files/project-state-directory.ts
+  h_4b47e9e4a8b456 1-6,17-19,21,28-35,37,42-63,66
+src/infra/process/locks/ownership-file-lock.ts
+  h_4b47e9e4a8b456 79-81,87,98
+src/infra/projects/project-place.ts
+  h_4b47e9e4a8b456 1-175
+src/infra/projects/project-records.ts
+  h_4b47e9e4a8b456 31,89-93,104-139,205-206,208-212,232-236,251,253,255-256,269-272,288,335-341,448-469,479,485,578,589
+src/infra/projects/startup-selection.ts
+  h_4b47e9e4a8b456 4-6,22-29,57,70,77,85-86,88,96,104-105,107-113,117,122,126-131,134,138,141,144,148,154-156
+src/infra/substrate/output/tools/detail-helpers.ts
+  h_4b47e9e4a8b456 2,61
+src/infra/update/distribution/source-snapshot.ts
+  h_4b47e9e4a8b456 320-322
+src/orchestration/agent-runtime/git-ai-attribution-service.ts
+  h_4b47e9e4a8b456 1,8,244-246
+src/orchestration/agent-runtime/tools/bash/private-copy/bash-session-observation.ts
+  h_4b47e9e4a8b456 5,140
+src/orchestration/app-service/account/account-project-registry.ts
+  h_4b47e9e4a8b456 5,10-11,74,77-82,176,270-276,286-287,289,291
+src/orchestration/app-service/account/account-service-runtime.ts
+  h_4b47e9e4a8b456 1,11,30,282,576,595
+src/orchestration/app-service/account/account-service.ts
+  h_4b47e9e4a8b456 49-51,195-196,198
+src/orchestration/app-service/account/connections/account-feed.ts
+  h_4b47e9e4a8b456 411
+src/orchestration/app-service/account/known/project-states.ts
+  h_4b47e9e4a8b456 46,55,57,62-65,83
+src/orchestration/app-service/account/known/untracked-stores.ts
+  h_4b47e9e4a8b456 1-78
+src/orchestration/app-service/account/projects/left-projects.ts
+  h_4b47e9e4a8b456 1-3,6,23-25,28,37-42,47
+src/orchestration/app-service/account/projects/project-control-runtime.ts
+  h_4b47e9e4a8b456 172
+src/orchestration/app-service/auth/auth-runtime.ts
+  h_4b47e9e4a8b456 4,71,150
+src/orchestration/app-service/auth/headless/benchmark-auth-file.ts
+  h_4b47e9e4a8b456 13,396,485
+src/orchestration/app-service/background/closed-project-chats.ts
+  h_4b47e9e4a8b456 1-2,7,78-83,98-101,274-275,315-322,327-331,406-408,410,431-432,439,441-448,450-451,462
+src/orchestration/app-service/background/runtime-background-worker.ts
+  h_4b47e9e4a8b456 151-152,158,183-184
+src/orchestration/app-service/background/runtime-maintenance-owner.ts
+  h_4b47e9e4a8b456 13,59-62,80,129-136,139,152-155,175-176,178-179,201-203,213,231,234
+src/orchestration/app-service/background/runtime-maintenance-worker.ts
+  h_4b47e9e4a8b456 21,34-36,48,56-57,68,90,94-104
+src/orchestration/app-service/executor/execution/project-execution-runtime.ts
+  h_4b47e9e4a8b456 238-239,243,408
+src/orchestration/app-service/executor/project-executor-protocol.ts
+  h_4b47e9e4a8b456 3,80
+src/orchestration/app-service/headless/headless-bootstrap.ts
+  h_4b47e9e4a8b456 103
+src/orchestration/app-service/headless/run-headless-task.ts
+  h_4b47e9e4a8b456 194
+src/orchestration/app-service/place/data-files.ts
+  h_4b47e9e4a8b456 1-114
+src/orchestration/app-service/place/join-project-data.ts
+  h_4b47e9e4a8b456 1-183
+src/orchestration/app-service/place/project-data-work.ts
+  h_4b47e9e4a8b456 1-416
+src/orchestration/app-service/place/project-settings-conversion.ts
+  h_4b47e9e4a8b456 1-88
+src/orchestration/app-service/place/settle-project-place.ts
+  h_4b47e9e4a8b456 1-105
+src/orchestration/app-service/place/tracked-store.ts
+  h_4b47e9e4a8b456 1-138
+src/orchestration/app-service/projections/runtime-config-projection.ts
+  h_4b47e9e4a8b456 138-143
+src/orchestration/app-service/runtime/project-serving-lane.ts
+  h_4b47e9e4a8b456 32,77-86
+src/orchestration/auth/auth-profile-manager.ts
+  h_4b47e9e4a8b456 6,12,45-46,68,77,181,186,310-311
+src/orchestration/config/config-assignment.ts
+  h_4b47e9e4a8b456 1-2,338-344
+src/orchestration/config/config-file.ts
+  h_4b47e9e4a8b456 100-101,252-254,281,286,293
+src/orchestration/config/conversion/retired-config-names.ts
+  h_4b47e9e4a8b456 1-3
+src/orchestration/config/conversion/retired-config-tables.ts
+  h_4b47e9e4a8b456 2-8,10
+src/orchestration/config/env.ts
+  h_4b47e9e4a8b456 5
+src/orchestration/config/loader.ts
+  h_4b47e9e4a8b456 6,11,17-19,59-60,65,69,74-81,88,93-96,107,112-183,205-207,220-226,418,515-518,520,547-549
+src/orchestration/config/models/session-role-resolver.ts
+  h_4b47e9e4a8b456 2
+src/orchestration/config/policy/module-policy.ts
+  h_4b47e9e4a8b456 21
+src/orchestration/config/project-settings.ts
+  h_4b47e9e4a8b456 1-77
+src/orchestration/config/roles.ts
+  h_4b47e9e4a8b456 3
+src/orchestration/config/runtime-config-owner.ts
+  h_4b47e9e4a8b456 7,9-10,15-16,18,37,39-41,54-55,66-67,76,95-99,106-107,151,226,240-241,245-247,256-258,260-261,263,266-269,273,278-280,293-294,315,352-354,372,374,382,386,388,391-392,395-396,413-414,420-421,425,428-429,454,473,496-500,505,512-519,521-550,554-555,558-572,651,656
+src/orchestration/config/schema/config-section.ts
+  h_4b47e9e4a8b456 35-37
+src/orchestration/config/schema/setting-definitions.ts
+  h_4b47e9e4a8b456 2,75-76,114-117,154,177,188-190
+src/orchestration/config/writer.ts
+  h_4b47e9e4a8b456 1-2,8,14-15,86-90,93-94,99-114,281-284,286,314-318,320
+src/orchestration/modules/development/benchmark/execution/implement-evidence.ts
+  h_4b47e9e4a8b456 3,27
+src/orchestration/modules/development/minimal-agent/headless.ts
+  h_4b47e9e4a8b456 8-9,98,114,122
+src/orchestration/modules/learning/cli/memory-curation-host.ts
+  h_4b47e9e4a8b456 49
+src/orchestration/modules/learning/maintenance/skill-corpus-cleanup-host.ts
+  h_4b47e9e4a8b456 34,52
+src/orchestration/modules/learning/maintenance/skill-maintenance-host.ts
+  h_4b47e9e4a8b456 104
+src/orchestration/modules/mcp/cli/mcp.ts
+  h_4b47e9e4a8b456 9,11-12,71,84,89,92,125,204-210,369-372,384,388-391,393-407,415,426-443,475,485
+src/orchestration/modules/mcp/config-mutation.ts
+  h_4b47e9e4a8b456 1,3-12,50-51,53-54,69-70,76-77,86,91,93-94,102,105,107-108,113,116-196,206-211,214,216-220,222-227,230-231,236
+src/orchestration/modules/mcp/config.ts
+  h_4b47e9e4a8b456 186-187,269,306-308,315-319
+src/orchestration/modules/mcp/service.ts
+  h_4b47e9e4a8b456 263
+src/orchestration/modules/provider-claude-agent-sdk/module.ts
+  h_4b47e9e4a8b456 136
+src/orchestration/modules/remote/cli/account/machine-account-service.ts
+  h_4b47e9e4a8b456 78,83
+src/orchestration/modules/remote/cli/account/settings-adoption.ts
+  h_4b47e9e4a8b456 6,133
+src/orchestration/modules/remote/cli/profile-send.ts
+  h_4b47e9e4a8b456 7,90-94,147,149
+src/orchestration/session/metadata/schemas.ts
+  h_4b47e9e4a8b456 4
+src/orchestration/session/metadata/session-metadata-facts.ts
+  h_4b47e9e4a8b456 5
+src/orchestration/session/metadata/session-metadata-projection.ts
+  h_4b47e9e4a8b456 8
+src/orchestration/update/build-fallback.ts
+  h_4b47e9e4a8b456 42,65-69,109-110,114-123,127,147,166-168,182,214,216,224
+src/orchestration/workspace-state/fact-folders.ts
+  h_4b47e9e4a8b456 2,5,26-28,33-48,50-54,57-58,64-80,85-87,90-91,93,118-120,122,127
+src/orchestration/workspace-state/migrations/role-speed.ts
+  h_4b47e9e4a8b456 3
+src/orchestration/workspace-state/migrations/session-history.ts
+  h_4b47e9e4a8b456 8
+src/orchestration/workspace-state/moved-store.ts
+  h_4b47e9e4a8b456 1-82
+src/orchestration/workspace-state/project-state-lease.ts
+  h_4b47e9e4a8b456 10-11,73-76,89
+src/orchestration/workspace-state/workspace-state-generation.ts
+  h_4b47e9e4a8b456 18,21-22,25-27,29-37,54,86-87,175-182,191-192,196-197
+src/orchestration/workspace-state/workspace-state.ts
+  h_4b47e9e4a8b456 2,8,10,12,68-69,77,91-92,95-96
+src/protocol/rpc/closed-chats-schemas.ts
+  h_4b47e9e4a8b456 8-11
+src/protocol/settings/runtime-config-protocol-schemas.ts
+  h_4b47e9e4a8b456 32-33
+src/protocol/settings/runtime-config-protocol-types.ts
+  h_4b47e9e4a8b456 71-73
+src/tui/hooks/composer/use-composer-history-persistence.ts
+  h_4b47e9e4a8b456 15-19
+src/tui/shell/shell-composer-core.ts
+  h_4b47e9e4a8b456 26,69
+src/tui/shell/terminal/project-shell.tsx
+  h_4b47e9e4a8b456 141,170
+src/tui/shell/terminal/terminal-projects.ts
+  h_4b47e9e4a8b456 29-30
+src/workflows/docs/configuration.md
+  h_4b47e9e4a8b456 2678-2692
+tests/helpers/directories.ts
+  h_4b47e9e4a8b456 2,6,108-115,132-137
+tests/helpers/module-kernel.ts
+  h_4b47e9e4a8b456 25
+tests/integration/local/_account-feed-harness.ts
+  h_4b47e9e4a8b456 8,118
+tests/integration/local/_fixture-account.ts
+  h_4b47e9e4a8b456 3,10-12,14
+tests/integration/local/_replacement-harness.ts
+  h_4b47e9e4a8b456 28,264-265
+tests/integration/local/_terminal-projects.ts
+  h_4b47e9e4a8b456 12,123-124
+tests/integration/local/account-service-socket-runtime.test.ts
+  h_4b47e9e4a8b456 17,187,189,208
+tests/integration/local/diagnostics-volume-budget.test.ts
+  h_4b47e9e4a8b456 15,65-66,134
+tests/integration/local/session-auth-profile-scope.test.ts
+  h_4b47e9e4a8b456 7,114
+tests/integration/local/windows-startup-smoke.test.ts
+  h_4b47e9e4a8b456 13,25-26
+tests/unit/cli/account-service/runtime-launch.test.ts
+  h_4b47e9e4a8b456 1-3,7-8,14-22,31,46-64
+tests/unit/cli/account-service/serve-admission.test.ts
+  h_4b47e9e4a8b456 23,48
+tests/unit/cli/startup/startup-directories.test.ts
+  h_4b47e9e4a8b456 6,208,225,233,241,255,259,264
+tests/unit/cli/startup/startup.test.ts
+  h_4b47e9e4a8b456 2,9,14,56,58,91-92,142,148,153-184,345,397,411-413,423-425,436,452,467,469-470,472,478,498
+tests/unit/infra/projects/project-records.test.ts
+  h_4b47e9e4a8b456 7,56,70,87,92,109,124-125,131-133,135,137-141
+tests/unit/infra/projects/startup-selection.test.ts
+  h_4b47e9e4a8b456 8,58-59,66,93-97,100,118-127,136-137,146,148-149,152,154-161
+tests/unit/orchestration/app-service/_executor-generations-fixture.ts
+  h_4b47e9e4a8b456 181
+tests/unit/orchestration/app-service/account-service-hub-state.test.ts
+  h_4b47e9e4a8b456 11,51,118
+tests/unit/orchestration/app-service/account-service-lifecycle.test.ts
+  h_4b47e9e4a8b456 11,25,59,111,130-131,133,199
+tests/unit/orchestration/app-service/account/account-service.test.ts
+  h_4b47e9e4a8b456 10,27,52,125,166,217,318,320
+tests/unit/orchestration/app-service/account/connections/account-feed.test.ts
+  h_4b47e9e4a8b456 325
+tests/unit/orchestration/app-service/account/known/project-states.test.ts
+  h_4b47e9e4a8b456 8,25
+tests/unit/orchestration/app-service/account/projects/left-projects.test.ts
+  h_4b47e9e4a8b456 6,12-13,23,34,57-74,77,104,134,170
+tests/unit/orchestration/app-service/account/projects/project-serving-lane.test.ts
+  h_4b47e9e4a8b456 15,45,74
+tests/unit/orchestration/app-service/background/closed-project-chats.test.ts
+  h_4b47e9e4a8b456 19-20,26-29,34,37,44,47,57,475-476,484,490,492,525-528,532,536-563,569-570,572,582
+tests/unit/orchestration/app-service/background/runtime-maintenance-owner.test.ts
+  h_4b47e9e4a8b456 7-8,37-39,102-137,150,158,197
+tests/unit/orchestration/app-service/executor/project-executor-protocol.test.ts
+  h_4b47e9e4a8b456 15,108-110
+tests/unit/orchestration/app-service/model-assignment-service-fixtures.ts
+  h_4b47e9e4a8b456 4
+tests/unit/orchestration/app-service/place/_place-fixture.ts
+  h_4b47e9e4a8b456 1-123
+tests/unit/orchestration/app-service/place/cut-chats.test.ts
+  h_4b47e9e4a8b456 1-83
+tests/unit/orchestration/app-service/place/project-data-join.test.ts
+  h_4b47e9e4a8b456 1-216
+tests/unit/orchestration/app-service/place/project-data-move.test.ts
+  h_4b47e9e4a8b456 1-521
+tests/unit/orchestration/app-service/place/project-settings-conversion.test.ts
+  h_4b47e9e4a8b456 1-86
+tests/unit/orchestration/app-service/place/tracked-store.test.ts
+  h_4b47e9e4a8b456 1-241
+tests/unit/orchestration/app-service/projections/runtime-config-projection.test.ts
+  h_4b47e9e4a8b456 92-100
+tests/unit/orchestration/app-service/runtime-worker-imports.test.ts
+  h_4b47e9e4a8b456 33,35-39
+tests/unit/orchestration/auth/auth-profile-manager.test.ts
+  h_4b47e9e4a8b456 9-10,436-464
+tests/unit/orchestration/config/project-settings.test.ts
+  h_4b47e9e4a8b456 1-113
+tests/unit/orchestration/config/show-build-conversion.test.ts
+  h_4b47e9e4a8b456 4
+tests/unit/orchestration/config/writer.test.ts
+  h_4b47e9e4a8b456 2,5-7,90-103,109-117
+tests/unit/orchestration/modules/mcp/cli/import.test.ts
+  h_4b47e9e4a8b456 1,5-7,59-76,224-301
+tests/unit/orchestration/modules/mcp/config-mutation.test.ts
+  h_4b47e9e4a8b456 2-3,10-12,33,60,65,94,114,143,145,152-255,266,288,296,300
+tests/unit/orchestration/modules/mcp/config.test.ts
+  h_4b47e9e4a8b456 2,5-6,75-101
+tests/unit/orchestration/modules/remote/account-relay-service.test.ts
+  h_4b47e9e4a8b456 121,124
+tests/unit/orchestration/modules/remote/machine-clone.test.ts
+  h_4b47e9e4a8b456 7,16,20-21,110-119
+tests/unit/orchestration/modules/remote/settings-adoption.test.ts
+  h_4b47e9e4a8b456 16,56
+tests/unit/orchestration/update/build-fallback.test.ts
+  h_4b47e9e4a8b456 100-101,105,123,128,137-152
+tests/unit/orchestration/workspace-state/fact-folders.test.ts
+  h_4b47e9e4a8b456 48-50,58,74,92,118,123,128,138
+tests/unit/orchestration/workspace-state/workspace-state.test.ts
+  h_4b47e9e4a8b456 31-33,198,204-205,388-400
+tests/unit/tui/shell/app.test.ts
+  h_4b47e9e4a8b456 7,30
+tests/unit/tui/shell/terminal/list-connections.test.ts
+  h_4b47e9e4a8b456 8,21
+tests/unit/tui/shell/terminal/terminal-projects.test.ts
+  h_4b47e9e4a8b456 15,50
+tests/unit/tui/shell/terminal/terminal-shell.test.tsx
+  h_4b47e9e4a8b456 33,79
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "1bb81176500f52ee32e46e6058af7e9c1ebcd7b1",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
