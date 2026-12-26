@@ -1,0 +1,22 @@
+AGENTS.md
+  h_4b47e9e4a8b456 67,120
+scripts/offload.Dockerfile
+  h_4b47e9e4a8b456 3,8,15,22
+scripts/offload.ts
+  h_4b47e9e4a8b456 1-3,5-6,8-9,12-13,15-25,33-34,37,39,43-44,50-54,57-69,81-83,89,110-145,149-150,158-160,173-174,178,195,197,202-207,211-219,222-230
+src/orchestration/modules/development/definitions/skills/compute-offload/SKILL.md
+  h_4b47e9e4a8b456 2,7,9,11,13,15,17,19-27,29-32,34,36,38,40-102
+tests/integration/scripts/offload.test.ts
+  h_4b47e9e4a8b456 1-4,16,21-25,50-110
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "82b57228b42c1e6e7e44c882da525ea6b4570174",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
