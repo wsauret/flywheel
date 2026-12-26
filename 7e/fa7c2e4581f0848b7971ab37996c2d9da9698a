@@ -1,0 +1,14 @@
+tests/unit/orchestration/modules/cloud-agents/agents/ended-agents.test.ts
+  h_4b47e9e4a8b456 35-36,45-47,62
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "7efa7c2e4581f0848b7971ab37996c2d9da9698a",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
