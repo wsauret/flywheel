@@ -264,8 +264,8 @@ export interface ReplacementReportDeps {
   readonly listForIds: ExecutorBlockerDeps["listForIds"]
   readonly runningChildren: ExecutorBlockerDeps["runningChildren"]
   readonly keptSessions: ExecutorBlockerDeps["keptSessions"]
-  /** Whether the executor continues saved work now, which is running work
-   *  that no session shows yet. */
+  /** Whether the executor continues saved work or runs a module's task now,
+   *  which is running work that no session shows. */
   readonly continuing: ExecutorBlockerDeps["continuing"]
   /** Told when the account's replacement drains, which its stop then ends. */
   readonly onDraining: () => void

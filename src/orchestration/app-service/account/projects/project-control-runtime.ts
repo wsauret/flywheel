@@ -5,6 +5,7 @@ import type { LauncherContext } from "../../../../infra/process-supervisor.js"
 import type { PersistentProcessManager } from "../../../../infra/supervision/persistent/persistent-process-manager.js"
 import { createProcessTemporaryDirectory, removeProcessTemporaryDirectory } from "../../../../infra/process/process-temporary-directory.js"
 import type { NotificationEpisodeInput } from "../../../../infra/substrate/events/notification-episode.js"
+import { awaitWithAbortSignal } from "../../../../infra/timing/abort.js"
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
 import { Log } from "../../../../infra/diagnostics/log.js"
 import { createOrderedLane } from "../../../../infra/async/ordered-lane.js"
@@ -60,6 +61,7 @@ import type { BuildProof } from "../../../update/build-fallback.js"
 import type { RuntimeFaultReporter } from "../../executor/runtime-fault-reporting.js"
 import { createSessionAutoDelete } from "./session-auto-delete.js"
 import { PROJECT_CLOSING } from "./project-control-interrupt.js"
+import type { ProjectTaskRequest } from "../../../module-contract/module-project-task.js"
 
 /** What a project's store saved for an executor to take up: work that an
  *  exit cut, and commands that an earlier build handed over. */
@@ -410,7 +412,7 @@ export async function createProjectControlRuntime(options: ProjectControlRuntime
       ...(options.accountModules === undefined ? {} : { accountModules: options.accountModules }),
       transports, eventStore: state, projectionReader: state, eventWriter: state.writer, onStored: state.onStored,
       profileStore: options.registry.profileStore, authProfileId: () => authProfiles.inspect().id,
-      publish: bus.publish, snapshotPosition: bus.snapshotPosition, notify: accountNotify.notify,
+      publish: bus.publish, snapshotPosition: bus.snapshotPosition, notify: accountNotify.notify, chatDefault: () => chatDefault,
       onFrontendEvent(listener) { bus.addListener(listener); return () => bus.removeListener(listener) },
       // Module services start with the project's deferred work, after the client exists.
       readUnreadChats: (): Promise<RuntimeUnreadChatsSnapshotResult> => client.query({ type: "unreadChatsSnapshot" }),
@@ -583,6 +585,35 @@ export async function createProjectControlRuntime(options: ProjectControlRuntime
           const { pending, at, next } = await (await generations.serving("runtime")).owner.continueSavedWork()
           return { owed: pending > 0, at, next }
         } finally { release() }
+      },
+      /** Runs a task of a module's account service in the project's executor. The channel keeps
+       *  its one run through a lost transport. A generation that ends during the task leaves it to the next one, because a
+       *  task can be repeated (ARCH-RUNTIME-106). A close of the project rejects it with `ProjectExecutionStopping`. */
+      async runTask(task: ProjectTaskRequest, signal: AbortSignal) {
+        const runOnce = async () => {
+          const record = await awaitWithAbortSignal(generations.serving("runtime"), signal)
+          signal.throwIfAborted()
+          try {
+            return await onGeneration(record, (runtime) => {
+              if (runtime.runTask === undefined) throw new Error("This project's executor runs no module task")
+              return runtime.runTask(task, signal)
+            })
+          } catch (error) {
+            // The end of a generation marks it before it closes the channel, which fails the task.
+            if (record.recovery) return undefined
+            throw error
+          }
+        }
+        for (;;) {
+          signal.throwIfAborted()
+          try {
+            const taken = await runOnce()
+            if (taken) return taken.answer
+          } catch (error) {
+            if (!stopping) throw error
+          }
+          if (stopping) throw new ProjectExecutionStopping()
+        }
       },
       dispose: () => {
         timeline.finish("incomplete")

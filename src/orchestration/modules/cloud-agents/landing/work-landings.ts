@@ -126,6 +126,13 @@ export interface WorkLandings {
   release(directory: string, agent: string): Promise<void>
 }
 
+/** What the owner of the landings also answers about a capture that becomes an image. */
+interface ImageLandings extends WorkLandings {
+  /** The object id of each ordinary file in a captured commit that `picks` takes, by path. Git makes it from the exact
+   *  bytes. */
+  fileIds(directory: string, commit: string, picks: (path: string) => boolean): Promise<{ readonly [path: string]: string }>
+}
+
 interface WorkLandingsInput {
   /** Holds one private Git directory for each work tree, which the owner makes and keeps between runs. Only one owner may
    *  use it at a time. */
@@ -136,7 +143,7 @@ interface WorkLandingsInput {
   readonly allowsEnvironmentFile?: (path: string) => boolean
 }
 
-export function createWorkLandings({ stateRoot, run, maxFileBytes = MAX_FILE_BYTES, allowsEnvironmentFile = () => false }: WorkLandingsInput): WorkLandings {
+export function createWorkLandings({ stateRoot, run, maxFileBytes = MAX_FILE_BYTES, allowsEnvironmentFile = () => false }: WorkLandingsInput): ImageLandings {
   /** The files of a state that never leave this computer. */
   const withheldOf = ({ entries, tracked }: DirectoryState): string[] => [...entries.keys()].filter(path => isEnvironmentFile(path) && !tracked.has(path) && !allowsEnvironmentFile(path))
   const lanes = createKeyedLanes()
@@ -192,6 +199,8 @@ export function createWorkLandings({ stateRoot, run, maxFileBytes = MAX_FILE_BYT
       const sizes = await repository.sizes(files.map(({ id }) => id))
       return { files: files.length, bytes: files.reduce((sum, { id }) => sum + (sizes.get(id) ?? 0), 0) }
     }),
+    fileIds: (directory, commit, picks) => inTurn(directory, async repository =>
+      Object.fromEntries([...await repository.entries(commit)].flatMap(([path, { mode, id }]) => mode.startsWith("100") && picks(path) ? [[path, id]] : []))),
     packInto: (target, directory, commit) => inTurn(directory, repository => repository.packInto(target, commit)),
     restore: ({ directory, agent, base, work, pack }, start) => inTurn(directory, async repository => {
       if (pack) await repository.unpack(pack, "untrusted")

@@ -36,7 +36,6 @@ interface ModuleSlotDeps {
   readonly projectRoot: Accessor<string>
   readonly navigate: TuiNavigation
   readonly clipboard: TuiControllerHost["clipboard"]
-  readonly runCommand: TuiControllerHost["runCommand"]
   readonly runtimeOpensBrowser: boolean
   readonly appVersion: string
   readonly settings: TuiPresenceProps["settings"]
@@ -113,7 +112,7 @@ export function createModuleSlots(deps: ModuleSlotDeps): ModuleSlots {
   }
 
   function controlledSurfaceOpener(module: TuiModule, surface: Extract<TuiSurface, { readonly loadController: unknown }>): (request?: SurfaceRequest) => boolean | Promise<boolean> {
-    const controller = createLazyController(() => surface.loadController(), (create) => create({ enabled: () => enabled(module), modal: deps.modal, client: deps.client, onLane: deps.client.onLane, foregroundId: deps.foregroundId, contextTokens: deps.contextTokens, auth: deps.auth, read: foreground, projectRoot: deps.projectRoot, showToast: deps.showToast, navigate: deps.navigate, clipboard: deps.clipboard, runCommand: deps.runCommand, runtimeOpensBrowser: deps.runtimeOpensBrowser, appVersion: deps.appVersion }))
+    const controller = createLazyController(() => surface.loadController(), (create) => create({ enabled: () => enabled(module), modal: deps.modal, client: deps.client, onLane: deps.client.onLane, foregroundId: deps.foregroundId, contextTokens: deps.contextTokens, auth: deps.auth, read: foreground, projectRoot: deps.projectRoot, showToast: deps.showToast, navigate: deps.navigate, clipboard: deps.clipboard, runtimeOpensBrowser: deps.runtimeOpensBrowser, appVersion: deps.appVersion }))
     // The latest opening that waits for the controller. A later one replaces
     // it, and the replaced one settles as accepted: the person moved on.
     let pendingPresentation: { readonly request: SurfaceRequest; readonly settle: (accepted: boolean) => void } | undefined

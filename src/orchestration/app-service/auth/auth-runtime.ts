@@ -29,7 +29,7 @@ import type { DefinitionAvailabilityOwner } from "../../config/policy/definition
 import type { SessionStore } from "../../session-store/types.js"
 import type { NotificationEpisodeInput } from "../../../infra/substrate/events/notification-episode.js"
 import { createRuntimeAuthProfileSelectionService, type RuntimeAuthProfileSelectionService } from "./auth-profile-selection-service.js"
-import { createSessionAuthAdmission, ensureSessionAuthProfile, type SessionAuthAdmission, createWorkflowAuthOwner, type WorkflowAuthOwner } from "../../auth/session-auth-profile.js"
+import { createSessionAuthAdmission, ensureSessionAuthProfile, resolveSessionAuthProfile, type SessionAuthAdmission, createWorkflowAuthOwner, type WorkflowAuthOwner } from "../../auth/session-auth-profile.js"
 import { prepareWorkflowDeps, type WorkflowDeps } from "../../agent-runtime/runner/workflow-deps.js"
 import { createSubscriptionUsageRuntime } from "../../auth/provider-observations/runtime-composition.js"
 import type { SubscriptionUsageServiceLease, SubscriptionUsageServicePool } from "../../auth/provider-observations/subscription-usage-service-pool.js"
@@ -129,6 +129,9 @@ export interface AuthRuntime {
   readonly sessionAuthAdmission: SessionAuthAdmission<WorkflowDeps>
   readonly workflowAuth: WorkflowAuthOwner
   prepareWorkflowDeps(profileId: string, signal?: AbortSignal): Promise<WorkflowDeps>
+  /** The model access of the default profile, as it is now, for work that no person watches. A refused login fails its
+   *  request and asks nobody, also while clients are attached. Rejects with the reason of `signal` when it aborts. */
+  prepareUnattendedDeps(signal: AbortSignal): Promise<WorkflowDeps>
   readonly settle: (profileId: string, operationId: string) => Promise<void>
   mutateSubscriptionSpendConsent(mutation: SubscriptionSpendConsentMutation): Promise<SubscriptionSpendConsentMutationResult>
   refreshSubscriptionSpendConsent(scope: RuntimeAuthStatusScope, expectedService?: SubscriptionUsageServiceLease["service"]): Promise<void>
@@ -354,7 +357,7 @@ export async function createAuthRuntime(options: AuthRuntimeOptions): Promise<Au
     return operation
   }
   await refreshConsentView(initialProfile.id, initialProfile.directory)
-  const profileRequests = createProfileRequestService({
+  const createProfileRequests = (waitsForLogin: boolean) => createProfileRequestService({
     userDataRoot: options.userDataRoot,
     workflowPreparation: snapshot ? { ...options.workflowPreparation, overrides: { connection: snapshot.connection } } : options.workflowPreparation,
     prepareEligibility: async (profile, preparationOptions) => {
@@ -367,9 +370,11 @@ export async function createAuthRuntime(options: AuthRuntimeOptions): Promise<Au
     authConditions,
     captureRuntimeConfigFor: (profileId) => () => captureRuntimeConfigRequest(options.runtimeConfig.snapshot(), profileId, options.persistentProcessesForcedByCli),
     recordModelRefusal: (record) => { prepareEligibility.recordModelRefusal(record) },
-    ...(options.interactive ? { waitForLogin: true as const } : {}),
+    ...(waitsForLogin ? { waitForLogin: true as const } : {}),
     prepareWorkflowDeps,
   })
+  const profileRequests = createProfileRequests(options.interactive)
+  const unattendedRequests = createProfileRequests(false)
 
   const sessionAuthAdmission = options.own("auth-session-admission", createSessionAuthAdmission({
     manager: options.manager,
@@ -622,6 +627,7 @@ export async function createAuthRuntime(options: AuthRuntimeOptions): Promise<Au
     modelAssignments: admittedModelAssignments,
     chatDefault, authProfileSelection, sessionAuthAdmission, workflowAuth,
     prepareWorkflowDeps: profileRequests.prepare,
+    prepareUnattendedDeps: async (signal) => await unattendedRequests.prepare(resolveSessionAuthProfile({}, profileManager.inspect()).effectiveId, signal),
     mutateSubscriptionSpendConsent, refreshSubscriptionSpendConsent,
     publishProfileNotice: settlementCoordinator.publish,
     settleCatalog,

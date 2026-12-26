@@ -391,7 +391,7 @@ describe("MCP modal", () => {
     let dispose: () => void = () => {}
     const open = createRoot((release) => {
       dispose = release
-      const host: TuiControllerHost = { enabled: () => true, modal, read, clipboard: { copy: async () => "clipboard" }, client: { dispatch, query: async () => { throw new Error("unused query") } }, onLane: fakeLanes().onLane, showToast: (toast) => { toasts.push(toast) }, navigate: { openSettings: async () => {}, openSurface: () => {}, navigateSession: () => {} }, foregroundId: () => undefined, contextTokens: () => 0, auth: () => undefined, projectRoot: () => "/scratch", runCommand: () => {}, runtimeOpensBrowser: true, appVersion: "0.0.0-test" }
+      const host: TuiControllerHost = { enabled: () => true, modal, read, clipboard: { copy: async () => "clipboard" }, client: { dispatch, query: async () => { throw new Error("unused query") } }, onLane: fakeLanes().onLane, showToast: (toast) => { toasts.push(toast) }, navigate: { openSettings: async () => {}, openSurface: () => {}, navigateSession: () => {} }, foregroundId: () => undefined, contextTokens: () => 0, auth: () => undefined, projectRoot: () => "/scratch", runtimeOpensBrowser: true, appVersion: "0.0.0-test" }
       return createMcpSurface(host)
     })
     const content = () => {

@@ -11,7 +11,7 @@ import { fakeRuntimeConnection } from "../../test-support/runtime-connection-fix
 import { CloudAgentsSheet } from "./sheet.js"
 
 /** Runs the real sheet over scripted answers, with the module's view published through `publish`. */
-export function mountCloudAgents(initial: CloudAgentsView, options: { readonly plan?: CloudAgentsAccountPlan; readonly relay?: true } = {}) {
+export function mountCloudAgents(initial: CloudAgentsView, options: { readonly plan?: CloudAgentsAccountPlan; readonly relay?: true; readonly argument?: string } = {}) {
   return createRoot((dispose) => {
     const root = createElement("root")
     const lanes = fakeLanes()
@@ -31,12 +31,12 @@ export function mountCloudAgents(initial: CloudAgentsView, options: { readonly p
         mutations: {
           "cloud_agents.watch": () => ({ ok: true }), "cloud_agents.profiles": () => profilesAnswer, "cloud_agents.account_plan": () => options.plan ?? planAnswer,
           "cloud_agents.project_files": () => projectFilesAnswer, "cloud_agents.removal_plan": () => removalAnswer,
-          "cloud_agents.sign_in": () => ({ ok: true }), "cloud_agents.set_up": () => ({ ok: true }), "cloud_agents.place": () => ({ ok: true }),
+          "cloud_agents.sign_in": () => ({ ok: true }), "cloud_agents.set_up": () => ({ ok: true }), "cloud_agents.start_setup": () => ({ ok: true }), "cloud_agents.place": () => ({ ok: true }),
           "cloud_agents.allow_file": () => ({ ok: true }), "cloud_agents.build": () => ({ ok: true }), "cloud_agents.remove": () => ({ ok: true }),
         },
       }, lanes.client),
     })
-    insert(root, createComponent(ClientContext.Provider, { value: client, get children() { return createComponent(CloudAgentsSheet, {}) } }))
+    insert(root, createComponent(ClientContext.Provider, { value: client, get children() { return createComponent(CloudAgentsSheet, options.argument === undefined ? {} : { argument: options.argument }) } }))
     const named = (label: string) => nodes(root).find((item) => item.tag === "button" && (textContent(item) === label || String(item.properties["aria-label"]).startsWith(label)))
     return {
       mutations, invoked, named, lanes,

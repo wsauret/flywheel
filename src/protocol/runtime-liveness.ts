@@ -426,8 +426,11 @@
  *  Version 125: the settings topic `Chats & storage` is `Sessions & storage`,
  *  and a session without a title has the title `New session`. An older client
  *  rejects the topic and reads that title as a name.
+ *  Version 126: `cloud_agents.start_setup` confirms the project files and
+ *  starts unattended setup. An older runtime rejects the request, and an
+ *  older client cannot show the setup in progress.
  */
-export const RUNTIME_PROTOCOL_VERSION = 125
+export const RUNTIME_PROTOCOL_VERSION = 126
 
 const RUNTIME_EVENT_HEARTBEAT_INTERVAL_MS = 5_000
 

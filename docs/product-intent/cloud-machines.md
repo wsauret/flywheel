@@ -4,11 +4,11 @@ This document states the current intended experience for the setup, placement, f
 
 ## PI-CLOUD-001: One question sets up an AWS account
 
-A person sets up cloud machines once for each AWS account and region by choosing an AWS profile and a region. Before Flywheel creates anything, it shows the account number, the objects that it will create, and the price of a machine hour, and asks once. When the profile lacks the rights to create them, Flywheel creates nothing and shows the policy that an administrator can grant. The person needs an AWS sign-in only for this setup and for removal.
+A person sets up cloud machines once for each AWS account and region by choosing an AWS profile and a region. Before Flywheel creates anything, it shows the account number, the objects that it will create, and the price of a machine hour, and asks once. The same question covers the image of the project (PI-CLOUD-024). When the profile lacks the rights to create them, Flywheel creates nothing and shows the policy that an administrator can grant. The person needs an AWS sign-in only for this setup and for removal.
 
 ## PI-CLOUD-002: Each project gets one machine image
 
-A person sets up each project once, and Flywheel builds one image from the project's current files, without a login to the project's Git host. A tracked setup script installs what the project needs. When a project has none, an agent writes one, and the person sees it as an ordinary change. When a build fails, the agent gets its log, corrects the script, and builds again. Setup refuses a project without Git history or with submodules and says why.
+A person sets up each project once, and Flywheel builds one image from the project's current files, without a login to the project's Git host. A tracked setup script installs what the project needs. When a project has none, a model writes one, and the person sees it as an ordinary uncommitted change. Setup refuses a project without Git history or with submodules and says why.
 
 ## PI-CLOUD-003: An outdated image is rebuilt in the background
 
@@ -84,7 +84,7 @@ When the project's computer runs Windows, a cloud machine holds the agent's dire
 
 ## PI-CLOUD-021: One command shows, controls, and removes cloud machines
 
-One command on every client shows the AWS account, each project's image and its build, and each running machine with its agent and estimated cost. It offers setup, rebuild, the project setting, and removal. Removal ends the machines and deletes every object that Flywheel created in the AWS account, and names what it could not delete. Model costs of a session do not include machine costs.
+One command on every client shows the AWS account, each project's image and its build, and each running machine with its agent and estimated cost. It offers setup, rebuild, the project setting, and removal. A setup argument to the command opens the same place. Removal ends the machines and deletes every object that Flywheel created in the AWS account, and names what it could not delete. Model costs of a session do not include machine costs.
 
 ## PI-CLOUD-022: A subagent in its parent's directory shares its machine
 
@@ -93,3 +93,11 @@ A subagent that works in the directory of a parent on a cloud machine uses that 
 ## PI-CLOUD-023: A cloud machine holds no login of the person
 
 A cloud machine holds no model login, no AWS credential, and no login to the project's Git host. Flywheel keeps the project's files only on the person's computers and in the person's own AWS account, and never pushes unfinished work to a Git remote.
+
+## PI-CLOUD-024: One confirmation runs the whole setup in the background
+
+Before the one confirmation, a person sees the AWS account, the price, what goes there, and that a model can write or correct the setup script. Untracked environment files stay here unless the person chooses them. Setup then finishes without a session, even after every client closes or Flywheel restarts. A script that is there is built directly. After a failed build, a model corrects the script from the log, with four builds at most. Every client shows the same progress in the Cloud agents surface alone. A setup that stops shows its cause, the log, and a retry.
+
+## PI-CLOUD-025: The model of a setup changes only the setup script
+
+The model that writes or corrects the setup script runs on the project's computer and reads the project's files, but no environment file. If a private file has changed or disappeared since a failed build, Flywheel withholds that log from the model and builds again within the same limit. It changes only the script and commits nothing. A version that the person saves meanwhile stays, and Flywheel builds that one. When only a person can go on, for example because a secret or a right is missing, setup stops and says so.

@@ -3,61 +3,23 @@ import { Rpc } from "effect/rpc"
 import { composeModuleServices } from "../../../../../src/infra/definitions/modules/module-service.js"
 import type { NotificationEpisodeInput } from "../../../../../src/infra/substrate/events/notification-episode.js"
 import { composeAccountModuleProtocolRuntimes } from "../../../../../src/orchestration/app-service/module-protocol-host.js"
-import { type AccountChoice, createCloudMachinesAccountService } from "../../../../../src/orchestration/modules/cloud-agents/control/account-service.js"
 import { BUILD_ROLE } from "../../../../../src/orchestration/modules/cloud-agents/account/account-objects.js"
-import { createAwsCli, type AwsCli } from "../../../../../src/orchestration/modules/cloud-agents/aws/aws-cli.js"
+import { createAwsCli } from "../../../../../src/orchestration/modules/cloud-agents/aws/aws-cli.js"
 import { cloudAgentsModule } from "../../../../../src/orchestration/modules/cloud-agents/module.js"
 import { runCloudAgentsVerb } from "../../../../../src/orchestration/modules/cloud-agents/cli/verbs.js"
 import { createCloudAgentsAccount, type CloudAgentsAccount } from "../../../../../src/orchestration/modules/cloud-agents/control/account-server.js"
-import { type CloudAgentsControl, createCloudAgentsControl } from "../../../../../src/orchestration/modules/cloud-agents/control/cloud-agents-control.js"
-import type { LiveMachines, PrepareImage } from "../../../../../src/orchestration/modules/cloud-agents/control/ports.js"
+import { createCloudAgentsControl } from "../../../../../src/orchestration/modules/cloud-agents/control/cloud-agents-control.js"
+import type { PrepareImage } from "../../../../../src/orchestration/modules/cloud-agents/control/ports.js"
 import { createCloudAgentsService } from "../../../../../src/orchestration/modules/cloud-agents/service.js"
-import { createRuntimeConfigOwner } from "../../../../../src/orchestration/config/runtime-config-owner.js"
 import type { CloudAgentsView } from "../../../../../src/protocol/modules/cloud-agents.js"
 import { failedBuildView, runningView } from "../../../../fixtures/cloud-agents.js"
-import { temporaryDirectories, testDirectories } from "../../../../helpers/directories.js"
+import { testDirectories } from "../../../../helpers/directories.js"
 import { fakeOwnedCommandRunner, ownedCommandResult } from "../../../../helpers/owned-command-fake.js"
-import { ACCOUNT, fakeAws, REGION, signIn } from "./_fake-aws.js"
+import { buildRuns, CHOICE, cloudComputers, endBuild, INPUTS, NO_MACHINES, prepared, PROJECT, setUp } from "./_cloud-computer.js"
+import { ACCOUNT, type fakeAws, REGION } from "./_fake-aws.js"
 
-const temporary = temporaryDirectories()
-const running: { dispose(): Promise<void> | void }[] = []
-afterEach(async () => {
-  for (const each of running.splice(0).toReversed()) await each.dispose()
-  process.exitCode = 0
-})
-
-const PROJECT = "/work/app"
-const CHOICE = { profile: "work", region: REGION }
-const NO_MACHINES: LiveMachines = { of: () => [], today: () => [], subscribe: () => () => {} }
-const INPUTS = { setupScript: "a", dependencyFiles: "b", recipe: "1", commit: "c", head: "head-1" }
-
-/** The account service of one computer, before a fake AWS and with a project that has one environment file. */
-async function computer(options: { readonly machines?: LiveMachines; readonly prepareImage?: PrepareImage; readonly setting?: AwsCli["setting"]; readonly cli?: AwsCli; readonly now?: () => number } = {}) {
-  const aws = fakeAws()
-  const config = await createRuntimeConfigOwner({ userDataRoot: temporary("cloud-agents-"), watch: false })
-  running.push(config)
-  const cli: AwsCli = options.cli ?? {
-    run: async () => { throw new Error("the AWS CLI does not run") },
-    profiles: async () => ["other", "work"],
-    setting: options.setting ?? (async (name) => name === "region" ? REGION : undefined),
-    signInOf: async (profile) => ({ profile, command: ["aws", "sso", "login", "--profile", profile] }),
-    signIn: async () => undefined,
-  }
-  const service = createCloudMachinesAccountService({
-    userDataRoot: temporary("cloud-agents-data-"), lane: "installed", config, cli, launcher: { spawnOwned: () => { throw new Error("no program starts") } },
-    signIn: () => signIn(), fetch: aws.fetch, openBucket: aws.openBucket, sleep: async (_ms, signal) => { await Bun.sleep(0); signal.throwIfAborted() },
-  })
-  const packed: (readonly string[])[] = []
-  const prepareImage: PrepareImage = options.prepareImage ?? (async (_root, allowed) => ({
-    kind: "prepared", files: 12, bytes: 2_048, setupScript: true, environmentFiles: [".env"],
-    inputs: async () => INPUTS, [Symbol.asyncDispose]: async () => {},
-    archive: async () => { packed.push(allowed); return { file: new Blob(["zip"]), inputs: INPUTS, [Symbol.asyncDispose]: async () => {} } },
-  }))
-  const control = createCloudAgentsControl({ account: service, prepareImage, machines: options.machines ?? NO_MACHINES, buildRole: BUILD_ROLE, ...(options.now === undefined ? {} : { now: options.now }) })
-  const account = createCloudAgentsAccount(service, control)
-  running.push(account)
-  return { aws, service, control, account, packed }
-}
+const { computer, running } = cloudComputers()
+afterEach(() => { process.exitCode = 0 })
 
 /** Runs one verb of the noun as the command line does, over the same request server, and gives what it printed. */
 function noun(account: CloudAgentsAccount, projectRoot = PROJECT) {
@@ -71,31 +33,6 @@ function noun(account: CloudAgentsAccount, projectRoot = PROJECT) {
     return { text: lines.join("\n"), exitCode: process.exitCode }
   }
 }
-
-/** Waits until the build of the only image runs, and answers the image. */
-async function buildRuns(aws: ReturnType<typeof fakeAws>): Promise<string> {
-  for (;;) {
-    const [arn, image] = [...aws.images][0] ?? []
-    if (arn !== undefined && image?.versions.at(-1)?.state === "IN_PROGRESS") return arn
-    await Bun.sleep(0)
-  }
-}
-
-/** Ends the build of the only image when it runs. */
-async function endBuild(aws: ReturnType<typeof fakeAws>, end: "SUCCESSFUL" | "FAILED", log?: readonly string[]): Promise<void> {
-  aws.endBuild(await buildRuns(aws), end, log)
-}
-
-async function setUp(control: CloudAgentsControl, choice: AccountChoice = CHOICE): Promise<void> {
-  control.setUp(PROJECT, { ...choice, confirmedAccount: ACCOUNT })
-  while (control.view(PROJECT).work !== null) await Bun.sleep(0)
-}
-
-const prepared: PrepareImage = async () => ({
-  kind: "prepared", files: 12, bytes: 2_048, setupScript: true, environmentFiles: [".env"],
-  inputs: async () => INPUTS, [Symbol.asyncDispose]: async () => {},
-  archive: async () => ({ file: new Blob(["zip"]), inputs: INPUTS, [Symbol.asyncDispose]: async () => {} }),
-})
 
 describe("flywheel cloud-agents", () => {
   test("sets up, builds, and removes only with the account number that its plan showed", async () => {
@@ -192,12 +129,12 @@ describe("flywheel cloud-agents", () => {
   })
 
   test("status reads the price before it answers", async () => {
-    const { aws, control, service } = await computer()
+    const { aws, control, service, ports } = await computer()
     await setUp(control)
     control.build(PROJECT, ACCOUNT)
     await endBuild(aws, "SUCCESSFUL")
     while (control.view(PROJECT).image?.state !== "ready") await Bun.sleep(0)
-    const restarted = createCloudAgentsControl({ account: service, prepareImage: prepared, machines: { ...NO_MACHINES, today: () => [{ region: REGION, ranMs: 7_200_000, running: 0 }] }, buildRole: BUILD_ROLE })
+    const restarted = createCloudAgentsControl({ ...ports, account: service, prepareImage: prepared, machines: { ...NO_MACHINES, today: () => [{ region: REGION, ranMs: 7_200_000, running: 0 }] }, buildRole: BUILD_ROLE })
     expect(restarted.machines(PROJECT).today).toBeNull()
     expect((await noun(createCloudAgentsAccount(service, restarted))("status")).text).toContain("Today: ~$0.25")
   })
@@ -323,10 +260,10 @@ describe("the background refresh", () => {
         archive: async () => { project.packs += 1; return { file: new Blob(["zip"]), inputs, [Symbol.asyncDispose]: async () => {} } },
       }
     }
-    const { aws, service, control } = await computer({ now, prepareImage })
+    const { aws, service, control, ports } = await computer({ now, prepareImage })
     /** The control of a new process, which knows only what the store holds. */
     const reopened = () => {
-      const next = createCloudAgentsControl({ account: service, prepareImage, machines: NO_MACHINES, buildRole: BUILD_ROLE, now })
+      const next = createCloudAgentsControl({ ...ports, account: service, now })
       running.push(next)
       return next
     }
@@ -470,7 +407,7 @@ describe("the project's service", () => {
     }
     const made = createCloudAgentsService({
       accountModules: { service: (handle) => composeModuleServices([["cloud-agents", { control }]]).get(handle), fault: () => undefined, subscribe: () => () => {} },
-      directories: testDirectories(PROJECT), enabled: () => true, onSelectionChanged: () => () => {},
+      directories: testDirectories(PROJECT), enabled: () => true, chatDefault: () => ({ kind: "pending" }), onSelectionChanged: () => () => {},
       notify: async (notice) => { notices.push(notice) },
       publish: ({ payload }) => { if (payload.kind === "cloud_agents.changed") published.push(payload.cloudAgents) },
     })
@@ -529,6 +466,14 @@ describe("the project's service", () => {
     expect(raised().at(-1)).toMatchObject({ sourceId: "cloud-agents.identity", severity: "alert", action, message: "AWS refuses this computer's identity." })
     change(runningView)
     expect(notices.at(-1)).toEqual({ type: "resolve", sourceId: "cloud-agents.identity" })
+  })
+
+  test("an identity that AWS refuses to a setup without an image raises no notice, and one that agents use does", () => {
+    const identityProblem = { message: "AWS refuses this computer's identity." }
+    const { notices, change } = service({ ...failedBuildView, identityProblem })
+    expect(notices.filter(({ type }) => type === "raise")).toEqual([])
+    change({ ...failedBuildView, identityProblem, machines: runningView.machines })
+    expect(notices.at(-1)).toMatchObject({ type: "raise", occurrence: { sourceId: "cloud-agents.identity" } })
   })
 
   test("the first build that fails is no failed rebuild, because no agent runs on an earlier image", () => {

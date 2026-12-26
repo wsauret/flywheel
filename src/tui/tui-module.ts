@@ -104,8 +104,6 @@ export interface TuiControllerHost {
   readonly read: DomainReader
   readonly projectRoot: Accessor<string>
   readonly showToast: (toast: ToastInput) => void
-  /** Runs a slash command in the foreground chat, as if the person typed it. */
-  readonly runCommand: (text: string) => void
   /** Whether a page that the runtime opens reaches the person at this terminal. */
   readonly runtimeOpensBrowser: boolean
   /** The version this terminal runs, for copy a person sends on. */

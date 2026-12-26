@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { fileURLToPath } from "node:url"
-import { accountReadyView, allowingView, CLOUD_AGENTS_ACCOUNT, failedBuildView, machinesView, newProjectView, runningView } from "../../../../tests/fixtures/cloud-agents.js"
+import { accountReadyView, allowingView, CLOUD_AGENTS_ACCOUNT, failedBuildView, machinesView, newProjectView, runningView, setupView } from "../../../../tests/fixtures/cloud-agents.js"
 import { importBuiltModule } from "../../test-support/import-built-module.js"
 import { loadSolidFixture } from "../../test-support/solid-transform.js"
 
@@ -26,12 +26,24 @@ test("the setup asks once, with the account that the plan shows, and the work ca
     await sheet.click("Set up")
     assert.match(sheet.text(), /AWS account111122223333/)
     assert.match(sheet.text(), /This computer must stay on and connected while agents work/)
+    assert.equal(sheet.named(".env")?.properties["aria-checked"], false)
+    await sheet.click(".env")
+    assert.equal(sheet.named(".env")?.properties["aria-checked"], true)
     assert.deepEqual(sheet.sent(), [])
     await sheet.click(`Set up account ${CLOUD_AGENTS_ACCOUNT}`)
-    assert.deepEqual(sheet.sent(), [{ type: "cloud_agents.set_up", profile: "default", region: "us-west-2", confirmedAccount: CLOUD_AGENTS_ACCOUNT }])
+    assert.deepEqual(sheet.sent(), [{ type: "cloud_agents.start_setup", confirmedAccount: CLOUD_AGENTS_ACCOUNT, profile: "default", region: "us-west-2", environmentFiles: [".env"] }])
     sheet.publish({ ...newProjectView, work: { kind: "setup", startedAt: Date.now() } })
     await sheet.settle()
     assert.match(sheet.text(), /Setting up the AWS account.*You can close this\. The work goes on\./)
+  } finally { sheet.dispose() }
+})
+
+test("the setup argument of the command opens the confirmation and starts nothing", async () => {
+  const sheet = mountCloudAgents(newProjectView, { argument: "setup" })
+  try {
+    await sheet.settle()
+    assert.ok(sheet.named(`Set up account ${CLOUD_AGENTS_ACCOUNT}`))
+    assert.deepEqual(sheet.sent(), [])
   } finally { sheet.dispose() }
 })
 
@@ -48,15 +60,21 @@ test("only a page beside the runtime offers to run the sign-in, and every page c
   }
 })
 
-test("a failed build hands its script to an agent in the chat", async () => {
+test("a failed build starts the setup again and patches its progress in place, without a chat turn", async () => {
   const sheet = mountCloudAgents(failedBuildView)
   try {
     await sheet.settle()
     await sheet.click("Show the log")
     assert.match(sheet.text(), /E: Unable to locate package libfoo/)
-    await sheet.click("Let an agent correct it")
-    assert.deepEqual(sheet.invoked, ["/cloud-agents setup"])
-    assert.equal(sheet.closed(), 1)
+    const image = sheet.row("Machine image")
+    await sheet.click("Try again")
+    assert.deepEqual(sheet.sent(), [{ type: "cloud_agents.start_setup", confirmedAccount: CLOUD_AGENTS_ACCOUNT, region: "us-west-2", environmentFiles: [] }])
+    assert.deepEqual([sheet.invoked, sheet.closed()], [[], 0])
+    sheet.publish(setupView({ state: "repairing", builds: 1 }, failedBuildView.image))
+    await sheet.settle()
+    assert.match(sheet.text(), /correcting the setup script/)
+    assert.doesNotMatch(sheet.text(), /could not find libfoo|Try again/)
+    assert.equal(sheet.row("Machine image"), image)
   } finally { sheet.dispose() }
 })
 
@@ -122,6 +140,6 @@ test("a switched environment file keeps its control, and the build names the acc
     assert.equal(sheet.named(".env"), file)
     assert.equal(file?.properties["aria-checked"], true)
     await sheet.click("Build the image")
-    assert.deepEqual(sheet.sent(), [{ type: "cloud_agents.allow_file", path: ".env", allowed: true }, { type: "cloud_agents.build", confirmedAccount: CLOUD_AGENTS_ACCOUNT }])
+    assert.deepEqual(sheet.sent(), [{ type: "cloud_agents.allow_file", path: ".env", allowed: true }, { type: "cloud_agents.start_setup", confirmedAccount: CLOUD_AGENTS_ACCOUNT, region: "us-west-2", environmentFiles: [".env"] }])
   } finally { sheet.dispose() }
 })

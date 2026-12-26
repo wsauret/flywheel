@@ -30,10 +30,15 @@ export function createCloudAgentsProtocol(services: AccountModuleProtocolService
       },
       "cloud_agents.profiles": () => ask<CloudAgentsProfiles>((control, projectRoot) => control.profiles(projectRoot), problem),
       "cloud_agents.account_plan": (choice) => ask<CloudAgentsAccountPlan>((control) => control.accountPlan(choice), problem),
-      "cloud_agents.project_files": () => ask<CloudAgentsProjectFiles>((control, projectRoot) => control.projectFiles(projectRoot), problem),
+      "cloud_agents.project_files": () => ask<CloudAgentsProjectFiles>(async (control, projectRoot) => {
+        const files = await control.projectFiles(projectRoot)
+        const model = service()?.scriptModel()
+        return files.kind === "files" && model !== undefined ? { ...files, model } : files
+      }, problem),
       "cloud_agents.removal_plan": () => ask<CloudAgentsRemovalPlan>((control, projectRoot) => control.removalPlan(projectRoot), problem),
       "cloud_agents.sign_in": ({ profile }) => ask<CloudAgentsDone>((control, projectRoot) => control.signIn(projectRoot, profile), refused),
       "cloud_agents.set_up": (choice) => ask<CloudAgentsDone>((control, projectRoot) => control.setUp(projectRoot, choice), refused),
+      "cloud_agents.start_setup": (confirmed) => ask<CloudAgentsDone>((control, projectRoot) => control.startSetup(projectRoot, confirmed), refused),
       "cloud_agents.place": ({ agents }) => ask<CloudAgentsDone>((control, projectRoot) => control.place(projectRoot, agents), refused),
       "cloud_agents.allow_file": ({ path, allowed }) => ask<CloudAgentsDone>((control, projectRoot) => control.allowFile(projectRoot, path, allowed), refused),
       "cloud_agents.build": ({ confirmedAccount }) => ask<CloudAgentsDone>((control, projectRoot) => control.build(projectRoot, confirmedAccount), refused),

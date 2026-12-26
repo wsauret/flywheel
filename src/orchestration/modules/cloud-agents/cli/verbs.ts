@@ -3,7 +3,7 @@ import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
 import { formatClock, formatDateTime } from "../../../../protocol/client/format.js"
 import type { CloudAgentsProblem, CloudAgentsView } from "../../../../protocol/modules/cloud-agents.js"
 import { decodeCloudAgentsAnswer, type CloudAgentsAccountAnswer, type CloudAgentsAccountRequest } from "../../../../protocol/modules/cloud-agents/account-requests.js"
-import { cloudAgentsProblemItems, cloudAgentsRead, cloudAgentsScreen, type CloudAgentsItem, type CloudAgentsSurfaceState } from "../../../../protocol/modules/cloud-agents/surface.js"
+import { cloudAgentsPlanItems, cloudAgentsProblemItems, cloudAgentsRead, cloudAgentsScreen, type CloudAgentsItem, type CloudAgentsSurfaceState } from "../../../../protocol/modules/cloud-agents/surface.js"
 import type { CliCommandContext } from "../../../module-contract/cli-contribution.js"
 import { CLOUD_AGENTS_USAGE } from "./usage.js"
 
@@ -87,7 +87,10 @@ export async function runCloudAgentsVerb(verb: Verb, args: readonly string[], co
       const { plan, profile: chosen } = await ask({ type: "account-plan", projectRoot, ...place }, "account-plan")
       if (plan.kind === "problem") return problem(plan.problem)
       if (account === undefined) {
-        screen(await status(), { page: "account", profiles: { kind: "profiles", profiles: [], regions: [], chosen }, profile: chosen, plan })
+        printItems(print, [
+          { kind: "fact", id: "profile", label: "AWS profile", value: chosen }, { kind: "fact", id: "region", label: "Region", value: plan.region },
+          ...cloudAgentsPlanItems(await status(), plan),
+        ])
         print(`\nNothing was changed. To set up this account, run the command again with --account ${plan.account}.`)
         return
       }
@@ -160,7 +163,8 @@ function printItems(print: (line: string) => void, items: readonly CloudAgentsIt
   for (const item of items) {
     switch (item.kind) {
       case "heading": print(`\n${item.text}`); break
-      case "text": case "block": print(item.text); break
+      case "text": if (item.ofAction !== true) print(item.text); break
+      case "block": print(item.text); break
       case "choice": print(`${item.label}: ${item.value ?? ""}`); break
       case "fact": print([item.label, item.value].filter((part) => part !== "").join(": ")); if (item.detail !== undefined) print(`  ${item.detail}`); break
       case "switch": print(`${item.label}: ${item.on ? "yes" : "no"}\n  ${item.detail}`); break

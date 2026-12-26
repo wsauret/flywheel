@@ -326,9 +326,13 @@ export class PrivateRepository extends GitDirectory {
 
   /** The object id that Git gives to these bytes as a file. */
   blobId(bytes: Uint8Array, like: string): string {
-    return createHash(like.length === 64 ? "sha256" : "sha1").update(`blob ${bytes.byteLength}\0`).update(bytes).digest("hex")
+    return blobId(bytes, like)
   }
 }
+
+/** The object id that Git gives to these bytes as a file, in the hash that made the id `like`. */
+export const blobId = (bytes: Uint8Array, like: string): string =>
+  createHash(like.length === 64 ? "sha256" : "sha1").update(`blob ${bytes.byteLength}\0`).update(bytes).digest("hex")
 
 /** `base`: the state that an agent last received. `work`: its captured files, until they land. `state`: the directory's
  *  files that its last conflict was stated against, which become its base when it takes them. */

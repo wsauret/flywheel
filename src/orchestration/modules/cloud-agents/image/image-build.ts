@@ -68,15 +68,16 @@ export interface ImageBuildPorts {
  *  when the build could not start, which is then the recorded failure, or when it could not be followed, which leaves it
  *  recorded as running. An outage of the network or of AWS ends neither. The caller allows one build at a time for each project.
  *  `requireConsent` runs right before the upload and throws when the person does not allow it any more. The archive is
- *  disposed of when it is at AWS, because the build then takes minutes. */
-export async function buildImage(ports: ImageBuildPorts, owner: ImageOwner, archive: ImageArchive, requireConsent: () => void): Promise<void> {
+ *  disposed of when it is at AWS, because the build then takes minutes. The record of the build and of its result keeps
+ *  `attempt`, by which a caller finds them again. */
+export async function buildImage(ports: ImageBuildPorts, owner: ImageOwner, archive: ImageArchive, requireConsent: () => void, attempt?: string): Promise<void> {
   const { aws, store } = ports
   const { account, projectRoot } = owner
   const known = store.imageOf(projectRoot, { account, region: aws.region })
   // 256 random bits, because a setup script of another project runs with the role that can read this address.
   const upload = `${randomBytes(32).toString("hex")}.zip`
   const startedAt = (ports.now ?? Date.now)()
-  let build: StoredBuild = { upload, inputs: archive.inputs, startedAt, phase: "uploading", createsImage: known === undefined }
+  let build: StoredBuild = { upload, inputs: archive.inputs, startedAt, phase: "uploading", createsImage: known === undefined, ...(attempt === undefined ? {} : { attempt }) }
   let target: ImageTarget = { ...owner, arn: known?.arn ?? newArn(owner, aws.region) }
   // The name is stored before AWS hears of it, so a crash leaves no image that Flywheel does not know.
   await store.update(target.arn, (image) => ({ projectRoot, ...(image?.active === undefined ? {} : { active: image.active }), build }))
@@ -130,7 +131,7 @@ export async function followBuild(ports: ImageBuildPorts, owner: ImageOwner): Pr
   const target: ImageTarget = { ...owner, arn: known.arn }
   const image = imageNameOf(known.arn)
   if (build.phase === "uploading") {
-    await endBuild(ports, target, build, { kind: "failed", reason: "Flywheel stopped during the upload." })
+    await endBuild(ports, target, build, { kind: "failed", reason: "Flywheel stopped during the upload.", interrupted: true })
     return
   }
   let version = build.version
@@ -190,7 +191,7 @@ async function oncePermitted<T>({ signal, sleep = abortableSleep }: ImageBuildPo
   }
 }
 
-type BuildEnd = { readonly kind: "ready"; readonly version: string } | { readonly kind: "failed" } & Omit<NonNullable<StoredImage["failure"]>, "at">
+type BuildEnd = { readonly kind: "ready"; readonly version: string } | { readonly kind: "failed" } & Omit<NonNullable<StoredImage["failure"]>, "at" | "attempt">
 
 async function endBuild(ports: ImageBuildPorts, target: ImageTarget, build: StoredBuild, end: BuildEnd): Promise<void> {
   const at = (ports.now ?? Date.now)()
@@ -202,13 +203,15 @@ async function endBuild(ports: ImageBuildPorts, target: ImageTarget, build: Stor
     // The build's result does not depend on it, and the bucket's expiry deletes the upload after a day.
     log.warn("machine image upload was not deleted", { image: imageNameOf(target.arn), error: errorMessage(error) })
   }
+  const attempt = build.attempt === undefined ? {} : { attempt: build.attempt }
+  const { kind, ...result } = end
   await store.update(target.arn, (image) => ({
     projectRoot: target.projectRoot,
-    ...(end.kind === "ready"
-      ? { active: { version: end.version, inputs: build.inputs, builtAt: at } }
-      : { ...(image?.active === undefined ? {} : { active: image.active }), failure: { at, reason: end.reason, ...(end.inputs === undefined ? {} : { inputs: end.inputs }), ...(end.log === undefined ? {} : { log: end.log }) } }),
+    ...("version" in result
+      ? { active: { version: result.version, inputs: build.inputs, builtAt: at, ...attempt } }
+      : { ...(image?.active === undefined ? {} : { active: image.active }), failure: { at, ...result, ...attempt } }),
   }))
-  const fields = { image: imageNameOf(target.arn), outcome: end.kind, durationMs: at - build.startedAt, uploadOnly: build.phase === "uploading" }
+  const fields = { image: imageNameOf(target.arn), outcome: kind, durationMs: at - build.startedAt, uploadOnly: build.phase === "uploading" }
   if (end.kind === "ready") log.info("machine image build ended", { ...fields, version: end.version })
   else log.warn("machine image build ended", { ...fields, logChars: end.log?.length ?? 0 })
 }

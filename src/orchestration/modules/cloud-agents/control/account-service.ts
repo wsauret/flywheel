@@ -86,7 +86,14 @@ export interface CloudMachinesAccountService extends AccountModuleService {
   plan(choice: AccountChoice): Promise<SetupPlan>
   /** Creates, adopts, or repairs the account's objects, waits until the cloud identity works, and records the project's
    *  choice. The caller passes the account number that the person said yes to. */
-  setUp(choice: AccountChoice & { readonly projectRoot: string; readonly confirmedAccount: string }): Promise<SetupResult>
+  setUp(choice: AccountChoice & {
+    readonly projectRoot: string
+    readonly confirmedAccount: string
+    /** The untracked environment files that can go to AWS. Without it the project keeps those of the same account. */
+    readonly environmentFiles?: readonly string[] | undefined
+    /** Keeps a setup that waits for other work in the account from starting. */
+    readonly signal?: AbortSignal
+  }): Promise<SetupResult>
   /** The person's choice for a project, or undefined for one that is not set up. */
   project(projectRoot: string): CloudAgentsProject | undefined
   /** Every project that is set up, by canonical root. */
@@ -105,17 +112,21 @@ export interface CloudMachinesAccountService extends AccountModuleService {
    *  of this project runs already, and when this one cannot start or be followed. A setup or removal that runs ends
    *  first, and a removal in the account ends the wait for each build. Rejects before anything goes to AWS when the
    *  project now uses another account or region than `confirmed`, or allows fewer environment files. Disposes of the
-   *  archive after the upload. When the upload did not end, the caller does. */
-  build(projectRoot: string, archive: ImageArchive, confirmed: ConfirmedBuild): Promise<ImageStatus>
-  /** Follows a build that `image` shows as building to its end. It joins a follower that runs. */
-  followBuild(projectRoot: string): Promise<ImageStatus>
+   *  archive after the upload. When the upload did not end, the caller does. The result in `image` keeps `attempt`.
+   *  `signal` keeps a build that waits for other work in the account from starting. */
+  build(projectRoot: string, archive: ImageArchive, confirmed: ConfirmedBuild, options?: { readonly attempt?: string | undefined; readonly signal?: AbortSignal | undefined }): Promise<ImageStatus>
+  /** Follows a build that `image` shows as building to its end. It joins a follower that runs. `signal` keeps one that
+   *  waits for other work in the account from starting. */
+  followBuild(projectRoot: string, signal?: AbortSignal): Promise<ImageStatus>
   /** What `remove` would take, read with the person's sign-in. */
   planRemoval(choice: AccountChoice): Promise<{ readonly account: string } & RemovalInspection>
   /** Removes this installation's images and cloud identity, and the bucket and the build role when no other
    *  installation needs them. With `everyone` it removes those of every installation in the account. It forgets the
    *  choice and the image of each project whose region holds nothing of this installation any more. The caller passes the
-   *  account number that the person said yes to. */
-  remove(choice: AccountChoice & { readonly confirmedAccount: string; readonly everyone?: true }): Promise<RemovalResult>
+   *  account number that the person said yes to. `interrupt` runs once that number proved right and before anything is
+   *  deleted, so that the caller ends its own work in the account. No setup, build, or other removal starts before it
+   *  settled, so it must not wait for one. */
+  remove(choice: AccountChoice & { readonly confirmedAccount: string; readonly everyone?: true; readonly interrupt?: (account: string) => Promise<void> }): Promise<RemovalResult>
 }
 
 export interface CloudMachinesAccountServiceOptions {
@@ -260,8 +271,11 @@ export function createCloudMachinesAccountService(options: CloudMachinesAccountS
     return follower
   }
 
-  async function continueBuild(projectRoot: string): Promise<ImageStatus> {
-    const { ended } = await accountLane.run(() => followerOf(projectRoot) ?? follow(projectRoot, followBuild))
+  async function continueBuild(projectRoot: string, signal?: AbortSignal): Promise<ImageStatus> {
+    const { ended } = await accountLane.run(() => {
+      signal?.throwIfAborted()
+      return followerOf(projectRoot) ?? follow(projectRoot, followBuild)
+    })
     await ended
     return requireImage(projectRoot)
   }
@@ -309,7 +323,8 @@ export function createCloudMachinesAccountService(options: CloudMachinesAccountS
       const inspection = await inspectAccount(aws, { account, installation: await store.identify(), identity: identities.read({ account, region: choice.region }) })
       return inspection.kind === "objects" ? { kind: "plan", account, objects: inspection.objects, usdPerMachineHour } : { ...inspection, account }
     },
-    setUp: ({ profile, region, projectRoot, confirmedAccount }) => accountLane.run(async () => {
+    setUp: ({ profile, region, projectRoot, confirmedAccount, environmentFiles, signal }) => accountLane.run(async () => {
+      signal?.throwIfAborted()
       const aws = client(openSignIn(profile), region)
       const account = await aws.account()
       if (account !== confirmedAccount) return { kind: "account-changed", account }
@@ -322,7 +337,7 @@ export function createCloudMachinesAccountService(options: CloudMachinesAccountS
       await changeProject(projectRoot, (before) => ({
         profile, region, account, agents: before?.agents ?? "cloud-machines",
         // The person allowed the files for one account.
-        environment_files: before?.account === account ? before.environment_files : [],
+        environment_files: environmentFiles ?? (before?.account === account ? before.environment_files : []),
       }))
       // A refused identity stops the follower of a build, and this setup can have repaired it.
       followRunningBuilds()
@@ -346,11 +361,12 @@ export function createCloudMachinesAccountService(options: CloudMachinesAccountS
       const project = setUpOnly(projects().get(projectRoot))
       return await forgetDeletedVersion({ aws: client(identityOf(project), project.region), store }, { account: project.account, projectRoot })
     }),
-    async build(projectRoot, archive, confirmed) {
+    async build(projectRoot, archive, confirmed, { attempt, signal } = {}) {
       const { ended } = await accountLane.run(() => {
+        signal?.throwIfAborted()
         requireConfirmed(projectRoot, confirmed)
         if (requireImage(projectRoot).state === "building" || followerOf(projectRoot) !== undefined) throw new Error("A build of this project's machine image is running.")
-        return follow(projectRoot, (ports, of) => buildImage(ports, of, archive, () => requireConfirmed(projectRoot, confirmed)))
+        return follow(projectRoot, (ports, of) => buildImage(ports, of, archive, () => requireConfirmed(projectRoot, confirmed), attempt))
       })
       await ended
       return requireImage(projectRoot)
@@ -361,10 +377,11 @@ export function createCloudMachinesAccountService(options: CloudMachinesAccountS
       const account = await client(signIn, region).account()
       return { account, ...await inspectRemoval({ account, regions: [region, ...identities.regions(account)], installation: await store.identify(), client: (of) => client(signIn, of) }) }
     },
-    remove: ({ profile, region, confirmedAccount, everyone }) => accountLane.run(async () => {
+    remove: ({ profile, region, confirmedAccount, everyone, interrupt }) => accountLane.run(async () => {
       const signIn = openSignIn(profile)
       const account = await client(signIn, region).account()
       if (account !== confirmedAccount) return { kind: "account-changed", account }
+      await interrupt?.(account)
       const own = await store.identify()
       await cutFollowers(account)
       try {

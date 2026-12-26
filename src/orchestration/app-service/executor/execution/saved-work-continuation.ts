@@ -29,7 +29,8 @@ export interface SavedWorkContinuation {
   stop(): void
 }
 
-export function createSavedWorkContinuation(steps: {
+/** What a continuation does, in this order. */
+export interface SavedWorkSteps {
   readonly adoptCommands: (signal: AbortSignal) => Promise<void>
   /** Answers how much work that an exit cut could not be continued. */
   readonly continueCutWork: (stopped: () => boolean) => Promise<number>
@@ -40,7 +41,9 @@ export function createSavedWorkContinuation(steps: {
   readonly continueScripts: (signal: AbortSignal) => Promise<readonly Promise<void>[]>
   readonly continueCapacityWaits: (signal: AbortSignal) => Promise<{ readonly pending: number; readonly next: number | null }>
   readonly capacityTime: () => Promise<number | null>
-}): SavedWorkContinuation {
+}
+
+export function createSavedWorkContinuation(steps: SavedWorkSteps): SavedWorkContinuation {
   const lane = createOrderedLane()
   const stop = new AbortController()
   const { signal } = stop

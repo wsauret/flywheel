@@ -75,6 +75,7 @@ const refusingAccountPorts: Omit<Parameters<typeof createAccountModuleServiceOwn
   webClient: refuse("webClient"),
   configOwner: { snapshot: refuse("configOwner.snapshot"), mutateSection: refuse("configOwner.mutateSection"), useTimeObserver: refuse("configOwner.useTimeObserver") },
   onAccountFile: refuse("onAccountFile"),
+  runProjectTask: refuse("runProjectTask"),
 }
 const episode: NotificationEpisodeInput = { type: "raise", occurrence: { sourceId: "probe:condition", title: "Probe", message: "A condition", severity: "warning", action: { kind: "open-settings" } } }
 

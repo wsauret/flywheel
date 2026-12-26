@@ -20,11 +20,12 @@ import { createReplacementReport, type ReplacementBlocker, type ReplacementState
 import { continueOwedWork } from "./owed-work-continuation.js"
 import { continueCapacityWaits } from "./capacity-wait-continuation.js"
 import { createSavedWorkContinuation, type SavedWorkContinuation } from "./saved-work-continuation.js"
+import { createProjectTasks, type ProjectTasks } from "../project-tasks.js"
 import { createModelPayerNotices } from "../../../session/control/messaging/model-payer-notices.js"
 import { registerCapacityWaits } from "../../../session/control/capacity-wait.js"
 import { createKeyedLanes } from "../../../../infra/async/ordered-lane.js"
 import type { ProjectStateSessionManager } from "../../project-state/project-state-sessions.js"
-import { adoptHandedOverCommands, composeExecutorCommandHandover, continueSavedScripts, endSavedScriptsOf, sweepSavedFiles } from "./executor-command-handover.js"
+import { composeExecutorCommandHandover, endSavedScriptsOf, savedCommandSteps } from "./executor-command-handover.js"
 import { queueStartupRecovery } from "../../../session/history/startup-recovery.js"
 import { reconcileChildSessionCompletions } from "../../../session/control/children/child-session-reconciliation.js"
 import { routeChildResultNotices } from "../../../session/control/children/child-reconciliation-fault.js"
@@ -66,7 +67,7 @@ import type { RuntimeRunnerCapabilities, RuntimeSupervisor } from "../../supervi
 import { createFastSwitch } from "../../definitions/commands/fast-command.js"
 import { createCommandInvokeService } from "../../definitions/commands/command-invoke-service.js"
 import { createRuntimeBackgroundLane } from "../../background/runtime-background-lane.js"
-import { runRuntimeShutdownBarrier, type RuntimeShutdownOwner, type RuntimeShutdownRequest, type RuntimeShutdownResult } from "../../runtime/runtime-shutdown.js"
+import { runRuntimeShutdownBarrier, shutdownOwner, type RuntimeShutdownOwner, type RuntimeShutdownRequest, type RuntimeShutdownResult } from "../../runtime/runtime-shutdown.js"
 import { createRuntimeOwnership, type RuntimeOwnership } from "../../runtime/runtime-ownership.js"
 import { completeProjectExecutionOwnership } from "./project-execution-ownership.js"
 import { createProcessBackgroundClient } from "../../background/worker-background-client.js"
@@ -135,7 +136,7 @@ export interface RuntimeCompositionOptions extends StartupDirectories {
 
 export interface RuntimeComposition {
   readonly bus: RuntimeChatKernel["bus"]
-  readonly client: ReturnType<typeof createFlywheelAppService>
+  readonly client: ReturnType<typeof createFlywheelAppService> & { readonly runTask: ProjectTasks["run"] }
   /** Starts canonical default resolution after the output subscriber exists. */
   readonly startChatDefault: () => void
   readonly adoptBlankChat: RuntimeSupervisor["adoptBlankChat"]
@@ -681,26 +682,24 @@ async function composeRuntime(options: RuntimeCompositionOptions, scope: Runtime
 
   const dispatch = createSettledRuntimeDispatch({ manager, sessionStore, eventReader, client, supervisor: runtimeSupervisor })
   const continuing = { lanes, dispatch: client.dispatch, workflows, settled: projections.statusProjection.refresh }
-  let sweptFiles: Promise<void> | undefined
   const savedWork = createSavedWorkContinuation({
-    adoptCommands: (signal) => adoptHandedOverCommands({ authority: commandHandover.authority, keep: commandHandover.keep, manager, supervisor: runtimeSupervisor, signal }),
-    continueScripts: async (signal) => {
-      const attempts = await continueSavedScripts({ authority: commandHandover.authority, manager, supervisor: runtimeSupervisor, signal })
-      sweptFiles ??= sweepSavedFiles(commandHandover.authority, signal)
-      return attempts
-    },
+    ...savedCommandSteps({ authority: commandHandover.authority, keep: commandHandover.keep, manager, supervisor: runtimeSupervisor }),
     continueCutWork: async (stopped) => served === undefined ? 0 : await continueOwedWork({ ...continuing, reader: eventReader, writer: eventWriter, manager, settle: served.settleRecovery, endSavedScripts: (work) => endSavedScriptsOf(commandHandover.authority, work), supervisor: runtimeSupervisor, stopped }),
     continueCapacityWaits: (signal) => continueCapacityWaits({ ...continuing, projectionReader, liveStore: eventReader, ledger: capacityWaits, signal }),
     capacityTime: capacityWaits.wakeAt,
   })
+  const tasks = createProjectTasks(moduleSelection, {
+    directories: { ...directories, executionCwd }, launcher: options.launcher, models: authRuntime.prepareUnattendedDeps,
+  })
   const replacement = createReplacementReport({
     projectRoot, projectLabel: options.projectLabel, client, sessionStore, runningWorkflows: workflowHosts.allIds,
     listActive: () => manager.listActive(), listForIds: (sessionIds) => manager.listForIds(sessionIds), runningChildren: () => liveChildRuns(eventReader), keptSessions: keeper.sessions,
-    continuing: savedWork.running, onDraining: commandHandover.replacementBegan,
+    continuing: () => savedWork.running() || tasks.running(), onDraining: commandHandover.replacementBegan,
   })
   const shutdown: RuntimeShutdownRequest = {
     closeAdmission: () => {
       savedWork.stop()
+      tasks.stop()
       capacityWaits.close()
       replacement.stop()
       // A run that this shutdown ends asks for a pass, as every run does.
@@ -713,6 +712,7 @@ async function composeRuntime(options: RuntimeCompositionOptions, scope: Runtime
     owners: {
       ...client.shutdown.owners,
       "stop-runners": [
+        shutdownOwner("project-tasks", tasks.settled),
         ...runnerOwners.filter((owner) => owner.owner !== "session-runners"),
         ...(ownershipOwners["stop-runners"] ?? []),
       ],
@@ -728,7 +728,7 @@ async function composeRuntime(options: RuntimeCompositionOptions, scope: Runtime
 
   return {
     bus,
-    client: { ...client, dispatch, query: chatSettlement.query },
+    client: { ...client, dispatch, query: chatSettlement.query, runTask: tasks.run },
     startChatDefault: authRuntime.chatDefault.start,
     adoptBlankChat: runtimeSupervisor.adoptBlankChat,
     transports,

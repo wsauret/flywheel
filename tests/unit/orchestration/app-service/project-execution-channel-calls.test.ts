@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test"
-import { connectProjectExecutionChannel, serveProjectExecutionChannel } from "../../../../src/orchestration/app-service/executor/project-execution-channel.js"
+import { createReattachableProcessEndpoint } from "../../../../src/infra/process/channels/reattachable-process-endpoint.js"
+import { connectProjectExecutionChannel, ProjectExecutionStopping, serveProjectExecutionChannel } from "../../../../src/orchestration/app-service/executor/project-execution-channel.js"
 import { deferred, endpointPair, manualClock, requestFrame, runtimeHarness } from "./project-execution-channel-fixtures.js"
 
 /** How many calls a client sends before it queues the rest, read from a
@@ -24,6 +25,118 @@ async function clientCapacity(): Promise<number> {
   expect(sent).toBeLessThan(burst)
   return sent
 }
+
+/** A channel whose task runs until the test ends it, over transports that the test cuts and replaces. */
+function taskOverTransports() {
+  const account = createReattachableProcessEndpoint<unknown, unknown>({ reattachDeadlineMs: 10_000 })
+  const executor = createReattachableProcessEndpoint<unknown, unknown>({ reattachDeadlineMs: 10_000 })
+  let live: ReturnType<typeof endpointPair>
+  /** `loses` names the side whose messages the transport takes and never delivers, or holds until it fails with them. */
+  const attach = (loses?: { readonly side: "account" | "executor"; readonly send: "vanishes" | "fails" }) => {
+    live = endpointPair()
+    const lossy = (endpoint: (typeof live)[number], side: "account" | "executor") => loses?.side !== side ? endpoint : {
+      ...endpoint,
+      async send() {
+        if (loses.send === "vanishes") return
+        await endpoint.closed
+        throw new Error("internal process endpoint peer closed")
+      },
+    }
+    account.attach(lossy(live[0], "account"))
+    executor.attach(lossy(live[1], "executor"))
+  }
+  const runs: { readonly signal: AbortSignal; readonly end: (answer: string) => void }[] = []
+  const started = deferred<void>()
+  const stop = serveProjectExecutionChannel({
+    ...runtimeHarness().runtime,
+    runTask: (_task, signal) => new Promise((resolve, reject) => {
+      signal.addEventListener("abort", () => { reject(signal.reason) }, { once: true })
+      runs.push({ signal, end: resolve })
+      started.resolve()
+    }),
+  }, executor)
+  const client = connectProjectExecutionChannel(account)
+  const withdrawal = new AbortController()
+  return {
+    attach, runs, withdrawal, started: () => started.promise,
+    run: () => client.runTask({ module: "probe", task: "write", input: null }, withdrawal.signal).catch((error: unknown) => error),
+    async cut() {
+      live[0].close("socket reset")
+      await Promise.all(live.map((endpoint) => endpoint.closed))
+    },
+    /** Resolves once each side has read what the other sent before. */
+    async exchanged() { await client.query({ type: "commandUsageSnapshot" }) },
+    async close() {
+      withdrawal.abort()
+      for (const run of runs) run.end("closed")
+      await client.close()
+      executor.close()
+      await stop()
+    },
+  }
+}
+
+describe("a module task over a transport that is replaced", () => {
+  test("goes on as the one run and answers over the next transport", async () => {
+    const task = taskOverTransports()
+    task.attach()
+    const answer = task.run()
+    await task.started()
+    await task.cut()
+    task.attach()
+    await task.exchanged()
+    expect(task.runs.map(({ signal }) => signal.aborted)).toEqual([false])
+    task.runs[0]!.end("written")
+    expect(await answer).toBe("written")
+    await task.close()
+  })
+
+  test("runs once when the transport lost its request", async () => {
+    const task = taskOverTransports()
+    task.attach({ side: "account", send: "fails" })
+    const answer = task.run()
+    await task.cut()
+    task.attach()
+    await task.started()
+    task.runs[0]!.end("written")
+    expect(await answer).toBe("written")
+    expect(task.runs).toHaveLength(1)
+    await task.close()
+  })
+
+  test.each(["vanishes", "fails"] as const)("answers without a second run when its answer %s with the transport", async (send) => {
+    const task = taskOverTransports()
+    task.attach()
+    const answer = task.run()
+    await task.started()
+    await task.cut()
+    task.attach({ side: "executor", send })
+    task.runs[0]!.end("written")
+    await Bun.sleep(0)
+    await task.cut()
+    task.attach()
+    expect(await answer).toBe("written")
+    await task.exchanged()
+    expect(task.runs).toHaveLength(1)
+    await task.close()
+  })
+
+  test.each(["while no transport is attached", "in a message that the transport lost"])("ends its run when its caller withdraws it %s", async (when) => {
+    const task = taskOverTransports()
+    task.attach()
+    const answer = task.run()
+    await task.started()
+    await task.cut()
+    if (when !== "while no transport is attached") task.attach({ side: "account", send: "vanishes" })
+    task.withdrawal.abort(new Error("Cloud agents are being removed."))
+    expect(await answer).toMatchObject({ message: "Cloud agents are being removed." })
+    if (when !== "while no transport is attached") await task.cut()
+    task.attach()
+    await task.exchanged()
+    expect(task.runs.map(({ signal }) => signal.aborted)).toEqual([true])
+    await task.close()
+  })
+})
 
 describe("project execution call deadlines and capacity", () => {
   test("a query that the account withdraws aborts on the executor, and the executor's late answer is dropped", async () => {
@@ -52,6 +165,49 @@ describe("project execution call deadlines and capacity", () => {
     finish.resolve()
     // The withdrawn call keeps its slot until the late answer, and the channel goes on serving.
     expect(await client.query({ type: "commandUsageSnapshot" })).toMatchObject({ snapshotPosition: 7 })
+    await client.close()
+    await stop()
+  })
+
+  test("a module task has no deadline, and tells an answer, a failure, a withdrawal, and a stop of the executor apart", async () => {
+    const [serverEndpoint, clientEndpoint] = endpointPair()
+    const started = deferred<void>()
+    const finish = deferred<void>()
+    const waits = deferred<void>()
+    const aborted = deferred<void>()
+    const stop = serveProjectExecutionChannel({
+      ...runtimeHarness().runtime,
+      async runTask({ task, input }, signal) {
+        if (task === "fails") throw new Error("No model is signed in.")
+        if (task === "stops") throw new ProjectExecutionStopping()
+        if (task === "waits") {
+          waits.resolve()
+          return await new Promise((_resolve, reject) => { signal.addEventListener("abort", () => { aborted.resolve(); reject(signal.reason) }, { once: true }) })
+        }
+        started.resolve()
+        await finish.promise
+        return { echo: input }
+      },
+    }, serverEndpoint)
+    const timer = manualClock()
+    const client = connectProjectExecutionChannel(clientEndpoint, { clock: timer.clock })
+    const never = new AbortController().signal
+    const run = (task: string, signal = never) => client.runTask({ module: "probe", task, input: { of: task } }, signal)
+    const answered = run("answers")
+    await started.promise
+    timer.expireAll()
+    finish.resolve()
+    expect(await answered).toEqual({ echo: { of: "answers" } })
+    // Bun's `rejects` hangs on a call that is still on its way through this channel, so each call settles first.
+    const failure = (call: Promise<unknown>) => call.then(() => undefined, (error: unknown) => error)
+    expect(await failure(run("fails"))).toMatchObject({ message: "No model is signed in." })
+    expect(await failure(run("stops"))).toBeInstanceOf(ProjectExecutionStopping)
+    const withdrawal = new AbortController()
+    const withdrawn = failure(run("waits", withdrawal.signal))
+    await waits.promise
+    withdrawal.abort(new Error("Cloud agents are being removed."))
+    expect(await withdrawn).toMatchObject({ message: "Cloud agents are being removed." })
+    await aborted.promise
     await client.close()
     await stop()
   })

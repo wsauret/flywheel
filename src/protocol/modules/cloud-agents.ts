@@ -12,8 +12,8 @@ export const CLOUD_AGENTS_SURFACE = "cloud-agents"
 export const CLOUD_AGENTS_COMMAND = "cloud-agents"
 /** The command's one name, which its surface also heads with. */
 export const CLOUD_AGENTS_COMMAND_NAME = "Cloud agents"
-/** The argument of the command that starts the setup agent in the chat in front. */
-export const CLOUD_AGENTS_SETUP_ARGUMENT = "setup"
+/** The builds that one confirmation of a setup allows. */
+export const CLOUD_AGENTS_SETUP_BUILDS = 4
 
 const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
 /** Unix milliseconds of the project's computer. */
@@ -23,7 +23,7 @@ const PlacementSchema = Schema.Literals(["cloud-machines", "this-computer"])
 export type CloudAgentsPlacement = typeof PlacementSchema.Type
 
 /** Why something did not work, and what the person can do about it. */
-const ProblemSchema = Schema.Struct({
+export const ProblemSchema = Schema.Struct({
   message: Schema.String,
   advice: Schema.optionalKey(Schema.String),
   /** A command that the person runs in a terminal of the project's computer. */
@@ -82,6 +82,20 @@ export const ViewSchema = Schema.Struct({
   usdPerMachineHour: Schema.NullOr(Schema.Number),
   /** Null until the project is set up. */
   image: Schema.NullOr(ImageSchema),
+  /** The unattended setup of the project's image, from its confirmation until the image is ready (PI-CLOUD-024). Absent
+   *  when none runs and the last one did not fail. It goes on when every client leaves. */
+  setup: Schema.optionalKey(Schema.Struct({
+    /** `preparing` reads the project and writes the setup script when it has none, `building` follows `image`, and
+     *  `repairing` corrects the script after a build failed. */
+    state: Schema.Literals(["preparing", "building", "repairing", "failed"]),
+    startedAt: Time,
+    /** How many builds it started. */
+    builds: Count,
+    /** Why it stopped, when it failed. */
+    problem: Schema.optionalKey(ProblemSchema),
+    /** Whether the log of the build that stopped it is there. */
+    hasLog: Schema.optionalKey(Schema.Boolean),
+  })),
   /** The work in the AWS account that runs now. It goes on when every client leaves. */
   work: Schema.NullOr(Schema.Struct({ kind: Schema.Literals(["sign-in", "setup", "removal"]), startedAt: Time })),
   /** How the last such work ended, until the next one starts. */
@@ -147,6 +161,8 @@ export const ProjectFilesSchema = Schema.Union([
     setupScript: Schema.Boolean,
     /** Each untracked environment file. The view's project tells which ones the person allowed. */
     environmentFiles: Schema.Array(Schema.String),
+    /** The model that writes or corrects the setup script, when it is known. */
+    model: Schema.optionalKey(Schema.String),
   }),
   ProblemAnswerSchema,
 ])
@@ -197,6 +213,13 @@ export const cloudAgentsProtocol = defineProtocolModule({
     /** Runs the AWS CLI's own sign-in for a profile, which opens the browser of the project's computer. */
     defineProtocolMutation({ type: "cloud_agents.sign_in", fields: { profile: Schema.NonEmptyString }, result: DoneSchema, refuse }),
     defineProtocolMutation({ type: "cloud_agents.set_up", fields: { profile: Schema.NonEmptyString, region: Schema.NonEmptyString, confirmedAccount: AccountNumber }, result: DoneSchema, refuse }),
+    /** The one confirmation of an unattended setup (PI-CLOUD-024). It carries where the image goes and the untracked
+     *  environment files that go with it, as the person saw them. With `profile` it first sets up the AWS account. Without
+     *  it, it goes on in the account that the project uses, also after a failure, and the service refuses a region or a file
+     *  that the project no longer has. It lets a model write or correct the setup script. While one runs, a repeat joins it. */
+    defineProtocolMutation({ type: "cloud_agents.start_setup", fields: {
+      confirmedAccount: AccountNumber, region: Schema.NonEmptyString, environmentFiles: Schema.Array(Schema.NonEmptyString), profile: Schema.optionalKey(Schema.NonEmptyString),
+    }, result: DoneSchema, refuse }),
     defineProtocolMutation({ type: "cloud_agents.place", fields: { agents: PlacementSchema }, result: DoneSchema, refuse }),
     /** Changes whether one untracked environment file can go to AWS, and leaves the choice of every other file. */
     defineProtocolMutation({ type: "cloud_agents.allow_file", fields: { path: Schema.NonEmptyString, allowed: Schema.Boolean }, result: DoneSchema, refuse }),

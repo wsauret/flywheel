@@ -18,6 +18,8 @@ const BuildSchema = Schema.Struct({
   createsImage: Schema.Boolean,
   /** Absent until AWS answered the request for the build. */
   version: Schema.optionalKey(Schema.String),
+  /** The name that an unattended setup gave to the build, which its result keeps (ARCH-RUNTIME-107). */
+  attempt: Schema.optionalKey(Schema.String),
 })
 
 const ImageSchema = Schema.Struct({
@@ -25,11 +27,14 @@ const ImageSchema = Schema.Struct({
   /** AWS lost the image, and the project has another one. Its log group is still there, which only a removal deletes. */
   gone: Schema.optionalKey(Schema.Literal(true)),
   /** The version that machines start from. A running or failed build leaves it as it is. */
-  active: Schema.optionalKey(Schema.Struct({ version: Schema.String, inputs: ImageInputsSchema, builtAt: Schema.Number })),
+  active: Schema.optionalKey(Schema.Struct({ version: Schema.String, inputs: ImageInputsSchema, builtAt: Schema.Number, attempt: BuildSchema.fields.attempt })),
   build: Schema.optionalKey(BuildSchema),
   /** The last build, when it failed. AWS ran it when `inputs` says what it was made from, and `log` is the end of its
-   *  build log. Without `inputs` it did not start. */
-  failure: Schema.optionalKey(Schema.Struct({ at: Schema.Number, reason: Schema.String, inputs: Schema.optionalKey(ImageInputsSchema), log: Schema.optionalKey(Schema.String) })),
+   *  build log. Without `inputs` it did not start. `interrupted` is one that only an exit of Flywheel kept from AWS. */
+  failure: Schema.optionalKey(Schema.Struct({
+    at: Schema.Number, reason: Schema.String, inputs: Schema.optionalKey(ImageInputsSchema), log: Schema.optionalKey(Schema.String),
+    attempt: BuildSchema.fields.attempt, interrupted: Schema.optionalKey(Schema.Literal(true)),
+  })),
 })
 export type StoredImage = typeof ImageSchema.Type
 export type StoredBuild = typeof BuildSchema.Type

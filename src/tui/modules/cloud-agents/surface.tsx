@@ -1,13 +1,13 @@
 /** @jsxImportSource @opentui/solid */
 import type { ScrollBoxRenderable } from "@opentui/core"
 import { Key } from "@solid-primitives/keyed"
-import { createEffect, createMemo, createRoot, createSignal, on, onCleanup, Show, type JSX } from "solid-js"
+import { createEffect, createMemo, createRoot, createSignal, on, onCleanup, Show, untrack, type JSX } from "solid-js"
 import { errorMessage } from "../../../infra/diagnostics/error-message.js"
 import { formatClock, formatDateTime } from "../../../protocol/client/format.js"
 import { lostWithLane } from "../../../protocol/client/runtime/connection-failures.js"
 import { UNANSWERED_ACTION } from "../../../protocol/client/runtime/copy/runtime-fault-copy.js"
-import { CLOUD_AGENTS_COMMAND, CLOUD_AGENTS_COMMAND_NAME, CLOUD_AGENTS_SETUP_ARGUMENT, cloudAgentsDomain } from "../../../protocol/modules/cloud-agents.js"
-import { CLOUD_AGENTS_START, type CloudAgentsAction, cloudAgentsCountsTime, type CloudAgentsItem, type CloudAgentsRow, cloudAgentsRows, cloudAgentsScreen } from "../../../protocol/modules/cloud-agents/surface.js"
+import { CLOUD_AGENTS_COMMAND_NAME, cloudAgentsDomain } from "../../../protocol/modules/cloud-agents.js"
+import { type CloudAgentsAction, cloudAgentsCountsTime, type CloudAgentsItem, type CloudAgentsRow, cloudAgentsRows, cloudAgentsScreen, cloudAgentsStart } from "../../../protocol/modules/cloud-agents/surface.js"
 import { driveCloudAgentsSurface } from "../../../protocol/modules/cloud-agents/surface-driver.js"
 import { Button } from "../../components/controls/button.js"
 import { createModalScrollController } from "../../components/modal/scroll/modal-scroll-controller.js"
@@ -23,24 +23,23 @@ import { copyNotice } from "../../terminal/clipboard.js"
 import { BOLD } from "../../terminal/text-attributes.js"
 import type { TuiControllerHost } from "../../tui-module.js"
 
-type Host = Pick<TuiControllerHost, "client" | "onLane" | "read" | "modal" | "enabled" | "clipboard" | "showToast" | "runCommand" | "runtimeOpensBrowser">
+type Host = Pick<TuiControllerHost, "client" | "onLane" | "read" | "modal" | "enabled" | "clipboard" | "showToast" | "runtimeOpensBrowser">
 type Control = Extract<CloudAgentsItem, { readonly kind: "choice" | "switch" | "action" }>
 
 const isControl = (item: CloudAgentsItem): item is Control => item.kind === "choice" || item.kind === "switch" || item.kind === "action"
 
 /** One opening: the shared driver holds what the surface shows, and this holds the cursor and the open list of choices. */
-function createCloudAgentsModel(host: Host, close: () => void) {
+function createCloudAgentsModel(host: Host, argument: string | undefined, close: () => void) {
   const view = createMemo(() => host.read(cloudAgentsDomain) ?? undefined)
-  const [state, setState] = createSignal(CLOUD_AGENTS_START)
+  const [state, setState] = createSignal(cloudAgentsStart(argument, untrack(view)))
   const [now, setNow] = createSignal(Date.now())
   const [cursorId, setCursorId] = createSignal<string>()
   const [list, setList] = createSignal<{ readonly choice: "profile" | "region"; readonly cursor: number }>()
   const scroll = createModalScrollController()
 
   const driver = driveCloudAgentsSurface({
-    view, client: { query: host.client.query, dispatch: host.client.dispatch, onLane: host.onLane }, show: setState,
+    argument, view, client: { query: host.client.query, dispatch: host.client.dispatch, onLane: host.onLane }, show: setState,
     copy: (text, subject) => { void host.clipboard.copy(text).then((outcome) => { host.showToast(copyNotice(outcome, subject)) }) },
-    startSetupAgent: () => { close(); host.runCommand(`/${CLOUD_AGENTS_COMMAND} ${CLOUD_AGENTS_SETUP_ARGUMENT}`) },
     failure: (cause) => lostWithLane(cause) ? UNANSWERED_ACTION : errorMessage(cause),
   })
   onCleanup(driver.close)
@@ -210,13 +209,13 @@ function ItemView(props: { readonly item: Exclude<CloudAgentsItem, CloudAgentsAc
 }
 
 /** Each opening has a fresh owner, which its close releases. */
-export function createCloudAgentsSurface(host: Host): () => void {
+export function createCloudAgentsSurface(host: Host): (argument?: string) => void {
   let handle: ModalHandle | undefined
   onCleanup(() => handle?.close())
-  return () => {
+  return (argument) => {
     handle?.close()
     createRoot((dispose) => {
-      const model = createCloudAgentsModel(host, () => opening.close())
+      const model = createCloudAgentsModel(host, argument, () => opening.close())
       const opening = host.modal.replace(() => <CloudAgentsModal model={model} />, { onKey: model.key, onClose: dispose })
       handle = opening
     })

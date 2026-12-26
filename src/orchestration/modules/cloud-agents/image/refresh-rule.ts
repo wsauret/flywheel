@@ -12,6 +12,10 @@ export const ImageInputsSchema = Schema.Struct({
   commit: Schema.String,
   /** The project's own commit under it, which every work tree of the project holds. */
   head: Schema.String,
+  /** The files of the image that no model gets, each with the id that Git gives to its exact bytes. The log of the build
+   *  can hold their values, so a model gets the log only while they are the same (PI-CLOUD-025). They decide nothing about
+   *  the fit. Absent from an image that an earlier build of Flywheel made. */
+  privateFiles: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
 })
 export type ImageInputs = typeof ImageInputsSchema.Type
 

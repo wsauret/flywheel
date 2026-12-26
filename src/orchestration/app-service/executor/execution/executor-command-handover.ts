@@ -26,6 +26,7 @@ import { readSessionMetadata } from "../../../session/metadata/catalog/session-m
 import type { OwedWork } from "../../../session/control/owed-work.js"
 import type { SessionManager } from "../../../session/manager.js"
 import type { CommandKeeper } from "../../runtime/command-keeper.js"
+import type { SavedWorkSteps } from "./saved-work-continuation.js"
 
 const log = Log.create({ service: "executor-command-handover" })
 
@@ -185,4 +186,19 @@ export async function sweepSavedFiles({ projectionReader, projectRoot }: SavedSc
   await removeUnnamedFiles(projectionReader, projectRoot, signal).catch((err: unknown) => {
     if (!signal.aborted) log.warn("the files of saved scripts could not be checked", { error: errorMessage(err) })
   })
+}
+
+/** The steps of the saved work continuation that take over what an earlier build handed over or saved. */
+export function savedCommandSteps({ authority, keep, manager, supervisor }: Pick<ExecutorCommandHandover, "authority" | "keep"> & Pick<ChatHostAttach, "manager"> & {
+  readonly supervisor: ChatHostAttach["supervisor"] & Parameters<typeof continueSavedScripts>[0]["supervisor"]
+}): Pick<SavedWorkSteps, "adoptCommands" | "continueScripts"> {
+  let sweptFiles: Promise<void> | undefined
+  return {
+    adoptCommands: (signal) => adoptHandedOverCommands({ authority, keep, manager, supervisor, signal }),
+    async continueScripts(signal) {
+      const attempts = await continueSavedScripts({ authority, manager, supervisor, signal })
+      sweptFiles ??= sweepSavedFiles(authority, signal)
+      return attempts
+    },
+  }
 }

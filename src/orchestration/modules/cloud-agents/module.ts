@@ -1,8 +1,7 @@
-import { fileURLToPath } from "node:url"
 import { moduleRuntimeHandle } from "../../../infra/definitions/modules/module-runtime.js"
 import { ownedCommandRunner } from "../../../infra/owned-command.js"
 import { serveLaneFor } from "../../../infra/platform/cli-subprocess.js"
-import { CLOUD_AGENTS_COMMAND, CLOUD_AGENTS_COMMAND_NAME, CLOUD_AGENTS_SETUP_ARGUMENT, CLOUD_AGENTS_SURFACE, cloudAgentsProtocol } from "../../../protocol/modules/cloud-agents.js"
+import { CLOUD_AGENTS_COMMAND, CLOUD_AGENTS_COMMAND_NAME, CLOUD_AGENTS_SURFACE, cloudAgentsProtocol } from "../../../protocol/modules/cloud-agents.js"
 import { moduleProtocol } from "../../app-service/module-protocol-host.js"
 import type { FirstPartyModule } from "../../module-contract/module-catalog.js"
 import { createCloudMachinesAccountService } from "./control/account-service.js"
@@ -16,8 +15,9 @@ import { cloudAgentsNoun } from "./cli/noun.js"
 import { cloudAgentsConfigSection } from "./config.js"
 import { createCloudAgentsAccount } from "./control/account-server.js"
 import { createCloudAgentsControl } from "./control/cloud-agents-control.js"
-import { startSetupAgent } from "./control/setup-agent.js"
 import { createPrepareImage } from "./image/prepare-image.js"
+import { decodeScriptAnswer, WRITE_SCRIPT_TASK } from "./setup/script-request.js"
+import { createSetupStore } from "./control/setup-store.js"
 import { toolHostBundle } from "./connection/tool-host-bundle.js"
 import { createCloudAgentsProtocol } from "./protocol.js"
 import { cloudAgentsService, createCloudAgentsService } from "./service.js"
@@ -55,12 +55,17 @@ export const cloudAgentsModule = {
           const run = ownedCommandRunner(options.launcher.scope)
           const machines = createLiveView({ ...place, onAccountFile: options.onAccountFile })
           const { account, followOutdated } = createLiveAccount(createCloudMachinesAccountService({ ...place, config: options.configOwner, launcher: options.launcher.scope }), machines)
-          const control = createCloudAgentsControl({ account, prepareImage: createPrepareImage({ run, bundle: () => toolHostBundle(run) }), machines, buildRole: BUILD_ROLE })
+          const control = createCloudAgentsControl({
+            account, prepareImage: createPrepareImage({ run, bundle: () => toolHostBundle(run) }), machines, buildRole: BUILD_ROLE,
+            setups: createSetupStore(place.userDataRoot, place.lane),
+            writeScript: async (projectRoot, request, signal) => decodeScriptAnswer(await options.runProjectTask(projectRoot, { module: "cloud-agents", task: WRITE_SCRIPT_TASK, input: request }, signal)),
+          })
           followOutdated(control.refresh)
           return createCloudAgentsAccount(account, control)
         },
       },
     },
+    { domain: "projectTasks", id: WRITE_SCRIPT_TASK, value: { run: async (...task) => await (await import("./setup/script-author.js")).writeScriptTask.run(...task) } },
     { domain: "executionEnvironments", id: "cloud-agents", value: environments },
     { domain: "promptSections", id: "cloud-agents", value: { name: "Cloud agents", description: "Which agents run on cloud machines, and when one must run on this computer.", because: "It is sent only while the project's agents run on cloud machines." } },
     { domain: "promptFragments", id: "cloud-agents", value: {
@@ -74,9 +79,8 @@ export const cloudAgentsModule = {
       title: CLOUD_AGENTS_COMMAND_NAME,
       description: "Run agents on machines in your AWS account: set up, see what runs and what it costs, and remove",
       aliases: [],
-      execute: async (host, argument) => argument?.trim() === CLOUD_AGENTS_SETUP_ARGUMENT ? await startSetupAgent(host) : { kind: "open", surface: CLOUD_AGENTS_SURFACE },
+      opens: CLOUD_AGENTS_SURFACE,
     } },
     { domain: "cli", id: CLOUD_AGENTS_COMMAND, value: cloudAgentsNoun },
-    { domain: "definitions", id: "cloud-agents", value: { kind: "bundle", root: fileURLToPath(new URL("definitions", import.meta.url)) } },
   ],
 } as const satisfies FirstPartyModule

@@ -1,0 +1,384 @@
+import { describe, expect, test } from "bun:test"
+import type { CloudAgentsControl } from "../../../../../src/orchestration/modules/cloud-agents/control/cloud-agents-control.js"
+import type { PrepareImage } from "../../../../../src/orchestration/modules/cloud-agents/control/ports.js"
+import type { ScriptAnswer, ScriptRequest } from "../../../../../src/orchestration/modules/cloud-agents/setup/script-request.js"
+import type { WriteScript } from "../../../../../src/orchestration/modules/cloud-agents/control/setup-jobs.js"
+import { CLOUD_AGENTS_SETUP_BUILDS } from "../../../../../src/protocol/modules/cloud-agents.js"
+import { buildRuns, CHOICE, cloudComputers, endBuild, INPUTS, prepared, PROJECT, setUp } from "./_cloud-computer.js"
+import { ACCOUNT } from "./_fake-aws.js"
+
+const { computer } = cloudComputers()
+const AGAIN = { confirmedAccount: ACCOUNT, region: CHOICE.region, environmentFiles: [] }
+const CONFIRMED = { ...AGAIN, profile: CHOICE.profile }
+
+/** A computer whose project has `script`, and whose model writes another one at each request unless `write` answers. */
+async function project({ script, write }: { readonly script?: string; readonly write?: (...asked: Parameters<WriteScript>) => Promise<ScriptAnswer> } = {}) {
+  const files = { script, captures: 0, env: "env 1" }
+  const asked: ScriptRequest[] = []
+  const prepareImage: PrepareImage = async (...request) => {
+    const read = await prepared(...request)
+    if (read.kind === "refused") return read
+    files.captures += 1
+    const inputs = { ...INPUTS, setupScript: files.script ?? "none", privateFiles: { ".env": files.env } }
+    return { ...read, setupScript: files.script !== undefined, inputs: async () => inputs, archive: async () => ({ ...await read.archive(), inputs }) }
+  }
+  const made = await computer({
+    prepareImage,
+    async writeScript(...request) {
+      asked.push(request[1])
+      if (write !== undefined) return await write(...request)
+      files.script = `script ${asked.length}`
+      return { kind: "written" }
+    },
+  })
+  /** Every state of the setup that a client of `control` saw, once for each change. */
+  const watch = (control: CloudAgentsControl) => {
+    const states: string[] = []
+    control.subscribe(() => {
+      const state = control.view(PROJECT).setup?.state ?? "none"
+      if (state !== states.at(-1)) states.push(state)
+    })
+    return states
+  }
+  const ended = async (control = made.control) => { while (control.view(PROJECT).work !== null || !["failed", undefined].includes(control.view(PROJECT).setup?.state)) await Bun.sleep(0) }
+  const builds = () => [...made.aws.images.values()].at(-1)?.numbers ?? 0
+  return { ...made, files, asked, watch, ended, builds }
+}
+
+describe("the unattended setup", () => {
+  test("builds the script that is there at once, with only the files that the person chose, and asks no model", async () => {
+    const { aws, control, service, packed, asked, watch, ended } = await project({ script: "own" })
+    const states = watch(control)
+    expect(control.startSetup(PROJECT, { ...CONFIRMED, environmentFiles: [".env"] })).toEqual({ ok: true })
+    expect(control.view(PROJECT).work?.kind).toBe("setup")
+    await endBuild(aws, "SUCCESSFUL")
+    await ended()
+    expect(control.view(PROJECT)).toMatchObject({ project: { environmentFiles: [".env"] }, image: { state: "ready" } })
+    expect(control.view(PROJECT).setup).toBeUndefined()
+    expect([packed, asked]).toEqual([[[".env"]], []])
+    expect(states).toEqual(["none", "preparing", "building", "none"])
+    // A client that saw no image yet can confirm after it became ready. The image stays.
+    control.startSetup(PROJECT, { ...CONFIRMED, environmentFiles: [".env"] })
+    await ended()
+    expect(service.image(PROJECT)).toMatchObject({ state: "ready", active: { version: "1.0" } })
+  })
+
+  test("lets a model write a missing script, and correct one with the log of the build that it made fail", async () => {
+    const { aws, control, asked, packed, watch, ended } = await project()
+    const states = watch(control)
+    control.startSetup(PROJECT, CONFIRMED)
+    await endBuild(aws, "FAILED", ["missing-tool: not found"])
+    await endBuildAfter(control, aws, 2, "SUCCESSFUL")
+    await ended()
+    expect(control.view(PROJECT).image?.state).toBe("ready")
+    expect(asked).toEqual([{}, { failedBuild: { setupScript: "script 1", privateFiles: { ".env": "env 1" }, reason: expect.any(String), log: expect.stringContaining("missing-tool: not found") } }])
+    expect(packed).toEqual([[], []])
+    expect(states).toEqual(["none", "preparing", "building", "repairing", "building", "none"])
+  })
+
+  test("stops after four builds with the cause and the log, and a retry corrects the script before it builds again", async () => {
+    const { aws, control, asked, builds, ended } = await project({ script: "own" })
+    control.startSetup(PROJECT, CONFIRMED)
+    for (let build = 1; build <= CLOUD_AGENTS_SETUP_BUILDS; build += 1) await endBuildAfter(control, aws, build, "FAILED", [`error ${build}`])
+    await ended()
+    expect([builds(), asked.length]).toEqual([4, 3])
+    expect(control.view(PROJECT).setup).toMatchObject({ state: "failed", builds: 4, hasLog: true, problem: { message: expect.stringContaining("still fails after 4 builds") } })
+    expect(control.buildLog(PROJECT)).toContain("error 4")
+    expect(control.startSetup(PROJECT, AGAIN)).toEqual({ ok: true })
+    expect(control.view(PROJECT).setup).toMatchObject({ state: "preparing", builds: 0 })
+    await endBuildAfter(control, aws, 1, "SUCCESSFUL")
+    await ended()
+    expect([builds(), asked.length]).toEqual([5, 4])
+    expect(asked.at(-1)?.failedBuild?.log).toContain("error 4")
+    expect(control.view(PROJECT).setup).toBeUndefined()
+  })
+
+  test("builds again when the log fits the private files no more, and asks with the files and the log of the new build", async () => {
+    const { aws, account, asked, builds, control, files, start, ended } = await project({ script: "own", write: async (_root, request) => {
+      if (asked.length === 1) return { kind: "outdated" }
+      if (asked.length === 2) return { kind: "blocked", reason: "It needs a person." }
+      if (asked.length === 3) return { kind: "outdated" }
+      files.script = `corrected with ${request.failedBuild?.log}`
+      return { kind: "written" }
+    } })
+    control.startSetup(PROJECT, CONFIRMED)
+    await buildRuns(aws)
+    files.env = "env 2"
+    await endBuild(aws, "FAILED", ["error 1"])
+    await endBuildAfter(control, aws, 2, "FAILED", ["error 2"])
+    await ended()
+    expect(control.view(PROJECT).setup).toMatchObject({ state: "failed", builds: 2, hasLog: true })
+    // The retry comes from a later process, and the file changed again.
+    await account.dispose()
+    files.env = "env 3"
+    const next = start().control
+    next.startSetup(PROJECT, AGAIN)
+    await endBuildAfter(next, aws, 1, "FAILED", ["error 3"])
+    await endBuildAfter(next, aws, 2, "SUCCESSFUL")
+    await ended(next)
+    expect(asked.map(({ failedBuild }) => [failedBuild?.privateFiles?.[".env"], failedBuild?.log.match(/error \d/)?.[0]])).toEqual([["env 1", "error 1"], ["env 2", "error 2"], ["env 2", "error 2"], ["env 3", "error 3"]])
+    expect([builds(), next.view(PROJECT).image?.state]).toEqual([4, "ready"])
+  })
+
+  test("stops after four builds with the log when the private files change during each one", async () => {
+    const { aws, control, asked, builds, ended } = await project({ script: "own", write: async () => ({ kind: "outdated" }) })
+    control.startSetup(PROJECT, CONFIRMED)
+    for (let build = 1; build <= CLOUD_AGENTS_SETUP_BUILDS; build += 1) await endBuildAfter(control, aws, build, "FAILED", [`error ${build}`])
+    await ended()
+    expect([builds(), asked.length]).toEqual([4, 3])
+    expect(control.view(PROJECT).setup).toMatchObject({ state: "failed", builds: 4, hasLog: true })
+  })
+
+  test("a script that the person corrected by hand is built without a model", async () => {
+    const { aws, control, files, asked, ended } = await project({ script: "own", write: async () => ({ kind: "blocked", reason: "The project needs a private registry." }) })
+    control.startSetup(PROJECT, CONFIRMED)
+    await endBuild(aws, "FAILED", ["401"])
+    await ended()
+    expect(control.view(PROJECT).setup).toMatchObject({ state: "failed", builds: 1, hasLog: true, problem: { message: "The project needs a private registry." } })
+    files.script = "corrected"
+    control.startSetup(PROJECT, AGAIN)
+    await endBuildAfter(control, aws, 1, "SUCCESSFUL")
+    await ended()
+    expect(asked).toHaveLength(1)
+    expect(control.view(PROJECT).image?.state).toBe("ready")
+  })
+
+  test.each([
+    ["a build without a log", { script: "own" }, "FAILED"],
+    ["a model that cannot run", { write: async () => { throw new Error("No model is signed in.") } }, undefined],
+    ["a written script that is not there", { write: async () => ({ kind: "written" } as const) }, undefined],
+  ] as const)("ends with its cause and no further try after %s", async (_case, given, end) => {
+    const { aws, control, asked, builds, ended } = await project(given)
+    control.startSetup(PROJECT, CONFIRMED)
+    if (end !== undefined) await endBuild(aws, end)
+    await ended()
+    expect(control.view(PROJECT).setup).toMatchObject({ state: "failed", hasLog: false, problem: { message: expect.any(String) } })
+    expect(builds() + asked.length).toBe(1)
+  })
+
+  test("a second start joins the one that runs, and no other work of the project starts beside it", async () => {
+    const written = Promise.withResolvers<ScriptAnswer>()
+    const { aws, control, asked, builds, ended, files } = await project({ write: () => written.promise })
+    expect(control.startSetup(PROJECT, CONFIRMED)).toEqual({ ok: true })
+    expect(control.startSetup(PROJECT, CONFIRMED)).toEqual({ ok: true })
+    while (asked.length === 0) await Bun.sleep(0)
+    expect(control.startSetup(PROJECT, AGAIN)).toEqual({ ok: true })
+    expect(control.build(PROJECT, ACCOUNT)).toMatchObject({ ok: false, error: expect.stringContaining("runs already") })
+    expect(control.setUp(PROJECT, { ...CHOICE, confirmedAccount: ACCOUNT })).toMatchObject({ ok: false, error: expect.stringContaining("runs already") })
+    files.script = "written"
+    written.resolve({ kind: "written" })
+    await endBuild(aws, "SUCCESSFUL")
+    await ended()
+    expect([asked.length, builds()]).toEqual([1, 1])
+  })
+
+  test("a failed setup belongs only to its own destination", async () => {
+    const { control, ended } = await project({ write: async () => ({ kind: "blocked", reason: "Needs a login." }) })
+    control.startSetup(PROJECT, CONFIRMED)
+    await ended()
+    expect(control.view(PROJECT).setup?.state).toBe("failed")
+    await setUp(control, { ...CHOICE, region: "eu-west-1" })
+    expect(control.view(PROJECT).project?.region).toBe("eu-west-1")
+    expect(control.view(PROJECT).setup).toBeUndefined()
+  })
+
+  test("sends nothing to an account that the person did not confirm", async () => {
+    const { aws, control, ended, asked } = await project()
+    expect(control.startSetup(PROJECT, AGAIN)).toMatchObject({ ok: false, error: "Cloud agents are not set up for this project." })
+    control.startSetup(PROJECT, { ...CONFIRMED, confirmedAccount: "999999999999" })
+    await ended()
+    expect(control.view(PROJECT)).toMatchObject({ project: null, ended: { problem: { message: expect.stringContaining("not the one that you confirmed") } } })
+    await setUp(control)
+    expect(control.startSetup(PROJECT, { ...AGAIN, confirmedAccount: "999999999999" })).toMatchObject({ ok: false, error: expect.stringContaining(ACCOUNT) })
+    expect([asked.length, aws.images.size]).toEqual([0, 0])
+  })
+
+  test("refuses a confirmation that no longer fits the project, and sends no file that it does not name", async () => {
+    const { aws, control, packed, ended } = await project({ script: "own" })
+    await setUp(control)
+    expect(control.startSetup(PROJECT, { ...AGAIN, region: "eu-west-1" })).toMatchObject({ ok: false, error: expect.stringContaining(CHOICE.region) })
+    expect(control.startSetup(PROJECT, { ...AGAIN, environmentFiles: [".env"] })).toMatchObject({ ok: false, error: expect.stringContaining(".env can no longer go to AWS") })
+    expect(control.view(PROJECT).setup).toBeUndefined()
+    // Another client allows a file after this one confirmed without it.
+    await control.allowFile(PROJECT, ".env", true)
+    expect(control.startSetup(PROJECT, AGAIN)).toEqual({ ok: true })
+    await endBuild(aws, "SUCCESSFUL")
+    await ended()
+    expect(packed).toEqual([[]])
+  })
+
+  test("builds the files that it checked, also when the script goes away before they are packed", async () => {
+    const { aws, control, service, files, ended } = await project({ script: "own" })
+    control.subscribe(() => { if (control.view(PROJECT).setup?.state === "building") delete files.script })
+    control.startSetup(PROJECT, CONFIRMED)
+    await endBuild(aws, "SUCCESSFUL")
+    await ended()
+    expect(service.image(PROJECT)?.active?.inputs.setupScript).toBe("own")
+    expect(files.captures).toBe(1)
+  })
+
+  test("a correction that fails keeps the log of the build that asked for it", async () => {
+    const { aws, control, ended } = await project({ script: "own", write: async () => { throw new Error("The provider is overloaded.") } })
+    control.startSetup(PROJECT, CONFIRMED)
+    await endBuild(aws, "FAILED", ["missing-tool: not found"])
+    await ended()
+    expect(control.view(PROJECT).setup).toMatchObject({ state: "failed", hasLog: true, problem: { message: "The provider is overloaded." } })
+    expect(control.buildLog(PROJECT)).toContain("missing-tool")
+  })
+
+  test("a removal ends the setup, its model too, before it empties the account", async () => {
+    let withdrawn = false
+    const { aws, control, asked, ended } = await project({ write: (_root, _request, signal) => new Promise((_resolve, reject) => {
+      signal.addEventListener("abort", () => { withdrawn = true; reject(signal.reason) }, { once: true })
+    }) })
+    control.startSetup(PROJECT, CONFIRMED)
+    while (asked.length === 0) await Bun.sleep(0)
+    expect(control.remove(PROJECT, { confirmedAccount: ACCOUNT })).toEqual({ ok: true })
+    await ended()
+    expect(withdrawn).toBe(true)
+    expect(control.view(PROJECT)).toMatchObject({ project: null, ended: { kind: "removal", remaining: [] } })
+    expect(control.view(PROJECT).setup).toBeUndefined()
+    expect(aws.buckets.size).toBe(0)
+  })
+
+  test.each(["new", "resumed"])("a removal does not wait for the end of a %s build", async (kind) => {
+    const { aws, account, control: first, start, ended } = await project({ script: "own" })
+    first.startSetup(PROJECT, CONFIRMED)
+    const arn = await buildRuns(aws)
+    if (kind === "resumed") await account.dispose()
+    const control = kind === "resumed" ? start().control : first
+    expect(control.remove(PROJECT, { confirmedAccount: ACCOUNT })).toEqual({ ok: true })
+    await ended(control)
+    expect(control.view(PROJECT)).toMatchObject({ ended: { kind: "removal" } })
+    expect(control.view(PROJECT).setup).toBeUndefined()
+    expect(aws.images.get(arn)?.versions.at(-1)?.state).toBe("IN_PROGRESS")
+  })
+
+  test("a removal from an account that the person did not confirm leaves the setup alone", async () => {
+    const written = Promise.withResolvers<ScriptAnswer>()
+    const { aws, control, asked, files, ended } = await project({ write: () => written.promise })
+    control.startSetup(PROJECT, CONFIRMED)
+    while (asked.length === 0) await Bun.sleep(0)
+    control.remove(PROJECT, { confirmedAccount: "999999999999" })
+    while (control.view(PROJECT).work !== null) await Bun.sleep(0)
+    expect(control.view(PROJECT)).toMatchObject({ ended: { kind: "removal", problem: { message: expect.stringContaining("not the one that you confirmed") } }, setup: { state: "preparing" } })
+    files.script = "written"
+    written.resolve({ kind: "written" })
+    await endBuild(aws, "SUCCESSFUL")
+    await ended()
+    expect(control.view(PROJECT).image?.state).toBe("ready")
+  })
+
+  test("an exit of Flywheel while it sets up the AWS account leaves the confirmed setup, which goes on", async () => {
+    const { aws, account, control, packed, start, ended } = await project({ script: "own" })
+    aws.sessions.refusals = Number.POSITIVE_INFINITY
+    control.startSetup(PROJECT, { ...CONFIRMED, environmentFiles: [".env"] })
+    while (aws.roles.size === 0) await Bun.sleep(0)
+    await account.dispose()
+    expect(control.view(PROJECT).project).toBeNull()
+    aws.sessions.refusals = 0
+    const next = start().control
+    expect(next.view(PROJECT).work?.kind).toBe("setup")
+    await endBuild(aws, "SUCCESSFUL")
+    await ended(next)
+    expect(next.view(PROJECT)).toMatchObject({ project: { environmentFiles: [".env"] }, image: { state: "ready" } })
+    expect(packed).toEqual([[".env"]])
+  })
+
+  test("an account that could not be set up says why after a restart too", async () => {
+    const { control, account, start, ended } = await project({ script: "own" })
+    control.startSetup(PROJECT, { ...CONFIRMED, confirmedAccount: "999999999999" })
+    await ended()
+    const before = control.view(PROJECT).ended
+    await account.dispose()
+    expect(before?.problem).toBeDefined()
+    expect(start().control.view(PROJECT)).toMatchObject({ project: null, work: null, ended: before })
+  })
+
+  test.each([
+    ["its last build made the image", 4, true, "ready", 1],
+    ["an older image serves and its counted build never reached AWS", 1, false, "building", 2],
+  ] as const)("after an exit, a setup knows that %s", async (_case, count, own, state, versions) => {
+    const { aws, account, control, service, ports, builds, start, ended } = await project({ script: "own" })
+    control.startSetup(PROJECT, CONFIRMED)
+    await endBuild(aws, "SUCCESSFUL")
+    await ended()
+    const attempt = service.image(PROJECT)?.active?.attempt
+    if (attempt === undefined) throw new Error("The image does not name its build")
+    await account.dispose()
+    // What the exit left: the setup's own record is written after that of the image.
+    await ports.setups.write(PROJECT, { account: ACCOUNT, region: CHOICE.region, environmentFiles: [], startedAt: 1, builds: count, attempt: own ? attempt : "another" })
+    const next = start().control
+    if (state === "building") {
+      await buildRuns(aws)
+      expect(next.view(PROJECT).setup).toMatchObject({ state, builds: count })
+      await endBuild(aws, "SUCCESSFUL")
+    }
+    await ended(next)
+    expect(next.view(PROJECT).setup).toBeUndefined()
+    expect([next.view(PROJECT).image?.state, builds()]).toEqual(["ready", versions])
+  })
+
+  test("a build without a log that ends after a restart ends the setup too", async () => {
+    const { aws, account, control, builds, start, ended } = await project({ script: "own" })
+    control.startSetup(PROJECT, CONFIRMED)
+    await buildRuns(aws)
+    await account.dispose()
+    await endBuild(aws, "FAILED")
+    const next = start().control
+    await ended(next)
+    expect(next.view(PROJECT).setup).toMatchObject({ state: "failed", builds: 1, hasLog: false })
+    expect(builds()).toBe(1)
+  })
+
+  test.each(["model", "build"] as const)("an exit of Flywheel during the %s leaves the setup, which goes on with the builds that are left", async (cut) => {
+    const holds = { now: cut === "model" }
+    const { aws, account, asked, builds, control, files, start, watch, ended } = await project({ script: "own", write: async (_root, _request, signal) => {
+      if (holds.now) await new Promise((_resolve, reject) => { signal.addEventListener("abort", () => reject(signal.reason), { once: true }) })
+      files.script = `written ${asked.length}`
+      return { kind: "written" }
+    } })
+    control.startSetup(PROJECT, CONFIRMED)
+    await endBuildAfter(control, aws, 1, "FAILED", ["error 1"])
+    if (cut === "model") while (asked.length === 0) await Bun.sleep(0)
+    else await buildRunsAfter(control, aws, 2)
+    await account.dispose()
+    holds.now = false
+    const next = start().control
+    const states = watch(next)
+    expect(next.view(PROJECT).setup).toMatchObject({ builds: cut === "model" ? 1 : 2 })
+    for (let build = 2; build <= 4; build += 1) await endBuildAfter(next, aws, build, "FAILED", [`error ${build}`])
+    await ended(next)
+    expect(builds()).toBe(4)
+    expect(next.view(PROJECT).setup).toMatchObject({ state: "failed", builds: 4 })
+    expect(states.at(-1)).toBe("failed")
+    // The reason is there for a client of the next process too, and nothing starts again by itself.
+    const last = start().control
+    expect(last.view(PROJECT).setup).toEqual(next.view(PROJECT).setup)
+  })
+
+  test("a rebuild in the background asks no model and starts no setup when it fails", async () => {
+    const { aws, control, asked, ended } = await project({ script: "own" })
+    control.startSetup(PROJECT, CONFIRMED)
+    await endBuild(aws, "SUCCESSFUL")
+    await ended()
+    control.refresh(PROJECT, ["age"])
+    await endBuild(aws, "FAILED", ["no network"])
+    while (control.builds(PROJECT)) await Bun.sleep(0)
+    for (let turns = 0; turns < 50; turns += 1) await Bun.sleep(0)
+    expect(asked).toEqual([])
+    expect(control.view(PROJECT).setup).toBeUndefined()
+    expect(control.view(PROJECT).image).toMatchObject({ state: "failed", builtAt: expect.any(Number) })
+  })
+})
+
+/** Waits until the build with this number of the setup runs at AWS. */
+async function buildRunsAfter(control: CloudAgentsControl, aws: Parameters<typeof buildRuns>[0], number: number): Promise<void> {
+  while (control.view(PROJECT).setup?.builds !== number) await Bun.sleep(0)
+  await buildRuns(aws)
+}
+
+async function endBuildAfter(control: CloudAgentsControl, aws: Parameters<typeof buildRuns>[0], number: number, end: "SUCCESSFUL" | "FAILED", log?: readonly string[]): Promise<void> {
+  await buildRunsAfter(control, aws, number)
+  await endBuild(aws, end, log)
+}

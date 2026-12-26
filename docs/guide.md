@@ -108,8 +108,8 @@ flywheel remote machines setup --clone my-app --copy-env --no-open ssh -i ~/keys
 
 Many agents at once can slow your computer. With `/cloud-agents`, subagents and workflow agents run their commands and edit their files on small machines in your own AWS account. Your session, your sign-ins, and the history stay on your computer.
 
-1. Run `/cloud-agents` and choose an AWS profile and a region. Flywheel shows the account, what it creates there, and the price before it changes anything. If the profile lacks a right, it shows the policy that an administrator can grant. Setup needs the AWS CLI.
-2. Let an agent write `.agents/setup`, the script that installs what your project needs. Flywheel then builds the machine image, which takes a few minutes.
+1. Run `/cloud-agents` and choose an AWS profile and a region. Flywheel shows the account, what it creates there, the price, and the files that go there before it changes anything. An untracked environment file stays on your computer unless you turn it on. If the profile lacks a right, it shows the policy that an administrator can grant. Setup needs the AWS CLI.
+2. Confirm once. Flywheel finishes in the background, and you can close the window. It builds a machine image with `.agents/setup`, the script that installs what your project needs. Your default model writes a missing script and corrects one that makes a build fail, with four builds at most. The script stays an uncommitted change for you to review.
 3. Work as before. Each new agent gets its own machine with the current files of its directory. When the agent finishes, its file changes arrive in that directory as uncommitted changes.
 
 A machine costs about $0.13 an hour at AWS list prices, only while it runs. `/cloud-agents` shows what runs and what it costs, switches the project back to your computer, and removes everything from AWS. `flywheel cloud-agents` does the same from a script.

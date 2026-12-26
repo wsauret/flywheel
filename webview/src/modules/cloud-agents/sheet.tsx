@@ -1,8 +1,8 @@
 import { Key } from "@solid-primitives/keyed"
-import { createEffect, createMemo, createSignal, on, onCleanup, Show, type JSX } from "solid-js"
+import { createEffect, createMemo, createSignal, on, onCleanup, Show, untrack, type JSX } from "solid-js"
 import { formatClock, formatDateTime } from "../../../../src/protocol/client/format.js"
-import { CLOUD_AGENTS_COMMAND, CLOUD_AGENTS_COMMAND_NAME, CLOUD_AGENTS_SETUP_ARGUMENT, cloudAgentsDomain } from "../../../../src/protocol/modules/cloud-agents.js"
-import { CLOUD_AGENTS_START, type CloudAgentsAction, cloudAgentsCountsTime, type CloudAgentsItem, cloudAgentsRows, cloudAgentsScreen } from "../../../../src/protocol/modules/cloud-agents/surface.js"
+import { CLOUD_AGENTS_COMMAND_NAME, cloudAgentsDomain } from "../../../../src/protocol/modules/cloud-agents.js"
+import { type CloudAgentsAction, cloudAgentsCountsTime, type CloudAgentsItem, cloudAgentsRows, cloudAgentsScreen, cloudAgentsStart } from "../../../../src/protocol/modules/cloud-agents/surface.js"
 import { type CloudAgentsSurfaceDriver, driveCloudAgentsSurface } from "../../../../src/protocol/modules/cloud-agents/surface-driver.js"
 import { useClient } from "../../app/client-context.js"
 import { SettingRow, SheetSegment, SheetSwitch } from "../../app/sheets/controls.js"
@@ -13,24 +13,24 @@ import { describeFailure } from "../../client/format/failure-message.js"
 import "./sheet.css"
 
 /** Cloud agents on the desktop web, the phone, and the editor. The shared driver holds what the sheet shows, and this
- *  draws it. */
-export function CloudAgentsSheet() {
+ *  draws it. The argument is that of the command that opened it. */
+export function CloudAgentsSheet(props: { readonly argument?: string }) {
   const client = useClient()
-  const [state, setState] = createSignal(CLOUD_AGENTS_START)
   const [now, setNow] = createSignal(Date.now())
   const read = pageDomainReader(client.state)
   const view = createMemo(() => read(cloudAgentsDomain) ?? undefined)
+  const argument = untrack(() => props.argument)
+  const [state, setState] = createSignal(cloudAgentsStart(argument, untrack(view)))
   let content: HTMLDivElement | undefined
 
   const driver = driveCloudAgentsSurface({
-    view, client: client.connection, show: setState,
+    argument, view, client: client.connection, show: setState,
     copy: (text, subject) => {
       void copyText(text).then((copied) => {
         if (copied) client.report("info", `${subject === "command" ? "Command" : "Policy"} copied.`)
         else client.report("warning", `Could not copy the ${subject}. Select the text to copy it.`)
       })
     },
-    startSetupAgent: () => { client.closeSheet(); client.actions.invokeCommand(CLOUD_AGENTS_COMMAND, CLOUD_AGENTS_SETUP_ARGUMENT) },
     failure: (cause) => `Flywheel could not do that: ${describeFailure(cause)}.`,
   })
   onCleanup(driver.close)

@@ -35,6 +35,7 @@ import type { CodeNamespace, DefinitionContribution, DefinitionReconciliationInp
 import type { ModuleRetainedDiagnostics } from "./module-diagnostics.js"
 import type { ModuleAgentTasks } from "./module-agent-tasks.js"
 import type { ModuleExecutionEnvironments, ModuleMeasurements } from "./module-execution-environments.js"
+import type { ModuleProjectTask } from "./module-project-task.js"
 import type { ToolExecutionGate } from "../agent-runtime/tools/dispatch/tool-dispatch.js"
 import type { CapabilityCheck } from "../../infra/definitions/capability-text.js"
 import { KERNEL_PROMPT_SECTIONS, type PromptSection } from "../../protocol/settings/prompt-sections.js"
@@ -383,6 +384,8 @@ interface FirstPartyContributionMap {
   readonly agentTasks: ModuleAgentTasks
   readonly executionEnvironments: ModuleExecutionEnvironments
   readonly measurements: ModuleMeasurements
+  /** Work that the module's account service runs in a project's executor. The contribution id names the task. */
+  readonly projectTasks: ModuleProjectTask
   readonly providers:
     { readonly definition: AccessProviderDefinition; readonly createClient: import("../agent-runtime/llm/routing/client-factory.js").AccessProviderFactory; readonly imageRoute?: import("../agent-runtime/llm/routing/image-route.js").ImageRoute; readonly usageReader?: SubscriptionUsageReader; readonly resetConsumer?: import("../../infra/providers/llm/usage/subscription-usage.js").SubscriptionUsageResetConsumer; readonly affordability?: import("../agent-runtime/llm/routing/provider-affordability.js").ProviderAffordabilityFactory; readonly allowance?: import("../agent-runtime/llm/routing/provider-availability-types.js").ProviderAllowanceFactory }
   readonly tools: { readonly kind: "tool"; readonly name: string; readonly declaration: ToolDeclaration<string>; readonly associatedPromptRosterIds?: readonly PromptRosterContribution["definition"][] }

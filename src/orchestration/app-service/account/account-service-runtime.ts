@@ -47,7 +47,7 @@ import type { AccountHubOptions, Hub } from "./web-serving/hub.js"
 import { startAccountWebAddresses, type AccountWebAddresses, type ProjectBrowserState } from "./account-web-addresses.js"
 import { loadOrCreateToken } from "./web-serving/token-auth.js"
 import { composeRealmModuleSnapshot } from "../../module-contract/module-composition.js"
-import { createAccountFileHints, createAccountModules, createAccountModuleServiceOwner } from "./projects/account-module-services.js"
+import { createAccountFileHints, createAccountModules, createAccountModuleServiceOwner, createProjectTaskRunner } from "./projects/account-module-services.js"
 import { createRuntimeConfigOwner } from "../../config/runtime-config-owner.js"
 import { createProcessBackgroundClient } from "../background/worker-background-client.js"
 import { createMaintenanceQueue } from "../background/runtime-maintenance-owner.js"
@@ -512,6 +512,7 @@ export async function createAccountServiceRuntime(options: AccountServiceRuntime
       launcher: options.launcher,
       configOwner: accountConfigOwner,
       onAccountFile: accountFiles.onAccountFile,
+      runProjectTask: createProjectTaskRunner({ open: async (projectRoot) => (await projects.open(projectRoot, "module task")).composition, stopping: withdrawn.signal }),
       onStartFailure: (module, error) => log.warn("account module configuration could not be applied", { module, error: errorMessage(error) }),
     })
     const startAccountModules = async (): Promise<void> => {

@@ -17,6 +17,8 @@ export interface CloudAgentsService extends ModuleServiceInstance {
   /** Why the account service does not run, or undefined for a module that is only off or starts now. */
   unavailable(): string | undefined
   view(): CloudAgentsView
+  /** The model that writes the setup script, or undefined while the executor has not told it. */
+  scriptModel(): string | undefined
   /** Shows the machines to the client behind `connection`, which hears each change of them until it says otherwise or
    *  ends. */
   watch(open: boolean, connection: AbortSignal): void
@@ -31,17 +33,19 @@ const OPEN = { kind: "open-surface", surface: CLOUD_AGENTS_SURFACE, name: CLOUD_
 const identityNotice = (message: string): NotificationEpisodeInput =>
   ({ type: "raise", occurrence: { sourceId: IDENTITY_NOTICE, title: "Cloud agents need a repair", message, severity: "alert", action: OPEN } })
 
-/** The notices that a view calls for. Raising one that stands, or resolving one that does not, changes nothing. */
-function noticesOf({ image, identityProblem }: CloudAgentsState): readonly [rebuild: NotificationEpisodeInput, identity: NotificationEpisodeInput] {
-  const failure = image?.state === "failed" && image.builtAt !== undefined ? image.failure : undefined
+/** The notices that a view calls for. Raising one that stands, or resolving one that does not, changes nothing.
+ *  `usesMachines` tells whether a refused identity stops agents, and not only a setup that made no image yet. */
+function noticesOf({ image, identityProblem, setup }: CloudAgentsState, usesMachines: () => boolean): readonly [rebuild: NotificationEpisodeInput, identity: NotificationEpisodeInput] {
+  // Only the surface tells how a setup goes that the person started there (PI-CLOUD-024).
+  const failure = setup === undefined && image?.state === "failed" && image.builtAt !== undefined ? image.failure : undefined
   return [
     failure === undefined ? { type: "resolve", sourceId: REBUILD_NOTICE }
       : { type: "raise", occurrence: { sourceId: REBUILD_NOTICE, title: "The machine image was not rebuilt", message: `${failure.message} Cloud agents go on with the earlier image.`, severity: "warning", action: OPEN } },
-    identityProblem === null ? { type: "resolve", sourceId: IDENTITY_NOTICE } : identityNotice(identityProblem.message),
+    identityProblem === null || !usesMachines() ? { type: "resolve", sourceId: IDENTITY_NOTICE } : identityNotice(identityProblem.message),
   ]
 }
 
-export function createCloudAgentsService(services: Pick<AccountProjectModuleServices, "accountModules" | "directories" | "enabled" | "notify" | "onSelectionChanged" | "publish">): CloudAgentsService {
+export function createCloudAgentsService(services: Pick<AccountProjectModuleServices, "accountModules" | "chatDefault" | "directories" | "enabled" | "notify" | "onSelectionChanged" | "publish">): CloudAgentsService {
   const { projectRoot } = services.directories
   const watching = new Set<AbortSignal>()
   const stated = new Map<string, string>()
@@ -72,7 +76,9 @@ export function createCloudAgentsService(services: Pick<AccountProjectModuleServ
     publish()
     // A project that never had cloud agents states nothing.
     if (state.project === null && stated.size === 0) return
-    for (const notice of noticesOf(state)) {
+    const { image } = state
+    const usesMachines = (): boolean => image?.builtAt !== undefined || (control()?.machines(projectRoot).rows.length ?? 0) > 0
+    for (const notice of noticesOf(state, usesMachines)) {
       const id = notice.type === "raise" ? notice.occurrence.sourceId : notice.type === "resolve" ? notice.sourceId : ""
       const says = notice.type === "raise" ? notice.occurrence.message : ""
       if (stated.get(id) === says) continue
@@ -104,6 +110,10 @@ export function createCloudAgentsService(services: Pick<AccountProjectModuleServ
   return {
     projectRoot, control,
     view: () => withMachines(readState()),
+    scriptModel() {
+      const chat = services.chatDefault()
+      return chat.kind === "model" ? chat.model : undefined
+    },
     unavailable() {
       const fault = services.accountModules?.fault(cloudAgentsAccount.moduleId)
       return fault === undefined ? undefined : `Cloud agents could not start: ${fault}`

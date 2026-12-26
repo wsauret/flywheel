@@ -24,6 +24,7 @@ import {
   runtimeQueryResultSchema,
 } from "../../../protocol/rpc/runtime-protocol-schemas.js"
 import { runtimeDispatchResultSchema } from "../../../protocol/rpc/runtime-dispatch-result-schemas.js"
+import { ProjectTaskRequestSchema, type ProjectTaskRequest } from "../../module-contract/module-project-task.js"
 
 const CorrelationIdSchema = Schema.String.check(Schema.isMinLength(1))
 // Every envelope, and the query, mutation, or result it carries, refuses a key
@@ -83,15 +84,26 @@ const HideEnvelopeSchema = Schema.Struct({
   sessionId: Schema.String,
 })
 
-// The account withdrew the query `id`: its caller aborted it. The executor
-// aborts the query's signal, and still answers the call, so the account
-// releases its slot when the answer arrives.
+// Work of a module's account service that needs the models of the project
+// (ARCH-RUNTIME-106). It takes minutes and has no deadline, so it outlives its
+// transport: the account sends it again with the same id over the next one, and
+// the executor joins that to the run it has or answers it with the answer it keeps.
+const TaskEnvelopeSchema = Schema.Struct({
+  kind: Schema.Literal("task"),
+  id: CorrelationIdSchema,
+  task: ProjectTaskRequestSchema,
+})
+
+// The account is done with the query or task `id`: its caller aborted it, or the
+// task's answer arrived. The executor aborts the signal of a call that still runs,
+// and still answers it, so the account releases its slot when the answer arrives.
+// It keeps the answer of a task no longer.
 const CancelEnvelopeSchema = Schema.Struct({
   kind: Schema.Literal("cancel"),
   id: CorrelationIdSchema,
 })
 
-const RequestEnvelopeSchema = Schema.Union([QueryEnvelopeSchema, DispatchEnvelopeSchema, WatchEnvelopeSchema, HideEnvelopeSchema, CancelEnvelopeSchema])
+const RequestEnvelopeSchema = Schema.Union([QueryEnvelopeSchema, DispatchEnvelopeSchema, WatchEnvelopeSchema, HideEnvelopeSchema, TaskEnvelopeSchema, CancelEnvelopeSchema])
 const ResponseEnvelopeSchema = Schema.Union([ResultEnvelopeSchema, ErrorEnvelopeSchema, RefusedEnvelopeSchema, EventsEnvelopeSchema, GapEnvelopeSchema])
 type RequestEnvelope = typeof RequestEnvelopeSchema.Type
 type EncodedRequest = typeof RequestEnvelopeSchema.Encoded
@@ -107,6 +119,7 @@ const encodeError = Schema.encodeUnknownSync(ErrorEnvelopeSchema, Strict)
 const encodeRefused = Schema.encodeUnknownSync(RefusedEnvelopeSchema, Strict)
 const encodeWatch = Schema.encodeUnknownSync(WatchEnvelopeSchema, Strict)
 const encodeHide = Schema.encodeUnknownSync(HideEnvelopeSchema, Strict)
+const encodeTask = Schema.encodeUnknownSync(TaskEnvelopeSchema, Strict)
 const encodeCancel = Schema.encodeUnknownSync(CancelEnvelopeSchema, Strict)
 
 type ExecutionRuntime = Pick<RuntimeClient, "query" | "dispatch" | "subscribe"> & {
@@ -114,6 +127,8 @@ type ExecutionRuntime = Pick<RuntimeClient, "query" | "dispatch" | "subscribe"> 
   watchOutput(sessionIds: readonly string[]): void
   /** See `ProjectExecutionClient.hideSession`. */
   hideSession(sessionId: string): Promise<void>
+  /** Runs a task of a module's account service. */
+  runTask?(task: ProjectTaskRequest, signal: AbortSignal): Promise<Schema.Json>
 }
 
 const PROJECT_EXECUTION_MAX_OUTSTANDING_CALLS = 64
@@ -166,6 +181,9 @@ export interface ProjectExecutionClient extends RuntimeClient {
    *  it, and a later `session.activate` shows the session again. Resolves
    *  once the session's actor has taken it. */
   hideSession(sessionId: string): Promise<void>
+  /** Runs a task of a module's account service in the executor, once however often its transport is replaced. Rejects with `ProjectExecutionStopping` when the
+   *  executor stopped before the task ended, and with the signal's reason when the caller withdrew it. */
+  runTask(task: ProjectTaskRequest, signal: AbortSignal): Promise<Schema.Json>
 }
 
 /** Serves execution-owned runtime calls and output events without owning the
@@ -175,11 +193,15 @@ export interface ProjectExecutionClient extends RuntimeClient {
  *  knows the call did not run and takes it again after this generation. */
 export function serveProjectExecutionChannel(
   runtime: ExecutionRuntime,
-  endpoint: InternalProcessEndpoint<unknown, unknown>,
+  endpoint: InternalProcessEndpoint<unknown, unknown> & Partial<Pick<ReattachableProcessEndpoint<unknown, unknown>, "onDetach">>,
   options: { readonly admits?: () => boolean } = {},
 ): (() => Promise<void>) & { drain(): Promise<void> } {
   const calls = new Set<Promise<void>>()
   const withdrawals = new Map<string, AbortController>()
+  /** The answer of each ended task, until the account is done with it. */
+  const taskAnswers = new Map<string, EncodedResponse>()
+  let detaches = 0
+  endpoint.onDetach?.(() => { detaches += 1 })
   const replies: Array<{ message: EncodedResponse; resolve: () => void }> = []
   const events: Uint8Array[] = []
   let eventBytes = 0
@@ -222,10 +244,13 @@ export function serveProjectExecutionChannel(
       while (replies.length || ready) {
         const reply = replies.shift()
         const message = reply ? reply.message : { kind: "events", frames: takeEvents() } satisfies ResponseEnvelope
+        const sentAt = detaches
         try {
           await endpoint.send(message)
         } catch (cause) {
-          if (lost) { reply?.resolve(); continue }
+          // The account needs no reply that its transport took along: it failed
+          // the call when the transport detached, or it asks for the task again.
+          if (lost || (reply && detaches !== sentAt)) continue
           log.error("project execution channel send failed", { error: errorMessage(cause), kind: reply ? "reply" : "event" })
           if (reply) await answerUnsent(reply.message, cause)
           else markGap("send-failed")
@@ -300,8 +325,16 @@ export function serveProjectExecutionChannel(
     }
     if (request.kind === "cancel") {
       withdrawals.get(request.id)?.abort()
+      taskAnswers.delete(request.id)
       return
     }
+    const answered = taskAnswers.get(request.id)
+    if (answered) {
+      void send(answered)
+      return
+    }
+    // The run of this task goes on, and its answer follows.
+    if (withdrawals.has(request.id)) return
     if (!accepting || options.admits?.() === false) {
       void send(encodeRefused({ kind: "refused", id: request.id }))
       return
@@ -312,7 +345,11 @@ export function serveProjectExecutionChannel(
     }
     const withdrawal = new AbortController()
     withdrawals.set(request.id, withdrawal)
-    const call = serveCall(runtime, request, send, withdrawal.signal)
+    const answer = request.kind !== "task" ? send : (message: EncodedResponse) => {
+      if (!withdrawal.signal.aborted) taskAnswers.set(request.id, message)
+      return send(message)
+    }
+    const call = serveCall(runtime, request, answer, withdrawal.signal)
     calls.add(call)
     void call.finally(() => {
       calls.delete(call)
@@ -357,16 +394,17 @@ type CallEnvelope = Exclude<RequestEnvelope, { readonly kind: "watch" | "cancel"
 // Each call reaches the runtime in the turn that read it, so the runtime takes
 // a hide before a call that the account sent after it.
 async function serveCall(runtime: ExecutionRuntime, request: CallEnvelope, send: (message: EncodedResponse) => Promise<void>, signal: AbortSignal): Promise<void> {
-  const end = trackLoopSpan(`executor-${request.kind}`, request.kind === "query" ? request.query.type : request.kind === "dispatch" ? request.mutation.type : "session")
+  const end = trackLoopSpan(`executor-${request.kind}`, request.kind === "query" ? request.query.type : request.kind === "dispatch" ? request.mutation.type : request.kind === "task" ? request.task.task : "session")
   try {
     const result = request.kind === "query"
       ? Schema.encodeUnknownSync(runtimeQueryResultSchema(request.query.type))(await runtime.query(request.query, { signal }))
       : request.kind === "dispatch"
         ? Schema.encodeUnknownSync(runtimeDispatchResultSchema(request.mutation.type))(await runtime.dispatch(request.mutation))
-        : await runtime.hideSession(request.sessionId).then(() => null)
+        : request.kind === "task" ? await serveTask(runtime, request.task, signal)
+          : await runtime.hideSession(request.sessionId).then(() => null)
     await send(encodeResult({ kind: "result", id: request.id, result }))
   } catch (cause) {
-    await send(encodeError({
+    await send(cause instanceof ProjectExecutionStopping ? encodeRefused({ kind: "refused", id: request.id }) : encodeError({
       kind: "error",
       id: request.id,
       message: errorMessage(cause),
@@ -376,11 +414,18 @@ async function serveCall(runtime: ExecutionRuntime, request: CallEnvelope, send:
   }
 }
 
+function serveTask(runtime: ExecutionRuntime, task: ProjectTaskRequest, signal: AbortSignal): Promise<Schema.Json> {
+  if (runtime.runTask === undefined) throw new Error("This executor runs no module task")
+  return runtime.runTask(task, signal)
+}
+
 interface PendingCall {
   // oxlint-disable-next-line anti-slop/no-unknown-parameters -- boundary: the call result from the executor process, which the call's decoder reads
   readonly resolve: (value: unknown) => void
   readonly reject: (reason: Error) => void
   readonly timer?: ReturnType<typeof setTimeout>
+  /** The request of a task, which the next transport carries again. */
+  readonly task?: EncodedRequest
   settled: boolean
 }
 
@@ -407,7 +452,7 @@ export function connectProjectExecutionChannel(
 ): ProjectExecutionClient {
   const { clock = systemClock, watchedOutput } = options
   const pending = new Map<string, PendingCall>()
-  const queued = new Map<string, { message: unknown; call: PendingCall }>()
+  const queued = new Map<string, { message: EncodedRequest; call: PendingCall }>()
   const listeners = new Set<(event: FrontendEvent) => void>()
   let closed = false
   let detached = false
@@ -464,21 +509,32 @@ export function connectProjectExecutionChannel(
 
   endpoint.onClose(lose)
   // Calls in flight on a lost transport have an unknown outcome and fail
-  // with that truth; the transport that replaces it starts from a gap, so
-  // any output the dead socket held is repaired from the store.
+  // with that truth, except a task, which stays pending. The transport that
+  // replaces it starts from a gap, so any output the dead socket held is
+  // repaired from the store.
   endpoint.onDetach?.((cause) => {
     detached = true
     const error = new ProjectExecutionChannelDetached(cause)
-    for (const call of pending.values()) {
+    for (const [id, call] of pending) {
+      if (call.task !== undefined) continue
+      pending.delete(id)
       if (call.timer !== undefined) clock.clearTimeout(call.timer)
       if (!call.settled) { call.settled = true; call.reject(error) }
     }
-    pending.clear()
     gapPending = true
   })
   endpoint.onReattach?.(() => {
     detached = false
     if (watchedOutput !== undefined) sendWatch(watchedOutput())
+    // Only tasks are pending here. The lost transport can have taken along the
+    // request, the withdrawal, or the answer of each one.
+    for (const [id, call] of pending) {
+      if (call.task !== undefined && !call.settled) sendCall(id, call.task)
+      else {
+        pending.delete(id)
+        sendCancel(id)
+      }
+    }
     pumpRequests()
     recover()
   })
@@ -505,6 +561,7 @@ export function connectProjectExecutionChannel(
       return
     }
     pending.delete(message.id)
+    if (call.task !== undefined) sendCancel(message.id)
     pumpRequests()
     if (call.timer !== undefined) clock.clearTimeout(call.timer)
     if (call.settled) return
@@ -554,18 +611,28 @@ export function connectProjectExecutionChannel(
       const [id, { message, call }] = next
       queued.delete(id)
       pending.set(id, call)
-      void endpoint.send(message).catch((cause) => {
-        const sent = pending.get(id)
-        if (sent === undefined) return
-        pending.delete(id)
-        if (sent.timer !== undefined) clock.clearTimeout(sent.timer)
-        if (!sent.settled) {
-          sent.settled = true
-          sent.reject(cause instanceof Error ? cause : new Error(String(cause)))
-        }
-        pumpRequests()
-      })
+      sendCall(id, message)
     }
+  }
+
+  function sendCall(id: string, message: EncodedRequest): void {
+    void endpoint.send(message).catch((cause) => {
+      const sent = pending.get(id)
+      if (sent === undefined || (detached && sent.task !== undefined)) return
+      pending.delete(id)
+      if (sent.timer !== undefined) clock.clearTimeout(sent.timer)
+      if (!sent.settled) {
+        sent.settled = true
+        sent.reject(cause instanceof Error ? cause : new Error(String(cause)))
+      }
+      pumpRequests()
+    })
+  }
+
+  function sendCancel(id: string): void {
+    void endpoint.send(encodeCancel({ kind: "cancel", id })).catch((cause: unknown) => {
+      log.debug("project execution cancel was not sent", { error: errorMessage(cause) })
+    })
   }
 
   function request<Result>(id: string, message: EncodedRequest, decode: (value: unknown) => Result, deadlineMs?: number, signal?: AbortSignal): Promise<Result> {
@@ -585,9 +652,8 @@ export function connectProjectExecutionChannel(
           return
         }
         call.reject(signal.reason)
-        void endpoint.send(encodeCancel({ kind: "cancel", id })).catch((cause: unknown) => {
-          log.debug("project execution cancel was not sent", { error: errorMessage(cause) })
-        })
+        // A detached task is withdrawn over the next transport.
+        if (!detached) sendCancel(id)
       }, { once: true })
       const timer = deadlineMs === undefined
         ? undefined
@@ -598,7 +664,7 @@ export function connectProjectExecutionChannel(
           call.settled = true
           reject(RuntimeCallTimeout.forDeadline(deadlineMs))
         }, deadlineMs)
-      queued.set(id, { message, call: { resolve: (value) => { resolve(decode(value)) }, reject, timer, settled: false } })
+      queued.set(id, { message, call: { resolve: (value) => { resolve(decode(value)) }, reject, timer, settled: false, ...(message.kind === "task" ? { task: message } : {}) } })
       pumpRequests()
     })
   }
@@ -629,6 +695,10 @@ export function connectProjectExecutionChannel(
     const id = randomUUID()
     return request(id, encodeHide({ kind: "hide", id, sessionId }), () => {})
   }
+  function runTask(task: ProjectTaskRequest, signal: AbortSignal): Promise<Schema.Json> {
+    const id = randomUUID()
+    return request(id, encodeTask({ kind: "task", id, task }), Schema.decodeUnknownSync(Schema.Json), undefined, signal)
+  }
 
   return {
     onOutputGap(listener) {
@@ -639,6 +709,7 @@ export function connectProjectExecutionChannel(
     query,
     dispatch,
     hideSession,
+    runTask,
     watchOutput(sessionIds) {
       if (!closed && !detached) sendWatch(sessionIds)
     },

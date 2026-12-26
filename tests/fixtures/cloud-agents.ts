@@ -42,6 +42,11 @@ export const failedBuildView: CloudAgentsView = {
   image: { state: "failed", failure: { at: CLOUD_AGENTS_NOW - 60_000, message: "The setup script failed: apt-get could not find libfoo.", hasLog: true } },
 }
 
+/** The unattended setup of `accountReadyView`, as every client sees it. */
+export function setupView(setup: Omit<NonNullable<CloudAgentsView["setup"]>, "startedAt">, image: CloudAgentsView["image"] = accountReadyView.image): CloudAgentsView {
+  return { ...accountReadyView, image, setup: { startedAt: CLOUD_AGENTS_NOW - 65_000, ...setup } }
+}
+
 export const profilesAnswer: CloudAgentsProfiles = { kind: "profiles", profiles: ["default", "sandbox"], chosen: "default", regions: ["us-east-1", "us-west-2"] }
 
 export const planAnswer: CloudAgentsAccountPlan = {
@@ -53,7 +58,7 @@ export const planAnswer: CloudAgentsAccountPlan = {
 }
 
 export const projectFilesAnswer: CloudAgentsProjectFiles = {
-  kind: "files", files: 1_234, bytes: 12 * 1024 * 1024, setupScript: true,
+  kind: "files", files: 1_234, bytes: 12 * 1024 * 1024, setupScript: true, model: "gpt-6",
   environmentFiles: [".env", "api/.env.local"],
 }
 

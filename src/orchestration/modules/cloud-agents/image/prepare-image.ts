@@ -5,7 +5,9 @@ import type { ToolHostBundle } from "../connection/tool-host-bundle.js"
 import type { PrepareImage } from "../control/ports.js"
 import { cleanEnvironment, firstLine, GIT_TIMEOUT_MS } from "../landing/git-directory.js"
 import { createWorkLandings } from "../landing/work-landings.js"
+import { isPrivateFile } from "../setup/script-request.js"
 import { createImageArchive, imageInputsOf } from "./image-archive.js"
+import type { ImageInputs } from "./refresh-rule.js"
 
 /** Reads a project for its machine image. Each reading has a private Git directory of its own in the temporary folder,
  *  which lives until the reading is disposed of, and after a crash until the next reading. So it never meets the one that
@@ -35,10 +37,14 @@ export function createPrepareImage({ run, bundle }: { readonly run: OwnedCommand
         await dispose()
         return { kind: "refused", reason: `This project has Git submodules (${capture.submodules.join(", ")}). A cloud machine has no login with which it could get their content, so cloud agents do not support them.` }
       }
+      const inputs = async (): Promise<ImageInputs> => ({ ...imageInputsOf(capture, await bundle()), privateFiles: await landings.fileIds(projectRoot, capture.commit, isPrivateFile) })
       return {
         kind: "prepared", ...await landings.measure(projectRoot, capture.commit), setupScript: capture.setup.setupScript !== "", environmentFiles: [...environmentFiles].toSorted(),
-        inputs: async () => imageInputsOf(capture, await bundle()),
-        archive: async () => await createImageArchive({ landings, capture, bundle: await bundle() }),
+        inputs,
+        async archive() {
+          const made = await inputs()
+          return { ...await createImageArchive({ landings, capture, bundle: await bundle() }), inputs: made }
+        },
         [Symbol.asyncDispose]: dispose,
       }
     } catch (error) {

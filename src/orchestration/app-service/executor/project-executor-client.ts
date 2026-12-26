@@ -118,7 +118,7 @@ interface ProjectExecutorEndDetail {
 export interface ProjectExecutorClient {
   /** Resolves once the executor reports ready, however long its start takes.
    *  Rejects when the generation ends first. */
-  readonly ready: Promise<RuntimeClient & Pick<ProjectExecutionClient, "hideSession"> & Partial<Pick<ProjectExecutionClient, "onOutputGap" | "watchOutput">>>
+  readonly ready: Promise<RuntimeClient & Pick<ProjectExecutionClient, "hideSession"> & Partial<Pick<ProjectExecutionClient, "onOutputGap" | "watchOutput" | "runTask">>>
   /** Starts deferred model resolution after the account subscribes to output.
    *  The generation starts it once; a later call joins that start. */
   startChatDefault(): Promise<void>

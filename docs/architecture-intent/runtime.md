@@ -521,3 +521,12 @@ One launch owner decides from the project's setting and the launch whether an ag
 ## ARCH-RUNTIME-105: Agents that start together share one capture
 
 The files of an execution directory are captured once for all agents that one step launches there. That capture is the first state against which their landings merge (ARCH-TOOLS-096).
+
+## ARCH-RUNTIME-106: An account service runs model work as a task of a project's executor
+
+A module's account service that needs a model names a task that the same module contributes, and the project's executor runs it. The task opens a closed project, keeps it open, and does not delay a planned replacement. A task that the end of an executor or a project cut runs again in the next one, so it must be repeatable. A stop of the account service never reads as a failure of the task.
+Because: The account placement invokes no provider and no tool (ARCH-RUNTIME-010).
+
+## ARCH-RUNTIME-107: The account service owns each unattended setup
+
+The cloud agents service of the account owns the one setup of each project and records its confirmed account, its builds, and why it stopped. It counts a build before the build starts, so a restart continues the setup without more builds. A repeated start joins the setup that runs, and a removal ends it first. A background refresh (ARCH-RUNTIME-103) starts no setup and asks no model.

@@ -3,13 +3,17 @@ import type { ClientPlaces } from "../../projections/client-places.js"
 import type { ProjectStorage } from "./project-storage.js"
 import type { LauncherContext } from "../../../../infra/process-supervisor.js"
 import type { AsyncEventStateReadSurface } from "../../../../infra/substrate/store/event-store-types.js"
+import { awaitWithAbortSignal } from "../../../../infra/timing/abort.js"
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
 import type { AccountModuleRequest } from "../../../../protocol/runtime/account-attach.js"
 import type { RuntimeUnreadChatsSnapshotResult } from "../../../../protocol/session/unread-protocol-types.js"
 import { composeModuleServices, NO_MODULE_SERVICES, type ModuleServiceHandle, type ModuleServices } from "../../../../infra/definitions/modules/module-service.js"
 import type { FirstPartyModule, FirstPartyModuleComposition } from "../../../module-contract/module-catalog.js"
+import type { ProjectTaskRequest } from "../../../module-contract/module-project-task.js"
+import type { RuntimeChatDefault } from "../../../../protocol/runtime/app-service-types.js"
 import { composeServiceInstances, type ComposedModuleServices, type ModuleProcessServices } from "../../executor/execution/module-service-host.js"
 import type { RuntimeConfigOwner } from "../../../config/runtime-config-owner.js"
+import { ProjectExecutionStopping } from "../../executor/project-execution-channel.js"
 import type { RuntimeFaultReporter } from "../../executor/runtime-fault-reporting.js"
 import type { AccountProjectClone } from "../account-project-clone.js"
 import type { AccountProjectRegistry } from "../account-project-registry.js"
@@ -31,6 +35,8 @@ export type AccountProjectModuleServices = Pick<ModuleProcessServices,
     /** Where the project's clients look. Read only from a service start hook
      *  or a later call, because the client facade opens after the services. */
     readonly clientPlaces: () => ClientPlaces
+    /** The model that a new chat of the project uses, as the executor last resolved it. */
+    readonly chatDefault: () => RuntimeChatDefault
     /** The project's store usage and its Reclaim storage command (ARCH-RUNTIME-083). */
     readonly storage: ProjectStorage
     readonly projectRegistry: Omit<AccountProjectRegistry, "dispose">
@@ -85,7 +91,44 @@ export interface AccountModuleServiceOptions<Runtime extends { dispose(): Promis
    *  hint to read the file again, and one write can give several. It rides on the account's one watch, because each
    *  further watch of a directory can stop the event loop of a macOS process for some hundred milliseconds. */
   readonly onAccountFile: (name: string, listener: () => void) => () => void
+  /** Runs one `projectTasks` contribution in the executor of a project, which it opens when it is closed and which stays
+   *  open meanwhile (ARCH-RUNTIME-106). A task that an end of the executor or of the project cut runs again in the next one.
+   *  Rejects with what the task threw, when the project cannot open or the module is off for it, and with the signal's
+   *  reason when the caller withdraws it. While the account service stops, it settles only once the caller withdraws the
+   *  task, so a stop never looks like a failure of the task. */
+  readonly runProjectTask: (projectRoot: string, task: ProjectTaskRequest, signal: AbortSignal) => Promise<Schema.Json>
 }
+
+/** The open runtime of a project. `runTask` rejects with `ProjectExecutionStopping` when the project closes. */
+interface TaskRuntime { runTask(task: ProjectTaskRequest, signal: AbortSignal): Promise<Schema.Json> }
+
+/** Runs the tasks of account services through every close of their project (ARCH-RUNTIME-106). `stopping` aborts when the
+ *  account service begins to stop. */
+export function createProjectTaskRunner({ open, stopping }: {
+  readonly open: (projectRoot: string) => Promise<TaskRuntime>
+  readonly stopping: AbortSignal
+}): AccountModuleServiceOptions<{ dispose(): Promise<void> }>["runProjectTask"] {
+  return async (projectRoot, task, signal) => {
+    for (;;) {
+      try {
+        const project = await awaitWithAbortSignal(open(projectRoot), signal)
+        signal.throwIfAborted()
+        return await project.runTask(task, signal)
+      } catch (error) {
+        // The projects close before the module services are disposed of, so the task's module learns of the stop only later.
+        // Until it withdraws the task, no answer tells it that the task failed.
+        if (stopping.aborted) await aborted(signal)
+        signal.throwIfAborted()
+        if (!(error instanceof ProjectExecutionStopping)) throw error
+      }
+    }
+  }
+}
+
+const aborted = (signal: AbortSignal): Promise<void> => new Promise((resolve) => {
+  if (signal.aborted) resolve()
+  else signal.addEventListener("abort", () => resolve(), { once: true })
+})
 
 /** The account-lifetime module services one start brought up, and each
  *  module whose service threw as it started, by module id, with what it

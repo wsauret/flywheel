@@ -6,7 +6,7 @@ import type { FrontendMutation } from "../../../../../src/protocol/runtime/app-s
 import flywheelTheme from "../../../../../src/protocol/settings/themes/flywheel.json" with { type: "json" }
 import { resolveTheme } from "../../../../../src/tui/context/theme/resolve.js"
 import type { ToastInput } from "../../../../../src/tui/context/toast.js"
-import { accountReadyView, allowingView, CLOUD_AGENTS_ACCOUNT, CLOUD_AGENTS_NOW, failedBuildView, machinesView, newProjectView, planAnswer, profilesAnswer, projectFilesAnswer, removalAnswer, runningView } from "../../../../fixtures/cloud-agents.js"
+import { accountReadyView, allowingView, CLOUD_AGENTS_ACCOUNT, CLOUD_AGENTS_NOW, failedBuildView, machinesView, newProjectView, planAnswer, profilesAnswer, projectFilesAnswer, removalAnswer, runningView, setupView } from "../../../../fixtures/cloud-agents.js"
 import { fakeLanes } from "../../../../helpers/fake-lanes.js"
 import { recordedDispatch, runtimeDispatch, runtimeQuery } from "../../../../helpers/runtime-dispatch.js"
 const [{ testRender }, { createSignal }, { createComponent }, { ThemeProvider }, { createCloudAgentsSurface }, { createModalStack }] = await Promise.all([
@@ -23,12 +23,11 @@ interface Answers {
   readonly silent?: true
 }
 
-async function open(initial: CloudAgentsView, answers: Answers = {}, size = { width: 80, height: 60 }) {
+async function open(initial: CloudAgentsView, answers: Answers = {}, size = { width: 80, height: 60 }, argument?: string) {
   setSystemTime(CLOUD_AGENTS_NOW)
   const commands: FrontendMutation[] = []
   const copied: string[] = []
   const toasts: ToastInput[] = []
-  const typed: string[] = []
   const lanes = fakeLanes()
   const modal = createModalStack()
   const [view, setView] = createSignal(initial)
@@ -38,7 +37,7 @@ async function open(initial: CloudAgentsView, answers: Answers = {}, size = { wi
       modal, enabled: () => true, runtimeOpensBrowser: true, onLane: lanes.onLane,
       read: moduleDomainReader((domain) => domain.domain === cloudAgentsDomain.domain ? view() : undefined),
       clipboard: { copy: async (text) => { copied.push(text); return "clipboard" } },
-      showToast: (toast) => { toasts.push(toast) }, runCommand: (text) => { typed.push(text) },
+      showToast: (toast) => { toasts.push(toast) },
       client: {
         query: runtimeQuery({ "cloud_agents.build_log": async () => ({ log: "E: Unable to locate package libfoo" }) }),
         dispatch: recordedDispatch((command) => commands.push(command), runtimeDispatch({
@@ -47,11 +46,11 @@ async function open(initial: CloudAgentsView, answers: Answers = {}, size = { wi
           "cloud_agents.account_plan": async () => answers.plan ?? planAnswer,
           "cloud_agents.project_files": async () => answers.files ?? projectFilesAnswer,
           "cloud_agents.removal_plan": async () => removalAnswer,
-          "cloud_agents.sign_in": done, "cloud_agents.set_up": done, "cloud_agents.place": done,
+          "cloud_agents.sign_in": done, "cloud_agents.set_up": done, "cloud_agents.start_setup": done, "cloud_agents.place": done,
           "cloud_agents.allow_file": done, "cloud_agents.build": done, "cloud_agents.remove": done,
         })),
       },
-    })()
+    })(argument)
     const entry = modal.stack[0]
     if (!entry) throw new Error("Cloud agents did not open")
     return typeof entry.element === "function" ? entry.element() : entry.element
@@ -61,7 +60,7 @@ async function open(initial: CloudAgentsView, answers: Answers = {}, size = { wi
   await settle()
   const spans = () => rendered.captureSpans().lines.flatMap((line) => line.spans)
   return {
-    commands, copied, toasts, typed, modal, lanes, settle, spans,
+    commands, copied, toasts, modal, lanes, settle, spans,
     /** Without the frame, so a check reads wrapped sentences whole. */
     text: () => rendered.captureCharFrame().split("\n").map((line) => line.replace(/[│╭╮╰╯─]/g, "").trim()).filter(Boolean).join(" ").replace(/ +/g, " "),
     lines: () => rendered.captureCharFrame().split("\n"),
@@ -81,7 +80,7 @@ async function open(initial: CloudAgentsView, answers: Answers = {}, size = { wi
   }
 }
 
-test("a project without a setup goes from one sentence to one confirmed account", async () => {
+test("one confirmation names the account, the price, the files, and the model, and starts the whole setup", async () => {
   using surface = await open(newProjectView)
   expect(surface.text()).toContain("Agents work on small machines in your own AWS account, so many can run at once without slowing this computer.")
   expect(surface.text()).toContain("about $0.08 an hour at AWS list prices")
@@ -92,14 +91,111 @@ test("a project without a setup goes from one sentence to one confirmed account"
   // The person chooses another profile from the list of the AWS CLI.
   await surface.press("return", "down", "return")
   expect(surface.commands.at(-1)).toEqual({ type: "cloud_agents.account_plan", profile: "sandbox" })
+  const shown = surface.text()
+  expect(shown).toContain("Price $0.08 for one machine hour")
+  expect(shown).toContain("Project files 1,234 files, 12.0 MiB")
+  expect(shown).toContain(".env off Stays on this computer api/.env.local off Stays on this computer")
+  // Both files go on, and one goes off again. Nothing leaves this computer before the confirmation.
+  await surface.goTo(".env")
+  await surface.press("return")
+  await surface.goTo("api/.env.local")
+  await surface.press("return")
+  await surface.press("up", "return")
+  expect(surface.text()).toContain(".env off Stays on this computer api/.env.local on Goes to your AWS account with the image")
   expect(surface.sent()).toEqual([])
   await surface.goTo("Set up account")
+  expect(surface.text()).toContain("gpt-6 gets the log and corrects the script.")
+  expect(surface.text()).toContain("It uses your plan or API key. AWS charges for each build, and at most 4 run.")
   await surface.press("return")
-  expect(surface.sent()).toEqual([{ type: "cloud_agents.set_up", profile: "sandbox", region: "us-west-2", confirmedAccount: CLOUD_AGENTS_ACCOUNT }])
+  expect(surface.sent()).toEqual([{ type: "cloud_agents.start_setup", confirmedAccount: CLOUD_AGENTS_ACCOUNT, profile: "sandbox", region: "us-west-2", environmentFiles: ["api/.env.local"] }])
   await surface.publish({ ...newProjectView, work: { kind: "setup", startedAt: CLOUD_AGENTS_NOW - 5_000 } })
   expect(surface.text()).toContain("Setting up the AWS account 05s You can close this. The work goes on.")
-  await surface.publish({ ...accountReadyView, ended: { kind: "setup", at: CLOUD_AGENTS_NOW } })
-  expect(surface.text()).toContain("What goes to your AWS account")
+  await surface.publish({ ...setupView({ state: "preparing", builds: 0 }), ended: { kind: "setup", at: CLOUD_AGENTS_NOW } })
+  expect(surface.text()).toContain("Machine image preparing the setup script, 1m 05s")
+  expect(surface.text()).not.toContain("What goes to your AWS account")
+})
+
+test("a file chosen for one account is not chosen for another", async () => {
+  using surface = await open(newProjectView)
+  await surface.press("return")
+  await surface.goTo(".env")
+  await surface.press("return")
+  await surface.goTo("AWS profile")
+  await surface.press("return", "down", "return")
+  await surface.goTo("Set up account")
+  await surface.press("return")
+  expect(surface.sent()).toEqual([expect.objectContaining({ profile: "sandbox", region: "us-west-2", environmentFiles: [] })])
+})
+
+test("the confirmation says when a model first writes the script, and is not there for a project that cannot have an image", async () => {
+  using scriptless = await open(newProjectView, { files: { kind: "files", files: 3, bytes: 10, setupScript: false, environmentFiles: [], model: "gpt-6" } })
+  await scriptless.press("return")
+  expect(scriptless.text()).toContain("First gpt-6 writes .agents/setup, the script that installs what the project needs.")
+  using refused = await open(newProjectView, { files: { kind: "problem", problem: { message: "This project is not a Git repository." } } })
+  await refused.press("return")
+  expect(refused.text()).toContain("This project is not a Git repository.")
+  expect(refused.text()).not.toContain("Set up account")
+})
+
+test("a repair of the account of a project whose image serves asks about no file and can start no build", async () => {
+  using surface = await open(allowingView(runningView, ".env"))
+  await surface.goTo("Change the account")
+  await surface.press("return")
+  expect(surface.text()).not.toContain("What goes to your AWS account")
+  await surface.goTo("Set up account")
+  await surface.press("return")
+  expect(surface.sent()).toEqual([{ type: "cloud_agents.set_up", confirmedAccount: CLOUD_AGENTS_ACCOUNT, profile: "sandbox", region: "us-west-2" }])
+})
+
+test.each([
+  ["preparing", setupView({ state: "preparing", builds: 0 }), "preparing the setup script, 1m 05s This takes some minutes. You can close this."],
+  ["uploading", setupView({ state: "building", builds: 1 }, { state: "uploading", startedAt: CLOUD_AGENTS_NOW }), "uploading, 1m 05s Build 1 of at most 4. This takes some minutes."],
+  ["building", setupView({ state: "building", builds: 1 }, { state: "building", startedAt: CLOUD_AGENTS_NOW }), "building, 1m 05s Build 1 of at most 4."],
+  ["repairing", setupView({ state: "repairing", builds: 1 }, failedBuildView.image), "correcting the setup script, 1m 05s Build 1 of at most 4."],
+] as const)("a surface that opens again shows the setup that is %s, and no failure or second start", async (_state, view, says) => {
+  using surface = await open(view)
+  expect(surface.text()).toContain(`Machine image ${says}`)
+  for (const absent of ["could not find libfoo", "Try again", "Build the image", "Change the account", "What goes to your AWS account"]) expect(surface.text()).not.toContain(absent)
+  await surface.press("escape")
+  expect(surface.modal.stack).toHaveLength(0)
+  expect(surface.sent()).toEqual([])
+})
+
+test("a retry beside an image that serves first shows what goes to AWS", async () => {
+  using surface = await open(allowingView({ ...runningView, image: { ...failedBuildView.image, state: "failed", builtAt: 1 } }, ".env"))
+  await surface.goTo("Try again")
+  await surface.press("return")
+  expect(surface.sent()).toEqual([])
+  for (const shown of [".env on", "Each machine costs about $0.08", "gpt-6 gets the log", "at most 4 run"]) expect(surface.text()).toContain(shown)
+  await surface.goTo("Try again")
+  await surface.press("return")
+  expect(surface.sent()).toEqual([{ type: "cloud_agents.start_setup", confirmedAccount: CLOUD_AGENTS_ACCOUNT, region: "us-west-2", environmentFiles: [".env"] }])
+})
+
+test("the setup argument opens the confirmation of a new project or the setup of one that has an account, and starts nothing", async () => {
+  using fresh = await open(newProjectView, {}, undefined, "setup")
+  await fresh.goTo("Set up account")
+  using running = await open(setupView({ state: "preparing", builds: 0 }), {}, undefined, "setup")
+  expect(running.text()).toContain("preparing the setup script")
+  expect([...fresh.sent(), ...running.sent()]).toEqual([])
+})
+
+test("a running setup offers no repair of the account", async () => {
+  using surface = await open({ ...setupView({ state: "building", builds: 1 }), identityProblem: { message: "AWS refuses this computer's identity." } })
+  expect(surface.text()).toContain("AWS refuses this computer's identity.")
+  expect(surface.text()).not.toContain("Repair the setup")
+})
+
+test("a client that still asks for the confirmation shows the setup that another client started, and how it ends", async () => {
+  using surface = await open(accountReadyView)
+  await surface.goTo("Change the account")
+  await surface.press("return")
+  await surface.goTo("Set up account")
+  await surface.publish(setupView({ state: "preparing", builds: 0 }))
+  expect(surface.text()).toContain("preparing the setup script")
+  expect(surface.text()).not.toContain("Set up account")
+  await surface.publish(setupView({ state: "failed", builds: 1, problem: { message: "The project needs a private registry." }, hasLog: true }, failedBuildView.image))
+  for (const shown of ["The project needs a private registry.", "Show the log", "Try again"]) expect(surface.text()).toContain(shown)
 })
 
 test("a setup that failed while the surface was closed says so on the first page", async () => {
@@ -145,21 +241,29 @@ test("environment files stay here until the person allows each one, and a build 
   await surface.press("return")
   await surface.goTo("Build the image")
   await surface.press("return")
-  expect(surface.sent()).toEqual([{ type: "cloud_agents.allow_file", path: ".env", allowed: true }, { type: "cloud_agents.allow_file", path: "api/.env.local", allowed: true }, { type: "cloud_agents.build", confirmedAccount: CLOUD_AGENTS_ACCOUNT }])
+  expect(surface.sent()).toEqual([{ type: "cloud_agents.allow_file", path: ".env", allowed: true }, { type: "cloud_agents.allow_file", path: "api/.env.local", allowed: true }, { type: "cloud_agents.start_setup", confirmedAccount: CLOUD_AGENTS_ACCOUNT, region: "us-west-2", environmentFiles: [] }])
 })
 
-test("a failed build shows its log on demand and hands the script to an agent in the chat", async () => {
-  using surface = await open(failedBuildView)
+test.each([
+  ["build", failedBuildView],
+  ["setup", setupView({ state: "failed", builds: 4, problem: { message: "The setup script failed: apt-get could not find libfoo.", advice: "Correct .agents/setup by hand." }, hasLog: true }, failedBuildView.image)],
+])("a failed %s shows its cause once, its log on demand, and one retry that stays in the surface", async (kind, view) => {
+  using surface = await open(view)
+  expect(surface.text()).toContain(`Machine image ${kind} failed`)
+  expect(surface.text().split("could not find libfoo")).toHaveLength(2)
   expect(surface.text()).toContain("The setup script failed: apt-get could not find libfoo.")
   expect(surface.text()).not.toContain("Unable to locate package")
-  expect(surface.text().indexOf("Let an agent correct it")).toBeLessThan(surface.text().indexOf("What goes to your AWS account"))
+  // The retry asks for everything that the first confirmation did.
+  expect(surface.text()).toContain(`The image goes to AWS account ${CLOUD_AGENTS_ACCOUNT} in us-west-2. Each machine costs about $0.08 an hour`)
+  expect(surface.text()).toContain("gpt-6 gets the log and corrects the script.")
+  expect(surface.text().indexOf("Try again")).toBeLessThan(surface.text().indexOf("What goes to your AWS account"))
   await surface.goTo("Show the log")
   await surface.press("return")
   expect(surface.text()).toContain("E: Unable to locate package libfoo")
-  await surface.goTo("Let an agent correct it")
+  await surface.goTo("Try again")
   await surface.press("return")
-  expect(surface.typed).toEqual(["/cloud-agents setup"])
-  expect(surface.modal.stack).toHaveLength(0)
+  expect(surface.sent()).toEqual([{ type: "cloud_agents.start_setup", confirmedAccount: CLOUD_AGENTS_ACCOUNT, region: "us-west-2", environmentFiles: [] }])
+  expect(surface.modal.stack).toHaveLength(1)
 })
 
 test("the set-up view shows each machine with its time and estimate, and saves the switch as it changes", async () => {

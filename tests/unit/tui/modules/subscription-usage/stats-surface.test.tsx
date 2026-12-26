@@ -15,7 +15,7 @@ async function renderStats(read: () => UsageSessionStats, size: { width: number;
   function Surface() {
     createStatsSurface({
       modal, client: { query, dispatch: runtimeDispatch({}) }, onLane: fakeLanes().onLane,
-      foregroundId: () => "session-a", contextTokens: () => 0, auth: () => undefined, projectRoot: () => "/scratch", runCommand: () => {}, runtimeOpensBrowser: true, appVersion: "0.0.0-test", enabled: () => true,
+      foregroundId: () => "session-a", contextTokens: () => 0, auth: () => undefined, projectRoot: () => "/scratch", runtimeOpensBrowser: true, appVersion: "0.0.0-test", enabled: () => true,
       read: () => undefined, clipboard: { copy: async () => "clipboard" }, navigate: { openSettings: async () => {}, openSurface: () => {}, navigateSession: () => {} }, showToast: () => {},
     })()
     const entry = modal.stack[0]
