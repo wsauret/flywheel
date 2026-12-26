@@ -40,6 +40,8 @@ export function Toasts(props: { readonly toasts: readonly Toast[]; readonly onDi
 
 export function ConfirmDialog(props: { readonly request: ConfirmRequest; readonly onSettle: (confirmed: boolean) => void }) {
   let root: HTMLDivElement | undefined
+  // One Enter on the dialog as it opens must never cause a loss.
+  const startsOnCancel = () => props.request.destructive === true || props.request.cancelByDefault === true
   trapFocus(() => root)
   return (
     <div class="scrim" onClick={(event) => { if (event.target === event.currentTarget) props.onSettle(false) }}>
@@ -54,8 +56,8 @@ export function ConfirmDialog(props: { readonly request: ConfirmRequest; readonl
         <h2 class="dialog-title" id="dialog-title">{props.request.title}</h2>
         <Show when={props.request.detail}><p class="dialog-detail">{props.request.detail}</p></Show>
         <div class="dialog-actions">
-          <button class="ghost-text" data-autofocus={props.request.cancelByDefault ? "" : undefined} onClick={() => props.onSettle(false)}>{props.request.cancelLabel ?? "Cancel"}</button>
-          <button class={props.request.destructive === true ? "danger" : "primary"} data-autofocus={props.request.cancelByDefault ? undefined : ""} onClick={() => props.onSettle(true)}>{props.request.confirmLabel}</button>
+          <button class="ghost-text" data-autofocus={startsOnCancel() ? "" : undefined} onClick={() => props.onSettle(false)}>{props.request.cancelLabel ?? "Cancel"}</button>
+          <button class={props.request.destructive === true ? "danger" : "primary"} data-autofocus={startsOnCancel() ? undefined : ""} onClick={() => props.onSettle(true)}>{props.request.confirmLabel}</button>
         </div>
       </div>
     </div>

@@ -25,7 +25,6 @@ export async function applyCapabilityPreset(client: Pick<ClientContextValue, "co
       detail: "All modules, including all model providers, will be disabled. Stored credentials are kept.",
       confirmLabel: "Disable all modules",
       destructive: true,
-      cancelByDefault: true,
     })) return undefined
     const result = await client.connection.dispatch({ type: "settings.set_modules", preset, expected })
     outcome = result.ok ? { kind: "applied" } : { kind: "notice", severity: "warning", message: result.error }

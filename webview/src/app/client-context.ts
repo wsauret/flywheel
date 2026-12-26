@@ -23,8 +23,9 @@ export interface ConfirmRequest {
   readonly confirmLabel: string
   /** Names the consequence of declining. Omitted for the usual Cancel action. */
   readonly cancelLabel?: string
+  /** The answer loses something. The confirming button shows it, and the dialog opens on Cancel. */
   readonly destructive?: boolean
-  /** Focus Cancel instead of the confirming action when the dialog opens. */
+  /** Opens the dialog on Cancel for a question that loses nothing. */
   readonly cancelByDefault?: boolean
 }
 

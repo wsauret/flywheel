@@ -4,7 +4,7 @@ import { useClient } from "../client-context.js"
 import { copySessionId } from "./copy/session-copy.js"
 import type { SessionListActions } from "./session-list.js"
 import { effectiveSessionShortTitle, SHORT_TITLE_MAX_CHARS, type SessionTitlePatch } from "../../../../src/protocol/runtime/app-service-types.js"
-import type { ClientContextValue } from "../client-context.js"
+import type { ClientContextValue, ConfirmRequest } from "../client-context.js"
 import { createComponent, createSignal } from "solid-js"
 import { PreviewSheet } from "./preview/session-preview.js"
 
@@ -31,9 +31,20 @@ export async function promptSessionRename(client: ClientContextValue, sessionId:
   if (patch.title !== undefined || patch.shortTitle !== undefined) client.actions.renameSession(sessionId, patch)
 }
 
+/** The question every web control that deletes the session `title` names asks
+ *  first. The runtime also deletes the work that the session owns
+ *  (PI-INTERACTION-088), and there is nothing to undo afterwards. */
+export function sessionDeleteRequest(title: string): ConfirmRequest {
+  return {
+    title: `Delete "${title}"?`,
+    detail: "This also deletes its subagents and workflows, and cannot be undone. Files that it changed in your project stay as they are.",
+    confirmLabel: "Delete session",
+    destructive: true,
+  }
+}
+
 /** The session list's actions, with the confirmations and prompts they need.
- *  Shared by the rail and the sessions sheet so deleting a chat asks the same
- *  question in the same words wherever the list is drawn. */
+ *  Shared by the rail and the sessions sheet. */
 export function useSessionActions(): SessionListActions {
   const client = useClient()
   const writeClipboardText = client.host.capabilities.writeClipboardText
@@ -61,14 +72,7 @@ export function useSessionActions(): SessionListActions {
     working: (sessionId) => client.actions.sessionWorking(sessionId),
     onClose: (sessionId) => client.actions.closeSession(sessionId),
     onDelete: async (sessionId) => {
-      // Modal and destructive-styled, because the runtime tombstones the
-      // session and there is nothing to undo afterwards.
-      const confirmed = await client.confirm({
-        title: `Delete "${titleOf(sessionId)}"?`,
-        detail: "The conversation and its history are removed. This cannot be undone. Files it changed on disk are not touched.",
-        confirmLabel: "Delete",
-        destructive: true,
-      })
+      const confirmed = await client.confirm(sessionDeleteRequest(titleOf(sessionId)))
       if (confirmed) client.actions.removeSession(sessionId)
     },
     onRename: (sessionId) => promptSessionRename(client, sessionId),
