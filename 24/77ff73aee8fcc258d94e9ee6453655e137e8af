@@ -1,0 +1,20 @@
+src/orchestration/modules/cloud-agents/definitions/skills/cloud-agents-setup/SKILL.md
+  h_4b47e9e4a8b456 2,18
+tests/fixtures/modules/baseline.json
+  h_4b47e9e4a8b456 1602-1608
+tests/unit/orchestration/agent-runtime/request/unattended-chat-prompt.test.ts
+  h_4b47e9e4a8b456 290
+tests/unit/workflows/built-in-skills.test.ts
+  h_4b47e9e4a8b456 34
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "2477ff73aee8fcc258d94e9ee6453655e137e8af",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
