@@ -71,7 +71,7 @@ export const SCRIPT: readonly Exchange[] = [
     { say: "I will look for it in the earlier chats of this project.", call: { name: "recall", input: { action: "search", scope: "project", query: "webhook tolerance" } } },
     { say: "The error was:\n\n```\nWebhookSignatureError: timestamp outside the tolerance zone (312s > 300s)\n```\n\nThe payment provider retries an event with its first timestamp. You first planned to raise the tolerance to 10 minutes. You changed the plan because a longer window also accepts replayed events, so the handler now stores each event id and ignores repeats." },
   ] },
-  { message: EXPORT_REQUEST, title: "Export of paid orders", turns: [
+  { message: EXPORT_REQUEST, title: "Export of paid orders", short: "Paid orders", turns: [
     { say: "I will read the export first.", call: { name: "read", input: { path: "src/export.ts" } } },
     { call: { name: "apply_patch", input: PAID_ORDERS_PATCH } },
     { call: { name: "bash", input: { summary: "Run the tests", command: "bun test" } } },

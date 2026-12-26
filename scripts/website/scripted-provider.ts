@@ -22,6 +22,8 @@ export interface Turn {
 export interface Exchange {
   readonly message: string
   readonly title: string
+  /** The title of a narrow place, which a client cuts after 14 characters. Absent repeats the title. */
+  readonly short?: string
   readonly turns: readonly Turn[]
 }
 
@@ -55,8 +57,8 @@ type ModelRequest = ReturnType<typeof decodeRequest>
 function answer(request: ModelRequest, script: readonly Exchange[]): Turn {
   const everything = JSON.stringify(request.input)
   if (request.instructions?.includes("Write a title for a work session") || everything.includes("Write a title for a work session")) {
-    const title = script.find(({ message }) => everything.includes(message))?.title ?? "New chat"
-    return { say: `TITLE: ${title}\nSHORT: ${title}` }
+    const { title, short = title } = script.find(({ message }) => everything.includes(message)) ?? { title: "New chat" }
+    return { say: `TITLE: ${title}\nSHORT: ${short}` }
   }
   let results = 0
   for (const item of request.input.toReversed()) {

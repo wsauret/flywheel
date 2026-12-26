@@ -1,14 +1,12 @@
 /** The screens that spend nothing: the installed client in an invented account, with a scripted model. */
 import { readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
-import { startTuiUat, stopTuiUat } from "../uat/harness.js"
 import type { TmuxApp } from "../uat/tmux-driver.js"
 import { closeFirstRunTips, press, shows, startClient } from "./client.js"
 import type { Publish } from "./publish.js"
 import { captureLines, groundOf, plainText, toRecording, type Crop } from "./recording.js"
-import { startScriptedProvider } from "./scripted-provider.js"
-import { CONFIG, EXPORT_REQUEST, MODELS, PAST_CHATS, PROFILES, RECALL_QUESTION, SCRIPT, SECRET_REQUEST, TESTS_REQUEST, USAGE } from "./shop-story.js"
-import { writePastChats, writeProfiles, writeProject } from "./staged-account.js"
+import { EXPORT_REQUEST, RECALL_QUESTION, SECRET_REQUEST, TESTS_REQUEST } from "./shop-story.js"
+import { withStagedClient, type Stage } from "./staged-client.js"
 import { PAPER, type Size } from "./terminals.js"
 
 interface Screen {
@@ -153,24 +151,11 @@ async function captureThemes(client: TmuxApp, configFile: string, publish: Publi
 }
 
 /** Stages one account and captures the named screens from it, each at desktop and at phone width. */
-export async function captureStills(options: { names: readonly string[]; scratchRoot: string; repository: string; publish: Publish }): Promise<void> {
-  const { names, scratchRoot, repository, publish } = options
-  const provider = await startScriptedProvider({ directory: scratchRoot, models: MODELS, accounts: USAGE, script: SCRIPT })
-  try {
-    const app = await startTuiUat({
-      scratchRoot, sourceProjectRoot: repository, cloneAuth: false, config: CONFIG,
-      nonSecretEnv: { ...provider.environment, COLORTERM: "truecolor" },
-      async prepareAccount({ home }) {
-        const project = join(home, "code", "shop")
-        await writeProfiles(home, PROFILES)
-        await writeProject(project, "main")
-        await writePastChats(home, project, PAST_CHATS)
-      },
-    })
+export async function captureStills({ names, publish, ...stage }: Stage & { names: readonly string[]; publish: Publish }): Promise<void> {
+  await withStagedClient(stage, async ({ app, project }) => {
     try {
-      const { home } = app.sandbox
-      const configFile = join(home, ".flywheel", "flywheel.toml")
-      const client = app.openShell({ window: "stills", columns: 110, rows: 40, colors: PAPER, workDir: join(home, "code", "shop") })
+      const configFile = join(app.sandbox.home, ".flywheel", "flywheel.toml")
+      const client = app.openShell({ window: "stills", columns: 110, rows: 40, colors: PAPER, workDir: project })
       await startClient(client)
       await closeFirstRunTips(client)
       for (const screen of SCREENS) {
@@ -190,10 +175,6 @@ export async function captureStills(options: { names: readonly string[]; scratch
     } catch (error) {
       console.error(plainText(app.capture()))
       throw error
-    } finally {
-      await stopTuiUat(app.sandbox.root)
     }
-  } finally {
-    provider.stop()
-  }
+  })
 }

@@ -53,7 +53,7 @@ The command does not write a file that shows your user name, your home path, you
 
 ### Pictures of the repository's README
 
-The README on GitHub shows `public/media/hero.gif`, `usage.webp`, and `recall.webp`. `scripts/website/readme-pictures.ts` draws them with the page of the built site, so do not edit the pictures by hand. The two still screens come from `usage-dark.json` and `recall-dark.json`, which the scenes `usage` and `recall` also record, so that they match the dark clip. Every run of `bun run record:website` ends with this step. Run the step alone after you change how the page draws a terminal:
+The README on GitHub shows `public/media/hero.gif`, `usage.webp`, and `recall.webp`. `scripts/website/readme-pictures.ts` draws them with the page of the built site, so do not edit the pictures by hand. The two still screens come from `usage-dark.json` and `recall-dark.json`, which the scenes `usage` and `recall` also record, so that they match the dark clip. Every run of `bun run record:website` that writes recordings ends with this step. Run the step alone after you change how the page draws a terminal:
 
 ```bash
 bun run record:website readme           # needs only agent-browser; records and spends nothing
@@ -62,6 +62,10 @@ bun run record:website readme           # needs only agent-browser; records and 
 The clip starts at its still frame, because some readers show only the first frame of an animated picture. Look at the three pictures on a light and on a dark GitHub page before you commit them.
 
 The README loads its pictures from flywl.sh, because GitHub's file server answered many requests for the repository's pictures with an error on 2026-12-25, and pictures from another site go through GitHub's image proxy, which did not. So a new picture shows there only after the site is deployed. Deploy the site before you push a README that names a new file.
+
+### Picture of the VS Code extension
+
+`bun run record:website vscode` takes `public/media/vscode.webp` for `vscode/README.md`: it packages the extension of your checkout and opens it in a window of the VS Code in `/Applications`, with a profile of its own and the same invented account, and it spends nothing.
 
 ## Deployment
 
