@@ -1,0 +1,64 @@
+bench/README.md
+  h_4b47e9e4a8b456 97,101-112,187
+bench/chat-ab/README.md
+  h_4b47e9e4a8b456 372
+bench/chat-ab/coding-trial.ts
+  h_4b47e9e4a8b456 18,160,180,222,232
+bench/chat-ab/guidance-auth.ts
+  h_4b47e9e4a8b456 19,30,32,44-46,60,66-72,76,104,110-111,114,120-122,125,164
+bench/chat-ab/guidance-trial.ts
+  h_4b47e9e4a8b456 24,34,52,104,123-125,140,158
+bench/chat-ab/worker-prompt.ts
+  h_4b47e9e4a8b456 17,144
+bench/chat-ab/worker-providers.ts
+  h_4b47e9e4a8b456 1-28
+bench/chat-ab/worker-trial.ts
+  h_4b47e9e4a8b456 16,106
+bench/evals/src/paired_evals/__init__.py
+  h_4b47e9e4a8b456 159,166,169,172,178-182
+bench/evals/src/paired_evals/cli.py
+  h_4b47e9e4a8b456 175-180
+bench/evals/src/paired_evals/compare.py
+  h_4b47e9e4a8b456 3,17-19,81-88,105,192-207,346-347
+bench/evals/src/paired_evals/execute.py
+  h_4b47e9e4a8b456 75,187-188,266-267
+bench/evals/src/paired_evals/remote.py
+  h_4b47e9e4a8b456 68-69
+bench/evals/suites/coding.py
+  h_4b47e9e4a8b456 97-99,101-102,240
+bench/evals/suites/flywheel_report.py
+  h_4b47e9e4a8b456 525,1051
+bench/evals/suites/guidance.py
+  h_4b47e9e4a8b456 7,134,164-166,261-263,343,462
+bench/evals/suites/worker_support.py
+  h_4b47e9e4a8b456 18,37-44,162-164,244-256,258,265-275
+bench/evals/tests/test_coding.py
+  h_4b47e9e4a8b456 19,96-139,647,785,1205-1207
+bench/evals/tests/test_flywheel_report.py
+  h_4b47e9e4a8b456 14,104-105,114,146,234-235,315-348
+bench/evals/tests/test_guidance.py
+  h_4b47e9e4a8b456 489-490,503-504,506,726-740,766-767,826-827,851-852,862-865,878
+src/orchestration/modules/development/benchmark/execution/headless-execution.ts
+  h_4b47e9e4a8b456 126-128,305,309
+tests/unit/bench/campaign-subject.test.ts
+  h_4b47e9e4a8b456 34
+tests/unit/bench/guidance-auth.test.ts
+  h_4b47e9e4a8b456 47,53,60,68-85,94,149,164
+tests/unit/bench/prompt-treatment.test.ts
+  h_4b47e9e4a8b456 38,46-48
+tests/unit/bench/worker-providers.test.ts
+  h_4b47e9e4a8b456 1-110
+tests/unit/orchestration/modules/development/benchmark/execution/headless-execution.test.ts
+  h_4b47e9e4a8b456 258,260,561,564
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "8c81f1cc68a42ad0b8c6e7216667b2dc71efd51b",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
