@@ -328,12 +328,16 @@ describe("shared file edit publication", () => {
         const authority = await RetainedFileEditAuthority.admitWritable(path, dir)
         const publish = authority.publish.bind(authority)
         return Object.assign(authority, {
-          // The Worker is still starting at the abort, so the edit waits in its queue.
           publish: (...args: Parameters<typeof publish>) => {
+            // The Worker gets its messages only after the abort, so the edit still waits then, however fast it starts.
+            const sent: (() => void)[] = []
+            using held = spyOn(Worker.prototype, "postMessage").mockImplementation(function (this: Worker, message: Parameters<Worker["postMessage"]>[0]) { sent.push(() => { this.postMessage(message, []) }) })
             const host = hostPublicationOnWorker()
             hosts.defer(() => host.close())
             const publishing = publish(...args)
             controller.abort()
+            held.mockRestore()
+            for (const deliver of sent) deliver()
             return publishing
           },
         })
