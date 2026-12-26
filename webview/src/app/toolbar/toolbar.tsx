@@ -30,6 +30,9 @@ export function Toolbar(props: { readonly wide: boolean; readonly rail?: { reado
   )
   // A child still opening knows its parent from the tap, so Back shows at once.
   const parent = () => summaryOf(state(), state().parentSessionId)
+  // The way back can lead to a chat that did not start the child, such as a
+  // fork, so the label never calls it the parent.
+  const backLabel = () => parent() === undefined ? "Back" : `Back to ${parent()!.title}`
   // A destination still opening is named by what the person tapped, or
   // "New chat", so the title moves with the tap.
   const title = () => state().destinationName ?? (state().sessions.length === 0 ? "Flywheel" : "Select a chat")
@@ -55,15 +58,15 @@ export function Toolbar(props: { readonly wide: boolean; readonly rail?: { reado
   })
   return (
     <header class="toolbar toolbar-chat">
-      {/* A wide header always offers the way up to the parent. A relay host
+      {/* A wide header always offers the way back from a child. A relay host
           opens it through its stack, so the browser's Back returns here. The
           narrow stack header has its own back below. */}
-      <Show when={(props.wide || !client.stack) && parent() !== undefined ? { label: parent()!.title, onPress: () => { const id = parent()!.id; if (client.stack) client.stack.openChat(id); else client.actions.selectSession(id) } } : undefined}>
+      <Show when={(props.wide || !client.stack) && parent() !== undefined ? { onPress: () => { const id = parent()!.id; if (client.stack) client.stack.openChat(id); else client.actions.selectSession(id) } } : undefined}>
         {(back) => (
           <button
             class="ghost toolbar-back"
-            title={`Back to ${back().label}`}
-            aria-label={`Back to ${back().label}`}
+            title={backLabel()}
+            aria-label={backLabel()}
             onClick={() => back().onPress()}
           >
             <Icon path={ICONS.chevronLeft} size={18} />
@@ -89,8 +92,8 @@ export function Toolbar(props: { readonly wide: boolean; readonly rail?: { reado
           // history's back returns to where the agent opened from.
           <button
             class="ghost toolbar-back"
-            title={state().parentSessionId === undefined ? "Sessions" : parent() === undefined ? "Open parent session" : `Open parent: ${parent()?.title}`}
-            aria-label={state().parentSessionId === undefined ? "Back to sessions" : parent() === undefined ? "Open parent session" : `Open parent session ${parent()?.title}`}
+            title={state().parentSessionId === undefined ? "Sessions" : backLabel()}
+            aria-label={state().parentSessionId === undefined ? "Back to sessions" : backLabel()}
             onClick={() => stack().back()}
           >
             <Icon path={ICONS.chevronLeft} size={18} />

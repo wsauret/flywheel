@@ -4,25 +4,37 @@ import { fakeRuntimeSession, fakeWebModuleHost } from "../../app/client-context-
 import type { WebModuleClient, WebModuleClientHost } from "../../web-module-client.js"
 import { WorkflowsProvider, type WorkflowsClient } from "./context.js"
 import { WorkflowActivity } from "./activity.js"
-import { createRoot, createSignal } from "solid-js"
+import { createRoot, createSignal, onCleanup } from "solid-js"
+import type { ScreenStackNavigation } from "../../app/screens/screen-stack.js"
+import { sessionOf } from "../../client/session/navigation/history-place.js"
+import { createRuntimeSession } from "../../client/session/session.js"
+import { createViewProjection } from "../../client/session/view-state.js"
+import { memoryNavigation } from "../../test-support/browser-history-fixture.js"
 import type { RuntimeConnection } from "../../../../src/protocol/client/runtime/connection.js"
 import type { TranscriptChange } from "../../../../src/protocol/client/chat/transcript/transcript-store.js"
 import { workflowsWeb } from "./index.js"
 import type { WorkflowCardChoices } from "../../../../src/protocol/client/work/workflow/workflow-card.js"
 
-/** The module's real client over `connection`. The page shows the chat that
- *  holds `card` between `show` and `hide`, and another chat otherwise. */
-export function mountWorkflowChats(connection: RuntimeConnection, card: Extract<FrontendOutputBlock, { kind: "agentGroup" }>) {
-  // The client reads its place from the browser's history, which starts empty here.
-  const browser = { history: { state: null }, window: { addEventListener() {}, removeEventListener() {} } }
-  const replaced = Object.keys(browser).map(name => [name, Object.getOwnPropertyDescriptor(globalThis, name)] as const)
-  for (const [name, value] of Object.entries(browser)) Object.defineProperty(globalThis, name, { configurable: true, value })
-  const restoreBrowser = () => {
+type PopListener = Parameters<ScreenStackNavigation["addPopStateListener"]>[0]
+type PopRegistration = (type: string, listener: PopListener) => void
+
+/** Puts `values` in place of the globals of the same names, until the returned call. */
+function replaceGlobals(values: { readonly history: Partial<ScreenStackNavigation>; readonly window: { readonly addEventListener: PopRegistration; readonly removeEventListener: PopRegistration } }): () => void {
+  const replaced = Object.keys(values).map(name => [name, Object.getOwnPropertyDescriptor(globalThis, name)] as const)
+  for (const [name, value] of Object.entries(values)) Object.defineProperty(globalThis, name, { configurable: true, value })
+  return () => {
     for (const [name, prior] of replaced) {
       if (prior === undefined) Reflect.deleteProperty(globalThis, name)
       else Object.defineProperty(globalThis, name, prior)
     }
   }
+}
+
+/** The module's real client over `connection`. The page shows the chat that
+ *  holds `card` between `show` and `hide`, and another chat otherwise. */
+export function mountWorkflowChats(connection: RuntimeConnection, card: Extract<FrontendOutputBlock, { kind: "agentGroup" }>) {
+  // The client reads its place from the browser's history, which starts empty here.
+  const restoreBrowser = replaceGlobals({ history: { state: null }, window: { addEventListener() {}, removeEventListener() {} } })
   return createRoot((dispose) => {
     const observers = new Set<(sessionId: string, change: TranscriptChange) => void>()
     const keptRoles = new Set<readonly string[]>()
@@ -43,6 +55,38 @@ export function mountWorkflowChats(connection: RuntimeConnection, card: Extract<
       },
       hide() { chat?.dispose(); chat = undefined },
       dispose() { chat?.dispose(); dispose(); session.dispose(); restoreBrowser() },
+    }
+  })
+}
+
+/** The module's real client over a real session and a browser history, as the
+ *  local page composes them: a pop selects what its entry shows before the
+ *  module hears it. */
+export function mountWorkflowPlaces(connection: RuntimeConnection) {
+  const memory = memoryNavigation()
+  const browser = {
+    history: memory.navigation,
+    window: {
+      addEventListener: (_type: string, listener: PopListener) => { memory.navigation.addPopStateListener(listener) },
+      removeEventListener: (_type: string, listener: PopListener) => { memory.navigation.removePopStateListener(listener) },
+    },
+  }
+  const restoreBrowser = replaceGlobals(browser)
+  return createRoot((dispose) => {
+    const session = createRuntimeSession({ connection })
+    const project = createViewProjection()
+    const [state, setState] = createSignal(project(session))
+    onCleanup(session.onChange(() => { setState(project(session)) }))
+    memory.navigation.addPopStateListener(({ state: entry }) => { const id = sessionOf(entry); if (id !== undefined) void session.select(id) })
+    const client = workflowsWeb.createClient?.(fakeWebModuleHost({ connection, session, state, selectSession: (id, link) => { void session.select(id, link) } }))
+    if (client === undefined) throw new Error("The workflows module has no client")
+    return {
+      session, client,
+      /** What the pane shows and where Back leads: the session, its way back, and whether the run's card covers it. */
+      place: () => ({ sessionId: state().sessionId, parentSessionId: state().parentSessionId, card: client.coversConversation() }),
+      /** The chat or view that the workflow's view goes back to. */
+      over: () => { const entry = memory.navigation.state; return entry instanceof Object && "flywheelPlace" in entry && entry.flywheelPlace instanceof Object && "chatSessionId" in entry.flywheelPlace ? entry.flywheelPlace.chatSessionId : undefined },
+      dispose() { dispose(); session.dispose(); restoreBrowser() },
     }
   })
 }

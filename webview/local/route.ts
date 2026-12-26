@@ -1,4 +1,4 @@
-import { SESSION_KEY, sessionOf } from "../src/app/screens/screen-stack.js"
+import { entryShowing, SESSION_KEY, sessionOf } from "../src/client/session/navigation/history-place.js"
 
 /** The page's address names the session in view: `/session/<id>`, or the
  *  root when nothing in particular is. A bookmark, a link from another
@@ -40,9 +40,8 @@ export function createAddressFollower(page: AddressPage) {
       const state: unknown = page.history.state
       if (page.location.pathname !== path) {
         const named = sessionId !== undefined && sessionOf(state) === sessionId
-        const shown = sessionId === undefined ? {} : { [SESSION_KEY]: sessionId }
-        if (!addressed || named) page.history.replaceState({ ...(state instanceof Object ? state : {}), ...shown }, "", path)
-        else page.history.pushState(shown, "", path)
+        if (!addressed || named) page.history.replaceState(sessionId === undefined ? { ...(state instanceof Object ? state : {}) } : entryShowing(state, sessionId), "", path)
+        else page.history.pushState(sessionId === undefined ? {} : { [SESSION_KEY]: sessionId }, "", path)
       }
       addressed = true
     },

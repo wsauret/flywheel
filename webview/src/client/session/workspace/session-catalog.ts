@@ -25,6 +25,9 @@ export interface SessionCatalog {
    *  streaming prefix subscribes to that chat's text. */
   readonly rows: readonly SessionCatalogRow[]
   step(sessionId: string): string | undefined
+  /** False until the first snapshot. The rows then say nothing about which
+   *  sessions exist. */
+  readonly answered: boolean
   /** Sessions whose metadata cannot be read. Never rows: no kind or lifecycle
    *  is known for them. */
   readonly errors: readonly SessionCatalogError[]
@@ -149,6 +152,7 @@ export function createSessionCatalog(options: SessionCatalogOptions): SessionCat
   return {
     get rows() { return rows },
     step: id => steps[id],
+    get answered() { return projectRoot !== undefined },
     get errors() { return errors },
     records: (sessionId) => byId.has(sessionId) || errors.some((error) => error.sessionId === sessionId),
     get projectRoot() { return projectRoot },

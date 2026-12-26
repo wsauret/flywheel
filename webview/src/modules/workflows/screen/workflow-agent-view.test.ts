@@ -84,6 +84,25 @@ test("the real agent view scopes controls and busy state to the open agent and f
   }
 })
 
+test("an agent has finished for its composer once its session's newest attempt completed, and never while it failed or runs again in that session", () => {
+  const mounted = fixture.mountAgentView(VIEW, "json")
+  const [json, yaml] = VIEW.attempts
+  assert.ok(json && yaml)
+  /** What the composer reads after the attempts of json's one session took these states, oldest first. */
+  const finishedAfter = (...states: readonly (typeof json.status)[]) => {
+    mounted.setView({ ...VIEW, attempts: [...states.map((status, index) => ({ ...json, id: index === states.length - 1 ? json.id : `json-${index}`, status })), yaml] })
+    return mounted.finished("member-json")
+  }
+  try {
+    assert.equal(finishedAfter("running"), false)
+    assert.equal(finishedAfter("failed"), false)
+    assert.equal(finishedAfter("failed", "running"), false)
+    assert.equal(finishedAfter("failed", "completed"), true)
+    assert.equal(finishedAfter("completed"), true)
+    assert.equal(mounted.finished("member-yaml"), false)
+  } finally { mounted.dispose() }
+})
+
 test("the agent view's band names the way back and the whole workflow's progress, one agent line names the phase and the agent, Next agent shows the agent's place, and the prompt shows as one closed row", async () => {
   const prompt = { kind: "userMessage" as const, id: "prompt", content: "Format the json files.\nKeep the keys sorted.", timestamp: 0, pending: false, injected: false }
   const mounted = fixture.mountAgentView(VIEW, "json", [prompt, { kind: "text", id: "answer", content: "Formatted.", timestamp: 1 }])

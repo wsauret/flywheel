@@ -44,10 +44,16 @@ export interface SessionState {
   readonly sessionId: string | undefined
   /** The chat at the top of the selection's parent chain, or undefined while
    *  a link of the chain is unknown. Work started for the selection, such as
-   *  a workflow launch, names this chat as its origin, never a child. */
+   *  a workflow launch, names this chat as its origin, never a child. It
+   *  states ownership, so it decides runner holds and never where Back goes. */
   readonly rootSessionId: string | undefined
-  /** The place the last move took the pane: the name and parent the tap
-   *  knew, until the session's own row says them. */
+  /** The chat that the pane's view is over, or the selected chat itself: where
+   *  the views it was opened from end (ARCH-PROTOCOL-085). A child opened from
+   *  a forked chat is over the fork, while `rootSessionId` names its source.
+   *  Undefined while the catalog has not told which of those views is a chat. */
+  readonly chatSessionId: string | undefined
+  /** The place the last move took the pane: the views it returns to, and the
+   *  name the tap knew until the session's own row says it. */
   readonly destination: SessionDestination
   /** The destination while the pane cannot show it yet, or undefined when
    *  there is nothing to wait for. */

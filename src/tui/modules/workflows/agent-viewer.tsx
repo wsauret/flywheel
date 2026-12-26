@@ -25,7 +25,7 @@ import { chunksWidth, displayWidth, shareWidth, truncateToWidth } from "@tui/ter
 import { Button } from "@tui/components/controls/button.js"
 import { ModalFrame, MODAL_FRAME_CLOSE_WIDTH, MODAL_FRAME_HORIZONTAL_INSET, modalFrameBackWidth, sessionViewerBodyHeight, sessionViewerWidth } from "@tui/components/modal/modal-frame.js"
 import { WorkflowAgentHeader } from "./agent-header.js"
-import { ChildSessionBody, type ChildSessionBodyProps } from "@tui/child-viewer/child-session-body.js"
+import { ChildSessionBody, type ChildMessaging, type ChildSessionBodyProps } from "@tui/child-viewer/child-session-body.js"
 import type { ChildSessionViewerInput } from "@tui/child-viewer/child-session-viewer.js"
 
 /** The agent that an agent viewer opens, with `follow` once the viewer knows
@@ -55,9 +55,11 @@ export interface WorkflowAgentViewerProps {
   readonly inspectWorkflow: (workflowId: () => string) => WorkflowInspection
   readonly body: (sessionId: string) => Omit<ChildSessionBodyProps, "sessionId" | "surface" | "input" | "width" | "height" | "header" | "navigation" | "messaging" | "placeholder" | "controls" | "active" | "focused" | "agentKind">
   readonly appService: Pick<RuntimeClient, "dispatch" | "query">
-  /** The title of a session, for the back control that names the chat. */
-  readonly title: (sessionId: string) => string | undefined
+  /** The title of the view that the way back returns to. */
+  readonly returnsTo: () => string | undefined
   readonly input: ChildSessionViewerInput
+  /** Gives the unsent draft of a finished agent to the chat that the view returns to. */
+  readonly returnDraft?: ChildMessaging["returnDraft"]
   readonly active: Accessor<boolean>
   readonly focused: Accessor<boolean>
   /** Back to where the view opened from. */
@@ -135,20 +137,42 @@ export function WorkflowAgentViewer(props: WorkflowAgentViewerProps) {
     if (notice) props.showToast({ message: notice, variant: "info" })
     return true
   }
-  const send = async (input: ChatInput): Promise<boolean> => {
-    const to = untrack(address)
-    if (!messageable() || to === undefined) return false
+  const send = async (input: ChatInput, to: string | undefined): Promise<boolean> => {
+    if (to === undefined) return false
+    // The agent can finish while an image loads. Its message is then an
+    // unsent draft, never a message to the agent that the view shows by now.
+    if (untrack(view)?.attempts.findLast((attempt) => attempt.sessionId === to)?.status === "completed") {
+      props.input.finish()
+      return false
+    }
+    if (to === untrack(shownSessionId) && !untrack(composerOpen)) return false
     try {
-      const sessionId = untrack(shownSessionId)
-      if (sessionId === undefined) return false
-      return report(await props.appService.dispatch({ type: "session.send", sessionId, input }))
+      return report(await props.appService.dispatch({ type: "session.send", sessionId: to, input }))
     } catch (error) {
       props.showToast({ message: `Message failed: ${errorMessage(error)}`, variant: "error" })
       return false
     }
   }
+  const messaging: ChildMessaging = {
+    admits: messageable, shown: composerOpen, send, sessionId: shownSessionId,
+    returnDraft: untrack(() => props.returnDraft) && ((draft) => {
+      props.returnDraft?.(draft)
+      props.showToast({ message: "This agent finished. Your unsent draft is in the chat's composer.", variant: "info" })
+    }),
+  }
+  // Only the agent that finishes in view ends its draft, also when the same
+  // update moves the view on with its item. An agent that failed, or that the
+  // person moves away from, keeps it. The value is the shown agent until it is
+  // done.
+  createEffect<string | undefined>((unfinished) => {
+    const shown = model()
+    const folded = outline()
+    if (shown === undefined || folded === undefined) return unfinished
+    if (unfinished !== undefined && workflowAgentPlace(folded, unfinished)?.agent.state === "done") untrack(() => props.input.finish())
+    return shown.state === "done" ? undefined : shown.agentNodeId
+  }, undefined)
   untrack(() => {
-    props.input.bindMessaging({ admits: messageable, shown: composerOpen, send })
+    props.input.bindMessaging(messaging)
     props.input.bindBack(() => "close")
     props.input.bindAgentMove(move)
   })
@@ -198,8 +222,7 @@ export function WorkflowAgentViewer(props: WorkflowAgentViewerProps) {
   // A band that would cut either of them below NAME_MIN_WIDTH columns takes
   // two lines: the way back and the name, and under them the progress.
   const band = createMemo(() => {
-    const parent = row()?.launchedFrom.parentSessionId
-    const shown = workflowAgentBand(props.origin, { chat: (parent === undefined ? undefined : props.title(parent)) ?? "Chat", workflow: workflowRunName(view(), row()?.title) }, outline())
+    const shown = workflowAgentBand(props.origin, { chat: props.returnsTo() ?? "Chat", workflow: workflowRunName(view(), row()?.title) }, outline())
     const progress = shown.progress
     const slots = CHIT_SLOTS.terminalFull.plan
     const progressChunks = (dropped: ReadonlySet<WorkflowAgentHeaderDrop<"band">>): TextChunk[] => progress === undefined ? [] : [
@@ -245,7 +268,7 @@ export function WorkflowAgentViewer(props: WorkflowAgentViewerProps) {
     <Show when={shownSessionId()} keyed fallback={<text fg={theme.textMuted}>{view() === undefined ? "Loading…" : model()?.emptyText ?? "This conversation is unavailable."}</text>}>{(sessionId) =>
       <ChildSessionBody {...props.body(sessionId)} agentKind="workflow-agent" sessionId={sessionId} surface={surface} input={props.input}
         active={props.active} focused={props.focused} width={contentWidth()} height={Math.max(1, height() - (band().second === undefined ? 1 : 2))}
-        messaging={{ admits: messageable, shown: composerOpen, send }} placeholder={address()?.placeholder ?? ""} controls={() => ({})}
+        messaging={messaging} placeholder={address()?.placeholder ?? ""} controls={() => ({})}
         initialMessageLabel={(block) => { const shown = model(); return shown === undefined ? "Request" : workflowBriefLine(shown, block) }}
         header={<WorkflowAgentHeader model={model} seat={seat} now={now} control={agentControl} />}
         navigation={<box flexDirection="row" flexWrap="wrap" columnGap={1} flexShrink={0}>

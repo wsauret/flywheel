@@ -25,6 +25,7 @@ interface SessionActivatorByIdDeps {
   rows: () => readonly SessionCatalogRow[]
   appService: Pick<RuntimeClient, "query">
   activateSession: (session: SessionCatalogRow) => Promise<SessionActivationResult>
+  chatInFront: () => string | undefined
   openChild: ChildPlaces["openChild"]
   seedSessionCatalogRow: (row: SessionCatalogRow) => void
   showToast: ShellServices["showToast"]
@@ -41,13 +42,14 @@ export function readSessionRoute(
   return resolveSessionRoute(async (id) => heldRow(id) ?? (await client.query({ type: "sessionDetail", sessionId: id })).view?.row, sessionId)
 }
 
-/** Opens a session named by id, as a transcript link or a search hit names
- *  it. A listed session activates from its catalog row. Anything else is
- *  read through `sessionDetail`: a child (never listed, ARCH-PROTOCOL-048) opens over
- *  its root chat, a subagent in its viewer and a workflow as its full-size
- *  card, with the agent that `agent` names over the card; a listed session
- *  whose row has not reached this window activates from the row its detail
- *  carries, and only a session the runtime no longer has is reported. */
+/** Goes to a session named by its id alone, as a search hit or a background
+ *  target names it, never from a view that the person is in
+ *  (ARCH-PROTOCOL-085). A listed session activates from its catalog row.
+ *  Anything else is read through `sessionDetail`: a child (never listed,
+ *  ARCH-PROTOCOL-048) opens over the chat at the top of its parent chain, after
+ *  each child on the way to it; a listed session whose row has not reached this
+ *  window activates from the row its detail carries, and only a session the
+ *  runtime no longer has is reported. */
 export function createSessionActivatorById(deps: SessionActivatorByIdDeps): (sessionId: string) => Promise<void> {
   return async function activateSessionById(sessionId: string): Promise<void> {
     const route = await readSessionRoute(deps.appService, (id) => deps.rows().find((row) => row.id === id), sessionId)
@@ -62,25 +64,46 @@ export function createSessionActivatorById(deps: SessionActivatorByIdDeps): (ses
       if (result.error) deps.showToast({ message: `Open failed for ${root.title || root.id}: ${result.error}`, variant: "error" })
       return
     }
-    for (const child of children) deps.openChild(child)
+    for (const child of children) {
+      // A view can read before it opens, and the person can go to another chat meanwhile.
+      if (deps.chatInFront() !== root.id) return
+      await deps.openChild(child)
+    }
   }
 }
 
 interface LinkNavigatorDeps {
+  readonly rows: () => readonly SessionCatalogRow[]
+  readonly appService: Pick<RuntimeClient, "query">
+  /** Opens a child over the view in front. */
+  readonly openChild: ChildPlaces["openChild"]
+  readonly placeInFront: ChildPlaces["placeInFront"]
+  /** Goes to a chat, and reports a session that no longer exists. */
   readonly openSession: (sessionId: string) => Promise<void>
   /** Offers a link no session claims to the module clients. */
   readonly openModuleUri: (uri: string) => Promise<boolean>
   readonly showToast: ShellServices["showToast"]
 }
 
-/** Follows a link a person activated, such as a subagent row or a transcript
- *  link. No caller waits on a followed link, so this is where an open that
- *  fails, such as a detail read that times out while the runtime is busy, is
- *  reported to the person instead of escaping as an unhandled rejection. */
+/** Follows a link that a person activated in the chat in front or in a viewer
+ *  over it, such as a subagent row or a transcript link. A child or a run opens
+ *  over that view, whichever chat started it, and changes neither the chat in
+ *  front nor the tabs (ARCH-PROTOCOL-085). A link to a chat goes to that chat.
+ *  A link whose read answers after the person left that view opens nothing.
+ *  No caller waits on a followed link, so this is where an open that fails, such
+ *  as a detail read that times out while the runtime is busy, is reported to the
+ *  person instead of escaping as an unhandled rejection. */
 export function createLinkNavigator(deps: LinkNavigatorDeps): (uri: string) => void {
+  async function openSessionLink(sessionId: string): Promise<void> {
+    const inFront = deps.placeInFront()
+    const row = deps.rows().some((listed) => listed.id === sessionId) ? undefined
+      : (await deps.appService.query({ type: "sessionDetail", sessionId })).view?.row
+    if (!inFront()) return
+    await (row === undefined || row.kind === "chat" ? deps.openSession(sessionId) : deps.openChild(row))
+  }
   return function navigateUri(uri: string): void {
     const link = parseSessionLink(uri)
-    const opening = link ? deps.openSession(link.sessionId) : deps.openModuleUri(uri)
+    const opening = link ? openSessionLink(link.sessionId) : deps.openModuleUri(uri)
     void opening.catch((cause: unknown) => {
       deps.showToast({ message: `Open failed for ${link?.sessionId ?? uri}: ${errorMessage(cause)}`, variant: "error" })
     })

@@ -55,6 +55,9 @@ export interface ViewerComposerHost extends ComposerSuggestions {
   readonly attachSlot: ComposerAttachSlot
 }
 
+/** The one owner of a viewer's attachments, because its composer shows one draft. */
+const DRAFT_OWNER = "viewer"
+
 const NO_MESSAGING: ChildMessaging = { admits: () => false, shown: () => false, send: async () => false }
 
 /** One viewer-local input owner, so mounting and popping nested viewers
@@ -86,8 +89,14 @@ export function createChildSessionViewerInput(deps: ViewerComposerHost & {
   let rewriting = false
   // The extmark styles resolve against the textarea's own syntax style.
   const promptSyntax = { resolveStyleId: (name: string) => prompt?.syntaxStyle?.resolveStyleId(name) }
-  // One viewer composer shows one draft, so its attachments have one owner.
-  const attachments = createPromptAttachments(() => promptSyntax, () => undefined, deps.clipboard, { onChange: edited, onReady: edited, report: deps.report })
+  const attachments = createPromptAttachments(() => promptSyntax, () => DRAFT_OWNER, deps.clipboard, {
+    onChange: edited, onReady: edited, report: deps.report,
+    // The composer hid while the image loaded, and the draft outlives it.
+    onBackgroundSettled(_owner, marker, result) {
+      if (typeof result === "string") writeDraft(draftText().replace(marker, () => result))
+      else attachments.restore([...attachments.serialize(draftText()), result])
+    },
+  })
   const draftText = (): string => prompt?.plainText ?? untrack(text)
   function writeDraft(value: string): void {
     if (!prompt) { setText(value); return }
@@ -109,9 +118,8 @@ export function createChildSessionViewerInput(deps: ViewerComposerHost & {
   function returnDraft(): void {
     if (!finished || submitting) return
     const value = draftText()
-    const id = messaging.sessionId?.()
-    if (value.length > 0 && id && messaging.returnToParent) {
-      messaging.returnToParent(id, attachments.toSubmission(value))
+    if (value.length > 0 && messaging.returnDraft) {
+      messaging.returnDraft(attachments.toSubmission(value))
       writeDraft("")
       attachments.clear()
     }
@@ -127,14 +135,15 @@ export function createChildSessionViewerInput(deps: ViewerComposerHost & {
   /** Waits for the images this message names to load, as the chat composer
    *  does, and never sends a message whose image failed. */
   async function sendMessage(raw: string, value: string): Promise<boolean> {
-    if (!attachments.hasPending(value, undefined)) return messaging.send(attachments.toSubmission(value))
-    const input = await attachments.prepareSubmission(value, undefined)
+    const to = messaging.sessionId?.()
+    if (!attachments.hasPending(value, DRAFT_OWNER)) return messaging.send(attachments.toSubmission(value), to)
+    const input = await attachments.prepareSubmission(value, DRAFT_OWNER)
     if (!input) return false
     if (draftText() !== raw) {
       deps.report("The message changed while an image was loading. Press Enter to send.")
       return false
     }
-    return messaging.send(input)
+    return messaging.send(input, to)
   }
   function submit(): void {
     if (!messaging.admits()) return
@@ -206,7 +215,7 @@ export function createChildSessionViewerInput(deps: ViewerComposerHost & {
         return
       }
       if (event.name === "v" && (event.ctrl || event.super)) {
-        void attachments.pasteFromClipboard(undefined).then((pasted) => { if (pasted) edited() })
+        void attachments.pasteFromClipboard(DRAFT_OWNER).then((pasted) => { if (pasted) edited() })
         return
       }
       if (event.name === "up" && prompt && handleComposerUp(prompt, event, {
@@ -225,7 +234,7 @@ export function createChildSessionViewerInput(deps: ViewerComposerHost & {
             }
             const { input } = recalled
             if (finished || sessionId !== messaging.sessionId?.()) {
-              if (sessionId) owner.returnToParent?.(sessionId, input)
+              owner.returnDraft?.(input)
               return
             }
             const current = draftText()
@@ -272,7 +281,7 @@ export interface ChildSessionViewerProps extends Omit<ChildSessionBodyProps,
   showToast: (opts: { message: string; variant: "info" | "warning" | "error" | "success"; duration?: number }) => void
   /** The readings that the person chose for the header, for this child. */
   readingsOf: HeaderDisplay["readingsOf"]
-  returnDraft?: (sourceSessionId: string, input: import("../../infra/substrate/events/chat-input.js").ChatInputLike) => void
+  returnDraft?: ChildMessaging["returnDraft"]
   inputReady?: Accessor<boolean>
 }
 
@@ -345,9 +354,9 @@ export function ChildSessionViewer(props: ChildSessionViewerProps) {
     <ChildSessionBody {...props} recalledSubmissions={props.submissions.recalled()} agentKind="subagent" surface={surface} width={contentWidth()} height={height()}
       messaging={{ admits: messageable, shown: messageable, send, sessionId: () => props.sessionId,
         ready: props.inputReady,
-        returnToParent: props.returnDraft ? (id, input) => {
-          props.returnDraft?.(id, input)
-          props.showToast({ message: "This subagent finished. Your unsent draft is in the parent chat's composer.", variant: "info" })
+        returnDraft: props.returnDraft ? (input) => {
+          props.returnDraft?.(input)
+          props.showToast({ message: "This subagent finished. Your unsent draft is in the chat's composer.", variant: "info" })
         } : undefined,
         recall }}
       placeholder="Message this subagent"

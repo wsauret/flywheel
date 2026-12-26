@@ -6,6 +6,7 @@ import type { LaunchState } from "../../../../src/infra/update/distribution/laun
 import { leaveTerminal, setRendererHandoff } from "../../../../src/tui/terminal/exit.js"
 import { createDraftCache } from "../../../../src/tui/components/composer/create-draft-cache.js"
 import { createLaunchState } from "../../../../src/tui/hooks/create-launch-state.js"
+import type { SessionRoute } from "../../../../src/protocol/client/session/held-session-details.js"
 import type { TabInfo } from "../../../../src/tui/hooks/create-tabs.js"
 import type { TranscriptLayoutSlot } from "../../../../src/tui/transcript/output-window/output-window-scroll.js"
 import { catalogRow } from "../../../helpers/session-catalog.js"
@@ -56,7 +57,11 @@ function fixture(handed: LaunchState | undefined) {
       return slot
     },
     overlay: { route: () => route },
-    resolveSessionRoute: async (sessionId: string) => ({ root: catalogRow(sessionId, sessionId), children: [] }),
+    // The child belongs to a chat that is not in front, as a forked chat's cards show.
+    resolveSessionRoute: async (sessionId: string): Promise<SessionRoute> => sessionId === "child"
+      ? { root: catalogRow("source", "source"), children: [{ id: "outer", kind: "subagent" }, { id: "child", kind: "subagent" }] }
+      : { root: catalogRow(sessionId, sessionId), children: [] },
+    openChild: async ({ id }: { readonly id: string }) => { events.push(`open child ${id}`) },
     activateSessionById: async (sessionId: string) => {
       events.push(`activate ${sessionId}`)
       setForeground(sessionId)
@@ -124,7 +129,7 @@ describe("the terminal's place", () => {
     })
   })
 
-  it("seeds local state immediately and restores tabs and the child once the first catalog arrives", async () => {
+  it("seeds local state immediately and restores tabs, the chat in front, and the child over it once the first catalog arrives", async () => {
     await createRoot(async (dispose) => {
       const { deps, events, setCatalogReady, slots, disclosed } = fixture(HANDED)
       setCatalogReady(false)
@@ -141,11 +146,21 @@ describe("the terminal's place", () => {
       expect(events).toEqual([])
       setCatalogReady(true)
       await restoring
-      expect(events).toEqual(["open a", "open b", "activate child"])
+      const restored = ["open a", "open b", "activate b", "open child outer", "open child child"]
+      expect(events).toEqual(restored)
       setCatalogReady(false)
       setCatalogReady(true)
       await Promise.resolve()
-      expect(events).toHaveLength(3)
+      expect(events).toEqual(restored)
+      dispose()
+    })
+  })
+
+  it("opens no further saved view once the person went to another chat", async () => {
+    await createRoot(async (dispose) => {
+      const { deps, events, setForeground } = fixture({ ...HANDED, modal: { kind: "child", sessionId: "child" } })
+      await createLaunchState({ ...deps, openChild: async ({ id }) => { events.push(`open child ${id}`); setForeground("a") } }).restore()
+      expect(events).toEqual(["open a", "open b", "activate b", "open child outer"])
       dispose()
     })
   })
@@ -176,13 +191,22 @@ describe("the terminal's place", () => {
     })
   })
 
-  it("restores a module's route through its registered reader rather than a session alias", async () => {
+  it("restores the chat in front and says so when the child over it is gone", async () => {
     await createRoot(async (dispose) => {
-      const opened: string[] = []
+      const { deps, events } = fixture(HANDED)
+      const restoring = createLaunchState({ ...deps, resolveSessionRoute: async (id) => id === "child" ? undefined : deps.resolveSessionRoute(id) }).restore()
+      await expect(restoring).rejects.toThrow("Session child no longer exists")
+      expect(events).toEqual(["open a", "open b", "activate b"])
+      dispose()
+    })
+  })
+
+  it("restores a module's route over the chat in front, through its registered reader rather than a session alias", async () => {
+    await createRoot(async (dispose) => {
       const modal: LaunchState["modal"] = { kind: "module", moduleId: "workflows", route: { workflowId: "workflow", agentNodeId: "lanes:1:probe", follow: true } }
-      const { deps } = fixture({ ...HANDED, modal })
-      await createLaunchState({ ...deps, restoreModule: async (route) => { opened.push(JSON.stringify(route)); return true } }).restore()
-      expect(opened).toEqual([JSON.stringify(modal)])
+      const { deps, events } = fixture({ ...HANDED, modal })
+      await createLaunchState({ ...deps, restoreModule: async (route) => { events.push(JSON.stringify(route)); return true } }).restore()
+      expect(events).toEqual(["open a", "open b", "activate b", JSON.stringify(modal)])
       dispose()
     })
   })
@@ -191,7 +215,7 @@ describe("the terminal's place", () => {
     await createRoot(async (dispose) => {
       const { deps, events } = fixture(HANDED)
       await createLaunchState({ ...deps, activateSessionById: async (sessionId) => { events.push(`activate ${sessionId}`) } }).restore()
-      expect(events).toEqual(["open a", "open b", "activate child", "start chat"])
+      expect(events).toEqual(["open a", "open b", "activate b", "start chat"])
       dispose()
     })
   })
@@ -328,7 +352,7 @@ describe("the terminal's place", () => {
     await createRoot(async (dispose) => {
       const { deps, events } = fixture(HANDED)
       await createLaunchState({ ...deps, activateSessionById: async (sessionId) => { events.push(`activate ${sessionId}`); dispose() } }).restore()
-      expect(events).toEqual(["open a", "open b", "activate child"])
+      expect(events).toEqual(["open a", "open b", "activate b"])
     })
   })
 

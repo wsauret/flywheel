@@ -9,11 +9,22 @@ const chatRow = (id: string, title: string): SessionCatalogRow => ({
   id, kind: "chat", title, shortTitle: title, lifecycleState: "inactive", activity: "idle", inputMode: { kind: "chat" },
   createdAt: "2026-01-01T00:00:00.000Z", lastUpdated: "2026-01-01T00:00:00.000Z", notices: [], executionCwd: "/project", totalsLoading: true,
 })
-const childRow: ChildSessionRow = {
+const childRow: Extract<ChildSessionRow, { readonly kind: "subagent" }> = {
   id: "child", kind: "subagent", title: "Review agent", shortTitle: "Review agent", lifecycleState: "active", activity: "idle",
   inputMode: { kind: "message" }, admittedActions: ["session.send"], createdAt: "2026-01-01T00:00:00.000Z", lastUpdated: "2026-01-01T00:00:00.000Z",
   parentSessionId: "chat", notices: [], executionCwd: "/project", totalsLoading: true,
 }
+/** A child of `chat`, a child that it started in turn, and an agent of the workflow `run` that `chat` launched. */
+const childRows = new Map<string, ChildSessionRow>([
+  ["child", childRow],
+  ["nested", { ...childRow, id: "nested", title: "Nested agent", shortTitle: "Nested agent", parentSessionId: "child" }],
+  ["member", { ...childRow, id: "member", title: "Draft", shortTitle: "Draft", kind: "workflow-agent", admittedActions: ["session.send"], workflowMembership: { kind: "attempt", workflowId: "run", attemptId: "draft" } }],
+])
+
+/** The session activations and releases the page dispatched, in order. */
+export const claims = (dispatched: readonly FrontendMutation[]) => dispatched
+  .filter((command) => command.type === "session.activate" || command.type === "session.release")
+  .map(({ type, sessionId }) => `${type} ${sessionId}`)
 
 /** What one tail read of a session's transcript answers. */
 export interface TailRead {
@@ -21,9 +32,10 @@ export interface TailRead {
   readonly hasBefore: boolean
 }
 
-/** A runtime with listed chats and one child. `detail` answers each child
- *  detail read, `unreadable` names the sessions whose detail read fails,
- *  `open` answers each `chat.open`, `created` holds every
+/** A runtime with listed chats, one child, a child of that child, and
+ *  one workflow agent.
+ *  `detail` answers each detail read of the first child, `unreadable` names the sessions whose detail read fails,
+ *  `open` answers each `chat.open`, `catalog` holds every catalog read, `created` holds every
  *  catalog read after the first and every detail read of a created chat,
  *  `remove` answers each `session.delete`, and `tail` answers each tail
  *  read of a session's transcript. A `session.close` removes its chat. */
@@ -33,6 +45,7 @@ export function navigationConnection(options: {
   readonly detail?: () => Promise<"row" | "missing">
   readonly unreadable?: readonly string[]
   readonly open?: () => Promise<void>
+  readonly catalog?: () => Promise<void>
   readonly created?: () => Promise<void>
   readonly remove?: () => Promise<{ readonly ok: false; readonly error: string } | void>
 }) {
@@ -51,6 +64,7 @@ export function navigationConnection(options: {
   const query = runtimeQuery({
     snapshot: async () => {
       snapshots += 1
+      await options.catalog?.()
       if (snapshots > 1) await options.created?.()
       return {
         rows: rows.filter((row) => !metadataUnreadable.has(row.id)), activeRuntimeCount: 0,
@@ -63,8 +77,8 @@ export function navigationConnection(options: {
       const views = await Promise.all(request.sessionIds.map(async (sessionId) => {
         if (sessionId.startsWith("new-")) await options.created?.()
         if (options.unreadable?.includes(sessionId)) throw new Error("the read timed out")
-        const known = sessionId === "child" ? await (options.detail?.() ?? Promise.resolve("row")) : "missing"
-        const row = sessionId === "child" && known === "row" ? childRow : rows.find((candidate) => candidate.id === sessionId)
+        const known = sessionId === "child" ? await (options.detail?.() ?? Promise.resolve("row")) : "row"
+        const row = known === "row" ? childRows.get(sessionId) ?? rows.find((candidate) => candidate.id === sessionId) : undefined
         return { sessionId, view: row ? detailView(row) : null }
       }))
       return { snapshotPosition: 0, views }

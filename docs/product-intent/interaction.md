@@ -146,6 +146,10 @@ Message, interrupt, resume, and stop calls name their action and the name or sho
 
 In the terminal, a subagent's card opens its child's ordinary transcript in a nested viewer, and Close or Escape returns to the preceding view without interrupting work. On the web client it selects the child and keeps the parent's navigation, and Escape in its composer interrupts that subagent (PI-INTERACTION-116).
 
+## PI-INTERACTION-262: A view returns to where the person opened it
+
+On every client, a subagent or workflow that a person opens from a card, a transcript row, or a link opens over the view in front, whichever chat started it. Escape or Back returns to that view, and the next message goes to the chat the person came from. This also holds after the terminal restarts, or the web page reloads, with the view open. A run opened from a chat's preview opens over that chat. One opened from a notification, a search hit, or the background list opens over the chat that started it.
+
 ## PI-INTERACTION-155: A card header stays on one line on a phone
 
 On a phone-width web client, a subagent's or workflow's card header stays on one line that never wraps, and its controls never take a row of their own. One ⋯ control stays at the end of the line, and the header's text fades out behind it. The control, a long press on the header, or a right-click opens a menu of the actions the card admits, each with what it does. A wider web client shows each control as its own button on the header line.
@@ -588,7 +592,7 @@ In the terminal, Escape in a workflow's views goes back one level and never inte
 
 ## PI-INTERACTION-051: A workflow shows its whole plan on its card
 
-In the terminal and on the web client, the parent chat shows every workflow it launched as a card in its transcript. A workflow has no transcript of its own, so its card alone shows its plan and progress. Each agent opens in an agent view. Opening the card from its header, the background list, or a link shows it full-size over its chat, with no composer. On a phone, the full-size card is the workflow's screen. The card's height is final from its first frame. Only run progress and the person's choices change it; width does not.
+In the terminal and on the web client, the parent chat shows every workflow it launched as a card in its transcript. A workflow has no transcript of its own, so its card alone shows its plan and progress. Each agent opens in an agent view. Opening the card from its header, the background list, or a link shows it full-size, with no composer. On a phone, the full-size card is the workflow's screen. The card's height is final from its first frame. Only run progress and the person's choices change it; width does not.
 
 ## PI-INTERACTION-161: A workflow card names each phase and round of its plan
 
@@ -712,7 +716,7 @@ When the parent or the runtime interrupts a child, every reply wait on that chil
 
 ## PI-INTERACTION-138: A child reads no input after its handoff starts
 
-A subagent or workflow agent ends its session once its handoff is admitted and its changes are in its directory. After that it reads no input and makes no tool call or model request, except to rewrite an invalid handoff. Its unread words stay in the parent transcript. They return only to the sending window's open parent composer, after any draft and a blank line. The finished subagent viewer hides its composer and says where those words are kept. A refused send keeps its draft. An unsent draft moves to the parent composer once its pending send settles.
+A subagent or workflow agent ends its session once its handoff is admitted and its changes are in its directory. It then reads no input and makes no tool call or model request, except to rewrite an invalid handoff. Its unread words stay in the parent transcript. They return only to the sending window's open parent composer, after any draft and a blank line. The finished subagent viewer hides its composer and says where they are kept. A refused send keeps its draft. An unsent draft moves to the chat that the view returns to, once a pending send settles.
 
 ## PI-INTERACTION-052: Desktop notifications page the person when a session asks or stops
 

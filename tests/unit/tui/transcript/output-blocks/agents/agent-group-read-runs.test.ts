@@ -299,7 +299,7 @@ describe("AgentGroupBlock read runs", () => {
   it("draws Resume and Cancel on the header of an interrupted card whose row the shell already holds", async () => {
     const row = workflowDetail({ workflowId: "workflow-session", admittedActions: ["workflow.resume", "workflow.stop", "workflow.delete"] })
     const processControls: RowProcessControls = { status: () => undefined, onDetach: () => {}, onStop: () => {}, onStopChild: () => {} }
-    const frame = await renderToolGroup(workflowCard("paused", cardOf(FANOUT.reviews, false, "interrupted")), { width: 100, cards: { row: () => row }, processControls })
+    const frame = await renderToolGroup(workflowCard("paused", cardOf(FANOUT.reviews, false, "interrupted")), { width: 100, navigateUri: () => {}, cards: { row: () => row }, processControls })
     expect(frame).toMatch(/Interrupted · 9m 31s\s+↗ Open\s+resume\s+cancel/)
     expect(frame).not.toContain("tokens")
   })
@@ -311,7 +311,7 @@ describe("AgentGroupBlock read runs", () => {
     const source = workflowCard(status, cardOf(FANOUT.reviews, status === "error", "interrupted"))
     if (status === "error") expect(await renderToolGroup(source, { width: 100, cards: { row: () => row }, processControls })).toMatch(/resume\s+cancel/)
     const refuse = (): never => { throw new Error("The copy read its run") }
-    const drawn = (block: AgentGroupBlockType) => renderToolGroup(block, { width: 100, cards: { row: refuse, view: refuse, live: refuse, hold: refuse, follow: refuse }, processControls })
+    const drawn = (block: AgentGroupBlockType) => renderToolGroup(block, { width: 100, navigateUri: () => {}, cards: { row: refuse, view: refuse, live: refuse, hold: refuse, follow: refuse }, processControls })
     const copy = await drawn({ ...source, copied: true })
     expect(copy).toContain("10/24 done")
     expect(copy).toContain("↗ Open")
@@ -447,19 +447,19 @@ describe("AgentGroupBlock read runs", () => {
   it("opens the agent of a phase of one agent from its line on the inline card", async () => {
     const opened: unknown[] = []
     const openAgent: WorkflowCards["openAgent"] = (sessionId, agent) => opened.push([sessionId, agent])
-    const runs: string[] = []
-    const options = { width: 100, openAgent, cards: { openRun: (workflowId: string) => { runs.push(workflowId) } } }
+    const navigated: string[] = []
+    const options = { width: 100, openAgent, navigateUri: (uri: string) => navigated.push(uri) }
     const block = workflowCard("active", cardOf(FANOUT.scout, false))
     const rows = (await renderToolGroup(block, options)).split("\n")
     const y = rows.findIndex((line) => line.includes("● scout"))
     await renderToolGroup(block, { ...options, click: { x: rows[y]!.indexOf("● scout") + 3, y } })
     expect(opened).toEqual([["workflow-session", { kind: "agent", agentNodeId: "scout", state: "running" }]])
-    expect(runs).toEqual([])
+    expect(navigated).toEqual([])
   })
 
   it("opens the workflow from its header's text and its drawn box, never from the blank space beside them", async () => {
-    const opened: unknown[] = []
-    const options = { width: 140, sessionId: "chat", cards: { openRun: (...target: readonly unknown[]) => { opened.push(target) } } }
+    const navigated: string[] = []
+    const options = { width: 140, navigateUri: (uri: string) => navigated.push(uri) }
     const block = workflowCard("active", cardOf(FANOUT.lanes, false))
     const rows = (await renderToolGroup(block, options)).split("\n")
     const top = rows.findIndex((line) => line.includes("╭"))
@@ -468,9 +468,9 @@ describe("AgentGroupBlock read runs", () => {
     for (const click of [{ x: rows[0]!.trimEnd().length + 2, y: 0 }, { x: corner + 2, y: top }, { x: corner + 2, y: top + 1 }]) {
       await renderToolGroup(block, { ...options, click })
     }
-    expect(opened).toEqual([])
+    expect(navigated).toEqual([])
     for (const click of [{ x: rows[0]!.indexOf("Fanout"), y: 0 }, { x: corner, y: top }]) await renderToolGroup(block, { ...options, click })
-    expect(opened).toEqual([["workflow-session", "chat"], ["workflow-session", "chat"]])
+    expect(navigated).toEqual(["flywheel://workflow/workflow-session", "flywheel://workflow/workflow-session"])
   })
 
   it("opens a failed child from its failure detail's glyphs, never from blank or clipped space after them", async () => {
@@ -497,16 +497,16 @@ describe("AgentGroupBlock read runs", () => {
   })
 
   it("right-aligns a narrow workflow card's controls line and opens it from the arrow, never from the blank before it", async () => {
-    const opened: string[] = []
-    const options = { width: 40, cards: { openRun: (workflowId: string) => { opened.push(workflowId) } } }
+    const navigated: string[] = []
+    const options = { width: 40, navigateUri: (uri: string) => navigated.push(uri) }
     const block = workflowCard("active", cardOf(FANOUT.lanes, false))
     const rows = (await renderToolGroup(block, options)).split("\n")
     const y = rows.findIndex((line) => /^ +↗$/.test(line))
     expect(rows[y]!.indexOf("↗")).toBe(39)
     for (const x of [29, 37, 38]) await renderToolGroup(block, { ...options, click: { x, y } })
-    expect(opened).toEqual([])
+    expect(navigated).toEqual([])
     await renderToolGroup(block, { ...options, click: { x: 39, y } })
-    expect(opened).toEqual(["workflow-session"])
+    expect(navigated).toEqual(["flywheel://workflow/workflow-session"])
   })
 
   it("keeps the current assignment visible on a linked error card", async () => {

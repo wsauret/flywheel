@@ -35,4 +35,20 @@ describe("useSessionModal open warning", () => {
     expect(toast).toHaveBeenCalledTimes(1)
     expect(toast).toHaveBeenCalledWith({ message: "Some details for this session couldn't be loaded", variant: "warning" })
   })
+
+  it("opens a view from the preview over the previewed chat, and not over a chat that stays in front when the open is refused", async () => {
+    for (const ok of [true, false]) await createRoot(async (dispose) => {
+      const steps: string[] = []
+      const selected = session({ id: "previewed" })
+      const { hook, modals } = createModal({ sessions: [selected], activateSession: async ({ id }) => { steps.push(id); return ok ? { ok } : { ok } } })
+      try {
+        hook.openSessionsModal()
+        hook.openFromPreview(selected, () => { steps.push(`view over ${modals.stack.length} modals`) })
+        await Bun.sleep(0)
+        expect(steps).toEqual(ok ? ["previewed", "view over 0 modals"] : ["previewed"])
+      } finally {
+        dispose()
+      }
+    })
+  })
 })

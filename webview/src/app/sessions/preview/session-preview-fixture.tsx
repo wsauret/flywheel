@@ -11,9 +11,10 @@ import { fakeClient, fakeClientActions, fakePanelSettings, fakeSessionSummary, f
 import { SessionList } from "../session-list.js"
 import { SessionsSheet } from "../sessions-sheet.js"
 import { useSessionActions } from "../session-actions.js"
+import type { ClientViewState } from "../../../client/session/view-state.js"
 import { createResidentHolds } from "../../../client/session/residents/session-holds.js"
 
-export function mountPreview(row: SessionRow, withTabs = false, fromSheet = false) {
+export function mountPreview(row: SessionRow, withTabs = false, fromSheet = false, frame: Partial<ClientViewState> = {}) {
   return createRoot((dispose) => {
     const lanes = fakeLanes()
     const reads: RuntimeQuery[] = []
@@ -44,6 +45,7 @@ export function mountPreview(row: SessionRow, withTabs = false, fromSheet = fals
     const [sessions, setSessions] = createSignal(["front", row.id].map((id) => fakeSessionSummary({ id, title: id, subtitle: `About ${id}`, kind: "chat" })))
     const view = fakeViewState({
       sessionId: "front",
+      ...frame,
       settings: fakePanelSettings(),
       subscribeStatus(id, listener) {
         if (id !== row.id) throw new Error(id)
@@ -57,7 +59,7 @@ export function mountPreview(row: SessionRow, withTabs = false, fromSheet = fals
     const holds = createResidentHolds({
       connection,
       initialPlaces: withTabs ? ids() : [],
-      selected: () => current, created: () => false, passiveDetails: () => [],
+      selected: () => current, chatInFront: () => current, created: () => false, passiveDetails: () => [],
       listed: () => true, known: () => true, rowOf: () => undefined, focusReady: async () => {},
       residents: {
         ids, awake: ids, evict() {}, onAwakeChange: () => () => {},

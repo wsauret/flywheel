@@ -5,17 +5,12 @@ import type { FrontendMutation, FrontendOutputBlock } from "../../../../../src/p
 import { createRuntimeSession } from "../session.js"
 import { settle } from "../../../test-support/session-connection-fixture.js"
 import { createSessionNavigation, type SessionNavigationDeps } from "./session-navigation.js"
-import { navigationConnection, type TailRead } from "./session-navigation-fixture.js"
+import { claims, navigationConnection, type TailRead } from "./session-navigation-fixture.js"
 import { createViewProjection } from "../view-state.js"
 import { RuntimeLaneLost } from "../../../../../src/protocol/client/runtime/connection-failures.js"
 
 /** A tap that leaves the open session moves to its destination at once, and
  *  the destination shows that it is opening until its content can show. */
-
-/** The session activations and releases the page dispatched, in order. */
-const claims = (dispatched: readonly FrontendMutation[]) => dispatched
-  .filter((command) => command.type === "session.activate" || command.type === "session.release")
-  .map(({ type, sessionId }) => `${type} ${sessionId}`)
 
 type Send = Extract<FrontendMutation, { type: "session.send" }>
 /** The words of a dispatched message, whichever input shape carries them. */

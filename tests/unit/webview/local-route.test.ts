@@ -10,6 +10,10 @@ import { importBuiltModule } from "../../../webview/src/test-support/import-buil
 import { fileURLToPath } from "node:url"
 import { headlessClient } from "../../../webview/src/session-host-loader-fixture.js"
 import { selectionConnection } from "../../../webview/src/client/session/session-selection-fixture.js"
+import { createHistoryPlaces } from "../../../webview/src/client/session/navigation/history-place.js"
+import { createRuntimeSession } from "../../../webview/src/client/session/session.js"
+import { createViewProjection, summaryOf } from "../../../webview/src/client/session/view-state.js"
+import { navigationConnection } from "../../../webview/src/client/session/navigation/session-navigation-fixture.js"
 import { settle } from "../../../webview/src/test-support/session-connection-fixture.js"
 import type { ComposerCheckpoint } from "../../../webview/src/client/input/input-reload-checkpoint.js"
 import type { HistoryEntryState } from "../../../webview/src/app/screens/screen-stack.js"
@@ -144,6 +148,11 @@ function memoryTab(initialPath: string, state: HistoryEntryState | null = null) 
   let index = 0
   const listeners = new Set<(event: { readonly state: unknown }) => void>()
   const at = () => entries[index]!
+  const jump = (delta: number) => {
+    if (entries[index + delta] === undefined) return
+    index += delta
+    for (const listener of listeners) listener({ state: at().state })
+  }
   const history = {
     get state() { return at().state },
     pushState(next: HistoryEntryState, _unused: string, url?: string | URL | null) { const path = typeof url === "string" ? url : at().path; entries.splice(++index, entries.length, { state: next, path }) },
@@ -153,13 +162,11 @@ function memoryTab(initialPath: string, state: HistoryEntryState | null = null) 
     get state() { return at().state },
     pushState: (next) => history.pushState(next, ""),
     replaceState: (next) => history.replaceState(next, ""),
-    back() { if (index > 0) { index -= 1; for (const listener of listeners) listener({ state: at().state }) } },
+    back: () => jump(-1),
     addPopStateListener: (listener) => listeners.add(listener),
     removePopStateListener: (listener) => listeners.delete(listener),
   }
-  return { history, port, location: { get pathname() { return at().path } }, listeners, entries: () => entries.length,
-    forward() { if (index + 1 < entries.length) { index += 1; for (const listener of listeners) listener({ state: at().state }) } },
-  }
+  return { history, port, location: { get pathname() { return at().path } }, listeners, entries: () => entries.length, jump, forward: () => jump(1) }
 }
 
 const usage = { totalCost: 0, totalBilledCost: 0, priceUnavailable: false, totalInputTokens: 0, totalOutputTokens: 0 }
@@ -169,8 +176,10 @@ const detail: WorkflowReading["detail"] = {
   auth: null, readability: "readable", admittedActions: [], totals: usage, policyUsage: usage,
   attribution: "available", durationMs: 0, streamingStartedAt: null, activeIntervals: [], totalsLoading: false,
 }
-const attempts = [{ id: "agent", definitionId: "agent", briefId: "agent", name: "Agent", status: "running", sessionId: "member" }] as const satisfies readonly FrontendAttempt[]
-const plain = (): WorkflowReading => ({ detail, view: { attemptsStatus: "loaded", state: "running", attempts, tree: plainAgentTree(attempts) }, live: [] })
+const plain = (id = "agent"): WorkflowReading => {
+  const attempts: readonly FrontendAttempt[] = [{ id, definitionId: id, briefId: id, name: "Agent", status: "running", sessionId: "member" }]
+  return { detail, view: { attemptsStatus: "loaded", state: "running", attempts, tree: plainAgentTree(attempts) }, live: [] }
+}
 
 /** One item that moves from its draft agent to its review agent. */
 function item(later: boolean): WorkflowReading {
@@ -208,11 +217,98 @@ function mountPage(tab: ReturnType<typeof memoryTab>, initial: string | undefine
       if (id === undefined) return undefined
       const attemptId = members.get(id)
       return attemptId === undefined ? { id } : { id, workflowMembership: { kind: "attempt", workflowId: "run", attemptId } }
-    }, reading)
+    }, reading, () => undefined)
     if (initial !== undefined) address.follow(initial)
     return { dispose, agents, selected, select, setReading }
   })
 }
+
+/** The page over a real session, as the local host and the mount compose
+ *  them. The workflow's reading arrives only when a test sets it. */
+function loadPage(tab: ReturnType<typeof memoryTab>, connection: ReturnType<typeof navigationConnection>["connection"]) {
+  return createRoot((dispose) => {
+    const places = createHistoryPlaces(tab.history, undefined)
+    const address = createAddressFollower(tab)
+    const initialSessionId = sessionFromPath(tab.location.pathname)
+    const session = createRuntimeSession({ connection, recordedWayBack: places.recorded, ...(initialSessionId === undefined ? {} : { initialSessionId }) })
+    const project = createViewProjection()
+    const [frame, setFrame] = createSignal(project(session))
+    const [reading, setReading] = createSignal<WorkflowReading>({ detail: undefined, view: undefined, live: [] })
+    const popped = () => { const id = address.popped(); if (id !== undefined) void session.select(id) }
+    tab.listeners.add(popped)
+    const agents = createWorkflowNavigation({ reading, selected: () => frame().sessionId, select: (id, link) => { void session.select(id, link) } }, tab.port)
+    createWorkflowAgentAdoption(agents, () => summaryOf(frame(), frame().sessionId), reading, () => session.destination.openedFrom?.[0])
+    const stops = [session.onChange(() => setFrame(project(session))), session.onChange(() => address.follow(session.sessionId)), session.onChange(() => places.keep(session))]
+    return {
+      session, agents, setReading,
+      place: () => { const { sessionId, parentSessionId } = project(session); return [sessionId, parentSessionId] },
+      dispose() { for (const stop of stops) stop(); tab.listeners.delete(popped); dispose(); session.dispose() },
+    }
+  })
+}
+
+describe("Back from a child that a forked chat's card opened on the local browser page", () => {
+  test("returns view by view to the fork, and Forward to the children, also after a reload", async () => {
+    const tab = memoryTab("/")
+    const { connection } = navigationConnection({ rows: ["chat", "fork"] })
+    let page = loadPage(tab, connection)
+    try {
+      await settle()
+      await page.session.select("fork")
+      await page.session.select("child", { label: "Review agent", parentSessionId: "fork" })
+      await page.session.select("nested", { label: "Nested agent", parentSessionId: "child" })
+      await settle()
+      page.dispose()
+      page = loadPage(tab, connection)
+      await settle()
+      await settle()
+      expect(page.place()).toEqual(["nested", "child"])
+      tab.port.back()
+      await settle()
+      expect(page.place()).toEqual(["child", "fork"])
+      tab.port.back()
+      await settle()
+      expect(page.place()).toEqual(["fork", undefined])
+      tab.forward()
+      await settle()
+      expect(page.place()).toEqual(["child", "fork"])
+      // Another chat's own card of the child has its own way back.
+      await page.session.select("chat")
+      await page.session.select("child", { label: "Review agent", parentSessionId: "chat" })
+      await settle()
+      expect(page.place()).toEqual(["child", "chat"])
+    } finally { page.dispose() }
+  })
+
+  test("returns view by view to the fork from a workflow agent that its link opened, when the page reloads as soon as its workflow is read", async () => {
+    const tab = memoryTab("/")
+    const { connection } = navigationConnection({ rows: ["chat", "fork"] })
+    let page = loadPage(tab, connection)
+    try {
+      await settle()
+      await page.session.select("fork")
+      await page.session.select("child", { label: "Review agent", parentSessionId: "fork" })
+      await page.session.select("member", { label: "Draft", parentSessionId: "child" })
+      await settle()
+      expect(page.agents.place()).toBeUndefined()
+      page.setReading(plain("draft"))
+      expect(page.agents.place()).toMatchObject({ kind: "agent", chatSessionId: "child" })
+      page.dispose()
+      page = loadPage(tab, connection)
+      await settle()
+      await settle()
+      expect(page.agents.place()?.kind).toBe("agent")
+      expect(page.place()).toEqual(["member", "child"])
+      // A jump past the agent's entry reaches the one under it from a chat whose way back does not hold it.
+      await page.session.select("chat")
+      await settle()
+      tab.jump(-2)
+      await settle()
+      expect(page.agents.place()).toBeUndefined()
+      expect(page.place()).toEqual(["child", "fork"])
+    } finally { page.dispose() }
+  })
+})
 
 describe("Back from a workflow agent view on the local browser page", () => {
   test("preserves Back and Forward with the adoption effect and no host pop listener", () => {
@@ -223,7 +319,7 @@ describe("Back from a workflow agent view on the local browser page", () => {
       const agents = createWorkflowNavigation({ reading: () => reading, selected, select }, tab.port)
       createWorkflowAgentAdoption(agents, () => selected() === "chat" ? undefined : ({
         id: selected(), workflowMembership: { kind: "attempt", workflowId: "run", attemptId: "agent" },
-      }), () => reading)
+      }), () => reading, () => undefined)
       return { dispose, agents, selected }
     })
     try {

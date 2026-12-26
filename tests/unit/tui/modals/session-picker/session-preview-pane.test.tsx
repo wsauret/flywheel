@@ -83,7 +83,7 @@ describe("SessionPreviewPane", () => {
             return createComponent(SessionModal, {
               get result() { return catalog() }, cursor: 0, navigationRevision: 0, actions: [],
               appService: { query: ({ request }) => new Promise<HydratedOutputRange>((resolve, reject) => calls.push({ request, resolve, reject })), onLane: lanes.onLane },
-              onClose: () => {}, onRowClick: () => {}, filterQuery: "", inputPresentation: presentation,
+              onClose: () => {}, onRowClick: () => {}, onOpenFromPreview: () => {}, filterQuery: "", inputPresentation: presentation,
               inputPlaceholder: "Search", renaming: false, renamePresentation: () => presentation, statusView: () => undefined, chatMark: () => undefined, now: 0,
             })
           },
@@ -250,6 +250,45 @@ describe("SessionPreviewPane", () => {
       await rendered.renderOnce()
       expect(rendered.captureCharFrame()).toContain("Explorer")
       expect(rendered.captureCharFrame()).not.toContain("interrupt")
+    } finally {
+      rendered.renderer.destroy()
+    }
+  })
+
+  it("opens a card of the preview once the previewed chat is in front", async () => {
+    const [{ SessionModal }, { ThemeProvider }, { TickPoolProvider }, { NavigationProvider }] = await Promise.all([
+      import("../../../../../src/tui/modals/session-picker/session-modal.js"),
+      import("../../../../../src/tui/context/theme.js"),
+      import("../../../../../src/tui/context/tick-pool-context.js"),
+      import("../../../../../src/tui/context/navigation.js"),
+    ])
+    const selected = catalogSession({ id: "previewed" })
+    const card: AnyBlock = {
+      kind: "agentGroup", containerKind: "subagent", id: "child", toolUseId: "tool-7", status: "completed", label: "Explorer", description: "Trace", model: "model high",
+      totalToolCount: 1, duration: 7_000, children: [], timestamp: 1, linkUri: "flywheel://session/child",
+    }
+    const presentation = { value: "", cursor: 0, selection: null, preferredVisualColumn: null }
+    const steps: string[] = []
+    let bringInFront: (() => void) | undefined
+    const rendered = await testRender(() => <TickPoolProvider><ThemeProvider mode="dark"><NavigationProvider value={(uri) => { steps.push(uri) }}>
+      <SessionModal
+        result={{ rows: [{ kind: "session", id: "previewed", group: "Recent", lastActiveAt: 0, session: selected }], totalMatches: 1, capped: false, effectiveHighlightQuery: "", timeAgoWidth: 0, searchingMessages: false }}
+        cursor={0} navigationRevision={0} actions={[]} onClose={() => {}} onRowClick={() => {}}
+        onOpenFromPreview={(session, open) => { steps.push(session.id); bringInFront = open }}
+        appService={{ query: async ({ request }) => hydrateDerivedOutputRange({ ...indexOutputBlocks([card]), consistencyToken: "v1" }, request), onLane: fakeLanes().onLane }}
+        filterQuery="" inputPresentation={presentation} inputPlaceholder="Search" renaming={false} renamePresentation={() => presentation}
+        statusView={() => undefined} chatMark={() => undefined} now={0} />
+    </NavigationProvider></ThemeProvider></TickPoolProvider>, { width: 119, height: 40 })
+    try {
+      await rendered.renderOnce()
+      for (let i = 0; i < 6; i++) await Bun.sleep(30)
+      await rendered.renderOnce()
+      const lines = rendered.captureCharFrame().split("\n")
+      const y = lines.findIndex((line) => line.includes("Explorer"))
+      await rendered.mockMouse.click(lines[y]!.indexOf("Explorer") + 1, y)
+      expect(steps).toEqual(["previewed"])
+      bringInFront?.()
+      expect(steps).toEqual(["previewed", "flywheel://session/child"])
     } finally {
       rendered.renderer.destroy()
     }

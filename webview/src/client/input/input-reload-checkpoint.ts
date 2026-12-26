@@ -58,6 +58,9 @@ const InputReloadCheckpointSchema = Schema.Struct({
    *  Compatibility: last written by v0.1.6. */
   places: Schema.optional(Schema.Array(Schema.NonEmptyString)),
   composer: Schema.optional(ComposerCheckpointSchema),
+  /** The views that the composer's session was opened from, nearest first, for
+   *  a page that starts with no history. A page omits it when it knows none. */
+  openedFrom: Schema.optional(Schema.Array(Schema.NonEmptyString)),
   reading: Schema.optional(ReadingStateSchema),
   focus: Schema.optional(Focus),
   /** The messages on their way or waiting for the connection, which the

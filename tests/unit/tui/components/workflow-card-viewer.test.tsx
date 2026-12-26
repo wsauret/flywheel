@@ -41,7 +41,7 @@ async function renderCard(view: LoadedWorkflowView, row: { readonly admittedActi
       roleView={() => undefined}
       models={{ pendingLabel: () => undefined }} onOpenModels={(agentNodeId) => events.push(`models:${agentNodeId ?? ""}`)}
       appService={{ dispatch: runtimeDispatch({ "workflow.restart": async (command) => { dispatched.push(command); return { ok: true } } }) }}
-      title={(id) => id === "parent" ? "Fanout-fail" : undefined}
+      returnsTo={() => "Fanout-fail"}
       onClose={() => events.push("close")} onOpenAgent={(target) => events.push(target)} showToast={() => {}} confirmCancel={async () => true} {...props} />
   </TickPoolProvider></ThemeProvider>, { width, height: 36 })
   renders.push(render)
@@ -301,7 +301,7 @@ describe("workflow full-size card", () => {
   it("keeps a long way back whole while the header has room, and cuts the longer of it and the name first once the header is full, so a 60-column header keeps the state and the time beside Resume and Cancel", async () => {
     const paused = { ...mapRun(), state: "paused" as const }
     const chat = "Investigate the flaky login tests on the CI runners"
-    const wide = await renderCard(paused, { admittedActions: ["workflow.resume", "session.delete"] }, { title: () => chat }, 160)
+    const wide = await renderCard(paused, { admittedActions: ["workflow.resume", "session.delete"] }, { returnsTo: () => chat }, 160)
     expect(wide.frame()).toContain(`‹ ${chat}  ⚙ Probe each surface · Interrupted · 1m 20s`)
     wide.render.resize(100, 36)
     await wide.render.flush()

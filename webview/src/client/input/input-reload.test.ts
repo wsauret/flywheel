@@ -72,14 +72,14 @@ test("semantic focus survives an involuntary blur and follows explicit focus cha
   }
 })
 
-test("another mismatch before Composer mounts carries its unadopted input checkpoint forward, and the handed waiting message goes out again on the first lane", async () => {
+test("another mismatch before Composer mounts carries its unadopted input checkpoint and its way back forward, and the handed waiting message goes out again on the first lane", async () => {
   const names = ["document", "sessionStorage", "HTMLElement"] as const
   const previous = names.map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)] as const)
   Object.defineProperty(globalThis, "document", { configurable: true, value: { addEventListener() {}, removeEventListener() {} } })
   Object.defineProperty(globalThis, "sessionStorage", { configurable: true, value: { getItem: () => null, setItem() {}, removeItem() {} } })
   Object.defineProperty(globalThis, "HTMLElement", { configurable: true, value: Object })
   const waiting = [{ sessionId: "cold-chat", id: "submission-1", input: { text: "lost with the lane", submissionIds: ["submission-1"] }, timestamp: 5 }]
-  let saved: InputReloadCheckpoint = { version: 1, scope: "headless", composer: { sessionId: "cold-chat", active: { text: "not adopted yet", attachments: [] }, drafts: {}, questions: {} }, outbox: waiting }
+  let saved: InputReloadCheckpoint = { version: 1, scope: "headless", openedFrom: ["fork"], composer: { sessionId: "cold-chat", active: { text: "not adopted yet", attachments: [] }, drafts: {}, questions: {} }, outbox: waiting }
   let consumed = 0
   const committed = deferred()
   const connection = selectionConnection()
@@ -94,6 +94,7 @@ test("another mismatch before Composer mounts carries its unadopted input checkp
     headlessClient.mismatch()
     await committed.promise
     assert.equal(saved.composer?.active.text, "not adopted yet")
+    assert.deepEqual(saved.openedFrom, ["fork"])
     // The first lane sent the waiting message again under its identity, so
     // the runtime answered it and nothing waits for the next page.
     assert.deepEqual(connection.dispatched.filter((command) => command.type === "session.send"), [{ type: "session.send", sessionId: "cold-chat", input: waiting[0]!.input }])

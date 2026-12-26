@@ -9,7 +9,7 @@ import { testRender } from "../../../helpers/tui-render.js"
 import { runtimeQuery } from "../../../helpers/runtime-dispatch.js"
 import { ChildSessionViewer, createChildSessionViewerInput as createInput } from "../../../../src/tui/child-viewer/child-session-viewer.js"
 import { createTerminalChatSubmissions } from "../../../../src/tui/hooks/create-chat-submissions.js"
-import type { QueuedRecall } from "../../../../src/protocol/client/chat/chat-submissions.js"
+import { createChatSubmissions, type QueuedRecall } from "../../../../src/protocol/client/chat/chat-submissions.js"
 import { createComposerReturns } from "../../../../src/protocol/client/chat/composer-returns.js"
 import type { FrontendMutation } from "../../../../src/protocol/runtime/app-service-types.js"
 import { normalizeChatInput, type ChatInput, type ChatInputLike } from "../../../../src/infra/substrate/events/chat-input.js"
@@ -59,8 +59,7 @@ describe("child session viewer input owner", () => {
     const history: string[] = []
     const query = Promise.withResolvers<string>()
     const places = createChildViewerOpener({
-      viewerLayer: overlay.viewer, navigateUri: () => {}, showToast: () => {}, openModuleSession: async () => false,
-      client: { query: async () => { throw new Error("unexpected query") } },
+      viewerLayer: overlay.viewer, showToast: () => {}, openModuleSession: async () => false, chatInFront: () => "chat",
       dispatchCommand: async (text) => { dispatched.push(text); return text !== "/set" },
       composer: viewerComposer({
         history: { entries: () => history, add: (text) => { history.push(text) } },
@@ -68,8 +67,7 @@ describe("child session viewer input owner", () => {
       }),
       viewer: () => openerViewerProps(),
     })
-    places.openChild({ id: "child", kind: "subagent" })
-    await Bun.sleep(0)
+    await places.openChild({ id: "child", kind: "subagent" })
     const render = await testRender(() => <ThemeProvider mode="dark"><TickPoolProvider>
       <For each={overlay.viewer.stack}>{(entry) => <box position="absolute">{typeof entry.element === "function" ? entry.element() : entry.element}</box>}</For>
     </TickPoolProvider></ThemeProvider>, { width: 100, height: 32 })
@@ -212,7 +210,7 @@ describe("child session viewer input owner", () => {
     const reply = Promise.withResolvers<boolean>()
     const moved: string[] = []
     const input = await createChildSessionViewerInput({ onClose: () => {}, onSubmit: () => reply.promise })
-    input.bindMessaging({ admits: () => true, shown: () => true, sessionId: () => "child", send: () => reply.promise, returnToParent: (_id, value) => { moved.push(typeof value === "string" ? value : value.text) } })
+    input.bindMessaging({ admits: () => true, shown: () => true, sessionId: () => "child", send: () => reply.promise, returnDraft: (value) => { moved.push(typeof value === "string" ? value : value.text) } })
     input.onPaste("sent")
     input.submit()
     input.onPaste(" edits")
@@ -261,7 +259,7 @@ describe("child session viewer input owner", () => {
     await Bun.sleep(0)
     expect(input.text()).toBe(" newer")
     const moved: string[] = []
-    input.bindMessaging({ admits: () => true, shown: () => true, sessionId: () => "child", send: async () => true, returnToParent: (_id, value) => { moved.push(typeof value === "string" ? value : value.text) } })
+    input.bindMessaging({ admits: () => true, shown: () => true, sessionId: () => "child", send: async () => true, returnDraft: (value) => { moved.push(typeof value === "string" ? value : value.text) } })
     input.finish()
     expect(moved).toEqual([" newer"])
   })
@@ -396,7 +394,7 @@ describe("child session viewer input owner", () => {
     const moved: string[] = []
     const input = await createChildSessionViewerInput({ onClose: () => {}, onSubmit: async () => true })
     input.bindMessaging({ admits: () => true, shown: () => true, send: async () => true, sessionId: () => "child", recall: () => recalled.promise,
-      returnToParent: (_id, value) => { moved.push(typeof value === "string" ? value : value.text) } })
+      returnDraft: (value) => { moved.push(typeof value === "string" ? value : value.text) } })
     input.onKey({ name: "up" })
     input.finish()
     recalled.resolve({ kind: "input", input: { text: "recalled words" } })
@@ -470,10 +468,45 @@ describe("child session viewer input owner", () => {
       { marker: "[Image #2]", mediaType: "image/png", data: "cXVldWVk" },
     ] }])
   })
+  it("returns a finished viewer's draft to the chat that it opened over, whatever chat started the child and wherever the person is by then", async () => {
+    const overlay = createOverlayLayers()
+    const moved: unknown[] = []
+    const reply = Promise.withResolvers<{ ok: true }>()
+    const row = viewerSurface("subagent").summary()!
+    if (row.kind !== "subagent") throw new Error("expected a subagent row")
+    const [finished, setFinished] = createSignal(false)
+    let front = "fork"
+    const places = createChildViewerOpener({
+      viewerLayer: overlay.viewer, showToast: () => {}, openModuleSession: async () => false, dispatchCommand: async () => false, composer: viewerComposer(),
+      chatInFront: () => front, returnDraft: (chat, input) => { moved.push([chat, normalizeChatInput(input).text]) },
+      viewer: () => openerViewerProps({
+        createSurface: () => viewerSurface("subagent", { summary: () => ({ ...row, ...(finished() ? { runOutcome: "completed" as const } : {}) }) }),
+        submissions: createChatSubmissions({ lanes: { onLane: () => () => {} }, dispatch: () => reply.promise }),
+      }),
+    })
+    await places.openChild({ id: "child", kind: "subagent" })
+    const render = await testRender(() => <ThemeProvider mode="dark"><TickPoolProvider>
+      <For each={overlay.viewer.stack}>{(entry) => <box position="absolute">{typeof entry.element === "function" ? entry.element() : entry.element}</box>}</For>
+    </TickPoolProvider></ThemeProvider>, { width: 100, height: 32 })
+    renders.push(render)
+    await render.flush()
+    overlay.viewer.paste("sent")
+    overlay.viewer.input({ name: "return" })
+    overlay.viewer.paste(" and unsent")
+    setFinished(true)
+    await render.flush()
+    expect(moved).toEqual([])
+    // The send settles after the person closed the view and went to another chat.
+    overlay.viewer.input({ name: "escape" })
+    front = "other"
+    reply.resolve({ ok: true })
+    await Bun.sleep(1)
+    expect(moved).toEqual([["fork", " and unsent"]])
+  })
   it("returns a finished viewer's draft to the parent with its images", async () => {
     const moved: ChatInputLike[] = []
     const input = await createChildSessionViewerInput({ onClose: () => {}, onSubmit: async () => true })
-    input.bindMessaging({ admits: () => true, shown: () => true, sessionId: () => "child", send: async () => true, returnToParent: (_id, value) => { moved.push(value) } })
+    input.bindMessaging({ admits: () => true, shown: () => true, sessionId: () => "child", send: async () => true, returnDraft: (value) => { moved.push(value) } })
     input.onPaste("look ")
     input.onPaste("", imagePaste(Buffer.from("draft")))
     input.finish()

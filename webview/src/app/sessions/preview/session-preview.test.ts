@@ -17,11 +17,13 @@ function clickIn(mounted: ReturnType<typeof mountPreview>) {
 }
 
 test("tab moves leave the canonical list alone and closing a tab closes only at rest", () => {
-  const mounted = mountPreview(readyCatalogRow("away", "away"), true)
+  // The pane shows a child of another chat, opened from a card of this one.
+  const mounted = mountPreview(readyCatalogRow("away", "away"), true, false, { sessionId: "child", rootSessionId: "source", chatSessionId: "away" })
   const click = clickIn(mounted)
   const order = (key: string) => mounted.elements().flatMap((node) => node.properties[key] ?? [])
   try {
     assert.deepEqual(order("data-place"), ["front", "away"])
+    assert.deepEqual(mounted.elements().filter((node) => node.properties["aria-current"] === true).map((node) => node.properties["aria-label"]), ["Switch to away"])
     assert.deepEqual(order("data-session"), ["away", "front"])
     click("Move away up")
     assert.deepEqual(order("data-place"), ["away", "front"])

@@ -119,5 +119,9 @@ export function agentInput(reading: WorkflowReading, place: WorkflowPlace | unde
   if (place?.kind !== "agent") return undefined
   const historical = place.target.historySessionId !== undefined && place.target.historySessionId !== model?.sessionId
   const address = model && reading.view?.attemptsStatus === "loaded" ? workflowAgentAddress(reading.view, model, workflowCut(reading)) : undefined
-  return { placeholder: address?.placeholder ?? "This agent is read-only", wordsOnly: true, hidden: historical || address === undefined }
+  return {
+    placeholder: address?.placeholder ?? "This agent is read-only", wordsOnly: true, hidden: historical || address === undefined,
+    // A failed agent that runs again continues in its session, so the newest attempt decides.
+    finished: (sessionId: string) => reading.view?.attempts.findLast(attempt => attempt.sessionId === sessionId)?.status === "completed",
+  }
 }

@@ -52,6 +52,8 @@ export interface SessionModalHook {
   closeSessionsModal(): void
   selectModalItem(rowIndex: number): void
   openSessionRow(row: SelectablePickerRow): void
+  /** Opens the previewed session, then a view that the person opened from its preview over it. */
+  openFromPreview(session: SessionCatalogRow, open: () => void): void
   handleSessionFilter(query: string): void
   filterQuery: Accessor<string>
   renameState: Accessor<SessionRenameState | undefined>

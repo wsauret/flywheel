@@ -5,6 +5,7 @@ import { childCardFinal, workflowCardControls } from "../../../protocol/client/w
 import type { AgentGroupBlock as AgentGroupBlockModel } from "../../../infra/substrate/events/output-blocks.js"
 import { StyledText, bg as stBg, bold as stBold, fg as stFg, type MouseEvent, type TextChunk, type TextRenderable } from "@opentui/core"
 import { useRenderer } from "@opentui/solid"
+import { useNavigateUri } from "@tui/context/navigation.js"
 import { parseWorkflowLink } from "../../../protocol/client/session/session-links.js"
 import { workflowCard, workflowCardChoice, workflowCardCut, workflowCardHeaderParts, workflowCardNotice, workflowCardSettled, workflowPlanAbsence, workflowRunConfigurable, type WorkflowCardChoices, type WorkflowCardHeaderPart } from "../../../protocol/client/work/workflow/workflow-card.js"
 import { workflowOutline } from "../../../protocol/client/work/workflow/workflow-outline.js"
@@ -38,12 +39,11 @@ interface HeaderControl {
 interface AgentGroupBlockProps {
   block: AgentGroupBlockModel
   processControls?: RowProcessControls
-  /** The session whose transcript holds the card. */
-  sessionId?: string | undefined
 }
 
 export function WorkflowActivityBlock(props: AgentGroupBlockProps) {
   const { theme } = useTheme()
+  const navigateUri = useNavigateUri()
   const renderer = useRenderer()
   // Historical derived folds settle unresulted agent runs before they reach the
   // durable view, so an in-flight status here always means a live runner.
@@ -107,10 +107,10 @@ export function WorkflowActivityBlock(props: AgentGroupBlockProps) {
   const modelLabel = cards === undefined ? undefined : createWorkflowServingLabels(() => outline(), cards, { run: workflowRow, settings: cards.models })
   const workflowNotice = () => workflowCardNotice(workflowRow(), props.block, workflowCardModel())
   const onCardAction = (action: WorkflowCardAction): void => {
-    // An agent opens over this chat, so its Back returns here.
+    // An agent opens over this transcript, so its Back returns here.
     if (action.kind === "agent") {
       const id = workflowId()
-      if (id !== undefined) cards?.openAgent(id, action, props.sessionId)
+      if (id !== undefined) cards?.openAgent(id, action)
       return
     }
     if (action.kind === "configure") {
@@ -122,7 +122,7 @@ export function WorkflowActivityBlock(props: AgentGroupBlockProps) {
   }
   const planAbsence = () => workflowId() !== undefined ? workflowPlanAbsence(workflowRow(), { ...props.block, card: workflowCardModel() }) : undefined
   const openUri = () => workflowId() === undefined ? undefined : props.block.linkUri
-  const canOpen = () => openUri() !== undefined && cards !== undefined
+  const canOpen = () => openUri() !== undefined && navigateUri !== undefined
 
   const makeLabelChunks = (): TextChunk[] => {
     let text = stBold(stFg(groupAction.hovered() ? theme.textBright : theme.text)(props.block.label))
@@ -135,8 +135,8 @@ export function WorkflowActivityBlock(props: AgentGroupBlockProps) {
 
   // Cancel remains a separate target, and text selection wins over clicks.
   const groupAction = useUnifiedToggle(canOpen, () => {
-    const id = workflowId()
-    if (id !== undefined) cards?.openRun(id, props.sessionId)
+    const uri = openUri()
+    if (uri && navigateUri) navigateUri(uri)
   }, () => workflowCardModel() !== undefined, (event) => controlAt(event) !== undefined || hitsDrawnContent(event))
   const accentChunk = (text: string): TextChunk =>
     groupAction.hovered() ? stBold(stFg(theme.primaryBright)(text)) : stFg(theme.primary)(text)

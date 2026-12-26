@@ -1,6 +1,8 @@
 import { expect, test } from "bun:test"
 import type { FrontendEvent } from "../../../../src/protocol/runtime/app-service-types.js"
 import type { LoadedWorkflowView } from "../../../../src/protocol/session/workflow-view-protocol-types.js"
+import { navigationConnection } from "../../client/session/navigation/session-navigation-fixture.js"
+import { runtimeQuery } from "../../../../tests/helpers/runtime-dispatch.js"
 import { fakeRuntimeConnection } from "../../test-support/runtime-connection-fixture.js"
 import { fakeLanes, LANE_BREAK } from "../../../../tests/helpers/fake-lanes.js"
 import { plainAgentTree } from "../../../../tests/helpers/workflow-view.js"
@@ -165,6 +167,56 @@ test("a workflow that starts and moves while its chat is hidden is complete when
   } finally { chats.dispose() }
   expect(chats.keptRoles()).toEqual([])
   expect(listeners.size).toBe(0)
+})
+
+test("a run and its agent opened from a forked chat go back level by level to the view that each was opened from, also once the run's detail names another chat", async () => {
+  const { mountWorkflowPlaces } = await loadActivityFixture()
+  const { connection } = navigationConnection({ rows: ["chat", "fork"] })
+  const attempts: LoadedWorkflowView["attempts"] = [{ id: "draft", definitionId: "draft", briefId: "draft", name: "Draft", status: "completed", sessionId: "member" }]
+  const page = mountWorkflowPlaces({ ...connection, query: runtimeQuery({
+    workflowDetail: () => ({ snapshotPosition: 0, view: detail }),
+    workflowViewSnapshot: () => ({ snapshotPosition: 0, view: { attemptsStatus: "loaded", state: "completed", attempts, tree: plainAgentTree(attempts) } }),
+    workflowLiveSnapshot: () => ({ snapshotPosition: 0, view: { agents: [] } }),
+  }, connection.query) })
+  const { session, client } = page
+  const card = "flywheel://workflow/run"
+  const agent = `${card}#agent=draft`
+  try {
+    await settle()
+    await session.select("fork")
+    const fork = { sessionId: "fork", parentSessionId: undefined }
+    client.openUri(card)
+    await settle()
+    expect(page.over()).toBe("fork")
+    expect(page.place()).toEqual({ ...fork, card: true })
+    client.openUri(agent)
+    await settle()
+    expect(page.over()).toBe("fork")
+    expect(page.place()).toEqual({ sessionId: "member", parentSessionId: "fork", card: false })
+    client.back()
+    expect(page.place()).toEqual({ ...fork, card: true })
+    client.back()
+    expect(page.place()).toEqual({ ...fork, card: false })
+
+    // Over a subagent that the fork's card opened, with the run's detail already read.
+    await session.select("child", { label: "Review agent", parentSessionId: "fork" })
+    await settle()
+    for (const link of [card, agent]) {
+      client.openUri(link)
+      await settle()
+      expect(page.over()).toBe("child")
+      client.back()
+      expect(page.place()).toEqual({ sessionId: "child", parentSessionId: "fork", card: false })
+    }
+
+    // An agent's session that a link in the fork names has no level of its own yet.
+    await session.select("fork")
+    await session.select("member", { label: "Draft", parentSessionId: "fork" })
+    await settle()
+    expect(page.over()).toBe("fork")
+    client.back()
+    expect(page.place()).toEqual({ ...fork, card: false })
+  } finally { page.dispose() }
 })
 
 test("inline workflow menus keep admitted controls and dispatch the selected action or parent-call Cancel", async () => {

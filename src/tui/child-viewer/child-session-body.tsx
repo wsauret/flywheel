@@ -28,16 +28,21 @@ import type { ChatInput, ChatInputLike } from "../../infra/substrate/events/chat
 import type { QueuedRecallAnswer } from "../../protocol/client/chat/chat-submissions.js"
 import { useWrappedLineCount } from "../terminal/text.js"
 
-/** A hidden composer keeps its draft. Sending resolves true only after runtime acceptance. */
+/** A hidden composer keeps its draft. */
 export interface ChildMessaging {
   readonly ready?: () => boolean
   readonly admits: Accessor<boolean>
   readonly shown: Accessor<boolean>
-  send(input: ChatInput): Promise<boolean>
+  /** Sends to `to`, the session that the composer addressed when the person
+   *  sent, which a view that moves can leave while an image loads. Resolves
+   *  true only after runtime acceptance. */
+  send(input: ChatInput, to: string | undefined): Promise<boolean>
+  /** The session that the composer addresses now. */
   readonly sessionId?: Accessor<string | undefined>
   /** Without it, Up opens history. */
   recall?(): QueuedRecallAnswer
-  returnToParent?(sourceSessionId: string, input: ChatInputLike): void
+  /** Gives an unsent draft of a finished child to the chat that the view returns to. */
+  returnDraft?(input: ChatInputLike): void
 }
 
 /** The caller retains input across body mounts; the body binds output and messaging on mount. */

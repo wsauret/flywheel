@@ -2,6 +2,7 @@ import { type Accessor, createEffect, onCleanup } from "solid-js"
 import { errorMessage } from "../../infra/diagnostics/error-message.js"
 import { Log } from "../../infra/diagnostics/log.js"
 import { LAUNCH_STATE_VERSION, type LaunchState, type LaunchModalRoute } from "../../infra/update/distribution/launch-state.js"
+import type { ChildPlaces } from "../child-viewer/create-child-viewer-opener.js"
 import type { OverlayLayers } from "../components/modal-stack.js"
 import type { ComposerHandle } from "../components/composer/composer-types.js"
 import { setLaunchStateCapture } from "../terminal/exit.js"
@@ -37,6 +38,9 @@ interface LaunchStateDeps {
   readonly layout: (sessionId: string) => TranscriptLayoutSlot
   readonly overlay: Pick<OverlayLayers, "route">
   readonly activateSessionById: (sessionId: string) => Promise<void>
+  /** Opens a child over the view in front. */
+  readonly openChild: ChildPlaces["openChild"]
+  /** Opens a module's view over the view in front. */
   readonly restoreModule: (route: LaunchModalRoute) => Promise<boolean>
   readonly resolveSessionRoute: (sessionId: string) => Promise<SessionRoute | undefined>
   readonly reopen: { readonly sessions: () => void; readonly theme: () => void }
@@ -174,10 +178,7 @@ export function createLaunchState(deps: LaunchStateDeps): TerminalPlace {
     }
     let failure: { readonly cause: unknown } | undefined
     try {
-      const { modal } = handed
-      if (modal.kind === "child") await deps.activateSessionById(modal.sessionId)
-      else if (modal.kind === "module") await deps.restoreModule(modal)
-      else await deps.activateSessionById(handed.foreground)
+      await deps.activateSessionById(handed.foreground)
     } catch (cause) {
       failure = { cause }
     }
@@ -190,8 +191,26 @@ export function createLaunchState(deps: LaunchStateDeps): TerminalPlace {
     if (failure) throw failure.cause
     if (!opened) return
     const { modal } = handed
-    if (modal.kind === "sessions") deps.reopen.sessions()
-    else if (modal.kind === "theme") deps.reopen.theme()
+    switch (modal.kind) {
+      case "sessions": deps.reopen.sessions(); return
+      case "theme": deps.reopen.theme(); return
+      case "module": await deps.restoreModule(modal); return
+      case "child": await restoreChild(modal.sessionId); return
+      case "none": return
+    }
+  }
+
+  /** Opens a saved child over the chat in front, after each child on the way
+   *  to it. The chat that started it stays where it is (ARCH-PROTOCOL-085). */
+  async function restoreChild(sessionId: string): Promise<void> {
+    const chat = deps.signals.foregroundId()
+    const route = await deps.resolveSessionRoute(sessionId)
+    if (route === undefined) throw new Error(`Session ${sessionId} no longer exists`)
+    for (const child of route.children) {
+      // The person can go to another chat while a view reads.
+      if (disposed || deps.signals.foregroundId() !== chat) return
+      await deps.openChild(child)
+    }
   }
 
   return { restore }

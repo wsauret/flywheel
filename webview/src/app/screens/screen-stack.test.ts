@@ -4,6 +4,11 @@ import { createEffect, createRoot, createSignal } from "solid-js"
 
 import type { SessionLink } from "../../client/session/navigation/session-navigation.js"
 import { createScreenStack } from "./screen-stack.js"
+import { createHistoryPlaces, sessionOf } from "../../client/session/navigation/history-place.js"
+import { createRuntimeSession } from "../../client/session/session.js"
+import { createViewProjection } from "../../client/session/view-state.js"
+import { navigationConnection } from "../../client/session/navigation/session-navigation-fixture.js"
+import { settle } from "../../test-support/session-connection-fixture.js"
 import { memoryNavigation } from "../../test-support/browser-history-fixture.js"
 import { createWorkflowNavigation } from "../../modules/workflows/navigation.js"
 import { plainAgentTree } from "../../../../tests/helpers/workflow-view.js"
@@ -379,6 +384,51 @@ test("a session link opens its child over its parent, so Back returns to the par
   } finally {
     agent.dispose()
   }
+})
+
+test("Back from a child that a forked chat's card opened returns view by view to the fork, also after the page reloads", async () => {
+  const memory = memoryNavigation()
+  const runtime = navigationConnection({ rows: ["chat", "fork"] })
+  /** The phone's stack over a real session, as the mount and the app compose them. */
+  const load = (addressed?: string) => createRoot((dispose) => {
+    const places = createHistoryPlaces(memory.navigation, undefined)
+    const session = createRuntimeSession({ connection: runtime.connection, recordedWayBack: places.recorded, ...(addressed === undefined ? {} : { initialSessionId: addressed }) })
+    const project = createViewProjection()
+    const [frame, setFrame] = createSignal(project(session))
+    session.onChange(() => setFrame(project(session)))
+    session.onChange(() => places.keep(session))
+    const stack = createScreenStack(() => undefined, {
+      addressed, selectedSessionId: () => frame().sessionId, selectSession: (id, link) => { void session.select(id, link) }, parentSessionId: () => frame().parentSessionId,
+    }, memory.navigation)
+    return { stack, session, frame, dispose() { dispose(); session.dispose() } }
+  })
+  let page = load()
+  try {
+    await settle()
+    page.stack.openChat("fork")
+    page.stack.openChat("child", { label: "Review agent", parentSessionId: "fork" })
+    await settle()
+    page.stack.openChat("nested", { label: "Nested agent", parentSessionId: "child" })
+    await settle()
+    assert.equal(memory.entries().length, 2, "the list and one chat")
+    page.dispose()
+
+    page = load(sessionOf(memory.navigation.state))
+    await settle()
+    await settle()
+    assert.deepEqual([page.frame().sessionId, page.frame().parentSessionId, page.frame().chatSessionId], ["nested", "child", "fork"])
+    page.stack.back()
+    await settle()
+    assert.deepEqual([page.frame().sessionId, page.frame().parentSessionId], ["child", "fork"])
+    page.stack.back()
+    await settle()
+    assert.deepEqual([page.frame().sessionId, page.frame().parentSessionId], ["fork", undefined])
+    page.stack.back()
+    assert.equal(page.stack.screen(), "sessions")
+    // Forward shows the chat that the person left the list for.
+    page.stack.forward()
+    assert.equal(page.frame().sessionId, "fork")
+  } finally { page.dispose() }
 })
 
 test("a selection that leaves an agent view takes the chat's entry without the agent's place, so a reload stays on the chat", () => {

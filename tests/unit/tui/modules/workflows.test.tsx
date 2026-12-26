@@ -7,22 +7,27 @@ import { rolesCursor, type RoleAssignmentView } from "../../../../src/protocol/a
 import type { TranscriptChange } from "../../../../src/protocol/client/chat/transcript/transcript-store.js"
 import { MODULE_DOMAIN_BINDINGS } from "../../../../src/protocol/client/modules/module-domain.js"
 import { workflowLiveCursor, workflowViewCursor } from "../../../../src/protocol/modules/workflows.js"
+import { normalizeChatInput } from "../../../../src/infra/substrate/events/chat-input.js"
+import type { LaunchModalRoute } from "../../../../src/infra/update/distribution/launch-state.js"
 import type { AttachedRuntimeClient, FrontendEvent, RuntimeQuery } from "../../../../src/protocol/runtime/app-service-types.js"
 import type { RuntimeCursorIdentity, RuntimeUiPatchInput } from "../../../../src/protocol/runtime/runtime-ui-protocol-types.js"
 import type { FrontendAttempt, LoadedWorkflowView, WorkflowAgentLive } from "../../../../src/protocol/session/workflow-view-protocol-types.js"
+import { createChildViewerOpener } from "../../../../src/tui/child-viewer/create-child-viewer-opener.js"
 import { createOverlayLayers } from "../../../../src/tui/components/modal-stack.js"
 import { ThemeProvider } from "../../../../src/tui/context/theme.js"
+import { NavigationProvider } from "../../../../src/tui/context/navigation.js"
 import { TickPoolProvider } from "../../../../src/tui/context/tick-pool-context.js"
 import { RowWidthProvider } from "../../../../src/tui/context/transcript/row-width.js"
 import { createModuleDomainIntakes } from "../../../../src/tui/hooks/state/domains/create-module-domain-intakes.js"
 import { createRoleCache } from "../../../../src/tui/hooks/state/sessions/create-role-cache.js"
+import type { TuiModuleClient } from "../../../../src/tui/tui-module-client.js"
 import { workflowsTui } from "../../../../src/tui/modules/workflows/index.js"
 import { fakeLanes } from "../../../helpers/fake-lanes.js"
 import { recordedQuery, runtimeDispatch, runtimeQuery } from "../../../helpers/runtime-dispatch.js"
 import { workflowDetail } from "../../../helpers/runtime-views.js"
 import { testRender } from "../../../helpers/tui-render.js"
 import { plainAgentTree } from "../../../helpers/workflow-view.js"
-import { openerViewerProps, viewerComposer } from "../child-viewer/_child-session-viewer-fixtures.js"
+import { openerViewerProps, viewerComposer, viewerSurface } from "../child-viewer/_child-session-viewer-fixtures.js"
 
 const agent = (name: string, sessionId?: string): FrontendAttempt => ({
   id: name, definitionId: name, briefId: name, name, status: sessionId === undefined ? "pending" : "running",
@@ -47,7 +52,17 @@ function runtime(initial: LoadedWorkflowView) {
   let view = initial
   let live: readonly WorkflowAgentLive[] = []
   const run = workflowDetail({ workflowId: "run", workflowState: "running", admittedActions: ["workflow.interrupt", "workflow.stop"] })
+  const member = viewerSurface("workflow-agent").summary()!
+  if (member.kind !== "workflow-agent") throw new Error("expected a workflow agent row")
+  const memberRow = { ...member, id: "scout-session", workflowMembership: { kind: "attempt" as const, workflowId: "run", attemptId: "scout" } }
   const answer = runtimeQuery({
+    sessionDetail: () => ({ view: {
+      source: "durable", id: "scout-session", kind: "workflow-agent", conversationId: "conversation", budget: null, row: memberRow, status: {
+        activity: "idle", activityStartedAt: 0, settledOutputPosition: null, connectionState: "connected", activeSubagentCount: 0, activeBackgroundCommands: [],
+        activeForegroundBashToolCallIds: [], processorHeldToolCallIds: [], waitingOnBackgroundWork: false, startedAt: 0, streamingStartedAt: null,
+        accumulatedActiveMs: 0, compactionStartedAt: null, replyWaits: [],
+      },
+    } }),
     workflowDetail: () => ({ snapshotPosition: at(MODULE_DOMAIN_BINDINGS.workflow_detail.cursor("run")), view: run }),
     workflowViewSnapshot: () => ({ snapshotPosition: at(workflowViewCursor("run")), view }),
     workflowLiveSnapshot: () => ({ snapshotPosition: at(workflowLiveCursor("run")), view: { agents: live } }),
@@ -55,7 +70,7 @@ function runtime(initial: LoadedWorkflowView) {
     "workflow.modelRecords": () => ({ records: view.attempts.map(({ definitionId }) => ({ phaseId: definitionId, definitionId, roleId: definitionId })) }),
     modelAssignments: ({ slots }) => slots.map((slot) => ({ slot, label: "Agent", model: "pending-model", effort: "low", modelSource: "default", matchesInheritedPair: true, configured: { kind: "absent" } })),
   })
-  const scripted = new Set<RuntimeQuery["type"]>(["workflowDetail", "workflowViewSnapshot", "workflowLiveSnapshot", "roleSnapshot", "workflow.modelRecords", "modelAssignments"])
+  const scripted = new Set<RuntimeQuery["type"]>(["sessionDetail", "workflowDetail", "workflowViewSnapshot", "workflowLiveSnapshot", "roleSnapshot", "workflow.modelRecords", "modelAssignments"])
   const client: Pick<AttachedRuntimeClient, "query" | "subscribe" | "onLane"> = {
     // Every other module domain reads on its own; those reads never answer.
     query: recordedQuery((query) => { if (scripted.has(query.type)) reads.push(query) }, (query) => scripted.has(query.type) ? answer(query) : new Promise<never>(() => {})),
@@ -82,28 +97,41 @@ async function mountChats(fake: ReturnType<typeof runtime>, front: "card" | "oth
     const refuse = (): never => { throw new Error("The card opened a place") }
     const layers = createOverlayLayers()
     const navigated: string[] = []
+    const toasts: string[] = []
+    const returned: [string, string][] = []
+    let inView = sessionId
+    const { placeInFront, draftReturn } = createChildViewerOpener({
+      viewerLayer: layers.viewer, chatInFront: () => inView, returnDraft: (chat, input) => { returned.push([chat, normalizeChatInput(input).text]) },
+      showToast: refuse, openModuleSession: refuse, dispatchCommand: refuse, composer: viewerComposer(), viewer: () => openerViewerProps(),
+    })
     const client = workflowsTui.createClient({
       domains: createModuleDomainIntakes({ appService: fake.client, hydration: fake.client }),
       client: { query: fake.client.query, dispatch: runtimeDispatch({}) }, hydration: fake.client,
       onTranscriptChange: (listener) => { observers.add(listener); return () => { observers.delete(listener) } },
       roleView: roles.view, ensureRoleViews: roles.ensureMany,
-      viewerLayer: layers.viewer, viewer: () => openerViewerProps(), openChild: refuse, title: (id) => `Title of ${id}`,
-      navigateUri: refuse, navigateSession: async (id) => { navigated.push(id) }, showToast: refuse, confirmCancel: refuse, dispatchCommand: refuse,
+      viewerLayer: layers.viewer, viewer: () => openerViewerProps(), title: (id) => `Title of ${id}`, sessionInView: () => inView, placeInFront, draftReturn,
+      navigateSession: async (id) => { navigated.push(id); inView = id }, showToast: ({ message }) => { toasts.push(message) }, confirmCancel: refuse, dispatchCommand: refuse,
       composer: viewerComposer(), openWorkflowModels: refuse,
     })
     const [tab, setTab] = createSignal(front)
     const viewer = () => { const element = layers.viewer.stack.at(-1)?.element; return typeof element === "function" ? element() : element }
     const render = await testRender(() => <TickPoolProvider><ThemeProvider mode="dark"><RowWidthProvider value={{ width: () => 100, report: () => {} }}>
-      <Show when={layers.viewer.stack.length === 0} fallback={viewer()}>
-        {client.provide(() => <Show when={tab() === "card"} fallback={<text>other chat</text>}>{client.activity!.render({ block, sessionId })}</Show>)}
-      </Show>
+      <NavigationProvider value={(uri) => { void client.openUri(uri) }}><Show when={layers.viewer.stack.length === 0} fallback={viewer()}>
+        {client.provide(() => <Show when={tab() === "card"} fallback={<text>other chat</text>}>{client.activity!.render({ block })}</Show>)}
+      </Show></NavigationProvider>
     </RowWidthProvider></ThemeProvider></TickPoolProvider>, { width: 102, height: 30 })
     const frame = async () => { await Bun.sleep(0); await render.renderOnce(); return render.captureCharFrame() }
     return {
       deliver(change: TranscriptChange) { for (const observe of observers) observe("chat", change) },
       /** Shows a chat and answers its first frame. */
       async show(next: "card" | "other") { setTab(next); await render.renderOnce(); return render.captureCharFrame() },
-      navigated,
+      navigated, client, frame, toasts, returned,
+      /** Puts another chat in front, as a tab does. */
+      switchTo(id: string) { inView = id },
+      type(text: string) { layers.viewer.paste(text) },
+      /** The route a successor terminal reads, as the launch state carries it. */
+      route: (): LaunchModalRoute => JSON.parse(JSON.stringify(layers.route())),
+      views: () => layers.viewer.stack.length,
       async press(text: string) {
         const rows = (await frame()).split("\n")
         const y = rows.findIndex((line) => line.includes(text))
@@ -160,21 +188,105 @@ it("a workflow and an agent that start while their chat is hidden are complete i
   } finally { chats.dispose() }
 })
 
+/** A fork's copy of the card, whose run the chat `parent` launched. */
+const copy = (status: "completed" | "interrupted"): AgentGroupBlock => ({
+  ...card, status, copied: true, card: { done: 1, total: 2, failed: 0, finishedFailed: 0, running: 0, parked: 1, before: 0, after: 0, phases: [
+    { key: "scout", phaseId: "scout", name: "Scout", form: "single", state: "done", done: 1, total: 1, failed: 0, agents: [{ agentNodeId: "scout", attemptId: "scout", label: "scout", state: "done", startedAt: 1_000 }] },
+  ] },
+})
+const mountFork = (status: "completed" | "interrupted" = "completed") =>
+  mountChats(runtime(plan(agent("scout", "scout-session"), agent("report"))), "card", { sessionId: "fork", block: copy(status) })
+
 it.each(["completed", "interrupted"] as const)("opens the run and an agent of a forked chat's %s card over the fork, which Escape returns to", async (status) => {
-  const chats = await mountChats(runtime(plan(agent("scout", "scout-session"), agent("report"))), "card", { sessionId: "fork", block: {
-    ...card, status, copied: true, card: { done: 1, total: 2, failed: 0, finishedFailed: 0, running: 0, parked: 1, before: 0, after: 0, phases: [
-      { key: "scout", phaseId: "scout", name: "Scout", form: "single", state: "done", done: 1, total: 1, failed: 0, agents: [{ agentNodeId: "scout", attemptId: "scout", label: "scout", state: "done", startedAt: 1_000 }] },
-    ] },
-  } })
+  const chats = await mountFork(status)
   try {
     for (const place of ["↗ Open", "✓ scout"]) {
       const opened = await chats.press(place)
-      expect(chats.navigated).toEqual(["fork"])
+      expect(chats.navigated).toEqual([])
       expect(opened).toContain("Title of fork")
       expect(opened).not.toContain("↗ Open")
       expect(await chats.key("escape")).toContain("↗ Open")
     }
   } finally { chats.dispose() }
+})
+
+it("follows a workflow link to the one view it names over the chat in front, and goes to a background target over the chat that launched it", async () => {
+  const chats = await mountFork()
+  try {
+    for (const uri of ["flywheel://workflow/run", "flywheel://workflow/run#agent=scout"]) {
+      expect(await chats.client.openUri(uri)).toBe(true)
+      expect(chats.navigated).toEqual([])
+      expect(chats.views()).toBe(1)
+      expect(await chats.frame()).toContain("Title of fork")
+      expect(await chats.key("escape")).toContain("↗ Open")
+    }
+    expect(await chats.client.openTarget?.({ kind: "workflow", workflowId: "run" })).toBe(true)
+    expect(chats.navigated).toEqual(["parent"])
+    expect(await chats.frame()).toContain("Title of parent")
+  } finally { chats.dispose() }
+})
+
+it.each<[string, (client: TuiModuleClient) => Promise<boolean>]>([
+  ["run", (client) => client.openUri("flywheel://workflow/run")],
+  ["agent", (client) => client.openUri("flywheel://workflow/run#agent=scout")],
+  ["agent's session", (client) => client.openSession({ id: "scout-session", kind: "workflow-agent" })],
+])("opens a followed %s once, and only while the view that the person followed it from is in front", async (_name, open) => {
+  const chats = await mountFork()
+  try {
+    await Promise.all([open(chats.client), open(chats.client)])
+    expect(chats.views()).toBe(1)
+    await chats.key("escape")
+    const opening = open(chats.client)
+    chats.switchTo("other")
+    expect(await opening).toBe(true)
+    expect(chats.views()).toBe(0)
+  } finally { chats.dispose() }
+})
+
+it.each([
+  ["completed", [["fork", "unsent"]], ["This agent finished. Your unsent draft is in the chat's composer."]],
+  ["failed", [], []],
+] as const)("an unsent draft of a workflow agent that %s goes back only when the agent finished, to the chat that its view opened over", async (status, returned, toasts) => {
+  const fake = runtime(plan(agent("scout", "scout-session"), agent("report")))
+  const chats = await mountChats(fake, "card", { sessionId: "fork" })
+  try {
+    await chats.client.openUri("flywheel://workflow/run#agent=scout")
+    await chats.frame()
+    chats.type("unsent")
+    expect(await chats.frame()).toContain("unsent")
+    chats.switchTo("other")
+    fake.setPlan(plan({ ...agent("scout", "scout-session"), status }, agent("report")))
+    expect(await chats.frame()).not.toContain("Message agent")
+    expect<readonly unknown[]>(chats.returned).toEqual(returned)
+    expect<readonly unknown[]>(chats.toasts).toEqual(toasts)
+  } finally { chats.dispose() }
+})
+
+it("a successor terminal shows a run's view over the chat in front, and Escape goes back through the views that were open", async () => {
+  const before = await mountFork()
+  const routes: LaunchModalRoute[] = []
+  try {
+    await before.press("✓ scout")
+    routes.push(before.route())
+    await before.key("escape")
+    await before.press("↗ Open")
+    routes.push(before.route())
+    await before.press("scout")
+    await before.press("scout")
+    routes.push(before.route())
+    expect(before.views()).toBe(2)
+  } finally { before.dispose() }
+  for (const [index, views] of [1, 1, 2].entries()) {
+    const after = await mountFork()
+    try {
+      expect(await after.client.restore(routes[index]!)).toBe(true)
+      expect(after.navigated).toEqual([])
+      expect(after.views()).toBe(views)
+      expect(await after.frame()).toContain(views === 1 ? "Title of fork" : "All agents")
+      for (let view = 1; view < views; view++) expect(await after.key("escape")).toContain("Title of fork")
+      expect(await after.key("escape")).toContain("↗ Open")
+    } finally { after.dispose() }
+  }
 })
 
 it.each([3, 30])("reads the roles of %i agents once, however often their plan and their models change", async (count) => {

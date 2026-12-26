@@ -91,6 +91,86 @@ test("a child's draft and model survive refresh and a visit to a nested child wi
   } finally { mounted.dispose() }
 })
 
+test("a finished child's unsent draft goes to the chat that its view was opened over, and a returned message to the chat that owns the child", async () => {
+  const mounted = mountComposerSubmission()
+  try {
+    mounted.publish({ rootSessionId: "chat", chatSessionId: "fork" })
+    mounted.openSubagent()
+    mounted.type("unsent words")
+    mounted.appendInput("chat", "returned words")
+    mounted.completeSubagent()
+    mounted.openChat("chat")
+    assert.equal(mounted.text(), "returned words")
+    mounted.openChat("fork")
+    assert.equal(mounted.text(), "unsent words")
+  } finally { mounted.dispose() }
+})
+
+for (const next of [undefined, "review"]) {
+  test(`a completed workflow agent's unsent draft goes to the chat that its view was opened over${next ? ", also when the view follows its item to the next agent in the same update" : ""}`, () => {
+    const mounted = mountComposerSubmission()
+    try {
+      mounted.publish({ rootSessionId: "chat", chatSessionId: "fork" })
+      mounted.openWorkflow(true)
+      mounted.openAgent("json")
+      mounted.type("unsent words")
+      for (const state of ["parked", "failed", "running"] as const) mounted.openAgent("json", state)
+      assert.equal(mounted.text(), "unsent words", "an agent that can still run keeps its draft")
+      if (next) mounted.openAgent(next, "running", "json")
+      else mounted.openAgent("json", "done")
+      assert.equal(mounted.text(), "")
+      assert.deepEqual(mounted.reports, ["The agent finished. Your unsent draft is in the chat's composer."])
+      mounted.closeWorkflow()
+      assert.equal(mounted.text(), "", "the chat that launched the workflow gets nothing")
+      mounted.openChat("fork")
+      assert.equal(mounted.text(), "unsent words")
+    } finally { mounted.dispose() }
+  })
+}
+
+test("words that a workflow agent refused return to that agent, and to the chat once it completed, never to another open chat", async () => {
+  const mounted = mountComposerSubmission()
+  try {
+    mounted.publish({ rootSessionId: "chat", chatSessionId: "fork" })
+    mounted.openWorkflow(true)
+    mounted.openAgent("json")
+    mounted.type("refused words")
+    mounted.send()
+    mounted.closeWorkflow()
+    await mounted.refuse("handoff")
+    assert.equal(mounted.text(), "")
+    mounted.openWorkflow(true)
+    assert.equal(mounted.text(), "refused words")
+    mounted.send()
+    mounted.openAgent("json", "done")
+    await mounted.refuse("handoff")
+    assert.equal(mounted.text(), "")
+    mounted.closeWorkflow()
+    mounted.openChat("fork")
+    assert.equal(mounted.text(), "refused words")
+  } finally { mounted.dispose() }
+})
+
+test("a child that finishes during a send gives the refused words to the chat under its view, which was unknown at the send, also after the person moved on", async () => {
+  const mounted = mountComposerSubmission()
+  try {
+    mounted.openSubagent()
+    mounted.publish({ chatSessionId: undefined })
+    mounted.type("refused words")
+    mounted.send()
+    mounted.completeSubagent()
+    mounted.publish({ chatSessionId: "fork" })
+    mounted.publish({ sessionId: "other", chatSessionId: "other" })
+    assert.deepEqual(mounted.reports, [], "the send has not settled")
+    await mounted.refuse("handoff")
+    assert.equal(mounted.text(), "")
+    mounted.openChat("chat")
+    assert.equal(mounted.text(), "")
+    mounted.openChat("fork")
+    assert.equal(mounted.text(), "refused words")
+  } finally { mounted.dispose() }
+})
+
 test("a handoff refusal keeps the edited draft and returns it once when the subagent finishes", async () => {
   const mounted = mountComposerSubmission()
   try {

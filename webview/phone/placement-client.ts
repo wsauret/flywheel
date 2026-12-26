@@ -1,7 +1,8 @@
 import type { ClientHandle, RemoteHostCapability } from "../src/host.js"
 import type { RelayHost } from "./relay-host.js"
 import type { NotificationAddress } from "../../src/protocol/modules/remote/notification-address.js"
-import { isScreenEntry, releaseScreenEntry, sessionOf, type ScreenStackNavigation } from "../src/app/screens/screen-stack.js"
+import { isScreenEntry, releaseScreenEntry, type ScreenStackNavigation } from "../src/app/screens/screen-stack.js"
+import { sessionOf } from "../src/client/session/navigation/history-place.js"
 
 /** The client for the placement the person chose. One mount serves one
  *  project: a choice of another placement disposes the mount and mounts a

@@ -606,8 +606,7 @@ export function Transcript(props: { readonly phoneSelection?: boolean; readonly 
         working: client.actions.working,
         onHydrateGroup: (groupBlockId) => client.actions.hydrateGroup(groupBlockId),
         onSelectSession: (target, label) => {
-          // The link sits in this transcript, so this session is the parent
-          // Back returns to while the child loads.
+          // The link sits in this transcript, so Back returns to this session.
           const link = { label, parentSessionId: state().sessionId }
           if (client.stack) client.stack.openChat(target, link)
           else client.actions.selectSession(target, link)
@@ -633,7 +632,7 @@ export function Transcript(props: { readonly phoneSelection?: boolean; readonly 
   const retryOpening = () => {
     const destination = state().sessionId
     if (destination === undefined) client.actions.newSession()
-    else client.actions.selectSession(destination, { label: state().destinationName, parentSessionId: state().parentSessionId })
+    else client.actions.selectSession(destination, { label: state().destinationName })
   }
 
   const landing = createFindLanding({

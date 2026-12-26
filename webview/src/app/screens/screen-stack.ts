@@ -1,5 +1,6 @@
 import { batch, createEffect, createMemo, createSignal, on, onCleanup, type Accessor } from "solid-js"
 import type { ModuleRowAction } from "../../../../src/protocol/protocol-module.js"
+import { SESSION_KEY, sessionOf } from "../../client/session/navigation/history-place.js"
 import type { SessionLink } from "../../client/session/navigation/session-navigation.js"
 
 import { scrollerKeepsTouch, swipeAbandoned, swipeCommits, swipeDirectionOf, swipeProgress, swipeRecognized, type ScrollerState, type SwipeDirection } from "./screen-swipe.js"
@@ -53,10 +54,6 @@ interface SwipeRoot extends Pick<HTMLElement, "clientWidth" | "addEventListener"
 }
 
 const STATE_KEY = "flywheelScreen"
-/** The session a history entry shows. Every writer of an entry states it,
- *  so a host that follows the selection with the page address can tell an
- *  entry the client wrote for the new selection from one it must push. */
-export const SESSION_KEY = "flywheelSession"
 /** The level inside the shown chat that a history entry shows, such as a
  *  workflow's agent view. The level's owner writes and reads the value. The
  *  stack's own chat entry never carries one, so the stack can tell the entry
@@ -140,11 +137,6 @@ export function browserNavigation(): ScreenStackNavigation {
 
 function screenOf(state: unknown): Screen {
   return state instanceof Object && STATE_KEY in state && state[STATE_KEY] === "chat" ? "chat" : "sessions"
-}
-
-export function sessionOf(state: unknown): string | undefined {
-  if (!(state instanceof Object) || !(SESSION_KEY in state)) return undefined
-  return typeof state[SESSION_KEY] === "string" ? state[SESSION_KEY] : undefined
 }
 
 export function createScreenStack(

@@ -100,9 +100,9 @@ export interface RuntimeSession extends SessionState, SessionInput {
    *  chat's id, or rejects with why the runtime could not create it. */
   newChat(): Promise<string>
   /** Moves the selection to `sessionId` at once. A session that is not listed
-   *  shows as opening until its detail arrives, named and parented by `link`,
-   *  what the tap knew; a failed open shows its cause, and selecting the same
-   *  session again tries again. */
+   *  shows as opening until its detail arrives. `link` is what the tap knew,
+   *  its name and the session that Back returns to; a failed open shows its
+   *  cause, and selecting the same session again tries again. */
   select(sessionId: string, link?: SessionLink): Promise<void>
   /** Opens a session on a chat entry or an exact block identity and returns
    *  its identity for the view to mark. Linked watch output lives on its
@@ -157,6 +157,9 @@ export interface RuntimeSessionOptions {
    *  open that fails says why in the pane. The reload never shows another
    *  session on its way back. */
   readonly initialSessionId?: string
+  /** The way back that the page's history entry records for a session, asked
+   *  for each move that names no view (`SessionDestination.openedFrom`). */
+  readonly recordedWayBack?: (sessionId: string) => readonly string[] | undefined
   /** The row that the first read of a session's transcript should include,
    *  asked each time a session becomes resident. Undefined, or an undefined
    *  answer, reads the live end. */
@@ -230,8 +233,9 @@ export function createRuntimeSession(options: RuntimeSessionOptions): RuntimeSes
       for (const listener of detailListeners.get(id) ?? []) listener(children.detail(id))
       listedSource = undefined
       readings.reconcile([...catalog.rows, ...children.rows])
+      if (children.lost(id) !== undefined) navigation.forget(id)
       // Before the holds are synced: a deleted child must hand the pane to
-      // its parent, not release the root that the parent still needs.
+      // the view under it, not release the root that the view still needs.
       leaveGone()
       holds.evictGone()
       holds.sync()
@@ -310,6 +314,7 @@ export function createRuntimeSession(options: RuntimeSessionOptions): RuntimeSes
     listed: (id) => catalog.records(id),
     known: knows,
     selected: () => sessionId,
+    chatInFront: () => chatInFront(),
     show: (id) => {
       openTranscript(id)
       // Closing the last tab leaves a blank pane through the next catalog patch.
@@ -321,6 +326,15 @@ export function createRuntimeSession(options: RuntimeSessionOptions): RuntimeSes
     ...diagnostic,
   })
   const selectedRoot = (): string | undefined => (sessionId === undefined ? undefined : holds.rootOf(sessionId))
+  /** The nearest chat on the pane's way back, the shown one included. With no
+   *  chat on it, no place is known and the owning chat stands in. A way back
+   *  names chats and children alike until the catalog answers, so its chat is
+   *  unknown until then. */
+  const chatInFront = (): string | undefined => {
+    const { openedFrom = [] } = navigation.destination
+    const chat = (sessionId === undefined ? [] : [sessionId, ...openedFrom]).find(isListed)
+    return chat ?? (openedFrom.length > 0 && !catalog.answered ? undefined : selectedRoot())
+  }
   /** Answers once the shown transcript is current on the open lane, so the
    *  hidden roots activate behind it rather than beside it. */
   function shownTranscriptReady(): Promise<void> {
@@ -407,11 +421,13 @@ export function createRuntimeSession(options: RuntimeSessionOptions): RuntimeSes
   const unsubscribeCatalog = catalog.onChange(() => {
     if (disposed) return
     const unlisted = catalogBefore.find((row) => row.id === sessionId)
+    for (const row of catalogBefore) if (!catalog.records(row.id)) navigation.forget(row.id)
     catalogBefore = catalog.rows
     readings.reconcile([...catalog.rows, ...children.rows])
     leaveGone(unlisted)
     if (sessionId !== undefined && !knows(sessionId)) openTranscript(undefined)
     holds.evictGone()
+    holds.sync()
     // A pending destination, a new chat or one that failed, stays until the
     // person leaves it; the catalog moving opens nothing in its place.
     if (sessionId === undefined && navigation.opening === undefined && !restoredNewChat) {
@@ -441,6 +457,7 @@ export function createRuntimeSession(options: RuntimeSessionOptions): RuntimeSes
   const navigation = createSessionNavigation({
     show: openTranscript,
     selected: () => sessionId,
+    recorded: options.recordedWayBack,
     isListed,
     isHeld: (id) => children.detail(id) !== undefined,
     hold: children.hold,
@@ -620,6 +637,7 @@ export function createRuntimeSession(options: RuntimeSessionOptions): RuntimeSes
     get sessionId() { return sessionId },
     get navigationVersion() { return navigation.version },
     get rootSessionId() { return selectedRoot() },
+    get chatSessionId() { return chatInFront() },
     get destination() { return navigation.destination },
     get opening() { return navigation.opening },
     get sessions() { return listedRows() },
@@ -683,6 +701,7 @@ export function createRuntimeSession(options: RuntimeSessionOptions): RuntimeSes
         const result = await connection.dispatch({ type: "session.delete", sessionId: target })
         // A refused delete leaves the session, its detail, and the pane as they were.
         if (!result.ok) throw new Error(result.error)
+        navigation.forget(target)
         children.forget(target)
         // The person may have moved on while the delete ran. Only a pane that
         // still shows the deleted session moves, by the same rule as a delete

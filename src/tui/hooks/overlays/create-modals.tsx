@@ -404,6 +404,7 @@ export function createModalModals(deps: ModalsDeps) {
           appService={deps.appService}
           onClose={() => sessionModal.closeSessionsModal()}
           onRowClick={sessionModal.selectModalItem}
+          onOpenFromPreview={sessionModal.openFromPreview}
           filterQuery={sessionModal.filterQuery()}
           inputPresentation={sessionModal.inputPresentation()}
           inputPlaceholder="Search"

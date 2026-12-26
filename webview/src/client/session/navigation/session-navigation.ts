@@ -14,7 +14,8 @@ const NO_OTHER_CHAT = "and this project has no other chat"
 export interface SessionLink {
   /** The name of what the person tapped, until the session's own row names it. */
   readonly label?: string | undefined
-  /** The session the person opened this one from, until its own row names its parent. */
+  /** The session whose view the person opened this one from. Its own row can
+   *  name another parent, because a forked chat shows its source's children. */
   readonly parentSessionId?: string | undefined
 }
 
@@ -36,7 +37,12 @@ export interface SessionMove extends SessionLink {
 
 /** What the pane knows about the place the last move took it, beyond the
  *  selected session id that the session owns. Every move replaces it. */
-export interface SessionDestination extends SessionLink {
+export interface SessionDestination extends Pick<SessionLink, "label"> {
+  /** The views that Back returns to one at a time, nearest first: the session
+   *  the person opened this one from, the one that they opened that from, and
+   *  so on. Absent when no place is known, and then a session's own parent
+   *  stands in (ARCH-PROTOCOL-085). */
+  readonly openedFrom?: readonly string[]
   /** True for the chat the runtime just created for the new chat: an empty
    *  root chat, so it shows and serves before its catalog row or detail. */
   readonly created?: true
@@ -61,6 +67,8 @@ export interface SessionNavigationDeps {
    *  `moved` for the move. */
   readonly show: (next: string | undefined, open?: SessionMove) => void
   readonly selected: () => string | undefined
+  /** The way back that the page's history entry records for `sessionId`. */
+  readonly recorded?: ((sessionId: string) => readonly string[] | undefined) | undefined
   readonly isListed: (sessionId: string) => boolean
   readonly isHeld: (sessionId: string) => boolean
   readonly hold: (sessionId: string) => Promise<HoldOutcome>
@@ -104,11 +112,16 @@ export interface SessionNavigation {
    *  after `version`. */
   settle(next: string, version: number, outcome: HoldOutcome): void
   select(next: string, link?: SessionLink): Promise<void>
-  /** Moves the pane off `gone`, a deleted session: to `parentSessionId`
-   *  while this page still has it, else to the fallback session, else to the
-   *  new chat when the project has no other chat. A delete the
-   *  person did not make here is `noticed`: the pane then says why it moved. */
+  /** Moves the pane off `gone`, a deleted session: to the nearest view it was
+   *  opened from, else to `parentSessionId`, its owner, while this page still
+   *  has one of them, else to the fallback session, else to the new chat when
+   *  the project has no other chat. A delete the person did not make here is
+   *  `noticed`: the pane then says why it moved. */
   leave(gone: string, parentSessionId: string | undefined, noticed: boolean): void
+  /** Takes `gone`, a session that the runtime says it no longer has, off every
+   *  way back. A view that is only unlisted or unread stays: after a reload its
+   *  row can arrive later. */
+  forget(gone: string): void
   /** Clears the destination's notice. */
   dismissNotice(): void
   /** Moves the pane to the new chat now, and starts its creation or joins
@@ -122,7 +135,12 @@ export interface SessionNavigation {
 
 export function createSessionNavigation(deps: SessionNavigationDeps): SessionNavigation {
   let destination: SessionDestination = {}
+  /** The session that `destination` is about. */
+  let at: string | undefined
   let version = 0
+  /** The sessions that `forget` named. A history entry written before a delete
+   *  still records them. */
+  const deleted = new Set<string>()
   /** The one creation that runs: the created chat's id, and the answer a
    *  control gets, which is the same for every tap that joins it. */
   let creation: { readonly created: Promise<string>; readonly opened: Promise<void> } | undefined
@@ -143,6 +161,28 @@ export function createSessionNavigation(deps: SessionNavigationDeps): SessionNav
       unread = { destination, cause, opening: { ...destination, failure: `Flywheel could not read this session's transcript: ${describeFailure(cause.diagnostic)}` } }
     }
     return unread.opening
+  }
+
+  /** The views under `sessionId` where it lies on the shown session's way
+   *  back or is the shown session, or undefined where it does not. */
+  function under(sessionId: string): readonly string[] | undefined {
+    const views = at === undefined ? [] : [at, ...destination.openedFrom ?? []]
+    const index = views.indexOf(sessionId)
+    return index < 0 ? undefined : views.slice(index + 1)
+  }
+
+  /** A destination's way back, past each deleted view. */
+  function surviving(views: readonly string[] = []): Pick<SessionDestination, "openedFrom"> {
+    const openedFrom = views.filter((id) => !deleted.has(id))
+    return openedFrom.length === 0 ? {} : { openedFrom }
+  }
+
+  /** The way back of `next`, reached from the view of `from` when a link
+   *  took the person there. A return to a view keeps that view's own way back.
+   *  A session reached without a view has none. */
+  function wayBack(next: string, from: string | undefined): readonly string[] {
+    if (from === undefined) return deps.recorded?.(next) ?? under(next) ?? []
+    return under(next) ?? [from, ...under(from) ?? []]
   }
 
   function opening(): SessionDestination | undefined {
@@ -212,9 +252,11 @@ export function createSessionNavigation(deps: SessionNavigationDeps): SessionNav
     get version() { return version },
     moved(next, open = {}) {
       version += 1
-      const link: SessionLink = {
+      const openedFrom = next === undefined ? [] : wayBack(next, open.parentSessionId)
+      at = next
+      const link: SessionDestination = {
         ...(open.label === undefined ? {} : { label: open.label }),
-        ...(open.parentSessionId === undefined ? {} : { parentSessionId: open.parentSessionId }),
+        ...surviving(openedFrom),
       }
       const noticed = open.notice === undefined ? {} : { notice: open.notice }
       if (next === undefined) destination = { ...(creation === undefined ? {} : { label: NEW_CHAT_LABEL }), ...noticed }
@@ -246,11 +288,21 @@ export function createSessionNavigation(deps: SessionNavigationDeps): SessionNav
       if (requested === version) deps.emit()
     },
     leave(gone, parentSessionId, noticed) {
-      const toParent = parentSessionId !== undefined && (deps.isListed(parentSessionId) || deps.isHeld(parentSessionId))
-      const next = toParent ? parentSessionId : deps.fallback(gone)
-      const message = `The session you had open was deleted, ${toParent ? "so Flywheel opened its parent" : next === undefined ? NO_OTHER_CHAT : "so Flywheel opened another chat"}.`
+      const views = [...under(gone) ?? [], ...(parentSessionId === undefined ? [] : [parentSessionId])]
+      const kept = views.find((id) => deps.isListed(id) || deps.isHeld(id))
+      const next = kept ?? deps.fallback(gone)
+      const where = next === undefined ? NO_OTHER_CHAT
+        : kept === undefined ? "so Flywheel opened another chat"
+          : kept === parentSessionId ? "so Flywheel opened its parent" : "so Flywheel returned to where you opened it"
+      const message = `The session you had open was deleted, ${where}.`
       deps.show(next, noticed ? { notice: { title: "Session deleted", message } } : {})
       deps.emit()
+    },
+    forget(gone) {
+      deleted.add(gone)
+      if (!destination.openedFrom?.includes(gone)) return
+      const { openedFrom, ...rest } = destination
+      destination = { ...rest, ...surviving(openedFrom) }
     },
     dismissNotice() {
       const { notice: _dismissed, ...rest } = destination

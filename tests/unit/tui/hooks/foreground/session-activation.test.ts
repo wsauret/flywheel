@@ -3,9 +3,11 @@ import type { ChildSessionRow, SessionCatalogRow } from "../../../../../src/prot
 import type { RuntimeSessionDetailView } from "../../../../../src/protocol/session/session-detail-protocol-types.js"
 import { createLinkNavigator, createSessionActivator, createSessionActivatorById } from "../../../../../src/tui/hooks/foreground/session-activation.js"
 import { RuntimeCallTimeout } from "../../../../../src/protocol/rpc/runtime-client-deadlines.js"
+import { createChildViewerOpener } from "../../../../../src/tui/child-viewer/create-child-viewer-opener.js"
 import { createOverlayLayers } from "../../../../../src/tui/components/modal-stack.js"
 import { createDraftCache } from "../../../../../src/tui/components/composer/create-draft-cache.js"
 import { runtimeDispatch, runtimeQuery, type DispatchAnswer } from "../../../../helpers/runtime-dispatch.js"
+import { openerViewerProps, viewerComposer } from "../../child-viewer/_child-session-viewer-fixtures.js"
 
 function sessionClient(discard: DispatchAnswer<"session.discard_transient">) {
   return { dispatch: runtimeDispatch({ "session.discard_transient": discard }) }
@@ -176,7 +178,7 @@ describe("session selection", () => {
     const activateById = createSessionActivatorById({
       rows: () => [blank, session("pong", "chat")],
       appService: { query: runtimeQuery({ sessionDetail: async (request) => { queried.push(request.sessionId); return { view: null } } }) },
-      activateSession: activate, openChild: () => {}, seedSessionCatalogRow: () => {}, showToast,
+      activateSession: activate, chatInFront: () => foregroundId, openChild: async () => {}, seedSessionCatalogRow: () => {}, showToast,
     })
     await activateById("blank")
 
@@ -189,17 +191,19 @@ describe("session selection", () => {
   })
 })
 
+const status: RuntimeSessionDetailView["status"] = {
+  activity: "idle", activityStartedAt: 0, settledOutputPosition: null, connectionState: "connected", activeSubagentCount: 0,
+  activeBackgroundCommands: [], activeForegroundBashToolCallIds: [], processorHeldToolCallIds: [], waitingOnBackgroundWork: false,
+  startedAt: 0, streamingStartedAt: null, accumulatedActiveMs: 0, compactionStartedAt: null, replyWaits: [],
+}
+const childRow: ChildSessionRow = {
+  id: "child", kind: "subagent", title: "Child", lifecycleState: "active", notices: [], inputMode: { kind: "message" },
+  admittedActions: ["session.send", "subagent.interrupt", "background.terminate", "session.delete"], parentSessionId: "parent",
+  lastUpdated: "2026-01-01T00:00:00.000Z", executionCwd: "/scratch/flywheel-test", totalsLoading: true,
+}
+const childDetail: RuntimeSessionDetailView = { source: "durable", id: "child", kind: "subagent", conversationId: "conv", budget: null, status, row: childRow }
+
 describe("session activation by id", () => {
-  const status: RuntimeSessionDetailView["status"] = {
-    activity: "idle", activityStartedAt: 0, settledOutputPosition: null, connectionState: "connected", activeSubagentCount: 0,
-    activeBackgroundCommands: [], activeForegroundBashToolCallIds: [], processorHeldToolCallIds: [], waitingOnBackgroundWork: false,
-    startedAt: 0, streamingStartedAt: null, accumulatedActiveMs: 0, compactionStartedAt: null, replyWaits: [],
-  }
-  const childRow: ChildSessionRow = {
-    id: "child", kind: "subagent", title: "Child", lifecycleState: "active", notices: [], inputMode: { kind: "message" },
-    admittedActions: ["session.send", "subagent.interrupt", "background.terminate", "session.delete"], parentSessionId: "parent",
-    lastUpdated: "2026-01-01T00:00:00.000Z", executionCwd: "/scratch/flywheel-test", totalsLoading: true,
-  }
   function detailClient(views: { readonly [sessionId: string]: RuntimeSessionDetailView | null }) {
     const queried: string[] = []
     const query = runtimeQuery({
@@ -213,10 +217,10 @@ describe("session activation by id", () => {
   function activator(views: { readonly [sessionId: string]: RuntimeSessionDetailView | null }, rows: readonly SessionCatalogRow[] = []) {
     const client = detailClient(views)
     const activateSession = mock(async (_session: SessionCatalogRow) => ({ ok: true as const }))
-    const openChild = mock((_child: { readonly id: string; readonly kind: "chat" | "subagent" | "workflow-agent" }) => {})
+    const openChild = mock(async (_child: { readonly id: string; readonly kind: "chat" | "subagent" | "workflow-agent" }) => {})
     const seedSessionCatalogRow = mock((_row: SessionCatalogRow) => {})
     const showToast = mock((_toast: { message: string; variant: "info" | "warning" | "error" | "success" }) => {})
-    const activate = createSessionActivatorById({ rows: () => rows, appService: client, activateSession, openChild, seedSessionCatalogRow, showToast })
+    const activate = createSessionActivatorById({ rows: () => rows, appService: client, activateSession, chatInFront: () => activateSession.mock.lastCall?.[0].id, openChild, seedSessionCatalogRow, showToast })
     return { activate, activateSession, openChild, seedSessionCatalogRow, showToast, queried: client.queried }
   }
 
@@ -253,6 +257,31 @@ describe("session activation by id", () => {
     expect(a.showToast).not.toHaveBeenCalled()
   })
 
+  it.each([
+    ["opens each viewer of a nested child after the one under it, however long that one reads", "parent", ["member", "child"]],
+    ["opens no further viewer once the person went to another chat", "other", ["member"]],
+  ])("%s", async (_name, frontAfterRead, expected) => {
+    const opened: string[] = []
+    let front = "parent"
+    const activate = createSessionActivatorById({
+      rows: () => [session("parent", "chat")],
+      appService: detailClient({
+        member: {
+          source: "durable", id: "member", kind: "workflow-agent", conversationId: "member-conv", budget: null, status,
+          row: { ...childRow, id: "member", kind: "workflow-agent", workflowMembership: { kind: "attempt", workflowId: "run", attemptId: "attempt-1" }, admittedActions: ["session.delete"] },
+        },
+        child: { ...childDetail, kind: "subagent", row: { ...childRow, parentSessionId: "member" } },
+      }),
+      activateSession: async () => ({ ok: true as const }), chatInFront: () => front,
+      // A workflow agent's view reads its workflow before it opens.
+      openChild: async ({ id }) => { if (id === "member") { await Bun.sleep(1); front = frontAfterRead }; opened.push(id) },
+      seedSessionCatalogRow: () => {}, showToast: () => {},
+    })
+    await activate("child")
+    await Bun.sleep(5)
+    expect(opened).toEqual(expected)
+  })
+
   it("reports only a session the runtime no longer has", async () => {
     const a = activator({ gone: null })
     await a.activate("gone")
@@ -271,18 +300,85 @@ describe("link navigation", () => {
     await Bun.sleep(1)
   }
 
+  /** A terminal with the source chat and its fork, whose card names a child of the source. */
+  function terminal() {
+    const overlay = createOverlayLayers()
+    const tabs = ["fork"]
+    const toasts: Toast[] = []
+    let foreground: string | undefined = "fork"
+    const chats = [session("parent", "chat"), session("fork", "chat")]
+    const rows = () => chats
+    const appService = {
+      ...sessionClient(async () => ({ ok: true as const })),
+      query: runtimeQuery({ sessionDetail: async ({ sessionId }) => ({ view: sessionId === "child" ? childDetail : null }) }),
+    }
+    const showToast = (toast: Toast) => { toasts.push(toast) }
+    const { openChild, placeInFront } = createChildViewerOpener({
+      viewerLayer: overlay.viewer, showToast, openModuleSession: async () => false, chatInFront: () => foreground,
+      dispatchCommand: async () => false, composer: viewerComposer(), viewer: () => openerViewerProps(),
+    })
+    const goTo = createSessionActivatorById({
+      rows, appService, openChild, chatInFront: () => foreground, showToast, seedSessionCatalogRow: () => {},
+      activateSession: createSessionActivator({
+        signals: { foregroundId: () => foreground, setForegroundId: (id) => { foreground = id }, pendingDiscards: noDiscards },
+        draftCache: createDraftCache(), appService, openSessionTab: (id) => { if (!tabs.includes(id)) tabs.push(id) }, closeSessionTab: () => {},
+        isTransientSessionTab: () => false, beginDiscard: settleNothing, showToast, dismissModalStack: overlay.clear,
+      }),
+    })
+    const navigate = createLinkNavigator({ rows, appService, openChild, placeInFront, openSession: goTo, openModuleUri: async () => false, showToast })
+    return {
+      goTo, navigate, tabs, toasts, close: () => overlay.viewer.pop(),
+      place: () => ({ foreground, views: overlay.viewer.stack.map(({ route }) => typeof route === "object" && route.kind === "child" ? route.sessionId : route) }),
+    }
+  }
+
+  it("follows a forked chat's link to its source's child over the fork, which stays in front", async () => {
+    const shown = terminal()
+    await follow(shown.navigate, "flywheel://session/child")
+    expect(shown.place()).toEqual({ foreground: "fork", views: ["child"] })
+    expect(shown.tabs).toEqual(["fork"])
+    shown.close()
+    expect(shown.place()).toEqual({ foreground: "fork", views: [] })
+  })
+
+  it("opens a followed child once, and only while the view that the person followed it from is in front", async () => {
+    const twice = terminal()
+    twice.navigate("flywheel://session/child")
+    await follow(twice.navigate, "flywheel://session/child")
+    expect(twice.place()).toEqual({ foreground: "fork", views: ["child"] })
+
+    const left = terminal()
+    left.navigate("flywheel://session/child")
+    await left.goTo("parent")
+    await Bun.sleep(1)
+    expect(left.place()).toEqual({ foreground: "parent", views: [] })
+  })
+
+  it("goes to a child named by its id over the chat that started it, and to a chat that a link names", async () => {
+    const shown = terminal()
+    await shown.goTo("child")
+    expect(shown.place()).toEqual({ foreground: "parent", views: ["child"] })
+    await follow(shown.navigate, "flywheel://session/fork")
+    expect(shown.place()).toEqual({ foreground: "fork", views: [] })
+    await follow(shown.navigate, "flywheel://session/gone")
+    expect(shown.toasts).toEqual([{ message: "Session gone no longer exists", variant: "error" }])
+    expect(shown.place()).toEqual({ foreground: "fork", views: [] })
+  })
+
   it("reports a session link whose detail read times out instead of leaving the rejection unhandled", async () => {
     const timeout = RuntimeCallTimeout.forDeadline(5_000)
+    const appService = { query: () => Promise.reject(timeout) }
     const activateById = createSessionActivatorById({
       rows: () => [],
-      appService: { query: () => Promise.reject(timeout) },
+      appService,
       activateSession: mock(async () => ({ ok: true as const })),
-      openChild: () => {},
+      chatInFront: () => undefined,
+      openChild: async () => {},
       seedSessionCatalogRow: () => {},
       showToast: () => {},
     })
     const toasts: Toast[] = []
-    const navigate = createLinkNavigator({ openSession: activateById, openModuleUri: async () => false, showToast: (toast) => { toasts.push(toast) } })
+    const navigate = createLinkNavigator({ rows: () => [], appService, openChild: async () => {}, placeInFront: () => () => true, openSession: activateById, openModuleUri: async () => false, showToast: (toast) => { toasts.push(toast) } })
 
     await follow(navigate, "flywheel://session/child")
     expect(toasts).toEqual([{ message: `Open failed for child: ${timeout.message}`, variant: "error" }])
@@ -291,7 +387,7 @@ describe("link navigation", () => {
   it("reports a module link whose open fails instead of leaving the rejection unhandled", async () => {
     const toasts: Toast[] = []
     const navigate = createLinkNavigator({
-      openSession: async () => {},
+      rows: () => [], appService: { query: () => Promise.reject(new Error("unexpected query")) }, openChild: async () => {}, placeInFront: () => () => true, openSession: async () => {},
       openModuleUri: () => Promise.reject(new Error("workflow read failed")),
       showToast: (toast) => { toasts.push(toast) },
     })

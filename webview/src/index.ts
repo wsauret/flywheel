@@ -3,6 +3,7 @@ import { render } from "solid-js/web"
 import { createRuntimeConnection } from "../../src/protocol/client/runtime/connection.js"
 import { HOST_CONTRACT_VERSION } from "../../src/protocol/client/host/host-contract.js"
 import { App } from "./app/app.js"
+import { createHistoryPlaces } from "./client/session/navigation/history-place.js"
 import { WEB_MODULES } from "./modules.js"
 import { createClientActions } from "./client/actions.js"
 import { browserReadingStorages, createReadingPlaces } from "./client/reading/reading-place.js"
@@ -142,10 +143,12 @@ function mountLoadedClient(root: HTMLElement, host: ClientHost, scope: () => str
       if (session.hasNewChatInput) throw new NewChatInputPending()
       const outbox = session.unsent()
       const shown = shownSession()
+      const openedFrom = session.sessionId === undefined ? checkpoint?.openedFrom : session.destination.openedFrom
       return {
         version: 1, scope: scope(),
         places: session.places.ids(),
         composer: composer?.capture() ?? pendingComposer,
+        ...(openedFrom === undefined ? {} : { openedFrom }),
         reading: shown === undefined ? undefined : readingPlaces.of(shown) ?? { sessionId: shown, following: true, open: [] },
         focus: focus.capture(),
         ...(outbox.length === 0 ? {} : { outbox }),
@@ -165,6 +168,7 @@ function mountLoadedClient(root: HTMLElement, host: ClientHost, scope: () => str
   })
   host.onRuntimeOpening?.(connection.opening)
   const stopTouchActivation = installTouchActivation(root)
+  const historyPlaces = createHistoryPlaces(history, checkpoint && { sessionId: checkpoint.composer?.sessionId, openedFrom: checkpoint.openedFrom })
   const session = createRuntimeSession({
     // Only a client that pages both ways can start inside the history.
     initialBlockIndex(sessionId) {
@@ -174,6 +178,7 @@ function mountLoadedClient(root: HTMLElement, host: ClientHost, scope: () => str
     },
     initialNewChat: host.initialSessionId === undefined && checkpoint?.composer !== undefined && checkpoint.composer.sessionId === undefined,
     initialPlaces: checkpoint?.places ?? [],
+    recordedWayBack: historyPlaces.recorded,
     connection,
     unsent: checkpoint?.outbox ?? [],
     onDiagnostic: diagnostic,
@@ -257,6 +262,8 @@ function mountLoadedClient(root: HTMLElement, host: ClientHost, scope: () => str
   focusAdopted = true
   keepOutbox()
   const stopKeepingOutbox = session.onChange(keepOutbox)
+  // After the app and its host, which write the entry of the session they show.
+  const stopKeepingPlace = session.onChange(() => historyPlaces.keep(session))
 
   const stopInputDiagnostics = observeInputDiagnostics(root, {
     sessionId: () => session.sessionId,
@@ -284,6 +291,7 @@ function mountLoadedClient(root: HTMLElement, host: ClientHost, scope: () => str
       stopInputDiagnostics()
       document.removeEventListener("visibilitychange", onVisible)
       stopKeepingOutbox()
+      stopKeepingPlace()
       unmount()
       actions.dispose()
       session.dispose()

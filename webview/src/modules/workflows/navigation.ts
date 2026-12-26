@@ -1,7 +1,9 @@
 import { batch, createEffect, createMemo, createSignal, on, onCleanup, untrack, type Accessor } from "solid-js"
 import { workflowAgentModel, workflowAgentMove, type WorkflowAgentTarget } from "../../../../src/protocol/client/work/workflow/workflow-agent.js"
 import { workflowRunState } from "../../../../src/protocol/client/work/workflow/workflow-card.js"
-import { LEVEL_KEY, SESSION_KEY, pushedOver, sessionOf, type HistoryEntryState } from "../../app/screens/screen-stack.js"
+import { entryShowing, sessionOf } from "../../client/session/navigation/history-place.js"
+import { LEVEL_KEY, pushedOver, type HistoryEntryState } from "../../app/screens/screen-stack.js"
+import type { SessionLink } from "../../client/session/navigation/session-navigation.js"
 import type { WorkflowReading } from "./inspection.js"
 import type { SessionSummary } from "../../client/session/view-state.js"
 
@@ -9,6 +11,7 @@ export interface WorkflowAgentViewTarget extends WorkflowAgentTarget {
   readonly historySessionId?: string
 }
 
+/** A view of a workflow. `chatSessionId` is the session whose view it was opened from, which Back returns to. */
 export type WorkflowPlace =
   | { readonly kind: "card"; readonly workflowId: string; readonly chatSessionId: string }
   | { readonly kind: "agent"; readonly workflowId: string; readonly chatSessionId: string; readonly origin: "chat" | "card"; readonly target: WorkflowAgentViewTarget }
@@ -22,7 +25,9 @@ export interface HistoryPort {
   removePopStateListener(listener: (event: { readonly state: unknown }) => void): void
 }
 
-/** Adopts a directly selected workflow member into its launching chat's history.
+/** Adopts a workflow member that was selected without a level of its own into
+ * the history of the session that `openedFrom` names, or else of the chat that
+ * launched the workflow.
  * The effect lasts for its Solid owner and waits for the member's inspection.
  * It tracks only its causes, the selected row and the reading; the
  * navigation decides whether the person is at a place already. */
@@ -30,6 +35,7 @@ export function createWorkflowAgentAdoption(
   navigation: ReturnType<typeof createWorkflowNavigation>,
   selected: Accessor<Pick<SessionSummary, "id" | "workflowMembership"> | undefined>,
   reading: Accessor<WorkflowReading>,
+  openedFrom: () => string | undefined,
 ) {
   createEffect(() => {
     const row = selected()
@@ -39,7 +45,7 @@ export function createWorkflowAgentAdoption(
     const attempt = current.view.attempts.find(candidate => candidate.id === member.attemptId)
     const nodeId = attempt?.agentNodeId ?? current.view.tree.nodes.find(node => node.kind === "agent" && node.currentAttemptId === member.attemptId)?.id
     if (!nodeId) return
-    navigation.adoptAgent(member.workflowId, current.detail.launchedFrom.parentSessionId, {
+    navigation.adoptAgent(member.workflowId, openedFrom() ?? current.detail.launchedFrom.parentSessionId, {
       agentNodeId: nodeId, follow: false, historySessionId: row.id,
     })
   })
@@ -64,11 +70,6 @@ const browserHistory = (): HistoryPort => ({
   addPopStateListener: listener => window.addEventListener("popstate", listener),
   removePopStateListener: listener => window.removeEventListener("popstate", listener),
 })
-/** The entry for `place`, which names the session it shows when that is
- *  known, so the page address can follow it into this entry. */
-function entry(state: unknown, place: WorkflowPlace | undefined, shown: string | undefined) {
-  return { ...(state instanceof Object ? state : {}), [LEVEL_KEY]: place, [SESSION_KEY]: shown }
-}
 export function workflowCut(reading: WorkflowReading) {
   return workflowRunState(reading.view?.attemptsStatus === "loaded" ? reading.view.state : undefined, reading.detail, reading.live).label
 }
@@ -92,11 +93,14 @@ type NavigationEvent =
 export function createWorkflowNavigation(options: {
   readonly reading: Accessor<WorkflowReading>
   readonly selected: Accessor<string | undefined>
-  readonly select: (id: string) => void
+  readonly select: (id: string, link?: SessionLink) => void
 }, port: HistoryPort = browserHistory()) {
   // oxlint-disable-next-line anti-slop/no-unknown-parameters -- boundary: a browser history entry, which another page of the same tab can have written
   const atEntry = (state: unknown): Here | undefined => { const place = placeOf(state); return place && { place, named: sessionOf(state) } }
   const [here, setHere] = createSignal(atEntry(port.state))
+  /** The current entry as the one for `place`, which names the session it shows
+   *  when that is known, so the page address can follow it into this entry. */
+  const entry = (place: WorkflowPlace | undefined, shown: string | undefined) => ({ ...entryShowing(port.state, shown), [LEVEL_KEY]: place })
   const place = createMemo(() => here()?.place)
   const modelOf = (target: WorkflowAgentTarget) => {
     const reading = options.reading()
@@ -120,10 +124,10 @@ export function createWorkflowNavigation(options: {
    *  then the place, then the selection, so a host that follows the
    *  selection finds the entry that already names the new session. */
   function commit(next: WorkflowPlace | undefined, named: string | undefined, write?: "push" | "replace") {
-    if (write === "push") port.pushState(pushedOver(port.state, entry(port.state, next, named)))
-    else if (write === "replace") port.replaceState(entry(port.state, next, named))
+    if (write === "push") port.pushState(pushedOver(port.state, entry(next, named)))
+    else if (write === "replace") port.replaceState(entry(next, named))
     setHere(next && { place: next, named })
-    if (next && named !== undefined && named !== options.selected()) options.select(named)
+    if (next && named !== undefined && named !== options.selected()) options.select(named, next.kind === "agent" ? { parentSessionId: next.chatSessionId } : undefined)
   }
   function open(requested: WorkflowPlace, write: "push" | "replace") {
     const next = followed(requested, modelAt(requested))
@@ -140,9 +144,13 @@ export function createWorkflowNavigation(options: {
         // listener selects the popped entry's session before this one runs.
         if ((at !== undefined && at.named === selected) || (placeOf(port.state) && sessionOf(port.state) === selected)) return
         // The current entry becomes the chat's and the agent's goes over it,
-        // so Back returns to the chat that launched the workflow.
-        port.replaceState(entry(port.state, undefined, event.place.chatSessionId))
-        open(event.place, "push")
+        // so Back returns to that chat. The selection does not move, so no
+        // later write restores a way back that these entries lose: the agent's
+        // is read before the current entry becomes the chat's.
+        const agent = entry(event.place, selected)
+        port.replaceState(entry(undefined, event.place.chatSessionId))
+        port.pushState(pushedOver(port.state, agent))
+        commit(event.place, selected)
         return
       }
       case "pop": {

@@ -35,7 +35,7 @@ export function OpenPlaces(props: {
         }
         return (
           <div class="session-place" data-place={id}>
-            <button class="ghost-text" aria-current={client.state().rootSessionId === id || undefined} aria-label={`Switch to ${title()}`} onClick={() => props.select(id)}>{title()}</button>
+            <button class="ghost-text" aria-current={client.state().chatSessionId === id || undefined} aria-label={`Switch to ${title()}`} onClick={() => props.select(id)}>{title()}</button>
             <button class="ghost" aria-label={`Move ${title()} up`} title="Move up" aria-disabled={index() === 0} onClick={(event) => move(event.currentTarget, -1)}><Icon path={ICONS.arrowUp} /></button>
             <button class="ghost" aria-label={`Move ${title()} down`} title="Move down" aria-disabled={index() === ids().length - 1} onClick={(event) => move(event.currentTarget, 1)}><Icon path={ICONS.arrowDown} /></button>
             <button class="ghost" aria-label={`Close tab ${title()}`} title="Close tab" onClick={() => { void client.actions.run(actionKey("close", id, "tab"), () => props.places.close(id)) }}><Icon path={ICONS.close} /></button>

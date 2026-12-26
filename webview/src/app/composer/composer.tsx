@@ -269,11 +269,12 @@ export function Composer(props: {
   }
   const outcomeNotice = () => subagentOutcomeNotice(selectedRow())
   const drafts = createComposerSessionDrafts({
-    sessionId: () => state().sessionId, parentSessionId: () => state().rootSessionId, created: () => client.residents.destination.created === true,
-    finished: () => state().windowCurrent && subagentFinished(), inactive: client.residents.places?.drafts ?? new Map(), read: activeDraft,
+    sessionId: () => state().sessionId, chatSessionId: () => state().chatSessionId, created: () => client.residents.destination.created === true,
+    finished: (id) => (id === state().sessionId && state().windowCurrent && subagentFinished()) || (id !== undefined && props.input?.()?.finished?.(id) === true),
+    inactive: client.residents.places?.drafts ?? new Map(), read: activeDraft,
     write: (input) => { showDraft(input.text); attachments.adopt(input.attachments ?? []) }, commit: showDraft,
     send: (input) => { history.add(input.text); return client.actions.send(input.text, input.attachments) },
-    report: () => client.report("info", "This subagent finished. Your unsent draft is in the parent chat's composer."),
+    report: () => client.report("info", "The agent finished. Your unsent draft is in the chat's composer."),
   })
   const focusKey = (action: string, item?: string) => JSON.stringify(["composer", state().sessionId ?? null, action, item])
   const shell = createShellInput({
@@ -338,10 +339,11 @@ export function Composer(props: {
     // because an agent reads text only.
     if (props.input?.()?.wordsOnly) {
       if (text.length === 0) return
+      const source = state().sessionId
       clear()
-      // A refused message comes back into an empty composer, so the
+      // A refused message comes back into the agent's empty composer, so the
       // person can address it again.
-      void client.actions.send(text).then((sent) => { if (!sent && draft().length === 0) setDraft(text) })
+      void client.actions.send(text).then((sent) => { if (!sent) drafts.restore(source, text) })
       return
     }
     if (text.length === 0 && !attached) return
@@ -363,7 +365,7 @@ export function Composer(props: {
         refusal = commandRefusal(client, settled.route.command, command.args)
         if (refusal === undefined && commandHeld(settled.route.command.opens)) refusal = heldReason()
       }
-      const restore = text === undefined ? undefined : () => drafts.restoreCommand(source, text)
+      const restore = text === undefined ? undefined : () => drafts.restore(source, text)
       if (refusal !== undefined) {
         client.report("warning", refusal)
         if (routing.kind === "waiting") restore?.()

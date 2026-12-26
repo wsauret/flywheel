@@ -142,25 +142,27 @@ export function useSessionModal(deps: SessionModalDeps, contentSearchDelayMs?: n
     })
   }
 
-  async function handleSessionView(session: SessionCatalogRow, opened: ModalHandle | undefined, landOn: string | undefined): Promise<void> {
+  async function handleSessionView(session: SessionCatalogRow, opened: ModalHandle | undefined, landOn: string | undefined): Promise<boolean> {
     const result = await deps.activateSession(session)
     if (!result.ok) {
       if (result.error && opened?.isOpen()) showToast({ message: `Open failed for ${sessionSubject(session)}: ${result.error}`, variant: "error" })
-      return
+      return false
     }
     if (landOn !== undefined) deps.landOnEntry(landOn)
     // A modal that is no longer this one owns the screen: close nothing and
     // report nothing, since the warning belongs to this view alone.
-    if (!opened?.close()) return
+    if (!opened?.close()) return true
     const detailWarning = sessionDetailWarning(deps.sessionCatalogErrors(), session.id)
     if (detailWarning) showToast({ message: detailWarning, variant: "warning" })
+    return true
   }
 
-  /** Open the session, and land its transcript on `landOn` when a row found it by that entry. */
-  function openSession(session: SessionCatalogRow, landOn?: string): void {
+  /** Open the session, and land its transcript on `landOn` when a row found it by that entry.
+   *  `then` opens a view over the session once it is in front. */
+  function openSession(session: SessionCatalogRow, landOn?: string, then?: () => void): void {
     const opened = entry
     const subject = sessionSubject(session)
-    void handleSessionView(session, opened, landOn).catch((err) => {
+    void handleSessionView(session, opened, landOn).then((inFront) => { if (inFront) then?.() }).catch((err) => {
       if (opened?.isOpen()) showToast({ message: `Open failed for ${subject}: ${extractErrorMessage(err)}`, variant: "error" })
     })
   }
@@ -456,6 +458,7 @@ export function useSessionModal(deps: SessionModalDeps, contentSearchDelayMs?: n
     closeSessionsModal: close,
     selectModalItem,
     openSessionRow,
+    openFromPreview: (session, open) => openSession(session, undefined, open),
     handleSessionFilter,
     filterQuery,
     renameState,

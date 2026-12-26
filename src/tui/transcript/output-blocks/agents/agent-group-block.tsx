@@ -32,8 +32,6 @@ export interface AgentGroupBlockProps {
   readonly roleView?: (sessionId: string) => RoleAssignmentView | undefined
   readonly childStatus?: (sessionId: string) => ChildCardStatus
   readonly processControls?: RowProcessControls
-  /** The session whose transcript holds the card. */
-  readonly sessionId?: string | undefined
 }
 
 /** Modules render their own activity; ordinary child runs share the kernel's compact activity row. */

@@ -146,6 +146,7 @@ describe("session picker text entry", () => {
         appService={{ query: () => new Promise<never>(() => {}), onLane: lanes.onLane }}
         onClose={() => {}}
         onRowClick={() => {}}
+        onOpenFromPreview={() => {}}
         inputPlaceholder="Search"
         renaming={false}
         renamePresentation={() => presentation}

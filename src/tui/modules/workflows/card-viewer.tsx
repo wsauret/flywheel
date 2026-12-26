@@ -57,8 +57,8 @@ export interface WorkflowCardViewerProps extends WorkflowRoleReadings {
   readonly workflowId: string
   readonly inspectWorkflow: (workflowId: () => string) => WorkflowInspection
   readonly appService: Pick<RuntimeClient, "dispatch">
-  /** The title of a session, for the back control that names the chat. */
-  readonly title: (sessionId: string) => string | undefined
+  /** The title of the view that the way back returns to. */
+  readonly returnsTo: () => string | undefined
   readonly input: WorkflowCardViewerInput
   readonly active: Accessor<boolean>
   /** Back to the chat. */
@@ -236,7 +236,6 @@ export function WorkflowCardViewer(props: WorkflowCardViewerProps) {
     },
   })
 
-  const chatTitle = () => { const parent = row()?.launchedFrom.parentSessionId; return parent === undefined ? "Chat" : props.title(parent) ?? "Chat" }
   // The header's words and the way back in the columns that the controls
   // and the close affordance leave. A narrow header drops the cost.
   // Only a header that is still full cuts the way back and
@@ -255,7 +254,7 @@ export function WorkflowCardViewer(props: WorkflowCardViewerProps) {
     const shown = controls()
     const room = contentWidth() - (1 + shown.reduce((sum, control) => sum + displayWidth(control.label) + 2, 0) + Math.max(0, shown.length - 1)) - MODAL_FRAME_CLOSE_WIDTH
     const words = (name: string, ...stat: readonly string[]) => [`⚙ ${name}`, ...state, ...stat].filter(Boolean).join(" · ")
-    const back = chatTitle()
+    const back = props.returnsTo() ?? "Chat"
     const fitted = [words(label(), stats.cost), words(label())].find((text) => modalFrameBackWidth(back) + displayWidth(text) <= room)
     if (fitted !== undefined) return { back, title: fitted }
     const shared = room - modalFrameBackWidth("") - displayWidth(words(""))

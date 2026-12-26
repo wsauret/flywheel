@@ -1,5 +1,7 @@
 /** @jsxImportSource @opentui/solid */
 import { afterEach, describe, expect, it } from "bun:test"
+import { writeFileSync } from "node:fs"
+import { join } from "node:path"
 import { createSignal } from "solid-js"
 import { testRender } from "../../../helpers/tui-render.js"
 import { TextAttributes, TextRenderable, type Renderable } from "@opentui/core"
@@ -8,6 +10,7 @@ import { createTranscriptInView } from "../../../../src/tui/hooks/transcript/tra
 import { createChildSessionViewerInput } from "../../../../src/tui/child-viewer/child-session-viewer.js"
 import { ThemeProvider } from "../../../../src/tui/context/theme.js"
 import { TickPoolProvider } from "../../../../src/tui/context/tick-pool-context.js"
+import type { ChatInputLike } from "../../../../src/infra/substrate/events/chat-input.js"
 import type { FrontendMutation, FrontendOutputBlock, RuntimeQuery } from "../../../../src/protocol/runtime/app-service-types.js"
 import type { LoadedWorkflowView, WorkflowAgentLive } from "../../../../src/protocol/session/workflow-view-protocol-types.js"
 import { attemptOf, stage } from "../../workflows/vm/_map-fixtures.js"
@@ -20,9 +23,30 @@ import flywheelTheme from "../../../../src/protocol/settings/themes/flywheel.jso
 import { resolveTheme } from "../../../../src/tui/context/theme/resolve.js"
 import { resolvedTheme, sameColor } from "./composer/frame/prompt-border-fixtures.js"
 import { runtimeDispatch } from "../../../helpers/runtime-dispatch.js"
+import { temporaryDirectories } from "../../../helpers/directories.js"
 
 const renders: Awaited<ReturnType<typeof testRender>>[] = []
+const temporaryDirectory = temporaryDirectories()
 afterEach(() => { for (const render of renders.splice(0)) render.renderer.destroy() })
+
+/** The path of an image, whose paste loads the image behind its marker. */
+function imageFile(): string {
+  const file = join(temporaryDirectory("agent-viewer-image-"), "photo.png")
+  writeFileSync(file, Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64"))
+  return file
+}
+
+/** Where a message ended: at the session that it was sent to, or back in the chat. */
+function messageEnd() {
+  const end = Promise.withResolvers<{ readonly sent: string; readonly input: ChatInputLike } | { readonly returned: ChatInputLike }>()
+  return {
+    settled: end.promise,
+    props: {
+      appService: { query: unexpectedQuery, dispatch: runtimeDispatch({ "session.send": async ({ sessionId, input }) => { end.resolve({ sent: sessionId, input }); return { ok: true } } }) },
+      returnDraft: (draft: ChatInputLike) => { end.resolve({ returned: draft }) },
+    },
+  }
+}
 
 /** A map run whose item a failed in implement, and whose item b runs
  *  implement now. */
@@ -63,7 +87,7 @@ async function renderAgent(props: Partial<WorkflowAgentViewerProps> & Pick<Workf
         dispatch: runtimeDispatch({ "session.send": answered, "chat.interrupt": answered, "chat.resume": answered, "workflow.interrupt": async (command) => { dispatched.push(command); return { ok: true, kind: "interrupt", interrupted: true } } }),
         query: unexpectedQuery,
       }}
-      title={(id) => id === "parent" ? "Fanout-fail" : undefined}
+      returnsTo={() => "Fanout-fail"}
       onBack={() => events.push("back")} onClose={() => events.push("close")} showToast={() => {}} {...props} />
   </TickPoolProvider></ThemeProvider>, { width: options.width ?? 100, height: 32 })
   renders.push(render)
@@ -249,8 +273,9 @@ describe("workflow agent viewer", () => {
   it("wraps navigation at 40 columns and moves with Tab between pinned and editable agents (PI-INTERACTION-192)", async () => {
     const run = mapRun()
     const transcriptInView = createTranscriptInView(() => {})
+    const returned: ChatInputLike[] = []
     const { frame, input, render } = await renderAgent({
-      target: { agentNodeId: stage(1, 1) },
+      target: { agentNodeId: stage(1, 1) }, returnDraft: (draft) => { returned.push(draft) },
       body: () => ({ ...childBodyProps(), transcriptInView }),
     }, () => run, { width: 40 })
     expect(render.renderer.listenerCount("resize")).toBe(1)
@@ -287,30 +312,78 @@ describe("workflow agent viewer", () => {
     input.onKey({ name: "tab", shift: true })
     await render.flush()
     expect(frame()).toMatch(/│ {2}plan +done +│/)
+    // A move to an agent that finished before keeps the draft in the view.
+    expect(input.text()).toBe("/effort ")
+    expect(returned).toEqual([])
   })
 
-  it("follows a running agent into the next phase, stays after settlement, and pins manual navigation", async () => {
+  it.each([["one update", false], ["two updates", true]] as const)("follows a running agent whose item moves on in %s, returns its draft to the chat, stays after settlement, and pins manual navigation", async (_order, settlesFirst) => {
     const [view, setView] = createSignal(mapRun())
-    const { frame, render, input } = await renderAgent({ target: { agentNodeId: stage(2, 1) } }, view)
+    const returned: ChatInputLike[] = []
+    const { frame, render, input } = await renderAgent({ target: { agentNodeId: stage(2, 1) }, returnDraft: (draft) => { returned.push(draft) } }, view)
     expect(frame()).toMatch(/implement › b +running/)
-    const moved = startNext(drive(mapControl(), mapOutcome(items("a", "b", "c"), new Set([attemptOf(stage(1, 1))])), (committed) => committed.attempts.some(({ id, state }) => id === attemptOf(stage(2, 1)) && state._tag === "completed")))
-    setView({ ...frontendView(moved, mapBindings), name: "Map Run" })
+    input.onPaste("for item b")
+    const completed = drive(mapControl(), mapOutcome(items("a", "b", "c"), new Set([attemptOf(stage(1, 1))])), (committed) => committed.attempts.some(({ id, state }) => id === attemptOf(stage(2, 1)) && state._tag === "completed"))
+    if (settlesFirst) {
+      setView({ ...frontendView(completed, mapBindings), name: "Map Run" })
+      await render.flush()
+      expect(frame()).toMatch(/implement › b +done/)
+    }
+    setView({ ...frontendView(startNext(completed), mapBindings), name: "Map Run" })
     await render.flush()
     await render.flush()
     expect(frame()).toMatch(/review › b +running/)
     expect(frame()).not.toContain("implement › b")
+    // The draft was for the agent that finished, not for the next one.
+    expect(input.text()).toBe("")
+    expect(returned).toEqual([{ text: "for item b" }])
+    input.onPaste("for the review")
     const settled = drive(mapControl(), mapOutcome(items("a", "b", "c"), new Set([attemptOf(stage(1, 1))])), (committed) => committed.attempts.some(({ id, state }) => id === attemptOf(stage(2, 2)) && state._tag === "completed"))
     setView(frontendView(settled, mapBindings))
     await render.flush()
     await render.flush()
     expect(frame()).toMatch(/review › b +done/)
     expect(frame()).toContain(`Transcript of ${attemptOf(stage(2, 2))}`)
+    expect(returned).toEqual([{ text: "for item b" }, { text: "for the review" }])
     input.onKey({ name: "tab", shift: true })
     await render.flush()
     expect(frame()).toMatch(/implement › b +done/)
     setView({ ...frontendView(settled, mapBindings) })
     await render.flush()
     expect(frame()).toMatch(/implement › b +done/)
+  })
+
+  it("sends a message whose image still loads to the agent that it was sent to, after a move to another running agent", async () => {
+    const view = frontendView(startNext(startNext(phaseControl(true))), phaseBindings(true))
+    const [first, second] = view.tree.nodes.filter((node) => node.kind === "agent" && node.disposition === "running")
+    if (first?.kind !== "agent" || second?.kind !== "agent") throw new Error("running agents required")
+    const end = messageEnd()
+    const { input, frame, render } = await renderAgent({ target: { agentNodeId: second.id, follow: false }, ...end.props }, () => view)
+    input.onPaste(imageFile())
+    input.onKey({ name: "return" })
+    input.onKey({ name: "tab" })
+    expect(await end.settled).toMatchObject({ sent: `member-${second.currentAttemptId}`, input: { text: "[Image #1]", attachments: [{ marker: "[Image #1]", name: "photo.png" }] } })
+    await render.flush()
+    expect(frame()).toContain(`Transcript of ${first.currentAttemptId}`)
+    expect(input.text()).toBe("")
+  })
+
+  it.each([
+    ["the view follows its item to the next agent", { follow: true }, false],
+    ["the view stays on it", { follow: false }, false],
+    ["the person moved to an agent that takes no message", { follow: true }, true],
+  ] as const)("returns a message whose image still loads to the chat with its image when its agent finishes and %s", async (_case, { follow }, moves) => {
+    const [view, setView] = createSignal(mapRun())
+    const end = messageEnd()
+    const { input } = await renderAgent({ target: { agentNodeId: stage(2, 1), follow }, ...end.props }, view)
+    input.onPaste("Compare with ")
+    input.onPaste(imageFile())
+    input.onKey({ name: "return" })
+    if (moves) input.onKey({ name: "tab", shift: true })
+    const completed = drive(mapControl(), mapOutcome(items("a", "b", "c"), new Set([attemptOf(stage(1, 1))])), (committed) => committed.attempts.some(({ id, state }) => id === attemptOf(stage(2, 1)) && state._tag === "completed"))
+    setView({ ...frontendView(startNext(completed), mapBindings), name: "Map Run" })
+    expect(await end.settled).toMatchObject({ returned: { text: "Compare with [Image #1]", attachments: [{ marker: "[Image #1]", name: "photo.png" }] } })
+    expect(input.text()).toBe("")
   })
 
   it("names the agent of a phase of one agent by its phase alone and addresses it by its record id", async () => {

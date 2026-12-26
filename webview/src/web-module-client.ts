@@ -15,7 +15,8 @@ export interface WebModuleClientHost {
   readonly connection: RuntimeConnection
   readonly actions: ClientActions
   readonly session: RuntimeSession
-  readonly selectSession: (id: string) => void
+  /** Selects a session. `link` names the session whose view it is opened from. */
+  readonly selectSession: ClientActions["selectSession"]
   readonly report: (severity: "info" | "warning", message: string) => void
   /** Asks the person a yes-or-no question before something irreversible. */
   readonly confirm: ClientContextValue["confirm"]
@@ -29,6 +30,10 @@ export interface ConversationInput {
   readonly placeholder: string
   readonly wordsOnly: boolean
   readonly hidden: boolean
+  /** Whether `sessionId`, the shown session or the one that the view just moved
+   *  on from, completed and reads no more input, so its unsent draft goes to the
+   *  chat that the view returns to. Absent when the module completes no session. */
+  readonly finished?: (sessionId: string) => boolean
 }
 
 export interface WebModuleClient {

@@ -74,13 +74,15 @@ export interface ClientViewState {
   /** The name of the place the pane shows: the selected session's title, else
    *  what the person tapped to get there, such as "New chat". */
   readonly destinationName?: string
-  /** The session Back returns to: the selected session's parent, else the
-   *  session the person opened it from while its own row is unknown. */
+  /** The session Back returns to: the one the person opened the selected
+   *  session from, else its own parent when no place is known. */
   readonly parentSessionId?: string
   readonly unavailable?: string
   readonly sessionId?: string
   /** The selection's root chat, as `SessionState.rootSessionId` states it. */
   readonly rootSessionId?: string
+  /** The chat that the view is over, as `SessionState.chatSessionId` states it. */
+  readonly chatSessionId?: string
   readonly executionCwd?: string
   /** The catalog: every session the lists draw. */
   readonly sessions: readonly SessionSummary[]
@@ -392,6 +394,7 @@ function buildViewState(session: SessionState, lists: SessionSummaryLists, needs
     ...(transcript?.unavailable === undefined ? {} : { unavailable: transcript.unavailable.message }),
     ...(session.sessionId === undefined ? {} : { sessionId: session.sessionId }),
     ...(session.rootSessionId === undefined ? {} : { rootSessionId: session.rootSessionId }),
+    ...(session.chatSessionId === undefined ? {} : { chatSessionId: session.chatSessionId }),
     ...(session.executionCwd === undefined ? {} : { executionCwd: session.executionCwd }),
     sessions: lists.sessions,
     needsYou,
@@ -460,12 +463,12 @@ function waitingOnOf(status: StatusView | undefined, parentSessionId: string | u
   return label === undefined ? {} : { waitingOn: label }
 }
 
-/** The name and parent of the place the pane shows: the selected session's
- *  own, else what the tap that moved there knew. */
+/** The place the pane shows: the selected session's own name, else what the
+ *  tap that moved there knew, and the session that Back returns to. */
 function destinationOf(session: SessionState, lists: SessionSummaryLists): Pick<ClientViewState, "destinationName" | "parentSessionId"> {
   const selected = summaryOf(lists, session.sessionId)
   const name = selected?.title ?? session.destination.label
-  const parent = selected?.parentSessionId ?? session.destination.parentSessionId
+  const parent = session.destination.openedFrom?.[0] ?? selected?.parentSessionId
   return {
     ...(name === undefined ? {} : { destinationName: name }),
     ...(parent === undefined ? {} : { parentSessionId: parent }),

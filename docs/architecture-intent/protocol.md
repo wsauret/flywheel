@@ -278,6 +278,12 @@ Not: Activity-edge polling, or a parent children-list stream that duplicates det
 
 Navigation holds belong to root chats; a child viewer holds read resources, not a runner claim, and closing it releases only the viewer. Messages, Stop, interrupt, resume, deletion, and read-only settlement derive from runtime-admitted actions and status, never from navigation, presentation state, or result text. Every client derives a child's controls and its Canceled or Canceled by the parent label from that admission.
 
+## ARCH-PROTOCOL-085: Navigation follows place, never ownership
+
+A client keeps the place where the person opened each child or workflow view. Escape, Close, Back, a parent control, the retry of a failed open, and an unsent draft of a finished child all read that place. A session's parent and a workflow's launching chat state ownership. Navigation reads them only when no place is known. Following a link from a view and going to a session by its id are two operations, and each has one owner in a client.
+Because: A forked chat shows cards of runs that its source owns, so the owner is not always where the person was.
+Not: Each opener passing its chat along, or a fork that counts as the parent of its source's runs.
+
 ## ARCH-PROTOCOL-051: Returned input has no per-child draft store
 
 Input returned from a finished child belongs to the parent's existing draft owner and to the sending window's locally owned submission identity. No per-child draft store exists.

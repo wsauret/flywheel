@@ -1,4 +1,5 @@
 import { createContext, createSignal, useContext } from "solid-js"
+import { useTranscriptPlace } from "@tui/context/navigation.js"
 import type { RuntimeClient } from "../../../protocol/runtime/app-service-types.js"
 import type { WorkflowDetail } from "../../../protocol/modules/workflows.js"
 import { dispatchInterrupt, resumeMutation, resumeNotice, type ControlRefusal } from "../../../protocol/client/work/session-controls.js"
@@ -31,13 +32,9 @@ export interface WorkflowCards extends WorkflowRoleReadings {
   interrupt(row: WorkflowDetail): void
   resume(row: WorkflowDetail): void
   restart(row: WorkflowDetail): void
-  /** Opens the run's full-size card over `chatSessionId`, the chat that shows
-   *  the card. A forked chat shows the cards of runs that another chat
-   *  launched. */
-  openRun(workflowId: string, chatSessionId: string | undefined): void
-  /** Opens an agent's view over the chat that shows the card: an agent
+  /** Opens an agent's view over the view that shows the card: an agent
    *  that runs follows its item, and one that settled stays pinned. */
-  openAgent(workflowId: string, agent: { readonly agentNodeId: string; readonly state: WorkflowAgentState }, chatSessionId: string | undefined): void
+  openAgent(workflowId: string, agent: { readonly agentNodeId: string; readonly state: WorkflowAgentState }): void
   /** Opens the run's model settings at the record of an agent that has not started. */
   configure(workflowId: string, agentNodeId: string): void
   /** The model settings that name what agents that have not started start with. */
@@ -48,8 +45,11 @@ const WorkflowCardsContext = createContext<WorkflowCards>()
 
 export const WorkflowCardsProvider = WorkflowCardsContext.Provider
 
+/** The cards' source, whose agent views open from the transcript that holds the card. */
 export function useWorkflowCards(): WorkflowCards | undefined {
-  return useContext(WorkflowCardsContext)
+  const cards = useContext(WorkflowCardsContext)
+  const openHere = useTranscriptPlace()
+  return cards && { ...cards, openAgent: (workflowId, agent) => openHere(() => cards.openAgent(workflowId, agent)) }
 }
 
 /** The terminal's one source of workflow cards, over its caches. */
@@ -61,8 +61,7 @@ export function createWorkflowCards(deps: {
   readonly client: Pick<RuntimeClient, "dispatch">
   /** Shows a refusal, or the info notice of a Resume that is starting. */
   readonly report: (notice: { readonly reason: string; readonly variant: ControlRefusal["variant"] | "info" }) => void
-  readonly openRun: WorkflowCards["openRun"]
-  readonly openAgent: (workflowId: string, target: WorkflowAgentTarget, chatSessionId: string | undefined) => void
+  readonly openAgent: (workflowId: string, target: WorkflowAgentTarget) => void
   readonly configure: (workflowId: string, agentNodeId: string) => void
   readonly models: WorkflowModelSettingsCache
 }): WorkflowCards {
@@ -94,8 +93,7 @@ export function createWorkflowCards(deps: {
     restart(row) {
       void deps.client.dispatch({ type: "workflow.restart", workflowId: row.workflowId }).then((result) => { if (!result.ok) deps.report({ reason: result.error, variant: "error" }) })
     },
-    openRun: deps.openRun,
-    openAgent: (workflowId, agent, chatSessionId) => deps.openAgent(workflowId, workflowAgentOpenTarget(agent), chatSessionId),
+    openAgent: (workflowId, agent) => deps.openAgent(workflowId, workflowAgentOpenTarget(agent)),
     configure: deps.configure,
     models: deps.models,
   }

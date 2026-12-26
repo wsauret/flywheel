@@ -293,7 +293,7 @@ export function App(props: AppProps) {
         addressed: props.host.initialSessionId,
         selectedSessionId: () => state().sessionId,
         selectSession: props.actions.selectSession,
-        // The open chat's parent is known from the tap before its row is.
+        // Back returns to the view that the open session was opened from.
         parentSessionId: (sessionId) => sessionId === state().sessionId ? state().parentSessionId : summaryOf(state(), sessionId)?.parentSessionId,
         shown: props.onShownChat,
       },

@@ -7,6 +7,8 @@ import { ChildSessionViewer, createChildSessionViewerInput as createInput } from
 import { sessionViewerBodyHeight, sessionViewerWidth } from "../../../../src/tui/components/modal/modal-frame.js"
 import { ThemeProvider } from "../../../../src/tui/context/theme.js"
 import { createOverlayLayers } from "../../../../src/tui/components/modal-stack.js"
+import { NavigationProvider } from "../../../../src/tui/context/navigation.js"
+import { createLinkNavigator } from "../../../../src/tui/hooks/foreground/session-activation.js"
 import { createChildViewerOpener } from "../../../../src/tui/child-viewer/create-child-viewer-opener.js"
 import { TickPoolProvider } from "../../../../src/tui/context/tick-pool-context.js"
 import { transcriptOf } from "../transcript/output-window/_output-window-transcript.js"
@@ -222,14 +224,14 @@ describe("child session viewer", () => {
     expect(input.text()).toBe("preserved draft")
     expect(layoutSlot.scroll?.offset).toBe(priorScroll)
   })
-  it("pushes a nested child over its viewer and keeps the outer viewer's draft", async () => {
+  it("follows a viewer's link to any child over that viewer, and keeps the outer viewer's draft", async () => {
     const overlay = createOverlayLayers()
-    const navigateUri = mock((_uri: string) => {})
+    const goneTo: string[] = []
     const outerRow = viewerSurface("subagent").summary()!
     const surfaces = new Map([
       ["outer", viewerSurface("subagent", {
         sessionId: () => "outer",
-        summary: () => ({ ...outerRow, id: "outer", childSessionIds: ["subagent", "gone"] }),
+        summary: () => ({ ...outerRow, id: "outer" }),
         transcript: transcriptOf([{
           kind: "agentGroup", containerKind: "subagent", id: "explorer", toolUseId: "dispatch",
           label: "Explorer", description: "Inspect repository", status: "completed",
@@ -245,19 +247,22 @@ describe("child session viewer", () => {
         }]),
       })],
       ["subagent", viewerSurface("subagent", { sessionId: () => "subagent" })],
+      ["elsewhere", viewerSurface("subagent", { sessionId: () => "elsewhere" })],
     ])
     const places = createChildViewerOpener({
-      viewerLayer: overlay.viewer, navigateUri, showToast: () => {}, openModuleSession: async () => false,
-      client: { query: runtimeQuery({ sessionDetail: (request) => ({ view: request.sessionId === "subagent" ? subagentDetail("subagent") : null }) }) },
+      viewerLayer: overlay.viewer, showToast: () => {}, openModuleSession: async () => false, chatInFront: () => "chat",
       dispatchCommand: async () => false, composer: viewerComposer(),
       viewer: (sessionId) => openerViewerProps({ createSurface: () => surfaces.get(sessionId)! }),
     })
-    places.openChild({ id: "outer", kind: "subagent" })
-    await Bun.sleep(0)
+    const navigate = createLinkNavigator({
+      rows: () => [], openChild: places.openChild, placeInFront: places.placeInFront, openSession: async (id) => { goneTo.push(id) }, openModuleUri: async () => false, showToast: () => {},
+      appService: { query: runtimeQuery({ sessionDetail: ({ sessionId }) => ({ view: surfaces.has(sessionId) ? subagentDetail(sessionId) : null }) }) },
+    })
+    await places.openChild({ id: "outer", kind: "subagent" })
     const outer = overlay.viewer.stack[0]!
-    const render = await testRender(() => <ThemeProvider mode="dark"><TickPoolProvider>
+    const render = await testRender(() => <ThemeProvider mode="dark"><TickPoolProvider><NavigationProvider value={navigate}>
       <For each={overlay.viewer.stack}>{(entry) => <box position="absolute">{typeof entry.element === "function" ? entry.element() : entry.element}</box>}</For>
-    </TickPoolProvider></ThemeProvider>, { width: 100, height: 32 })
+    </NavigationProvider></TickPoolProvider></ThemeProvider>, { width: 100, height: 32 })
     renders.push(render)
     await render.flush()
     overlay.viewer.paste("outer draft")
@@ -268,7 +273,7 @@ describe("child session viewer", () => {
     await Bun.sleep(0)
     await render.flush()
 
-    expect(navigateUri).not.toHaveBeenCalled()
+    expect(goneTo).toEqual([])
     expect(overlay.viewer.stack).toHaveLength(2)
     expect(overlay.viewer.stack[0]).toBe(outer)
     overlay.viewer.input({ name: "escape" })
@@ -276,22 +281,25 @@ describe("child session viewer", () => {
     expect(overlay.viewer.stack).toEqual([outer])
     expect(render.captureCharFrame()).toContain("outer draft")
 
-    // A link to a session that is not this viewer's own child resolves
-    // through the shell's route walk.
+    // A link to a child that another session started opens over this viewer too.
     const strangerRows = render.captureCharFrame().split("\n")
     const strangerRow = strangerRows.findIndex((row) => row.includes("Stranger"))
     await render.mockMouse.click(strangerRows[strangerRow]!.indexOf("Stranger") + 2, strangerRow)
-    expect(navigateUri).toHaveBeenCalledWith("flywheel://session/elsewhere")
-    expect(overlay.viewer.stack).toEqual([outer])
-
-    // A listed child that no longer exists also goes to the shell's route
-    // walk, which reports the missing session.
+    await Bun.sleep(0)
     await render.flush()
+    expect(goneTo).toEqual([])
+    expect(overlay.viewer.stack).toHaveLength(2)
+    expect(overlay.viewer.stack[0]).toBe(outer)
+    overlay.viewer.input({ name: "escape" })
+    await render.flush()
+    expect(render.captureCharFrame()).toContain("outer draft")
+
+    // Going to a session by its id reports one that no longer exists.
     const goneRows = render.captureCharFrame().split("\n")
     const goneRow = goneRows.findIndex((row) => row.includes("Departed"))
     await render.mockMouse.click(goneRows[goneRow]!.indexOf("Departed") + 2, goneRow)
     await Bun.sleep(0)
-    expect(navigateUri).toHaveBeenCalledWith("flywheel://session/gone")
+    expect(goneTo).toEqual(["gone"])
     expect(overlay.viewer.stack).toEqual([outer])
   })
   it("reports a module viewer that fails to open instead of leaving the rejection unhandled", async () => {
@@ -299,12 +307,10 @@ describe("child session viewer", () => {
     const toasts: string[] = []
     const timeout = RuntimeCallTimeout.forDeadline(5_000)
     const places = createChildViewerOpener({
-      viewerLayer: overlay.viewer, navigateUri: () => {}, showToast: (toast) => { toasts.push(toast.message) },
-      openModuleSession: () => Promise.reject(timeout), client: { query: unexpectedQuery }, dispatchCommand: async () => false, composer: viewerComposer(), viewer: () => openerViewerProps(),
+      viewerLayer: overlay.viewer, showToast: (toast) => { toasts.push(toast.message) }, chatInFront: () => "chat",
+      openModuleSession: () => Promise.reject(timeout), dispatchCommand: async () => false, composer: viewerComposer(), viewer: () => openerViewerProps(),
     })
-    places.openChild({ id: "member", kind: "workflow-agent" })
-    // A rejection nobody handled fails this test once this turn ends.
-    await Bun.sleep(1)
+    await places.openChild({ id: "member", kind: "workflow-agent" })
 
     expect(toasts).toEqual([`Open failed for member: ${timeout.message}`])
     expect(overlay.viewer.stack).toEqual([])
@@ -323,8 +329,7 @@ describe("child session viewer", () => {
       const transcripts = createOutputTranscriptCache({ appService: runtime.client })
       transcriptCache = transcripts
       const open = createChildViewerOpener({
-        viewerLayer: overlay.viewer, navigateUri: () => {}, showToast: (toast) => { toasts.push(toast) }, openModuleSession: async () => false,
-        client: { query: unexpectedQuery },
+        viewerLayer: overlay.viewer, showToast: (toast) => { toasts.push(toast) }, openModuleSession: async () => false, chatInFront: () => "chat",
         dispatchCommand: async () => false, composer: viewerComposer(),
         viewer: () => openerViewerProps({
           submissions: createChatSubmissions({ lanes: { onLane: () => () => {} }, dispatch: async (sessionId, input) => {
@@ -343,7 +348,7 @@ describe("child session viewer", () => {
           }, id),
         }),
       })
-      open.openChild({ id: "subagent", kind: "subagent" })
+      void open.openChild({ id: "subagent", kind: "subagent" })
       return <ThemeProvider mode="dark"><TickPoolProvider>
         <For each={overlay.viewer.stack}>{(entry) => <box position="absolute">{typeof entry.element === "function" ? entry.element() : entry.element}</box>}</For>
       </TickPoolProvider></ThemeProvider>

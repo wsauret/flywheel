@@ -1,4 +1,4 @@
-import { createComponent, createRoot, createSignal } from "solid-js"
+import { batch, createComponent, createRoot, createSignal } from "solid-js"
 import type { FrontendActivity, FrontendMutation, ProtocolChatAttachment } from "../../../../src/protocol/runtime/app-service-types.js"
 import type { RuntimeConnection } from "../../../../src/protocol/client/runtime/connection.js"
 import { createClientActions } from "../../client/actions.js"
@@ -82,7 +82,7 @@ export function mountComposerSubmission(options: { readonly inputScope?: string;
   const roster = createCommandRoster()
   if (options.catalogLater !== true) roster.accept(published)
   const [listed, setState] = createSignal<ClientViewState>(fakeViewState({
-    sessionId: openSession(), rootSessionId: "chat", sessions: [fakeSessionSummary({ id: "chat", kind: "chat", title: "Chat", admittedActions: [] })],
+    sessionId: openSession(), rootSessionId: "chat", chatSessionId: "chat", sessions: [fakeSessionSummary({ id: "chat", kind: "chat", title: "Chat", admittedActions: [] })],
     children: [], blocks: options.question === undefined ? [] : [options.question], windowCurrent: true, localSubmissions: [],
     groups: {}, bodies: {}, streamingToolText: {}, visibleMessageCount: 0,
     atTail: true, hasBefore: false, status: "ready", stage: "ready",
@@ -110,6 +110,8 @@ export function mountComposerSubmission(options: { readonly inputScope?: string;
   /** The item that an open agent view's composer addresses. */
   const [address, setAddress] = createSignal<WorkflowAgentAddress>()
   const [agent, setAgent] = createSignal<WorkflowAgentModel>()
+  /** The sessions of the open workflow whose agents completed, as its module reports them. */
+  const [completedMembers, setCompletedMembers] = createSignal<readonly string[]>([])
   const budget: BudgetSummary = { totalsLoading: true, compactionThreshold: 100_000 }
   const state = (): ClientViewState => {
     const pendingQuestion = pendingQuestions().get(listed().sessionId ?? "")
@@ -260,7 +262,7 @@ export function mountComposerSubmission(options: { readonly inputScope?: string;
       get children() {
         return <PersistentPane active={true} takeover={undefined}>
           <ConversationBody register={(registered: ComposerHandle) => { handle = registered }}
-            input={() => address() === undefined && agent() === undefined ? undefined : { placeholder: address()?.placeholder ?? "This agent is read-only", wordsOnly: true, hidden: false }} />
+            input={() => address() === undefined && agent() === undefined ? undefined : { placeholder: address()?.placeholder ?? "This agent is read-only", wordsOnly: true, hidden: false, finished: (sessionId) => completedMembers().includes(sessionId) }} />
         </PersistentPane>
       },
     }))
@@ -391,12 +393,15 @@ export function mountComposerSubmission(options: { readonly inputScope?: string;
       interrupts,
       interruptTargets,
       interruptCommand: () => { if (client.state().interruptible) actions.interrupt() },
-      /** Opens the agent view of item `target` in the open workflow. */
-      openAgent(target: string | undefined, agentState: WorkflowAgentModel["state"] = "running") {
+      /** Opens the agent view of item `target` in the open workflow. With
+       *  `completed`, the same update completes the agent of that item. */
+      openAgent: (target: string | undefined, agentState: WorkflowAgentModel["state"] = "running", completed?: string) => batch(() => {
         setAddress(target === undefined ? undefined : { target, label: `item ${target}`, placeholder: `Message item ${target}` })
         const agentNodeId = target ?? "finished"
+        const done = agentState === "done" ? agentNodeId : completed
+        if (done !== undefined) setCompletedMembers((current) => [...current, `member-${done}`])
         setAgent({ agentNodeId, follow: true, kind: "list", phaseId: "map", next: "Next agent 1/1", state: agentState, stateText: agentState, emptyText: "", label: agentNodeId, definitionId: "work", name: agentNodeId, running: agentState === "running", current: false, history: [] })
-      },
+      }),
       closeAgent() { setAgent(undefined); setAddress(undefined) },
       /** Opens the workflow child with an agent running or with none. */
       openWorkflow: (running: boolean) => setWorkflow({ running }),

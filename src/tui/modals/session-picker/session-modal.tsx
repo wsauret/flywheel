@@ -16,6 +16,8 @@ import type { DiffColorMode } from "../../../orchestration/config/schema/schema.
 import { createMemo, Show, untrack, type Accessor, type JSX } from "solid-js"
 import type { TextEditorPresentation } from "../../terminal/keymap/text-entry.js"
 import { KERNEL_COMMAND_NAMES } from "../../../protocol/commands/command-names.js"
+import type { SessionCatalogRow } from "../../../protocol/runtime/app-service-types.js"
+import { TranscriptPlaceProvider } from "../../context/navigation.js"
 
 interface SessionModalProps {
   result: SessionPickerResult
@@ -25,6 +27,8 @@ interface SessionModalProps {
   appService: SessionPreviewAppService
   onClose: () => void
   onRowClick: (rowIndex: number) => void
+  /** Brings the previewed session in front, then runs `open`, a card or a link of its preview. */
+  onOpenFromPreview: (session: SessionCatalogRow, open: () => void) => void
   filterQuery: string
   inputPresentation: TextEditorPresentation
   inputPlaceholder: string
@@ -97,15 +101,17 @@ export function SessionModal(props: SessionModalProps) {
       <Show
         when={selectedCorrupt()}
         fallback={
-          <SessionPreviewPane
-            session={selectedSession()}
-            preview={preview()}
-            width={layout().previewWidth}
-            height={layout().previewHeight}
-            onReader={(value) => { reader = value }}
-            showThinking={props.showThinking}
-            diffColors={props.diffColors}
-          />
+          <TranscriptPlaceProvider value={(open) => { const session = selectedSession(); if (session) props.onOpenFromPreview(session, open) }}>
+            <SessionPreviewPane
+              session={selectedSession()}
+              preview={preview()}
+              width={layout().previewWidth}
+              height={layout().previewHeight}
+              onReader={(value) => { reader = value }}
+              showThinking={props.showThinking}
+              diffColors={props.diffColors}
+            />
+          </TranscriptPlaceProvider>
         }
       >
         {(row) => <CorruptSessionPane row={row()} width={layout().previewWidth} height={layout().previewHeight} />}

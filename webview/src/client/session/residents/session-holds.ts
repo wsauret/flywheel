@@ -21,7 +21,9 @@ export interface SessionPlaces {
 }
 
 /** What the page holds on the runtime for its awake resident sessions: the
- *  detail of each one and its parent chain, and the runner of each root chat.
+ *  detail of each one and its parent chain, and the runner of each root chat
+ *  that is a tab or that owns the shown session. A child can be open over a
+ *  chat that does not own it, and its owner then serves it without a tab.
  *  A tab without an awake resident holds no runner. On an open lane a hidden resident stays awake, so a
  *  return finds its runner warm. A lane break makes every hidden resident
  *  dormant, and a dormant resident holds nothing: the page asks for no
@@ -43,10 +45,11 @@ export interface ResidentHolds {
   sync(): void
   /** Evicts the hidden residents the runtime no longer has: a session the
    *  catalog dropped, or an awake one whose held detail turned null or that
-   *  nothing records. A dormant resident holds no detail, so only the catalog
-   *  judges it until it wakes. A root that turns inactive stays: a recovery
-   *  pauses every live chat and a close elsewhere looks the same in the
-   *  catalog, so only a removal the runtime states drops what the page kept.
+   *  nothing records. The caller syncs after it, which releases what they
+   *  held. A dormant resident holds no detail, so only the catalog judges it
+   *  until it wakes. A root that turns inactive stays: a recovery pauses every
+   *  live chat and a close elsewhere looks the same in the catalog, so only a
+   *  removal the runtime states drops what the page kept.
    *  The shown session leaves through the page's navigation instead. */
   evictGone(): void
   dispose(): void
@@ -59,7 +62,7 @@ function moveTab(order: readonly string[], id: string, step: -1 | 1) {
   return order.with(index, adjacent).with(index + step, id)
 }
 
-function desiredRoots(awake: readonly string[], open: readonly string[], rootOf: ResidentHolds["rootOf"]): Set<string> {
+function desiredRoots(awake: readonly string[], open: readonly (string | undefined)[], rootOf: ResidentHolds["rootOf"]): Set<string> {
   const roots = new Set<string>()
   for (const id of awake) {
     const root = rootOf(id)
@@ -83,6 +86,8 @@ export function createResidentHolds(deps: {
   readonly listed: (sessionId: string) => boolean
   readonly known: (sessionId: string) => boolean
   readonly selected: () => string | undefined
+  /** The chat that the pane's view is over, or undefined while it is unknown. */
+  readonly chatInFront: () => string | undefined
   readonly show: (sessionId: string | undefined) => void
   /** True for the selection this page just created, which is its own root
    *  before its detail can say so. */
@@ -122,8 +127,11 @@ export function createResidentHolds(deps: {
     deps.children.retainChains([...ids, ...deps.passiveDetails()])
     const selected = deps.selected()
     const focus = selected === undefined ? undefined : rootOf(selected)
-    if (focus !== undefined) setTabs(order => order.includes(focus) ? order : [...order, focus])
-    reconcileHolds(served, desiredRoots(ids, untrack(tabs), rootOf), keeper)
+    const front = deps.chatInFront()
+    // A child outlives its deleted owner on this page until its own removal
+    // arrives, and that owner gets no tab again.
+    if (front !== undefined && (deps.listed(front) || deps.created(front))) setTabs(order => order.includes(front) ? order : [...order, front])
+    reconcileHolds(served, desiredRoots(ids, [...untrack(tabs), focus], rootOf), keeper)
     keeper.focus(focus)
   }
 
@@ -146,7 +154,6 @@ export function createResidentHolds(deps: {
         listedOnce.delete(id)
         drafts.delete(id)
       }
-      sync()
     }
   }
 
@@ -172,8 +179,12 @@ export function createResidentHolds(deps: {
         const index = order.indexOf(id)
         if (index < 0) return
         const selected = deps.selected()
+        const front = deps.chatInFront()
         setTabs(order.filter(tab => tab !== id))
-        if (selected !== undefined && rootOf(selected) === id) deps.show(order[index + 1] ?? order[index - 1])
+        if (front === id) deps.show(order[index + 1] ?? order[index - 1])
+        // The chat that serves the view closed, so the view closes too, once
+        // the chat that it returns to is known.
+        else if (front !== undefined && selected !== undefined && rootOf(selected) === id) deps.show(front)
         sync()
         await closeAtRest(id)
       },

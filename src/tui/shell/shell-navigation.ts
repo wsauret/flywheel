@@ -79,21 +79,20 @@ export function createShellNavigation(deps: ShellNavigationDeps) {
     inputReady: () => services.transcripts.isCurrent(sessionId),
     diffColors: () => signals.display.diffColors,
   })
-  // A viewer's link can open another viewer, and a child that a module
-  // client claims opens through the module that the child viewers serve, so
-  // link and module navigation recur through these two bindings.
-  const followLink = createLateBinding<[uri: string], void>("link navigation")
+  // A child that a module client claims opens through the module that the
+  // child viewers serve.
   const openModuleSession = createLateBinding<[session: Pick<SessionRow, "id" | "kind">], Promise<boolean>>("module session navigation")
   const childPlaces = createChildViewerOpener({
-    navigateUri: followLink.call, viewer, viewerLayer: overlay.viewer, showToast: services.showToast,
-    returnDraft: composer.composerReturns.returnDraft,
-    client: deps.appService, dispatchCommand: deps.dispatchCommand, composer: viewerComposer,
+    viewer, viewerLayer: overlay.viewer, showToast: services.showToast,
+    chatInFront: signals.foregroundId, returnDraft: composer.composerReturns.returnDraft,
+    dispatchCommand: deps.dispatchCommand, composer: viewerComposer,
     openModuleSession: openModuleSession.call,
   })
   const activateSessionById = createSessionActivatorById({
     rows: signals.sessionCatalogRows,
     appService: deps.appService,
     activateSession: places.activateSession,
+    chatInFront: signals.foregroundId,
     openChild: childPlaces.openChild,
     seedSessionCatalogRow: services.seedSessionCatalogRow,
     showToast: services.showToast,
@@ -102,21 +101,24 @@ export function createShellNavigation(deps: ShellNavigationDeps) {
     domains: signals.modules, client: deps.appService, hydration: services.hydration,
     onTranscriptChange: (listener) => services.observeOutput({ onTranscriptChange: listener }),
     roleView: signals.roleView, ensureRoleViews: signals.ensureRoleViews,
-    viewerLayer: overlay.viewer, viewer, openChild: childPlaces.openChild,
+    viewerLayer: overlay.viewer, viewer, placeInFront: childPlaces.placeInFront, draftReturn: childPlaces.draftReturn,
+    sessionInView: () => deps.overlays.transcriptInView.currentAgent()?.sessionId ?? signals.foregroundId(),
     // The title the session's tab and list row show, which a workflow's way
     // back names as the place it returns to.
     title: (sessionId) => {
       const row = signals.sessionRow(sessionId)
       return row === undefined ? undefined : effectiveSessionShortTitle(row.title, row.shortTitle)
     },
-    navigateUri: followLink.call, navigateSession: activateSessionById, showToast: services.showToast, dispatchCommand: deps.dispatchCommand,
+    navigateSession: activateSessionById, showToast: services.showToast, dispatchCommand: deps.dispatchCommand,
     confirmCancel: (name) => confirmChildCancel(overlay.dialog, name),
     composer: viewerComposer, openWorkflowModels,
   })
   const modules = moduleNavigation(moduleClients)
   openModuleSession.bind(modules.openSession)
-  const navigateUri = createLinkNavigator({ openSession: activateSessionById, openModuleUri: modules.openUri, showToast: services.showToast })
-  followLink.bind(navigateUri)
+  const navigateUri = createLinkNavigator({
+    rows: signals.sessionCatalogRows, appService: deps.appService, openChild: childPlaces.openChild, placeInFront: childPlaces.placeInFront,
+    openSession: activateSessionById, openModuleUri: modules.openUri, showToast: services.showToast,
+  })
   async function openTarget(target: BackgroundWorkTarget): Promise<void> {
     if (target.kind === "session") await activateSessionById(target.sessionId)
     else await modules.openTarget(target)
@@ -124,7 +126,7 @@ export function createShellNavigation(deps: ShellNavigationDeps) {
   const place = createLaunchState({
     projectRoot: deps.stateRoot, handed: deps.launchState, catalogReady: signals.catalogReady, signals, tabs: places.tabs, openSessionTab: places.openSessionTab, activateSession: places.activateSession,
     draftCache: composer.draftCache, outbox: composer.submissions, composer: composer.handle, transcripts: services.transcripts, layout: deps.transcriptLayout, overlay, activateSessionById,
-    restoreModule: modules.restore,
+    openChild: childPlaces.openChild, restoreModule: modules.restore,
     resolveSessionRoute: (id) => readSessionRoute(deps.appService, signals.sessionRow, id),
     reopen: { sessions: openSessionsModal, theme: openThemeModal },
     startChat: async () => (await places.startChat()).kind !== "failed",

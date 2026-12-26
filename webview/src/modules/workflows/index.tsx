@@ -36,7 +36,7 @@ function createClient(host: WebModuleClientHost): WebModuleClient {
     setReading({ detail: undefined, view: undefined, live: [] })
     if (id !== undefined) onCleanup(inspections.subscribe(id, setReading))
   }))
-  createWorkflowAgentAdoption(navigation, () => summaryOf(host.state(), host.state().sessionId), reading)
+  createWorkflowAgentAdoption(navigation, () => summaryOf(host.state(), host.state().sessionId), reading, () => host.session.destination.openedFrom?.[0])
   const visible = createMemo(() => {
     const place = navigation.place()
     if (!place) return undefined
@@ -52,11 +52,13 @@ function createClient(host: WebModuleClientHost): WebModuleClient {
     choose: (key, choices) => setCardChoices(current => new Map(current).set(key, choices)),
     host, subscribe: inspections.subscribe, place: navigation.place,
     open(id, target) {
-      const state = untrack(host.state)
-      const chat = untrack(reading).detail?.workflowId === id ? untrack(reading).detail?.launchedFrom.parentSessionId : state.rootSessionId ?? state.sessionId
-      if (chat === undefined) return
-      if (target) navigation.openAgent(id, chat, target, visible()?.kind === "card" ? "card" : "chat")
-      else navigation.openCard(id, chat)
+      const shown = untrack(host.state).sessionId
+      if (shown === undefined) return
+      const over = untrack(visible)
+      // An agent view shows one agent at a time, so the next one keeps its way back.
+      if (target && over?.kind === "agent") navigation.openAgent(id, over.chatSessionId, target, over.origin)
+      else if (target) navigation.openAgent(id, shown, target, over === undefined ? "chat" : "card")
+      else navigation.openCard(id, shown)
     },
     control(id, kind) {
       const key = kind === "stop" ? actionKey("stop", id) : controlActionKey(kind, id)

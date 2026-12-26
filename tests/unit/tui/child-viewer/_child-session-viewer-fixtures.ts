@@ -11,7 +11,7 @@ import { createKeymap } from "../../../../src/tui/terminal/keymap/keymap.js"
 /** Workflow cards for viewers that show no workflow card. */
 export const noWorkflowCards: WorkflowCards = {
   follow: () => ({ release: () => {} }), view: () => undefined, live: () => [], hold: () => ({ release: () => {} }), row: () => undefined,
-  choices: () => undefined, choose: () => {}, interrupt: () => {}, resume: () => {}, restart: () => {}, openRun: () => {}, openAgent: () => {},
+  choices: () => undefined, choose: () => {}, interrupt: () => {}, resume: () => {}, restart: () => {}, openAgent: () => {},
   roleView: () => undefined,
   configure: () => {}, models: { pendingLabel: () => undefined },
 }
