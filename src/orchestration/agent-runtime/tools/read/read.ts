@@ -309,8 +309,9 @@ async function openFile(path: string): Promise<ReadableFile> {
 
 /** Reads the image file at the absolute `filePath` as the read tool returns it: one image part, downscaled to the
  *  read limits, whose source is the path relative to `cwd`, and a size note, or an error result for an unsupported
- *  type, a file over 20 MB, or bytes that do not decode. Throws when the file cannot be opened. */
-export async function readImage(filePath: string, cwd: string): Promise<ToolResult> {
+ *  type, a file over 20 MB, or bytes that do not decode. Throws when the file cannot be opened. `open` gives the bytes of
+ *  a file that is not on this computer's disk. */
+export async function readImage(filePath: string, cwd: string, open: (path: string) => Promise<Pick<ReadableFile, "size" | "arrayBuffer">> = openFile): Promise<ToolResult> {
   const ext = extname(filePath).toLowerCase();
   const mediaType = MIME_MAP[ext];
   if (!mediaType) {
@@ -320,7 +321,7 @@ export async function readImage(filePath: string, cwd: string): Promise<ToolResu
     };
   }
 
-  const file = await openFile(filePath);
+  const file = await open(filePath);
 
   if (file.size > MAX_IMAGE_BYTES) {
     return {

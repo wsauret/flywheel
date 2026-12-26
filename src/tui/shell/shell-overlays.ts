@@ -78,6 +78,8 @@ export function createShellOverlays(deps: ShellOverlaysDeps) {
     contextTokens: deps.header.contextTokens,
     projectRoot: signals.projectRoot,
     clipboard: deps.clipboard,
+    runCommand: (text) => { void deps.dispatchCommand(text) },
+    runtimeOpensBrowser: signInPage(deps.attach).request.openBrowser === true,
     appVersion: deps.appVersion,
     settings: services.settings,
     navigate: { openSettings: openSettings.call, openSurface: openModuleSurface.call, navigateSession: places.focusSession },

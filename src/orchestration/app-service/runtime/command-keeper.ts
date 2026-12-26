@@ -215,7 +215,7 @@ export function createCommandKeeper(input: {
   /** Ends every command `kept` holds and waits for each end, whose
    *  completion retires its row. */
   const endHeld = async (kept: KeptConversation): Promise<void> => {
-    const running = [...kept.owner.tasks.liveCommands().values()]
+    const running = [...kept.owner.tasks.liveCommands().values()].filter((command) => command.owner === "host")
     for (const command of running) command.stop()
     await Promise.all(running.map((command) => command.done))
   }

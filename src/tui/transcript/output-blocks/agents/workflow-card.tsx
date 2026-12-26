@@ -16,7 +16,7 @@ import { bindStyledTextContent } from "../../../context/find/reactive-text.js"
 import { hasSelectedCells } from "../../../terminal/selection.js"
 import { chunksWidth, displayWidth, fitChunks } from "../../../terminal/text.js"
 import { workflowChitChunks } from "./workflow-palette.js"
-import { activityChunks, detailChunks, head, spread } from "./agent-line.js"
+import { activityChunks, detailChunks, environmentChunks, head, spread } from "./agent-line.js"
 
 /** The widest the card's box gets, borders included. */
 const CARD_MAX_WIDTH = 100
@@ -125,9 +125,9 @@ function pad(text: string, width: number, end: "start" | "end"): string {
  *  the agents of a phase of named agents that has not started, each in the
  *  colour of an agent's name, or what the phase did. */
 function phaseQuietChunks(line: PhaseLine, theme: WorkflowCardTheme): TextChunk[] {
-  if (line.activity !== undefined) return activityChunks(line.activity, theme)
+  if (line.activity !== undefined) return [...environmentChunks(line.environment, theme), ...activityChunks(line.activity, theme)]
   if (line.agentNames !== undefined) return line.agentNames.flatMap((name, index) => [...(index === 0 ? [] : [stFg(theme.textMuted)(" · ")]), stFg(theme.agentName)(name)])
-  return line.detail === undefined ? [] : [stFg(toneColor(line.detail.tone, theme))(line.detail.text)]
+  return line.detail === undefined ? [] : [...environmentChunks(line.environment, theme), stFg(toneColor(line.detail.tone, theme))(line.detail.text)]
 }
 
 /** The title of a phase line, with the mark of a person's choice. */

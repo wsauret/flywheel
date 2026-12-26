@@ -1,24 +1,14 @@
 import { fileURLToPath } from "node:url"
 import { advertisedBashTool, bashShellCommand, createBashDefinition } from "../../agent-runtime/tools/bash/bash.js"
-import type { KernelToolDeps } from "../../agent-runtime/tools/kernel-tool-deps.js"
+import { agentShell } from "../../agent-runtime/request/module-services/agent-shell.js"
 import type { ToolDeclaration } from "../../module-contract/module-seams.js"
 import type { FirstPartyModule } from "../../module-contract/module-catalog.js"
-import { backgroundShellModuleRequirements } from "../../module-contract/module-requirements.js"
-import { foregroundHoldMs } from "../../agent-runtime/tools/kernel-tool-deps.js"
-import { canonicalModuleIds, moduleDisabledReason } from "../../../protocol/runtime/module-ids.js"
 import { bashProtocol } from "../../../protocol/modules/bash.js"
 import { moduleProtocol } from "../../app-service/module-protocol-host.js"
-import { fetchDefinition } from "./fetch.js"
+import { fetchDefinition } from "../../agent-runtime/tools/bash/fetch.js"
 import { bashHost, createBashHost, createBashProtocol } from "./protocol.js"
 
 const NO_SHELL = "no session shell runtime available"
-
-/** The line ranker that this agent's own selection holds now, so a module that a person turns off ranks nothing from
- *  the next request, also in a chat tree that keeps the module selection of its start. */
-function lineRanker(kernel: KernelToolDeps) {
-  return kernel.moduleSnapshot.contributions.flatMap((entry) =>
-    entry.domain === "lineRankers" && canonicalModuleIds([entry.module]).every((id) => kernel.capabilities.available(id)) ? [entry.value.create(async () => (await kernel.captureProviderConnection?.())?.connection)] : [])[0]
-}
 
 const bash = {
   category: "core",
@@ -34,7 +24,7 @@ const bash = {
       capabilities: [],
       shellCommand: bashShellCommand,
       create: ({ kernel }) => {
-        const backgroundOff = backgroundShellModuleRequirements().filter((id) => !kernel.capabilities.available(id))
+        const { backgroundOff, ...own } = agentShell(kernel)
         const backgroundCommands = backgroundOff.length === 0
         // Every agent of a chat tree gets the same bash bytes, because its shared
         // Claude host fixes them at launch (ARCH-CONTEXT-018). What the tool
@@ -55,18 +45,14 @@ const bash = {
         const turnedOff = advertisesBackground && !backgroundCommands ? { turnedOff: backgroundOff } : {}
         const { shell, foregroundBashHold } = kernel
         if (!shell || !foregroundBashHold) return { ...turnedOff, unusable: { tool: advertisedBashTool(advertisement), reason: NO_SHELL } }
-        const rankLines = lineRanker(kernel)
         return {
           ...turnedOff,
           tool: createBashDefinition({
             ...advertisement,
             shell,
             foregroundBashHold,
-            totalYieldMs: foregroundHoldMs(kernel),
-            ...(backgroundCommands ? {} : { backgroundRefusal: moduleDisabledReason(backgroundOff) }),
+            ...own,
             persistentProcesses: backgroundCommands && kernel.persistentProcesses === true,
-            readOnly: kernel.readOnly === true,
-            ...(rankLines ? { rankLines } : {}),
             ...(kernel.enforcedShellWriteGuard ? { enforcedWriteGuard: kernel.enforcedShellWriteGuard } : {}),
           }),
         }

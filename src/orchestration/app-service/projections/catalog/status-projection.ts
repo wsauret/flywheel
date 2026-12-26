@@ -5,7 +5,7 @@ import { recordBackgroundFailure } from "../../../../infra/diagnostics/operation
 import type { SessionEntry, SessionStoreReader } from "../../../session-store/types.js"
 import { entryActivity } from "../../../session-store/activity.js"
 import { createSessionViewProjection } from "./session-view-projection.js"
-import { statusCursor, type StatusView } from "../../../../protocol/session/status-protocol-types.js"
+import { agentEnvironmentReading, statusCursor, type StatusView } from "../../../../protocol/session/status-protocol-types.js"
 import type { RuntimePosition, RuntimeUiPatch, RuntimeUiPatchInput } from "../../../../protocol/runtime/runtime-ui-protocol-types.js"
 import type { CommandKeeper } from "../../runtime/command-keeper.js"
 import { toReplyWaitViews, type OpenReplyWaitView } from "../../../session/control/messaging/reply-waits.js"
@@ -319,6 +319,7 @@ function entryStatus(entry: SessionEntry): Omit<StatusView, "activity" | "waitin
     streamingStartedAt: entry.streamingStartedAt,
     accumulatedActiveMs: entry.accumulatedActiveMs,
     compactionStartedAt: entry.compactionStartedAt,
+    ...agentEnvironmentReading(entry.notices),
   }
 }
 
@@ -346,6 +347,8 @@ function sameStatus(a: StatusView, b: StatusView): boolean {
     && a.streamingStartedAt === b.streamingStartedAt
     && a.accumulatedActiveMs === b.accumulatedActiveMs
     && a.compactionStartedAt === b.compactionStartedAt
+    && a.environmentWait === b.environmentWait
+    && a.environmentLabel === b.environmentLabel
     && sameIds(a.replyWaits.map((wait) => wait.sessionId), b.replyWaits.map((wait) => wait.sessionId))
 }
 

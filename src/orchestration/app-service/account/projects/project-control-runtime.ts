@@ -32,7 +32,7 @@ import type { ProjectStateStandby } from "../../project-state/project-state-stan
 import { createModuleTransports } from "../../executor/execution/module-transports.js"
 import { createNotifySeam } from "../../executor/execution/module-service-host.js"
 import type { RuntimeUnreadChatsSnapshotResult } from "../../../../protocol/session/unread-protocol-types.js"
-import { composeAccountProjectModuleServices, type AccountModuleFaults } from "./account-module-services.js"
+import { composeAccountProjectModuleServices, type AccountModules } from "./account-module-services.js"
 import { composeAccountModuleProtocolRuntimes } from "../../module-protocol-host.js"
 import { containNotifyFailures } from "../../executor/execution/contained-notify.js"
 import { createRuntimeUiBus } from "../../projections/runtime-ui-bus.js"
@@ -112,10 +112,9 @@ export interface ProjectControlRuntimeOptions {
    *  serve the client beyond the account socket. Absent in a composition no
    *  account serves. */
   readonly webClient?: () => Promise<SettledControlUiAssetState>
-  /** The account's report of the module services it could not start, which
-   *  this project hands to its module services. Absent in a composition no
-   *  account serves. */
-  readonly accountModuleFaults?: AccountModuleFaults
+  /** The account's module services, which this project hands to its own
+   *  module services. Absent in a composition no account serves. */
+  readonly accountModules?: AccountModules
   /** The account's update coordinator, whose one view this project serves. */
   readonly updates: ProjectUpdates
   /** The account service's report about itself, which this project serves. */
@@ -408,7 +407,7 @@ export async function createProjectControlRuntime(options: ProjectControlRuntime
       directories, launcher: options.launcher.scope, projectRegistry: options.registry,
       readFaultReport: (source) => source === "service" ? options.readServiceFaultReport?.() : generations.failedReport(),
       ...(options.webClient === undefined ? {} : { webClient: options.webClient }),
-      ...(options.accountModuleFaults === undefined ? {} : { accountModuleFaults: options.accountModuleFaults }),
+      ...(options.accountModules === undefined ? {} : { accountModules: options.accountModules }),
       transports, eventStore: state, projectionReader: state, eventWriter: state.writer, onStored: state.onStored,
       profileStore: options.registry.profileStore, authProfileId: () => authProfiles.inspect().id,
       publish: bus.publish, snapshotPosition: bus.snapshotPosition, notify: accountNotify.notify,

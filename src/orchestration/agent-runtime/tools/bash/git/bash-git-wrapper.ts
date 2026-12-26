@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { runsThroughBun } from "../../../../../infra/platform/cli-subprocess.js";
+import { packagedScript, runsThroughBun } from "../../../../../infra/platform/cli-subprocess.js";
 import { windowsGitForwarderPath } from "../../../../../infra/platform/native-assets.js";
 import { SCRATCH_MUTATION_GIT_DIR } from "../../../../../infra/platform/files/paths.js";
 import { isWindows, quoteBashSingle, type RuntimePlatform } from "../bash-script.js";
@@ -32,13 +32,14 @@ function mutationGitShim(execPath: string, platform: RuntimePlatform): MutationG
     const forwarder = windowsGitForwarderPath();
     return { file: "git.exe", directoryName: directoryName(forwarder), source, runtimePaths: [forwarder], install: (path) => copyFileSync(forwarder, path) };
   }
-  const argv = [execPath, ...(source ? ["--conditions=browser", source] : []), "--internal-role=mutation-git", "--"];
+  const script = source === undefined ? packagedScript() : undefined;
+  const argv = [execPath, ...(source ? ["--conditions=browser", source] : script ? [script] : []), "--internal-role=mutation-git", "--"];
   const text = `#!/bin/sh\nexec ${argv.map(quoteBashSingle).join(" ")} "$@"\n`;
   return {
     file: "git",
     directoryName: directoryName(text),
     source,
-    runtimePaths: [execPath, ...(source ? [source] : [])],
+    runtimePaths: [execPath, ...(source ? [source] : script ? [script] : [])],
     install: (path) => {
       writeFileSync(path, text, { mode: 0o700 });
       chmodSync(path, 0o700);

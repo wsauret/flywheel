@@ -4,7 +4,7 @@ import { agentGroupInitializing, agentGroupModelLabel } from "./agent-group-summ
 import { formatElapsed } from "../format.js"
 import { activeTimeMs } from "./session-time.js"
 import { runStatusLabel, type ChildCardStatus } from "./session-controls.js"
-import { workflowAgentDetail, type WorkflowAgentDetail, type WorkflowCardHeaderPart } from "./workflow/workflow-card.js"
+import { environmentMark, workflowAgentDetail, type WorkflowAgentDetail, type WorkflowCardHeaderPart } from "./workflow/workflow-card.js"
 import { workflowAgentGlyph } from "./workflow/workflow-outline.js"
 
 export interface SubagentLine {
@@ -15,6 +15,12 @@ export interface SubagentLine {
   readonly failureDetail?: string
   /** The elapsed time for the header or the web client's row time. */
   readonly time: string
+}
+
+/** The line of an agent that has not started its first turn: what its environment waits for, then that it starts there. */
+function startingDetail(child: ChildCardStatus | undefined): WorkflowAgentDetail | undefined {
+  if (child?.environmentWait !== undefined) return { kind: "state", text: child.environmentWait }
+  return child?.environmentLabel === undefined ? undefined : { kind: "state", text: "Starting", ...environmentMark(child) }
 }
 
 /** The server-projected subagent as one workflow-style agent line. No child
@@ -31,9 +37,10 @@ export function subagentLine(block: AgentGroupBlock, child: ChildCardStatus | un
     case "active":
       state = agentGroupInitializing(block) ? "waiting" : "running"
       tone = state === "waiting" ? "muted" : child?.waitingOn !== undefined ? "warning" : "running"
-      detail = state === "waiting" ? undefined : child?.waitingOn !== undefined
-        ? { kind: "state", text: child.waitingOn }
-        : workflowAgentDetail({ state, runtimeActivity: child?.activity, ...(block.activity === undefined ? {} : { activity: block.activity }) }, undefined)
+      detail = child?.waitingOn !== undefined && state === "running"
+        ? { kind: "state", text: child.waitingOn, ...environmentMark(child) }
+        : state === "waiting" ? startingDetail(child)
+          : workflowAgentDetail({ state, runtimeActivity: child?.activity, environmentWait: child?.environmentWait, environmentLabel: child?.environmentLabel, ...(block.activity === undefined ? {} : { activity: block.activity }) }, undefined)
       break
     case "queued":
       state = "queued"

@@ -1,6 +1,7 @@
-/** Central registry for unsolicited user-facing presentation. */
+/** Central registry for unsolicited user-facing presentation. A `row` presentation shows only on its agent's row in
+ *  the chat that started it. */
 
-export type PresentationChannel = "transcript" | "toast" | "status";
+export type PresentationChannel = "transcript" | "toast" | "status" | "row";
 
 /** Why an agent's model cannot serve now. These values cross the session notice wire. */
 export const CAPACITY_WAIT_REASONS = ["spent", "rate_limited", "unavailable", "not_offered"] as const;
@@ -38,6 +39,8 @@ export const ERROR_PRESENTATIONS = {
   "session.child_results_blocked": "status",
   // An agent that waits for its execution environment, such as one that starts.
   "session.environment_wait": "status",
+  // Where an agent's tools run, when that is not the project's computer.
+  "session.environment": "row",
   // The writer cannot durably record its own failure. Show that emergency and
   // transcript availability failures once, without adding notification history.
   "runtime.fact_persistence_drop": "toast",

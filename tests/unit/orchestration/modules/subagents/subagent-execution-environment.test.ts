@@ -6,7 +6,10 @@ import { NO_MODULE_SERVICES } from "../../../../../src/infra/definitions/modules
 import type { RuntimeEvent } from "../../../../../src/infra/substrate/runtime-facts/runtime-event-types.js"
 import { WorkNotLanded } from "../../../../../src/orchestration/agent-runtime/handoff-failures.js"
 import type { AgentOptions, AgentRunResult } from "../../../../../src/orchestration/agent-runtime/types.js"
+import { createModelReminders } from "../../../../../src/orchestration/agent-runtime/llm/history/runtime-reminders.js"
+import { EnvironmentUnavailable } from "../../../../../src/orchestration/agent-runtime/llm/routing/runtime-errors.js"
 import type { ExecutionEnvironment } from "../../../../../src/orchestration/agent-runtime/tools/environment/execution-environment.js"
+import { LOCAL_ENVIRONMENT } from "../../../../../src/orchestration/agent-runtime/tools/environment/local-environment.js"
 import * as moduleComposition from "../../../../../src/orchestration/module-contract/module-composition.js"
 import type { ExecutionEnvironmentLaunch } from "../../../../../src/orchestration/module-contract/module-execution-environments.js"
 import type { SubagentDispatchDeps } from "../../../../../src/orchestration/modules/subagents/execution/dispatch/dispatch-deps.js"
@@ -48,7 +51,7 @@ async function rootChat(createAgent: Parameters<typeof createHarness>[0], open: 
   const context = makeContext({ projectRoot: harness.projectRoot, executionCwd: harness.projectRoot, conversationId: root.conversationId, availableTools: new Set(["read"]) })
   const composition = withExecutionEnvironments(composeFirstPartyModules(), open)
   const tool = harness.tool(root.sessionId, { agentRegistry: repoDefinitions().personas(), moduleSelection: () => composition, ...deps })
-  const launch = (input: { [key: string]: unknown } = {}) => tool.execute({ persona: "general", prompt: "Inspect the assignment.", rationale: TEST_RATIONALE, ...input }, context)
+  const launch = (input: { [key: string]: unknown } = {}, toolUseId?: string) => tool.execute({ persona: "general", prompt: "Inspect the assignment.", rationale: TEST_RATIONALE, ...input }, toolUseId === undefined ? context : { ...context, toolUseId })
   return { harness, root, context, composition, tool, launch, child: async () => (await childIds(harness.manager, root.sessionId))[0]! }
 }
 
@@ -56,12 +59,19 @@ test("a subagent of a chat on this computer opens its own environment with the f
   const copy = workCopyEnvironment()
   const opened: ExecutionEnvironmentLaunch[] = []
   const calls: AgentOptions[] = []
-  const chat = await rootChat(completedRunner(calls), async (launch) => { opened.push(launch); launch.onWait("Starting machine"); return copy.environment })
+  const shown: RuntimeEvent[] = []
+  const chat = await rootChat(completedRunner(calls), async (launch) => {
+    opened.push(launch)
+    launch.onWait("Starting machine")
+    // The parent's card links the child while its environment starts, so the card can show the wait.
+    expect(shown.filter(({ type }) => type === "agent.subagent.dispatched")).toHaveLength(1)
+    return copy.environment
+  }, { onRenderEvent: (event) => { shown.push(event) } })
   try {
-    await chat.launch({ needs_this_computer: true })
+    await chat.launch({ needs_this_computer: true }, "launch")
     await waitForSettled(chat.harness, chat.root.sessionId)
     const child = await chat.child()
-    expect(opened.map(launchFacts)).toEqual([{ sessionId: child, projectRoot: chat.harness.projectRoot, executionCwd: chat.context.executionCwd, publishes: false, needsThisComputer: true, headless: false }])
+    expect(opened.map(launchFacts)).toEqual([{ sessionId: child, projectRoot: chat.harness.projectRoot, executionCwd: chat.context.executionCwd, publishes: false, needsThisComputer: true, headless: false, continued: false }])
     expect(opened[0]?.signal).toBeInstanceOf(AbortSignal)
     expect(calls[0]?.runtimeSurfaces?.executionEnvironment).toBe(copy.environment)
     expect(calls[0]?.runtimeSurfaces?.handoff?.workCopy).toBe(copy.environment.workCopy!)
@@ -223,7 +233,8 @@ test("a child in its parent's work tree shares the environment, and one elsewher
     expect(opened).toEqual([])
     expect(calls[0]?.runtimeSurfaces?.executionEnvironment).toBe(parent.environment)
     expect(calls[0]?.runtimeSurfaces?.handoff?.workCopy).toBeUndefined()
-    expect(parent.log).toEqual([])
+    // The end of the child ends its commands in the shared copy, and lands nothing.
+    expect(parent.log.splice(0)).toEqual([`child ${await chat.child()} ended`])
 
     // A child that needs this computer works elsewhere, also from the parent's directory.
     await chat.tool.execute({ persona: "general", prompt: "Use the device.", rationale: TEST_RATIONALE, needs_this_computer: true }, { ...chat.context, toolUseId: "elsewhere" })
@@ -313,6 +324,39 @@ test("a subagent's real handoff lands before its output is checked, and a refuse
     expect(requests[3]).toContain("read-1")
     expect(requests[3]).toContain("Also check the header.")
     expect(runs(chat.harness.store, await chat.child()).at(-1)).toMatchObject({ status: "completed" })
+  } finally { await chat.harness.close() }
+})
+
+test("a subagent whose environment ends for good fails with the reason after one failed call, lands its work, and does not run again", async () => {
+  const reason = "AWS refuses the identity of this computer."
+  let ended = false
+  const copy = workCopyEnvironment({ tool: (id, tool) => id !== "read" ? tool : { ...tool, prepareAdmission: undefined, execute: async () => { ended = true; throw new Error(reason) } } })
+  const environment: ExecutionEnvironment = { ...copy.environment, facts: async (cwd) => {
+    if (ended) throw new EnvironmentUnavailable(reason)
+    return await LOCAL_ENVIRONMENT.facts(cwd)
+  } }
+  let runners = 0
+  let requests = 0
+  const chat = await rootChat((options) => {
+    runners += 1
+    return newTestRunner({ ...options, runtimeSurfaces: { ...options.runtimeSurfaces, launcher: refusingLauncher }, agentsMd: "", memorySnapshot: null, resolveEnvSnapshot: undefined }, async () => asModelClient({
+      accessProvider: "anthropic_api", modelFamily: "anthropic", model: "test-model", contextLimit: 100_000, outputLimit: 8_000, supportsReasoning: false,
+      priceFor: () => ({ status: "unavailable", reason: "missing-rate-card" }),
+      messagesToAppend: createModelReminders("test-model", 100_000),
+      async *streamWithTools() {
+        requests += 1
+        yield* readCall(`read-${requests}`)()
+      },
+    }))
+  }, async () => environment)
+  try {
+    await chat.launch()
+    await waitForSettled(chat.harness, chat.root.sessionId)
+    const run = runs(chat.harness.store, await chat.child()).at(-1)
+    expect(run).toMatchObject({ status: "failed" })
+    expect(JSON.stringify(run)).toContain(`failed mid-run: ${reason}`)
+    expect({ runners, requests }).toEqual({ runners: 1, requests: 1 })
+    expect(copy.log).toEqual(["land end", "release settled"])
   } finally { await chat.harness.close() }
 })
 

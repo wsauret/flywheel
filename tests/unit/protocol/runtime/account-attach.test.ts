@@ -210,6 +210,13 @@ describe("AccountAttach", () => {
       { kind: "answer", payload: { type: "paired", label: "Phone" } },
       { kind: "end" },
     ]);
+    const payload = { log: "line\n".repeat(20_000) };
+    const long = encoder.encode(encodeAccountAttachResponse({ kind: "answer", payload }));
+    const parts = createAccountModuleAnswerReader();
+    const chunks = Array.from({ length: Math.ceil(long.length / 8_192) }, (_, index) => long.subarray(index * 8_192, (index + 1) * 8_192));
+    expect(chunks.flatMap((chunk) => parts.push(chunk))).toEqual([{ kind: "answer", payload }]);
+    expect(createAccountModuleAnswerReader().push(new Uint8Array(1024 * 1024 + 1).fill(32)))
+      .toEqual([{ kind: "failed", error: "Account module answer exceeds the protocol bound" }]);
     expect(createAccountModuleAnswerReader().push(encoder.encode(encodeAccountAttachResponse({ kind: "failed", error: "the remote module is off" }))))
       .toEqual([{ kind: "failed", error: "the remote module is off" }]);
     expect(createAccountModuleAnswerReader().push(encoder.encode(encodeAccountAttachResponse({ kind: "ready" }))))

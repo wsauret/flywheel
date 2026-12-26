@@ -13,6 +13,7 @@ Type a command at the start of the prompt, or choose it in the command palette (
 | `/btw` |  |  | Ask the question that follows the command on the side, without interrupting the main chat |
 | `/clear` | `/reset` |  | Open a fresh chat tab |
 | `/close` |  |  | End this chat's work now and close it; Resume can continue its turn |
+| `/cloud-agents` |  |  | Run agents on machines in your AWS account: set up, see what runs and what it costs, and remove |
 | `/compact` |  |  | Compact the conversation context |
 | `/context` |  |  | Show what the chat sends to the model, part by part, with the size and the text of each part |
 | `/copy` |  |  | Copy the last answer, or one of its code blocks by number |

@@ -31,6 +31,7 @@ const personas = loadStandalonePersonaRegistry(PERSONA_DIR, revision);
 const EXPECTED_IDS = [
   "agent-browser",
   "claude-artifact",
+  "cloud-agents-setup",
   "code-review",
   "code-review-method",
   "codebase-orientation",

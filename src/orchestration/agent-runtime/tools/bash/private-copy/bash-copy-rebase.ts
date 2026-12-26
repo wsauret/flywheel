@@ -20,7 +20,7 @@ import { Log } from "../../../../../infra/diagnostics/log.js";
 import type { OwnedCommandRunner } from "../../../../../infra/owned-command.js";
 import { observeFileState, type ExpectedFileState } from "../../file-edits/file-state.js";
 import { RetainedFileEditAuthority } from "../../file-edits/retained-file-edit-host.js";
-import type { CopyChange } from "./bash-private-copy-tree.js";
+import type { ProjectChange } from "../../file-edits/project-changes.js";
 
 const log = Log.create({ service: "agent-bash" });
 
@@ -36,7 +36,7 @@ const EMPTY = new Uint8Array();
  *  means the project file stopped being a regular file after the merge read
  *  it, so the change must meet the project file again. */
 export type Rebase =
-  | { readonly kind: "merged"; readonly change: CopyChange; readonly marked: boolean }
+  | { readonly kind: "merged"; readonly change: ProjectChange; readonly marked: boolean }
   | { readonly kind: "present" }
   | { readonly kind: "changed" }
   | { readonly kind: "not_applied"; readonly reason: string };
@@ -55,7 +55,7 @@ export interface RebaseContext {
  *  binary file, or a path that a link or a non-regular file now holds never
  *  merges: the project file stays and the reason is returned. Throws when the
  *  base cannot be read or the scratch cannot be written. */
-export async function rebaseChange(change: CopyChange, context: RebaseContext): Promise<Rebase> {
+export async function rebaseChange(change: ProjectChange, context: RebaseContext): Promise<Rebase> {
   const real = join(context.realRoot, change.path);
   let theirs: Buffer | undefined;
   try {

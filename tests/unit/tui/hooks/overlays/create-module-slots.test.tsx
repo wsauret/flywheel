@@ -3,7 +3,7 @@
 import { describe, expect, it, mock } from "bun:test"
 import { testRender } from "@opentui/solid"
 import { createRoot, createSignal, onCleanup } from "solid-js"
-import type { AttachedRuntimeClient, FrontendEvent, RuntimeClient } from "../../../../../src/protocol/runtime/app-service-types.js"
+import type { AttachedRuntimeClient, FrontendEvent } from "../../../../../src/protocol/runtime/app-service-types.js"
 import { workspaceDomainCursor } from "../../../../../src/protocol/runtime/runtime-ui-protocol-types.js"
 import { moduleDomainReader } from "../../../../../src/protocol/client/modules/module-domain.js"
 import { createSurfaceOpener } from "../../../../../src/protocol/client/commands/surface-presentation.js"
@@ -49,8 +49,8 @@ function fakeAppService() {
 const NAVIGATE: TuiNavigation = { openSettings: async () => {}, openSurface: () => {}, navigateSession: () => {} }
 const CLIPBOARD = { copy: async (_text: string) => "clipboard" as const }
 /** The controller host values no surface under test reads. */
-const HOST = { auth: () => undefined, contextTokens: () => 0, projectRoot: () => "/scratch/project", appVersion: "0.0.0-test", settings: { configBoolean: () => undefined, updateConfigBoolean: async () => ({ ok: true } as const) } }
-const CLIENT: Pick<RuntimeClient, "dispatch" | "query"> = { query: async () => { throw new Error("no query in this test") }, dispatch: async () => { throw new Error("no mutation is dispatched in this test") } }
+const HOST = { auth: () => undefined, contextTokens: () => 0, projectRoot: () => "/scratch/project", runCommand: () => {}, runtimeOpensBrowser: true, appVersion: "0.0.0-test", settings: { configBoolean: () => undefined, updateConfigBoolean: async () => ({ ok: true } as const) } }
+const CLIENT: Pick<AttachedRuntimeClient, "dispatch" | "query" | "onLane"> = { onLane: fakeLanes().onLane, query: async () => { throw new Error("no query in this test") }, dispatch: async () => { throw new Error("no mutation is dispatched in this test") } }
 
 const SURFACE: TuiComponentSurface = {
   id: "synthetic-board",

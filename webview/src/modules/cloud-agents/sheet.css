@@ -1,0 +1,25 @@
+.cloud-agents-text { margin: 0; padding: var(--fw-s1) var(--fw-s2); font-size: var(--fw-text-sm); overflow-wrap: anywhere; }
+.cloud-agents-text.tone-muted { color: var(--fw-fg-muted); }
+.cloud-agents-text.tone-success { color: var(--fw-success); }
+.cloud-agents-text.tone-warning { color: var(--fw-warning); }
+.cloud-agents-text.tone-error { color: var(--fw-error); }
+/* The policy and the log scroll in their own region, so they never move the actions below them far away. */
+.cloud-agents-block {
+  margin: var(--fw-s1) var(--fw-s2);
+  padding: var(--fw-s2);
+  max-height: 16rem;
+  overflow: auto;
+  color: var(--fw-fg);
+  background: var(--fw-code-bg);
+  border-radius: var(--fw-radius-sm);
+  font-family: var(--fw-font-mono);
+  font-size: var(--fw-text-xs);
+  line-height: var(--fw-leading-tight);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.cloud-agents-actions { display: flex; flex-wrap: wrap; gap: var(--fw-s2); padding: var(--fw-s3) var(--fw-s2) var(--fw-s1); }
+.cloud-agents .sheet-row-value { white-space: pre-wrap; }
+@media (pointer: coarse) {
+  .cloud-agents-actions > button { min-height: 44px; }
+}

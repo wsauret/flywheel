@@ -120,6 +120,16 @@ Run `flywheel <subcommand> --help` for the details of one subcommand.
 | --- | --- |
 | `flywheel headless snapshot-auth --auth-profile <profile> --output <absolute-path>` | Export one auth profile as a one-use snapshot that a trusted headless run reads through --auth-snapshot. |
 
+### `flywheel cloud-agents`
+
+| Command | Description |
+| --- | --- |
+| `flywheel cloud-agents status` | Show where agents run, the machine image, and the running machines. |
+| `flywheel cloud-agents setup [--account <number>]` | Show what a setup makes in your AWS account, or set it up. |
+| `flywheel cloud-agents build [--account <number>]` | Show what goes to AWS, or build the machine image. |
+| `flywheel cloud-agents log` | Show the end of the log of the last failed build. |
+| `flywheel cloud-agents remove [--account <number>]` | Show what a removal takes, or remove it from AWS. |
+
 ### `flywheel skills`
 
 | Command | Description |

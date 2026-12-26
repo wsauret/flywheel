@@ -22,6 +22,9 @@ const DIRECT_OUTPUT_FILE_ALLOWLIST = new Set([
   // This executable role runs inside a captured command. Its fixed refusal
   // belongs to that command's stderr, not the host renderer or diagnostics.
   "src/orchestration/agent-runtime/tools/bash/git/bash-git-main.ts",
+  // The program of a cloud machine has no terminal. What it prints while an
+  // image is built is the build log that the setup's agent reads.
+  "src/orchestration/modules/cloud-agents/tool-host/server.ts",
 ]);
 
 /** The supervisor of one owned command hands the launcher's own stream handles

@@ -18,6 +18,9 @@ export interface BundleAssetPatchOptions {
    *  hashed reference to one of these is pointed at the canonical name so the
    *  hashed duplicate need not ship. */
   readonly canonicalAssetNames: ReadonlySet<string>
+  /** Where the native directory stands: beside the executable, or beside the scripts of a bundle that runs from disk on a
+   *  runtime of its own, as the tool host of a cloud machine does. */
+  readonly beside?: "executable" | "script"
 }
 
 export interface BundleAssetPatchResult {
@@ -46,8 +49,10 @@ const relativeAssetBindingPattern = /var \w+_default\d* = "(\.\/[^"\\]+)"/g
 
 const hashedAssetPattern = /-[a-z0-9]{8}(\.[a-z0-9]+)$/
 
-export function nativeAssetPathExpression(platformArch: string, name: string): string {
-  const nativeDir = `process.env.FLYWHEEL_NATIVE_DIR || require("path").join(require("path").dirname(process.execPath), "native", ${JSON.stringify(platformArch)})`
+export function nativeAssetPathExpression(platformArch: string, name: string, beside: BundleAssetPatchOptions["beside"] = "executable"): string {
+  const nativeDir = beside === "script"
+    ? `require("path").join(import.meta.dir, "native", ${JSON.stringify(platformArch)})`
+    : `process.env.FLYWHEEL_NATIVE_DIR || require("path").join(require("path").dirname(process.execPath), "native", ${JSON.stringify(platformArch)})`
   return `require("path").join(${nativeDir}, ${JSON.stringify(name)})`
 }
 
@@ -64,7 +69,7 @@ export function patchBundleScript(source: string, options: BundleAssetPatchOptio
   const patched = source
     .replace(assetBindingPattern, (_match, binding: string, name: string) => {
       assetReferences++
-      return `${binding}${nativeAssetPathExpression(options.platformArch, resolveAssetName(name))}`
+      return `${binding}${nativeAssetPathExpression(options.platformArch, resolveAssetName(name), options.beside)}`
     })
     .replace(attributedChunkImportPattern, (_match, specifier: string) => {
       attributedChunkImports++

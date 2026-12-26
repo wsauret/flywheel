@@ -10,7 +10,7 @@
 import { isPersonShellId } from "../../../../infra/substrate/person-shell.js";
 import type { BackgroundCommandRecord } from "../../../../infra/substrate/runtime-facts/runtime-fact-types.js";
 import type { BackgroundKillSource, BackgroundWorkMeta, BackgroundWorkResult, CommandExit } from "./background-work-types.js";
-import type { ManagedCommand } from "../../../agent-runtime/tools/bash/execution/managed-command.js";
+import type { TrackedCommand } from "../../../agent-runtime/tools/bash/execution/managed-command.js";
 import type { RunningScript } from "../../../agent-runtime/tools/bash/execution/running-work-check.js";
 
 const SETTLED_PROCESS_HISTORY_LIMIT = 100;
@@ -104,7 +104,7 @@ export interface LiveProcessTask {
   readonly startedAtMs: number;
   readonly stopRequestedBy: BackgroundKillSource | undefined;
   readonly readOutput: OutputReader | undefined;
-  readonly command: ManagedCommand | undefined;
+  readonly command: TrackedCommand | undefined;
   readonly script: RunningScript | undefined;
 }
 
@@ -113,7 +113,7 @@ interface SettledProcess {
   readonly record: BackgroundProcessRecord;
   readonly toolUseId: string | undefined;
   readonly readOutput: OutputReader | undefined;
-  readonly command: ManagedCommand | undefined;
+  readonly command: TrackedCommand | undefined;
 }
 
 export interface BackgroundProcessTable {
@@ -127,7 +127,7 @@ export interface BackgroundProcessTable {
   clear(): void;
   records(): BackgroundProcessRecord[];
   record(id: string): BackgroundProcessRecord | undefined;
-  command(id: string): ManagedCommand | undefined;
+  command(id: string): TrackedCommand | undefined;
   readOutput(id: string, request: BackgroundOutputRequest): Promise<BackgroundWorkOutput>;
 }
 

@@ -2,7 +2,7 @@ import { delimiter, join } from "node:path";
 import process from "node:process";
 
 import { backgroundShellModuleRequirements } from "../../../module-contract/module-requirements.js";
-import { AGENT_SESSION_ENV, runsThroughBun } from "../../../../infra/platform/cli-subprocess.js";
+import { AGENT_SESSION_ENV, packagedScript, runsThroughBun } from "../../../../infra/platform/cli-subprocess.js";
 import { SCRATCH_BIN_DIR } from "../../../../infra/platform/files/paths.js";
 import { agentBrowserBinDir } from "../../../../infra/platform/native-assets.js";
 import { buildBunShims, isWindows, shellCommandInvocation, type RuntimePlatform } from "./bash-script.js";
@@ -54,7 +54,8 @@ export function createToolEnvironmentFactory(options: {
     if (!prepared) {
       prepared = (async () => {
         operations.ensureDir(scratchDir);
-        if (runsThroughBun(execPath)) return null;
+        // A cloud machine has the Bun that the setup of its project installed, or none (PI-CLOUD-009).
+        if (runsThroughBun(execPath) || packagedScript() !== undefined) return null;
         const binDir = join(scratchDir, SCRATCH_BIN_DIR);
         operations.ensureDir(binDir);
         for (const shim of buildBunShims(execPath, platform)) await operations.writeExecutable(join(binDir, shim.file), shim.text);

@@ -15,6 +15,19 @@ export function runsThroughBun(execPath: string, current: Pick<NodeJS.Process, "
   return executable === "bun" || executable === "bun.exe" || (execPath === current.execPath && current.env.BUN_BE_BUN === "1")
 }
 
+/** The script on disk that a packaged runtime enters, or undefined in a compiled executable, whose entry is embedded.
+ *  The tool host of a cloud machine is such a script, on a Bun runtime that is not named `bun` (ARCH-TOOLS-093).
+ *  Bun mounts an embedded entry at `/$bunfs`, and at the `~BUN` drive on Windows. */
+export function packagedScript(main: string = Bun.main, execPath: string = process.execPath): string | undefined {
+  return runsThroughBun(execPath) || /^(?:\/\$bunfs|[A-Z]:[\\/]~BUN)[\\/]/.test(main) ? undefined : main
+}
+
+/** The start of an argv that enters this packaged runtime again. */
+export function packagedEntry(executable: string = process.execPath): readonly string[] {
+  const script = packagedScript()
+  return script === undefined ? [executable] : [executable, script]
+}
+
 /** The argv that starts this executable in an internal `role`. A source run
  *  starts it through the source entry, which holds the snapshot of a dev
  *  service that the role runs from (ARCH-DISTRIBUTION-030); a packaged binary
@@ -22,7 +35,7 @@ export function runsThroughBun(execPath: string, current: Pick<NodeJS.Process, "
 export function executableRoleCommand(role: ExecutableRole): readonly string[] {
   return runsThroughBun(process.execPath)
     ? [process.execPath, fileURLToPath(new URL("../../../scripts/source-cli.ts", import.meta.url)), role]
-    : [process.execPath, role]
+    : [...packagedEntry(), role]
 }
 
 /** The serving lane a process belongs to. A source checkout serves beside the

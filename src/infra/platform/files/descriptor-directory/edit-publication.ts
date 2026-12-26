@@ -70,11 +70,11 @@ function readBack(parent: ContainedDirectory, { path, name, admitted, maxBytes, 
     if (parent.hasEntry(name)) throw new Error(`${path} is not absent after publication`)
     return undefined
   }
-  const actual = parent.readFileSnapshot(name, Math.max(maxBytes, bytes.byteLength))
+  const expected = metadata ?? admitted?.metadata
+  const actual = expected?.kind === "symlink" ? parent.readLinkSnapshot(name) : parent.readFileSnapshot(name, Math.max(maxBytes, bytes.byteLength))
   if (!actual) throw new Error(`${path} is absent after publication`)
   const { content, ...file } = actual
   if (!content.equals(bytes)) throw new Error(`${path} contains different bytes after publication`)
-  const expected = metadata ?? admitted?.metadata
   if (expected && !sameFileMetadata(file.metadata, expected)) throw new Error(`${path} has different access metadata after publication`)
   return file
 }

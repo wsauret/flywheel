@@ -1,3 +1,4 @@
+import { sessionRowNotices } from "../../../infra/substrate/events/session-notice.js"
 import { errorDetail, errorMessage } from "../../../infra/diagnostics/error-message.js"
 import { Log } from "../../../infra/diagnostics/log.js"
 import type { SessionManager } from "../../session/manager.js"
@@ -501,7 +502,7 @@ function entrySummary(id: string, entry: SessionEntry, metadata?: DurableSession
     id,
     title: entry.description,
     lifecycleState: "active",
-    notices: entry.notices,
+    notices: sessionRowNotices(entry.notices),
     lastUpdated: new Date(entry.startedAt).toISOString(),
     activity: entryActivity(entry),
     totalsLoading: true,

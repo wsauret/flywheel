@@ -29,12 +29,12 @@ import {
 import { commandIndexRecord, createBackgroundProcessTable, isHostExecution, type BackgroundOutputRequest, type BackgroundProcessRecord, type BackgroundWorkOutput, type LiveProcessTask } from "./background-work-processes.js";
 import { lostScripts } from "./background-scripts.js";
 import type { AsyncEventStateReadSurface } from "../../../../infra/substrate/store/event-store-types.js";
-import type { ManagedCommand } from "../../../agent-runtime/tools/bash/execution/managed-command.js";
+import type { TrackedCommand } from "../../../agent-runtime/tools/bash/execution/managed-command.js";
 import type { RunningScript } from "../../../agent-runtime/tools/bash/execution/running-work-check.js";
 import type { BackgroundWorkProgress, WorkReference } from "./background-work-progress.js";
 import { backgroundHandoffBlock, ownedWork, type HandoffBlock } from "./background-work-readiness.js";
 import { backgroundWorkOutcome } from "./background-work-outcome.js";
-import type { BackgroundKillSource, BackgroundWorkMeta, BackgroundWorkResult, ChildInterruption, ToolCallIdentity } from "./background-work-types.js";
+import { identityOf, type BackgroundKillSource, type BackgroundWorkMeta, type BackgroundWorkResult, type ChildInterruption, type ToolCallIdentity } from "./background-work-types.js";
 import { savedWorkRetirement, type CrossingWork } from "../saved-work.js";
 
 const log = Log.create({ service: "background-work" });
@@ -96,6 +96,9 @@ interface TrackArgs {
   meta: BackgroundWorkMeta;
   stall?: StallWatchdog;
   kill?: KillControl;
+  /** Who ended the settled work, for work that can have ended before a stop reached it, such as a command of a cloud
+   *  machine (ARCH-TOOLS-095). Without it, the stop that this registry requested names the outcome. */
+  endedBy?: () => BackgroundKillSource | undefined;
   /** Reads and formats one bounded request against the task's retained output.
    * Supplied only by producers with a pull-readable output stream. */
   readOutput?: (request: BackgroundOutputRequest) => Promise<string>;
@@ -123,11 +126,15 @@ interface TrackArgs {
    *  deadline, and, while it runs and this host owns it, what a planned
    *  replacement's close hands to the next build. Its process record keeps
    *  it for as long as the record lasts. */
-  command?: ManagedCommand;
+  command?: TrackedCommand;
   /** Set for a script: how it runs, once it does. */
   script?: () => RunningScript | undefined;
   /** How a planned replacement's close saves the work for the next build. The end of such work retires its saved row. */
   crossing?: CrossingWork;
+  /** Runs once the end of the work is recorded and its notice is held durably, or once the work's end needs no notice.
+   *  A source that keeps the end until then, such as a cloud machine, can forget it (ARCH-TOOLS-095). It does not run
+   *  when this host closed first, because the next host then takes the end. */
+  noticed?: () => void;
   /** Removes a person's raw command files. The registry calls it once the
    *  settled tail is durable; a registry that settles kept commands leaves it
    *  to the handover row's retirement instead. */
@@ -144,7 +151,7 @@ interface TaskLifecycle extends BackgroundWorkProgress {
    *  among them, unlike the agent process table, and one whose stop is under
    *  way. The managed shell owner reads its presence, its ownership, and its
    *  handover from this one live view; copy it to keep a snapshot. */
-  liveCommands(): ReadonlyMap<string, ManagedCommand>;
+  liveCommands(): ReadonlyMap<string, TrackedCommand>;
   /** Tells the agent, once, of each script that `sessionId` records as running
    *  and that no host owns, because the process that ran it crashed, and
    *  records its end with that notice. Resolves once each notice is owed work
@@ -160,7 +167,7 @@ interface TaskLifecycle extends BackgroundWorkProgress {
   processRecord(processId: string): BackgroundProcessRecord | undefined;
   /** The managed command a session process is, running or settled, for as
    *  long as its record lasts; absent for every other kind of task. */
-  processCommand(processId: string): ManagedCommand | undefined;
+  processCommand(processId: string): TrackedCommand | undefined;
   readProcessOutput(processId: string, request: BackgroundOutputRequest): Promise<BackgroundWorkOutput>;
   /** Session-scoped live channel for a running command's output tail. The
    *  per-turn `ToolContext.onExecutionOutput` channel dies with its turn; a
@@ -212,8 +219,8 @@ interface TaskLifecycle extends BackgroundWorkProgress {
    *  owner's agent and ends its parked wait (PI-AGENT-136). False, with
    *  nothing delivered, while the owner holds watch events, once the registry
    *  admits no more work, or for a watch it does not track: the watch then
-   *  keeps the event and its place. */
-  deliverWatchEvent(meta: BackgroundWorkMeta, event: { readonly text: string; readonly position: number; readonly dropped: number }): boolean;
+   *  keeps the event and its place. `noticed` runs once the notice of an accepted event is held durably. */
+  deliverWatchEvent(meta: BackgroundWorkMeta, event: { readonly text: string; readonly position: number; readonly dropped: number }, noticed?: () => void): boolean;
   /** Whether a watch must hold its events now (`RegistryOptions.holdsWatchEvents`). */
   holdsWatchEvents(): boolean;
   /** Pauses the agent's work with the agent, as its interrupt does
@@ -234,9 +241,9 @@ interface SavedWorkCommands {
   /** Whether adopted work waits for this command, or stopped it as the work ended. The command is then a part of that work,
    *  so neither the live command list nor the background index lists it. */
   readonly holds: (processId: string) => boolean;
-  /** Is offered the end of each command, and answers true when saved work gets it, or when nobody hears of it, so the
-   *  conversation gets no notice of it. */
-  readonly takeEnd: (command: ManagedCommand, result: BackgroundWorkResult) => boolean;
+  /** Is offered the end of each command. It answers when saved work gets the end, or when nobody hears of it, so the
+   *  conversation gets no notice of it: the answer settles once the end is durable with that work. */
+  readonly takeEnd: (command: TrackedCommand, result: BackgroundWorkResult) => Promise<void> | undefined;
 }
 
 /** Live work that a planned replacement can save. */
@@ -263,6 +270,10 @@ interface WorkflowRegistry extends TaskLifecycle {
 }
 
 export type BackgroundWorkRegistry = ChatRegistry | WorkflowRegistry;
+
+/** What the owner of shell commands needs of a registry. The tool host of a cloud machine has only this part, which
+ *  passes each command to the session registry of the project's computer. */
+export type CommandRegistry = Pick<BackgroundWorkRegistry, "track" | "detach" | "terminateProcess" | "liveCommands" | "processCommand" | "readProcessOutput" | "streamExecutionOutput" | "recordSettlement" | "deliverWatchEvent" | "holdsWatchEvents">;
 
 /** The host surface that admits child work without exposing registry lifecycle controls. */
 export type BackgroundWorkTracking = Pick<BackgroundWorkRegistry, "track" | "detach" | "processRecord" | "liveWorkReferences" | "awaitedTaskCount" | "pendingDeliveryCount" | "observeWorkChanges" | "deliverDurableSubagentNotification" | "ownsNotification">;
@@ -316,7 +327,7 @@ interface RegistryOptions {
   onCommandRecorded?: (record: BackgroundCommandRecord) => void;
   /** A keeper retires its handover row instead of notifying a live agent.
    *  The row must stay until the output write succeeds. */
-  settleKeptCommand?: (command: ManagedCommand, result: BackgroundWorkResult, output: void | Promise<void>) => void;
+  settleKeptCommand?: (command: TrackedCommand, result: BackgroundWorkResult, output: void | Promise<void>) => void;
   /** Whether the owner's agent cannot take a turn now: it was interrupted,
    *  waits on the person's answer, or waits for model capacity. A watch
    *  reads nothing meanwhile and keeps its place (PI-AGENT-136). Absent, it
@@ -338,6 +349,11 @@ interface SettlementTiming {
 /** The project edits a settled command published, recorded with its tail. */
 export type SettledProjectMutation = Pick<BackgroundWorkResult, "mutationEvidence">;
 
+/** Runs `noticed` once the notice behind `receipt` is held. A receipt that fails belongs to a closing host. */
+function whenDurable(receipt: void | Promise<void>, noticed: (() => void) | undefined): void {
+  void Promise.resolve(receipt).then(noticed, () => {});
+}
+
 function clearStall(entry: ActiveEntry): void {
   if (entry.stallTimer) {
     clearTimeout(entry.stallTimer);
@@ -357,13 +373,6 @@ function isChildRun(type: string): boolean {
   return type === "subagent" || type === "workflow";
 }
 
-function identityOf(meta: BackgroundWorkMeta): ToolCallIdentity {
-  return {
-    ...(meta.parentToolUseId ? { parentToolUseId: meta.parentToolUseId } : {}),
-    ...(meta.modelRequestId ? { modelRequestId: meta.modelRequestId } : {}),
-  };
-}
-
 function liveDescriptor({ id, description, model, effort, roleSessionId }: BackgroundWorkMeta, toolUseId: string, startedAtMs: number): ActiveBackgroundCommandDescriptor {
   const work = { id, description, toolUseId, startedAtMs };
   return model === undefined ? work : { ...work, model, ...(effort === undefined ? {} : { effort }), ...(roleSessionId === undefined ? {} : { roleSessionId }) };
@@ -381,7 +390,7 @@ export function createBackgroundWorkRegistry(opts: RegistryOptions): BackgroundW
   const activeByToolUse = new Map<string, ActiveEntry>();
   /** The live work that states how a planned replacement saves it, by its tool call. */
   const crossing = new Map<string, CrossingTask>();
-  const liveCommands = new Map<string, ManagedCommand>();
+  const liveCommands = new Map<string, TrackedCommand>();
   /** The settled child runs whose result the agent is owed, by run id. */
   const completedSubagents = new Map<string, CompletedEntry>();
   const processes = createBackgroundProcessTable(active);
@@ -390,8 +399,8 @@ export function createBackgroundWorkRegistry(opts: RegistryOptions): BackgroundW
   let admitting = true;
   let hold: AbortSignal | undefined;
   let savedWork: SavedWorkCommands | undefined;
-  /** Whether saved work gets this end, so the conversation hears nothing of it. */
-  const savedWorkTakesEnd = ({ command }: ActiveEntry, result: BackgroundWorkResult): boolean => command !== undefined && savedWork?.takeEnd(command, result) === true;
+  /** Saved work gets this end, so the conversation hears nothing of it. */
+  const savedWorkTakesEnd = ({ command }: ActiveEntry, result: BackgroundWorkResult): Promise<void> | undefined => command && savedWork?.takeEnd(command, result);
   const indexRecord = (...work: Parameters<typeof commandIndexRecord>): BackgroundCommandRecord | undefined => {
     const record = commandIndexRecord(...work);
     return record && savedWork?.holds(record.processId) ? { ...record, awaited: true } : record;
@@ -493,7 +502,7 @@ export function createBackgroundWorkRegistry(opts: RegistryOptions): BackgroundW
       if (active.get(args.meta.id) !== entry) return;
       const result = backgroundWorkOutcome({
         description: entry.meta.description, isChildRun: isChildRun(entry.meta.type), stallFired: entry.stallFired, stallTimeoutMs: entry.stall?.timeoutMs,
-        killedBy: entry.stopRequestedBy,
+        killedBy: args.endedBy ? args.endedBy() : entry.stopRequestedBy,
       }, outcome);
       const record = indexRecord(entry.meta, entry.startedAtMs, { result, settledAtMs: Date.now() });
       const leave = (): void => {
@@ -528,7 +537,7 @@ export function createBackgroundWorkRegistry(opts: RegistryOptions): BackgroundW
         if (args.removePersonShellFiles) void Promise.resolve(output).then(args.removePersonShellFiles, () => {});
         return;
       }
-      if (!savedWorkTakesEnd(entry, result)) onSettled(entry, result, outcome.ok);
+      whenDurable(savedWorkTakesEnd(entry, result) ?? onSettled(entry, result, outcome.ok), args.noticed);
       notifyChange();
     };
 
@@ -789,7 +798,8 @@ export function createBackgroundWorkRegistry(opts: RegistryOptions): BackgroundW
     });
   }
 
-  function onSettled(entry: ActiveEntry, result: BackgroundWorkResult, settledCleanly: boolean): void {
+  /** Answers the receipt of the notice of a settled command, if it has one. */
+  function onSettled(entry: ActiveEntry, result: BackgroundWorkResult, settledCleanly: boolean): void | Promise<void> {
     if (entry.meta.type === "workflow") {
       // Only a parent that a new process restores settles a workflow this
       // way: a live workflow stays tracked through an interrupt.
@@ -800,8 +810,7 @@ export function createBackgroundWorkRegistry(opts: RegistryOptions): BackgroundW
     if (entry.meta.type !== "subagent") {
       const completed = { meta: entry.meta, result };
       if ((entry.wait || entry.meta.watch) && !result.content) return;
-      enqueueNotification(entry.wait ? result.content : commandCompletionText(completed.meta, result), entry.meta.notificationKey, [entry.meta], entry.wait === true && result.runtimeNotice === true);
-      return;
+      return enqueueNotification(entry.wait ? result.content : commandCompletionText(completed.meta, result), entry.meta.notificationKey, [entry.meta], entry.wait === true && result.runtimeNotice === true);
     }
     // An interrupted run has not ended and owes no result. A person's
     // interrupt leaves it the parent's work; any other is not active work,
@@ -865,9 +874,9 @@ export function createBackgroundWorkRegistry(opts: RegistryOptions): BackgroundW
     terminate,
     terminateProcess,
     detach,
-    deliverWatchEvent: (meta, event) => {
+    deliverWatchEvent: (meta, event, noticed) => {
       if (!admitting || active.get(meta.id)?.meta !== meta || opts.holdsWatchEvents?.() === true) return false;
-      void enqueueNotification(formatWatchEvent({ processId: meta.id, description: meta.description, ...(meta.summary === undefined ? {} : { commandSummary: meta.summary }), text: event.text, dropped: event.dropped }), watchEventKey(meta.id, event.position), [meta]);
+      whenDurable(enqueueNotification(formatWatchEvent({ processId: meta.id, description: meta.description, ...(meta.summary === undefined ? {} : { commandSummary: meta.summary }), text: event.text, dropped: event.dropped }), watchEventKey(meta.id, event.position), [meta]), noticed);
       return true;
     },
     holdsWatchEvents: () => opts.holdsWatchEvents?.() === true,

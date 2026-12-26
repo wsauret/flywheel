@@ -127,9 +127,9 @@ Prompt-cache retention keyed by API provider id. Omitted entries preserve existi
 openai_api = "provider"
 ```
 
-## `cloud_machines`
+## `cloud_agents`
 
-### `cloud_machines.projects."*".account`
+### `cloud_agents.projects."*".account`
 
 - Type: `string`
 - Default: unset
@@ -138,14 +138,15 @@ openai_api = "provider"
 Number of the AWS account that you confirmed at setup.
 
 ```toml
-[cloud_machines.projects."/workspace/project"]
+[cloud_agents.projects."/workspace/project"]
 profile = "example"
 region = "example"
 agents = "cloud-machines"
+environment_files = []
 account = "123456789012"
 ```
 
-### `cloud_machines.projects."*".agents`
+### `cloud_agents.projects."*".agents`
 
 - Type: `string`
 - Allowed values: `"cloud-machines"`, `"this-computer"`
@@ -155,14 +156,33 @@ account = "123456789012"
 Where the project's subagents and workflow agents run.
 
 ```toml
-[cloud_machines.projects."/workspace/project"]
+[cloud_agents.projects."/workspace/project"]
+profile = "example"
+region = "example"
+account = "123456789012"
+environment_files = []
+agents = "cloud-machines"
+```
+
+### `cloud_agents.projects."*".environment_files`
+
+- Type: `array`
+- Constraints: list of non-empty strings
+- Default: `[]`
+- Application: `next-use`. Applies the next time Flywheel reads this setting.
+
+Untracked environment files that you allowed to go to your AWS account, relative to the project root.
+
+```toml
+[cloud_agents.projects."/workspace/project"]
 profile = "example"
 region = "example"
 account = "123456789012"
 agents = "cloud-machines"
+environment_files = []
 ```
 
-### `cloud_machines.projects."*".profile`
+### `cloud_agents.projects."*".profile`
 
 - Type: `string`
 - Constraints: non-empty string
@@ -172,14 +192,15 @@ agents = "cloud-machines"
 AWS CLI profile that set up the AWS account. Removal uses it again.
 
 ```toml
-[cloud_machines.projects."/workspace/project"]
+[cloud_agents.projects."/workspace/project"]
 region = "example"
 account = "123456789012"
 agents = "cloud-machines"
+environment_files = []
 profile = "example"
 ```
 
-### `cloud_machines.projects."*".region`
+### `cloud_agents.projects."*".region`
 
 - Type: `string`
 - Constraints: non-empty string
@@ -189,10 +210,11 @@ profile = "example"
 AWS region of the project's cloud machines.
 
 ```toml
-[cloud_machines.projects."/workspace/project"]
+[cloud_agents.projects."/workspace/project"]
 profile = "example"
 account = "123456789012"
 agents = "cloud-machines"
+environment_files = []
 region = "example"
 ```
 

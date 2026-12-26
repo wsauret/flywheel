@@ -38,7 +38,7 @@ import { workflowLaunchHost } from "../../../workflow-host/lifecycle/launch-oper
 import { createRuntimeConfigOwner, type RuntimeConfigSnapshot } from "../../../config/runtime-config-owner.js"
 import { publishCustomProvidersFromConfig } from "../../../config/custom-providers.js"
 import { startModulePolicy } from "../../../config/policy/module-policy.js"
-import { createRuntimeModuleComposer } from "./runtime-module-composition.js"
+import { createRuntimeModuleComposer, serveExecutionEnvironments } from "./runtime-module-composition.js"
 import { installedAccessProviderIds } from "../../../module-contract/module-composition.js";
 import type { WorkflowsMode } from "../../../../protocol/runtime/module-protocol-types.js"
 import { definitionRoots, type ProjectDefinitionRegistry } from "../../../../workflows/definitions/definition-registry.js";
@@ -502,7 +502,12 @@ async function composeRuntime(options: RuntimeCompositionOptions, scope: Runtime
   })
   startupTrace("runtime workflow proxy created")
   const { served } = options
-  if (served) scope.own("startup-recovery", queueStartupRecovery(served.recoverOrphanedRuns, log), (cancel) => { cancel() })
+  if (served) {
+    scope.own("startup-recovery", queueStartupRecovery(served.recoverOrphanedRuns, log), (cancel) => { cancel() })
+    scope.own("execution-environments", serveExecutionEnvironments({
+      directories, projectionReader, eventWriter, launcher: options.launcher, config: runtimeConfig, deliverNotification: attachedRunnerDelivery(sessionStore),
+    }, runtimeDefinitions), (environments) => environments?.dispose())
+  }
   let evidenceService: Promise<MutationEvidenceService> | undefined
   const mutationEvidence = () => {
     evidenceService ??= import("../../projections/changes/mutation-evidence-service.js").then(({ createMutationEvidenceService }) => createMutationEvidenceService({ reader: eventReader, manager, projectRoot }))

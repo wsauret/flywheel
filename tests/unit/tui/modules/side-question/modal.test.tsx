@@ -4,6 +4,7 @@ import { sideQuestionProtocol, type SideQuestionView } from "../../../../../src/
 import type { DomainReader } from "../../../../../src/protocol/protocol-module.js"
 import { moduleDomainReader } from "../../../../../src/protocol/client/modules/module-domain.js"
 import { runtimeDispatch } from "../../../../helpers/runtime-dispatch.js"
+import { fakeLanes } from "../../../../helpers/fake-lanes.js"
 import type { FrontendMutation } from "../../../../../src/protocol/runtime/app-service-types.js"
 import type { ToastInput } from "../../../../../src/tui/context/toast.js"
 import type { TuiControllerHost } from "../../../../../src/tui/tui-module.js"
@@ -156,7 +157,7 @@ test("surface owns typing, close, session-switch cleanup and stale request ident
   let dispose = () => {}
   const open = createRoot((release) => {
     dispose = release
-    return createSideQuestionSurface({ enabled, read, modal, client: { dispatch, query: async () => { throw new Error("No queries") } }, foregroundId: sessionId, contextTokens: () => 0, auth: () => undefined, projectRoot: () => "", appVersion: "0.0.0-test", showToast: () => {}, clipboard: { copy: async () => "clipboard" }, navigate: { openSettings: async () => {}, openSurface: () => {}, navigateSession: () => {} } })
+    return createSideQuestionSurface({ enabled, read, modal, client: { dispatch, query: async () => { throw new Error("No queries") } }, onLane: fakeLanes().onLane, foregroundId: sessionId, contextTokens: () => 0, auth: () => undefined, projectRoot: () => "", runCommand: () => {}, runtimeOpensBrowser: true, appVersion: "0.0.0-test", showToast: () => {}, clipboard: { copy: async () => "clipboard" }, navigate: { openSettings: async () => {}, openSurface: () => {}, navigateSession: () => {} } })
   })
   open()
   const content = () => {

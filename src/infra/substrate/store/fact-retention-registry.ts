@@ -103,6 +103,7 @@ const FACT_FAMILY_GROUPS: readonly FactFamilyGroup[] = [
     "file.changed": HISTORY,
     "file.artifact.recorded": HISTORY,
     "file.mutation.settled": HISTORY,
+    "file.landing.recorded": HISTORY,
     // Preparations moved to the in_flight table; the schema stays readable for
     // stores written before that change.
     "file.mutation.prepared": HISTORY,
@@ -300,6 +301,11 @@ const FACT_FAMILY_GROUPS: readonly FactFamilyGroup[] = [
   { owner: "persistent-mode", families: {
     // Earlier choices explain which mode applied to each request in the chat.
     "persistent.mode.changed": HISTORY,
+  } },
+
+  { owner: "cloud-agents", families: {
+    // Written once at an agent's launch. Each restart and Resume reads it.
+    "cloud_machine.placed": HISTORY,
   } },
 
   { owner: "project-notifications", families: {

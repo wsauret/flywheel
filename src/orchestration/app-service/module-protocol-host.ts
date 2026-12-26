@@ -1,3 +1,4 @@
+import type { SessionHolder } from "./account/projects/session-holds.js"
 import type { Schema } from "effect"
 import type { ChatInputLike } from "../../infra/substrate/events/chat-input.js"
 import type { AsyncEventStateReadSurface, AsyncEventWriter, EventStoreReadSurface, StoredFact } from "../../infra/substrate/store/event-store-types.js"
@@ -78,9 +79,11 @@ type ModuleQueryServers<M extends ProtocolModule> =
   & { readonly [Type in SnapshotsOf<M>["type"]]: (query: Extract<SnapshotsOf<M>, { readonly type: Type }>) => Promise<ProtocolDomainSnapshot<Extract<DomainsOf<M>, { readonly snapshot: { readonly query: Type } }>>> }
   & { readonly [Type in QueriesOf<M>["query"]]: (query: Extract<ProtocolQueryRequest<QueriesOf<M>>, { readonly type: Type }>) => Promise<ProtocolQueryResult<Extract<QueriesOf<M>, { readonly query: Type }>>> }
 
-/** One handler per mutation the module's contract declares. */
+/** One handler per mutation the module's contract declares. `connection` aborts when the client connection that sent the
+ *  mutation ends, and is the same signal for each mutation of that connection, so a module can hold something for as long
+ *  as a client is there. Only a module that the account hosts gets one. */
 type ModuleMutationServers<M extends ProtocolModule> = {
-  readonly [Type in MutationsOf<M>["type"]]: (mutation: Extract<ProtocolMutationRequest<MutationsOf<M>>, { readonly type: Type }>) => Promise<ProtocolMutationResult<Extract<MutationsOf<M>, { readonly type: Type }>>>
+  readonly [Type in MutationsOf<M>["type"]]: (mutation: Extract<ProtocolMutationRequest<MutationsOf<M>>, { readonly type: Type }>, connection?: AbortSignal) => Promise<ProtocolMutationResult<Extract<MutationsOf<M>, { readonly type: Type }>>>
 }
 
 /** The kinds of session a module can own: every kind but the kernel's chat. */
@@ -145,7 +148,7 @@ export interface ModuleProtocolContribution<Services = ModuleProtocolServices> {
   readonly contract: ProtocolModule
   readonly create: (services: Services) => {
     readonly serve: { readonly [query: string]: (query: never) => Promise<ModuleReadAnswer> }
-    readonly mutate: { readonly [type: string]: (mutation: never) => Promise<ModuleMutationAnswer> }
+    readonly mutate: { readonly [type: string]: (mutation: never, connection?: AbortSignal) => Promise<ModuleMutationAnswer> }
     readonly session?: ModuleSessionOwner
     dispose(): void
   }
@@ -162,7 +165,7 @@ export function moduleProtocol<M extends ProtocolRegistryModule, Services = Modu
 
 export interface ModuleProtocolRoutes {
   serve<Q extends ProtocolModuleQuery>(query: Q): Promise<ProtocolModuleQueryResult<Q["type"]>>
-  mutate<C extends ProtocolModuleMutation>(mutation: C): Promise<ProtocolModuleMutationResult<C["type"]>>
+  mutate<C extends ProtocolModuleMutation>(mutation: C, connection?: SessionHolder): Promise<ProtocolModuleMutationResult<C["type"]>>
   /** A person's message to a session whose kind a module owns. */
   send(kind: ModuleSessionKind, sessionId: string, input: ChatInputLike): Promise<SessionSendAnswer>
   /** A person's Resume of a session whose kind a module owns. */
@@ -174,6 +177,8 @@ export interface AccountModuleProtocolRoutes extends ModuleProtocolRoutes {
   /** Tests the registered discriminant without constructing an execution request.
    *  A request this account instance owns is, by registration, a module query or mutation. */
   owns<R extends { readonly type: string }>(request: R): request is R & (ProtocolModuleQuery | ProtocolModuleMutation)
+  /** Aborts the signal that the mutations of `connection` got. */
+  disconnect(connection: SessionHolder): void
 }
 
 /** Constructs the protocol runtime of every installed module that declares
@@ -198,6 +203,13 @@ function protocolRoutes(runtimes: readonly ReturnType<ModuleProtocolContribution
   const servers = new Map(runtimes.flatMap((runtime) => Object.entries(runtime.serve)))
   const handlers = new Map(runtimes.flatMap((runtime) => Object.entries(runtime.mutate)))
   const owners = new Map(runtimes.flatMap((runtime) => runtime.session ? [[runtime.session.kind, runtime.session] as const] : []))
+  // A connection that ended keeps its entry, so a mutation that it sent before still finds the abort.
+  const lives = new WeakMap<SessionHolder, AbortController>()
+  function lifeOf(connection: SessionHolder): AbortController {
+    const life = lives.get(connection) ?? new AbortController()
+    lives.set(connection, life)
+    return life
+  }
   return {
     owns<R extends { readonly type: string }>(request: R): request is R & (ProtocolModuleQuery | ProtocolModuleMutation) {
       return servers.has(request.type) || handlers.has(request.type)
@@ -209,12 +221,12 @@ function protocolRoutes(runtimes: readonly ReturnType<ModuleProtocolContribution
       // oxlint-disable-next-line typescript/consistent-type-assertions -- boundary: registry lookup by query discriminant
       return serve(query as never) as Promise<ProtocolModuleQueryResult<(typeof query)["type"]>>
     },
-    mutate(mutation) {
+    mutate(mutation, connection) {
       const handle = handlers.get(mutation.type)
       if (!handle) throw new Error(`No installed module handles ${mutation.type}`)
       // SAFETY: the handler registered under `mutation.type` is the one its module declared for exactly that mutation, so it accepts this request and answers that mutation's declared result; the map erases both.
       // oxlint-disable-next-line typescript/consistent-type-assertions -- boundary: registry lookup by mutation type
-      return handle(mutation as never) as Promise<ProtocolModuleMutationResult<(typeof mutation)["type"]>>
+      return handle(mutation as never, connection && lifeOf(connection).signal) as Promise<ProtocolModuleMutationResult<(typeof mutation)["type"]>>
     },
     async send(kind, sessionId, input) {
       return owners.get(kind)?.send(sessionId, input) ?? { ok: false, error: `No installed module takes messages for a ${kind}` }
@@ -222,6 +234,7 @@ function protocolRoutes(runtimes: readonly ReturnType<ModuleProtocolContribution
     async resume(kind, sessionId) {
       return owners.get(kind)?.resume?.(sessionId) ?? { ok: false, error: `No installed module resumes a ${kind}` }
     },
+    disconnect(connection) { lifeOf(connection).abort() },
     dispose() {
       for (const runtime of runtimes) runtime.dispose()
     },

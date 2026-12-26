@@ -1,0 +1,128 @@
+import { moduleServiceHandle } from "../../../infra/definitions/modules/module-service.js"
+import type { NotificationEpisodeInput } from "../../../infra/substrate/events/notification-episode.js"
+import { CLOUD_AGENTS_COMMAND_NAME, CLOUD_AGENTS_SURFACE, cloudAgentsCursor, EMPTY_CLOUD_AGENTS_VIEW, type CloudAgentsView } from "../../../protocol/modules/cloud-agents.js"
+import type { AccountProjectModuleServices } from "../../app-service/account/projects/account-module-services.js"
+import type { ModuleServiceInstance } from "../../app-service/executor/execution/module-service-host.js"
+import type { CloudAgentsAccount } from "./control/account-server.js"
+import type { CloudAgentsControl, CloudAgentsState } from "./control/cloud-agents-control.js"
+
+/** The account-lifetime half of the module, which each project's service reaches by this handle. */
+const cloudAgentsAccount = moduleServiceHandle<CloudAgentsAccount>("cloud-agents")
+
+/** The project-lifetime half: it brings the control's view of this project to the clients, and states the notices. */
+export interface CloudAgentsService extends ModuleServiceInstance {
+  readonly projectRoot: string
+  /** The control, or undefined while the module is off or its account service does not run. */
+  control(): CloudAgentsControl | undefined
+  /** Why the account service does not run, or undefined for a module that is only off or starts now. */
+  unavailable(): string | undefined
+  view(): CloudAgentsView
+  /** Shows the machines to the client behind `connection`, which hears each change of them until it says otherwise or
+   *  ends. */
+  watch(open: boolean, connection: AbortSignal): void
+}
+export const cloudAgentsService = moduleServiceHandle<CloudAgentsService>("cloud-agents")
+
+const REBUILD_NOTICE = "cloud-agents.rebuild"
+const IDENTITY_NOTICE = "cloud-agents.identity"
+const OPEN = { kind: "open-surface", surface: CLOUD_AGENTS_SURFACE, name: CLOUD_AGENTS_COMMAND_NAME } as const
+
+/** The one notice of a cloud identity that AWS refuses (PI-CLOUD-017). */
+const identityNotice = (message: string): NotificationEpisodeInput =>
+  ({ type: "raise", occurrence: { sourceId: IDENTITY_NOTICE, title: "Cloud agents need a repair", message, severity: "alert", action: OPEN } })
+
+/** The notices that a view calls for. Raising one that stands, or resolving one that does not, changes nothing. */
+function noticesOf({ image, identityProblem }: CloudAgentsState): readonly [rebuild: NotificationEpisodeInput, identity: NotificationEpisodeInput] {
+  const failure = image?.state === "failed" && image.builtAt !== undefined ? image.failure : undefined
+  return [
+    failure === undefined ? { type: "resolve", sourceId: REBUILD_NOTICE }
+      : { type: "raise", occurrence: { sourceId: REBUILD_NOTICE, title: "The machine image was not rebuilt", message: `${failure.message} Cloud agents go on with the earlier image.`, severity: "warning", action: OPEN } },
+    identityProblem === null ? { type: "resolve", sourceId: IDENTITY_NOTICE } : identityNotice(identityProblem.message),
+  ]
+}
+
+export function createCloudAgentsService(services: Pick<AccountProjectModuleServices, "accountModules" | "directories" | "enabled" | "notify" | "onSelectionChanged" | "publish">): CloudAgentsService {
+  const { projectRoot } = services.directories
+  const watching = new Set<AbortSignal>()
+  const stated = new Map<string, string>()
+  let stopControl: (() => void) | undefined
+  let followed: CloudAgentsControl | undefined
+  /** What the clients have, so that a change of a machine reads nothing else. */
+  let state: CloudAgentsState | undefined
+  let lacksPrice = false
+
+  const control = (): CloudAgentsControl | undefined => services.enabled() ? services.accountModules?.service(cloudAgentsAccount)?.control : undefined
+
+  const readState = (): CloudAgentsState => control()?.view(projectRoot) ?? EMPTY_CLOUD_AGENTS_VIEW
+  const withMachines = (of: CloudAgentsState): CloudAgentsView => ({ ...of, machines: watching.size > 0 ? control()?.machines(projectRoot) ?? null : null })
+
+  function publish(): void {
+    state ??= readState()
+    const cloudAgents = withMachines(state)
+    services.publish({ cursor: cloudAgentsCursor(), payload: { kind: "cloud_agents.changed", cloudAgents } })
+    // The first machine of today in another region needs a price that nobody asked for yet. One read is enough, because
+    // a price list that does not answer must not be asked at each change of a machine.
+    const lacked = lacksPrice
+    lacksPrice = cloudAgents.machines?.today === null
+    if (lacksPrice && !lacked) void control()?.readPrice(projectRoot)
+  }
+
+  function stateChanged(): void {
+    state = readState()
+    publish()
+    // A project that never had cloud agents states nothing.
+    if (state.project === null && stated.size === 0) return
+    for (const notice of noticesOf(state)) {
+      const id = notice.type === "raise" ? notice.occurrence.sourceId : notice.type === "resolve" ? notice.sourceId : ""
+      const says = notice.type === "raise" ? notice.occurrence.message : ""
+      if (stated.get(id) === says) continue
+      stated.set(id, says)
+      void services.notify(notice)
+    }
+  }
+
+  /** Follows the control that runs now, which a changed configuration of the account can replace. */
+  function follow(): void {
+    const current = control()
+    if (current !== followed) {
+      stopControl?.()
+      followed = current
+      stopControl = current?.subscribe((change) => {
+        if (change === "state") stateChanged()
+        else if (watching.size > 0) publish()
+      })
+    }
+    stateChanged()
+  }
+
+  const stops = [services.accountModules?.subscribe(follow), services.onSelectionChanged(follow)]
+
+  function unwatch(connection: AbortSignal): void {
+    if (watching.delete(connection) && watching.size === 0) publish()
+  }
+
+  return {
+    projectRoot, control,
+    view: () => withMachines(readState()),
+    unavailable() {
+      const fault = services.accountModules?.fault(cloudAgentsAccount.moduleId)
+      return fault === undefined ? undefined : `Cloud agents could not start: ${fault}`
+    },
+    start: follow,
+    watch(open, connection) {
+      if (!open || connection.aborted) {
+        unwatch(connection)
+        return
+      }
+      if (watching.has(connection)) return
+      watching.add(connection)
+      connection.addEventListener("abort", () => unwatch(connection), { once: true })
+      void control()?.readPrice(projectRoot)
+      publish()
+    },
+    async dispose() {
+      stopControl?.()
+      for (const stop of stops) await stop?.()
+    },
+  }
+}

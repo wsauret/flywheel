@@ -160,13 +160,24 @@ export function assertSessionContentManifestSync(
   }
 }
 
-function planNode(node: SessionContentNode, rows: SessionContentNodeRow[]): Link {
+/** The row of one node, and the link by which an index or a reference names it. */
+interface PlannedNode {
+  readonly row: SessionContentNodeRow
+  readonly link: Link
+}
+
+export function sessionContentNodeRow(node: SessionContentNode): PlannedNode {
   const canonical = decodeNode(node)
   const encoded = JSON.stringify(canonical)
   const size = measureNode(canonical, encoded)
   const sha256 = hashOf(encoded)
-  rows.push({ sha256, node: canonical })
-  return { sha256, ...size }
+  return { row: { sha256, node: canonical }, link: { sha256, ...size } }
+}
+
+function planNode(node: SessionContentNode, rows: SessionContentNodeRow[]): Link {
+  const { row, link } = sessionContentNodeRow(node)
+  rows.push(row)
+  return link
 }
 
 function planIndexTree(leaves: Link[], tree: "text" | "records", rows: SessionContentNodeRow[]): Link {

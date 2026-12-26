@@ -10,7 +10,8 @@ import { parseFileMutationFact } from "../file-mutations/file-mutation-facts.js"
 function ownsEvidence({ type, payload }: StoredFact): boolean {
   switch (type) {
     case "tool.result.recorded": return asRecord(payload.details)?.mutationEvidence !== undefined
-    case "tool.execution_output.recorded": return payload.mutationEvidence !== undefined
+    case "tool.execution_output.recorded":
+    case "file.landing.recorded": return payload.mutationEvidence !== undefined
     case "file.artifact.recorded": return payload.artifactKind === "mutation_diff" || payload.evidence !== undefined
     case "chat.entries.appended": return Array.isArray(payload.entries)
       && payload.entries.some(entry => asRecord(asRecord(entry)?.message)?.mutationEvidence !== undefined)
@@ -20,7 +21,7 @@ function ownsEvidence({ type, payload }: StoredFact): boolean {
 
 function parseEvidenceFact({ type, version, actor, payload }: StoredFact): void {
   const fact = { type, version, actor, payload }
-  if (type === "file.artifact.recorded") parseFileMutationFact(fact)
+  if (type === "file.artifact.recorded" || type === "file.landing.recorded") parseFileMutationFact(fact)
   else if (type === "chat.entries.appended") parseConversationTreeFact(fact)
   else parseStoredSessionRuntimeFact(fact)
 }

@@ -24,7 +24,7 @@ export function AgentLineCells(props: {
       "tone-failed": props.tone === undefined ? props.detail?.kind === "reason" : props.tone === "failed",
       "tone-warning": props.tone === "warning",
     }}>
-      {props.detailLead}<span class="workflow-card-tool">{props.detail?.kind === "activity" ? props.detail.tool : ""}</span>{props.detail?.kind === "activity" ? " " : ""}{props.detail?.text ?? ""}
+      {props.detailLead}{props.detail?.environment === undefined ? "" : `${props.detail.environment} · `}<span class="workflow-card-tool">{props.detail?.kind === "activity" ? props.detail.tool : ""}</span>{props.detail?.kind === "activity" ? " " : ""}{props.detail?.text ?? ""}
     </span>
     {props.afterDetail}
     <Show when={props.time !== undefined}><span class="workflow-card-time">{props.time}</span></Show>

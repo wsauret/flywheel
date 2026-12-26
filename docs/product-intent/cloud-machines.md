@@ -12,7 +12,7 @@ A person sets up each project once, and Flywheel builds one image from the proje
 
 ## PI-CLOUD-003: An outdated image is rebuilt in the background
 
-Flywheel rebuilds a project's image by itself when the setup or the dependencies changed, or when the image is old or far behind the project. Agents start on the current image until the new one is ready. A failed rebuild leaves the current image in use and shows one notice.
+Flywheel rebuilds a project's image by itself when the setup or the dependencies changed, when an update of Flywheel makes machines in another way, or when the image is old or far behind the project. Agents start on the current image until the new one is ready. A failed rebuild leaves the current image in use and shows one notice.
 
 ## PI-CLOUD-004: One project setting says where agents run
 
@@ -48,11 +48,11 @@ Commits, stashes, branches, and staging that an agent makes on a cloud machine d
 
 ## PI-CLOUD-012: A conflicting landing goes back to the agent
 
-When an agent's changes conflict with newer changes in its directory, its handoff is refused and names the files. The newer text stays in the directory. The agent sees both versions between conflict markers on its machine, resolves them, and hands off again, also at its turn budget. After three new conflicts, its work counts as work that cannot land.
+When an agent's changes conflict with newer changes in its directory, its handoff is refused and names the files. The newer text stays in the directory. The agent sees both versions between conflict markers on its machine, resolves them, and hands off again, also at its turn budget. Agents that conflict in the same file resolve one after the other, and each holds the others back for two minutes at most. An agent whose changes merge waits for nobody. After three new conflicts, its work counts as work that cannot land. A Resume begins a new count.
 
 ## PI-CLOUD-013: Work that cannot land fails and is kept
 
-When an agent's file changes cannot land, its attempt fails and never reads as completed. The result says why, names the files, and names the copy that Flywheel kept of the work. A Resume continues from that copy.
+When an agent's file changes cannot land, its attempt fails and never reads as completed. The result says why, names the files, and names the copy that Flywheel kept of the work. A Resume continues from that copy. When the changes are too large to copy, the largest files exist only on the machine, and the result names them as lost.
 
 ## PI-CLOUD-014: A lost machine is replaced from its last capture
 

@@ -1,5 +1,6 @@
 import type { SystemBlock, ToolPresentation, UserMessageBlock } from "../../infra/substrate/events/output-blocks.js"
 import type { FrontendActivity } from "../runtime/app-service-types.js"
+import type { AgentEnvironmentReading } from "./status-protocol-types.js"
 
 /** One subagent seat a brief declares: the role it fills and the personas
  *  the compiler resolved for it. Compiled from brief frontmatter plus persona
@@ -251,7 +252,7 @@ export type FrontendWorkflowView = LoadedWorkflowView | {
  *  hold yet. `revision` moves each time the agent's conversation settles a
  *  block, so a client that shows the agent's transcript reads it again. The
  *  runtime holds one for each attempt that started, in any kind of phase. */
-export interface WorkflowAgentLive {
+export interface WorkflowAgentLive extends AgentEnvironmentReading {
   readonly attemptId: string
   readonly sessionId: string
   /** The operations that the agent counts live: present while it runs, while
@@ -262,9 +263,6 @@ export interface WorkflowAgentLive {
   readonly activity?: ToolPresentation
   /** The session owner's current activity, including before the first call. */
   readonly runtimeActivity?: FrontendActivity
-  /** What the agent's execution environment makes it wait for now, such as
-   *  `Starting machine`. A running agent's line shows it in place of a call. */
-  readonly environmentWait?: string
   readonly interruptedAt?: number
   /** The active time of the agent's session before its open episode, as the
    *  session's own clock counts it: an interrupt or a wait adds none. */

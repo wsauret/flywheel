@@ -1,0 +1,687 @@
+/** The machine of one agent, from its request to its end (ARCH-RUNTIME-099 to 101): it starts one, replaces it after a
+ *  loss, lets it rest while the agent waits for a Resume, and keeps what did not land. */
+
+import { isDeepStrictEqual } from "node:util"
+import { createOrderedLane } from "../../../../../infra/async/ordered-lane.js"
+import { errorMessage } from "../../../../../infra/diagnostics/error-message.js"
+import { Log } from "../../../../../infra/diagnostics/log.js"
+import { resolveSessionDir, sessionScratchDir } from "../../../../../infra/platform/files/paths.js"
+import { abortableSleep, awaitWithAbortSignal } from "../../../../../infra/timing/abort.js"
+import type { ToolAttributionIdentity } from "../../../../agent-runtime/tools/types.js"
+import type { BackgroundWorkRegistry } from "../../../../session/control/background-work/background-work.js"
+import type { CloudPlace } from "../../aws/identity/identity-store.js"
+import { getMachine, hasEnded, type RunningMachine } from "../../aws/machines.js"
+import { MachineLost } from "../../connection/machine-connection.js"
+import type { MachineSession } from "../../connection/machine-session.js"
+import type { Machine } from "../../connection/machine.js"
+import type { AgentWork } from "../../landing/work-landings.js"
+import { LONGEST_LIFE_MS } from "../machine-limits.js"
+import { createMachineWork, firstWorkState, landHeld, nextAttempt, type HeldCapture, type Landed, type MachineWorkCopy } from "../files/machine-work.js"
+import { resumePoint, type AgentState } from "./agent-state.js"
+import { changeText, setupFailureText, type ChangeCause } from "./loss-text.js"
+import type { MachineHold } from "./machine-holds.js"
+import { createMachineLauncher, type MachineEvents, type MachineProject } from "./machine-launch.js"
+import { refusesIdentity } from "./request-machine.js"
+import { createStartSource, type StartSource } from "./start-groups.js"
+
+const log = Log.create({ service: "cloud-agents" })
+
+/** The lost machines without progress between them after which the attempt fails (PI-CLOUD-014). */
+const MOST_LOSSES = 3
+/** A machine this old is replaced at the next moment without a call or a command, and at the second age at any moment. AWS
+ *  ends it at eight hours, and the last capture of a large directory takes some seconds. */
+const RENEW_MS = LONGEST_LIFE_MS - 30 * 60_000
+const FORCED_RENEW_MS = LONGEST_LIFE_MS - 5 * 60_000
+/** The wait before AWS is asked again for a machine, after a question that failed. */
+const ASK_AGAIN_MS = 5_000
+
+/** The machine under a call changed. The message tells the agent what became of its files. */
+export class MachineChanged extends Error {}
+
+/** A machine that has the agent's files. */
+interface Placed {
+  readonly machine: Machine
+  readonly hold: MachineHold
+  readonly work: MachineWorkCopy
+}
+
+/** Where the agent's files are. `unseen`: an earlier runtime left a state, and nobody looked for its machine yet.
+ *  `absent`: on no machine. `busy`: this changes now.
+ *  `resting`: on a machine that nothing reaches, so that AWS suspends it. */
+type Stand =
+  | { readonly kind: "unseen" }
+  | { readonly kind: "absent" }
+  | { readonly kind: "busy"; readonly done: Promise<void> }
+  | { readonly kind: "placed" | "resting"; readonly placed: Placed }
+  | { readonly kind: "failed"; readonly error: Error }
+
+/** A session that works on the machine: the agent's own, or that of a child in its directory. */
+interface Member {
+  readonly registry: BackgroundWorkRegistry
+  readonly unobserve: () => void
+  /** `complete`: the registry holds each command that an earlier runtime left on the machine. */
+  on?: { readonly machine: Machine; readonly session: MachineSession; complete: boolean }
+}
+
+/** What the agent must learn, for each session in its own words. `refuses`: a handoff before the agent knows it would hand
+ *  off files that it did not see. */
+interface Told { readonly text: (sessionId: string) => string; readonly refuses: boolean }
+
+export interface AgentMachineCall {
+  /** The call can change files. */
+  readonly writes?: boolean
+  /** The call runs a command. */
+  readonly runs?: boolean
+  readonly signal?: AbortSignal | undefined
+  readonly attribution?: ToolAttributionIdentity | undefined
+}
+
+export interface AgentMachine {
+  readonly workTree: string
+  /** Starts the machine, or finds the one that an earlier runtime left, so that a later call waits less. */
+  begin(): void
+  /** The reason that ended the agent's use of machines, after which the attempt fails. */
+  readonly failure: Error | undefined
+  /** Asks the machine about its files, once it has them. The machine does not rest before the answer. */
+  inspect<T>(question: (machine: Machine) => Promise<T>): Promise<T>
+  /** Runs one tool call of a session on the machine, and waits until there is one.
+   *  @throws {MachineChanged} For a call that a loss cut. */
+  call<T>(sessionId: string, registry: BackgroundWorkRegistry, call: AgentMachineCall, act: (session: MachineSession) => Promise<T>): Promise<T>
+  /** What a session did not learn yet of a change of the machine. Each text is told once. */
+  news(sessionId: string): string | undefined
+  /** A session continues on this machine, which wakes or is replaced first when the agent goes on after a `pause`. Settles once `registry` holds its commands that still run there. */
+  continues(sessionId: string, registry: BackgroundWorkRegistry, signal?: AbortSignal): Promise<void>
+  /** Ends the commands of a child that worked here. */
+  leaves(sessionId: string): void
+  leftBehind(signal?: AbortSignal): Promise<string | undefined>
+  /** After an `end` begins, the agent gets no machine any more, and its work lands from the last capture when it has none. */
+  land(purpose: "handoff" | "child" | "pause" | "end", signal?: AbortSignal): Promise<Landed>
+  kept(): { readonly files: readonly string[]; readonly kept?: string }
+  /** Lets go of the machine. `settled` ends it, and forgets the agent unless some work did not land. Otherwise the machine
+   *  stays for the next `createAgentMachine` of the session. Settles once that is durable. */
+  release(cause: "settled" | "paused" | "handed_over"): Promise<void>
+}
+
+export interface AgentMachineInput {
+  readonly project: MachineProject
+  readonly sessionId: string
+  readonly place: CloudPlace
+  /** The top of the agent's work tree, by its canonical path. */
+  readonly workTree: string
+  /** What an earlier run or runtime left of the agent. */
+  readonly state: AgentState | undefined
+  /** The agent's run is over, so its work only lands and no machine starts. */
+  readonly over?: boolean
+  /** Hears what the agent waits for, and undefined when the wait ends. */
+  readonly onWait: (text: string | undefined) => void
+}
+
+export function createAgentMachine({ project, sessionId, place, workTree, onWait, ...input }: AgentMachineInput): AgentMachine {
+  const { states, holds, ends, live, landings, turns, now, sleep = abortableSleep } = project
+  /** Aborts when this object lets go of the agent. */
+  const left = new AbortController()
+  const aws = project.awsOf(place)
+  const launcher = createMachineLauncher({ project, sessionId, place, workTree, ends, signal: left.signal })
+  const members = new Map<string, Member>()
+  const story: Told[] = []
+  /** How much of the story each session knows. */
+  const known = new Map<string, number>([[sessionId, 0]])
+  let state = input.state
+  let stand: Stand = state ? { kind: "unseen" } : { kind: "absent" }
+  /** The work that no landing brought to the project, while no machine has it. `turn` gives it to a machine and takes it
+   *  back, so that a landing from the machine leaves none of it behind. */
+  let held: HeldCapture | undefined
+  /** A machine is on its way. */
+  let starting = false
+  /** Settles once the agent's story holds the last change of the machine. */
+  let changed: Promise<void> = Promise.resolve()
+  /** Why a machine is of no use any more. The news can come before the agent has the machine. */
+  const losses = new WeakMap<Machine, MachineLost | Error>()
+  let paused = false
+  /** Aborts when the agent ends, because no machine comes to it after that. */
+  const over = new AbortController()
+  if (input.over) over.abort()
+  /** Ends what only another machine needs. */
+  const unneeded = AbortSignal.any([left.signal, over.signal])
+  let calls = 0
+  let commandCalls = 0
+  let credit: ToolAttributionIdentity | undefined
+  let conversationId: string | undefined
+  /** The commands on the machine, by their session. Those from before this runtime count until their session took them over. */
+  const running = new Map<string, readonly string[]>(Object.entries(state?.placedOn?.commands ?? {}))
+  let limits: readonly ReturnType<typeof setTimeout>[] = []
+
+  /** One write at a time, each made from the state that the one before it left. */
+  const saves = createOrderedLane()
+  const save = (change: () => AgentState): Promise<void> => saves.run(async () => {
+    const next = change()
+    if (next === state) return
+    await states.write(sessionId, next)
+    state = next
+  })
+  const own = (): AgentState => {
+    if (state === undefined) throw new Error("The agent has no files on a cloud machine.")
+    return state
+  }
+  /** Records what a later runtime must know of the machine. A record that the store refuses fails nothing here: without it
+   *  that runtime tells the agent less exactly what became of the machine. */
+  const note = async (about: Partial<Pick<NonNullable<AgentState["placedOn"]>, "phase" | "commands">>): Promise<void> => {
+    await save(() => {
+      const agent = own()
+      if (agent.placedOn === undefined) return agent
+      const placedOn = { ...agent.placedOn, ...about }
+      return isDeepStrictEqual(placedOn, agent.placedOn) ? agent : { ...agent, placedOn }
+    }).catch(() => {})
+  }
+  const placedNow = (): Placed | undefined => stand.kind === "placed" || stand.kind === "resting" ? stand.placed : undefined
+  const keepFrom = ({ work }: Placed): void => { held = resumePoint(own().work, work.newest).held }
+
+  const target = (): Pick<AgentWork, "directory" | "agent" | "record" | "attribution"> => ({
+    directory: workTree, agent: sessionId, ...(credit ? { attribution: credit } : {}),
+    ...(conversationId === undefined ? {} : { record: { writer: project.writerOf(sessionId), conversationId, sessionIds: [...new Set([sessionId, ...known.keys()])] } }),
+  })
+
+  const identify = async (): Promise<void> => { conversationId ??= await project.conversationOf(sessionId) }
+
+  const commandsOf = ({ registry }: Member) => [...registry.liveCommands().values()].filter(({ owner }) => owner === "machine")
+  const commandsRun = (): boolean => commandCalls > 0 || [...members.values()].some((member) => commandsOf(member).length > 0)
+
+  const tell = (cause: ChangeCause, commands: ReadonlyMap<string, readonly string[]> = new Map(running)): void => {
+    const change = { cause, held, now: now() }
+    story.push({ refuses: true, text: (id) => changeText({ ...change, commands: commands.get(id) ?? [] }) })
+  }
+  const news = (id: string): string | undefined => {
+    const texts = story.slice(known.get(id) ?? story.length).map(({ text }) => text(id))
+    known.set(id, story.length)
+    return texts.length === 0 ? undefined : texts.join("\n")
+  }
+
+  /** Changes where the files are. Calls that come meanwhile wait for its end. */
+  const turn = (change: () => Promise<Stand>): Promise<void> => {
+    const before = placedNow()
+    if (before) keepFrom(before)
+    const done = change().catch((error: unknown): Stand => {
+      if (left.signal.aborted) return { kind: "absent" }
+      if (refusesIdentity(error)) live.refused(place, errorMessage(error))
+      log.warn("an agent gets no cloud machine any more", { sessionId, reason: errorMessage(error) })
+      return { kind: "failed", error: error instanceof Error ? error : new Error(errorMessage(error)) }
+    }).then((next) => {
+      stand = next
+      if (next.kind !== "placed") return
+      held = undefined
+      const early = losses.get(next.placed.machine)
+      if (early) onLoss(next.placed, early)
+      else {
+        watchLimit(next.placed)
+        settle()
+      }
+    })
+    stand = { kind: "busy", done }
+    return done
+  }
+
+  /** The machine when it runs, or undefined when AWS says that it ended. A question that failed is repeated. */
+  const ask = async (machineId: string): Promise<RunningMachine | undefined> => {
+    for (;;) {
+      try {
+        const machine = await awaitWithAbortSignal(getMachine(aws, machineId), left.signal)
+        live.accepted(place)
+        return machine && !hasEnded(machine) ? machine : undefined
+      } catch (error) {
+        if (left.signal.aborted || refusesIdentity(error)) throw error
+        await sleep(ASK_AGAIN_MS, left.signal)
+      }
+    }
+  }
+
+  const workOn = (machine: Machine): MachineWorkCopy => createMachineWork({
+    machine, landings, turns, directory: workTree, agent: sessionId, state: own().work, newest: held,
+    save: async (work, landed) => {
+      await save(() => ({ ...own(), work }))
+      if (landed) await states.dropCapture(sessionId)
+    },
+    keep: (capture) => states.keep(sessionId, workTree, capture),
+    record: () => target().record, attribution: () => credit,
+    onTurnWait: (waits) => { onWait(waits ? "Waiting to merge" : undefined) },
+  })
+
+  const events: MachineEvents = {
+    lost: (loss, machine) => { hear(machine, loss) },
+    refused: (error, machine) => {
+      live.refused(place, error.message)
+      hear(machine, error)
+    },
+  }
+  function hear(machine: Machine, loss: MachineLost | Error): void {
+    losses.set(machine, loss)
+    // No socket to it opens any more, so nothing may wait for its answer.
+    if (!(loss instanceof MachineLost)) machine.close()
+    if (stand.kind === "placed" && stand.placed.machine === machine) onLoss(stand.placed, loss)
+  }
+
+  /** Looks for the machine that an earlier runtime left. */
+  const find = async (): Promise<Stand> => {
+    const agent = own()
+    await identify()
+    held = resumePoint(agent.work, await states.capture(sessionId)).held
+    if (agent.settled) {
+      tell("kept")
+      return { kind: "absent" }
+    }
+    // The exit came before the first machine had the files.
+    if (agent.placedOn === undefined) return { kind: "absent" }
+    const { request, phase } = agent.placedOn
+    const hold = (await holds.of(sessionId)).find(({ clientToken, ending }) => clientToken === request && !ending)
+    const found = hold?.machineId === undefined ? undefined : await ask(hold.machineId)
+    if (!hold || !found) {
+      log.info("the cloud machine of an earlier runtime is gone", { sessionId, machine: hold?.machineId, phase, losses: agent.losses, captureAgeMs: held && now() - held.atMs, commands: running.get(sessionId)?.length ?? 0 })
+      tell(phase === "works" ? "lost" : phase)
+      if (hold) await holds.drop(hold)
+      if (phase === "works" || phase === "lost") await countLoss()
+      return { kind: "absent" }
+    }
+    live.add(request, { agent: await project.nameOf(sessionId), region: place.region, id: found.microvmId, startedAt: hold.requestedAtMs }, "working")
+    const machine = launcher.connect(hold, found, true, events)
+    log.info("cloud machine found again", { sessionId, machine: found.microvmId, state: found.state })
+    await note({ phase: "works" })
+    return { kind: "placed", placed: { machine, hold, work: workOn(machine) } }
+  }
+
+  /** Reaches a machine again that rested. */
+  const wake = async (placed: Placed): Promise<Stand> => {
+    const { hold, machine } = placed
+    if (hold.machineId !== undefined && await ask(hold.machineId)) {
+      machine.wake()
+      live.change(hold.clientToken, { activity: "working" })
+      log.info("cloud machine resumed", { sessionId, machine: hold.machineId })
+      await note({ phase: "works" })
+      return { kind: "placed", placed }
+    }
+    log.info("cloud machine ended while its agent waited", { sessionId, machine: hold.machineId })
+    machine.ended()
+    await placed.work.stop()
+    keepFrom(placed)
+    tell("rested")
+    await holds.drop(hold)
+    return { kind: "absent" }
+  }
+
+  /** The files of the directory as they are now, together with the other agents that start there. */
+  const fromDirectory = async (): Promise<StartSource & { readonly from: readonly string[] }> => {
+    const { capture, start, release } = await project.groups.join(workTree, sessionId)
+    try {
+      const { directory, commit, ignoreRules, checkout, submodules } = capture
+      if (submodules.length > 0) throw new Error(`Cloud agents cannot work in a project with Git submodules: ${submodules.join(", ")}`)
+      await save(() => ({ start: { directory, commit, ignoreRules, checkout }, work: firstWorkState(commit), losses: 0 }))
+      let judged = false
+      return { release, from: [commit], start: async (image) => {
+        const prepared = await start(image)
+        if (!judged) project.judge(image, prepared, workTree)
+        judged = true
+        return prepared
+      } }
+    } catch (error) {
+      await release()
+      throw error
+    }
+  }
+
+  /** The files that the agent's last machine had, as far as this computer has them. */
+  const fromHeld = async (): Promise<StartSource & { readonly from: readonly string[] }> => {
+    const { start, work: before } = own()
+    const { work } = resumePoint(before, held)
+    const files = held?.work ?? work.base
+    const commit = files === start.commit ? files
+      : await landings.restore({ directory: workTree, agent: sessionId, base: work.base, work: files, ...(held ? { pack: held.pack } : {}) }, start.commit)
+    await save(() => {
+      const { settled: _settled, ...agent } = own()
+      return { ...agent, work }
+    })
+    return { ...createStartSource({ landings, capture: start, commit, share: project.share, now }), from: [files, commit] }
+  }
+
+  /** Brings the agent a machine with its files. */
+  const start = async (): Promise<Stand> => {
+    if (unneeded.aborted) return { kind: "absent" }
+    starting = true
+    const again = state?.placedOn !== undefined
+    const text = again ? "Replacing machine" : "Starting machine"
+    onWait(text)
+    const source = state === undefined ? fromDirectory() : fromHeld()
+    try {
+      const placed = await launcher.launch<Placed>({
+        source, events, used: state?.placedOn?.request, signal: over.signal,
+        onThrottled: (throttled) => { onWait(throttled ? "Waiting for AWS" : text) },
+        async place(machine, hold, files) {
+          await identify()
+          const work = workOn(machine)
+          const { setupFailure } = await work.start(files, sessionScratchDir(resolveSessionDir(sessionId, project.projectRoot)), unneeded)
+          const { from } = await source
+          running.clear()
+          await save(() => ({ ...own(), placedOn: { request: hold.clientToken, from, phase: "works", commands: {} } }))
+          if (setupFailure !== undefined) story.push({ refuses: false, text: () => setupFailureText(setupFailure) })
+          return { machine, hold, work }
+        },
+      })
+      live.accepted(place)
+      live.change(placed.hold.clientToken, { activity: "working" })
+      if (again) log.info("cloud machine replaced", { sessionId, machine: placed.hold.machineId, captureAgeMs: held && now() - held.atMs })
+      return { kind: "placed", placed }
+    } catch (error) {
+      if (over.signal.aborted) return { kind: "absent" }
+      throw error
+    } finally {
+      starting = false
+      onWait(undefined)
+    }
+  }
+
+  /** Takes the agent off a machine: `take` stops its files, and `then` decides what follows once the agent's story holds the
+   *  change. */
+  const takeOff = (take: () => Promise<void>, then: () => Promise<Stand>): void => {
+    for (const limit of limits) clearTimeout(limit)
+    void turn(async () => {
+      const taken = take()
+      changed = taken.catch(() => {})
+      await taken
+      return await then()
+    })
+  }
+
+  /** Settles once AWS ended the machine, or once the agent needs no other one, when the end goes on without it.
+   *  @throws {AwsError} When AWS refuses the identity. */
+  const end = async ({ hold, machine }: Placed): Promise<void> => {
+    await ends.end(hold, "replaced")
+    try { await awaitWithAbortSignal(ends.confirmed(hold, refusesIdentity), unneeded) } catch (error) {
+      machine.close()
+      if (unneeded.aborted) return
+      throw error
+    }
+    // The commands end here only now, because until then they could still run.
+    machine.ended()
+  }
+
+  /** Counts a machine that is gone while its agent worked, once, also when an exit comes before the next machine.
+   *  @throws {Error} After the last loss that the agent can have. */
+  const countLoss = async (): Promise<void> => {
+    await save(() => {
+      const agent = own()
+      const { placedOn, work: { base } } = agent
+      if (placedOn === undefined || placedOn.phase === "lost") return agent
+      return { ...agent, losses: placedOn.from.includes(held?.work ?? base) ? agent.losses + 1 : 1, placedOn: { ...placedOn, phase: "lost" } }
+    })
+    const count = own().losses
+    if (count >= MOST_LOSSES) throw new Error(`The agent lost ${count} cloud machines without progress between them, so it gets no other one.`)
+  }
+
+  function onLoss(placed: Placed, loss: MachineLost | Error): void {
+    const commands = new Map(running)
+    const { hold, work } = placed
+    const reason = loss instanceof MachineLost ? loss.reason : "refused"
+    takeOff(async () => {
+      await work.stop()
+      keepFrom(placed)
+      log.warn("cloud machine lost", { sessionId, machine: hold.machineId, reason, losses: own().losses + 1, captureAgeMs: held && now() - held.atMs, commands: commands.get(sessionId)?.length ?? 0 })
+      if (reason !== "refused" && reason !== "replaced") tell("lost", commands)
+    }, async () => {
+      if (reason === "refused") throw loss
+      if (reason === "replaced") throw new Error("Another runtime of Flywheel uses the cloud machine of this agent now.")
+      if (reason === "ended") await holds.drop(hold)
+      else await end(placed)
+      await countLoss()
+      return await start()
+    })
+  }
+
+  /** Replaces a machine shortly before AWS ends it for its age (PI-CLOUD-016). */
+  const renew = (placed: Placed): void => {
+    const commands = new Map(running)
+    takeOff(async () => {
+      const whole = await awaitWithAbortSignal(placed.work.capture(), left.signal).then(() => true, () => false)
+      if (left.signal.aborted) placed.machine.close()
+      await placed.work.stop()
+      // The machine stays for the next runtime, which replaces it.
+      left.signal.throwIfAborted()
+      keepFrom(placed)
+      log.info("cloud machine reached its longest life", { sessionId, machine: placed.hold.machineId, whole, commands: commands.get(sessionId)?.length ?? 0 })
+      const phase = whole ? "limit" : "lost"
+      tell(phase, commands)
+      await note({ phase })
+    }, async () => {
+      await end(placed)
+      return await start()
+    })
+  }
+
+  function watchLimit({ hold }: Placed): void {
+    limits = [RENEW_MS, FORCED_RENEW_MS].map((age) => {
+      const limit = setTimeout(settle, Math.max(0, hold.requestedAtMs + age - now()))
+      limit.unref()
+      return limit
+    })
+  }
+
+  /** Records the commands that run now, and acts on what nothing in progress holds back any more: the rest of a paused
+   *  agent's machine, and its renewal. */
+  function settle(): void {
+    if (stand.kind !== "placed" || left.signal.aborted) return
+    const { placed } = stand
+    const runs = commandsRun()
+    placed.work.commandRuns(runs)
+    for (const [id, member] of members) if (member.on?.machine === placed.machine && member.on.complete) running.set(id, commandsOf(member).map(({ meta }) => meta.summary ?? meta.description))
+    const rests = paused && calls === 0 && [...members.keys()].every((id) => id === sessionId)
+    void note({ commands: Object.fromEntries([...running].filter(([, commands]) => commands.length > 0)), ...(rests ? { phase: "rested" } : {}) })
+    const age = now() - placed.hold.requestedAtMs
+    if (rests) {
+      stand = { kind: "resting", placed }
+      placed.work.commandRuns(false)
+      placed.machine.rest()
+      live.change(placed.hold.clientToken, { activity: "resting" })
+      log.info("cloud machine rests, so that AWS suspends it", { sessionId, machine: placed.hold.machineId })
+    } else if (age >= FORCED_RENEW_MS || (age >= RENEW_MS && calls === 0 && !runs)) renew(placed)
+  }
+
+  /** The machine that has the files now, or undefined when none does. Starts none. */
+  const reach = async (signal?: AbortSignal): Promise<Placed | undefined> => {
+    for (;;) {
+      signal?.throwIfAborted()
+      switch (stand.kind) {
+        case "failed": case "absent": return undefined
+        case "placed": return stand.placed
+        case "unseen": void turn(find); break
+        case "resting": { const { placed } = stand; void turn(() => wake(placed)); break }
+        case "busy": await awaitWithAbortSignal(stand.done, signal)
+      }
+    }
+  }
+
+  const use = async (signal?: AbortSignal): Promise<Placed> => {
+    for (;;) {
+      const placed = await reach(signal)
+      if (placed) return placed
+      if (stand.kind === "failed") throw stand.error
+      if (unneeded.aborted) throw new Error("The agent does not use a cloud machine any more.")
+      if (stand.kind === "absent") void turn(start)
+    }
+  }
+
+  /** Keeps the machine awake and in place while `act` needs it. */
+  const holding = async <T>(act: () => Promise<T>): Promise<T> => {
+    calls += 1
+    try { return await act() } finally {
+      calls -= 1
+      settle()
+    }
+  }
+
+  const join = async ({ machine }: Placed, id: string, registry: BackgroundWorkRegistry): Promise<MachineSession> => {
+    let member = members.get(id)
+    if (member && member.registry !== registry) {
+      // A later run of the session took over from one that a Cancel still ends.
+      member.unobserve()
+      if (member.on?.machine === machine) await member.on.session.end()
+      member = undefined
+    }
+    if (!member) {
+      member = { registry, unobserve: registry.observeWorkChanges(settle) }
+      members.set(id, member)
+      if (!known.has(id)) known.set(id, story.length)
+    }
+    if (member.on?.machine !== machine) {
+      const on = { machine, session: machine.session({ sessionId: id, registry, writer: project.writerOf(id), reader: project.reader }), complete: false }
+      member.on = on
+      void on.session.takenOver.catch(() => {}).then(() => {
+        on.complete = true
+        settle()
+      })
+    }
+    return member.on.session
+  }
+
+  const landingsHere = createOrderedLane()
+  /** Lands what this computer holds, because no machine can. A release waits for it. */
+  const landHere = (): Promise<Landed> => landingsHere.run(async () => {
+    left.signal.throwIfAborted()
+    await identify()
+    const { work } = held ?? {}
+    const landed = await landHeld(landings, held, target())
+    if (landed.kind === "landed" && work !== undefined) {
+      await save(() => ({ ...own(), work: firstWorkState(work) }))
+      await states.dropCapture(sessionId)
+      held = undefined
+    }
+    return landed
+  })
+
+  const kept: AgentMachine["kept"] = () => {
+    const newest = placedNow()?.work.newest ?? held
+    return newest ? { files: newest.changed, kept: states.fileOf(sessionId) } : { files: [] }
+  }
+
+  const forget = async (id: string, continued: string | undefined): Promise<void> => {
+    await states.drop(id)
+    await landings.release(workTree, id)
+    if (continued !== undefined) await forget(continued, (await states.read(continued))?.continues)
+  }
+
+  const begin = (): void => { void use(left.signal).catch(() => {}) }
+
+  return {
+    workTree,
+    begin,
+    get failure() { return stand.kind === "failed" ? stand.error : undefined },
+    inspect: async (question) => await holding(async () => await question((await use()).machine)),
+    news,
+    call: (id, registry, { writes = false, runs = false, signal, attribution }, act) => holding(async () => {
+      if (runs) commandCalls += 1
+      if (attribution) credit = attribution
+      let placed: Placed | undefined
+      try {
+        placed = await use(signal)
+        const session = await join(placed, id, registry)
+        if (runs) settle()
+        return await act(session)
+      } catch (error) {
+        if (signal?.aborted) throw error
+        const loss = placed && losses.get(placed.machine) || error
+        if (placed && loss instanceof MachineLost) {
+          await changed
+          throw new MachineChanged(news(id) ?? loss.message)
+        }
+        throw loss
+      } finally {
+        if (runs) commandCalls -= 1
+        if (writes) placed?.work.wrote()
+      }
+    }),
+    continues: (id, registry, signal) => holding(async () => {
+      if (id === sessionId && paused) {
+        paused = false
+        begin()
+      }
+      if (!known.has(id)) known.set(id, 0)
+      const placed = await reach(signal)
+      if (!placed) return
+      const { takenOver } = await join(placed, id, registry)
+      await awaitWithAbortSignal(takenOver, signal).catch((error: unknown) => { if (!(error instanceof MachineLost)) throw error })
+    }),
+    leaves(id) {
+      const member = members.get(id)
+      if (!member) return
+      members.delete(id)
+      running.delete(id)
+      member.unobserve()
+      if (member.on && member.on.machine === placedNow()?.machine) void member.on.session.end().catch((error: unknown) => { log.info("the commands of a child could not be ended on its cloud machine", { sessionId: id, error: errorMessage(error) }) })
+      settle()
+    },
+    async leftBehind(signal) {
+      if (stand.kind !== "placed") return undefined
+      return await stand.placed.work.leftBehind(signal).catch((error: unknown) => {
+        // The landing that follows tells of the loss.
+        if (error instanceof MachineLost) return undefined
+        throw error
+      })
+    },
+    async land(purpose, signal) {
+      if (purpose === "pause") paused = true
+      const agentCanAct = purpose === "handoff" || purpose === "child"
+      const refusal = (): Landed | undefined => {
+        const unread = agentCanAct && story.slice(known.get(sessionId)).some(({ refuses }) => refuses) ? news(sessionId) : undefined
+        return unread === undefined ? undefined : { kind: "refused", text: unread }
+      }
+      if (purpose === "end") over.abort()
+      const refused = refusal()
+      if (refused) return refused
+      // A machine that is on its way brings no change, unless it gets the changes of an earlier one.
+      if (starting && held === undefined && purpose !== "end") return { kind: "landed" }
+      return await holding(async (): Promise<Landed> => {
+        let placed = await reach(signal)
+        // The agent can only resolve a conflict on a machine.
+        if (!placed && held && stand.kind === "absent" && agentCanAct) placed = await use(signal).catch((error: unknown) => {
+          if (signal?.aborted) throw error
+          return undefined
+        })
+        // The wait can go through a loss.
+        const late = stand.kind === "failed" ? undefined : refusal()
+        if (late) return late
+        if (placed) return await placed.work.land(purpose, signal)
+        if (state === undefined && stand.kind !== "failed") return { kind: "landed" }
+        const landed = await landHere()
+        if (stand.kind !== "failed" || !agentCanAct || landed.kind === "unlanded") return landed
+        return { kind: "unlanded", work: { reason: `${stand.error.message} The project has the changes that Flywheel copied before, and lacks each later one`, files: [] } }
+      }).catch(async (error: unknown): Promise<Landed> => {
+        if (signal?.aborted || !(error instanceof MachineLost)) throw error
+        await changed
+        if (purpose === "end") {
+          if (stand.kind === "busy") await awaitWithAbortSignal(stand.done, signal)
+          return await landHere()
+        }
+        return refusal() ?? { kind: "unlanded", work: { reason: error.message, ...kept() } }
+      })
+    },
+    kept,
+    async release(cause) {
+      for (const limit of limits) clearTimeout(limit)
+      left.abort()
+      if (stand.kind === "busy") await stand.done
+      const placed = placedNow()
+      // The commands go on for the next runtime, and so does the machine.
+      if (cause !== "settled") placed?.machine.close()
+      await placed?.work.stop()
+      for (const { unobserve } of members.values()) unobserve()
+      await landingsHere.settled()
+      if (placed && cause === "paused") await note({ phase: "rested" })
+      await saves.settled()
+      if (cause !== "settled") {
+        if (placed) live.change(placed.hold.clientToken, { activity: "resting" })
+        return
+      }
+      for (const hold of await holds.of(sessionId)) await ends.end(hold, "settled")
+      placed?.machine.close()
+      if (state === undefined) return
+      const { placedOn: _placedOn, ...agent } = state
+      if (resumePoint(agent.work, placed?.work.newest ?? held ?? await states.capture(sessionId)).held) await states.write(sessionId, { ...agent, work: nextAttempt(agent.work), losses: 0, settled: true })
+      else await forget(sessionId, agent.continues)
+    },
+  }
+}

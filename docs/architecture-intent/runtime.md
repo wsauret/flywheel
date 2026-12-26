@@ -351,7 +351,7 @@ The config projection publishes immutable snapshots with monotonic revisions, a 
 
 ## ARCH-RUNTIME-058: One general watcher, and every change notice is a reread hint
 
-The config owner holds the only general watch of the canonical config file, and a filesystem notification is an invalidation hint that causes a fresh reread, never content or ordering authority. A one-shot command constructs the same owner with watching off and disposes it, and the account service keeps one watch whose hints refresh its own watcher-free owner and the update policy. No domain keeps its own watch or a refresh callback that decodes its own copy.
+The config owner holds the only general watch of the canonical config file, and a filesystem notification is an invalidation hint that causes a fresh reread, never content or ordering authority. A one-shot command constructs the same owner with watching off and disposes it, and the account service keeps one watch whose hints refresh its own watcher-free owner and the update policy. The same hints tell a module's account service of each write of its own file directly in the account's data root. No domain keeps its own watch or a refresh callback that decodes its own copy.
 
 Because: Filesystem events can coalesce, reorder, or name an intermediate write.
 Not: Using filesystem event payloads as configuration, or one watcher per feature.

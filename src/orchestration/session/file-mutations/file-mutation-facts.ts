@@ -1,6 +1,6 @@
 import { Schema } from "effect"
 import { defineFact } from "../../../infra/substrate/facts/event-registry.js"
-import { MutationFileEvidenceSchema } from "../../../infra/substrate/file-mutations/mutation-evidence-schema.js"
+import { MutationEvidenceSchema, MutationFileEvidenceSchema } from "../../../infra/substrate/file-mutations/mutation-evidence-schema.js"
 import { FileAccessProofSchema } from "./file-mutation-access.js"
 
 const Sha256Schema = Schema.String.check(Schema.isBetweenLength(64, 64))
@@ -118,7 +118,36 @@ const FileMutationSettledFactSchema = defineFact({
   }),
 })
 
-export const FileMutationFactSchemas = [
+/** One landing of a cloud machine's files into the project (ARCH-TOOLS-096), recorded in the session of the agent whose
+ *  machine it was. The evidence lists as applied each file of the work that the project then holds, and as not applied
+ *  each file that stayed out. An applied entry is the change that the landing made to the project. For a file that
+ *  already differed from the agent's base there, it is the agent's own net change since that base instead, because an
+ *  earlier landing without a record, or someone else, can have brought a part of it or all of it. The agent's single edits have their own `file.changed` facts from the time it made them
+ *  (ARCH-TOOLS-101). So a reader that asks when a file changed for the agent, such as the check of a test's evidence,
+ *  reads those, and a reader that asks what the project received reads this one, which alone holds the writes of plain
+ *  shell commands. */
+const FileLandingRecordedFactSchema = defineFact({
+  type: "file.landing.recorded",
+  version: 1,
+  actor: Schema.Literal("flywheel"),
+  payload: Schema.Struct({
+    landingId: Schema.NonEmptyString,
+    /** The id of the state that the work started from. A landing covers all work since its base, so of two landings of one
+     *  agent from the same base, the later one states each file that both name again, and does not add to it. */
+    base: Schema.NonEmptyString,
+    /** The conversation of the agent that owns the machine. */
+    conversationId: Schema.NonEmptyString,
+    /** The sessions whose edits on that machine this landing brought: the agent's own first, then of each child that
+     *  shared the machine. */
+    sessionIds: Schema.NonEmptyArray(Schema.NonEmptyString),
+    /** A conflict or a failure is recorded only when the project already holds a part of the work. */
+    outcome: Schema.Literals(["landed", "conflict", "failed"]),
+    mutationEvidence: MutationEvidenceSchema,
+  }),
+})
+
+/** The facts of one change of a file, which its `mutationId` joins. */
+export const FileChangeFactSchemas = [
   FileChangedFactSchema,
   FileMutationReferenceArtifactFactSchema,
   FileMutationPreparedFactSchema,
@@ -126,10 +155,18 @@ export const FileMutationFactSchemas = [
   FileMutationSettledFactSchema,
 ] as const
 
+export const FileMutationFactSchemas = [...FileChangeFactSchemas, FileLandingRecordedFactSchema] as const
+
 const FileMutationFactSchema = Schema.Union(FileMutationFactSchemas)
 
 export type FileMutationFact = typeof FileMutationFactSchema.Type
+const FileChangeFactSchema = Schema.Union(FileChangeFactSchemas)
+export type FileChangeFact = typeof FileChangeFactSchema.Type
 
 export function parseFileMutationFact(value: unknown): FileMutationFact {
   return Schema.decodeUnknownSync(FileMutationFactSchema, { onExcessProperty: "error" })(value)
+}
+
+export function parseFileChangeFact(value: unknown): FileChangeFact {
+  return Schema.decodeUnknownSync(FileChangeFactSchema, { onExcessProperty: "error" })(value)
 }

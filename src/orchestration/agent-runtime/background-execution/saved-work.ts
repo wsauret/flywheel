@@ -22,7 +22,7 @@ import { backgroundScriptMeta } from "../../session/control/background-work/back
 import { holdQueuedBackgroundNotification, type HeldBackgroundNotification } from "../../session/conversation/queued-background-notifications.js"
 import { commandHandoversOfAsync } from "../../session/command-handover.js"
 import { claimSavedWork, dropSavedWork, forgetCommand, readSavedWork, savedWorkOf, storeCommandEnd, writeSavedWork, type CommandEnd, type CrossingWork, type SavedWorkRow } from "../../session/control/saved-work.js"
-import type { ManagedCommand } from "../tools/bash/execution/managed-command.js"
+import type { TrackedCommand } from "../tools/bash/execution/managed-command.js"
 import type { ContinuedWork, RuntimeTool, ToolDispatchContext } from "../tools/types.js"
 import { commandEndOf, LOST_COMMAND_END } from "./command-end.js"
 import type { ConversationCommandHost } from "./command-handover.js"
@@ -43,8 +43,9 @@ interface LentTool {
 }
 
 export interface SavedWorkOwner {
-  /** Takes the end of a command that saved work waits for. False when the end belongs to the conversation. */
-  takeCommandEnd(command: ManagedCommand, result: BackgroundWorkResult): boolean
+  /** Takes the end of a command that saved work waits for, and settles once the end is stored. Undefined when the end
+   *  belongs to the conversation. */
+  takeCommandEnd(command: TrackedCommand, result: BackgroundWorkResult): Promise<void> | undefined
   /** The saved work that waits for a command, by the process id of each. */
   waiterOf(commandId: string): string | undefined
   /** Registers each piece of work that a previous build saved for the conversation. Call it before the commands of the
@@ -222,7 +223,7 @@ export function createSavedWorkOwner(tasks: BackgroundWorkRegistry, host: Conver
         commandEnd: (commandId) => waiters.get(commandId)?.end.promise ?? Promise.resolve(LOST_COMMAND_END),
         commandTaken(commandId) {
           waiters.delete(commandId)
-          keep(forgetCommand(store, keyOf(processId), commandId), commandId)
+          keep(forgetCommand(store, keyOf(processId), commandId), commandId).catch(() => {})
         },
         stopCommand(commandId) {
           const waiter = waiters.get(commandId)
@@ -307,26 +308,30 @@ export function createSavedWorkOwner(tasks: BackgroundWorkRegistry, host: Conver
     }
   }
 
-  /** Follows a write of a row that its caller does not wait for. */
-  const keep = (write: Promise<unknown>, commandId: string): void => {
+  /** Follows a write of a row that the close of this host waits for. The answer settles as the write does. */
+  const keep = (write: Promise<unknown>, commandId: string): Promise<void> => {
     const stored = write.then(() => {}, (error: unknown) => { log.warn("the end of a command could not be kept for the work that waits for it", { sessionId, processId: commandId, error: errorMessage(error) }) })
       .finally(() => { stores.delete(stored) })
     stores.add(stored)
+    return write.then(() => {})
   }
 
-  const takeCommandEnd = (command: ManagedCommand, result: BackgroundWorkResult): boolean => {
+  const takeCommandEnd = (command: TrackedCommand, result: BackgroundWorkResult): Promise<void> | undefined => {
     const { id, parentToolUseId } = command.meta
     let waiter = waiters.get(id)
     if (waiter === undefined && handsOver() && parentToolUseId !== undefined) {
       const task = crossing.get(parentToolUseId)
       if (task?.crossing.awaits(command.meta)) waiter = waitFor(id, task.meta.id)
     }
-    if (waiter === undefined) return false
-    if (waiter.discarded) return waiters.delete(id)
+    if (waiter === undefined) return undefined
+    if (waiter.discarded) {
+      waiters.delete(id)
+      return Promise.resolve()
+    }
     const { work, end: { resolve } } = waiter
     const end = commandEndOf(command, result)
     waiter.observed = end
-    keep((async () => {
+    return keep((async () => {
       const commandEnd = await end
       try {
         // The write of the row reads the ends that came before it.
@@ -336,7 +341,6 @@ export function createSavedWorkOwner(tasks: BackgroundWorkRegistry, host: Conver
         resolve(commandEnd)
       }
     })(), id)
-    return true
   }
   const crossing = tasks.crossReplacements({ holds: (commandId) => waiters.has(commandId), takeEnd: takeCommandEnd })
 

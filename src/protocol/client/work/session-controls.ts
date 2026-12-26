@@ -7,7 +7,7 @@
  */
 
 import { isActiveActivity, type FrontendMutation, type RuntimeClient, type ChatSessionAction, type SessionCatalogRow, type SessionRow, type StoppedBy, type SubagentSessionAction, type WorkflowDefinitionDrift, type WorkflowSessionAction } from "../../runtime/app-service-types.js"
-import type { StatusView } from "../../session/status-protocol-types.js"
+import type { AgentEnvironmentReading, StatusView } from "../../session/status-protocol-types.js"
 import type { FrontendWorkflowView, LoadedWorkflowView, WorkflowAgentLive } from "../../session/workflow-view-protocol-types.js"
 import { errorMessage } from "../../../infra/diagnostics/error-message.js"
 import type { AgentGroupBlock, PausedBy } from "../../../infra/substrate/events/output-blocks.js"
@@ -361,15 +361,17 @@ export function replyWaitLabel(status: Pick<StatusView, "waitingOnBackgroundWork
   return "Waiting for message response"
 }
 
-/** The child's current activity and the reply it waits on. */
-export interface ChildCardStatus {
+/** The child's current activity, the reply it waits on, and its environment. */
+export interface ChildCardStatus extends AgentEnvironmentReading {
   readonly waitingOn: string | undefined
   readonly activity?: StatusView["activity"]
 }
 
-export function childCardStatus(status: Pick<StatusView, "activity" | "waitingOnBackgroundWork" | "replyWaits"> | undefined, parentSessionId: string | undefined): ChildCardStatus {
+export function childCardStatus(status: Pick<StatusView, "activity" | "waitingOnBackgroundWork" | "replyWaits" | keyof AgentEnvironmentReading> | undefined, parentSessionId: string | undefined): ChildCardStatus {
   return {
     waitingOn: replyWaitLabel(status, parentSessionId),
     ...(status === undefined ? {} : { activity: status.activity }),
+    ...(status?.environmentWait === undefined ? {} : { environmentWait: status.environmentWait }),
+    ...(status?.environmentLabel === undefined ? {} : { environmentLabel: status.environmentLabel }),
   }
 }

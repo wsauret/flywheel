@@ -1,6 +1,7 @@
 import type { EnvCaptureResolver } from "../../../../infra/environment/env-detection.js";
 import type { UnlandedWork } from "../../../../infra/substrate/file-mutations/unlanded-work.js";
 import type { OutputFiles } from "../../../../workflows/output-contract/accept.js";
+import type { BackgroundWorkRegistry } from "../../../session/control/background-work/background-work.js";
 import type { HostEnvironment } from "../../llm/history/runtime-reminders.js";
 import type { StreamingEditValidationService } from "../edit/streaming-edit-validation.js";
 import type { KernelToolDeps } from "../kernel-tool-deps.js";
@@ -19,8 +20,12 @@ import type { RuntimeTool, ToolContext, ToolResult } from "../types.js";
  * Instruction files are no part of it: they always come from the project's computer.
  */
 export interface ExecutionEnvironment {
+  /** One small word for where the tools run, which the agent's row shows. Undefined on the project's computer. */
+  readonly label?: string;
   /** The facts that the environment reminder states of `cwd`, current at the call. The loop reads them before each
-   *  model request, with no file call on the calling thread. */
+   *  model request, with no file call on the calling thread. An environment that the agent cannot use any more rejects
+   *  with `EnvironmentUnavailable` (`runtime-errors.ts`), which ends the attempt with that reason at once. Any other
+   *  rejection reads as a fault that can clear, so an unattended agent's run starts again after a pause. */
   facts(cwd: string): Promise<HostEnvironment>;
   /** The `<env>` block of a directory. `home` reads it on the project's computer. */
   snapshot(scope: Parameters<EnvCaptureResolver>[0], home: EnvCaptureResolver): ReturnType<EnvCaptureResolver>;
@@ -64,9 +69,9 @@ interface RefusedLanding { readonly kind: "refused"; readonly text: string }
  * of the calls, and one that finds no change costs little.
  *
  * A `pause` landing with no release after it means that the agent waits in this runtime and keeps this environment. The
- * implementation can suspend what lies behind it. The agent's next call, which can come hours later, uses the same
- * object, so the implementation then continues or replaces what it suspended. Only after a release does a Resume open the
- * environment again.
+ * implementation can suspend what lies behind it. `continues` tells that the agent goes on with the same object, which can
+ * be hours later, so the implementation then continues or replaces what it suspended. Only after a release does a Resume
+ * open the environment again.
  *
  * The agent that opened the environment owns the landings at its handoff and its ends, and the release. A child that
  * shares the copy only works in it.
@@ -88,9 +93,17 @@ export interface WorkCopy {
   /** What did not land yet, for a landing that rejected: the changed files, and the name of the kept changes. It answers
    *  at once from what the implementation knows, also while the connection to the copy hangs. */
   kept(): Pick<UnlandedWork, "files" | "kept">;
+  /** A session goes on in the copy: a child that shares it continues its earlier run, or the agent goes on after a `pause`
+   *  landing, whose commands and children need the copy before it makes a call. Settles once `commands` holds each command
+   *  of the session that still runs in the copy, because its restored wait counts them (ARCH-TOOLS-095). */
+  continues(sessionId: string, commands: BackgroundWorkRegistry): Promise<void>;
+  /** The run of a child that shared the copy ended or paused, so the commands that it left there end. Not called when the
+   *  next runtime continues the child. */
+  childEnded(sessionId: string): void;
   /** Tells that this runtime uses the copy no more, after the last landing. The caller does not wait for what follows.
    *  It speaks only for the `open` that gave this environment. A Resume that overtakes a Cancel opens the session's
-   *  environment again before the Cancel releases its own, and that release changes nothing for the later `open`.
+   *  environment again before the Cancel releases its own. That `open` waits for the release, so two runs never share one
+   *  environment object.
    *  - `settled`: the agent's run ended. A Resume, which a canceled agent never gets, opens the environment again and continues from the kept changes.
    *  - `paused`: the agent waits for a Resume, which opens the environment again.
    *  - `handed_over`: this runtime leaves, and the next one continues the agent with the same copy. Nothing landed. */

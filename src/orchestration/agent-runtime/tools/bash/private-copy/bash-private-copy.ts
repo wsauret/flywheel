@@ -12,9 +12,9 @@
 
 import { existsSync, lstatSync } from "node:fs";
 import { readdir, rm, writeFile } from "node:fs/promises";
-import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
 import { Log } from "../../../../../infra/diagnostics/log.js";
+import { gitExcludesFile } from "../git/git-excludes-file.js";
 import type { OwnedCommandRunner } from "../../../../../infra/owned-command.js";
 import type { MutationGuardKind } from "./bash-mutation-guard.js";
 import { readRepositoryRefs, readReftableStack } from "./bash-copy-refs.js";
@@ -470,12 +470,12 @@ async function discoverGit(projectRoot: string, wholeWorkTree: boolean, runGit: 
       if (format.exitCode !== 0 || format.stdoutTruncated) throw new Error(`Git could not list the repository format (exit ${format.exitCode ?? "none"})`);
       await prepare(geometry, format.stdout);
     });
-  const [listing, configured, workTrees, format, stash, symbolic, refs] = await Promise.all([
+  const [listing, excludesFile, workTrees, format, stash, symbolic, refs] = await Promise.all([
     eagerListing ? eagerListing.then(answer => {
       if (answer.kind === "failed") throw answer.error;
       return answer.result;
     }) : listIgnored(realRoot),
-    runGit(["git", "-C", realRoot, "config", "--path", "--get", "core.excludesFile"], { timeoutMs: GIT_TIMEOUT_MS }),
+    gitExcludesFile(runGit, realRoot),
     runGit(["git", "-C", realRoot, "worktree", "list", "--porcelain", "-z"], { timeoutMs: GIT_TIMEOUT_MS, maxOutputBytes: GIT_LISTING_MAX_BYTES }),
     formatRead,
     runGit(["git", "-C", realRoot, "reflog", "show", "--format=%H %gs", "refs/stash"], { timeoutMs: GIT_TIMEOUT_MS, maxOutputBytes: GIT_LISTING_MAX_BYTES }),
@@ -491,10 +491,6 @@ async function discoverGit(projectRoot: string, wholeWorkTree: boolean, runGit: 
   const whollyIgnored = listing.stdout.split("\0")
     .filter(entry => entry.endsWith("/"))
     .map(entry => entry.slice(0, -1).split("/").join(sep));
-  // Unset, Git reads its XDG default, which the private excludes file must carry over too.
-  const excludesFile = configured.exitCode === 0 && configured.stdout.trim() !== ""
-    ? configured.stdout.trim()
-    : join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "git", "ignore");
   if (stash.timedOut || stash.exitCode === null || stash.stdoutTruncated || (stash.exitCode !== 0 && stash.exitCode !== 128)) throw new Error("Git could not snapshot the complete stash reflog");
   if (symbolic.timedOut || symbolic.stdoutTruncated || (symbolic.exitCode !== 0 && symbolic.exitCode !== 1)) throw new Error("Git could not read HEAD");
   let head: string;

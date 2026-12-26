@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import type { StoredFact } from "../../../../../src/infra/substrate/store/event-store-types.js";
 import { buildMutationDiff } from "../../../../../src/infra/substrate/file-mutations/mutation-diff.js";
 import { buildMutationDiffEvidence } from "../../../../../src/infra/substrate/file-mutations/mutation-diff-evidence.js";
+import { buildMutationEvidence, buildMutationFileEvidence } from "../../../../../src/infra/substrate/file-mutations/mutation-evidence.js";
 import { buildSessionChildLinkedFact, buildSessionCreatedFact } from "../../../../../src/orchestration/session/metadata/session-metadata-facts.js";
 import { buildSessionMetadataAppend } from "../../../../../src/orchestration/session/metadata/catalog/session-metadata-store.js";
 import { buildArtifactContext as buildArtifactParts, type ArtifactContextDeps } from "../../../../../src/orchestration/workflow-host/attempt/artifact-context.js";
@@ -229,6 +230,95 @@ describe("buildArtifactContext", () => {
     // A spilled artifact must keep the same bytes after a rename (ARCH-CONTEXT-047).
     at("session.label.updated", { label: "Renamed", shortLabel: "Renamed", name: "Renamed", lastUpdated: timestamp, userNamed: true }, 1, "session:child-1");
     expect(await build()).toBe(context);
+  });
+
+  /** The record of one landing of a cloud machine, with the net change of each file that it published, and the path
+   *  below the landing's directory and the reason of each file that it did not. Each landing has a base of its own
+   *  unless `base` names one. */
+  async function landing(conversationId: string, sessionIds: readonly [string, ...string[]], files: readonly (readonly [path: string, before: string | null, after: string | null])[], options: {
+    readonly outcome?: "landed" | "conflict" | "failed";
+    readonly base?: string;
+    readonly notApplied?: readonly (readonly [path: string, reason: string])[];
+  } = {}): Promise<void> {
+    const end = (text: string | null) => text === null ? { kind: "absent" as const } : { kind: "text" as const, text };
+    const evidence = await Promise.all(files.map(async ([path, before, after]) =>
+      ({ kind: "applied" as const, file: (await buildMutationFileEvidence({ mutationId: `landing-${position}-${path}`, path: join(root, path), displayPath: path, before: end(before), after: end(after) }, store.stage))! })));
+    at("file.landing.recorded", { landingId: `landing-${position}`, base: options.base ?? `base-${position}`, conversationId, sessionIds, outcome: options.outcome ?? "landed", mutationEvidence: await buildMutationEvidence([...evidence, ...(options.notApplied ?? []).map(([path, reason]) => ({ kind: "not_applied" as const, path, reason }))], store.stage) }, 1, `session:${sessionIds[0]}`);
+  }
+
+  test("shows what landed from an agent's cloud machine once, with its shell writes, in place of the edits made there", async () => {
+    conversation("c-sibling", ["sibling-tool"]);
+    await landing("c-sibling", ["member-c-sibling"], [["src/shared.ts", null, "SIBLING\n"]]);
+    conversation("c-step", ["tool-edit", "tool-dispatch"]);
+    subagent("shares-machine", "s", "tool-dispatch", "Explorer");
+    subagent("own-machine", "s", "tool-dispatch", "Explorer");
+    await edit("tool-edit", "src/shared.ts", "SIBLING\n", "SIBLING\nEDIT\n");
+    await edit("child-tool", "src/child.ts", null, "CHILD_FIRST\n", { sessionId: "shares-machine" });
+    await landing("c-own-machine", ["own-machine"], [["src/child.ts", null, "OTHER_MACHINE\n"]]);
+    await landing("c-step", ["member-c-step", "shares-machine"], [
+      ["src/shared.ts", "SIBLING\n", "SIBLING\nEDIT\nSHELL\n"], ["src/child.ts", "OTHER_MACHINE\n", "OTHER_MACHINE\nCHILD\n"], ["src/generated.ts", null, "GENERATED\n"],
+    ]);
+    await edit("tool-edit", "src/shared.ts", "SIBLING\nEDIT\nSHELL\n", "SIBLING\nLATER\nSHELL\n");
+
+    const part = edits(await buildArtifactContext([{ agentName: "Step", conversationIds: ["c-step"], handoffs: [] }], contextDeps(), new AbortController().signal), "Step");
+    const added = part.split("\n").filter(line => /^\+[A-Z]/.test(line));
+    // Files in the order of their first shown change: the child's own machine landed first.
+    expect(added).toEqual(["+OTHER_MACHINE", "+CHILD", "+EDIT", "+SHELL", "+LATER", "+GENERATED"]);
+    expect(part.split("# via subagent own-machine")).toHaveLength(2);
+    expect(part).not.toContain("# via subagent shares-machine");
+  });
+
+  /** The added lines of the step's part, with the line that says why an edit was not applied. */
+  async function stepLines(): Promise<string[]> {
+    const part = edits(await buildArtifactContext([{ agentName: "Step", conversationIds: ["c-step"], handoffs: [] }], contextDeps(), new AbortController().signal), "Step");
+    return part.split("\n").filter(line => /^(\+[A-Z]|# not applied)/.test(line));
+  }
+
+  test("a landing replaces the earlier edits of its sessions also in files that it does not name", async () => {
+    conversation("c-step", ["edit-temp", "edit-kept", "edit-later", "tool-dispatch"]);
+    subagent("shares-machine", "s", "tool-dispatch", "Explorer");
+    subagent("at-home", "s", "tool-dispatch", "Explorer");
+    await edit("edit-temp", "src/temp.ts", null, "TEMP\n");
+    await edit("child-tool", "src/child-temp.ts", null, "CHILD_TEMP\n", { sessionId: "shares-machine" });
+    await edit("home-tool", "src/home.ts", null, "HOME\n", { sessionId: "at-home" });
+    await edit("edit-kept", "src/kept.ts", null, "KEPT\n");
+    await landing("c-step", ["member-c-step", "shares-machine"], [["src/kept.ts", null, "LANDED\n"]]);
+    await edit("edit-later", "src/later.ts", null, "LATER\n");
+    expect(await stepLines()).toEqual(["+HOME", "+LANDED", "+LATER"]);
+  });
+
+  test("an edit that a landing names as not applied stays, with the reason, also after later landings", async () => {
+    conversation("c-step", ["edit-nested", "edit-ignored", "edit-temp"]);
+    await edit("edit-nested", "src/nested/file.ts", null, "NESTED\n");
+    await edit("edit-ignored", "src/ignored.ts", null, "IGNORED\n");
+    await edit("edit-temp", "src/temp.ts", null, "TEMP\n");
+    await landing("c-step", ["member-c-step"], [], { notApplied: [["src/nested/file.ts", "it is in a nested repository"], ["src/ignored.ts", "the project ignores it"]] });
+    await landing("c-step", ["member-c-step"], [["src/kept.ts", null, "LANDED\n"]]);
+    expect(await stepLines()).toEqual(["# not applied: it is in a nested repository", "+NESTED", "# not applied: the project ignores it", "+IGNORED", "+LANDED"]);
+  });
+
+  test("a landing from the same base as an earlier one states a file again instead of adding to it", async () => {
+    conversation("c-step", ["edit-tool"]);
+    conversation("c-other", []);
+    await landing("c-other", ["member-c-other"], [["src/tool.ts", null, "OTHER\n"]], { base: "shared" });
+    currentMember = "member-c-step";
+    await edit("edit-tool", "src/tool.ts", null, "TOOL\n");
+    const work: Parameters<typeof landing>[2] = [["src/tool.ts", null, "TOOL\n"], ["src/shell.ts", null, "SHELL\n"]];
+    await landing("c-step", ["member-c-step"], [work[0]!, ["src/open.ts", null, "OPEN\n"]], { base: "shared", outcome: "failed" });
+    await landing("c-step", ["member-c-step"], work, { base: "shared" });
+    expect(await stepLines()).toEqual(["+OPEN", "+TOOL", "+SHELL"]);
+    await landing("c-step", ["member-c-step"], [["src/tool.ts", "TOOL\n", "TOOL\nNEXT\n"]]);
+    expect(await stepLines()).toEqual(["+OPEN", "+TOOL", "+NEXT", "+SHELL"]);
+  });
+
+  test.each(["conflict", "failed"] as const)("a landing that ends as %s replaces only the edits of the files that it published", async (outcome) => {
+    conversation("c-step", ["edit-published", "edit-open"]);
+    await edit("edit-published", "src/published.ts", null, "EDIT\n");
+    await edit("edit-open", "src/open.ts", null, "OPEN\n");
+    await landing("c-step", ["member-c-step"], [["src/published.ts", null, "LANDED\n"]], { outcome, notApplied: [["src/open.ts", "the project changed it too"]] });
+    expect(await stepLines()).toEqual(["+OPEN", "+LANDED"]);
+    await landing("c-step", ["member-c-step"], [["src/open.ts", null, "RESOLVED\n"]]);
+    expect(await stepLines()).toEqual(["+LANDED", "+RESOLVED"]);
   });
 
   test("never shows the edits that a sibling lane's subagent made to the same file", async () => {

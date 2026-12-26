@@ -42,6 +42,9 @@ function openNotificationAction(action: ProjectNotificationAction, navigate: Tui
     case "open-usage":
       navigate.openSurface("usage")
       return
+    case "open-surface":
+      navigate.openSurface(action.surface)
+      return
     case "open-settings":
       void navigate.openSettings({ kind: "root" })
   }

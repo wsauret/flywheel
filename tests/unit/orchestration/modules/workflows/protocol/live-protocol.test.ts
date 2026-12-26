@@ -405,12 +405,12 @@ describe("workflow live protocol projection", () => {
         expect(published).toHaveLength(beforeFirstCall + 1)
         // The wait that the session's notice states travels with the agent only while it lasts. Another notice is no wait.
         const alert = { id: "alert", scope: "provider", presentation: "provider.status_alert", severity: "info", title: "Provider degraded", message: "", startedAt: 1, updatedAt: 1 } as const
-        entries.get(sessionA)!.notices = [alert, { ...alert, id: "wait", scope: "environment-wait", presentation: "session.environment_wait", title: "Starting machine" }]
+        entries.get(sessionA)!.notices = [alert, { ...alert, id: "wait", scope: "environment-wait", presentation: "session.environment_wait", title: "Starting machine" }, { ...alert, id: "place", scope: "environment", presentation: "session.environment", title: "cloud" }]
         storeChanged(new Set([sessionA]))
-        expect((await latest())?.agents.find(({ sessionId }) => sessionId === sessionA)).toMatchObject({ environmentWait: "Starting machine", runtimeActivity: "thinking" })
+        expect((await latest())?.agents.find(({ sessionId }) => sessionId === sessionA)).toMatchObject({ environmentWait: "Starting machine", environmentLabel: "cloud", runtimeActivity: "thinking" })
         entries.get(sessionA)!.notices = [alert]
         storeChanged(new Set([sessionA]))
-        expect((await latest())?.agents.find(({ sessionId }) => sessionId === sessionA)).not.toHaveProperty("environmentWait")
+        expect((await latest())?.agents.find(({ sessionId }) => sessionId === sessionA)).toEqual(expect.not.objectContaining({ environmentWait: expect.anything(), environmentLabel: expect.anything() }))
         const composedA = readsOfA
         entries.set(sessionB, { accumulatedActiveMs: 0, streamingStartedAt: 1, runnerState: "streaming", streamPhase: "tool_executing", notices: [], outputBlocks: () => [{ kind: "tool", id: "b-1", name: "bash", action: "shell_exec", presentation: { name: "Bash", detail: "echo" }, timestamp: 1, status: "pending" }] })
         storeChanged(new Set([sessionB]))

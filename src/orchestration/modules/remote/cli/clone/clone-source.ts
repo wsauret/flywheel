@@ -3,7 +3,7 @@ import { basename, dirname, join, posix, relative, resolve, sep } from "node:pat
 
 import type { OwnedCommandRunner } from "../../../../../infra/owned-command.js"
 import { FLYWHEEL_DIR_NAME } from "../../../../../infra/platform/files/directory-authorities.js"
-import { resolveEventStoreDbFile, SAVED_WORK_DIR } from "../../../../../infra/platform/files/paths.js"
+import { CLOUD_WORK_DIR, resolveEventStoreDbFile, SAVED_WORK_DIR } from "../../../../../infra/platform/files/paths.js"
 import { errnoCode } from "../../../../../infra/platform/files/system-error.js"
 import { isRecord } from "../../../../../infra/guards/record.js"
 import { readEventStoreFile } from "../../../../../infra/substrate/store/event-store-snapshot.js"
@@ -191,12 +191,13 @@ export async function privateFilesOf(entries: readonly TreeEntry[], root: string
 }
 
 /** Whether an entry of the project's state folder stays on this computer:
- *  what the machine derives again, what names this computer's processes, and
- *  the store itself, which travels as a snapshot. */
+ *  what the machine derives again, what names this computer's processes, the
+ *  work of its agents on cloud machines, and the store itself, which travels
+ *  as a snapshot. */
 export function isLocalState(path: string): boolean {
   const [top = ""] = path.split("/")
   return /^(conversation-search|session-summary|projection-folds|flywheel)\.sqlite/.test(top)
-    || top === "project-serving.open" || top === "log" || top === "worktrees" || top === basename(SAVED_WORK_DIR) || top.includes(".lock")
+    || top === "project-serving.open" || top === "log" || top === "worktrees" || [SAVED_WORK_DIR, CLOUD_WORK_DIR].some((folder) => top === basename(folder)) || top.includes(".lock")
     || /^sessions\/[^/]+\/owner\.pid$/.test(path)
 }
 

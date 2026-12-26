@@ -1,6 +1,11 @@
-import type { AsyncEventStateReadSurface } from "../../infra/substrate/store/event-store-types.js"
+import type { ProjectDirectories } from "../../infra/platform/files/directory-authorities.js"
+import type { LauncherScope } from "../../infra/process-supervisor.js"
+import type { AsyncEventStateReadSurface, AsyncEventWriter } from "../../infra/substrate/store/event-store-types.js"
 import type { ExecutionEnvironment } from "../agent-runtime/tools/environment/execution-environment.js"
+import type { RuntimeConfigOwner } from "../config/runtime-config-owner.js"
+import type { BackgroundWorkRegistry } from "../session/control/background-work/background-work.js"
 import type { FirstPartyModuleComposition } from "./module-catalog.js"
+import type { ParentNotificationDelivery } from "./module-seams.js"
 
 /** The agent that a launch opens an execution environment for, with the facts that decide where it works (PI-CLOUD-005).
  *  Its session exists already. */
@@ -15,9 +20,14 @@ export interface ExecutionEnvironmentLaunch {
   readonly publishes: boolean
   /** The launching agent stated that the task needs the project's computer (`needs_this_computer`). */
   readonly needsThisComputer: boolean
+  /** The agent ran before, so it stays where its first launch placed it. */
+  readonly continued: boolean
   /** The agent's run is over, and this open only lands what its session kept. It answers undefined for a session that has
    *  no environment of its own, or whose environment was released as settled, and starts nothing for it. */
   readonly settles?: true
+  /** The registry of the agent's managed commands. When an `open` for a `continued` agent settles, it holds each command
+   *  of the agent that still runs in its environment, because the agent's restored wait counts them (ARCH-TOOLS-095). */
+  commands?(): BackgroundWorkRegistry
   /** The runtime runs headless, with no client. */
   readonly headless: boolean
   /** Whether the agent works where an experiment of its chat was measured, so that it repeats the measurement under other
@@ -43,6 +53,29 @@ export interface ModuleExecutionEnvironments {
    *  never moves the agent. When the launch's signal aborts, a pending call rejects promptly and leaves nothing running
    *  that it started, because the stopped agent settles only after this call does. */
   open(launch: ExecutionEnvironmentLaunch): Promise<ExecutionEnvironment | undefined>
+  /** Takes over the project's environments in the one runtime that serves the project (ARCH-RUNTIME-101): it finds again
+   *  what an earlier runtime left, and lands the work of each agent that ended meanwhile. Called once, before any `open`
+   *  there, also while the module is off, because an agent keeps its environment. It answers at once and works in the
+   *  background. No other runtime of the project may start or end an environment. */
+  serve(project: ServedProject): ServedEnvironments
+}
+
+/** A project as the runtime that serves it gives it to the owner of its environments. */
+export interface ServedProject {
+  readonly directories: Pick<ProjectDirectories, "projectRoot" | "userDataRoot">
+  readonly projectionReader: AsyncEventStateReadSurface
+  readonly eventWriter: AsyncEventWriter
+  readonly launcher: Pick<LauncherScope, "spawnOwned">
+  readonly config: Pick<RuntimeConfigOwner, "snapshot">
+  /** The folder of each installed skill package that is a file on the project's computer. */
+  skillPackages(): readonly string[]
+  /** Gives a notice that waits for a parent to its attached runner. */
+  readonly deliverNotification: ParentNotificationDelivery
+}
+
+interface ServedEnvironments {
+  /** Leaves every environment to the next runtime. Called after the agents ended or handed over theirs. */
+  dispose(): Promise<void>
 }
 
 /** The contribution of the enabled modules, or undefined when every agent works on the project's computer. For a

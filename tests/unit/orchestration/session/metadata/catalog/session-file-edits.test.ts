@@ -2,6 +2,7 @@ import { expect, test } from "bun:test"
 import { resolve } from "node:path"
 import { buildMutationDiffEvidence } from "../../../../../../src/infra/substrate/file-mutations/mutation-diff-evidence.js"
 import { buildMutationEvidence, buildMutationFileEvidence, type MutationEvidence } from "../../../../../../src/infra/substrate/file-mutations/mutation-evidence.js"
+import { MUTATION_EVIDENCE_BUDGET } from "../../../../../../src/infra/substrate/file-mutations/mutation-evidence-schema.js"
 import { readSessionContentRange } from "../../../../../../src/infra/substrate/session-content.js"
 import { asAsyncEventReadSurface, CorruptEventRowError, type StoredFact } from "../../../../../../src/infra/substrate/store/event-store-types.js"
 import { getSessionFileEdits } from "../../../../../../src/orchestration/session/metadata/catalog/session-file-edits.js"
@@ -95,6 +96,28 @@ test("a corrupt file row is an unknown gap and a later readable row still folds"
   const edits = await getSessionFileEdits(data.projectionReader, "s")
   expect(edits.unknownFileMutationGaps()).toBe(1)
   expect(edits.files().map(file => file.path)).toEqual(["/root/a"])
+})
+
+test("exposes each landing with whether it accounts for every file, also when it published none or its list is cut", async () => {
+  const data = fixture([])
+  const landing = async (position: number, outcome: "landed" | "conflict", entries: Parameters<typeof buildMutationEvidence>[0]) => {
+    data.rows.push(row(position, "file.landing.recorded", { landingId: `l-${position}`, base: "base", conversationId: "c", sessionIds: ["s", "child"], outcome, mutationEvidence: await buildMutationEvidence(entries, data.stage) }))
+  }
+  const applied = async (path: string) => ({ kind: "applied" as const, file: (await buildMutationFileEvidence({ mutationId: `m-${path}`, path, before: { kind: "absent" }, after: { kind: "text", text: "x" } }, data.stage))! })
+  const held = { kind: "not_applied" as const, path: "a", reason: "held" }
+  await landing(1, "landed", [held])
+  await landing(2, "conflict", [await applied("/root/b"), held])
+  await landing(3, "landed", await Promise.all(Array.from({ length: MUTATION_EVIDENCE_BUDGET.files + 1 }, (_, index) => applied(`/root/many-${index}`))))
+  const edits = await getSessionFileEdits(data.projectionReader, "s")
+  const landings = edits.landings()
+  const common = { base: "base", conversationId: "c", sessionIds: ["s", "child"] }
+  expect(landings).toEqual([
+    { ...common, position: 1, accountsForAll: true, notApplied: [held] },
+    { ...common, position: 2, accountsForAll: false, notApplied: [held] },
+    { ...common, position: 3, accountsForAll: false, notApplied: [] },
+  ])
+  expect(edits.files().find(file => file.path === "/root/b")!.changes[0]!.landing).toBe(landings[1]!)
+  expect(edits.unknownFileMutationGaps()).toBe(1)
 })
 
 /** A store where `root` launched `children` subagents, and it and each child recorded `history` edits. */

@@ -47,7 +47,7 @@ import type { AccountHubOptions, Hub } from "./web-serving/hub.js"
 import { startAccountWebAddresses, type AccountWebAddresses, type ProjectBrowserState } from "./account-web-addresses.js"
 import { loadOrCreateToken } from "./web-serving/token-auth.js"
 import { composeRealmModuleSnapshot } from "../../module-contract/module-composition.js"
-import { type AccountModuleService, type AccountModuleFaults, createAccountModuleServiceOwner } from "./projects/account-module-services.js"
+import { createAccountFileHints, createAccountModules, createAccountModuleServiceOwner } from "./projects/account-module-services.js"
 import { createRuntimeConfigOwner } from "../../config/runtime-config-owner.js"
 import { createProcessBackgroundClient } from "../background/worker-background-client.js"
 import { createMaintenanceQueue } from "../background/runtime-maintenance-owner.js"
@@ -192,23 +192,16 @@ export async function createAccountServiceRuntime(options: AccountServiceRuntime
   const accountModulesStarted = Promise.withResolvers<void>()
   const reportFault: RuntimeFaultReporter = async (fault, projectRoot) => {
     await accountModulesStarted.promise
-    const results = await Promise.all(accountModuleServices.map((service) => service.reportFault?.(fault, projectRoot)))
+    const results = await Promise.all(accountModules.services().map((service) => service.reportFault?.(fault, projectRoot)))
     return results.find((result) => result !== undefined)
   }
   const faultReporting = createRuntimeFaultReporting<RuntimeServiceState>({
     initial: { kind: "serving" }, report: reportFault,
     publish: (state) => { for (const listener of serviceListeners) listener(state) },
   })
-  // The account module services, which start only once admission opens, and
-  // the cause each module's service could not start with. The report is one
-  // value for the account, and every open project hands it to its modules.
-  let accountModuleServices: readonly AccountModuleService[] = []
-  let moduleFaults: ReadonlyMap<string, string> = new Map()
-  const moduleFaultListeners = new Set<() => void>()
-  const accountModuleFaults: AccountModuleFaults = {
-    fault: (moduleId) => moduleFaults.get(moduleId),
-    subscribe: (listener) => { moduleFaultListeners.add(listener); return () => { moduleFaultListeners.delete(listener) } },
-  }
+  // The account module services start only once admission opens. Every open
+  // project hands this one report of them to its own modules.
+  const accountModules = createAccountModules()
   // The one replacement state for the account. Its blockers are read from
   // every project slot: a project still opening is itself a blocker, an open
   // one answers from its composition, and a closing or failed one holds nothing.
@@ -238,7 +231,7 @@ export async function createAccountServiceRuntime(options: AccountServiceRuntime
     }))
     return reports.flat()
   }
-  const awakeForPhone = (projectRoot: string): boolean => accountModuleServices.some((service) => service.phoneKeepAwake?.held(projectRoot) === true)
+  const awakeForPhone = (projectRoot: string): boolean => accountModules.services().some((service) => service.phoneKeepAwake?.held(projectRoot) === true)
   // Every client that attaches uses the project, also one that was open
   // already, so the last use never waits for the next open. A reconnect counts
   // as an attach, and the registry coalesces the ones that follow at once.
@@ -295,7 +288,7 @@ export async function createAccountServiceRuntime(options: AccountServiceRuntime
       startupTrace("project prepared")
       endStage = timeline.begin("module-preparation")
       onStartupStep({ step: "project-module-preparation" })
-      await Promise.all(accountModuleServices.map((service) => service.prepareProject?.(projectRoot)))
+      await Promise.all(accountModules.services().map((service) => service.prepareProject?.(projectRoot)))
       endStage()
       startupTrace("project modules prepared")
       endStage = timeline.begin("control-runtime")
@@ -336,7 +329,7 @@ export async function createAccountServiceRuntime(options: AccountServiceRuntime
         service: serviceReport,
         reportFault: (error) => reportFault(error, projectRoot),
         readServiceFaultReport: faultReporting.failedReport,
-        accountModuleFaults,
+        accountModules,
         loginShellPath: options.loginShellPath,
         processorAdmission: processorGovernor,
         wakes: {
@@ -465,7 +458,7 @@ export async function createAccountServiceRuntime(options: AccountServiceRuntime
         held: () => projectRuntime.held(),
         ...(claim.awakeForPhone ? { restorePhoneHold: () => {
           restoringPhoneHold = accountModulesStarted.promise
-            .then(async () => { await Promise.all(accountModuleServices.map((service) => service.phoneKeepAwake?.hold(projectRoot))) })
+            .then(async () => { await Promise.all(accountModules.services().map((service) => service.phoneKeepAwake?.hold(projectRoot))) })
             .catch((error: unknown) => { log.warn("the phone hold could not be restored", { projectRoot, error: errorMessage(error) }) })
         } } : {}),
         dispose: () => projectRuntime.dispose(),
@@ -494,6 +487,7 @@ export async function createAccountServiceRuntime(options: AccountServiceRuntime
   // bound, able to request an open, while the failed start exits, nor keep
   // the watch it opened.
   let accountRootWatcher: FSWatcher | undefined
+  const accountFiles = createAccountFileHints()
   try {
     // A malformed, refused, or unreadable flywheel.toml degrades the way a live
     // edit does: the service starts on defaults (or keeps the last valid
@@ -517,17 +511,14 @@ export async function createAccountServiceRuntime(options: AccountServiceRuntime
       projectClone,
       launcher: options.launcher,
       configOwner: accountConfigOwner,
+      onAccountFile: accountFiles.onAccountFile,
       onStartFailure: (module, error) => log.warn("account module configuration could not be applied", { module, error: errorMessage(error) }),
     })
     const startAccountModules = async (): Promise<void> => {
       accountModulesAdmitted = true
       const start = await accountModuleOwner.reconcile(composeRealmModuleSnapshot({ moduleIds: accountConfig.modules }), accountConfig)
-      accountModuleServices = start.services
+      accountModules.started(start)
       accountModulesStarted.resolve()
-      const faults = new Map([...start.failures].map(([module, error]) => [module, errorMessage(error)] as const))
-      const changed = JSON.stringify([...faults]) !== JSON.stringify([...moduleFaults])
-      moduleFaults = faults
-      if (changed) for (const listener of moduleFaultListeners) listener()
     }
     const accountConfigName = basename(globalConfigFile(options.userDataRoot))
     // Before admission opens, a changed configuration is recorded and starts
@@ -542,8 +533,10 @@ export async function createAccountServiceRuntime(options: AccountServiceRuntime
     // coordinator's policy, so an edit made anywhere reaches the update view
     // without a check. A hint that names the `current` link starts the
     // retirement decision at once, so an activated build replaces this service
-    // without a client's cutover or the build tick (ARCH-RUNTIME-031).
+    // without a client's cutover or the build tick (ARCH-RUNTIME-031). Each
+    // hint also goes to the module service that reads the file it names.
     accountRootWatcher = watchDirectory(options.userDataRoot, (_event, filename) => {
+      accountFiles.heard(filename)
       if (filename === null) return
       if (String(filename) === CURRENT_BUILD_LINK) {
         void options.retireIfSuperseded().catch((error: unknown) => {

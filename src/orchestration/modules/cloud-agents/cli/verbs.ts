@@ -1,0 +1,170 @@
+import { parseArgs } from "node:util"
+import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
+import { formatClock, formatDateTime } from "../../../../protocol/client/format.js"
+import type { CloudAgentsProblem, CloudAgentsView } from "../../../../protocol/modules/cloud-agents.js"
+import { decodeCloudAgentsAnswer, type CloudAgentsAccountAnswer, type CloudAgentsAccountRequest } from "../../../../protocol/modules/cloud-agents/account-requests.js"
+import { cloudAgentsProblemItems, cloudAgentsRead, cloudAgentsScreen, type CloudAgentsItem, type CloudAgentsSurfaceState } from "../../../../protocol/modules/cloud-agents/surface.js"
+import type { CliCommandContext } from "../../../module-contract/cli-contribution.js"
+import { CLOUD_AGENTS_USAGE } from "./usage.js"
+
+type Verb = "status" | "setup" | "build" | "log" | "remove"
+const OPTIONS = { account: { type: "string" }, profile: { type: "string" }, region: { type: "string" }, everyone: { type: "boolean" } } as const
+const TAKES = {
+  status: [], log: [], build: ["account"], setup: ["account", "profile", "region"], remove: ["account", "profile", "region", "everyone"],
+} satisfies { [V in Verb]: readonly string[] }
+
+function readOptions(verb: Verb, args: readonly string[]) {
+  const { values } = parseArgs({ args: [...args], options: OPTIONS, strict: true, allowPositionals: false })
+  const foreign = Object.keys(values).find((option) => !new Set<string>(TAKES[verb]).has(option))
+  if (foreign !== undefined) throw new Error(`The verb ${verb} takes no option --${foreign}.`)
+  return values
+}
+
+/** Runs one verb through the lane's account service, which goes on with the work when this process ends. The words are
+ *  those of the surface that every client shows. */
+export async function runCloudAgentsVerb(verb: Verb, args: readonly string[], context: Pick<CliCommandContext, "accountRequest" | "directories">, print: (line: string) => void = console.log): Promise<void> {
+  let options: ReturnType<typeof readOptions>
+  try {
+    options = readOptions(verb, args)
+  } catch (error) {
+    console.error(`${errorMessage(error)}\n\n${CLOUD_AGENTS_USAGE}`)
+    process.exitCode = 2
+    return
+  }
+  const { projectRoot } = context.directories
+  const { account, profile, region, everyone } = options
+  const place = { ...(profile === undefined ? {} : { profile }), ...(region === undefined ? {} : { region }) }
+  const fail = (): void => { process.exitCode = 1 }
+  const problem = (stated: CloudAgentsProblem): void => {
+    printItems(print, cloudAgentsProblemItems("problem", stated, { opensBrowser: false }))
+    fail()
+  }
+
+  /** The one answer of a request that changes nothing. */
+  async function ask<T extends CloudAgentsAccountAnswer["type"]>(request: CloudAgentsAccountRequest, type: T): Promise<Extract<CloudAgentsAccountAnswer, { readonly type: T }>> {
+    let answer: CloudAgentsAccountAnswer | undefined
+    await context.accountRequest(request, (payload) => { answer = decodeCloudAgentsAnswer(payload) })
+    if (answer?.type !== type) throw new Error("The Flywheel service gave no answer to this command.")
+    // SAFETY: the comparison above proved the discriminant, which the generic parameter hides from the narrowing.
+    // oxlint-disable-next-line typescript/consistent-type-assertions -- boundary: a discriminant checked against a type parameter
+    return answer as Extract<CloudAgentsAccountAnswer, { readonly type: T }>
+  }
+
+  /** Prints each step of started work, and answers the last view, or nothing when the service refused it. */
+  async function follow(request: CloudAgentsAccountRequest): Promise<CloudAgentsView | undefined> {
+    let last: CloudAgentsView | undefined
+    let step: string | undefined
+    let refusal: string | undefined
+    await context.accountRequest(request, (payload) => {
+      const answer = decodeCloudAgentsAnswer(payload)
+      if (answer.type === "refused") refusal = answer.error
+      if (answer.type !== "view") return
+      last = answer.view
+      const now = stepOf(last)
+      if (now !== undefined && now !== step) print(now)
+      step = now
+    })
+    if (refusal === undefined) return last
+    problem({ message: refusal })
+    return undefined
+  }
+
+  const screen = (view: CloudAgentsView, state: CloudAgentsSurfaceState): void => printItems(print, cloudAgentsScreen(view, state, { now: Date.now(), formatClock, formatDateTime, opensBrowser: false }).items)
+  const status = async (): Promise<CloudAgentsView> => (await ask({ type: "status", projectRoot }, "view")).view
+
+  switch (verb) {
+    case "status": {
+      const view = await status()
+      const reads = cloudAgentsRead(view, { page: "overview" })?.type === "cloud_agents.project_files"
+      return screen(view, { page: "overview", ...(reads ? { files: (await ask({ type: "files", projectRoot }, "files")).files } : {}) })
+    }
+    case "log": {
+      const { log } = await ask({ type: "log", projectRoot }, "log")
+      print(log ?? "No build of this project's machine image failed, or AWS kept no log.")
+      return
+    }
+    case "setup": {
+      const { plan, profile: chosen } = await ask({ type: "account-plan", projectRoot, ...place }, "account-plan")
+      if (plan.kind === "problem") return problem(plan.problem)
+      if (account === undefined) {
+        screen(await status(), { page: "account", profiles: { kind: "profiles", profiles: [], regions: [], chosen }, profile: chosen, plan })
+        print(`\nNothing was changed. To set up this account, run the command again with --account ${plan.account}.`)
+        return
+      }
+      const view = await follow({ type: "set-up", projectRoot, profile: chosen, region: plan.region, confirmedAccount: account })
+      if (view?.ended?.problem !== undefined) return problem(view.ended.problem)
+      if (view !== undefined) print(`AWS account ${account} is set up. The next step is the machine image: run the build verb.`)
+      return
+    }
+    case "build": {
+      const before = await status()
+      if (before.project === null) return problem({ message: "Cloud agents are not set up for this project.", advice: "Run the setup verb first." })
+      if (account === undefined) {
+        const { files } = await ask({ type: "files", projectRoot }, "files")
+        if (files.kind === "problem") return problem(files.problem)
+        screen(before, { page: "files", files })
+        print(`\nNothing was changed. To build the image in AWS account ${before.project.account}, run the command again with --account ${before.project.account}.`)
+        return
+      }
+      const view = await follow({ type: "build", projectRoot, confirmedAccount: account })
+      if (view === undefined) return
+      const { image, identityProblem } = view
+      if (image?.state === "ready") {
+        print("The machine image is ready. Agents that start from now on use it.")
+        return
+      }
+      problem(image?.failure ?? identityProblem ?? { message: "Flywheel does not follow this build any more.", advice: "The status verb shows the machine image." })
+      if (image?.failure?.hasLog !== true) return
+      const { log } = await ask({ type: "log", projectRoot }, "log")
+      if (log !== null) print(`\nThe end of the build log:\n${log}`)
+      return
+    }
+    case "remove": {
+      const { plan } = await ask({ type: "removal-plan", projectRoot, ...place }, "removal-plan")
+      if (plan.kind === "problem") return problem(plan.problem)
+      if (account === undefined) {
+        screen(await removalView(status), { page: "removal", removal: plan, ...(everyone === true ? { everyone } : {}) })
+        print(`\nNothing was changed. To remove it, run the command again with --account ${plan.account}.`)
+        return
+      }
+      const view = await follow({ type: "remove", projectRoot, ...place, confirmedAccount: account, ...(everyone === true ? { everyone } : {}) })
+      if (view?.ended?.problem !== undefined) return problem(view.ended.problem)
+      if (view === undefined) return
+      const remaining = view.ended?.remaining ?? []
+      print(remaining.length === 0 ? `Flywheel removed everything that it made in AWS account ${account}.` : `Flywheel removed what it could. This is still in AWS account ${account}:`)
+      for (const { object, reason } of remaining) print(`  ${object}: ${reason}`)
+      if (remaining.length > 0) fail()
+    }
+  }
+}
+
+/** The view under which the removal page shows, also for a project that is not set up any more. */
+async function removalView(status: () => Promise<CloudAgentsView>): Promise<CloudAgentsView> {
+  const view = await status()
+  return { ...view, project: view.project ?? { profile: "", region: "", account: "", agents: "this-computer", environmentFiles: [] } }
+}
+
+/** The step of the work that runs, in a few words, or nothing when none runs. */
+function stepOf({ work, image }: CloudAgentsView): string | undefined {
+  if (work !== null) return { "sign-in": "Waiting for the sign-in...", setup: "Setting up the AWS account...", removal: "Removing... This takes a few minutes." }[work.kind]
+  switch (image?.state) {
+    case "packing": return "Packing the project's files..."
+    case "uploading": return "Uploading..."
+    case "building": return "Building at AWS... This takes some minutes."
+    default: return undefined
+  }
+}
+
+/** The surface as plain text. Its actions are the verbs, so they stay out. */
+function printItems(print: (line: string) => void, items: readonly CloudAgentsItem[]): void {
+  for (const item of items) {
+    switch (item.kind) {
+      case "heading": print(`\n${item.text}`); break
+      case "text": case "block": print(item.text); break
+      case "choice": print(`${item.label}: ${item.value ?? ""}`); break
+      case "fact": print([item.label, item.value].filter((part) => part !== "").join(": ")); if (item.detail !== undefined) print(`  ${item.detail}`); break
+      case "switch": print(`${item.label}: ${item.on ? "yes" : "no"}\n  ${item.detail}`); break
+      case "action": break
+    }
+  }
+}

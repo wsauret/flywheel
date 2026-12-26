@@ -25,7 +25,7 @@ import { bridgeExternalPromise } from "../../agent-runtime/external-promise-brid
 import { createRelayControlChannel, linkConnection, linkFailure, type ControlFailure, type RelayLink, type ServedClient } from "./relay-control-channel.js"
 import { dialRelayDataChannel } from "./relay-data-channel.js"
 import type { AccountServiceInstallation } from "../../app-service/account/installation/account-service-platform.js"
-import type { AccountModuleFaults } from "../../app-service/account/projects/account-module-services.js"
+import type { AccountModules } from "../../app-service/account/projects/account-module-services.js"
 import { ensureRemoteIdentity, type RemoteIdentity } from "./pairing/remote-identity.js"
 import { createPairingWindow, exchangePairing, machineName, PAIRING_WINDOW_MS, type PairingWindow } from "./pairing/remote-pairing-exchange.js"
 
@@ -70,7 +70,7 @@ export interface RemoteAccessOptions {
   /** The account's report of the module services it could not start. While
    *  this module's own account service, which offers the asleep projects to
    *  a phone, could not start, the view states it with its cause. */
-  readonly accountModuleFaults?: AccountModuleFaults
+  readonly accountModules?: AccountModules
   readonly publish: (input: RuntimeUiPatchInput) => void
   readonly notify?: (episode: NotificationEpisodeInput) => void
   /** Overrides the store's relay. Persisted with the first pairing so later
@@ -185,7 +185,7 @@ export function createRemoteAccess(options: RemoteAccessOptions): RemoteAccess {
    *  while that service could not start, its cause is the first problem the
    *  view states, before the control channel's own. */
   function problem(): string | null {
-    const cause = options.accountModuleFaults?.fault(remoteProtocol.id)
+    const cause = options.accountModules?.fault(remoteProtocol.id)
     const accountFault = cause === undefined ? undefined : `A phone cannot open an asleep project: ${cause}`
     return [accountFault, lastError, linkFailure(link)?.error].filter((part) => part != null).join("; ") || null
   }
@@ -671,7 +671,7 @@ export function createRemoteAccess(options: RemoteAccessOptions): RemoteAccess {
     },
   }
 
-  const stopFaultWatch = options.accountModuleFaults?.subscribe(publish)
+  const stopFaultWatch = options.accountModules?.subscribe(publish)
 
   // Off the startup path: nothing above waits on the store, and a machine
   // with no pairing pays only for one small file read on the next turn of the

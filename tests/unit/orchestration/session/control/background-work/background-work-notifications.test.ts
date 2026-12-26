@@ -2,6 +2,7 @@ import { describe, expect, it } from "bun:test"
 import { setTimeout as delay } from "node:timers/promises"
 
 import { createBackgroundWorkRegistry } from "../../../../../../src/orchestration/session/control/background-work/background-work.js"
+import type { BackgroundWorkMeta, BackgroundWorkResult } from "../../../../../../src/orchestration/session/control/background-work/background-work-types.js"
 import {
   childSessionBackgroundResult,
   formatStandaloneNotification,
@@ -52,5 +53,54 @@ describe("subagent completion notifications", () => {
       return visited
     }
     expect(await reads(300)).toBe(await reads(30))
+  })
+})
+
+describe("a command whose source keeps its end", () => {
+  it("is told that its end and its watch events are held once each notice is, and never after the host closed", async () => {
+    const held: PromiseWithResolvers<void>[] = []
+    const registry = createBackgroundWorkRegistry({ kind: "chat", enqueueNotification: () => {
+      const notice = Promise.withResolvers<void>()
+      held.push(notice)
+      return notice.promise
+    } })
+    const said: string[] = []
+    const track = (id: string) => {
+      const done = Promise.withResolvers<BackgroundWorkResult>()
+      const meta: BackgroundWorkMeta = { id, type: "background_command", description: id, notificationKey: id, toolUseId: `${id}-call` }
+      registry.track({ done: done.promise, meta, hostClose: "detach", noticed: () => { said.push(id) } })
+      const end = async (): Promise<void> => {
+        done.resolve({ status: "completed", content: "done" })
+        await delay(0)
+      }
+      return { meta, end }
+    }
+    const [first, left] = [track("first"), track("left")]
+    expect(registry.deliverWatchEvent(first.meta, { text: "line", position: 1, dropped: 0 }, () => { said.push("event") })).toBe(true)
+    await first.end()
+    expect(said).toEqual([])
+    held[0]?.resolve()
+    await delay(0)
+    expect(said).toEqual(["event"])
+    held[1]?.resolve()
+    await delay(0)
+    expect(said).toEqual(["event", "first"])
+    await registry.terminateAll()
+    await left.end()
+    expect(said).toEqual(["event", "first"])
+  })
+
+  it.each([[undefined, "completed"], ["user", "stopped"]] as const)("ends as its source says when a person's stop crossed its end: %p", async (endedBy, status) => {
+    const notices: string[] = []
+    const registry = createBackgroundWorkRegistry({ kind: "chat", enqueueNotification: (text) => { notices.push(text) } })
+    const done = Promise.withResolvers<BackgroundWorkResult>()
+    const meta = { id: "make", type: "background_command", description: "make", notificationKey: "command:make", toolUseId: "call-1" } as const
+    registry.track({ done: done.promise, meta, hostClose: "detach", kill: { run: () => {} }, endedBy: () => endedBy })
+    expect(registry.terminate("call-1")).toBe(true)
+    done.resolve({ status: "completed", content: "done", exit: { code: 0 } })
+    await delay(0)
+    expect(registry.processRecord("make")?.status).toBe(status)
+    expect(notices).toHaveLength(1)
+    expect(notices[0]?.includes("A person stopped this work")).toBe(status === "stopped")
   })
 })

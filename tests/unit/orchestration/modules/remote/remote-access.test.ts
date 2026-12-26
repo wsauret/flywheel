@@ -86,7 +86,8 @@ describe("remote access against a relay", () => {
     let fault: string | undefined = "EACCES: permission denied, mkdir '/account/.flywheel/auth'"
     const listeners = new Set<() => void>()
     const remote = createRemote({
-      accountModuleFaults: {
+      accountModules: {
+        service: () => undefined,
         fault: (moduleId) => moduleId === "remote" ? fault : undefined,
         subscribe(listener) {
           listeners.add(listener)

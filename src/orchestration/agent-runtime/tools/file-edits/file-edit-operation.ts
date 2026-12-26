@@ -53,8 +53,10 @@ export interface PlannedFileEdit {
 /** Runs after admission read the target, so an unchanged fingerprint proves the admitted bytes are the expected ones. */
 function admittedAsExpected(authority: FileEditAuthority, expected: ExpectedFileState): boolean {
   if (expected.kind === "absent") return authority.admittedFile === undefined
-  if (authority.admittedFile?.byteLength !== expected.size) return false
-  if (expected.sha256 !== undefined && authority.admittedSha256() !== expected.sha256) return false
+  if (expected.kind === "file") {
+    if (authority.admittedFile?.byteLength !== expected.size) return false
+    if (expected.sha256 !== undefined && authority.admittedSha256() !== expected.sha256) return false
+  }
   return sameObservedState(observeFileState(authority.canonicalPath), expected)
 }
 
@@ -274,10 +276,12 @@ async function publishPrepared<Plan extends PlannedFileEdit>(context: FileEditCo
     }
     let stage: "settlement" | "observer" = "settlement"
     try {
-      const after: FilePreconditionProof = current.bytes === undefined || attempt.after === undefined
-        ? { kind: "absent" }
-        : snapshotToFileObjectProof({ ...attempt.after, content: current.bytes }, current.sha256.after)
-      if (current.mutation) await settleFileMutation(context, current.mutation, after)
+      if (current.mutation) {
+        const after: FilePreconditionProof = current.bytes === undefined || attempt.after === undefined
+          ? { kind: "absent" }
+          : snapshotToFileObjectProof({ ...attempt.after, content: current.bytes }, current.sha256.after)
+        await settleFileMutation(context, current.mutation, after)
+      }
       stage = "observer"
       await options.onSettled?.(current)
       committedPrefix.push(current)

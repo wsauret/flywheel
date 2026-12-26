@@ -325,6 +325,8 @@ describe("running work reads as running", () => {
     const childStatus: StatusView = { ...processes, activity: "generating", activityStartedAt: 0, settledOutputPosition: null, connectionState: "connected", activeSubagentCount: 0, waitingOnBackgroundWork: false, replyWaits: [], startedAt: 0, streamingStartedAt: null, accumulatedActiveMs: 0, compactionStartedAt: null }
     const live = renderBlock(card, { childStatus, now: 5_000 })
     assert.match(textOf(live), /●Edited 3 files/)
+    assert.match(textOf(renderBlock(card, { childStatus: { ...childStatus, environmentLabel: "cloud" }, now: 5_000 })), /●cloud · Edited 3 files/)
+    assert.match(textOf(renderBlock({ ...card, activeStartedAt: undefined }, { childStatus: { ...childStatus, environmentWait: "Starting machine" }, now: 5_000 })), /Initializing\.\.\..*Starting machine/)
     assert.doesNotMatch(live, /python3/)
     assert.doesNotMatch(live, /class="workflow-card-time"/)
     assert.match(live, /class="row-duration"/)

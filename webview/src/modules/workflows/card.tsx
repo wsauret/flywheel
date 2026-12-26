@@ -171,6 +171,7 @@ function PhaseView(props: { readonly line: PhaseLine; readonly tree: readonly (A
       <Show when={props.full === undefined}><ServingModel sessionId={props.sessions.get(props.line.agentNodeId ?? "")} roles={props.roles} cell={false} pending={props.line.configures ? props.pendingModel(props.line.agentNodeId ?? "") : undefined} /></Show>
       <Show when={props.full === undefined && props.line.count !== undefined}>{props.line.count}{props.line.agentNames !== undefined || props.line.detail !== undefined ? " · " : ""}</Show>
       <span class={`tone-${props.line.detail?.tone ?? "muted"}`}>
+      {props.line.environment === undefined ? "" : `${props.line.environment} · `}
       <Show when={props.line.activity} fallback={
         <Show when={props.line.agentNames} fallback={props.line.detail?.text ?? ""}>
           {(names) => <Index each={names()}>{(name, index) => <>{index === 0 ? "" : " · "}<span class="workflow-card-agent-name">{name()}</span></>}</Index>}

@@ -32,7 +32,9 @@ export interface ContainedOwnedFile {
 
 export type ContainedFileMetadata =
   | { readonly kind: "posix"; readonly mode: number }
-  | { readonly kind: "win32"; readonly dacl: Buffer };
+  | { readonly kind: "win32"; readonly dacl: Buffer }
+  /** The entry is a symbolic link, whose content is its target text. Only a POSIX backend reads or publishes one. */
+  | { readonly kind: "symlink" };
 
 export interface ContainedFileSnapshot extends ContainedOwnedFile {
   /** Stable identity of the opened object, not of its path spelling. */
@@ -61,9 +63,14 @@ export interface ContainedDirectory {
   readFile(name: string, maxBytes: number): Buffer | undefined;
   readOwnedFile(name: string, maxBytes: number): ContainedOwnedFile | undefined;
   readFileSnapshot(name: string, maxBytes: number): ContainedFileSnapshot | undefined;
+  /** The symbolic link at `name` itself, never what it names, or undefined when no link is there. A backend that
+   *  publishes no links always answers undefined. */
+  readLinkSnapshot(name: string): ContainedFileSnapshot | undefined;
   writeFile(name: string, content: string | Uint8Array): Error | undefined;
   /** Atomically replaces the named entry without reading its previous bytes. Throws before publication; returns any post-publication durability error. */
   publishFileThrough(pending: string, name: string, content: string, mode?: number): Error | undefined;
+  /** Replaces the expected entry with a regular file of these bytes, or with a link to them when `publicationMetadata`
+   *  is a link's. */
   publishFileBytesThrough(pending: string, name: string, content: Uint8Array, expected: ContainedFileSnapshot | undefined, publicationMetadata?: ContainedFileMetadata): FileMutationAttemptResult;
   /** Returns exact access metadata for a newly published file when deterministic on this backend. */
   defaultFileMetadata(): ContainedFileMetadata | undefined;
@@ -133,7 +140,7 @@ export class ContainedPathError extends Error {}
 export function sameFileMetadata(actual: ContainedFileMetadata, expected: ContainedFileMetadata): boolean {
   if (actual.kind === "posix" && expected.kind === "posix") return actual.mode === expected.mode;
   if (actual.kind === "win32" && expected.kind === "win32") return actual.dacl.equals(expected.dacl);
-  return false;
+  return actual.kind === "symlink" && expected.kind === "symlink";
 }
 
 /** A regular contained file exceeded the caller's explicit admission bound. */

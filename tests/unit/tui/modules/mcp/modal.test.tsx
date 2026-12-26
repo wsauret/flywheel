@@ -11,6 +11,7 @@ const { createTextAttributes } = await import("@opentui/core")
 import { mcpDomain, type McpStatusRow } from "../../../../../src/protocol/modules/mcp.js"
 import { moduleDomainReader } from "../../../../../src/protocol/client/modules/module-domain.js"
 import { runtimeDispatch } from "../../../../helpers/runtime-dispatch.js"
+import { fakeLanes } from "../../../../helpers/fake-lanes.js"
 import type { FrontendMutation } from "../../../../../src/protocol/runtime/app-service-types.js"
 import type { TuiControllerHost } from "../../../../../src/tui/tui-module.js"
 
@@ -390,7 +391,7 @@ describe("MCP modal", () => {
     let dispose: () => void = () => {}
     const open = createRoot((release) => {
       dispose = release
-      const host: TuiControllerHost = { enabled: () => true, modal, read, clipboard: { copy: async () => "clipboard" }, client: { dispatch, query: async () => { throw new Error("unused query") } }, showToast: (toast) => { toasts.push(toast) }, navigate: { openSettings: async () => {}, openSurface: () => {}, navigateSession: () => {} }, foregroundId: () => undefined, contextTokens: () => 0, auth: () => undefined, projectRoot: () => "/scratch", appVersion: "0.0.0-test" }
+      const host: TuiControllerHost = { enabled: () => true, modal, read, clipboard: { copy: async () => "clipboard" }, client: { dispatch, query: async () => { throw new Error("unused query") } }, onLane: fakeLanes().onLane, showToast: (toast) => { toasts.push(toast) }, navigate: { openSettings: async () => {}, openSurface: () => {}, navigateSession: () => {} }, foregroundId: () => undefined, contextTokens: () => 0, auth: () => undefined, projectRoot: () => "/scratch", runCommand: () => {}, runtimeOpensBrowser: true, appVersion: "0.0.0-test" }
       return createMcpSurface(host)
     })
     const content = () => {

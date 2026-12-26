@@ -73,6 +73,7 @@ async function laptop() {
   save(join(root, ".flywheel", "sessions", chat, "note.md"), "note\n")
   save(join(root, ".flywheel", "sessions", chat, "owner.pid"), "1\n")
   save(join(root, ".flywheel", "log", "x.log"), "log\n")
+  save(join(root, ".flywheel", "cloud-agents", "git", "tree.git", "objects", "ab", "cd"), "a private file that nobody allowed")
   save(join(root, ".flywheel", "session-summary.sqlite"), "derived")
   const input = {
     directories, runCommand: git(["src/main.ts", "vendor/kept.c"]), error: (line: string) => { warnings.push(line) },
@@ -132,7 +133,7 @@ test("the machine gets the project with its chats, private files and account fil
   expect(existsSync(join(home, ".aws", "credentials"))).toBe(false)
   expect(existsSync(join(home, ".flywheel", "memory", "USER.json"))).toBe(true)
   expect(readdirSync(join(app, ".flywheel", "sessions", chat))).toEqual(["note.md"])
-  for (const gone of ["log", "saved-work", "session-summary.sqlite", "project-generation.lock"]) expect(existsSync(join(app, ".flywheel", gone))).toBe(false)
+  for (const gone of ["log", "saved-work", "cloud-agents", "session-summary.sqlite", "project-generation.lock"]) expect(existsSync(join(app, ".flywheel", gone))).toBe(false)
 
   const copy = createRuntimeEventStore(resolveEventStoreDbFile(app))
   try {

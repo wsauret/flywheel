@@ -137,6 +137,8 @@ export function notificationAction(action: NotificationAction): NotificationActi
   switch (action.kind) {
     case "open-settings":
       return { label: "Open settings", open: { type: "openSheet", sheet: "settings" } }
+    case "open-surface":
+      return { label: `Open ${action.name}`, open: { type: "openSurface", surface: action.surface } }
     case "open-usage":
       // The subscription-usage module's surface. The host contract imports
       // no module home, so the id is named here.

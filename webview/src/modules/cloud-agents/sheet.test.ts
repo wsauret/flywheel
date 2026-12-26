@@ -1,0 +1,127 @@
+import assert from "node:assert/strict"
+import { test } from "node:test"
+import { fileURLToPath } from "node:url"
+import { accountReadyView, allowingView, CLOUD_AGENTS_ACCOUNT, failedBuildView, machinesView, newProjectView, runningView } from "../../../../tests/fixtures/cloud-agents.js"
+import { importBuiltModule } from "../../test-support/import-built-module.js"
+import { loadSolidFixture } from "../../test-support/solid-transform.js"
+
+const build = await Bun.build({
+  entrypoints: [fileURLToPath(new URL("sheet-fixture.ts", import.meta.url))],
+  target: "bun", conditions: ["browser"], format: "esm",
+  plugins: [{ name: "cloud-agents-memory-host", setup(builder) {
+    builder.onLoad({ filter: /\.css$/ }, () => ({ contents: "", loader: "js" }))
+    builder.onLoad({ filter: /focus-trap\.ts$/ }, () => ({ contents: "export function trapFocus() {}", loader: "js" }))
+    builder.onLoad({ filter: /\.tsx$/ }, loadSolidFixture("memory-host"))
+  } }],
+})
+if (!build.success) throw new Error(build.logs.map(String).join("\n"))
+const output = build.outputs.find((item) => item.kind === "entry-point")
+if (!output) throw new Error("Missing cloud agents fixture build")
+const { mountCloudAgents }: typeof import("./sheet-fixture.js") = await importBuiltModule(output)
+
+test("the setup asks once, with the account that the plan shows, and the work can be left", async () => {
+  const sheet = mountCloudAgents(newProjectView)
+  try {
+    assert.match(sheet.text(), /so many can run at once without slowing this computer/)
+    await sheet.click("Set up")
+    assert.match(sheet.text(), /AWS account111122223333/)
+    assert.match(sheet.text(), /This computer must stay on and connected while agents work/)
+    assert.deepEqual(sheet.sent(), [])
+    await sheet.click(`Set up account ${CLOUD_AGENTS_ACCOUNT}`)
+    assert.deepEqual(sheet.sent(), [{ type: "cloud_agents.set_up", profile: "default", region: "us-west-2", confirmedAccount: CLOUD_AGENTS_ACCOUNT }])
+    sheet.publish({ ...newProjectView, work: { kind: "setup", startedAt: Date.now() } })
+    await sheet.settle()
+    assert.match(sheet.text(), /Setting up the AWS account.*You can close this\. The work goes on\./)
+  } finally { sheet.dispose() }
+})
+
+test("only a page beside the runtime offers to run the sign-in, and every page copies its command", async () => {
+  const plan = { kind: "problem" as const, problem: { message: "The AWS sign-in expired.", command: "aws sso login --profile default", signIn: "default" } }
+  for (const relay of [undefined, true] as const) {
+    const sheet = mountCloudAgents(newProjectView, { plan, ...(relay ? { relay } : {}) })
+    try {
+      await sheet.click("Set up")
+      assert.equal(sheet.paragraph("The AWS sign-in expired.")?.properties.role, "alert")
+      assert.equal(sheet.named("Sign in") !== undefined, relay === undefined)
+      assert.ok(sheet.named("Copy the command"))
+    } finally { sheet.dispose() }
+  }
+})
+
+test("a failed build hands its script to an agent in the chat", async () => {
+  const sheet = mountCloudAgents(failedBuildView)
+  try {
+    await sheet.settle()
+    await sheet.click("Show the log")
+    assert.match(sheet.text(), /E: Unable to locate package libfoo/)
+    await sheet.click("Let an agent correct it")
+    assert.deepEqual(sheet.invoked, ["/cloud-agents setup"])
+    assert.equal(sheet.closed(), 1)
+  } finally { sheet.dispose() }
+})
+
+test("a live update patches the machines, the switch, and the actions in place", async () => {
+  const sheet = mountCloudAgents(runningView)
+  try {
+    await sheet.settle()
+    const kept = [sheet.row("Write the parser"), sheet.row("Machine image"), sheet.row("Today"), sheet.named("Run this project's agents"), sheet.named("Rebuild the image")]
+    assert.ok(kept.every((node) => node !== undefined))
+    const { machines, project } = runningView
+    assert.ok(machines && project)
+    // A second watcher keeps the rows in the snapshot across this sheet's reconnect.
+    sheet.lanes.end()
+    sheet.lanes.open()
+    sheet.publish({ ...runningView })
+    await sheet.settle()
+    assert.deepEqual(sheet.mutations, [{ type: "cloud_agents.watch", open: true }, { type: "cloud_agents.watch", open: true }])
+    assert.equal(sheet.row("Write the parser"), kept[0])
+    sheet.publish({
+      ...runningView,
+      project: { ...project, agents: "this-computer" },
+      image: { state: "ready", builtAt: Date.UTC(2026, 11, 24) },
+      machines: { ...machines, rows: [{ id: "m0", agent: "New agent", state: "starting", ranMs: 0 }, ...machines.rows.map((row) => ({ ...row, detail: "bun run lint" }))] },
+    })
+    await sheet.settle()
+    assert.match(sheet.text(), /3 machines/)
+    assert.match(sheet.text(), /running: bun run lint/)
+    assert.equal(sheet.named("Run this project's agents")?.properties["aria-checked"], false)
+    assert.deepEqual([sheet.row("Write the parser"), sheet.row("Machine image"), sheet.row("Today"), sheet.named("Run this project's agents"), sheet.named("Rebuild the image")], kept)
+  } finally { sheet.dispose() }
+})
+
+test("a build that starts keeps the other actions, and machines that arrive, start, and end stay below them", async () => {
+  const sheet = mountCloudAgents({ ...runningView, machines: null })
+  try {
+    await sheet.settle()
+    const above = () => sheet.text().split("Remove from AWS")[0]
+    const first = above()
+    for (const rows of [runningView.machines?.rows ?? [], [], runningView.machines?.rows.slice(1) ?? []]) {
+      sheet.publish(machinesView(rows))
+      await sheet.settle()
+      assert.equal(above(), first)
+    }
+    const kept = [sheet.named("Change the account"), sheet.named("Remove from AWS")]
+    assert.ok(kept.every((node) => node !== undefined))
+    for (const image of [{ state: "building", startedAt: Date.now(), builtAt: 1 }, { state: "ready", builtAt: 1 }] as const) {
+      sheet.publish({ ...runningView, image })
+      await sheet.settle()
+      assert.deepEqual([sheet.named("Change the account"), sheet.named("Remove from AWS")], kept)
+    }
+  } finally { sheet.dispose() }
+})
+
+test("a switched environment file keeps its control, and the build names the account", async () => {
+  const sheet = mountCloudAgents(accountReadyView)
+  try {
+    await sheet.settle()
+    const file = sheet.named(".env")
+    assert.equal(file?.properties["aria-checked"], false)
+    await sheet.click(".env")
+    sheet.publish(allowingView(accountReadyView, ".env"))
+    await sheet.settle()
+    assert.equal(sheet.named(".env"), file)
+    assert.equal(file?.properties["aria-checked"], true)
+    await sheet.click("Build the image")
+    assert.deepEqual(sheet.sent(), [{ type: "cloud_agents.allow_file", path: ".env", allowed: true }, { type: "cloud_agents.build", confirmedAccount: CLOUD_AGENTS_ACCOUNT }])
+  } finally { sheet.dispose() }
+})

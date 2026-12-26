@@ -1,6 +1,6 @@
 import type { AsyncEventStateReadSurface, AsyncEventWriter } from "../../../infra/substrate/store/event-store-types.js"
 import type { Activity, AnyBlock, ConnectionState, ToolStreamingText } from "../../../infra/substrate/events/output-blocks.js"
-import type { SessionNotice } from "../../../infra/substrate/events/session-notice.js"
+import { type SessionNotice, sessionRowNotices } from "../../../infra/substrate/events/session-notice.js"
 import { createReadQueue, type ReadQueue } from "../../../infra/substrate/projection/read-queue.js"
 import { budgetSummaryFromState } from "../../session/metadata/catalog/budget-summary.js"
 import { createBudgetProjection } from "../../session/runtime-facts/budget-projection.js"
@@ -84,7 +84,7 @@ export function toSessionView(id: string, entry: SessionEntry, lifecycleState: S
     streamingStartedAt: entry.streamingStartedAt,
     accumulatedActiveMs: entry.accumulatedActiveMs,
     connectionState: entry.connectionState,
-    notices: entry.notices,
+    notices: sessionRowNotices(entry.notices),
     compactionStartedAt: entry.compactionStartedAt,
   }
 

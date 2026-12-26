@@ -5,13 +5,13 @@
  * lands a private copy's edits through the command's landing hook once it
  * exits, and the result is assembled from both.
  */
-import { randomUUID } from "node:crypto";
 import { unlink } from "node:fs/promises";
 import { join } from "node:path";
 
 import { errorMessage } from "../../../../../infra/diagnostics/error-message.js";
+import { uniqueId } from "../../../../../infra/substrate/facts/unique-id.js";
 import { Log } from "../../../../../infra/diagnostics/log.js";
-import type { BackgroundWorkRegistry } from "../../../../session/control/background-work/background-work.js";
+import type { CommandRegistry } from "../../../../session/control/background-work/background-work.js";
 import type { ForegroundBashReleaseReason } from "../../../../session/control/background-work/foreground-bash-hold.js";
 import { rankForegroundLines, settledForegroundResult } from "./bash-output-tail.js";
 import { buildBackgroundScript, exitStatusPath, scriptExtension, shellInvocation } from "../bash-script.js";
@@ -72,7 +72,7 @@ export async function heldCallResult(command: ManagedCommand): Promise<ToolResul
  *  that tracks the command, and the hold time of each container the runtime
  *  claimed for processor admission, by ownership token. */
 interface ExecutionOwnership {
-  readonly registry: BackgroundWorkRegistry;
+  readonly registry: CommandRegistry;
   readonly heldTime: ProcessorClaims["heldTime"];
 }
 
@@ -104,7 +104,7 @@ function settleHeldCommand(managed: ManagedCommand, turn: AbortSignal | undefine
  *  still running then continues as tracked background work. */
 export async function runManagedShell(options: ManagedShellExecutionOptions & ExecutionOwnership): Promise<ToolResult> {
   const { command, context, spawnOwned, env, operations, platform, tempDir, executionOutputThrottleMs, totalYieldMs, foreground, rawOutput, timeoutSec, onForegroundSettled, privateCopy, registry } = options;
-  const scriptId = randomUUID().slice(0, 8);
+  const scriptId = uniqueId().slice(0, 8);
   const processId = `bash-bg-${scriptId}`;
   const backgroundDir = context.scratchDir ?? tempDir;
   const logPath = join(backgroundDir, `${BACKGROUND_COMMAND_FILE_PREFIX}${scriptId}.log`);
@@ -245,7 +245,7 @@ export async function runManagedShell(options: ManagedShellExecutionOptions & Ex
       // The session waits on every tracked command (ARCH-TOOLS-031). A server
       // that dies with the runtime, or a pattern kill that also matches the
       // runtime's own command line, ends work the agent needs.
-      `It keeps this session working until it ends or you stop it, and it ends when the runtime exits. Stop it with process action stop and process_id ${processId} (PID ${owned.pid}), not with a pattern kill.${options.serverLaunch === "persistent" && !releaseReason ? " If it is a server that must keep running after you stop waiting, stop it and wait for its confirmed exit, then launch it again with persist_after_exit=true." : ""}`,
+      `It keeps this session working until it ends or you stop it, and it ${options.outlivesRuntime ? "continues when the runtime restarts" : "ends when the runtime exits"}. Stop it with process action stop and process_id ${processId} (PID ${owned.pid}), not with a pattern kill.${options.serverLaunch === "persistent" && !releaseReason ? " If it is a server that must keep running after you stop waiting, stop it and wait for its confirmed exit, then launch it again with persist_after_exit=true." : ""}`,
       // The person who selected Detach, or the runtime that replaced itself,
       // decided about the command already; the cap decided nothing.
       ...(releaseReason === "runtime_cap" ? [await runningWorkFacts([work]), runningWorkQuestion([work])] : []),

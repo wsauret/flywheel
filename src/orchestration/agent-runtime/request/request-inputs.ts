@@ -362,6 +362,7 @@ function runToolPlanner(source: RunToolsSource) {
   const kernelRun: KernelRunFacts = {
     options,
     surfaces: runtimeSurfaces,
+    sessionId,
     personas: registry,
     ...(background ? { background } : {}),
     ...(checkpoint ? { checkpoint } : {}),

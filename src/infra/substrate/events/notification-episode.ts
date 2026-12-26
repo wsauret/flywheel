@@ -14,6 +14,8 @@ export type NotificationAction =
   | { readonly kind: "open-auth"; readonly providerId: string; readonly accountCorrelationId: string; readonly envelopeId: string }
   | { readonly kind: "open-usage" }
   | { readonly kind: "open-settings" }
+  /** Opens the surface `surface` of a module, which heads with `name`. */
+  | { readonly kind: "open-surface"; readonly surface: string; readonly name: string }
 
 export type NotificationSeverity = "warning" | "alert"
 
@@ -56,6 +58,7 @@ export const NotificationActionSchema: Schema.Codec<NotificationAction> = Schema
   Schema.Struct({ kind: Schema.Literal("open-auth") }),
   Schema.Struct({ kind: Schema.Literal("open-usage") }),
   Schema.Struct({ kind: Schema.Literal("open-settings") }),
+  Schema.Struct({ kind: Schema.Literal("open-surface"), surface: Schema.NonEmptyString, name: Schema.NonEmptyString }),
 ])
 const OccurrenceSchema = Schema.Struct({
   sourceId: Schema.NonEmptyString, title: Schema.NonEmptyString, message: Schema.NonEmptyString,

@@ -1,5 +1,5 @@
 import type { Accessor, JSX } from "solid-js"
-import type { RuntimeClient, RuntimeHealth } from "../protocol/runtime/app-service-types.js"
+import type { AttachedRuntimeClient, RuntimeClient, RuntimeHealth } from "../protocol/runtime/app-service-types.js"
 import type { RuntimeFaultCopy } from "../protocol/client/runtime/copy/runtime-fault-copy.js"
 import type { ModuleId } from "../protocol/runtime/module-ids.js"
 import type { RuntimeAuthView } from "../protocol/auth/auth-status-protocol-types.js"
@@ -95,6 +95,8 @@ export interface TuiControllerHost {
   readonly navigate: TuiNavigation
   readonly modal: Pick<ModalContext, "replace">
   readonly client: Pick<RuntimeClient, "query" | "dispatch">
+  /** Restates the surface's connection-scoped subscriptions on each attach. */
+  readonly onLane: AttachedRuntimeClient["onLane"]
   readonly foregroundId: Accessor<string | undefined>
   /** The context reading that the header has for the foreground chat, in tokens. 0 while it has none. */
   readonly contextTokens: Accessor<number>
@@ -102,6 +104,10 @@ export interface TuiControllerHost {
   readonly read: DomainReader
   readonly projectRoot: Accessor<string>
   readonly showToast: (toast: ToastInput) => void
+  /** Runs a slash command in the foreground chat, as if the person typed it. */
+  readonly runCommand: (text: string) => void
+  /** Whether a page that the runtime opens reaches the person at this terminal. */
+  readonly runtimeOpensBrowser: boolean
   /** The version this terminal runs, for copy a person sends on. */
   readonly appVersion: string
 }

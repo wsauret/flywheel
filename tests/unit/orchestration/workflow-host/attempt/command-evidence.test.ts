@@ -5,6 +5,8 @@ import * as path from "node:path";
 import { createSqliteEventStore } from "../../../../../src/infra/substrate/store/sqlite-event-store.js";
 import { asAsyncEventWriter, asAsyncEventReadSurface, type AsyncEventWriter, type LocalSqliteEventStore } from "../../../../../src/infra/substrate/store/event-store-types.js";
 interface FactPayload { [key: string]: unknown }
+import { buildMutationEvidence, undiffedFileEvidence } from "../../../../../src/infra/substrate/file-mutations/mutation-evidence.js";
+import type { SessionContentNodeRow } from "../../../../../src/infra/substrate/session-content.js";
 import { resolveEventStoreDbFile } from "../../../../../src/infra/platform/files/paths.js";
 import { createConversationTree } from "../../../../../src/orchestration/session/conversation/tree/conversation-tree-handle.js";
 import { createCommandEvidenceSource } from "../../../../../src/orchestration/workflow-host/attempt/command-evidence.js";
@@ -51,6 +53,10 @@ describe("command evidence source", () => {
     const sessionId = "session-1";
     const conversationId = "conversation-1";
     const workflowCwd = path.join(root, "worktree");
+    const landedNodes: SessionContentNodeRow[] = [];
+    const landedEvidence = await buildMutationEvidence([{ kind: "applied", file: undiffedFileEvidence({
+      mutationId: "landed", path: "/workspace/before.ts", displayPath: "before.ts", before: null, after: { bytes: 1, sha256: "a".repeat(64) }, patch: { kind: "unavailable" },
+    }) }], async (nodes) => { landedNodes.push(...nodes); });
     try {
       // The workflow recorded its own directory, which differs from the
       // project root; each call's directory resolves against it.
@@ -171,6 +177,12 @@ describe("command evidence source", () => {
             });
             appendToolFact(store, sessionId, "tool.input.completed", {
               toolUseId: "unrelated-malformed-tool",
+            });
+            // What a cloud machine lands was recorded when the agent changed it, so the landing dates no change after a run.
+            store.append({
+              aggregateId: `session:${sessionId}`, type: "file.landing.recorded", version: 1, timestamp: Date.now(), actor: "flywheel", sessionId,
+              payload: { landingId: "landing", base: "base", conversationId, sessionIds: [sessionId], outcome: "landed", mutationEvidence: landedEvidence },
+              sessionContentNodes: landedNodes,
             });
             drained = true;
           }

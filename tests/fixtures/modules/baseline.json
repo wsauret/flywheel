@@ -1600,6 +1600,13 @@
         "keybinding": null
       },
       {
+        "id": "cloud-agents",
+        "title": "Cloud agents",
+        "description": "Run agents on machines in your AWS account: set up, see what runs and what it costs, and remove",
+        "aliases": [],
+        "keybinding": null
+      },
+      {
         "id": "context",
         "title": "Context",
         "description": "Show what the chat sends to the model, part by part, with the size and the text of each part",
@@ -1882,7 +1889,7 @@
       "background-commands",
       "bash",
       "bug-reports",
-      "cloud-machines",
+      "cloud-agents",
       "code-mode",
       "computer-use",
       "context-view",

@@ -167,7 +167,7 @@ export function createSqliteEventInserter(db: Database, openId: string = crypto.
   function proveFact(type: string, payload: unknown, read: ReadSessionContentNodeSync): void {
     if (!isRecord(payload)) return
     if (type === "tool.result.recorded") proveDetails(payload.details, read)
-    if (type === "tool.execution_output.recorded") proveMutation(payload.mutationEvidence, read)
+    if (type === "tool.execution_output.recorded" || type === "file.landing.recorded") proveMutation(payload.mutationEvidence, read)
     if (type === "file.artifact.recorded" && payload.artifactKind === "mutation_diff" && payload.evidence !== undefined) {
       assertMutationFileEvidence(payload.evidence, read)
     }
@@ -339,7 +339,7 @@ export function createSqliteEventInserter(db: Database, openId: string = crypto.
       const read = (sha256: string) => readProvenNode(event.sessionId, sha256)
       proveSessionContent(payload, read)
       if (event.type === "tool.result.recorded" || event.type === "tool.execution_output.recorded"
-        || event.type === "file.artifact.recorded" || event.type === "chat.entries.appended") {
+        || event.type === "file.artifact.recorded" || event.type === "file.landing.recorded" || event.type === "chat.entries.appended") {
         proveFact(event.type, JSON.parse(payload), read)
       }
       if (event.type !== "chat.entries.appended") continue

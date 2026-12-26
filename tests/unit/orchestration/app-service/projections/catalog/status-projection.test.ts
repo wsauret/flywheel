@@ -212,6 +212,25 @@ describe("status projection", () => {
     projection.dispose()
   })
 
+  test("a running session's status follows what its environment waits for and the word for where it is", async () => {
+    const running = (notices: ReturnType<typeof entry>["notices"]) => entry({ runnerState: "streaming", streamPhase: "thinking", notices })
+    const s = store({ "chat-1": running([]) })
+    const out = sink()
+    const projection = createStatusProjection({ sessionStore: s.store, publish: out.publish, flushOutput: async () => {}, outputPosition: out.outputPosition, ...NOTHING_OWED })
+    const notice = { severity: "info", message: "", startedAt: 1, updatedAt: 1 } as const
+    const published = async (notices: ReturnType<typeof entry>["notices"]) => {
+      s.set("chat-1", running(notices))
+      await flush()
+      return out.patches.at(-1)?.payload
+    }
+    expect(await published([{ ...notice, id: "wait", scope: "environment-wait", presentation: "session.environment_wait", title: "Starting machine" }])).toMatchObject({ status: { environmentWait: "Starting machine" } })
+    const placed = await published([{ ...notice, id: "place", scope: "environment", presentation: "session.environment", title: "cloud" }])
+    expect(placed).toMatchObject({ status: { environmentLabel: "cloud" } })
+    expect(placed).not.toHaveProperty("status.environmentWait")
+    expect(await published([])).not.toHaveProperty("status.environmentLabel")
+    projection.dispose()
+  })
+
   test("a command that begins or ends its turns for processor time republishes the held tool calls of its session only", async () => {
     const s = store({ "chat-1": entry({ runnerState: "streaming" }), "chat-2": entry({ runnerState: "streaming" }) })
     const out = sink()

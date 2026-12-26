@@ -3,15 +3,16 @@
 
 import { FFIType } from "bun:ffi";
 import { randomBytes } from "node:crypto";
-import { closeSync, constants, fchmodSync, fstatSync, fsyncSync, lstatSync, openSync, readSync, realpathSync, statSync, writeFileSync, writeSync } from "node:fs";
+import { closeSync, constants, fchmodSync, fstatSync, fsyncSync, lstatSync, openSync, readlinkSync, readSync, realpathSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { bindLibc, libcError, NO_LIBC_REASON } from "../../libc.js";
 import { entryLocksOver } from "./entry-locks.js";
 import { openAt } from "./open-at.js";
 import { readDirAt, type DirectoryEntry } from "./read-dir-at.js";
-import { ContainedFileTooLargeError, ContainedPathError, sameFileSnapshot, validateComponent, type ContainedDirectory, type ContainedDirectoryBackend, type ContainedDirectoryOptions, type ContainedFileMetadata, type ContainedFileSnapshot, type ContainedOwnedFile, type ContainedRegularFileEntry, type ContainedStreamOptions, type FileMutationAttemptResult, type LentDirectory } from "./descriptor-directory-contract.js";
+import { ContainedFileTooLargeError, ContainedPathError, sameFileMetadata, sameFileSnapshot, validateComponent, type ContainedDirectory, type ContainedDirectoryBackend, type ContainedDirectoryOptions, type ContainedFileMetadata, type ContainedFileSnapshot, type ContainedOwnedFile, type ContainedRegularFileEntry, type ContainedStreamOptions, type FileMutationAttemptResult, type LentDirectory } from "./descriptor-directory-contract.js";
 import { componentBuffer } from "./descriptor-directory-posix-component.js";
 import { escapeFailure, isErrnoCode } from "./descriptor-directory-posix-errors.js";
+import { writeAll, writeAndClose } from "./descriptor-directory-posix-write.js";
 
 /** The base is opened as a directory and read-only; a symlink at its own final
  * component is followed. */
@@ -266,6 +267,24 @@ class PosixContainedDirectory implements ContainedDirectory {
     }
   }
 
+  readLinkSnapshot(name: string): ContainedFileSnapshot | undefined {
+    validateComponent(name);
+    const path = join(this.#path, name);
+    const entry = lstatSync(path, { throwIfNoEntry: false });
+    if (!entry?.isSymbolicLink()) return undefined;
+    // A link never changes in place, so one identity on both sides proves whose target was read.
+    const content = readlinkSync(path, { encoding: "buffer" });
+    const after = lstatSync(path, { throwIfNoEntry: false });
+    this.requireSamePathAs(this.#path);
+    if (after?.dev !== entry.dev || after.ino !== entry.ino) throw new ContainedPathError(`the contained link ${name} changed while it was read`);
+    return { content, identity: `${entry.dev}:${entry.ino}`, linkCount: entry.nlink, executable: false, metadata: { kind: "symlink" } };
+  }
+
+  /** The entry as `kind` reads it. An entry of the other kind is absent or refuses the read. */
+  #readEntry(name: string, kind: ContainedFileMetadata | undefined, maxBytes: number): ContainedFileSnapshot | undefined {
+    return kind?.kind === "symlink" ? this.readLinkSnapshot(name) : this.readFileSnapshot(name, maxBytes);
+  }
+
   writeFile(name: string, content: string | Uint8Array): Error | undefined {
     componentBuffer(name);
     const expected = this.readFileSnapshot(name, Number.MAX_SAFE_INTEGER);
@@ -301,28 +320,16 @@ class PosixContainedDirectory implements ContainedDirectory {
     try {
       componentBuffer(name);
       if (publicationMetadata?.kind === "win32") throw new Error("POSIX publication requires POSIX metadata evidence");
-      const mode = publicationMetadata?.mode ?? FILE_MODE;
+      const metadata = publicationMetadata ?? { kind: "posix", mode: FILE_MODE };
       const libc = descriptorCalls();
-      const fd = libc.openat(this.#fd, pendingEntry, NEW_FILE_FLAGS, mode);
-      if (fd < 0) throw escapeFailure(libcError("openat"));
-      let stagedIdentity: string;
-      try {
-        fchmodSync(fd, mode & 0o777);
-        writeAll(fd, content);
-        fsyncSync(fd);
-        const staged = fstatSync(fd);
-        stagedIdentity = `${staged.dev}:${staged.ino}`;
-      } finally {
-        closeSync(fd);
-      }
-      const current = this.readFileSnapshot(name, (expected?.content.byteLength ?? 0) + 1);
+      const stagedIdentity = metadata.kind === "symlink" ? this.#stageLink(pending, content) : this.#stageFile(pendingEntry, content, metadata.mode);
+      const current = this.#readEntry(name, expected?.metadata, (expected?.content.byteLength ?? 0) + 1);
       if (!sameFileSnapshot(current, expected)) throw new ContainedPathError(`${name} no longer matches the object this publication admitted`);
       if (libc.renameat(this.#fd, pendingEntry, this.#fd, componentBuffer(name)) < 0) throw escapeFailure(libcError("renameat"));
       published = true;
-      const installed = this.readFileSnapshot(name, content.byteLength);
-      if (!installed || installed.identity !== stagedIdentity || !installed.content.equals(Buffer.from(content))
-        || installed.linkCount !== 1 || installed.executable !== ((mode & 0o111) !== 0)
-        || installed.metadata.kind !== "posix" || installed.metadata.mode !== (mode & 0o777)) {
+      const installed = this.#readEntry(name, metadata, content.byteLength);
+      if (!installed || installed.identity !== stagedIdentity || !installed.content.equals(Buffer.from(content)) || installed.linkCount !== 1
+        || !sameFileMetadata(installed.metadata, metadata.kind === "posix" ? { kind: "posix", mode: metadata.mode & 0o777 } : metadata)) {
         throw new ContainedPathError(`${name} did not verify after publication`);
       }
       fsyncSync(this.#fd);
@@ -334,6 +341,30 @@ class PosixContainedDirectory implements ContainedDirectory {
         error: error instanceof Error ? error : new Error(String(error)),
       };
     }
+  }
+
+  /** Writes the bytes to a new file under the pending name, and returns the file's identity. */
+  #stageFile(pending: Buffer, content: Uint8Array, mode: number): string {
+    const fd = descriptorCalls().openat(this.#fd, pending, NEW_FILE_FLAGS, mode);
+    if (fd < 0) throw escapeFailure(libcError("openat"));
+    try {
+      fchmodSync(fd, mode & 0o777);
+      writeAll(fd, content);
+      fsyncSync(fd);
+      const staged = fstatSync(fd);
+      return `${staged.dev}:${staged.ino}`;
+    } finally {
+      closeSync(fd);
+    }
+  }
+
+  /** Makes a new link under the pending name, and returns the link's identity. */
+  #stageLink(pending: string, target: Uint8Array): string {
+    if (target.byteLength === 0 || target.includes(0)) throw new Error("a symbolic link needs a target without a NUL byte");
+    if (descriptorCalls().symlinkat(Buffer.concat([target, Buffer.of(0)]), this.#fd, componentBuffer(pending)) < 0) throw escapeFailure(libcError("symlinkat"));
+    const staged = this.readLinkSnapshot(pending);
+    if (!staged) throw new ContainedPathError("the staged link is gone");
+    return staged.identity;
   }
 
   defaultFileMetadata(): ContainedFileMetadata {
@@ -437,7 +468,7 @@ class PosixContainedDirectory implements ContainedDirectory {
     let published = false;
     try {
       const libc = descriptorCalls();
-      if (!sameFileSnapshot(this.readFileSnapshot(name, expected.content.byteLength + 1), expected)) {
+      if (!sameFileSnapshot(this.#readEntry(name, expected.metadata, expected.content.byteLength + 1), expected)) {
         throw new ContainedPathError(`${name} no longer matches the object this deletion admitted`);
       }
       if (libc.unlinkat(this.#fd, componentBuffer(name), 0) < 0) throw escapeFailure(libcError("unlinkat"));
@@ -637,25 +668,6 @@ class PosixContainedDirectory implements ContainedDirectory {
  *  lender closes it, so the borrower never does. */
 export function borrowPosixDirectory(lent: LentDirectory): ContainedDirectory {
   return PosixContainedDirectory.borrow(lent);
-}
-
-
-function writeAndClose(fd: number, content: string, mode: number): void {
-  try {
-    fchmodSync(fd, mode);
-    writeFileSync(fd, content, "utf-8");
-    fsyncSync(fd);
-  } finally {
-    closeSync(fd);
-  }
-}
-
-/** One chunk, whole. A single `writeSync` may take less than it was given. */
-function writeAll(fd: number, chunk: Uint8Array): void {
-  let offset = 0;
-  while (offset < chunk.byteLength) {
-    offset += writeSync(fd, chunk, offset, chunk.byteLength - offset);
-  }
 }
 
 /** Remove `name` below `parentFd`, recursing into a directory. */

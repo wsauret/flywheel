@@ -28,7 +28,8 @@ export interface ForegroundBashHold {
 
 export interface ForegroundBashHoldController {
   register(toolUseId: string): ForegroundBashHold;
-  release(toolUseId: string): boolean;
+  /** Moves one held command to the background, for the person's Detach by default. */
+  release(toolUseId: string, reason?: ForegroundBashReleaseReason): boolean;
   /** A planned replacement's move of every held command to the background.
    *  Every hold registered after this call is released at once, because the
    *  replacement never ends. Resolves once each released command that runs
@@ -112,12 +113,12 @@ export function createForegroundBashHoldController(
         },
       };
     },
-    release(toolUseId) {
+    release(toolUseId, reason = "user_detach") {
       const hold = live.get(toolUseId);
       if (!hold) return false;
       live.delete(toolUseId);
       publish();
-      hold.release("user_detach");
+      hold.release(reason);
       resolveSettlement();
       return true;
     },

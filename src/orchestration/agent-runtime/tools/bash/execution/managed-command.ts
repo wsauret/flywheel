@@ -1,4 +1,4 @@
-import { rm } from "node:fs/promises";
+import { rm, stat } from "node:fs/promises";
 
 import type { CommandHandover } from "../../../../../infra/supervision/launch/command-handover.js";
 import { createTerminalOutputSanitizer } from "../../../../../infra/substrate/output/control-characters.js";
@@ -6,7 +6,7 @@ import { isPersonShellId } from "../../../../../infra/substrate/person-shell.js"
 import type { HandoverAnswer, OwnedProcess } from "../../../../../infra/supervision/launch/owned-subprocess.js";
 import { formatDuration } from "../../../../../protocol/client/format.js";
 import { formatNotAppliedFiles } from "../../../../../infra/substrate/file-mutations/not-applied-files.js";
-import type { BackgroundWorkRegistry, SettledProjectMutation } from "../../../../session/control/background-work/background-work.js";
+import type { CommandRegistry, SettledProjectMutation } from "../../../../session/control/background-work/background-work.js";
 import type { BackgroundKillSource, BackgroundWorkResult, CommandExit, ToolCallIdentity } from "../../../../session/control/background-work/background-work-types.js";
 import { boundedExecutionOutputTail, createShellOutputAccumulator, createTailEmitter, isNoOutput, openSpoolFile, readBackgroundProcessOutput, readSpoolGrowth, type ServerLaunch, type SettledShellOutput, shellObservation, stoppedAtExitNote } from "./bash-output-tail.js";
 import type { TerminatedProcess } from "../../../../../infra/process/container/process-container.js";
@@ -20,6 +20,7 @@ import { formatWatchEnded } from "../../../../session/control/background-work/ba
 import { createWatchStream, type WatchLimiterState, type WatchOverLimit } from "./watch-stream.js";
 import { exitStatusPath, scriptExtension, type RuntimePlatform } from "../bash-script.js";
 import type { ShellStatusSource } from "../policy/bash-status-source.js";
+import type { ToolResult } from "../../types.js";
 import { exitEvidence, type ExitEvidence } from "./exit-evidence.js";
 import { errnoCode } from "../../../../../infra/platform/files/system-error.js";
 
@@ -99,7 +100,7 @@ interface ManagedCommandInput {
    *  held. */
   readonly heldTime?: ProcessorTime;
   readonly identity: ToolCallIdentity & { readonly toolUseId?: string };
-  readonly registry?: BackgroundWorkRegistry;
+  readonly registry?: CommandRegistry;
   readonly emitLiveTail?: (text: string) => void;
   readonly tailStopSignal?: AbortSignal;
   readonly executionOutputThrottleMs: number;
@@ -150,11 +151,8 @@ export function settledLandingOutput(output: string, landing: ProjectMutationLan
   return boundedExecutionOutputTail(output ? `${output}${output.endsWith("\n") ? "\n" : "\n\n"}${report}` : report);
 }
 
-/** A running managed command's presence in its session: the tail of its log,
- *  its hard deadline, its settlement text, and its registry entry with Stop
- *  and output reads. A launch and an adoption build the same presence, so a
- *  command a later build adopted behaves as one it launched. */
-export interface ManagedCommand {
+/** A running command as its session registry reads it, on whichever computer it runs. */
+interface CommandPresence {
   readonly meta: {
     readonly id: string;
     readonly type: "background_command";
@@ -166,12 +164,38 @@ export interface ManagedCommand {
     readonly notificationKey: string;
     readonly watch?: true;
   };
-  readonly owned?: OwnedProcess;
   readonly logPath: string;
   readonly startedAtMs: number;
   /** The hard deadline, moved later by the time the container was held, which
    *  a handover carries to the next owner. */
   readonly deadlineAtMs?: number;
+  /** The processor holds of the container (ARCH-TOOLS-051), and the time that its cloud machine was suspended. */
+  readonly heldTime: ProcessorTime;
+  /** Who asked the registry to end the command, if anyone did. */
+  stoppedBy(): BackgroundKillSource | undefined;
+  /** When the command last wrote output, in epoch milliseconds. Undefined before its first output. */
+  lastOutputAt(): Promise<number | undefined>;
+}
+
+/** A command that a cloud machine owns (ARCH-TOOLS-095). It stays there when this host closes, so nothing here hands
+ *  it over. */
+export interface MachineCommand extends CommandPresence {
+  readonly owner: "machine";
+  /** The result that the script call which held the command would have got, once it ended. Undefined when nobody
+   *  recorded the exit. */
+  callResult(): Promise<ToolResult | undefined>;
+}
+
+/** What a session registry holds of one command. */
+export type TrackedCommand = ManagedCommand | MachineCommand;
+
+/** A running managed command's presence in its session: the tail of its log,
+ *  its hard deadline, its settlement text, and its registry entry with Stop
+ *  and output reads. A launch and an adoption build the same presence, so a
+ *  command a later build adopted behaves as one it launched. */
+export interface ManagedCommand extends CommandPresence {
+  readonly owner: "host";
+  readonly owned?: OwnedProcess;
   readonly settlement: Promise<ManagedSettlement>;
   readonly done: Promise<BackgroundWorkResult>;
   /** The home of the private project copy the command runs in, if any, for
@@ -184,10 +208,6 @@ export interface ManagedCommand {
    *  none is lost. Undefined for every other command. */
   watchForHandover(): WatchPlace | undefined;
   deadlineExpired(): boolean;
-  /** The processor holds of the container (ARCH-TOOLS-051). */
-  readonly heldTime: ProcessorTime;
-  /** Who asked the registry to end the command, if anyone did. */
-  stoppedBy(): BackgroundKillSource | undefined;
   stderrTail(): string;
   isTracked(): boolean;
   /** Ends a command its tool call still holds, for a turn that was
@@ -578,6 +598,7 @@ export function startManagedCommand(input: ManagedCommandInput): ManagedCommand 
     ...(watchPlace === undefined ? {} : { watch: true as const }),
   };
   const command: ManagedCommand = {
+    owner: "host",
     meta,
     ...(owned ? { owned } : {}),
     logPath,
@@ -598,6 +619,10 @@ export function startManagedCommand(input: ManagedCommandInput): ManagedCommand 
     deadlineExpired: () => deadlineExpired,
     heldTime,
     stoppedBy: () => stoppedBy,
+    async lastOutputAt() {
+      const file = await stat(logPath).catch(() => undefined);
+      return file?.size ? file.mtimeMs : undefined;
+    },
     stderrTail: () => stderrTail.text(),
     isTracked: () => tracked,
     async track() {

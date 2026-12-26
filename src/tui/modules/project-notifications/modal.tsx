@@ -21,7 +21,8 @@ const ACTION_LABELS = {
   "open-auth-provider": "Open Auth",
   "open-usage": "Open Usage",
   "open-settings": "Open Settings",
-} satisfies { [Kind in ProjectNotificationAction["kind"]]: string }
+} satisfies { [Kind in Exclude<ProjectNotificationAction["kind"], "open-surface">]: string }
+const actionLabel = (action: ProjectNotificationAction): string => action.kind === "open-surface" ? `Open ${action.name}` : ACTION_LABELS[action.kind]
 
 /** The notifications surface: every visible episode with its optional action and
  *  a dismiss, the selected card kept in view. */
@@ -75,7 +76,7 @@ export function NotificationsModal(props: TuiSurfaceProps) {
                 <text fg={theme.textMuted}>{notification().message}</text>
                 <box flexDirection="row" gap={2}>
                   <Show when={notification().action}>{(action) => (
-                    <Button label={ACTION_LABELS[action().kind]} onPress={() => activateNotificationRow(props, index())} />
+                    <Button label={actionLabel(action())} onPress={() => activateNotificationRow(props, index())} />
                   )}</Show>
                   <Button label="Dismiss" muted onPress={() => dismissNotificationRow(props, index())} />
                 </box>

@@ -29,6 +29,7 @@ import { BUILD_METADATA_FILE, buildExecutable, computeBuildId } from "../src/inf
 import { stageLegalPayload } from "./legal-payload.js";
 import { stageClaudeEngine, verifyClaudeEngine } from "./claude-engine-asset.js";
 import { stageAntigravityEngine, verifyAntigravityEngine } from "./antigravity-engine-asset.js";
+import { buildToolHost } from "./build-tool-host.js";
 import { stageAutomationAssets, verifyAutomationAssets } from "./automation-assets.js";
 import { assertAntigravityRedistributionPermitted, assertEmbeddedBunRuntimeReviewed, checkThirdPartyLicenses } from "./generate-third-party-licenses.js";
 import { releaseBuildInputs } from "./release-contract.js";
@@ -271,6 +272,9 @@ console.log("Staging the Antigravity CLI...");
 await stageAntigravityEngine(ROOT, nativeStagingDir, platformArch);
 console.log("Staging desktop and browser automation...");
 await stageAutomationAssets(ROOT, nativeStagingDir, platformArch);
+// A source run builds the tool host when it first needs one, so only a build carries it.
+console.log("Building the tool host of cloud machines...");
+await buildToolHost(nativeStagingDir);
 // Only a release build is distributed, so only it must embed the runtime that the license bundle documents and carry
 // an Antigravity CLI whose review permits redistribution.
 if (publisher !== undefined) {

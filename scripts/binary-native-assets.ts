@@ -237,11 +237,14 @@ export async function verifyTokenizerAsset(root: string, assetPath: string): Pro
   if (digest !== manifest.artifact.compressedSha256) throw new Error(`Tokenizer compressed digest mismatch: ${digest}`);
 }
 
-// The parser runtime ships with web-tree-sitter; every grammar ships with @vscode/tree-sitter-wasm under its own name.
-const TREE_SITTER_WASM_ASSETS = TREE_SITTER_WASM_FILES.map((destination) => ({
-  source: destination === "tree-sitter.wasm" ? ["web-tree-sitter", destination] : ["@vscode", "tree-sitter-wasm", "wasm", destination],
-  destination,
-}));
+/** Each tree-sitter asset under its canonical name, with its place in the packages of `root`. The parser runtime ships with
+ *  web-tree-sitter; every grammar ships with @vscode/tree-sitter-wasm under its own name. */
+export function treeSitterWasmAssets(root: string): readonly { readonly name: string; readonly source: string }[] {
+  return TREE_SITTER_WASM_FILES.map((name) => ({
+    name,
+    source: join(root, "node_modules", ...(name === "tree-sitter.wasm" ? ["web-tree-sitter"] : ["@vscode", "tree-sitter-wasm", "wasm"]), name),
+  }));
+}
 
 export function ripgrepAddonName(platformArch: string): string {
   return `flywheel-ripgrep.${platformArch}.node`;
@@ -401,7 +404,7 @@ export async function copyNativeAssets(
   }
   await copyFile(await openTuiLibraryPath(root, platformArch), join(nativeDir, `libopentui${nativeLibraryExt(platformArch)}`));
   await copyFile(join(root, "node_modules", "@opentui", "core", OPENTUI_PARSER_WORKER_FILE), join(nativeDir, OPENTUI_PARSER_WORKER_FILE));
-  await copyTreeSitterWasmAssets(root, nativeDir);
+  for (const { name, source } of treeSitterWasmAssets(root)) await copyFile(source, join(nativeDir, name));
 
   const runtimeNodeModulesDir = join(nativeDir, "node_modules");
   await rm(runtimeNodeModulesDir, { recursive: true, force: true });
@@ -434,8 +437,8 @@ export async function verifyNativeAssets(nativeDir: string, platformArch: string
     if (!entries.includes(WINDOWS_GIT_FORWARDER_EXECUTABLE)) missing.push(WINDOWS_GIT_FORWARDER_EXECUTABLE);
     else await verifyWindowsGitForwarderAsset(root, platformArch, join(nativeDir, WINDOWS_GIT_FORWARDER_EXECUTABLE));
   }
-  for (const asset of TREE_SITTER_WASM_ASSETS) {
-    if (!entries.includes(asset.destination)) missing.push(asset.destination);
+  for (const name of TREE_SITTER_WASM_FILES) {
+    if (!entries.includes(name)) missing.push(name);
   }
   if (!entries.includes(OPENTUI_PARSER_WORKER_FILE)) missing.push(OPENTUI_PARSER_WORKER_FILE);
 
@@ -464,15 +467,6 @@ export async function verifyNativeAssets(nativeDir: string, platformArch: string
 
   if (missing.length > 0) {
     throw new Error(`Missing native asset(s) for ${platformArch}: ${missing.join(", ")}`);
-  }
-}
-
-async function copyTreeSitterWasmAssets(root: string, nativeDir: string): Promise<void> {
-  for (const asset of TREE_SITTER_WASM_ASSETS) {
-    await copyFile(
-      join(root, "node_modules", ...asset.source),
-      join(nativeDir, asset.destination),
-    );
   }
 }
 
@@ -562,7 +556,7 @@ async function patchVendoredSharpRuntime(runtimeNodeModulesDir: string, platform
   }
 }
 
-function ripgrepAddonPath(root: string, platformArch: string): string {
+export function ripgrepAddonPath(root: string, platformArch: string): string {
   return join(root, "crates", "ripgrep", ripgrepAddonName(platformArch));
 }
 

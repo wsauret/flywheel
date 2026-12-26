@@ -58,6 +58,17 @@ describe("subagent agent line", () => {
     expect(subagentLine(block, child, 8000).detail).toEqual({ kind: "state", text })
   })
 
+  it("shows what the environment of a new agent waits for, and leads a running agent's line with the environment's word", () => {
+    const starting: AgentGroupBlock = { ...base, status: "active", duration: 0, linkUri: "flywheel://session/child" }
+    const status = { activity: "thinking", waitingOnBackgroundWork: false, replyWaits: [] } as const
+    expect(subagentLine(starting, childCardStatus({ ...status, environmentWait: "Starting machine" }, "parent"), 8000).detail).toEqual({ kind: "state", text: "Starting machine" })
+    const onMachine = childCardStatus({ ...status, environmentLabel: "cloud" }, "parent")
+    expect(subagentLine(starting, onMachine, 8000).detail).toEqual({ kind: "state", text: "Starting", environment: "cloud" })
+    const running = { ...base, status: "active" as const, activity: { name: "Read", detail: "a.ts" } }
+    expect(subagentLine(running, onMachine, 8000).detail).toEqual({ kind: "activity", tool: "Read", text: "a.ts", environment: "cloud" })
+    expect(subagentLine(running, childCardStatus({ ...status, environmentLabel: "cloud", environmentWait: "Connecting again" }, "parent"), 8000).detail).toEqual({ kind: "state", text: "Connecting again", environment: "cloud" })
+  })
+
   it("ranks operations and model below the goal, while preserving persona and optional header time", () => {
     const parts = subagentHeaderParts({ ...base, status: "active" }, base.model, "2s")
     expect(parts.map(({ kind, text }) => [kind, text])).toEqual([

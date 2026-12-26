@@ -6,6 +6,7 @@ import type { AsyncEventStateReadSurface } from "../../../../infra/substrate/sto
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
 import type { AccountModuleRequest } from "../../../../protocol/runtime/account-attach.js"
 import type { RuntimeUnreadChatsSnapshotResult } from "../../../../protocol/session/unread-protocol-types.js"
+import { composeModuleServices, NO_MODULE_SERVICES, type ModuleServiceHandle, type ModuleServices } from "../../../../infra/definitions/modules/module-service.js"
 import type { FirstPartyModule, FirstPartyModuleComposition } from "../../../module-contract/module-catalog.js"
 import { composeServiceInstances, type ComposedModuleServices, type ModuleProcessServices } from "../../executor/execution/module-service-host.js"
 import type { RuntimeConfigOwner } from "../../../config/runtime-config-owner.js"
@@ -36,9 +37,9 @@ export type AccountProjectModuleServices = Pick<ModuleProcessServices,
     /** The account's one web client resolution. Absent in a composition no
      *  account serves, which serves no client. */
     readonly webClient?: () => Promise<SettledControlUiAssetState>
-    /** The account's report of the module services it could not start.
+    /** The account's module services, and why some could not start.
      *  Absent in a composition no account serves. */
-    readonly accountModuleFaults?: AccountModuleFaults
+    readonly accountModules?: AccountModules
     /** Reads the current episode's failed report without broadcasting its content. */
     readonly readFaultReport?: (source: "executor" | "service") => string | undefined
   }
@@ -80,6 +81,10 @@ export interface AccountModuleServiceOptions<Runtime extends { dispose(): Promis
   /** The account's configuration authority, for a service that reads the current choices at each use, reads the file as
    *  it is at use time, or records a choice. */
   readonly configOwner: Pick<RuntimeConfigOwner, "snapshot" | "mutateSection" | "useTimeObserver">
+  /** Hears each write of the file `name` directly in the account's data root, until the returned function runs. A call is a
+   *  hint to read the file again, and one write can give several. It rides on the account's one watch, because each
+   *  further watch of a directory can stop the event loop of a macOS process for some hundred milliseconds. */
+  readonly onAccountFile: (name: string, listener: () => void) => () => void
 }
 
 /** The account-lifetime module services one start brought up, and each
@@ -87,18 +92,62 @@ export interface AccountModuleServiceOptions<Runtime extends { dispose(): Promis
  *  threw. */
 export interface AccountModuleServicesStart {
   readonly services: readonly AccountModuleService[]
+  /** The same services by the module that owns each. */
+  readonly byModule: ModuleServices
   readonly failures: ReadonlyMap<string, unknown>
 }
 
-/** Why each module's account-lifetime service could not start, by module id,
- *  from that start until a later start of the module's service succeeds. The
- *  account service keeps one report for the account and hands it to every
- *  project it opens, so a module states its own account service's failure
- *  where the module's state already shows. */
-export interface AccountModuleFaults {
+/** What the account-lifetime half of each module is to the account's projects.
+ *  The account service keeps one for the account and hands it to every
+ *  project it opens. */
+export interface AccountModules {
+  /** The module's own account service, or undefined while it does not run:
+   *  before the account admits work, while the module is off, and after a
+   *  failed start. A changed configuration can replace it, so a caller reads
+   *  it at each use. */
+  service<T>(handle: ModuleServiceHandle<T>): T | undefined
+  /** Why the module's service could not start, from that start until a later
+   *  start succeeds, so a module states it where its state already shows. */
   fault(moduleId: string): string | undefined
-  /** Hears each change of the report until the returned function runs. */
+  /** Hears each change of any of these until the returned function runs. */
   subscribe(listener: () => void): () => void
+}
+
+/** Tells module services which file the account's one watch of its data root heard of. */
+export function createAccountFileHints() {
+  const listeners = new Set<{ readonly name: string; readonly listener: () => void }>()
+  return {
+    onAccountFile(name: string, listener: () => void): () => void {
+      const entry = { name, listener }
+      listeners.add(entry)
+      return () => { listeners.delete(entry) }
+    },
+    /** `file` is null when the watch lost track of the name, as Windows does for many writes at once. It can be any file. */
+    heard(file: string | null): void {
+      for (const { name, listener } of listeners) if (file === null || file === name) listener()
+    },
+  }
+}
+
+/** Holds the services that the last start brought up, for the account and for every project it opens. */
+export function createAccountModules() {
+  let current: AccountModuleServicesStart = { services: [], byModule: NO_MODULE_SERVICES, failures: new Map() }
+  const listeners = new Set<() => void>()
+  const faults = ({ failures }: AccountModuleServicesStart): ReadonlyMap<string, string> => new Map([...failures].map(([module, error]) => [module, errorMessage(error)]))
+  return {
+    service: (handle) => current.byModule.get(handle),
+    fault: (moduleId) => faults(current).get(moduleId),
+    subscribe(listener) {
+      listeners.add(listener)
+      return () => { listeners.delete(listener) }
+    },
+    services: () => current.services,
+    started(next) {
+      const same = Bun.deepEquals(faults(next), faults(current)) && next.services.length === current.services.length && next.services.every((service, index) => service === current.services[index])
+      current = next
+      if (!same) for (const listener of listeners) listener()
+    },
+  } satisfies AccountModules & { services(): readonly AccountModuleService[]; started(next: AccountModuleServicesStart): void }
 }
 
 /** Reconcile admitted account services on the caller's serialized configuration lane.
@@ -136,6 +185,7 @@ export function createAccountModuleServiceOwner<Runtime extends { dispose(): Pro
       }
       return {
         services: [...entries.values()].flatMap((entry) => entry.kind === "ready" ? [entry.service] : []),
+        byModule: composeModuleServices([...entries.values()].flatMap((entry) => entry.kind === "ready" ? [[entry.module, entry.service] as const] : [])),
         failures: new Map([...entries.values()].flatMap((entry) => entry.kind === "failed" ? [[entry.module, entry.error]] : [])),
       }
     },

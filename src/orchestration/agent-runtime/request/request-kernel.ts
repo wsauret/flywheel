@@ -72,6 +72,7 @@ export function defaultCacheRetention(purpose: AgentOptions["purpose"]): "5m" | 
 export interface KernelRunFacts {
   readonly options: Pick<RunnableAgentOptions, "userDataRoot" | "purpose" | "readOnly" | "allowedSubagentTypes" | "capabilityAccess">;
   readonly surfaces: HostToolSurfaces;
+  readonly sessionId?: string | undefined;
   readonly personas: ReadonlyMap<string, AgentDefinition>;
   readonly background?: Pick<BackgroundExecutionOwner, "tasks" | "shell">;
   readonly checkpoint?: KernelToolDeps["checkpoint"];
@@ -144,6 +145,7 @@ export function requestKernel(run: KernelRunFacts, request: KernelRequestFacts):
   const { available, definitions: live } = liveSelection(request.live, options.capabilityAccess, definitions, disabledAgentTypes(request.runtimeConfig.moduleSections));
   const tree = definitionAvailabilityOf(definitions, request.moduleSnapshot.enabledModuleIds, request.treeDisabledTypes);
   return {
+    ...(run.sessionId === undefined ? {} : { sessionId: run.sessionId }),
     userDataRoot: options.userDataRoot,
     ...(run.captureProviderConnection ? { captureProviderConnection: run.captureProviderConnection } : {}),
     ...(run.checkpoint ? { checkpoint: run.checkpoint } : {}),

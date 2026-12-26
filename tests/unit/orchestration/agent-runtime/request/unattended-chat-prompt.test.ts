@@ -287,7 +287,7 @@ describe("system prompt of an unattended chat", () => {
     expect(unattended.tools).toContain("skill");
     for (const id of ["test-driven-development", "systematic-debugging", "root-cause-analysis", "verification", "implementation"]) expect(unattendedSkills).toContain(id);
     // An unattended run changes the project in place (PI-AGENT-178), so the worktree method is not offered to it.
-    const attended = ["design", "experiment-charter", "experiment-finalize", "prompt-optimization", "worktree-lifecycle"];
+    const attended = ["cloud-agents-setup", "design", "experiment-charter", "experiment-finalize", "prompt-optimization", "worktree-lifecycle"];
     for (const id of [...attended, "ship"]) expect(unattendedSkills).not.toContain(id);
     expect(chatSkills.filter((id) => !unattendedSkills.includes(id))).toEqual(attended);
     expect(chatSkills).not.toContain("ship");

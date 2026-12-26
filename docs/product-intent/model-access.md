@@ -334,7 +334,7 @@ The Anthropic Subscription provider keeps Flywheel's tool capabilities, tool exe
 
 ## PI-MODEL-080: Claude routes give the model the same environment facts
 
-At the start of each conversation context, the Anthropic Subscription and API-key providers give the model reminders of the working directory, git state, platform, shell, operating-system version, model, knowledge cutoff, and local date. The platform, shell, and operating-system version are those of the computer or cloud machine that runs the agent's commands. Later reminders state each change of working directory, git state, model, or local date. Each engine request states the environment once, also after rotation and at each hosted agent dispatch.
+At the start of each conversation context, the Anthropic Subscription and API-key providers give the model reminders of the working directory, git state, model, knowledge cutoff, and local date. They also state the platform, shell, and operating-system version of the computer or cloud machine that runs the agent's commands. Later reminders state each change of working directory, git state, model, or local date. Each engine request states the environment once, also after rotation and at each hosted agent dispatch. For a cloud agent, a Claude login's engine also states the project's computer, and the reminder says that the machine counts.
 
 ## PI-MODEL-093: Every route states the date on which the context opened
 

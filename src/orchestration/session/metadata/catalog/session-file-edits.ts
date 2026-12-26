@@ -4,7 +4,7 @@ import { heldProjection } from "../../../../infra/substrate/projection/projectio
 import { Schema } from "effect"
 import { asRecord } from "../../../../infra/guards/record.js"
 import { MutationEvidenceSchema } from "../../../../infra/substrate/file-mutations/mutation-evidence-schema.js"
-import { readMutationEvidenceFiles, type MutationEvidence } from "../../../../infra/substrate/file-mutations/mutation-evidence.js"
+import { readMutationEvidenceFiles, type MutationEvidence, type MutationEvidenceEntry, type MutationFileEvidence } from "../../../../infra/substrate/file-mutations/mutation-evidence.js"
 import { createOrderedLane } from "../../../../infra/async/ordered-lane.js"
 import { yieldToNextTask } from "../../../../infra/process/task-scheduling.js"
 import type { ContentResolver } from "../../../../infra/substrate/runtime-facts/tool-content.js"
@@ -12,7 +12,25 @@ import type { FileMutationFact } from "../../file-mutations/file-mutation-facts.
 import { readChangeFact, resolveRetainedPatch, type RetainedPatch, type RetainedPatchSource } from "./session-change-sources.js"
 
 interface Endpoint { readonly bytes: number; readonly sha256: string }
-/** One recorded `file.changed` fact. */
+/** One recorded landing of a cloud machine's files. The files that it brought to the project are changes that name it. */
+export interface Landing {
+  /** The workspace position of the fact. */
+  readonly position: number
+  /** The state that the landed work started from. A later landing of the same agent from the same base states the changes
+   *  of both. */
+  readonly base: string
+  /** The conversation of the agent whose machine it was. */
+  readonly conversationId: string
+  /** The sessions whose earlier edits on that machine the landing brought. */
+  readonly sessionIds: readonly string[]
+  /** Whether an earlier edit of a file that the landing neither published nor lists in `notApplied` left no change to
+   *  bring back. False for a landing that ended before it brought all the work, and for a record that does not list
+   *  every file. */
+  readonly accountsForAll: boolean
+  /** The files that the landing did not write, by their path below its directory, and why. */
+  readonly notApplied: readonly Extract<MutationEvidenceEntry, { readonly kind: "not_applied" }>[]
+}
+/** One recorded `file.changed` fact, or one file that a `file.landing.recorded` fact states as applied. */
 export interface Change {
   /** The workspace position of the fact, which orders the facts of every session. */
   readonly position: number
@@ -21,6 +39,9 @@ export interface Change {
   /** The container call of a nested tool call, which is the call its conversation records. */
   readonly parentToolUseId?: string
   readonly displayPath: string
+  /** Set for a file that landed from a cloud machine. The earlier changes that the landing's sessions made to the file
+   *  were made on that machine, and this one holds them all. */
+  readonly landing?: Landing
   /** Null when the file did not exist before the change. */
   readonly before: Endpoint | null
   /** Null when the file did not exist after the change. */
@@ -33,15 +54,17 @@ interface FileRow {
 }
 
 // Per-file settlements own evidence. A tool result serves a change that has no readable settlement.
-const EDIT_TYPES = ["file.changed", "file.artifact.recorded", "tool.result.recorded", "tool.execution_output.recorded"]
+const EDIT_TYPES = ["file.changed", "file.landing.recorded", "file.artifact.recorded", "tool.result.recorded", "tool.execution_output.recorded"]
 
 function createSessionFileEdits(reader: AsyncEventStateReadSurface, sessionId: string) {
   const byPath = new Map<string, FileRow>()
   const files: FileRow[] = []
+  const landings: Landing[] = []
   let gaps = 0
   type DiffSource = { readonly position: number; readonly eventId: string; readonly type: string }
   const runtimeDiffs = new Map<string, DiffSource>()
   const toolDiffs = new Map<string, DiffSource>()
+  const landedFiles = new Map<string, MutationFileEvidence>()
 
   function addChange(event: StoredFact, fact: Extract<FileMutationFact, { type: "file.changed" }>): void {
     const { payload } = fact
@@ -53,13 +76,59 @@ function createSessionFileEdits(reader: AsyncEventStateReadSurface, sessionId: s
       ...(toolUseId !== undefined ? { toolUseId } : {}),
       ...(parentToolUseId !== undefined ? { parentToolUseId } : {}),
     })
-    let file = byPath.get(payload.path)
+    push(payload.path, change)
+  }
+
+  function push(path: string, change: Change): void {
+    let file = byPath.get(path)
     if (!file) {
-      file = { path: payload.path, changes: [] }
+      file = { path, changes: [] }
       byPath.set(file.path, file)
       files.push(file)
     }
     file.changes.push(change)
+  }
+
+  interface LandingRow {
+    readonly landing: Landing
+    readonly published: readonly MutationFileEvidence[]
+    /** Files that the record counts and does not list. */
+    readonly unlisted: number
+  }
+
+  /** What one landing did, or undefined when its record does not read. */
+  async function readLanding(event: StoredFact | CorruptEventRowError): Promise<LandingRow | undefined> {
+    const readNode = reader.readSessionContentNode
+    if (event instanceof CorruptEventRowError || !readNode) return undefined
+    let fact: ReturnType<typeof readChangeFact>
+    try { fact = readChangeFact(event) } catch { return undefined }
+    if (fact.type !== "file.landing.recorded") return undefined
+    const { base, conversationId, sessionIds, outcome, mutationEvidence } = fact.payload
+    const published: MutationFileEvidence[] = []
+    const notApplied: Landing["notApplied"][number][] = []
+    for (let offset: number | null = 0; offset !== null && offset < mutationEvidence.manifest.entries;) {
+      const page: Awaited<ReturnType<typeof readMutationEvidenceFiles>> = await readMutationEvidenceFiles(mutationEvidence, offset, 128, hash => readNode(sessionId, hash))
+      if (page.kind !== "available") return undefined
+      for (const entry of page.files) {
+        if (entry.kind === "applied") published.push(entry.file)
+        else if (entry.kind === "not_applied") notApplied.push(entry)
+      }
+      offset = page.nextOffset
+    }
+    const unlisted = mutationEvidence.unlistedFiles ?? 0
+    const landing = Object.freeze({ position: event.position, base, conversationId, sessionIds, accountsForAll: outcome === "landed" && unlisted === 0, notApplied })
+    return { landing, published, unlisted }
+  }
+
+  function addLanding(row: LandingRow | undefined): void {
+    gaps += row?.unlisted ?? 1
+    if (!row) return
+    const { landing, published } = row
+    landings.push(landing)
+    for (const file of published) {
+      landedFiles.set(file.mutationId, file)
+      push(file.path, Object.freeze({ position: landing.position, mutationId: file.mutationId, displayPath: file.displayPath, before: file.before, after: file.after, landing }))
+    }
   }
 
   function consumeFileRow(event: StoredFact | CorruptEventRowError): void {
@@ -110,7 +179,13 @@ function createSessionFileEdits(reader: AsyncEventStateReadSurface, sessionId: s
     const upper = await reader.capturePosition()
     while (position < upper) {
       const page = await reader.readPage({ aggregateId: `session:${sessionId}`, types: EDIT_TYPES }, upper, position, true)
-      for (const row of page.facts) consumeRow(row, page.toolContent)
+      // Read before the page is folded, so a failed read folds no part of it.
+      const landingRows = new Map<number, LandingRow | undefined>()
+      for (const row of page.facts) if ((row instanceof CorruptEventRowError ? row.row : row).type === "file.landing.recorded") landingRows.set(row.position, await readLanding(row))
+      for (const row of page.facts) {
+        if (landingRows.has(row.position)) addLanding(landingRows.get(row.position))
+        else consumeRow(row, page.toolContent)
+      }
       position = page.continuationPosition ?? upper
       await yieldToNextTask()
     }
@@ -170,6 +245,8 @@ function createSessionFileEdits(reader: AsyncEventStateReadSurface, sessionId: s
 
   /** The runtime's own diff wins over the tool's. */
   async function patchSourceFor(change: Change): Promise<RetainedPatchSource> {
+    const landed = landedFiles.get(change.mutationId)
+    if (landed) return { kind: "evidence", evidence: landed }
     const runtime = runtimeDiffs.get(change.mutationId)
     const tool = change.toolUseId === undefined ? undefined : toolDiffs.get(change.toolUseId)
     const source = runtime ?? tool
@@ -180,6 +257,8 @@ function createSessionFileEdits(reader: AsyncEventStateReadSurface, sessionId: s
     /** Every file this session changed, in the order of its first change, with
      *  each change in recorded order. A file whose changes cancel out stays. */
     files: (): readonly FileRow[] => files,
+    /** Every landing recorded in this session, in recorded order, also one that published no file. */
+    landings: (): readonly Landing[] => landings,
     /** How many file rows of the session do not read. */
     unknownFileMutationGaps: () => gaps,
     /** What the change's indexed diff source kept of its patch. */

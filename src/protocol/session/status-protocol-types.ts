@@ -1,3 +1,4 @@
+import type { SessionNotice } from "../../infra/substrate/events/session-notice.js"
 import { isActiveActivity, type FrontendConnectionState, type FrontendActivity } from "../runtime/app-service-types.js"
 import type { RuntimePosition, RuntimeSessionCursorIdentity, RuntimeSessionViewsResult, RuntimeUiPatchPayload } from "../runtime/runtime-ui-protocol-types.js"
 
@@ -21,7 +22,23 @@ export interface ReplyWaitView {
   readonly name: string
 }
 
-export interface StatusView {
+export interface AgentEnvironmentReading {
+  /** What the agent's execution environment makes it wait for now, such as
+   *  `Starting machine`. A running agent's line shows it in place of a call. */
+  readonly environmentWait?: string
+  /** One word for where the agent's tools run, absent on the project's computer. */
+  readonly environmentLabel?: string
+}
+
+/** Reads the same environment status for a session and for its agent line in a workflow. */
+export function agentEnvironmentReading(notices: readonly Pick<SessionNotice, "presentation" | "title">[]): AgentEnvironmentReading {
+  const title = (presentation: SessionNotice["presentation"]) => notices.find((notice) => notice.presentation === presentation)?.title
+  const wait = title("session.environment_wait")
+  const label = title("session.environment")
+  return { ...(wait === undefined ? {} : { environmentWait: wait }), ...(label === undefined ? {} : { environmentLabel: label }) }
+}
+
+export interface StatusView extends AgentEnvironmentReading {
   readonly activity: FrontendActivity
   /** Runtime-owned start of the displayed activity. Null when no runtime activity supplies a start, including synthetic replacement waiting. */
   readonly activityStartedAt: number | null

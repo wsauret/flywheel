@@ -43,7 +43,7 @@ import { storeCommandEnd } from "../../session/control/saved-work.js"
 import { commandEndOf, completionOf } from "./command-end.js"
 import { handedOverPrivateCopy } from "../tools/bash/private-copy/bash-project-mutation.js"
 import type { PrivateCopyPool } from "../tools/bash/private-copy/bash-private-copy-pool.js"
-import { removePersonShellFiles, startManagedCommand, type ManagedCommand, type ManagedCommandEnd } from "../tools/bash/execution/managed-command.js"
+import { removePersonShellFiles, startManagedCommand, type ManagedCommand, type ManagedCommandEnd, type TrackedCommand } from "../tools/bash/execution/managed-command.js"
 
 const log = Log.create({ service: "command-handover" })
 
@@ -185,7 +185,7 @@ type RetiredEnd = { readonly to: "saved-work" } | { readonly to: "conversation";
 
 /** Retires the handover of an ended command and gives its end to `waiter`, the saved work that waits for it, or to the
  *  conversation, in one commit. */
-async function retireEndedCommand({ projectionReader: reader, writer }: Pick<CommandHandoverAuthority, "projectionReader" | "writer">, stored: StoredCommandHandover, command: ManagedCommand, result: BackgroundWorkResult, waiter: string | undefined): Promise<RetiredEnd> {
+async function retireEndedCommand({ projectionReader: reader, writer }: Pick<CommandHandoverAuthority, "projectionReader" | "writer">, stored: StoredCommandHandover, command: TrackedCommand, result: BackgroundWorkResult, waiter: string | undefined): Promise<RetiredEnd> {
   const { sessionId, processId } = stored.row
   if (waiter !== undefined) {
     const kept = await storeCommandEnd({ reader, writer }, { sessionId, processId: waiter }, processId, await commandEndOf(command, result), commandHandoverRetirement(stored))
@@ -334,7 +334,7 @@ async function settleRow(host: CommandHandoverHost, stored: StoredCommandHandove
  * write leaves all of them intact. The end goes to `waiter`, the saved work
  * that waits for the command, or to the conversation. Undefined when another
  * consumer retired the row first. */
-export async function settleCommandHandover(authority: Pick<CommandHandoverAuthority, "projectionReader" | "writer">, stored: StoredCommandHandover, command: ManagedCommand, result: BackgroundWorkResult, waiter: string | undefined, output: void | Promise<void>): Promise<RetiredEnd> {
+export async function settleCommandHandover(authority: Pick<CommandHandoverAuthority, "projectionReader" | "writer">, stored: StoredCommandHandover, command: TrackedCommand, result: BackgroundWorkResult, waiter: string | undefined, output: void | Promise<void>): Promise<RetiredEnd> {
   await output
   const retired = await retireEndedCommand(authority, stored, command, result, waiter)
   if (retired) await Promise.all([removeHandoverRemains(stored.row), removePersonShellFiles(stored.row)])

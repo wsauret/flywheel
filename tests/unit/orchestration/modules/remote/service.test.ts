@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test"
 import { createProjectStorage } from "../../../../../src/orchestration/app-service/account/projects/project-storage.js"
 import { asAsyncEventReadSurface } from "../../../../../src/infra/substrate/store/event-store-types.js"
 import { inMemoryEventReader } from "../../../../helpers/in-memory-event-reader.js"
-import type { AccountModuleFaults, AccountProjectModuleServices } from "../../../../../src/orchestration/app-service/account/projects/account-module-services.js"
+import type { AccountModules, AccountProjectModuleServices } from "../../../../../src/orchestration/app-service/account/projects/account-module-services.js"
 import { composeModuleProcessServices } from "../../../../../src/orchestration/app-service/executor/execution/module-service-host.js"
 import { composeAccountProjectModuleServices } from "../../../../../src/orchestration/app-service/account/projects/account-module-services.js"
 import { composeAccountModuleProtocolRuntimes } from "../../../../../src/orchestration/app-service/module-protocol-host.js"
@@ -27,7 +27,7 @@ type RemoteChannelAccept = Parameters<RemoteAccess["acceptChannels"]>[0]
 
 /** The account's report of the module services it could not start, as the
  *  account hands it to every project. */
-const accountModuleFaults: AccountModuleFaults = { fault: () => undefined, subscribe: () => () => {} }
+const accountModules: AccountModules = { service: () => undefined, fault: () => undefined, subscribe: () => () => {} }
 
 function fixture(transports?: ModuleTransports, onSelectionChanged?: AccountProjectModuleServices["onSelectionChanged"]) {
   let enabled = false
@@ -78,7 +78,7 @@ function fixture(transports?: ModuleTransports, onSelectionChanged?: AccountProj
     authProfileId: () => { throw new Error("the remote service reads no auth profile") },
     readUnreadChats: async () => ({ stopped: [], unread: [], turns: {}, snapshotPosition: 0 }),
     clientPlaces: () => { throw new Error("the remote service reads no client places") },
-    accountModuleFaults,
+    accountModules,
     config: { snapshot: () => { throw new Error("the remote service reads no config here") }, subscribe: () => async () => {}, mutateSection: async () => { throw new Error("the remote service writes no config") }, useTimeObserver: () => async () => { throw new Error("the remote service reads no config at use time") } },
     snapshotPosition: () => 0,
     publish: (input) => ({ ...input, position: 1, prevPosition: 0 }), notify: async () => {}, onFrontendEvent: (listener) => { frontendListeners.add(listener); return () => { frontendListeners.delete(listener) } },
@@ -185,7 +185,7 @@ describe("Remote service ownership", () => {
     await f.select(true)
     expect(await f.service()?.ready()).toBeDefined()
     expect(f.calls).toEqual(["create 1", "listen"])
-    expect(f.accessOptions.map((options) => options.accountModuleFaults)).toEqual([accountModuleFaults])
+    expect(f.accessOptions.map((options) => options.accountModules)).toEqual([accountModules])
     await f.select(true)
     expect(f.created).toBe(1)
     await f.owner.dispose()

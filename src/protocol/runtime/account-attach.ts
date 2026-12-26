@@ -4,6 +4,8 @@ import type { RuntimeStartupPhase } from "./app-service-types.js"
 import { decodeServeStartRefusal, decodeServeStatusLine, encodeServeStatusRecord, type ServeStartRefusal } from "./serve-handshake.js"
 
 const ACCOUNT_ATTACH_MAX_BYTES = 4_096
+/** One answer to a `module` attach. It can hold text that a person reads, such as the end of a log. */
+const ACCOUNT_MODULE_ANSWER_MAX_BYTES = 1024 * 1024
 /** Maximum retained input while an account socket waits for project admission. */
 export const ACCOUNT_ATTACH_LATER_MAX_BYTES = 64 * 1024
 const LINE_FEED = 10
@@ -346,7 +348,7 @@ export function createAccountModuleAnswerReader(): AccountModuleAnswerReader {
       joined.set(chunk, buffered.length)
       let start = 0
       for (let lineEnd = joined.indexOf(LINE_FEED); lineEnd >= 0; lineEnd = joined.indexOf(LINE_FEED, start)) {
-        if (lineEnd - start > ACCOUNT_ATTACH_MAX_BYTES) return fail("Account module answer exceeds the protocol bound")
+        if (lineEnd - start > ACCOUNT_MODULE_ANSWER_MAX_BYTES) return fail("Account module answer exceeds the protocol bound")
         let value: unknown
         try {
           value = JSON.parse(decoder.decode(joined.subarray(start, lineEnd)))
@@ -367,7 +369,7 @@ export function createAccountModuleAnswerReader(): AccountModuleAnswerReader {
         return fail("Account module answer is malformed")
       }
       buffered = joined.slice(start)
-      if (buffered.length > ACCOUNT_ATTACH_MAX_BYTES) return fail("Account module answer exceeds the protocol bound")
+      if (buffered.length > ACCOUNT_MODULE_ANSWER_MAX_BYTES) return fail("Account module answer exceeds the protocol bound")
       return events
     },
   }

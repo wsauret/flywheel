@@ -1,0 +1,177 @@
+import { mkdirSync } from "node:fs"
+import { join } from "node:path"
+import { Redacted } from "effect"
+import { abortableSleep } from "../../../../../../../src/infra/timing/abort.js"
+import { asAsyncEventReadSurface, asAsyncEventWriter } from "../../../../../../../src/infra/substrate/store/event-store-types.js"
+import { createSqliteEventStore } from "../../../../../../../src/infra/substrate/store/sqlite-event-store.js"
+import { createAgentMachine } from "../../../../../../../src/orchestration/modules/cloud-agents/agents/life/agent-machine.js"
+import { createAgentStates } from "../../../../../../../src/orchestration/modules/cloud-agents/agents/life/agent-state.js"
+import { createMachineEnds } from "../../../../../../../src/orchestration/modules/cloud-agents/agents/life/machine-ends.js"
+import { createMachineHolds } from "../../../../../../../src/orchestration/modules/cloud-agents/agents/life/machine-holds.js"
+import type { MachineProject } from "../../../../../../../src/orchestration/modules/cloud-agents/agents/life/machine-launch.js"
+import { createStartGroups } from "../../../../../../../src/orchestration/modules/cloud-agents/agents/life/start-groups.js"
+import { createLiveRecorder } from "../../../../../../../src/orchestration/modules/cloud-agents/agents/live/live-recorder.js"
+import type { LiveProject } from "../../../../../../../src/orchestration/modules/cloud-agents/agents/live/live-store.js"
+import { createAwsClient } from "../../../../../../../src/orchestration/modules/cloud-agents/aws/aws-client.js"
+import { AwsError } from "../../../../../../../src/orchestration/modules/cloud-agents/aws/aws-error.js"
+import { createMachineToken } from "../../../../../../../src/orchestration/modules/cloud-agents/aws/machines.js"
+import { createConflictTurns } from "../../../../../../../src/orchestration/modules/cloud-agents/landing/conflict-turns.js"
+import type { AgentWork, Capture, Landing } from "../../../../../../../src/orchestration/modules/cloud-agents/landing/work-landings.js"
+import type { ToolHost } from "../../../../../../../src/orchestration/modules/cloud-agents/tool-host/tool-host.js"
+import { createBackgroundWorkRegistry } from "../../../../../../../src/orchestration/session/control/background-work/background-work.js"
+import { createSessionFactWriter } from "../../../../../../../src/orchestration/session/persistence/session-fact-writer.js"
+import { countStateRequests } from "../../../../../../helpers/state-requests.js"
+import { ACCOUNT, fakeAws, REGION, signIn } from "../../_fake-aws.js"
+import { inMemorySockets, toolHost } from "../../_in-memory-machine.js"
+
+export const AGENT = "agent-1"
+export const PLACE = { account: ACCOUNT, region: REGION }
+const HOUR = 60 * 60_000
+export const hours = (count: number): number => count * HOUR
+
+/** The files of a directory are one short text here, and a commit is the hexadecimal form of that text. `mark` gives the
+ *  same files another commit. */
+export const commitOf = (files: string, mark = " "): string => Buffer.from(mark + files).toString("hex").padEnd(64, "0")
+const filesOf = (commit: string): string => Buffer.from(commit, "hex").toString().slice(1).replaceAll("\0", "")
+
+interface FakeMachine { files: string; readonly sockets: ReturnType<typeof inMemorySockets>; readonly host: ToolHost }
+
+/** A project whose agents work on machines: a fake AWS, a real tool host for each machine in memory, the real store, and
+ *  directories whose files are one text. Nothing here waits for a clock: `clock` states the time. */
+export function agentProject(root: string) {
+  mkdirSync(join(root, ".flywheel"), { recursive: true })
+  const store = createSqliteEventStore(join(root, "store.sqlite"))
+  const requests = countStateRequests(asAsyncEventReadSurface(store))
+  const { reader } = requests
+  const writer = asAsyncEventWriter(store)
+  const stop = new AbortController()
+  const cloud = fakeAws()
+  const clock = { now: Date.now() }
+  const now = (): number => clock.now
+  const directory = { files: "start" }
+  const machines = new Map<string, FakeMachine>()
+  const live = new Map<string, LiveProject>()
+  const landed: AgentWork[] = []
+  /** What the next landings answer in place of a landing. */
+  const landings: ((work: AgentWork) => Landing | Promise<Landing>)[] = []
+  const captured = { count: 0 }
+  /** What the start of a machine's files and AWS's answer to a termination wait for. */
+  const answers = { start: async (): Promise<void> => {}, termination: async (): Promise<void> => {} }
+
+  const machineAt = (id: string): FakeMachine => {
+    const known = machines.get(id)
+    if (known) return known
+    const made: FakeMachine = { files: "image", sockets: inMemorySockets(() => made.host), host: toolHost({ work: {
+      ready: async () => {},
+      start: async ({ commit }) => {
+        await answers.start()
+        made.files = filesOf(commit)
+        return {}
+      },
+      capture: async ({ base, since, conflicts }) => {
+        const commit = commitOf(made.files)
+        const blocked = { unresolved: conflicts.filter(() => made.files.includes("<<<")), unread: [] }
+        return commit === since || made.files === filesOf(base) ? { answer: { kind: "unchanged", ...blocked } }
+          : { answer: { kind: "captured", commit, changed: ["a.txt"], ...blocked }, bytes: new TextEncoder().encode(made.files) }
+      },
+      merge: async ({ project }) => {
+        made.files = `<<<${made.files}|${filesOf(project)}>>>`
+        return { conflicts: ["a.txt"] }
+      },
+      // A question that the machine never answers.
+      leftovers: () => new Promise(() => {}),
+    } }) }
+    machines.set(id, made)
+    return made
+  }
+
+  const aws = createAwsClient({ region: REGION, signal: stop.signal, credentials: signIn(), openBucket: cloud.openBucket, sleep: async () => {}, fetch: cloud.fetch })
+  /** The identity that AWS refuses, for each question that it is asked. */
+  const identity = { refused: false }
+  const refusal = (): AwsError => new AwsError({ kind: "identity-refused", ...PLACE, detail: "Untrusted certificate." })
+  const guarded: typeof aws = { ...aws, lambda: async (...call) => {
+    if (identity.refused) throw refusal()
+    if (call[0] === "TerminateMicrovm") await answers.termination()
+    return await aws.lambda(...call)
+  } }
+
+  const work: MachineProject["landings"] = {
+    async capture() {
+      captured.count += 1
+      return { directory: root, commit: commitOf(directory.files), ignoreRules: { excludes: "", pathspecs: [] }, unread: [], withheld: [], submodules: [], setup: { setupScript: "", dependencyFiles: "" },
+        checkout: { format: "sha256", head: commitOf("head"), shallow: "", lineEndings: {} } } satisfies Capture
+    },
+    startOf: async () => ({ pack: new Uint8Array(1), commits: 0, setup: { setupScript: "", dependencyFiles: "" } }), packInto: async () => "", measure: async () => ({ files: 0, bytes: 0 }),
+    restore: async (restored) => commitOf(filesOf(restored.work), "+"),
+    async land(agentWork) {
+      landed.push(agentWork)
+      const answer = landings.shift()
+      if (answer) return await answer(agentWork)
+      if (agentWork.unlandable) return { kind: "failed", reason: agentWork.unlandable.reason, files: agentWork.unlandable.files, published: [], kept: { gitDir: "/kept", commit: agentWork.work } }
+      directory.files = filesOf(agentWork.work)
+      return { kind: "landed", base: agentWork.work, left: [], published: [] }
+    },
+    release: async () => {},
+  }
+
+  /** One runtime of Flywheel, which a crash ends without a word. */
+  const runtime = () => {
+    const leaving = new AbortController()
+    const sleep = async (ms: number, signal: AbortSignal): Promise<void> => { await abortableSleep(ms > 60_000 ? 60_000 : 1, signal) }
+    const owner = { installation: "here", lane: "installed", projectRoot: root } as const
+    const holds = createMachineHolds({ reader, writer, now, owner })
+    const states = createAgentStates({ owner, reader, writer })
+    const ends = createMachineEnds({ awsOf: () => guarded, holds, signal: leaving.signal, sleep })
+    const share = async () => ({ address: "https://bucket.test/file", sha256: "0".repeat(64), [Symbol.asyncDispose]: async () => {} })
+    const recorder = createLiveRecorder({ projectRoot: root, now, store: { read: () => live, write: async (key, value) => { live.set(key, value) } } })
+    const image = { arn: cloud.arnOf("flywheel-project"), version: "3.0", builtAt: now(), inputs: { setupScript: "", dependencyFiles: "", recipe: "1", commit: "image", head: "head" } }
+    const project: MachineProject = {
+      projectRoot: root, landings: work, turns: createConflictTurns(), holds, ends, states, live: recorder, reader, now, sleep, share,
+      groups: createStartGroups({ landings: work, share, gatherMs: 1, now }),
+      awsOf: () => guarded, imageOf: () => image, bundle: async () => ({ digest: "0123456789abcdef", sha256: "0".repeat(64), bytes: 1, runtime: "1", path: "/bundle" }), sharedToolHost: async () => { throw new Error("the image has this build") },
+      silentMs: 100, skillPackages: () => [], nameOf: async (id) => id, conversationOf: async () => "conversation", judge: () => {}, imageGone: () => {},
+      addressOf: (client, { microvmId }) => async () => {
+        await createMachineToken(client, microvmId, 60)
+        return { url: microvmId, headers: Redacted.make({}) }
+      },
+      writerOf: (sessionId) => createSessionFactWriter({ sessionId, writer }),
+      connection: { openSocket: (address, events) => machineAt(address.url).sockets.openSocket(address, events), timings: { tickMs: 2, reopenMs: 10_000, askMs: 60, askAgainMs: 20, retryMs: 1, longestRetryMs: 2, firstRetryMs: 1 } },
+    }
+    const registry = createBackgroundWorkRegistry({ kind: "chat", enqueueNotification: () => {} })
+    const waits: (string | undefined)[] = []
+    return {
+      project, holds, ends, states, registry, waits,
+      async agent(sessionId = AGENT, options: { readonly over?: boolean } = {}) {
+        const agent = createAgentMachine({ project, sessionId, place: PLACE, workTree: root, state: await states.read(sessionId), onWait: (text) => { waits.push(text) }, ...options })
+        return {
+          ...agent,
+          get failure() { return agent.failure },
+          /** One call that can change files. The machine's id comes back. */
+          write: async (files: string): Promise<string> => await agent.call(sessionId, registry, { writes: true }, async () => {
+            const [id = ""] = running()
+            machineAt(id).files = files
+            return id
+          }),
+          read: async (): Promise<string> => await agent.call(sessionId, registry, {}, async () => machineAt(running()[0] ?? "").files),
+        }
+      },
+      crash: () => { leaving.abort() },
+    }
+  }
+  const running = (): string[] => cloud.machines.filter(({ state }) => state === "RUNNING").map(({ microvmId }) => microvmId)
+
+  return {
+    cloud, clock, directory, landed, landings, captured, answers, identity, live, runtime, running, machineAt, requests,
+    /** AWS ends a machine by itself, and its socket drops. */
+    kill(id: string): void {
+      Object.assign(cloud.machines.find(({ microvmId }) => microvmId === id)!, { state: "TERMINATED" })
+      const { sockets } = machineAt(id)
+      sockets.reach(false)
+      sockets.cut()
+    },
+    close: () => {
+      stop.abort()
+      store.close()
+    },
+  }
+}

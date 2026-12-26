@@ -1,0 +1,236 @@
+/** Brings an agent a machine that has its files: the request, the connection, the tool host of this build, and the files. */
+
+import { randomUUID } from "node:crypto"
+import { Log } from "../../../../../infra/diagnostics/log.js"
+import { awaitWithAbortSignal } from "../../../../../infra/timing/abort.js"
+import type { AsyncEventStateReadSurface } from "../../../../../infra/substrate/store/event-store-types.js"
+import type { SessionFactWriter } from "../../../../session/persistence/session-fact-writer.js"
+import type { AwsClient } from "../../aws/aws-client.js"
+import { isRefusal, type AwsError } from "../../aws/aws-error.js"
+import type { CloudPlace } from "../../aws/identity/identity-store.js"
+import { getMachine, hasEnded, type RunningMachine } from "../../aws/machines.js"
+import type { SharedFile } from "../../aws/shared-file.js"
+import type { MachineConnectionInput, MachineLost } from "../../connection/machine-connection.js"
+import { openMachine, type Machine, type MachineInput } from "../../connection/machine.js"
+import type { ToolHostBundle } from "../../connection/tool-host-bundle.js"
+import type { ConflictTurns } from "../../landing/conflict-turns.js"
+import type { WorkLandings } from "../../landing/work-landings.js"
+import type { MachineStart } from "../files/machine-start.js"
+import type { LiveRecorder } from "../live/live-recorder.js"
+import type { AgentStates } from "./agent-state.js"
+import type { MachineEnds } from "./machine-ends.js"
+import type { MachineHold, MachineHolds } from "./machine-holds.js"
+import { endsInTime, MachineNotStarted, refusesIdentity, requestMachine } from "./request-machine.js"
+import type { createSharedToolHost } from "./shared-tool-host.js"
+import type { ServingImage, StartGroups, StartSource } from "./start-groups.js"
+
+const log = Log.create({ service: "cloud-agents" })
+
+/** How long a machine can stay silent after AWS first said that it runs, until it is ended. While AWS does not answer, no
+ *  time counts, because then the network of this computer can be the cause of the silence. */
+const SILENT_MS = 2 * 60_000
+
+/** What the agents of one project share. */
+export interface MachineProject {
+  readonly projectRoot: string
+  readonly landings: WorkLandings
+  readonly turns: ConflictTurns
+  readonly groups: StartGroups
+  readonly holds: MachineHolds
+  readonly ends: MachineEnds
+  readonly states: AgentStates
+  readonly live: LiveRecorder
+  readonly reader: AsyncEventStateReadSurface
+  awsOf(place: CloudPlace): AwsClient
+  /** The image that serves now. Undefined when the project has none any more. */
+  imageOf(place: CloudPlace): ServingImage | undefined
+  share(image: ServingImage, file: Blob): Promise<SharedFile>
+  /** The tool host of this build. */
+  bundle(): Promise<ToolHostBundle>
+  /** Its address for a machine of `image`, until the caller disposes of it. */
+  sharedToolHost: ReturnType<typeof createSharedToolHost>
+  skillPackages(): readonly string[]
+  /** Where and with what a socket to the machine opens. */
+  addressOf(aws: AwsClient, machine: RunningMachine): MachineConnectionInput["address"]
+  /** The name of a session, for a person. */
+  nameOf(sessionId: string): Promise<string>
+  conversationOf(sessionId: string): Promise<string | undefined>
+  /** A writer that lives as long as the project, for what a machine tells while no run of the session has one. */
+  writerOf(sessionId: string): SessionFactWriter
+  /** Judges the image by what a launch in `workTree` had to bring to it (PI-CLOUD-003). */
+  judge(image: ServingImage, start: MachineStart, workTree: string): void
+  /** AWS does not have the image any more. */
+  imageGone(): void
+  readonly connection?: Pick<MachineInput, "openSocket" | "timings"> | undefined
+  /** `SILENT_MS`, for a test. */
+  readonly silentMs?: number
+  readonly sleep?: ((ms: number, signal: AbortSignal) => Promise<void>) | undefined
+  readonly now: () => number
+}
+
+/** What an agent hears of its machine, also before the machine opened. */
+export interface MachineEvents {
+  readonly lost: (loss: MachineLost, machine: Machine) => void
+  /** No socket to the machine can open, because AWS refuses the identity of this computer. */
+  readonly refused: (error: AwsError, machine: Machine) => void
+}
+
+export interface MachineLauncher {
+  /** `met`: an earlier runtime reached the machine. */
+  connect(hold: MachineHold, running: RunningMachine, met: boolean, events: MachineEvents): Machine
+  /** Requests a machine, while `source` prepares what its image lacks, and settles with what `place` makes of the open
+   *  machine. A start that fails gets one replacement. It releases the source. `used`: the request of the machine that had
+   *  the agent's files. */
+  launch<Placed>(input: {
+    readonly source: Promise<StartSource>
+    readonly place: (machine: Machine, hold: MachineHold, start: MachineStart) => Promise<Placed>
+    readonly events: MachineEvents
+    readonly used: string | undefined
+    readonly onThrottled: (waits: boolean) => void
+    readonly signal: AbortSignal
+  }): Promise<Placed>
+}
+
+export function createMachineLauncher({ project, sessionId, place: at, workTree, ends, signal }: {
+  readonly project: MachineProject
+  readonly sessionId: string
+  readonly place: CloudPlace
+  readonly workTree: string
+  readonly ends: Pick<MachineEnds, "end" | "confirmed">
+  readonly signal: AbortSignal
+}): MachineLauncher {
+  const { holds, live } = project
+  const aws = project.awsOf(at)
+
+  const connect: MachineLauncher["connect"] = (hold, running, met, { lost, refused }) => {
+    const { microvmId } = running
+    /** The silence so far when AWS first said that the machine runs. */
+    let answered: number | undefined
+    const address = project.addressOf(aws, running)
+    const failed = (error: unknown): never => {
+      answered = undefined
+      if (refusesIdentity(error)) refused(error, machine)
+      throw error
+    }
+    const machine: Machine = openMachine({
+      ...project.connection,
+      machine: microvmId, met,
+      // A name serves one connection, because the tool host refuses a runtime that another one replaced.
+      runtime: randomUUID(),
+      projectRoot: project.projectRoot, workTree, skillPackages: project.skillPackages(),
+      address: async () => await address().catch(failed),
+      async lives(silentMs) {
+        const found = await getMachine(aws, microvmId).catch(failed)
+        if (found === undefined || hasEnded(found)) return false
+        // A shorter silence than before is another one.
+        if (answered === undefined || silentMs < answered) answered = silentMs
+        if (found.state !== "RUNNING" || silentMs - answered < (project.silentMs ?? SILENT_MS)) return true
+        log.warn("cloud machine runs and does not answer, so it ends", { sessionId, machine: microvmId, silentMs })
+        await ends.end(hold, "silent")
+        await ends.confirmed(hold, refusesIdentity).catch(failed)
+        return signal.aborted
+      },
+      lost: (loss) => { lost(loss, machine) },
+    })
+    return machine
+  }
+
+  /** The request without an answer that a crash left, which is repeated. It settles once each other machine of the agent
+   *  ended, also one whose end an earlier use of the agent left under way (ARCH-RUNTIME-099). */
+  async function openRequest(image: ServingImage, used: string | undefined, stop: AbortSignal): Promise<MachineHold | undefined> {
+    const all = await holds.of(sessionId)
+    const repeated = all.find(({ imageArn, imageVersion, clientToken, ending }) => !ending && imageArn === image.arn && imageVersion === image.version && clientToken !== used)
+    await Promise.all(all.filter((hold) => hold !== repeated).map(async (hold) => {
+      await ends.end(hold, "replaced")
+      if (!await endsInTime({ ends, sessionId, signal: stop, ...(project.sleep ? { sleep: project.sleep } : {}) }, hold)) throw new MachineNotStarted(new Error("AWS did not confirm the end of the agent's earlier machine."))
+    }))
+    return repeated
+  }
+
+  return {
+    connect,
+    async launch({ source, place, events, used, onThrottled, signal: left }) {
+      const begun = performance.now()
+      const times: { [step: string]: number } = {}
+      const step = (name: string): void => { times[name] ??= Math.round(performance.now() - begun) }
+      // The request goes on while the files are read. A failure of the files ends it, and so does a refused identity, without
+      // which the machine cannot be reached again.
+      const failure = new AbortController()
+      const stop = AbortSignal.any([signal, left, failure.signal])
+      try {
+        const image = project.imageOf(at)
+        if (image === undefined) throw new Error("The project has no machine image any more. Set up cloud agents again.")
+        source.then(async ({ start }) => { await start(image) }).then(() => { step("filesReady") }, (error: unknown) => { failure.abort(error) })
+        const agent = await project.nameOf(sessionId)
+        const held = await openRequest(image, used, stop)
+        let token = ""
+        const show = ({ clientToken, machineId, requestedAtMs }: MachineHold): void => {
+          token = clientToken
+          live.add(clientToken, { agent, region: at.region, id: machineId, startedAt: requestedAtMs }, "starting")
+        }
+        if (held) show(held)
+        /** The hold that names a machine, which the connection of that machine ends when it stays silent. */
+        let named: MachineHold | undefined
+        let placed: { readonly value: Awaited<ReturnType<typeof place>> } | undefined
+        const { hold } = await requestMachine<Machine>({
+          aws, sessionId, image, ends, held, signal: stop, ...(project.sleep ? { sleep: project.sleep } : {}),
+          onThrottled(waits) {
+            live.change(token, { detail: waits ? "Waiting for AWS" : undefined })
+            onThrottled(waits)
+          },
+          holds: {
+            async write(request) {
+              const written = await holds.write(request)
+              show(written)
+              return written
+            },
+            async name(request, id) {
+              step("answered")
+              named = await holds.name(request, id)
+              return named
+            },
+            drop: holds.drop,
+          },
+          async open(running, opening) {
+            if (named === undefined) throw new Error("The machine has no hold.")
+            const machine = connect(named, running, false, { ...events, refused(error, refusing) {
+              failure.abort(error)
+              events.refused(error, refusing)
+            } })
+            try {
+              const { build } = await awaitWithAbortSignal(machine.opened, opening)
+              step("opened")
+              const bundle = await project.bundle()
+              if (build !== bundle.digest) {
+                await using shared = await project.sharedToolHost(image)
+                await awaitWithAbortSignal(machine.replaceToolHost(shared.address, bundle), opening)
+                step("toolHost")
+              }
+              return machine
+            } catch (error) {
+              machine.close()
+              throw error
+            }
+          },
+          async prepare({ hold: request, opened: machine }) {
+            try {
+              placed = { value: await place(machine, request, await (await source).start(image)) }
+              step("files")
+            } catch (error) {
+              machine.close()
+              throw error
+            }
+          },
+        })
+        if (placed === undefined) throw new Error("The machine opened without its files.")
+        log.info("cloud machine ready", { sessionId, machine: hold.machineId, repeated: held !== undefined, ...times })
+        return placed.value
+      } catch (error) {
+        if (isRefusal(error instanceof Error && error.cause !== undefined ? error.cause : error, "ResourceNotFoundException")) project.imageGone()
+        throw failure.signal.aborted ? failure.signal.reason : error
+      } finally {
+        await source.then(({ release }) => release(), () => {})
+      }
+    },
+  }
+}

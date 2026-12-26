@@ -62,9 +62,9 @@ describe("module composition identity", () => {
   })
 
   test("at most one enabled module gives agents another execution environment", () => {
-    const two = SHIPPED_MODULES.map((module): FirstPartyModule => module.id !== "context-view" && module.id !== "github-status" ? module
-      : { ...module, contributions: [...module.contributions ?? [], { domain: "executionEnvironments", id: module.id, value: { open: async () => undefined } }] })
-    expect(() => composeFirstPartyModules(two)).toThrow(/Several modules contribute execution environments: (context-view, github-status|github-status, context-view)/)
+    const two = SHIPPED_MODULES.map((module): FirstPartyModule => module.id !== "context-view" ? module
+      : { ...module, contributions: [...module.contributions ?? [], { domain: "executionEnvironments", id: module.id, value: { open: async () => undefined, serve: () => ({ dispose: async () => {} }) } }] })
+    expect(() => composeFirstPartyModules(two)).toThrow(/Several modules contribute execution environments: (context-view, cloud-agents|cloud-agents, context-view)/)
     expect(composeFirstPartyModules(two, ["context-view"]).contributions.filter(({ domain }) => domain === "executionEnvironments")).toHaveLength(1)
   })
 

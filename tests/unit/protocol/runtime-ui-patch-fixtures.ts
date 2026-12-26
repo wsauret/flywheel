@@ -1,3 +1,4 @@
+import { runningView } from "../../fixtures/cloud-agents.js"
 import type { RuntimeSessionCursorIdentity, RuntimeUiPatch, RuntimeUiPatchPayload } from "../../../src/protocol/runtime/runtime-ui-protocol-types.js"
 import { sideQuestionCursor, sideQuestionRequestCursor, type SideQuestionView } from "../../../src/protocol/modules/side-question.js"
 
@@ -48,7 +49,7 @@ function workflowPatch<const P extends RuntimeUiPatchPayload>(payload: P, domain
 function sessionPatch<const P extends RuntimeUiPatchPayload>(payload: P, domain: RuntimeSessionCursorIdentity["domain"]): RuntimeUiPatch & { readonly payload: P } {
   return { cursor: { scope: "session", domain, sessionId: "session-1" }, position: 17, prevPosition: 11, payload }
 }
-function workspacePatch<const P extends RuntimeUiPatchPayload>(payload: P, domain: "runtime" | "auth" | "commands" | "updates" | "modules" | "config" | "gitAiAttribution" | "git" | "commandUsage" | "waitingSessions" | "unreadChats" | "chat_default" | "executor" | "service" | "settlement" | "definitionStaleness" | "mcp" | "papercuts" | "project_notifications" | "remote" | "github_status" | "reclaim_storage"): RuntimeUiPatch & { readonly payload: P } {
+function workspacePatch<const P extends RuntimeUiPatchPayload>(payload: P, domain: "runtime" | "auth" | "commands" | "updates" | "modules" | "config" | "gitAiAttribution" | "git" | "commandUsage" | "waitingSessions" | "unreadChats" | "chat_default" | "executor" | "service" | "settlement" | "definitionStaleness" | "mcp" | "papercuts" | "project_notifications" | "remote" | "github_status" | "reclaim_storage" | "cloud_agents"): RuntimeUiPatch & { readonly payload: P } {
   return { cursor: { scope: "workspace", domain }, position: 17, prevPosition: 11, payload }
 }
 
@@ -99,6 +100,7 @@ export const RUNTIME_UI_PATCH_FIXTURES = {
   "project_notifications.dismissed": workspacePatch({ kind: "project_notifications.dismissed", sourceId: "fixture", episodeId: "episode-1", dismissedAt: 2 }, "project_notifications"),
   "github_status.changed": workspacePatch({ kind: "github_status.changed", status: { directories: { "/repo": { branch: "feature", reading: { kind: "commit", pullRequest: null, checks: { state: "running", count: 1, total: 2 } } } } } }, "github_status"),
   "reclaim_storage.changed": workspacePatch({ kind: "reclaim_storage.changed", storage: { usage: { storeBytes: 2048, reclaimableBytes: 1024 }, lastReclaim: null } }, "reclaim_storage"),
+  "cloud_agents.changed": workspacePatch({ kind: "cloud_agents.changed", cloudAgents: runningView }, "cloud_agents"),
   "remote.changed": workspacePatch({ kind: "remote.changed", remote }, "remote"),
   "side-question.changed": {
     cursor: sideQuestionCursor("session-1"), position: 17, prevPosition: 11,

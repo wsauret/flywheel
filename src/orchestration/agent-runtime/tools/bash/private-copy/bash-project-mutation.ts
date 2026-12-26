@@ -13,21 +13,20 @@
  * copy's home when it took the copy (ARCH-RUNTIME-033).
  */
 
-import { lstatSync, readdirSync, realpathSync, rmdirSync } from "node:fs";
-import { randomUUID } from "node:crypto";
+import { realpathSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
 import { PersistenceWriteRefused } from "../../../../../infra/substrate/store/event-store-types.js";
 import { join, sep } from "node:path";
-import type { ContainedFileMetadata } from "../../../../../infra/platform/files/descriptor-directory/descriptor-directory-contract.js";
 import { DebugLog } from "../../../../../infra/diagnostics/debug-log.js";
 import { errorMessage } from "../../../../../infra/diagnostics/error-message.js";
 import { Log } from "../../../../../infra/diagnostics/log.js";
 import { buildMutationBytesEvidence, createMutationDiffBudget, undiffedFileEvidence, type MutationDiffBudget, type MutationEvidenceEntry } from "../../../../../infra/substrate/file-mutations/mutation-evidence.js";
+import { uniqueId } from "../../../../../infra/substrate/facts/unique-id.js";
 import { MUTATION_EVIDENCE_BUDGET } from "../../../../../infra/substrate/file-mutations/mutation-evidence-schema.js";
 import { formatConflictMarkers, formatFileSamples, formatNotAppliedFiles, summarizeFileSamples, summarizeNotAppliedFiles, type NotAppliedFile } from "../../../../../infra/substrate/file-mutations/not-applied-files.js";
 import { ownedCommandRunner, type OwnedCommandRunner } from "../../../../../infra/owned-command.js";
-import type { FileEditAuthority, FileEditPublication, FileEditPublicationOutcome, PlannedFileEdit } from "../../file-edits/file-edit-operation.js";
-import { RetainedFileEditAuthority } from "../../file-edits/retained-file-edit-host.js";
+import type { FileEditPublication } from "../../file-edits/file-edit-operation.js";
+import { describeStop, publishProjectChanges, removeEmptyDirectories, type ProjectChange, type PublishProjectChanges, type StoppedPublication } from "../../file-edits/project-changes.js";
 import { readCopyRepositoryState } from "./bash-copy-repository-state.js";
 import { rebaseChange, type RebaseContext } from "./bash-copy-rebase.js";
 import { deniedWriteNote, guardedArgv, hostMutationGuard, type MutationGuardKind } from "./bash-mutation-guard.js";
@@ -37,7 +36,7 @@ import type { ObservedSessionChange, SessionFolderSnapshot } from "./bash-sessio
 import type { RuntimePlatform } from "../bash-script.js";
 import { detectCopyChanges, inspectPrivateCopyTopology, NoContainingWorkTreeError, pathInCopy, readPrivateProjectCopy, rewriteProjectRoot, takePrivateProjectCopy, type CopyRefresh, type LandableCopy, type LandableCopyRead, type PrivateProjectCopy } from "./bash-private-copy.js";
 import type { CopyRelease, LaunchStamp, PrivateCopyPool } from "./bash-private-copy-pool.js";
-import type { CopyChange, RemovedDirectory, ScannedChanges, UnsupportedChange } from "./bash-private-copy-tree.js";
+import type { RemovedDirectory, ScannedChanges, UnsupportedChange } from "./bash-private-copy-tree.js";
 import { boundedMutationReport, publicationEvidence, publishToolFileEditOutcome, settledMutationEvidence } from "../../edit/file-edit-tool-adapter.js";
 import { publishFileMutationAttribution } from "../../edit/file-mutation-artifact.js";
 import type { ShellEnvironment } from "../shell-environment.js";
@@ -50,12 +49,6 @@ const log = Log.create({ service: "agent-bash" });
 /** Concurrent writers are the premise of a rebase, so a file that changes again during its publication is merged
  *  again; past this many merges it is reported as not applied instead. */
 const MAX_REBASES = 3;
-
-/** The most files one publication admits. Each admitted file retains its parent directory's descriptor until its
- *  publication settles, and Darwin's posix_spawn refuses every launch while this process holds a descriptor numbered
- *  at or above OPEN_MAX (10240). A command such as a package install writes tens of thousands of files, so landing
- *  them in one publication stopped every process launch of the executor until the landing ended. */
-const PUBLICATION_WINDOW = 256;
 
 /** What a landing reads of the tool call that ran its command: the session
  *  and call its changes publish under, and where the read ledger and Git AI
@@ -347,8 +340,8 @@ async function mergeSessionEvidence(context: Pick<MutationLandingContext, "sessi
           continue;
         }
         const file = change.kind === "identified"
-          ? undiffedFileEvidence({ ...change, mutationId: randomUUID() })
-          : await buildMutationBytesEvidence({ ...change, mutationId: randomUUID() }, stage, diffBudget);
+          ? undiffedFileEvidence({ ...change, mutationId: uniqueId() })
+          : await buildMutationBytesEvidence({ ...change, mutationId: uniqueId() }, stage, diffBudget);
         if (file) entries.push({ kind: "applied", file });
       }
     }
@@ -381,9 +374,6 @@ function emptyFilesSummary(status: string): FilesSummary {
 /** Every publication round of one landing spends the same diff budget. */
 type PublicationContext = MutationLandingContext & { readonly signal: AbortSignal; readonly diffBudget: MutationDiffBudget };
 
-/** A publication that stopped at one file for another cause than an interrupt. */
-type StoppedPublication = Exclude<FileEditPublicationOutcome<PlannedFileEdit>, { readonly status: "completed" } | { readonly reason: "cancelled" }>;
-
 /** Lands what the command changed in its copy, as `scan` found it (see `detectCopyChanges`). */
 async function publishCopyChanges(context: PublicationContext, copy: LandableCopy, runGit: OwnedCommandRunner, scan: { readonly scanned: ScannedChanges } | { readonly failure: unknown }): Promise<{ readonly landing: ProjectMutationLanding; readonly summary: FilesSummary; readonly entries: readonly MutationEvidenceEntry[] }> {
   if (!("scanned" in scan)) {
@@ -411,8 +401,9 @@ async function publishCopyChanges(context: PublicationContext, copy: LandableCop
   const notApplied: NotAppliedFile[] = [];
   const present: string[] = [];
   let stop: StoppedPublication | undefined;
+  const publish: PublishProjectChanges["publish"] = operation => publishToolFileEditOutcome({ ...context, executionCwd: copy.realRoot }, operation);
   let failure: unknown;
-  // The first round publishes every change, PUBLICATION_WINDOW files at a time. A file the project changed since
+  // The first round publishes every change. A file the project changed since
   // the copy was taken comes back as a conflict, is merged with the project's
   // current file, and publishes in the next round; a file that changes again
   // meanwhile is merged again, at most MAX_REBASES times. A file that stopped
@@ -422,20 +413,16 @@ async function publishCopyChanges(context: PublicationContext, copy: LandableCop
   try {
     let pending = changes;
     for (let rebases = 0; pending.length > 0; rebases++) {
-      const conflicts: string[] = [];
-      for (let start = 0; start < pending.length && !stop && !interrupted(); start += PUBLICATION_WINDOW) {
-        const outcome = await publishChanges(context, copy, pending.slice(start, start + PUBLICATION_WINDOW), merges);
-        applied.push(...outcome.committedPrefix);
-        if (outcome.status === "uncertain" && outcome.settlement === "committed") applied.push(outcome.current);
-        if (outcome.status === "completed") conflicts.push(...outcome.conflicts);
-        else if (!(outcome.status === "not_applied" && outcome.reason === "cancelled")) stop = outcome;
-      }
-      if (stop || interrupted()) break;
+      const { applied: landed, conflicts, end } = await publishProjectChanges({ root: copy.realRoot, changes: pending, signal: context.signal, conflictMarkers: merges, publish });
+      applied.push(...landed);
+      if (end.kind === "failed") throw end.error;
+      if (end.kind === "stopped") stop = end.at;
+      if (end.kind !== "completed") break;
       if (rebases === MAX_REBASES) {
         notApplied.push(...conflicts.map(path => ({ path, reason: "it changed again after each merge" })));
         break;
       }
-      const next: CopyChange[] = [];
+      const next: ProjectChange[] = [];
       for (const path of conflicts) {
         const change = commandChanges.get(path)!; // SAFETY: conflicts name only published paths, each a key of commandChanges.
         const rebased = await rebaseChange(change, rebase).catch((error: unknown) => {
@@ -462,7 +449,7 @@ async function publishCopyChanges(context: PublicationContext, copy: LandableCop
     // A managed command lands after its tool call settled, so the landing, not the call, offers the settled files.
     publishFileMutationAttribution(context);
   }
-  removeEmptiedDirectories(copy.realRoot, scan.scanned.removedDirectories);
+  removeEmptyDirectories(copy.realRoot, scan.scanned.removedDirectories.map(({ path }) => path), true);
   const appliedPaths = applied.map(publication => publication.plan.admitted.path);
   const rebased = appliedPaths.filter(path => merges.get(path) === false);
   const conflictMarkers = appliedPaths.filter(path => merges.get(path) === true);
@@ -489,7 +476,7 @@ async function publishCopyChanges(context: PublicationContext, copy: LandableCop
     ...(notApplied.length > 0 ? [`${formatNotAppliedFiles(refusalSummary)}. ${cut ? "The command was interrupted while its changes were being applied, so the remaining changes were discarded." : "Make these changes again against the current files if they are still necessary."}`] : []),
     ...unsupportedLine,
     ...(failure === undefined ? [] : [`${applied.length > 0 ? "Publication stopped" : "No project file changes were applied"}: ${errorMessage(failure)}`]),
-    ...(stop ? [`Publication stopped: ${stoppedState(stop)}`] : []),
+    ...(stop ? [`Publication stopped: ${describeStop(stop)}`] : []),
     ...((failure !== undefined || stop) && untouched.length > 0 ? [`Not applied: ${formatFileSamples(summarizeFileSamples(untouched))}`] : []),
   ];
   const landing: ProjectMutationLanding = {
@@ -497,28 +484,6 @@ async function publishCopyChanges(context: PublicationContext, copy: LandableCop
     ...(notApplied.length > 0 ? { notAppliedSummary: refusalSummary } : {}),
   };
   return { landing, summary, entries };
-}
-
-/** Removes each directory the command removed once publication emptied it. Only an empty
- *  directory is removed, never a file, so a directory that still holds a file, such as one a
- *  concurrent writer created or one whose deletion was not applied, stays as it is. A link is
- *  never followed, at the directory, at any directory above it, or below it, so no directory
- *  outside the project is removed. */
-function removeEmptiedDirectories(realRoot: string, directories: readonly RemovedDirectory[]): void {
-  const prune = (directory: string): void => {
-    try {
-      // Dirent kinds come from lstat, so a link below the directory is not entered.
-      for (const entry of readdirSync(directory, { withFileTypes: true })) if (entry.isDirectory()) prune(join(directory, entry.name));
-      rmdirSync(directory);
-    } catch {
-      // A directory that is not empty or not readable stays; nothing else depends on its removal.
-    }
-  };
-  const realDirectory = (path: string): boolean => lstatSync(path, { throwIfNoEntry: false })?.isDirectory() === true;
-  for (const { path } of directories) {
-    const parts = path.split(sep);
-    if (parts.every((_, index) => realDirectory(join(realRoot, ...parts.slice(0, index + 1))))) prune(join(realRoot, path));
-  }
 }
 
 /** The report lines that name each removed directory, at most four. */
@@ -529,43 +494,11 @@ function removedDirectoryLines(directories: readonly RemovedDirectory[]): string
   ];
 }
 
-/** Publishes one round of changes, each expected to find the real file in the state it names. */
-async function publishChanges(context: PublicationContext, copy: Pick<LandableCopy, "realRoot">, changes: readonly CopyChange[], merges: ReadonlyMap<string, boolean>): Promise<FileEditPublicationOutcome<PlannedFileEdit>> {
-  const byPath = new Map(changes.map(change => [change.path, change]));
-  return publishToolFileEditOutcome({ ...context, executionCwd: copy.realRoot }, {
-    paths: changes.map(change => change.path),
-    expected: new Map(changes.map(change => [change.path, change.expected])),
-    // No link below the project root is followed, so no publication lands outside it; the bytes are exact at any size.
-    admit: resolvedPath => RetainedFileEditAuthority.admitWritable(resolvedPath, copy.realRoot, Number.POSITIVE_INFINITY),
-    plan: admitted => admitted.map(entry => ({ ...plannedEdit(entry, byPath.get(entry.path)!), conflictMarkers: merges.get(entry.path) ?? false })), // SAFETY: the publisher admits only the paths listed above, each a key of byPath.
-  });
-}
-
-function plannedEdit(admitted: PlannedFileEdit["admitted"], change: CopyChange): PlannedFileEdit {
-  const metadata = change.after === undefined ? undefined : publicationMetadata(admitted.authority, change.mode);
-  return { admitted, after: change.after, ...(metadata ? { metadata } : {}) };
-}
-
-/** A file the command created carries the copy's POSIX permission bits, so a script it made executable stays
- *  executable. An existing file keeps its own, as every publication does, also when the command's file was merged
- *  into one the project created meanwhile. */
-function publicationMetadata(authority: FileEditAuthority, mode: number | undefined): ContainedFileMetadata | undefined {
-  if (authority.admittedFile) return undefined;
-  return process.platform !== "win32" && mode !== undefined ? { kind: "posix", mode } : authority.defaultPublicationMetadata();
-}
-
 /** The publisher lands regular file contents only; the agent can make these changes again without `mutates`. */
 function unsupportedLines(unsupported: readonly UnsupportedChange[]): string[] {
   if (unsupported.length === 0) return [];
   const sample = summarizeNotAppliedFiles(unsupported.map(change => ({ path: change.path, reason: change.reason })));
   return [`Not applied, because only the contents of regular files land in the project: ${formatFileSamples({ total: sample.total, samples: sample.samples.map(change => `${change.path} (${change.reason})`) })}. Make these changes again without mutates.`];
-}
-
-/** The publisher stops at the first item it cannot settle, and states what became of it. */
-function stoppedState(outcome: StoppedPublication): string {
-  const path = outcome.current.plan.admitted.path;
-  if (outcome.status === "not_applied") return `${path} was not applied: ${errorMessage(outcome.error)}`;
-  return outcome.publication === "unknown" ? `${path} may have changed: ${errorMessage(outcome.error)}` : `${path} was applied, but ${outcome.settlement === "pending" ? "it is not durably recorded" : "its result could not be observed"}: ${errorMessage(outcome.error)}`;
 }
 
 interface MutationSummary {

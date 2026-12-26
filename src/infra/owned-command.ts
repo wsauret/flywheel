@@ -36,6 +36,8 @@ export interface OwnedCommandOptions extends Omit<OwnedLaunchOptions, "stdin"> {
    *  that reads its input, such as a clipboard writer, gets it this way instead
    *  of through a shell redirect. */
   readonly stdin?: string
+  /** The input of a command that reads bytes, not text, in place of `stdin`. */
+  readonly stdinBytes?: Uint8Array
   /** Ends the container when the caller's own work is cancelled. An aborted
    *  signal refuses the launch; an abort after it ends the container, and the
    *  call still reports the command once it has settled. Cancellation is not a
@@ -178,7 +180,8 @@ async function startOwned(
 
   // Closed rather than left open, so a command that reads stdin sees
   // end-of-file instead of waiting for input nobody will send.
-  if (options.stdin !== undefined) owned.stdin?.write(options.stdin)
+  const input = options.stdinBytes ?? options.stdin
+  if (input !== undefined) owned.stdin?.write(input)
   owned.stdin?.end()
 
   let expired = false

@@ -30,10 +30,17 @@ export function activityChunks(activity: ToolPresentation, theme: AgentLineTheme
   return [stFg(theme.chatCodeType)(activity.name), stFg(theme.text)(activity.detail === "" ? "" : ` ${activity.detail}`)]
 }
 
+/** The word for where an agent's tools run, before what the agent does. */
+export function environmentChunks(environment: string | undefined, theme: Pick<AgentLineTheme, "textMuted">): TextChunk[] {
+  return environment === undefined ? [] : [stFg(theme.textMuted)(`${environment} · `)]
+}
+
 export function detailChunks(detail: WorkflowAgentDetail | undefined, theme: AgentLineTheme): TextChunk[] {
   if (detail === undefined) return []
-  if (detail.kind === "activity") return activityChunks({ name: detail.tool, detail: detail.text }, theme)
-  return [stFg(detail.kind === "reason" ? theme.error : theme.textMuted)(detail.text)]
+  return [
+    ...environmentChunks(detail.environment, theme),
+    ...(detail.kind === "activity" ? activityChunks({ name: detail.tool, detail: detail.text }, theme) : [stFg(detail.kind === "reason" ? theme.error : theme.textMuted)(detail.text)]),
+  ]
 }
 
 /** A phase or agent identity, with emphasis for running and parked work. */
@@ -52,7 +59,7 @@ export function head(state: WorkflowAgentState, role: "phaseName" | "agentName",
 export function subagentLineChunks(line: SubagentLine, width: number, theme: AgentLineTheme): TextChunk[] {
   const color = line.state === "partial" ? theme.warning : agentStateColor(line.state, theme)
   const detail = line.detail?.kind === "state" && line.tone === "warning"
-    ? [stFg(theme.warning)(line.detail.text)]
+    ? [...environmentChunks(line.detail.environment, theme), stFg(theme.warning)(line.detail.text)]
     : line.state === "skipped" && line.detail !== undefined ? [stFg(theme.textMuted)(line.detail.text)] : detailChunks(line.detail, theme)
   return fitChunks([
     stFg(theme.borderSubtle)("└ "),

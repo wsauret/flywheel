@@ -1,0 +1,132 @@
+/** The holds of a project's cloud machines: one in-flight cell of the agent's session for each machine
+ *  (ARCH-RUNTIME-101, ARCH-SUBSTRATE-024). */
+
+import { randomUUID } from "node:crypto"
+import { isDeepStrictEqual } from "node:util"
+import { Option, Schema } from "effect"
+import { Log } from "../../../../../infra/diagnostics/log.js"
+import type { ServeLane } from "../../../../../infra/platform/cli-subprocess.js"
+import type { AsyncEventStateReadSurface, AsyncEventWriter, InFlightRecord } from "../../../../../infra/substrate/store/event-store-types.js"
+import type { AwsClient } from "../../aws/aws-client.js"
+import { runMachine, type MachineClaim, type RunningMachine } from "../../aws/machines.js"
+import { IDLE, LONGEST_LIFE_MS } from "../machine-limits.js"
+
+const log = Log.create({ service: "cloud-agents" })
+
+export const HOLD_IN_FLIGHT_KIND = "cloud-machine.hold"
+
+/** Who wrote a cell. A copied project has another root or installation, so the cells that came with it are not its own. */
+export const OwnerSchema = Schema.Struct({ installation: Schema.String, lane: Schema.String, projectRoot: Schema.String })
+
+const HoldSchema = Schema.Struct({
+  version: Schema.Literal(1),
+  owner: OwnerSchema,
+  /** The image that the request names, whose ARN holds the account and the region. */
+  imageArn: Schema.String,
+  imageVersion: Schema.String,
+  requestedAtMs: Schema.Number,
+  /** Absent until AWS's answer to the request is recorded. */
+  machineId: Schema.optionalKey(Schema.String),
+  /** No agent uses the machine any more, and AWS did not confirm its end yet. */
+  ending: Schema.optionalKey(Schema.Literal(true)),
+})
+const decodeHold = Schema.decodeUnknownOption(HoldSchema, { onExcessProperty: "error" })
+
+export interface MachineHold extends Omit<typeof HoldSchema.Type, "version" | "owner"> {
+  readonly sessionId: string
+  /** Names the request at AWS, which answers a repeated one with the same machine. */
+  readonly clientToken: string
+}
+
+/** Whose holds and agents a runtime serves. */
+export interface HoldOwner {
+  /** Read at each use, because the first setup of a lane can make it after the project opened. Undefined before. */
+  readonly installation: string | undefined
+  readonly lane: ServeLane
+  readonly projectRoot: string
+}
+
+/** The owner as a cell states it.
+ *  @throws {Error} Without an installation, because no later runtime would know the cell as its own. */
+export function ownerCell({ installation, lane, projectRoot }: HoldOwner): typeof OwnerSchema.Type {
+  if (installation === undefined) throw new Error("Cloud agents are not set up on this computer. Set up cloud agents again.")
+  return { installation, lane, projectRoot }
+}
+
+export const isOwn = (cell: typeof OwnerSchema.Type, { installation, lane, projectRoot }: HoldOwner): boolean => isDeepStrictEqual(cell, { installation, lane, projectRoot })
+
+export interface MachineHolds {
+  /** Settles once the hold is durable. Only then may the caller request the machine. */
+  write(request: Pick<MachineHold, "sessionId" | "imageArn" | "imageVersion">): Promise<MachineHold>
+  /** Records the machine that AWS answered. */
+  name(hold: MachineHold, machineId: string): Promise<MachineHold>
+  /** Records that the machine must end. Whoever finds this hold later ends it. */
+  ending(hold: MachineHold): Promise<MachineHold>
+  /** Forgets a machine that ended, or a request that AWS refused. */
+  drop(hold: MachineHold): Promise<void>
+  of(sessionId: string): Promise<readonly MachineHold[]>
+  /** Every hold of this owner. It drops the holds that came with a copy of another project. */
+  all(): Promise<readonly MachineHold[]>
+  /** What the sweep must spare. A hold that this release cannot read claims a machine that nobody can name. */
+  claims(): Promise<readonly MachineClaim[]>
+}
+
+export function createMachineHolds({ reader, writer, owner, now = Date.now }: {
+  readonly reader: Pick<AsyncEventStateReadSurface, "readInFlight" | "sessionsWithInFlight">
+  readonly writer: Pick<AsyncEventWriter, "putInFlight" | "dropInFlight">
+  readonly owner: HoldOwner
+  readonly now?: () => number
+}): MachineHolds {
+  const put = async (hold: MachineHold): Promise<MachineHold> => {
+    const { sessionId, clientToken, ...cell } = hold
+    await writer.putInFlight(sessionId, HOLD_IN_FLIGHT_KIND, clientToken, { version: 1, owner: ownerCell(owner), ...cell })
+    return hold
+  }
+  const drop = (sessionId: string, clientToken: string): Promise<void> => writer.dropInFlight(sessionId, HOLD_IN_FLIGHT_KIND, clientToken)
+
+  /** The hold of a cell, `foreign` for one of another owner, or undefined for a form that this release does not know. */
+  const read = (sessionId: string, { key, payload }: InFlightRecord): MachineHold | "foreign" | undefined => {
+    const cell = Option.getOrUndefined(decodeHold(payload))
+    if (cell === undefined) return undefined
+    const { version: _version, owner: of, ...hold } = cell
+    return isOwn(of, owner) ? { ...hold, sessionId, clientToken: key } : "foreign"
+  }
+
+  const readAll = async (sessionIds: readonly string[]) => {
+    const holds: MachineHold[] = []
+    let foreign = 0
+    let unreadable = 0
+    for (const sessionId of sessionIds) {
+      for (const cell of await reader.readInFlight(sessionId, HOLD_IN_FLIGHT_KIND)) {
+        const hold = read(sessionId, cell)
+        if (hold === undefined) unreadable += 1
+        else if (hold !== "foreign") holds.push(hold)
+        else {
+          foreign += 1
+          await drop(sessionId, cell.key)
+        }
+      }
+    }
+    if (foreign > 0) log.info("holds of cloud machines that came with a copied project were dropped", { holds: foreign })
+    if (unreadable > 0) log.warn("holds of cloud machines have a form that this release cannot read; they are left in place", { holds: unreadable })
+    return { holds, unreadable }
+  }
+  const everywhere = async () => await readAll(await reader.sessionsWithInFlight(HOLD_IN_FLIGHT_KIND))
+
+  return {
+    write: (request) => put({ ...request, clientToken: randomUUID(), requestedAtMs: now() }),
+    name: (hold, machineId) => put({ ...hold, machineId }),
+    ending: (hold) => put({ ...hold, ending: true }),
+    drop: ({ sessionId, clientToken }) => drop(sessionId, clientToken),
+    of: async (sessionId) => (await readAll([sessionId])).holds,
+    all: async () => (await everywhere()).holds,
+    async claims() {
+      const { holds, unreadable } = await everywhere()
+      return [...holds.map(({ machineId }): MachineClaim => machineId === undefined ? {} : { machineId }), ...unreadable > 0 ? [{}] : []]
+    },
+  }
+}
+
+/** Requests the machine that a hold names. A repeated request answers the same machine again. */
+export const runHeld = (aws: AwsClient, { imageArn, imageVersion, clientToken }: MachineHold): Promise<RunningMachine> =>
+  runMachine(aws, { imageArn, imageVersion, clientToken, maximumSeconds: LONGEST_LIFE_MS / 1_000, idle: IDLE })

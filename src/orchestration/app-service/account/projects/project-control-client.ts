@@ -686,7 +686,7 @@ export function createProjectControlClient(options: ProjectControlClientOptions)
       if (command.type === "chat.presence") places.changed()
       return answer
     }
-    if (options.accountModules?.owns(command)) return options.accountModules.mutate(command)
+    if (options.accountModules?.owns(command)) return options.accountModules.mutate(command, connection)
     if (command.type === "settings.set_update_auto_install") return settingsWriteResult(await options.updates.setAutoInstall(command.expected, command.value))
     if (command.type === "service.restart") return options.service.restart()
     if (command.type === "font.install") return options.service.installFont()
@@ -743,10 +743,9 @@ export function createProjectControlClient(options: ProjectControlClientOptions)
     query,
     dispatch,
     disconnect: (connection) => {
-      holds.drop(connection)
-      details.drop(connection)
-      backgroundFollows.drop(connection)
+      for (const owner of [holds, details, backgroundFollows]) owner.drop(connection)
       unreadChats.disconnect(connection)
+      options.accountModules?.disconnect(connection)
       places.changed()
     },
     places,

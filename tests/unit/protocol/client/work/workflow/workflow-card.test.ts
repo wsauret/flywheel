@@ -117,6 +117,17 @@ describe("the workflow card", () => {
     expect(single).not.toHaveProperty("activity")
   })
 
+  it("marks an agent whose tools run elsewhere with one word while it runs, on an agent and on a phase of one agent", () => {
+    const elsewhere: WorkflowAgentLive = { attemptId: "lanes:1:probe-1", sessionId: "probe-session", duration: 0, revision: 1, activity: { name: "Read", detail: "parser.ts" }, environmentLabel: "cloud" }
+    const agent = (status: Status, live = elsewhere) => workflowCardLines(fanout(FANOUT.lanes), { status, live: [live] }).find((line) => line.kind === "agent" && line.agentNodeId === "lanes:1:probe")
+    expect(agent("active")).toMatchObject({ detail: { kind: "activity", tool: "Read", text: "parser.ts", environment: "cloud" } })
+    expect(agent("interrupted")).not.toHaveProperty("detail.environment")
+    const { environmentLabel: _label, ...atHome } = elsewhere
+    expect(agent("active", atHome)).not.toHaveProperty("detail.environment")
+    const single = workflowCardLines(fanout(FANOUT.scout), { status: "active", live: [{ ...elsewhere, attemptId: "scout-1" }] }).find((line) => line.kind === "phase")
+    expect(single).toMatchObject({ environment: "cloud", activity: { name: "Read", detail: "parser.ts" } })
+  })
+
   it("keeps the full-size parallel phase's settled count instead of its join", () => {
     const outline = workflowOutline(fanoutView(FANOUT_COMPLETED))
     const phases = outline.phases.map((phase) => phase.phaseId === "gates" ? { ...phase, join: { text: "Collected 2 results", tone: "muted" as const } } : phase)

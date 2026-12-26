@@ -14,6 +14,7 @@ import { continueOwedWork } from "../../../../../../src/orchestration/app-servic
 import { createSavedWorkContinuation } from "../../../../../../src/orchestration/app-service/executor/execution/saved-work-continuation.js"
 import { settleClonedProjectState } from "../../../../../../src/orchestration/app-service/project-state/worker/cloned-project-state.js"
 import { workflowRunReader } from "../../../../../../src/orchestration/module-contract/module-catalog.js"
+import { recordedPlace } from "../../../../../../src/orchestration/modules/cloud-agents/agents/placement.js"
 import { COMMAND_HANDOVER_IN_FLIGHT_KIND, writeCommandHandover } from "../../../../../../src/orchestration/session/command-handover.js"
 import { registerCapacityWaits } from "../../../../../../src/orchestration/session/control/capacity-wait.js"
 import { putCapacityWait } from "../../../../../../src/orchestration/session/control/capacity-wait-cell.js"
@@ -153,6 +154,11 @@ test("folders where work runs move with the project, and text and other folders 
   if (!tree) throw new Error("missing tree")
   try { await tree.appendMessage({ kind: "user", origin: "human", content: `Look in ${projectRoot}/src.` }) } finally { tree.dispose() }
   await store.append(buildChatExecutionDirectoryMoved(chat, join(projectRoot, "packages", "app")))
+  const cloud = { account: "111122223333", region: "us-east-2" }
+  await store.append({
+    aggregateId: `session:${child.sessionId}`, sessionId: child.sessionId, timestamp: Date.now(), actor: "flywheel",
+    type: "cloud_machine.placed", version: 1, payload: { place: "cloud-machine", ...cloud, workTree: projectRoot },
+  })
 
   const directories = await copyOf(source)
   const moved = (folder: string) => folder === projectRoot || folder.startsWith(projectRoot + sep) ? `/home/me/app${folder.slice(projectRoot.length).split(sep).join("/")}` : undefined
@@ -168,6 +174,7 @@ test("folders where work runs move with the project, and text and other folders 
     expect(await payloads("session.created", elsewhere)).toMatchObject([{ executionCwd: otherFolder }])
     expect(await payloads("child_run.created", child.sessionId)).toMatchObject([{ executionCwd: "/home/me/app" }])
     expect(await payloads("chat.execution_directory.moved")).toMatchObject([{ moves: [{ directory: "/home/me/app/packages/app" }] }])
+    expect(await recordedPlace(copied, child.sessionId)).toEqual({ ...cloud, workTree: "/home/me/app" })
     expect(await payloads("workflow.run.registered")).toMatchObject([{ settings: { executionCwd: "/home/me/app" } }])
     expect(JSON.stringify(await payloads("chat.entries.appended", chat.sessionId))).toContain(JSON.stringify(`Look in ${projectRoot}/src.`))
     const records = (await payloads("workspace.facts.migrated")).filter((payload) => payload.migrationId === "cloned-project-folders")

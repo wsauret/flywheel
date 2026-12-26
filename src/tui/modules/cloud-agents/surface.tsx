@@ -1,0 +1,224 @@
+/** @jsxImportSource @opentui/solid */
+import type { ScrollBoxRenderable } from "@opentui/core"
+import { Key } from "@solid-primitives/keyed"
+import { createEffect, createMemo, createRoot, createSignal, on, onCleanup, Show, type JSX } from "solid-js"
+import { errorMessage } from "../../../infra/diagnostics/error-message.js"
+import { formatClock, formatDateTime } from "../../../protocol/client/format.js"
+import { lostWithLane } from "../../../protocol/client/runtime/connection-failures.js"
+import { UNANSWERED_ACTION } from "../../../protocol/client/runtime/copy/runtime-fault-copy.js"
+import { CLOUD_AGENTS_COMMAND, CLOUD_AGENTS_COMMAND_NAME, CLOUD_AGENTS_SETUP_ARGUMENT, cloudAgentsDomain } from "../../../protocol/modules/cloud-agents.js"
+import { CLOUD_AGENTS_START, type CloudAgentsAction, cloudAgentsCountsTime, type CloudAgentsItem, type CloudAgentsRow, cloudAgentsRows, cloudAgentsScreen } from "../../../protocol/modules/cloud-agents/surface.js"
+import { driveCloudAgentsSurface } from "../../../protocol/modules/cloud-agents/surface-driver.js"
+import { Button } from "../../components/controls/button.js"
+import { createModalScrollController } from "../../components/modal/scroll/modal-scroll-controller.js"
+import { createListModalKeys, type ListModalKeyEvent } from "../../components/modal/select/modal-list-keys.js"
+import { firstSelectableRow } from "../../components/modal/select/modal-select-helpers.js"
+import { ModalSelect } from "../../components/modal/select/modal-select.js"
+import { ModalFooter } from "../../components/modal/modal-footer.js"
+import { ModalFrame } from "../../components/modal/modal-frame.js"
+import type { ModalHandle } from "../../components/modal-stack.js"
+import { useModalDimensions } from "../../components/modal/use-modal-dimensions.js"
+import { useTheme } from "../../context/theme.js"
+import { copyNotice } from "../../terminal/clipboard.js"
+import { BOLD } from "../../terminal/text-attributes.js"
+import type { TuiControllerHost } from "../../tui-module.js"
+
+type Host = Pick<TuiControllerHost, "client" | "onLane" | "read" | "modal" | "enabled" | "clipboard" | "showToast" | "runCommand" | "runtimeOpensBrowser">
+type Control = Extract<CloudAgentsItem, { readonly kind: "choice" | "switch" | "action" }>
+
+const isControl = (item: CloudAgentsItem): item is Control => item.kind === "choice" || item.kind === "switch" || item.kind === "action"
+
+/** One opening: the shared driver holds what the surface shows, and this holds the cursor and the open list of choices. */
+function createCloudAgentsModel(host: Host, close: () => void) {
+  const view = createMemo(() => host.read(cloudAgentsDomain) ?? undefined)
+  const [state, setState] = createSignal(CLOUD_AGENTS_START)
+  const [now, setNow] = createSignal(Date.now())
+  const [cursorId, setCursorId] = createSignal<string>()
+  const [list, setList] = createSignal<{ readonly choice: "profile" | "region"; readonly cursor: number }>()
+  const scroll = createModalScrollController()
+
+  const driver = driveCloudAgentsSurface({
+    view, client: { query: host.client.query, dispatch: host.client.dispatch, onLane: host.onLane }, show: setState,
+    copy: (text, subject) => { void host.clipboard.copy(text).then((outcome) => { host.showToast(copyNotice(outcome, subject)) }) },
+    startSetupAgent: () => { close(); host.runCommand(`/${CLOUD_AGENTS_COMMAND} ${CLOUD_AGENTS_SETUP_ARGUMENT}`) },
+    failure: (cause) => lostWithLane(cause) ? UNANSWERED_ACTION : errorMessage(cause),
+  })
+  onCleanup(driver.close)
+  createEffect(on(view, () => { setNow(Date.now()); driver.viewChanged() }))
+  createEffect(on(host.enabled, (enabled) => { if (!enabled) close() }, { defer: true }))
+  const counts = createMemo(() => { const current = view(); return current !== undefined && cloudAgentsCountsTime(current) })
+  createEffect(on(counts, (counting) => {
+    if (!counting) return
+    const ticker = setInterval(() => { setNow(Date.now()) }, 1_000)
+    onCleanup(() => { clearInterval(ticker) })
+  }))
+
+  const screen = createMemo(() => { const current = view(); return current && cloudAgentsScreen(current, state(), { now: now(), formatClock, formatDateTime, opensBrowser: host.runtimeOpensBrowser }) })
+  const page = createMemo(() => screen()?.page)
+  createEffect(on(page, () => { scroll.scrollTo(0) }, { defer: true }))
+  const controls = createMemo(() => screen()?.items.filter(isControl) ?? [])
+  const cursor = createMemo(() => Math.max(0, controls().findIndex(({ id }) => id === cursorId())))
+  const selected = createMemo(() => controls()[cursor()]?.id)
+
+  const listed = createMemo(() => { const open = list(); return open && controls().find((item) => item.kind === "choice" && item.id === open.choice) })
+  const options = createMemo(() => { const item = listed(); return item?.kind === "choice" ? item.options.map((value, rowIndex) => ({ kind: "option" as const, id: value, rowIndex, option: { id: value, title: value, value } })) : [] })
+
+  function activate(id: string): void {
+    const item = controls().find((control) => control.id === id)
+    if (item === undefined) return
+    setCursorId(id)
+    if (item.kind !== "choice") driver.act(item.id, item.act)
+    else setList({ choice: item.id, cursor: Math.max(0, item.options.indexOf(item.value ?? "")) })
+  }
+  function choose(index: number): void {
+    const open = list()
+    const row = options()[index]
+    setList(undefined)
+    if (open !== undefined && row !== undefined) driver.choose(open.choice, row.option.value)
+  }
+  function back(): void {
+    const to = screen()?.back
+    if (list() !== undefined) setList(undefined)
+    else if (to !== undefined) driver.act("back", to)
+    else close()
+  }
+  const canGoBack = () => list() !== undefined || screen()?.back !== undefined
+
+  const moveTo = (index: number): void => { setCursorId(controls()[index]?.id) }
+  const pageKeys = createListModalKeys<Control>({
+    rows: controls, cursor, setCursor: moveTo, selectable: () => true,
+    onSelect: () => { const id = selected(); if (id !== undefined) activate(id) },
+    onClose: back,
+    extra: (event) => {
+      const name = event.name.toLowerCase()
+      const paged = name === "pageup" ? -1 : name === "pagedown" ? 1 : undefined
+      const step = name === "left" || (name === "tab" && event.shift === true) ? -1 : name === "right" || name === "tab" ? 1 : undefined
+      if (paged === undefined && step === undefined) return false
+      event.preventDefault?.()
+      if (paged !== undefined) scroll.pageBy(paged)
+      else if (step !== undefined && controls().length > 0) moveTo((cursor() + step + controls().length) % controls().length)
+      return true
+    },
+  })
+  const listKeys = createListModalKeys({
+    rows: options, cursor: () => list()?.cursor ?? firstSelectableRow(options()),
+    setCursor: (index) => { setList((open) => open && { ...open, cursor: index }) }, onSelect: choose, onClose: back,
+  })
+  const key = (event: ListModalKeyEvent): void => { (list() === undefined ? pageKeys : listKeys)(event) }
+  return { screen, page, selected, cursorId, list, listed, options, choose, activate, back, canGoBack, key, close, scroll }
+}
+type CloudAgentsModel = ReturnType<typeof createCloudAgentsModel>
+
+/** Lines that belong together stay together: the facts under their heading, and what a problem says with its advice. */
+function startsGroup(previous: CloudAgentsRow | undefined, row: CloudAgentsRow): boolean {
+  const kind = (of: CloudAgentsRow) => of.item === undefined ? "actions" : of.item.kind === "text" || of.item.kind === "block" ? "prose" : of.item.kind === "heading" ? "heading" : "facts"
+  if (previous === undefined || kind(previous) === "heading") return false
+  return kind(previous) !== kind(row)
+}
+
+const FOOTER = { page: "↑↓ navigate · enter choose · pgup/pgdn scroll", list: "↑↓ navigate · enter choose · esc back" } as const
+
+function CloudAgentsModal(props: { readonly model: CloudAgentsModel }) {
+  const { theme } = useTheme()
+  const footer = () => props.model.list() !== undefined ? FOOTER.list : `${FOOTER.page} · esc ${props.model.canGoBack() ? "back" : "close"}`
+  const { modalWidth, listMaxHeight } = useModalDimensions(84, { footerVariants: () => [[`${FOOTER.page} · esc close`], [FOOTER.list]], maxHeight: 28 })
+  const rows = createMemo(() => cloudAgentsRows(props.model.screen()?.items ?? []))
+  const [viewport, setViewport] = createSignal<ScrollBoxRenderable>()
+  createEffect(on(viewport, (scrollbox) => {
+    if (scrollbox) props.model.scroll.attach(scrollbox)
+    // A list of choices takes the place of the page, whose lines are then gone.
+    onCleanup(() => { props.model.scroll.detach(); props.model.scroll.reset() })
+  }))
+  // Only the person's own move scrolls. An update from the runtime leaves the reader where they are.
+  createEffect(on([() => props.model.cursorId(), viewport], ([id, scrollbox]) => {
+    const element = id === undefined ? undefined : scrollbox?.content.findDescendantById(controlId(id))
+    if (element) props.model.scroll.scrollIntoView(element, { preferTop: true })
+  }))
+  // A page keeps one height while what it reads arrives, so nothing on it moves. The short first page has no reading.
+  const height = () => props.model.page() === "intro" ? undefined : listMaxHeight()
+  return <ModalFrame title={CLOUD_AGENTS_COMMAND_NAME} width={modalWidth()} onClose={props.model.close} back={props.model.canGoBack() ? { label: "Back", onPress: props.model.back } : undefined}>
+    <box height={1} />
+    <Show when={props.model.list()} fallback={<>
+      <Show when={props.model.screen()} fallback={<text fg={theme.textMuted}>Loading cloud agents...</text>}>
+        <scrollbox ref={(element: ScrollBoxRenderable) => { setViewport(element) }} height={height()} maxHeight={listMaxHeight()} scrollbarOptions={{ visible: false }}>
+          <Key each={rows()} by="key">{(row, index) => <RowView row={row()} gap={startsGroup(rows()[index() - 1], row())} model={props.model} />}</Key>
+        </scrollbox>
+      </Show>
+      <box paddingTop={1}><ModalFooter rows={[footer()]} /></box>
+    </>}>{(list) =>
+      <ModalSelect result={{ rows: props.model.options(), totalMatches: props.model.options().length, capped: false }} cursor={list().cursor} current={currentChoice(props.model.listed())} theme={theme} listMaxHeight={listMaxHeight()} onRowClick={props.model.choose} footerRows={[footer()]} />
+    }</Show>
+  </ModalFrame>
+}
+
+const controlId = (id: string): string => `cloud-agents-${id}`
+const currentChoice = (item: CloudAgentsItem | undefined): string | undefined => item?.kind === "choice" ? item.value : undefined
+
+function RowView(props: { readonly row: CloudAgentsRow; readonly gap: boolean; readonly model: CloudAgentsModel }): JSX.Element {
+  return <box flexDirection="column" flexShrink={0} paddingTop={props.gap ? 1 : 0}>
+    <Show when={props.row.actions}>{(shown) =>
+      <box flexDirection="row" flexWrap="wrap" columnGap={1} paddingLeft={GUTTER}>
+        <Key each={shown()} by="id">{(action) => <box id={controlId(action().id)}>
+          <Button label={action().working ? `${action().label}...` : action().label} muted={action().look === "plain"} disabled={action().working} focused={props.model.selected() === action().id} onPress={() => { props.model.activate(action().id) }} />
+        </box>}</Key>
+      </box>
+    }</Show>
+    <Show when={props.row.item}>{(shown) => <ItemView item={shown()} model={props.model} />}</Show>
+  </box>
+}
+
+/** The columns of the cursor before every line. */
+const GUTTER = 2
+
+function ItemView(props: { readonly item: Exclude<CloudAgentsItem, CloudAgentsAction>; readonly model: CloudAgentsModel }): JSX.Element {
+  const { theme } = useTheme()
+  const color = (tone: "muted" | "success" | "warning" | "error" | undefined) => tone === undefined ? theme.text : tone === "muted" ? theme.textMuted : theme[tone]
+  const line = createMemo(() => {
+    const { item } = props
+    switch (item.kind) {
+      case "fact": return { label: item.label, value: item.value, valueColor: color(item.tone), detail: item.detail }
+      case "choice": return { label: item.label, value: `${item.value ?? item.placeholder} ›`, valueColor: item.value === undefined ? theme.textMuted : theme.text, detail: undefined }
+      case "switch": return { label: item.label, value: item.working ? "saving..." : item.on ? "on" : "off", valueColor: item.working || !item.on ? theme.textMuted : theme.success, detail: item.detail }
+      default: return undefined
+    }
+  })
+  const control = () => props.item.kind === "choice" || props.item.kind === "switch" ? props.item.id : undefined
+  const selected = () => control() !== undefined && props.model.selected() === control()
+  const prose = () => props.item.kind === "text" || props.item.kind === "heading" ? props.item : undefined
+  return <>
+    <Show when={prose()}>{(shown) => {
+      const heading = () => shown().kind === "heading"
+      const tone = () => { const current = shown(); return current.kind === "text" ? current.tone : undefined }
+      return <box paddingLeft={GUTTER}><text fg={color(tone())} attributes={heading() ? BOLD : undefined} wrapMode="word">{shown().text}</text></box>
+    }}</Show>
+    <Show when={props.item.kind === "block" ? props.item : undefined}>{(block) =>
+      <box marginLeft={GUTTER} paddingLeft={1} paddingRight={1} backgroundColor={theme.backgroundElement}><text fg={theme.text} wrapMode="char">{block().text}</text></box>
+    }</Show>
+    <Show when={line()}>{(shown) =>
+      <box id={controlId(props.item.id)} flexDirection="column" backgroundColor={selected() ? theme.backgroundElement : undefined} onMouseDown={() => { const id = control(); if (id !== undefined) props.model.activate(id) }}>
+        <box flexDirection="row" justifyContent="space-between" gap={2}>
+          <text flexShrink={1} minWidth={0} overflow="hidden" wrapMode="none" truncate>
+            <span style={{ fg: theme.primary }}>{selected() ? "> " : "  "}</span>
+            <span style={{ fg: theme.text }}>{shown().label}</span>
+          </text>
+          <text flexShrink={0} wrapMode="none" fg={shown().valueColor}>{shown().value}</text>
+        </box>
+        <Show when={shown().detail}>{(detail) => <box paddingLeft={GUTTER}><text fg={theme.textMuted} wrapMode="word">{detail()}</text></box>}</Show>
+      </box>
+    }</Show>
+  </>
+}
+
+/** Each opening has a fresh owner, which its close releases. */
+export function createCloudAgentsSurface(host: Host): () => void {
+  let handle: ModalHandle | undefined
+  onCleanup(() => handle?.close())
+  return () => {
+    handle?.close()
+    createRoot((dispose) => {
+      const model = createCloudAgentsModel(host, () => opening.close())
+      const opening = host.modal.replace(() => <CloudAgentsModal model={model} />, { onKey: model.key, onClose: dispose })
+      handle = opening
+    })
+  }
+}

@@ -8,6 +8,7 @@ import type { RuntimeSessionDetailView } from "../../../../../../src/protocol/se
 import type { SubagentControls } from "../../../../../../src/tui/context/agent-cards/subagent-controls.js"
 import { SubagentControlsProvider } from "../../../../../../src/tui/context/agent-cards/subagent-controls.js"
 import { AgentGroupBlock as AgentBlock } from "../../../../../../src/tui/transcript/output-blocks/agents/agent-group-block.js"
+import type { ChildCardStatus } from "../../../../../../src/protocol/client/work/session-controls.js"
 import { ThemeProvider } from "../../../../../../src/tui/context/theme.js"
 import { TickPoolProvider } from "../../../../../../src/tui/context/tick-pool-context.js"
 import { RowWidthProvider } from "../../../../../../src/tui/context/transcript/row-width.js"
@@ -26,10 +27,10 @@ const base: AgentGroupBlock = {
   activity: { name: "Read", detail: "src/file.ts" }, summary: "Fixed the issue",
 }
 
-async function renderBlock(block: () => AgentGroupBlock, width = 100, controls?: SubagentControls) {
+async function renderBlock(block: () => AgentGroupBlock, width = 100, controls?: SubagentControls, childStatus?: () => ChildCardStatus) {
   const render = await testRender(() => <TickPoolProvider><ThemeProvider mode="dark"><RowWidthProvider value={{ width: () => width, report() {} }}>
     <SubagentControlsProvider value={controls}><NavigationProvider value={() => {}}>
-      <AgentBlock block={block()} processControls={{ status: () => undefined, onStop() {}, onDetach() {}, onStopChild() {} }} />
+      <AgentBlock block={block()} {...(childStatus === undefined ? {} : { childStatus })} processControls={{ status: () => undefined, onStop() {}, onDetach() {}, onStopChild() {} }} />
     </NavigationProvider></SubagentControlsProvider>
   </RowWidthProvider></ThemeProvider></TickPoolProvider>, { width, height: 8 })
   renders.push(render)
@@ -71,6 +72,22 @@ it.each([
     expect(capturedSpans.find(({ text }) => text === "Read")?.fg.equals(resolvedTheme.chatCodeType)).toBe(true)
     expect(capturedSpans.find(({ text }) => text.includes("src/file.ts"))?.fg.equals(resolvedTheme.text)).toBe(true)
   }
+})
+
+it("shows the wait of an agent that still initializes, then leads its line with the quiet word of its environment", async () => {
+  const [block, setBlock] = createSignal<AgentGroupBlock>({ ...base, duration: 0, activity: undefined })
+  const [status, setStatus] = createSignal<ChildCardStatus>({ waitingOn: undefined, environmentWait: "Starting machine" })
+  const render = await renderBlock(block, 70, undefined, status)
+  expect(render.captureCharFrame()).toMatch(/Initializing\.\.\.[^]*└ ○ Starting machine/)
+  setBlock(base)
+  setStatus({ waitingOn: undefined, environmentLabel: "cloud" })
+  await render.renderOnce()
+  expect(render.captureCharFrame()).toContain("└ ● cloud · Read src/file.ts")
+  const spans = render.captureSpans().lines.flatMap((line) => line.spans)
+  expect(spans.find(({ text }) => text.includes("cloud"))?.fg.equals(resolvedTheme.textMuted)).toBe(true)
+  setStatus({ waitingOn: undefined })
+  await render.renderOnce()
+  expect(render.captureCharFrame()).toContain("└ ● Read src/file.ts")
 })
 
 it("drops operations and then model before cutting the goal, keeping time and controls", async () => {

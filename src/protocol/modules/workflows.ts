@@ -69,7 +69,7 @@ const WorkflowViewSchema: Schema.Codec<FrontendWorkflowView> = Schema.Union([
 ])
 const WorkflowAgentLiveSchema = Schema.Struct({
   attemptId: Id, sessionId: Id, operations: Schema.optionalKey(Count), activity: Schema.optionalKey(ToolPresentationSchema), runtimeActivity: Schema.optionalKey(ActivitySchema),
-  environmentWait: Schema.optionalKey(Schema.String), interruptedAt: Schema.optionalKey(Schema.Number), duration: Count, activeStartedAt: Schema.optionalKey(Schema.Number), revision: Count,
+  environmentWait: Schema.optionalKey(Schema.String), environmentLabel: Schema.optionalKey(Schema.String), interruptedAt: Schema.optionalKey(Schema.Number), duration: Count, activeStartedAt: Schema.optionalKey(Schema.Number), revision: Count,
 })
 const WorkflowLiveViewSchema: Schema.Codec<WorkflowLiveView> = Schema.Struct({ agents: Schema.Array(WorkflowAgentLiveSchema) })
 

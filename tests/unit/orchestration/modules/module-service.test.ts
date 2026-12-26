@@ -74,6 +74,7 @@ const refusingAccountPorts: Omit<Parameters<typeof createAccountModuleServiceOwn
   launcher: { scope: refusingLauncher, guardian: { openGeneration: refuse("guardian.openGeneration"), pid: refuse("guardian.pid") }, startGuardian: refuse("launcher.startGuardian") },
   webClient: refuse("webClient"),
   configOwner: { snapshot: refuse("configOwner.snapshot"), mutateSection: refuse("configOwner.mutateSection"), useTimeObserver: refuse("configOwner.useTimeObserver") },
+  onAccountFile: refuse("onAccountFile"),
 }
 const episode: NotificationEpisodeInput = { type: "raise", occurrence: { sourceId: "probe:condition", title: "Probe", message: "A condition", severity: "warning", action: { kind: "open-settings" } } }
 

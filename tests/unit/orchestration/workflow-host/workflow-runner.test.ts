@@ -191,7 +191,7 @@ describe("a Cancel of a workflow whose agent has work that cannot land", () => {
     expect(copy.log).toEqual([...before, "land end", "release settled"])
     const [first, again] = run.opened.map(launchFacts)
     expect(first).toMatchObject({ needsThisComputer: true, executionCwd: run.ctx.baseDir })
-    expect(again).toEqual({ ...first!, settles: true })
+    expect(again).toEqual({ ...first!, continued: true, settles: true })
     expect(run.conversation("parent")).toContain("src/a.ts still conflicts")
     await until(() => run.conversation(first!.sessionId).includes("refs/kept/1"), "the entry in the agent's own conversation")
     expect(run.workflowHosts.isRunning("child")).toBe(false)

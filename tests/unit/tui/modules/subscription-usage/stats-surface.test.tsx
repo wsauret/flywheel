@@ -2,6 +2,7 @@
 import { expect, it } from "bun:test"
 import { TextRenderable, type Renderable } from "@opentui/core"
 import { runtimeDispatch, runtimeQuery } from "../../../../helpers/runtime-dispatch.js"
+import { fakeLanes } from "../../../../helpers/fake-lanes.js"
 import type { UsageSessionStats } from "../../../../../src/protocol/modules/subscription-usage.js"
 const [{ testRender }, { createComponent }, { ThemeProvider }, { createStatsSurface }, { createModalStack }] = await Promise.all([
   import("../../../../helpers/tui-render.js"), import("solid-js/web"), import("../../../../../src/tui/context/theme.js"),
@@ -13,8 +14,8 @@ async function renderStats(read: () => UsageSessionStats, size: { width: number;
   const modal = createModalStack()
   function Surface() {
     createStatsSurface({
-      modal, client: { query, dispatch: runtimeDispatch({}) },
-      foregroundId: () => "session-a", contextTokens: () => 0, auth: () => undefined, projectRoot: () => "/scratch", appVersion: "0.0.0-test", enabled: () => true,
+      modal, client: { query, dispatch: runtimeDispatch({}) }, onLane: fakeLanes().onLane,
+      foregroundId: () => "session-a", contextTokens: () => 0, auth: () => undefined, projectRoot: () => "/scratch", runCommand: () => {}, runtimeOpensBrowser: true, appVersion: "0.0.0-test", enabled: () => true,
       read: () => undefined, clipboard: { copy: async () => "clipboard" }, navigate: { openSettings: async () => {}, openSurface: () => {}, navigateSession: () => {} }, showToast: () => {},
     })()
     const entry = modal.stack[0]

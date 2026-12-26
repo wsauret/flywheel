@@ -24,7 +24,8 @@
 import { createHash } from "node:crypto";
 import { constants, copyFileSync, cpSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, writeFileSync, type BigIntStats } from "node:fs";
 import { dirname, isAbsolute, join, relative, sep } from "node:path";
-import { fileFingerprint, observeFileState, sameObservedState, type ExpectedFileState } from "../../file-edits/file-state.js";
+import { fileFingerprint, observeFileState, sameObservedState } from "../../file-edits/file-state.js";
+import type { ProjectChange } from "../../file-edits/project-changes.js";
 import type { MutationGuardKind } from "./bash-mutation-guard.js";
 import { cloneEntry, entryKind, mirrorTree, PERMISSION_BITS, readListing, type CloneEntry, type EntryKind, type HeldListing, type MirrorPlan, type MirrorState, type MirrorTally } from "./bash-private-copy-mirror.js";
 import { PRIVATE_INDEX, writePrivateCopyRecord, type CopiedProject, type PrivateCopyRecordRead, type RecordedCopy } from "./bash-private-copy-record.js";
@@ -91,15 +92,6 @@ export type CopyRecordRead = { readonly kind: "recorded"; readonly copy: Finaliz
  *  completely answers none. */
 export type ScannedChanges = Omit<CopyChanges, "listings"> & { readonly topology?: StateDigest };
 
-/** One regular file the command added, changed, or deleted in its copy. `after` undefined is a deletion. */
-export interface CopyChange {
-  readonly path: string;
-  readonly after: Uint8Array | undefined;
-  readonly expected: ExpectedFileState;
-  /** POSIX permission bits of a file the command created; an existing file keeps its own. */
-  readonly mode: number | undefined;
-}
-
 /** A change the publisher cannot land, which only regular file contents do, and why. */
 export interface UnsupportedChange {
   readonly path: string;
@@ -107,7 +99,8 @@ export interface UnsupportedChange {
 }
 
 export interface CopyChanges {
-  readonly changes: readonly CopyChange[];
+  /** Each regular file the command added, changed, or deleted in its copy. */
+  readonly changes: readonly ProjectChange[];
   readonly unsupported: readonly UnsupportedChange[];
   readonly removedDirectories: readonly RemovedDirectory[];
   /** The copy's directory listings as this scan read them. With them in
@@ -427,7 +420,7 @@ function writePrivateGitFiles(git: NonNullable<CopyTreeRequest["git"]>, home: st
  *  The base listings the copy's take left (`baseListings`) spare reading the
  *  base again. */
 export function scanCopyChanges(copy: CopiedProject, baseListings?: ReadonlyMap<string, HeldListing>): CopyChanges {
-  const changes: CopyChange[] = [];
+  const changes: ProjectChange[] = [];
   const unsupported: UnsupportedChange[] = [];
   // An entry whose kind changed is reported once, by the loop over the kind it had when the copy was taken.
   const nestedGit = new Set<string>();

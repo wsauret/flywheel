@@ -77,6 +77,14 @@ export interface ToolCallIdentity {
   modelRequestId?: string;
 }
 
+/** The identity of the call that work came from, without the work's other metadata. */
+export function identityOf(meta: ToolCallIdentity): ToolCallIdentity {
+  return {
+    ...(meta.parentToolUseId ? { parentToolUseId: meta.parentToolUseId } : {}),
+    ...(meta.modelRequestId ? { modelRequestId: meta.modelRequestId } : {}),
+  };
+}
+
 interface BackgroundWorkMetaBase extends ToolCallIdentity {
   id: string;
   type: string;

@@ -6,14 +6,15 @@ import { join } from "node:path"
  * temporary directory for good, and only its contents come and go: spools of
  * persistent processes, the lease records of process guardians, the socket
  * directories of open projects, the native assets that a source run stages, the temporary directory of the
- * Claude engines that Flywheel runs, and the step gate sockets of its Google Antigravity logins.
+ * Claude engines that Flywheel runs, the step gate sockets of its Google Antigravity logins, and the files of a
+ * project that become a machine image.
  *
  * @public
  * `scripts/test-temp-guard.ts` reads this list to look inside the roots
  * instead of reporting them as leaks. Knip does not trace scripts into the
  * production project, so this export is not dead.
  */
-export const PRIVATE_TEMPORARY_ROOT_STEMS = ["flywheel-spools", "flywheel-leases", "fw-ipc", "flywheel-native", "fw-claude", "fw-agy"] as const
+export const PRIVATE_TEMPORARY_ROOT_STEMS = ["flywheel-spools", "flywheel-leases", "fw-ipc", "flywheel-native", "fw-claude", "fw-agy", "fw-machine-image"] as const
 export type PrivateTemporaryRootStem = (typeof PRIVATE_TEMPORARY_ROOT_STEMS)[number]
 
 /** The name of the root for `stem`: `<stem>-<uid>`, or `<stem>` where the

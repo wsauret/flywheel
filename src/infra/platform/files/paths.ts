@@ -263,6 +263,9 @@ export const SESSION_ARTIFACT_ROOTS = [path.basename(SESSIONS_DIR), AGENT_OUTPUT
 /** The private files of work that one build saves for the next, `.flywheel/saved-work/<session>/<process>.snapshot`. The
  *  tree is beside the session directories, so no observation of a session's files copies it. */
 export const SAVED_WORK_DIR = `${FLYWHEEL_DIR_NAME}/saved-work`;
+/** The private Git directories and the captures of the project's agents on cloud machines. Their objects can hold an
+ *  environment file that the person did not allow to leave this computer, so no copy for another computer takes the tree. */
+export const CLOUD_WORK_DIR = `${FLYWHEEL_DIR_NAME}/cloud-agents`;
 const EVENT_STORE_FILE = `${FLYWHEEL_DIR_NAME}/flywheel.sqlite`;
 const PROMPT_HISTORY_FILE = `${FLYWHEEL_DIR_NAME}/prompt_history.json`;
 

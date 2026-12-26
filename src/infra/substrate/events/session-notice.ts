@@ -69,6 +69,11 @@ export function sessionNoticeChannel(notice: Pick<SessionNotice, "presentation">
   return presentationChannel(notice.presentation);
 }
 
+/** The notices that a session's own row carries. Its status states those that only another row shows. */
+export function sessionRowNotices(notices: readonly SessionNotice[]): readonly SessionNotice[] {
+  return notices.some((notice) => sessionNoticeChannel(notice) === "row") ? notices.filter((notice) => sessionNoticeChannel(notice) !== "row") : notices;
+}
+
 type SessionNoticeInput = Omit<SessionNotice, "startedAt" | "updatedAt"> & {
   startedAt?: number;
   updatedAt?: number;

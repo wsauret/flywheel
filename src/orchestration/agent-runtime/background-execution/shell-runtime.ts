@@ -1,7 +1,7 @@
 import { mergeAbortSignals } from "../../../infra/timing/abort.js";
 import type { OwnedProcess } from "../../../infra/supervision/launch/owned-subprocess.js";
 import type { CommandHandoverRow } from "../../session/command-handover.js";
-import type { BackgroundWorkRegistry } from "../../session/control/background-work/background-work.js";
+import type { CommandRegistry } from "../../session/control/background-work/background-work.js";
 import { adoptHandedOverCommands, handedOverCommandInput, handOverCommands, type CommandHandoverScope } from "./command-handover.js";
 import { adoptCreatedWorktrees, handOverCreatedWorktrees } from "./worktree-handover.js";
 import type { ToolContext, ToolResult } from "../tools/types.js";
@@ -32,7 +32,7 @@ interface ShellExecutionOwnerInput {
 
 /** Owns shell execution state for one background-execution host generation,
  *  including the pool of idle private copies its mutating commands reuse. */
-export function createShellRuntime(tasks: BackgroundWorkRegistry, dependencies: ShellRuntimeDependencies = {}): ShellRuntime {
+export function createShellRuntime(tasks: CommandRegistry, dependencies: ShellRuntimeDependencies = {}): ShellRuntime {
   let closed = false;
   const abort = new AbortController();
   const ownerSignal = mergeAbortSignals(dependencies.signal, abort.signal);
@@ -99,7 +99,7 @@ export function createShellRuntime(tasks: BackgroundWorkRegistry, dependencies: 
     // The running commands are read here, when the handover begins, so a
     // command that settles from now on is the handover's to account for.
     handOver: async (host, waiterOf) => {
-      await Promise.all([handOverCommands(host, [...tasks.liveCommands().values()], waiterOf), handOverCreatedWorktrees(host, worktrees.entries())]);
+      await Promise.all([handOverCommands(host, [...tasks.liveCommands().values()].filter((command) => command.owner === "host"), waiterOf), handOverCreatedWorktrees(host, worktrees.entries())]);
     },
     adopt: async (host, waiterOf, quiet) => {
       await adoptCreatedWorktrees(host, worktrees.adopt);

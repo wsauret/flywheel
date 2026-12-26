@@ -165,6 +165,8 @@ const StatusViewSchema = Schema.Struct({
   processorHeldToolCallIds: Schema.Array(Schema.String),
   waitingOnBackgroundWork: Schema.Boolean,
   replyWaits: Schema.Array(Schema.Struct({ sessionId: Schema.String, name: Schema.String })),
+  environmentWait: Schema.optionalKey(Schema.String),
+  environmentLabel: Schema.optionalKey(Schema.String),
   startedAt: Schema.Number,
   streamingStartedAt: Schema.NullOr(Schema.Number),
   accumulatedActiveMs: Schema.Number,

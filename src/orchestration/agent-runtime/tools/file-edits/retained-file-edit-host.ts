@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto"
-import { dirname, isAbsolute, relative, resolve, sep } from "node:path"
+import { lstat } from "node:fs/promises"
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path"
 import type { ContainedDirectory, ContainedFileMetadata, ContainedFileSnapshot } from "../../../../infra/platform/files/descriptor-directory/descriptor-directory-contract.js"
 import { newProjectFileMetadata } from "../../../../infra/platform/files/descriptor-directory/edit-publication.js"
 import { openExistingContainedDirectory } from "../../../../infra/platform/files/descriptor-directory.js"
@@ -71,12 +72,15 @@ export class RetainedFileEditAuthority {
    * The mutation queue orders writers by `canonicalPath`, so it must name the directory that the authority holds. A
    * link on the path can move while the path is resolved, so the target counts as opened only when the path led to
    * the same file before and after.
-   * Opening and reading the target blocks the calling thread, so each try takes a turn of the shared task slice. */
-  static async admitWritable(path: string, selectedAncestor?: string, maxBytes = MAX_FILE_EDIT_BYTES): Promise<RetainedFileEditAuthority> {
-    let canonicalPath = await resolveCanonicalMutationPath(path)
+   * Opening and reading the target blocks the calling thread, so each try takes a turn of the shared task slice.
+   * With `admitsLinks`, a symbolic link at the target itself is admitted as an entry of its own, never followed, so a
+   * publication can replace or delete the link. Without it, such a target refuses admission. */
+  static async admitWritable(path: string, selectedAncestor?: string, maxBytes = MAX_FILE_EDIT_BYTES, admitsLinks = false): Promise<RetainedFileEditAuthority> {
+    const resolveTarget = admitsLinks ? resolveCanonicalEntryPath : resolveCanonicalMutationPath
+    let canonicalPath = await resolveTarget(path)
     for (;;) {
-      const target = await runInTaskTurn("file-edit-admission", () => openTarget(path, selectedAncestor, maxBytes))
-      const settledPath = await resolveCanonicalMutationPath(path)
+      const target = await runInTaskTurn("file-edit-admission", () => openTarget(path, selectedAncestor, maxBytes, admitsLinks))
+      const settledPath = await resolveTarget(path)
       if (settledPath === canonicalPath) return new RetainedFileEditAuthority(path, canonicalPath, target, maxBytes)
       target.directory.close()
       canonicalPath = settledPath
@@ -178,7 +182,13 @@ interface OpenedTarget {
   readonly text: string | undefined
 }
 
-function openTarget(path: string, selectedAncestor: string | undefined, maxBytes: number): OpenedTarget {
+/** `resolveCanonicalMutationPath`, except that a link at the end of the path is not followed, so it names the link. */
+async function resolveCanonicalEntryPath(path: string): Promise<string> {
+  const entry = await lstat(path).catch(() => undefined)
+  return entry?.isSymbolicLink() ? join(await resolveCanonicalMutationPath(dirname(path)), basename(path)) : resolveCanonicalMutationPath(path)
+}
+
+function openTarget(path: string, selectedAncestor: string | undefined, maxBytes: number, admitsLinks = false): OpenedTarget {
   const target = resolve(path)
   const ancestor = selectedAncestor ?? deepestExistingParent(target)
   const selected = resolve(ancestor)
@@ -202,7 +212,7 @@ function openTarget(path: string, selectedAncestor: string | undefined, maxBytes
       existingCount += 1
     }
     const missingDirectories = components.slice(existingCount)
-    const snapshot = missingDirectories.length === 0 ? directory.readFileSnapshot(name, maxBytes) : undefined
+    const snapshot = missingDirectories.length === 0 ? (admitsLinks ? directory.readLinkSnapshot(name) : undefined) ?? directory.readFileSnapshot(name, maxBytes) : undefined
     const text = snapshot && snapshot.content.byteLength <= MAX_FILE_EDIT_BYTES ? decodeOptionalUtf8(snapshot.content) : undefined
     return { directory, missingDirectories, name, snapshot, text }
   } catch (error) {

@@ -445,7 +445,7 @@ A landing captures and merges through a private Git directory that Flywheel owns
 
 ## ARCH-TOOLS-098: A landing conflict returns to the agent
 
-A landing never writes conflict markers into the project. It sends the current files to the cloud machine, marks the conflict there, and refuses the handoff with the file names. The agent keeps its tools, also at its turn budget, resolves the conflict, and hands off again. A bounded number of new conflicts ends the attempt as work that did not land (ARCH-SESSIONS-059).
+A landing never writes conflict markers into the project. It sends the current files to the cloud machine, marks the conflict there, and refuses the handoff with the file names. The agent keeps its tools, also at its turn budget, resolves the conflict, and hands off again. Agents take bounded turns at conflicts in the same files, so each merges once with all finished work. A bounded number of new conflicts ends the attempt as work that did not land (ARCH-SESSIONS-059).
 
 ## ARCH-TOOLS-099: The runtime names repository work that would not come back
 
@@ -458,6 +458,6 @@ Because: A copied file is readable by every command of the machine, so credentia
 
 ## ARCH-TOOLS-101: A change on a cloud machine is recorded as on the project's computer
 
-Each edit on a cloud machine passes the same admission, compare-and-swap, and readback there, and its result commits the same file-change record. The landing adds one record of its own, which names the files that it published. Git attribution runs at the landing.
+Each edit on a cloud machine passes the same admission, compare-and-swap, and readback there, and its result commits the same file-change record. The landing adds one record of its own, which names the files that it published and those that the project held already. Git attribution runs at the landing.
 Because: Evidence about a test depends on whether a file changed before or after it ran.
 Not: Recording every change at the landing, which would date each change after every test.

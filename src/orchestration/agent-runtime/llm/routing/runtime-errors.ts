@@ -83,19 +83,29 @@ export function isAgentRuntimeError<Failure>(err: Failure): err is Failure & Age
   return AGENT_RUNTIME_ERRORS.some((member) => err instanceof member)
 }
 
+/** An agent's execution environment is of no use any more, and `message` says why. It is no provider failure, and a run
+ *  again would meet the same end, so the run rejects with it and the owner of the attempt reports it. */
+export class EnvironmentUnavailable extends Error {
+  override readonly name = "EnvironmentUnavailable"
+}
+
+/** Whether `err` ends the run for a reason of its own that is no failed request: a broken handoff contract, work that
+ *  cannot land, or an execution environment that is of no use any more. The run rejects with it unchanged, because as
+ *  an api_error it would read as the provider's failure and could start the run again. */
+export function endsRunLocally(err: unknown): err is HandoffCorrectionExhausted | WorkNotLanded | EnvironmentUnavailable {
+  return err instanceof HandoffCorrectionExhausted || err instanceof WorkNotLanded || err instanceof EnvironmentUnavailable
+}
+
 /** Maps an error that crossed a provider request onto the typed runtime
  *  channel. A request's catch also sees what the caller's own turn work threw,
- *  and a HandoffCorrectionExhausted or a WorkNotLanded from that work is not a
- *  request failure: it is rethrown unchanged, so it never reads as a provider error and never
- *  advances failover.
+ *  so an error that `endsRunLocally` is rethrown and never advances failover.
  *
  *  `failure` is the normalized classification of the attempt that raised
  *  `err`, when the caller has one. It decides the recovery of an ApiError,
  *  because a classification of the raw outer error can miss the typed failure
  *  that normalization found in its cause chain. */
 export function fromStreamError(err: unknown, failure: ProviderFailure = err instanceof ProviderAttemptFailure ? err.failure : classifyProviderFailure(err)): AgentRuntimeError {
-  if (err instanceof PersistenceWriteRefused) throw err
-  if (err instanceof HandoffCorrectionExhausted || err instanceof WorkNotLanded) throw err
+  if (err instanceof PersistenceWriteRefused || endsRunLocally(err)) throw err
   // Our own tagged runtime errors resurface through provider catch blocks.
   if (isAgentRuntimeError(err)) return err
   if (err instanceof ContextLengthExceededError) return new ContextOverflow()

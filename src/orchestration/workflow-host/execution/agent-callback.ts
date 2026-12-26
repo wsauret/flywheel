@@ -374,7 +374,7 @@ export function createWorkerCallback(
       sessionId, projectRoot, executionCwd: opts.executionCwd, signal,
       publishes: persona?.role === "ship", needsThisComputer: resolvedAgent.needsThisComputer, headless: opts.headless === true,
       replacedSession: () => replacedAttemptSession(opts.projectionReader, workflowId, attempt.id, sessionId),
-      continued: !fresh,
+      continued: !fresh, commands: () => background.tasks,
       onNotice,
     })
     const endWork = async (): Promise<void> => {
@@ -426,7 +426,6 @@ export function createWorkerCallback(
     // every wake of a park.
     let parkedByInterrupt = false
     const onTurnParked = async (ctx: TurnParkedContext): Promise<void> => {
-      const interrupted = ctx.userResumeRequired && !parkedByInterrupt
       parkedByInterrupt = ctx.userResumeRequired
       if (ctx.userResumeRequired) {
         await treeWriter.flushSavePoint()
@@ -434,13 +433,14 @@ export function createWorkerCallback(
       }
       agentInput.parked(ctx.park)
       busBridge.lifecycle.onTurnParked(ctx)
-      if (interrupted && environment.own && agentInput.cut?.by !== "exit") await environment.pause()
+      if (ctx.userResumeRequired && agentInput.cut?.by !== "exit") await environment.pause()
     }
     const onTurnResumed = async (): Promise<void> => {
       const handedBack = parkedByInterrupt
       parkedByInterrupt = false
       agentInput.resumed()
       busBridge.lifecycle.onTurnResumed()
+      environment.resume()
       // The loop discards pending interrupts when it consumes a hand-back.
       // A cut still owned by the slot came after admission of that input.
       if (agentInput.cut) {

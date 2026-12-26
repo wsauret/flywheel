@@ -3,6 +3,7 @@ import type { AsyncEventStateReadSurface, StoredFact } from "../../../../infra/s
 import { Log } from "../../../../infra/diagnostics/log.js"
 import { recordBackgroundFailure } from "../../../../infra/diagnostics/operation-log.js"
 import type { RuntimeUiPatch, RuntimeUiPatchInput } from "../../../../protocol/runtime/runtime-ui-protocol-types.js"
+import { agentEnvironmentReading } from "../../../../protocol/session/status-protocol-types.js"
 import type { WorkflowAgentLive, WorkflowLiveView } from "../../../../protocol/session/workflow-view-protocol-types.js"
 import { workflowLiveCursor } from "../../../../protocol/modules/workflows.js"
 import type { StartedAgent } from "../../../../workflows/vm/host/host-commit-controller.js"
@@ -57,19 +58,13 @@ function composeAgent(workflow: Pick<HeldWorkflow, "conversationOf" | "durable" 
   const interruptedAt = live ? live.interruptedAt : prior?.interruptedAt
   const operations = workflow.conversationOf.has(attemptId) ? entry?.operations ?? prior?.operations ?? 0 : undefined
   if (entry) {
-    return { ...agentLive(sessionId, attemptId, operations, entry.outputBlocks(), entryActivity(entry), entryTime(entry), interruptedAt), ...entryWait(entry) }
+    return { ...agentLive(sessionId, attemptId, operations, entry.outputBlocks(), entryActivity(entry), entryTime(entry), interruptedAt), ...agentEnvironmentReading(entry.notices) }
   }
   return {
     attemptId, sessionId, duration: workflow.recorded.get(sessionId) ?? 0, revision: 0,
     ...(operations === undefined ? {} : { operations }),
     ...(interruptedAt === undefined ? {} : { interruptedAt }),
   }
-}
-
-/** What the environment of a member that a live entry holds waits for, as the session's own notice states it. */
-function entryWait(entry: Pick<SessionEntry, "notices">): Pick<WorkflowAgentLive, "environmentWait"> {
-  const wait = entry.notices.find(({ presentation }) => presentation === "session.environment_wait")
-  return wait === undefined ? {} : { environmentWait: wait.title }
 }
 
 /** The active clock of a member that a live entry holds. */

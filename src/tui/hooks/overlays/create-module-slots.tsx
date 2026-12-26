@@ -3,7 +3,7 @@
 import { createComponent, createEffect, createMemo, createSignal, ErrorBoundary, on, onCleanup, untrack, type Accessor, type JSX } from "solid-js"
 import { errorMessage } from "../../../infra/diagnostics/error-message.js"
 import { Log } from "../../../infra/diagnostics/log.js"
-import type { RuntimeClient } from "../../../protocol/runtime/app-service-types.js"
+import type { AttachedRuntimeClient } from "../../../protocol/runtime/app-service-types.js"
 import { readModuleStatusRows, sameModuleStatusScope, type ModuleStatusScope } from "../../../protocol/client/modules/module-status.js"
 import { moduleComposerStatus, moduleRows } from "../../../protocol/modules.js"
 import type { ModuleComposerStatus, ModuleRow, ModuleSettingsRow } from "../../../protocol/protocol-module.js"
@@ -25,7 +25,7 @@ interface ModuleSlotDeps {
   readonly foregroundId: Accessor<string | undefined>
   readonly modal: Pick<ModalContext, "replace">
   readonly showToast: (toast: ToastInput) => void
-  readonly client: Pick<RuntimeClient, "query" | "dispatch">
+  readonly client: Pick<AttachedRuntimeClient, "query" | "dispatch" | "onLane">
   /** The published module selection; undefined until the runtime publishes one. */
   readonly enabled: Accessor<readonly TuiModule["id"][] | undefined>
   /** Whether the runtime answers this terminal now; a held module view reads
@@ -36,6 +36,8 @@ interface ModuleSlotDeps {
   readonly projectRoot: Accessor<string>
   readonly navigate: TuiNavigation
   readonly clipboard: TuiControllerHost["clipboard"]
+  readonly runCommand: TuiControllerHost["runCommand"]
+  readonly runtimeOpensBrowser: boolean
   readonly appVersion: string
   readonly settings: TuiPresenceProps["settings"]
 }
@@ -111,7 +113,7 @@ export function createModuleSlots(deps: ModuleSlotDeps): ModuleSlots {
   }
 
   function controlledSurfaceOpener(module: TuiModule, surface: Extract<TuiSurface, { readonly loadController: unknown }>): (request?: SurfaceRequest) => boolean | Promise<boolean> {
-    const controller = createLazyController(() => surface.loadController(), (create) => create({ enabled: () => enabled(module), modal: deps.modal, client: deps.client, foregroundId: deps.foregroundId, contextTokens: deps.contextTokens, auth: deps.auth, read: foreground, projectRoot: deps.projectRoot, showToast: deps.showToast, navigate: deps.navigate, clipboard: deps.clipboard, appVersion: deps.appVersion }))
+    const controller = createLazyController(() => surface.loadController(), (create) => create({ enabled: () => enabled(module), modal: deps.modal, client: deps.client, onLane: deps.client.onLane, foregroundId: deps.foregroundId, contextTokens: deps.contextTokens, auth: deps.auth, read: foreground, projectRoot: deps.projectRoot, showToast: deps.showToast, navigate: deps.navigate, clipboard: deps.clipboard, runCommand: deps.runCommand, runtimeOpensBrowser: deps.runtimeOpensBrowser, appVersion: deps.appVersion }))
     // The latest opening that waits for the controller. A later one replaces
     // it, and the replaced one settles as accepted: the person moved on.
     let pendingPresentation: { readonly request: SurfaceRequest; readonly settle: (accepted: boolean) => void } | undefined

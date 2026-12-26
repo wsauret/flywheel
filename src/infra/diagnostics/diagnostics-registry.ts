@@ -208,6 +208,10 @@ const DIAGNOSTICS: ReadonlyMap<string, DiagnosticDeclaration> = new Map([
   // it ran in the real project without capture. Beside the record above, it
   // gives the rate at which mutation capture fails.
   ["agent.bash.mutation.uncaptured", { tier: "info" }],
+  // One record per landing of a cloud machine's files into the project: how it
+  // ended, the files it published, its rounds, the size of the group that
+  // landed together, the bytes of its pack, and its duration. No path.
+  ["cloud_machine.landing.settled", { tier: "info" }],
   // One record per ranking of a long command output: its outcome (ranked,
   // paused, aborted, or failed), line and byte counts, tokens, and duration. A
   // slow ranking and the first failure of its kind reach the default level.

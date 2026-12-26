@@ -44,35 +44,47 @@ function waitNotice(sessionId: string, text: string | undefined): SessionNoticeO
   }
 }
 
+/** The word on the agent's row for the environment that its tools run in. Undefined takes it off. */
+function labelNotice(sessionId: string, label: string | undefined): SessionNoticeOperation {
+  const id = `environment:${sessionId}`
+  return label === undefined ? { type: "resolve", id } : {
+    type: "upsert",
+    notice: { id, scope: "environment", presentation: "session.environment", severity: "info", title: label, message: "The agent's tools do not run on this computer." },
+  }
+}
+
 /** What one subagent or workflow agent works in: the environment that it `shares` with its parent, else what its own
  *  launch opens (ARCH-SESSIONS-058). Only an agent that opened its environment lands and releases it. */
 export function createAgentEnvironment(input: Omit<ExecutionEnvironmentLaunch, "repeatsMeasurement" | "onWait"> & {
   readonly composition: Pick<FirstPartyModuleComposition, "contributions" | "installedContributions">
   readonly reader: AsyncEventStateReadSurface
   readonly shares?: ExecutionEnvironment
-  /** The agent ran before, so its environment is the one of its first launch. */
-  readonly continued: boolean
   readonly onNotice: (operation: SessionNoticeOperation) => void
 }) {
-  const { composition, reader, shares, continued, onNotice, ...launch } = input
-  const { sessionId, executionCwd, signal } = launch
+  const { composition, reader, shares, onNotice, ...launch } = input
+  const { sessionId, executionCwd, continued, commands, signal } = launch
   const contribution = shares ? undefined : executionEnvironmentsFromComposition(composition, continued)
   let current = shares
   let own: WorkCopy | undefined
   // The landing of the handoff decided what becomes of the file changes, so the end lands nothing more.
   let concluded = false
   let unlanded: UnlandedWork | undefined
+  /** The agent waits for a Resume in this runtime. */
+  let paused = false
   // Set while the environment opens.
   let opening: AbortController | undefined
+  const showLabel = (): void => { if (current?.label !== undefined) onNotice(labelNotice(sessionId, current.label)) }
+  showLabel()
   return {
     get current() { return current },
     /** The work copy that this agent lands. */
     get own() { return own },
     /** The file changes that did not land, for which the attempt fails. */
     get unlanded() { return unlanded },
-    /** Opens the agent's own environment. Absent when the launch has nothing to open. After `cutOpen` ended the wait,
+    /** Opens the agent's own environment, or finds the commands of a continued child in the one that it shares. Absent
+     *  when the launch has nothing to open. After `cutOpen` ended the wait,
      *  `park` holds the agent until a hand-back, and the environment then opens again. Rejects once the launch aborted. */
-    open: contribution && (async (park?: () => Promise<void>): Promise<void> => {
+    open: contribution === undefined ? shares?.workCopy && continued && commands ? async (_park?: () => Promise<void>): Promise<void> => { await shares.workCopy?.continues(sessionId, commands()) } : undefined : (async (park?: () => Promise<void>): Promise<void> => {
       for (;;) {
         const cut = new AbortController()
         opening = cut
@@ -85,6 +97,7 @@ export function createAgentEnvironment(input: Omit<ExecutionEnvironmentLaunch, "
           })
           own = current?.workCopy
           signal?.throwIfAborted()
+          showLabel()
           return
         } catch (error) {
           if (!park || !cut.signal.aborted || signal?.aborted) throw error
@@ -107,16 +120,30 @@ export function createAgentEnvironment(input: Omit<ExecutionEnvironmentLaunch, "
       return true
     },
     /** Lands the changes of an agent that parks until a Resume. What does not land stays in the copy, and a later landing
-     *  brings it. The launch's abort ends the wait. */
-    async pause(): Promise<void> { if (own) await landAtStop(own, "pause", sessionId, signal) },
-    /** Ends the agent's use of its own work copy, once its commands ended: lands what no handoff landed, then releases the
+     *  brings it. The launch's abort ends the wait. Does nothing for an agent that is paused already. */
+    async pause(): Promise<void> {
+      if (!own || paused) return
+      paused = true
+      await landAtStop(own, "pause", sessionId, signal)
+    },
+    /** The turn of the agent goes on. After a `pause`, its environment then serves its commands and children again. */
+    resume(): void {
+      if (!paused) return
+      paused = false
+      if (own && commands) void own.continues(sessionId, commands()).catch((error: unknown) => { log.warn("the environment of a resumed agent did not continue; its next call tries again", { sessionId, error: errorMessage(error) }) })
+    },
+    /** Ends the agent's use of its environment, once its commands ended. For its own work copy: lands what no handoff landed, then releases the
      *  copy. `stop` is how a run without an accepted handoff ended:
      *  - `ended`: it is over, also by a Cancel, so `unlanded` then names the changes that do not land.
      *  - `paused`: it waits for a Resume, and changes that do not land stay in the copy.
      *  - `parked`: as `paused`, after `pause` landed the changes.
      *  - `handed_over`: this runtime leaves and the next one continues it, so nothing lands. */
     async end(stop: "ended" | "paused" | "parked" | "handed_over"): Promise<void> {
-      if (!own) return
+      if (current?.label !== undefined) onNotice(labelNotice(sessionId, undefined))
+      if (!own) {
+        if (stop !== "handed_over") shares?.workCopy?.childEnded(sessionId)
+        return
+      }
       if (concluded || stop === "ended") {
         if (!concluded) unlanded = await landAtStop(own, "end", sessionId)
         own.release("settled")

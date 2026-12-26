@@ -45,7 +45,7 @@ export function createRemoteService(services: AccountProjectModuleServices, fact
     const remote = (factories.access ?? createRemoteAccess)({
       userDataRoot, lane, projectRoot, accountHome, version: process.env.FLYWHEEL_APP_VERSION ?? "source",
       ...(services.webClient === undefined ? {} : { client: servedClientOf(services.webClient) }),
-      ...(services.accountModuleFaults === undefined ? {} : { accountModuleFaults: services.accountModuleFaults }),
+      ...(services.accountModules === undefined ? {} : { accountModules: services.accountModules }),
       projectRegistry: services.projectRegistry,
       installation: createAccountServiceInstallation(() => accountServicePlatform({ userDataRoot, accountHome, runCommand: ownedCommandRunner(services.launcher) })),
       publish: (patch) => { if (admitted && services.enabled() && !closed) services.publish(patch) },

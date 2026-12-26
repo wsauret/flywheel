@@ -114,6 +114,8 @@ function summarizeTypedPayload(type: string, payload: Payload): string {
       return `ack toolUseId=${stringField(payload, "toolUseId")}`
     case "file.changed":
       return summarizeFileChanged(payload)
+    case "file.landing.recorded":
+      return summarizeFileLanding(payload)
     case "handoff.written":
       return summarizeHandoffWritten(payload)
     case "handoff.validated":
@@ -316,6 +318,11 @@ function summarizeFileChanged(payload: Payload): string {
     `${stringField(payload, "changeKind")} ${stringField(payload, "displayPath")}`,
     diff ? `diff=${preview(diff.preview)}` : null,
   ].filter(Boolean).join(" ")
+}
+
+function summarizeFileLanding(payload: Payload): string {
+  const evidence = asRecord(payload.mutationEvidence) ?? {}
+  return `landing ${stringField(payload, "outcome")} applied=${numberField(evidence, "applied")} notApplied=${numberField(evidence, "notApplied")}`
 }
 
 function summarizeHandoffWritten(payload: Payload): string {

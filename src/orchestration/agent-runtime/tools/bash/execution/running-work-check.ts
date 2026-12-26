@@ -8,8 +8,6 @@
  * (PI-AGENT-052).
  */
 
-import { stat } from "node:fs/promises";
-
 import { errorMessage } from "../../../../../infra/diagnostics/error-message.js";
 import { Log } from "../../../../../infra/diagnostics/log.js";
 import { redactSecrets } from "../../../../../infra/redact-secrets.js";
@@ -19,7 +17,7 @@ import type { BackgroundWorkRegistry } from "../../../../session/control/backgro
 import type { BackgroundProcessRecord } from "../../../../session/control/background-work/background-work-processes.js";
 import { escapeXml } from "../../../../../infra/providers/llm/runtime-notifications.js";
 import { DEFAULT_WAIT_SECONDS, type WaitExpiry } from "../../../../session/conversation/turn-end-record.js";
-import type { ManagedCommand } from "./managed-command.js";
+import type { TrackedCommand } from "./managed-command.js";
 import { armUnheldDeadline, type HeldTime, type ProcessorTime } from "./processor-claims.js";
 
 const log = Log.create({ service: "running-work-check" });
@@ -58,8 +56,9 @@ interface RunningWorkFacts {
   latestOutput(): Promise<{ readonly atMs: number; readonly text: string } | undefined>;
 }
 
-export function runningCommand(tasks: Pick<BackgroundWorkRegistry, "readProcessOutput">, { meta, startedAtMs, heldTime, logPath }: ManagedCommand): RunningWork {
-  return { kind: "command", meta, startedAtMs, heldTime, latestOutput: () => commandOutput(tasks, logPath, meta.id) };
+export function runningCommand(tasks: Pick<BackgroundWorkRegistry, "readProcessOutput">, command: TrackedCommand): RunningWork {
+  const { meta, startedAtMs, heldTime } = command;
+  return { kind: "command", meta, startedAtMs, heldTime, latestOutput: () => commandOutput(tasks, command) };
 }
 
 export function runningScript({ id, description, startedAtMs }: Pick<BackgroundProcessRecord, "id" | "description" | "startedAtMs">, { workerWait, latestOutput }: RunningScript): RunningWork {
@@ -101,10 +100,10 @@ export function runningWorkQuestion(work: readonly RunningWork[]): string | unde
 
 /** A log that cannot be read says so in the text, because a check never fails
  *  the turn that it wakes. */
-async function commandOutput(tasks: Pick<BackgroundWorkRegistry, "readProcessOutput">, logPath: string, processId: string): ReturnType<RunningWork["latestOutput"]> {
-  const file = await stat(logPath).catch(() => undefined);
-  if (!file?.size) return undefined;
-  const atMs = file.mtimeMs;
+async function commandOutput(tasks: Pick<BackgroundWorkRegistry, "readProcessOutput">, command: TrackedCommand): ReturnType<RunningWork["latestOutput"]> {
+  const processId = command.meta.id;
+  const atMs = await command.lastOutputAt();
+  if (atMs === undefined) return undefined;
   try {
     const read = await tasks.readProcessOutput(processId, { limit: OUTPUT_LINES });
     return read.ok ? { atMs, text: redactSecrets(read.text) } : undefined;

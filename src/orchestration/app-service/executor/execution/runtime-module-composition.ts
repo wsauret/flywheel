@@ -1,5 +1,7 @@
-import { composeRealmModuleSnapshot } from "../../../module-contract/module-composition.js"
+import type { ProjectDefinitionRegistry } from "../../../../workflows/definitions/definition-registry.js"
+import { composeFirstPartyModules, composeRealmModuleSnapshot } from "../../../module-contract/module-composition.js"
 import type { FirstPartyModuleComposition } from "../../../module-contract/module-catalog.js"
+import { executionEnvironmentsFromComposition, type ServedProject } from "../../../module-contract/module-execution-environments.js"
 
 /** Compose the root and admitted child selections of one runtime. Tool exclusions
  * leave their modules enabled, but remove each tool and its associated roster. */
@@ -36,5 +38,14 @@ function headlessModuleComposition(composition: FirstPartyModuleComposition, dis
     contributions: Object.freeze(composition.contributions.filter((contribution) =>
       (contribution.domain !== "tools" || !disabledToolNames.has(contribution.value.name))
       && (contribution.domain !== "promptRosters" || !disabledPromptRosterIds.has(contribution.id)))),
+  })
+}
+
+/** Gives the project to the owner of its execution environments, also while that module is off, because an agent keeps its
+ *  environment. Undefined when no installed module has one. */
+export function serveExecutionEnvironments(project: Omit<ServedProject, "skillPackages">, definitions: ProjectDefinitionRegistry) {
+  return executionEnvironmentsFromComposition(composeFirstPartyModules(), true)?.serve({
+    ...project,
+    skillPackages: () => [...definitions.skills().skills.values()].flatMap(({ source }) => source.kind === "filesystem" ? [source.packageDir] : []),
   })
 }

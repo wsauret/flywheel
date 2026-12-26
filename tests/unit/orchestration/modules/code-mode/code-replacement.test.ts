@@ -6,7 +6,7 @@ import { writeFileDefinition } from "../../../../../src/orchestration/agent-runt
 import { FileReadLedger } from "../../../../../src/orchestration/agent-runtime/tools/files/file-read-ledger.js";
 import { readFileDefinition } from "../../../../../src/orchestration/agent-runtime/tools/read/read-file.js";
 import type { RuntimeTool, ToolStateBatch } from "../../../../../src/orchestration/agent-runtime/tools/types.js";
-import { fetchDefinition } from "../../../../../src/orchestration/modules/bash/fetch.js";
+import { fetchDefinition } from "../../../../../src/orchestration/agent-runtime/tools/bash/fetch.js";
 import { MAGIC } from "../../../../../src/orchestration/modules/code-mode/invocation/script-snapshot.js";
 import { SAVED_WORK_IN_FLIGHT_KIND } from "../../../../../src/orchestration/session/control/saved-work.js";
 import { scriptedWorker } from "../../../../helpers/code-mode-worker.js";

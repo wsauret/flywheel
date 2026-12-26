@@ -5,7 +5,7 @@ ARG BUN_VERSION
 FROM ghcr.io/astral-sh/uv:0.13.7@sha256:96f40d3904aad8d0bd010539001d36c8e2188b981e1334471a90c4a1d93bb490 AS uv
 FROM oven/bun:${BUN_VERSION}-debian
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates curl git jq procps python3 tmux \
+    && apt-get install -y --no-install-recommends ca-certificates curl git jq procps python3 tmux unzip \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=uv /uv /usr/local/bin/uv
 RUN mkdir /cache /work \

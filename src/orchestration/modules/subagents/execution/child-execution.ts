@@ -119,6 +119,8 @@ export function createChildExecution(options: {
   let acquisition: ChildLaunch["acquisition"] | undefined;
   const launched = Promise.withResolvers<ChildLaunch["acquisition"]>();
   const acknowledge = (): void => { if (acquisition) launched.resolve(acquisition); };
+  /** Links the parent's card to the child, which it then shows as running. */
+  const linkCard = (): void => { if (toolUseId) deps.onRenderEvent(createRuntimeEvent("agent.subagent.dispatched", { tool_use_id: toolUseId, link_uri: `flywheel://session/${childSessionId}` })); };
   let startupError: unknown;
 
   let runner: Agent | undefined;
@@ -198,10 +200,10 @@ export function createChildExecution(options: {
     ...(options.preparation.sharesWorkCopy && parentEnvironment ? { shares: parentEnvironment } : {}),
     needsThisComputer: options.preparation.needsThisComputer, publishes: publication,
     headless: deps.inheritableRuntimeSurfaces.headless === true,
-    continued: continuation !== undefined, signal: dispatchSignal,
+    continued: continuation !== undefined, commands: () => childBackground.owner.tasks, signal: dispatchSignal,
     onNotice: (operation) => {
-      // The parent goes on while the environment starts.
-      acknowledge();
+      // The parent goes on while the environment starts, and its card links the child, whose status holds the wait.
+      if (operation.type === "upsert" && operation.notice.presentation === "session.environment_wait") { acknowledge(); linkCard(); }
       published.emit("agent.notice.changed", { sessionId: childSessionId, data: { operation } });
     },
   });
@@ -490,9 +492,7 @@ export function createChildExecution(options: {
         maxTurns,
         toolCount: toolNames.length,
       });
-      if (toolUseId && !isRetry) {
-        deps.onRenderEvent(createRuntimeEvent("agent.subagent.dispatched", { tool_use_id: toolUseId, link_uri: `flywheel://session/${childSessionId}` }));
-      }
+      if (!isRetry) linkCard();
     },
     message: prompt,
     // A cancelled dispatch stays aborted, even when the watchdog fired first.
@@ -577,7 +577,7 @@ export function createChildExecution(options: {
       const failures = await settlementFailures([
         () => runInputs.close(),
         () => childBackground.close(),
-        () => environment.own && environment.end(runEnd.current.kind !== "paused" ? "ended" : runEnd.current.by === "exit" ? "handed_over" : "paused"),
+        () => environment.end(runEnd.current.kind !== "paused" ? "ended" : runEnd.current.by === "exit" ? "handed_over" : "paused"),
         () => countRunUsage(stats, published, childRunId, continuation?.attempt.expectedSeq ?? 0),
       ]);
       if (failures.length > 0) throw failures.length === 1 ? failures[0] : new AggregateError(failures, "Subagent teardown failed");

@@ -260,6 +260,11 @@ export function createBashDefinition(options: BashAdvertisement & {
    *  Absent: it may. */
   backgroundRefusal?: string;
   persistentProcesses?: boolean;
+  /** Decides whether a background launch is admitted, or answers its refusal; the capability policy of the call by
+   *  default. The tool host of a cloud machine replaces it, because the project's computer decided before it sent the call. */
+  admitBackground?: (context: ToolContext) => Promise<string | undefined>;
+  /** The commands run on a cloud machine (`ManagedShellExecutionOptions.outlivesRuntime`). */
+  outlivesRuntime?: true;
   /** The login shell PATH source; this process's probe result by default. */
   loginShellPath?: () => string | undefined;
   /** A read-only persona admits recognized writes only in its scratchpad
@@ -288,6 +293,7 @@ export function createBashDefinition(options: BashAdvertisement & {
   const backgroundRefusal = options.backgroundRefusal;
   const backgroundCommands = backgroundRefusal === undefined;
   const persistentProcesses = options.persistentProcesses ?? false;
+  const admitBackground = options.admitBackground ?? ((context: ToolContext) => refuseBackgroundWork(context, "command"));
   const readOnly = options.readOnly === true;
   const writeGuard = options.writeGuard ?? true;
   const enforcedWriteGuard = options.enforcedWriteGuard ?? (async () => writeGuard);
@@ -353,7 +359,7 @@ export function createBashDefinition(options: BashAdvertisement & {
       return { content: "bash cannot run here: this runtime has no process-ownership context, so no command can be launched. Report this as an infrastructure failure.", outcome: "error" };
     }
     if (background) {
-      const refusal = await refuseBackgroundWork(context, "command");
+      const refusal = await admitBackground(context);
       if (refusal) return { content: refusal, outcome: "error" };
     }
 
@@ -393,6 +399,7 @@ export function createBashDefinition(options: BashAdvertisement & {
       ...(capped ? { totalYieldMs } : {}),
       ...(timeoutSec !== undefined ? { timeoutSec } : {}),
       ...(watch ? { watch: true as const } : {}),
+      ...(options.outlivesRuntime ? { outlivesRuntime: true as const } : {}),
       statusSource: resolved?.statusSource,
     });
     const scratchDir = context.scratchDir ?? tempDir;

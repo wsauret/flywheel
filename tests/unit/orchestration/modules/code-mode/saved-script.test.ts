@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { readDefinition } from "../../../../../src/orchestration/agent-runtime/tools/read/read.js";
 import { editDefinition } from "../../../../../src/orchestration/agent-runtime/tools/edit/edit.js";
 import { FileReadLedger } from "../../../../../src/orchestration/agent-runtime/tools/files/file-read-ledger.js";
-import { fetchDefinition } from "../../../../../src/orchestration/modules/bash/fetch.js";
+import { fetchDefinition } from "../../../../../src/orchestration/agent-runtime/tools/bash/fetch.js";
 import { SAVED_WORK_IN_FLIGHT_KIND } from "../../../../../src/orchestration/session/control/saved-work.js";
 import { scriptedWorker } from "../../../../helpers/code-mode-worker.js";
 import { mcpPortsOver } from "../../../../helpers/mcp.js";
@@ -175,7 +175,7 @@ describe("a saved script", () => {
     const commandsEnd = chat.holdStops();
     second.registry.terminateProcess(second.script()?.id ?? "", "user");
     expect(await second.notice()).toContain("The script was stopped before it ended.");
-    const ends = [...second.registry.liveCommands().values()].map(({ done }) => done);
+    const ends = [...second.registry.liveCommands().values()].flatMap((command) => command.owner === "host" ? [command.done] : []);
     expect(ends).toHaveLength(1);
     // The command that still stops is no work of its own.
     await reached(() => second.listed().length === 0);

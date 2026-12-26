@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import automation from "../../../scripts/automation-pin.json" with { type: "json" };
-import { checkoutProgram, runningSourceSnapshot, runsThroughBun, sourceCheckout, sourceSnapshotHome } from "./cli-subprocess.js";
+import { checkoutProgram, packagedScript, runningSourceSnapshot, runsThroughBun, sourceCheckout, sourceSnapshotHome } from "./cli-subprocess.js";
 
 /** The release target this executable was built for, as its canonical
  *  `<platform>-<arch>` name, with `-musl` for a musl Linux build. It names the
@@ -117,5 +117,5 @@ export function agentBrowserBinDir(): string {
 }
 
 export function nativeAssetDir(): string {
-  return process.env.FLYWHEEL_NATIVE_DIR ?? join(dirname(process.execPath), "native", buildPlatformArch());
+  return process.env.FLYWHEEL_NATIVE_DIR ?? join(dirname(packagedScript() ?? process.execPath), "native", buildPlatformArch());
 }

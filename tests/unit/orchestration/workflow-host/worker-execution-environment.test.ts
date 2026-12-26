@@ -4,7 +4,7 @@ import type { EmitFn } from "../../../../src/infra/substrate/events/event-bus"
 import { asAsyncEventReadSurface, asAsyncEventWriter } from "../../../../src/infra/substrate/store/event-store-types"
 import type { UnlandedWork } from "../../../../src/infra/substrate/file-mutations/unlanded-work"
 import { AllCandidatesExhaustedError } from "../../../../src/orchestration/agent-runtime/llm/errors"
-import { ApiError } from "../../../../src/orchestration/agent-runtime/llm/routing/runtime-errors"
+import { ApiError, EnvironmentUnavailable } from "../../../../src/orchestration/agent-runtime/llm/routing/runtime-errors"
 import type { ProviderStreamEvent } from "../../../../src/orchestration/agent-runtime/llm/types"
 import { LOCAL_ENVIRONMENT } from "../../../../src/orchestration/agent-runtime/tools/environment/local-environment"
 import type { RuntimeTool } from "../../../../src/orchestration/agent-runtime/tools/types"
@@ -62,7 +62,7 @@ describe("a step's execution environment", () => {
       return { ...LOCAL_ENVIRONMENT, tool: (id: string, tool: RuntimeTool): RuntimeTool => id !== "read" ? tool : { ...tool, prepareAdmission: undefined, execute: async () => { ran.push(id); return { content: "machine text", outcome: "ok" } } } }
     }, [readCall("read-1"), noCapacity, readCall("read-2"), handoffCall()], { headless: true, resolvedAgents })
     expect((await step.run()).output).toBe("completed")
-    expect(opened.map(launchFacts)).toEqual([{ sessionId: step.sessionId, projectRoot: step.dir, executionCwd: step.dir, publishes: false, needsThisComputer: true, headless: true }])
+    expect(opened.map(launchFacts)).toEqual([{ sessionId: step.sessionId, projectRoot: step.dir, executionCwd: step.dir, publishes: false, needsThisComputer: true, headless: true, continued: false }])
     expect(ran).toEqual(["read", "read"])
   })
 
@@ -135,6 +135,15 @@ describe("a step's execution environment", () => {
     expect(reopened).toEqual([step.sessionId])
   })
 
+  it("marks the agent's row with the word of its environment while it runs there", async () => {
+    using step = await openedStep(async () => workCopyEnvironment({ label: "cloud" }).environment, [handoffCall()])
+    await step.run()
+    expect([step.notices.at(0), step.notices.at(-1)]).toEqual([
+      { operation: { type: "upsert", notice: expect.objectContaining({ title: "cloud", presentation: "session.environment" }) } },
+      { operation: { type: "resolve", id: `environment:${step.sessionId}` } },
+    ])
+  })
+
   it("names the session of the attempt that a continuation replaces, whose changes did not land, and none for a first attempt", async () => {
     const replaced: (string | undefined)[] = []
     using step = await openedStep(async (launch) => { replaced.push(await launch.replacedSession?.()); return undefined }, [handoffCall()])
@@ -167,7 +176,7 @@ describe("the landing of a step's work", () => {
     expect(await step.run()).toMatchObject({ output: "completed", handoffContent: { summary: "done", report: "/machine/report.md" } })
     expect(step.requests).toHaveLength(2)
     expect(step.requests[1]).toContain("referenced artifact does not exist: ignored/report.md")
-    expect(step.requests[1]).toContain(join(step.dir, "ignored/report.md"))
+    expect(step.requests[1]).toContain(JSON.stringify(join(step.dir, "ignored/report.md")).slice(1, -1))
     expect(step.requests[1]).toContain("A file that the project ignores never lands")
   })
 
@@ -216,6 +225,7 @@ describe("the landing of a step's work", () => {
 
   it.each([
     ["fails", [(): ProviderStreamEvent[] => { throw new ApiError({ message: "the provider refused the request", recovery: { kind: "none" } }) }]],
+    ["cannot use its environment any more", [(): ProviderStreamEvent[] => { throw new EnvironmentUnavailable("no machine could start") }]],
     ["never hands off", [(): ProviderStreamEvent[] => [{ kind: "text_delta", text: "I stop.", blockKey: "text" }, { kind: "done", stopReason: "end_turn" }]]],
   ])("lands once at the end of a run that %s, and reports work that did not", async (_case, responses) => {
     const copy = workCopyEnvironment({ land: () => UNLANDED })
@@ -258,6 +268,18 @@ describe("the landing of a step's work", () => {
     await run
     expect(copy.log).toEqual([...expected])
     expect(step.unlanded).toEqual([])
+  })
+
+  it("tells its copy of the Resume in the same runtime, before the agent's next request", async () => {
+    const copy = workCopyEnvironment()
+    using step = await openedStep(async () => copy.environment, [streamsUntilCut, () => { copy.log.push("request"); return handoffCall()() }])
+    const run = step.run()
+    await step.requested
+    await step.member().interrupt("person")
+    await step.parked
+    step.agentInputs.resume(WHOLE_WORKFLOW)
+    expect(await run).toMatchObject({ output: "completed" })
+    expect(copy.log).toEqual(["land pause", `session ${step.sessionId} continues`, "request", "land handoff", "release settled"])
   })
 
   it.each([

@@ -3,7 +3,7 @@ import * as fs from "node:fs"
 import { basename, join } from "node:path"
 import { fileURLToPath } from "node:url"
 
-import { flywheelCacheDirectory, runsThroughBun } from "../../platform/cli-subprocess.js"
+import { flywheelCacheDirectory, packagedEntry, runsThroughBun } from "../../platform/cli-subprocess.js"
 import { errorMessage } from "../../diagnostics/error-message.js"
 import { EXECUTABLE_ROLES } from "../../platform/executable-roles.js"
 
@@ -102,5 +102,5 @@ export function commandSupervisorEntry(): readonly string[] {
   const executable = process.platform === "linux" ? "/proc/self/exe" : process.execPath
   return runsThroughBun(process.execPath)
     ? [executable, lockedEntry ?? liveSupervisorModule()]
-    : [executable, EXECUTABLE_ROLES.commandSupervisor]
+    : [...packagedEntry(executable), EXECUTABLE_ROLES.commandSupervisor]
 }

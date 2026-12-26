@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto"
+import { uniqueId } from "../../../infra/substrate/facts/unique-id.js"
 import { contentEvidence, previewText, type ContentEvidence } from "../../../infra/substrate/runtime-facts/content-evidence.js"
 import type { InFlightWrite, StoredFact, InFlightPayload } from "../../../infra/substrate/store/event-store-types.js"
 import { MUTATION_DIFF_BOUND } from "../../../infra/substrate/file-mutations/mutation-diff.js"
@@ -73,8 +73,8 @@ export async function prepareFileMutationOperation(
   plans: readonly FileMutationPlan[],
 ): Promise<readonly PreparedFileMutation[]> {
   if (plans.length === 0) throw new Error("File mutation operation has no items")
-  const operationId = context.origin.kind === "tool_call" ? context.origin.toolUseId : randomUUID()
-  const facts = plans.map((plan) => preparedFact(randomUUID(), operationId, {
+  const operationId = context.origin.kind === "tool_call" ? context.origin.toolUseId : uniqueId()
+  const facts = plans.map((plan) => preparedFact(uniqueId(), operationId, {
     ...plan, change: { ...plan.change, beforeContent: plan.evidence.beforeSnapshot?.content ?? null },
   }, context.origin))
   const writer = context.sessionEventWriter

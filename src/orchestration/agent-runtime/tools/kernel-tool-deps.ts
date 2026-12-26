@@ -41,6 +41,8 @@ export interface ServingModel {
 }
 
 export interface KernelToolDeps {
+  /** The session whose agent makes the calls. Absent for a run without a session, which only plans its tools. */
+  readonly sessionId?: string;
   /** Startup-selected account data root (ARCH-DIRECTORIES-001). The account-global skill
    *  store every skill surface of this turn resolves against lives under it. */
   readonly userDataRoot: string;

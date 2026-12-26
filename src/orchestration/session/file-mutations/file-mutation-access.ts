@@ -8,8 +8,10 @@ export const FileAccessProofSchema = Schema.Union([
 
 export type FileAccessProof = typeof FileAccessProofSchema.Type
 
-/** Encodes captured access metadata without changing mode bits or DACL bytes. */
+/** Encodes captured access metadata without changing mode bits or DACL bytes. Throws for a link: only a landing
+ *  publishes links, and it records no per-file proof. */
 export function fileAccessProof(metadata: ContainedFileMetadata): FileAccessProof {
+  if (metadata.kind === "symlink") throw new Error("A symbolic link has no file access proof")
   return metadata.kind === "posix"
     ? { kind: "posix", mode: metadata.mode }
     : { kind: "win32", daclBase64: metadata.dacl.toString("base64") }

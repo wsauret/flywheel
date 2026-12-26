@@ -79,6 +79,9 @@ export type ManagedShellExecutionOptions = ShellCommandHold & {
    *  of a command whose exit stopped processes names it (PI-AGENT-170).
    *  Absent for a person's command, whose end no agent reads. */
   serverLaunch?: ServerLaunch;
+  /** The command runs on a cloud machine, where it continues when the runtime of the project's computer ends
+   *  (ARCH-TOOLS-095). The reply of a background launch says so. */
+  outlivesRuntime?: true;
   /** Which programs set the exit status, from the policy's parse of the
    *  command. Absent when that parse is not at hand. */
   statusSource?: ShellStatusSource | undefined;

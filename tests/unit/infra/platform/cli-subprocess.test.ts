@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test"
 import { join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 
-import { embeddedEntrySpecifier, flywheelCacheDirectory, runningSourceSnapshot, runsThroughBun, serveLaneFor, sourceCheckout } from "../../../../src/infra/platform/cli-subprocess.js"
+import { embeddedEntrySpecifier, flywheelCacheDirectory, packagedScript, runningSourceSnapshot, runsThroughBun, serveLaneFor, sourceCheckout } from "../../../../src/infra/platform/cli-subprocess.js"
 
 describe("CLI runtime detection", () => {
   test("detects Bun by executable name", () => {
@@ -16,6 +16,14 @@ describe("CLI runtime detection", () => {
     expect(runsThroughBun(packaged, { execPath: packaged, env: { BUN_BE_BUN: "1" } })).toBe(true)
     expect(runsThroughBun(packaged, { execPath: packaged, env: {} })).toBe(false)
     expect(runsThroughBun("/opt/flywheel/flywheel", { execPath: packaged, env: { BUN_BE_BUN: "1" } })).toBe(false)
+  })
+
+  test("a packaged runtime enters a script on disk only when none is embedded in it", () => {
+    const script = "/opt/flywheel/builds/0123456789abcdef/main.js"
+    expect(packagedScript(script, "/opt/flywheel/runtime")).toBe(script)
+    expect(packagedScript("/$bunfs/root/main.js", "/Users/me/.local/bin/flywheel")).toBeUndefined()
+    expect(packagedScript("B:/~BUN/root/main.js", "C:\\Users\\me\\.flywheel\\flywheel.exe")).toBeUndefined()
+    expect(packagedScript(script, "/usr/local/bin/bun")).toBeUndefined()
   })
 
   test("a source checkout serves in its own lane and an installed build in the installed one", () => {
