@@ -1,0 +1,18 @@
+src/tui/hooks/sessions/create-session-creator.ts
+  h_4b47e9e4a8b456 15
+src/tui/terminal/keymap/session-list-keys.ts
+  h_4b47e9e4a8b456 27
+tests/unit/tui/modals/session-picker/session-picker-text-entry.test.tsx
+  h_4b47e9e4a8b456 137,157,167
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "98fd83d8fb2ae76a3e3388ef340c41ea88bbde60",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
