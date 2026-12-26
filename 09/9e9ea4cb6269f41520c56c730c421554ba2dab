@@ -1,0 +1,24 @@
+docs/architecture-intent/tools.md
+  h_4b47e9e4a8b456 461
+docs/guide.md
+  h_4b47e9e4a8b456 107-121
+docs/privacy.md
+  h_4b47e9e4a8b456 61
+docs/product-intent/cloud-machines.md
+  h_4b47e9e4a8b456 55
+docs/product-intent/model-access.md
+  h_4b47e9e4a8b456 337
+docs/terminology.md
+  h_4b47e9e4a8b456 148
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "099e9ea4cb6269f41520c56c730c421554ba2dab",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
