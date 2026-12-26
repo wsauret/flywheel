@@ -1,0 +1,186 @@
+THIRD-PARTY-NOTICES.md
+  h_4b47e9e4a8b456 49
+bench/chat-ab/workflow-authorship/patches/root-workflow-only.patch
+  h_4b47e9e4a8b456 4
+scripts/capability-terms.ts
+  h_4b47e9e4a8b456 78
+src/infra/providers/llm/runtime-reminder-format.ts
+  h_4b47e9e4a8b456 8-11,52-53,102
+src/orchestration/agent-runtime/agent-loop-types.ts
+  h_4b47e9e4a8b456 32,221-222
+src/orchestration/agent-runtime/llm/history/runtime-reminders.ts
+  h_4b47e9e4a8b456 10,112-117,126-127,140,208-209
+src/orchestration/agent-runtime/llm/types.ts
+  h_4b47e9e4a8b456 22,544-545,547
+src/orchestration/agent-runtime/loop/tool-calls/agent-loop-tool-context.ts
+  h_4b47e9e4a8b456 54
+src/orchestration/agent-runtime/loop/turn/agent-loop-history.ts
+  h_4b47e9e4a8b456 11,102-107,109,114,122
+src/orchestration/agent-runtime/loop/turn/assistant-turn-stream.ts
+  h_4b47e9e4a8b456 101
+src/orchestration/agent-runtime/loop/turn/preparation/request-preparation.ts
+  h_4b47e9e4a8b456 125
+src/orchestration/agent-runtime/request/request-inputs.ts
+  h_4b47e9e4a8b456 29,107,548-549,759
+src/orchestration/agent-runtime/request/request-kernel.ts
+  h_4b47e9e4a8b456 157
+src/orchestration/agent-runtime/runner/runtime-assembly.ts
+  h_4b47e9e4a8b456 12,101
+src/orchestration/agent-runtime/tools/definitions/workflow-tool.ts
+  h_4b47e9e4a8b456 17
+src/orchestration/agent-runtime/tools/definitions/workflow.ts
+  h_4b47e9e4a8b456 8
+src/orchestration/agent-runtime/tools/dispatch/tool-dispatch.ts
+  h_4b47e9e4a8b456 32,123-126,344,454
+src/orchestration/agent-runtime/tools/dispatch/tool-exposure-planner.ts
+  h_4b47e9e4a8b456 26,182,272,308,321-335
+src/orchestration/agent-runtime/tools/dispatch/tool-registry.ts
+  h_4b47e9e4a8b456 197
+src/orchestration/agent-runtime/tools/environment/execution-environment.ts
+  h_4b47e9e4a8b456 1-44
+src/orchestration/agent-runtime/tools/environment/forwarded-images.ts
+  h_4b47e9e4a8b456 5,44,63,68
+src/orchestration/agent-runtime/tools/environment/local-environment.ts
+  h_4b47e9e4a8b456 1-8,10-24,26,30-39
+src/orchestration/agent-runtime/tools/kernel-tool-deps.ts
+  h_4b47e9e4a8b456 16,60-61
+src/orchestration/agent-runtime/tools/sessions/ask-user.ts
+  h_4b47e9e4a8b456 7
+src/orchestration/agent-runtime/tools/sessions/change-directory.ts
+  h_4b47e9e4a8b456 5,59
+src/orchestration/agent-runtime/tools/sessions/handoff-tool-schema.ts
+  h_4b47e9e4a8b456 9,13,103-105
+src/orchestration/agent-runtime/tools/sessions/handoff-tool.ts
+  h_4b47e9e4a8b456 15,250
+src/orchestration/agent-runtime/tools/sessions/message-session.ts
+  h_4b47e9e4a8b456 10
+src/orchestration/agent-runtime/tools/types.ts
+  h_4b47e9e4a8b456 15,276-278,489,508-510
+src/orchestration/agent-runtime/types.ts
+  h_4b47e9e4a8b456 59,267-269
+src/orchestration/module-contract/module-catalog.ts
+  h_4b47e9e4a8b456 37,384
+src/orchestration/module-contract/module-composition.ts
+  h_4b47e9e4a8b456 9,82
+src/orchestration/module-contract/module-execution-environments.ts
+  h_4b47e9e4a8b456 1-30
+src/orchestration/module-contract/module-seams.ts
+  h_4b47e9e4a8b456 18,484-486
+src/orchestration/modules/code-mode/model-call.ts
+  h_4b47e9e4a8b456 111-113
+src/orchestration/modules/experiments/tools/init-experiment.ts
+  h_4b47e9e4a8b456 9
+src/orchestration/modules/experiments/tools/log-experiment.ts
+  h_4b47e9e4a8b456 10
+src/orchestration/modules/experiments/tools/run-experiment.ts
+  h_4b47e9e4a8b456 14
+src/orchestration/modules/experiments/upstream-ledger.json
+  h_4b47e9e4a8b456 292
+src/orchestration/modules/image-generation/tool.ts
+  h_4b47e9e4a8b456 19
+src/orchestration/modules/provider-claude-agent-sdk/agent-host/engine-text.ts
+  h_4b47e9e4a8b456 5,195
+src/orchestration/modules/provider-claude-agent-sdk/bridge/engine-additions.ts
+  h_4b47e9e4a8b456 5,155,170-176
+src/orchestration/modules/provider-claude-agent-sdk/cli-view.ts
+  h_4b47e9e4a8b456 32,90-91,100-102,136-139
+src/orchestration/modules/provider-claude-agent-sdk/engine/engine-environment.ts
+  h_4b47e9e4a8b456 24-26
+src/orchestration/modules/provider-claude-agent-sdk/engine/transcript.ts
+  h_4b47e9e4a8b456 8,101-102,215-218,221,223
+src/orchestration/modules/subagents/execution/dispatch/dispatch-preparation.ts
+  h_4b47e9e4a8b456 14,24,160
+src/orchestration/modules/subagents/execution/session-authority.ts
+  h_4b47e9e4a8b456 4,242,249
+src/orchestration/modules/subagents/execution/tool.ts
+  h_4b47e9e4a8b456 176
+src/orchestration/modules/subagents/tool.ts
+  h_4b47e9e4a8b456 8
+src/orchestration/session/control/children/child-session-publication.ts
+  h_4b47e9e4a8b456 122-123,277
+src/orchestration/workflow-host/execution/agent-callback.ts
+  h_4b47e9e4a8b456 46-47,76,134-136,384-385,517,571-579,586-587
+src/orchestration/workflow-host/execution/factory.ts
+  h_4b47e9e4a8b456 39,209-210
+src/orchestration/workflow-host/execution/member-settlement.ts
+  h_4b47e9e4a8b456 1-17
+src/workflows/output-contract/accept.ts
+  h_4b47e9e4a8b456 19-22,30-35,128,134
+tests/integration/orchestration/modules/provider-claude-agent-sdk/_agent-host.ts
+  h_4b47e9e4a8b456 16,82-83,103
+tests/integration/orchestration/modules/provider-claude-agent-sdk/agent-host-environment.test.ts
+  h_4b47e9e4a8b456 1-63
+tests/integration/orchestration/modules/provider-claude-agent-sdk/engine-conformance.test.ts
+  h_4b47e9e4a8b456 21,82
+tests/integration/orchestration/modules/provider-claude-agent-sdk/engine-wire.test.ts
+  h_4b47e9e4a8b456 14,199
+tests/unit/orchestration/agent-runtime/capability-render-matrix.test.ts
+  h_4b47e9e4a8b456 41,225
+tests/unit/orchestration/agent-runtime/llm/history/provider-history.test.ts
+  h_4b47e9e4a8b456 9,33,96,99,116,134
+tests/unit/orchestration/agent-runtime/llm/history/runtime-reminders.test.ts
+  h_4b47e9e4a8b456 5,18,134-151,171,187,195,199,201,210,216,219,224
+tests/unit/orchestration/agent-runtime/llm/image-ids.test.ts
+  h_4b47e9e4a8b456 5
+tests/unit/orchestration/agent-runtime/loop/agent-loop-request-surface.test.ts
+  h_4b47e9e4a8b456 7,32,51-52
+tests/unit/orchestration/agent-runtime/loop/turn/agent-loop-history.test.ts
+  h_4b47e9e4a8b456 32,71-83
+tests/unit/orchestration/agent-runtime/loop/turn/assistant-turn-stream-request.test.ts
+  h_4b47e9e4a8b456 38,40
+tests/unit/orchestration/agent-runtime/subagent/durable-conversation.test.ts
+  h_4b47e9e4a8b456 3,19-20,197-230
+tests/unit/orchestration/agent-runtime/tools/dispatch/tool-call-paths.test.ts
+  h_4b47e9e4a8b456 1-175
+tests/unit/orchestration/agent-runtime/tools/dispatch/tool-exposure-code-mode.test.ts
+  h_4b47e9e4a8b456 21,23-24,248-273
+tests/unit/orchestration/agent-runtime/tools/dispatch/tool-exposure-planner.test.ts
+  h_4b47e9e4a8b456 30
+tests/unit/orchestration/agent-runtime/tools/dispatch/tools-dispatch.test.ts
+  h_4b47e9e4a8b456 1
+tests/unit/orchestration/agent-runtime/tools/sessions/tools-handoff.test.ts
+  h_4b47e9e4a8b456 3,20,273-293
+tests/unit/orchestration/module-contract/module-composition-identity.test.ts
+  h_4b47e9e4a8b456 6,64-70
+tests/unit/orchestration/modules/code-mode/_model-call-fixtures.ts
+  h_4b47e9e4a8b456 16,59-60,122
+tests/unit/orchestration/modules/code-mode/model-call.test.ts
+  h_4b47e9e4a8b456 6-7,225-244
+tests/unit/orchestration/modules/experiments/guards/tool-execution-gate.test.ts
+  h_4b47e9e4a8b456 2
+tests/unit/orchestration/modules/provider-anthropic-api/module.test.ts
+  h_4b47e9e4a8b456 11,49
+tests/unit/orchestration/modules/provider-claude-agent-sdk/_bridge-harness.ts
+  h_4b47e9e4a8b456 15,189
+tests/unit/orchestration/modules/provider-claude-agent-sdk/bridge/bridge-in-place.test.ts
+  h_4b47e9e4a8b456 3,17
+tests/unit/orchestration/modules/provider-claude-agent-sdk/cli-view.test.ts
+  h_4b47e9e4a8b456 4,49,77-88,92-93,104,106,116,118
+tests/unit/orchestration/modules/provider-claude-agent-sdk/client.test.ts
+  h_4b47e9e4a8b456 9,148
+tests/unit/orchestration/modules/provider-claude-agent-sdk/engine/transcript.test.ts
+  h_4b47e9e4a8b456 6,107-119
+tests/unit/orchestration/modules/provider-google-antigravity/request/request-plan.test.ts
+  h_4b47e9e4a8b456 3,89,92
+tests/unit/orchestration/workflow-host/_worker-step-fixtures.ts
+  h_4b47e9e4a8b456 43
+tests/unit/orchestration/workflow-host/factory-handoff-durability.test.ts
+  h_4b47e9e4a8b456 6,27
+tests/unit/orchestration/workflow-host/worker-execution-environment.test.ts
+  h_4b47e9e4a8b456 1-84
+tests/unit/workflows/output-contract/check.test.ts
+  h_4b47e9e4a8b456 3,26
+tests/unit/workflows/workflow-authoring-skill.test.ts
+  h_4b47e9e4a8b456 41
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "b25829b56a75308302722a44b76f2c704e8414c0",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
