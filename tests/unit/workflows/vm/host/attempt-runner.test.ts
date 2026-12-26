@@ -70,9 +70,9 @@ describe("attempt runner outcomes", () => {
       failureMessage: "Provider disconnected",
       failureDetail: "stream closed before completion",
     } as const), "transient", "provider not responding"],
-    ["fatal worker failure", async () => { throw Object.assign(new Error("Invalid API key"), { status: 401 }); }, "fatal", "fatal error"],
-    ["invariant worker failure", async () => { throw new InvariantViolation({ kind: "schema-mismatch", eventType: "test", eventPosition: 1, aggregateId: "test", detail: "broken" }); }, "fatal", "invariant violation"],
-    ["unknown worker failure", async () => { throw new Error("surprising failure"); }, "fatal", "unexpected error"],
+    ["fatal worker failure", async () => { throw Object.assign(new Error("Invalid API key"), { status: 401 }); }, "fatal", "Invalid API key"],
+    ["invariant worker failure", async () => { throw new InvariantViolation({ kind: "schema-mismatch", eventType: "test", eventPosition: 1, aggregateId: "test", detail: "broken" }); }, "fatal", "Flywheel error: schema-mismatch: broken"],
+    ["unknown worker failure", async () => { throw new Error("surprising failure"); }, "fatal", "surprising failure"],
     ["generic handoff failure", async () => { throw new HandoffError("handoff contract failed"); }, "handoff", "agent handoff failed"],
   ] satisfies ReadonlyArray<readonly [string, AttemptExecutorDeps["worker"], Exclude<AttemptRunOutcome["kind"], "success">, string]>)(
     "maps %s",
@@ -85,16 +85,24 @@ describe("attempt runner outcomes", () => {
       } }));
       expect(failure.kind).toBe(expectedKind);
       expect(failure.toolUses).toBe(3);
-      expect(failure.reason).toContain(reason);
+      expect(failure.reason).toStartWith(reason);
     },
   );
+
+  it("states a refused request in plain words, with the provider's own text beside them", async () => {
+    const failure = expectFailure(await run({ worker: workerReturning({
+      output: "failed", handoffContent: null, durationMs: 1, failureKind: "api_error",
+      failureMessage: "The provider rejected the request.", failureDetail: "400 {}", providerDetail: "400 The request was rejected by the model provider.",
+    }) }));
+    expect(failure).toMatchObject({ kind: "fatal", reason: "The provider rejected the request.", providerDetail: "400 The request was rejected by the model provider." });
+  });
 
   it.each([
     ["a handoff", async () => completed({ summary: "done" }), "work_not_landed", ""],
     ["no handoff", async () => completed(null), "work_not_landed", ""],
     ["a broken handoff contract", async () => { throw new HandoffError("handoff contract failed"); }, "work_not_landed", ""],
     ["an overflow", async () => ({ output: "context_overflow", handoffContent: null, durationMs: 1 } as const), "context_overflow", "context overflow - the agent's conversation outgrew the model's context window. "],
-    ["another failure", async () => { throw new Error("surprising failure."); }, "fatal", "unexpected error - surprising failure. "],
+    ["another failure", async () => { throw new Error("surprising failure."); }, "fatal", "surprising failure. "],
   ] satisfies ReadonlyArray<readonly [string, AttemptExecutorDeps["worker"], AttemptRunOutcome["kind"], string]>)("fails an attempt whose work did not land after %s, with the reason, the files, and the kept copy", async (_name, worker, kind, lead) => {
     const unlanded = { reason: "src/a.ts still conflicts", files: ["src/a.ts"], kept: "refs/kept/1" };
     const failure = expectFailure(await run({ worker: async (...args) => {

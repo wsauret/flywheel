@@ -442,7 +442,7 @@ A model id that no provider catalog lists is a configuration error. Its agent fa
 
 ## PI-MODEL-063: Capacity wait status and end
 
-While an agent's model cannot serve, every client shows "Waiting for model capacity" with the agent's name, its model, why it cannot serve, and any known time it continues, also after a restart. For a rate limit or an outage, the notice also shows the HTTP status and the server's text. An interrupt ends the wait and leaves the agent idle, and a person's message starts a turn at once. A Cancel ends the wait and the child for good. A headless task waits only while its own process runs, and its own deadline also ends its wait.
+While an agent's model cannot serve, every client shows "Waiting for model capacity" with the model, the cause, and when the agent tries again on the reader's clock, also after a restart. The notice names a child agent and calls the person's own session "This session". For a rate limit or outage, it adds the HTTP status and the server's text. An interrupt ends the wait and leaves the agent idle, and a person's message starts a turn at once. A Cancel ends the child for good. A headless task waits only while its process runs and before its deadline.
 
 ## PI-MODEL-088: A usage reading corrects a spent account's reset time
 

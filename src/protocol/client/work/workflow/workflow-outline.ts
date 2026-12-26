@@ -248,6 +248,8 @@ export interface WorkflowPhaseAgent extends WorkflowActiveTime {
   /** Its handoff summary once done, why it failed or was skipped, or what
    *  it waits for before it starts. */
   readonly detail?: string
+  /** The provider's own text of a failed agent, which `detail` does not hold. */
+  readonly providerDetail?: string
 }
 
 /** One phase: its time is the part of its span in which its run was active.
@@ -372,6 +374,7 @@ function phaseAgent(fold: Fold, agent: WorkflowTreeAgent): WorkflowPhaseAgent {
     ...(started && attempt?.completedAt !== undefined && state !== "running" ? { completedAt: attempt.completedAt } : {}),
     ...(started && live !== undefined ? { activeMs: live.duration, ...(live.activeStartedAt === undefined ? {} : { activeStartedAt: live.activeStartedAt }) } : {}),
     ...(detail === undefined ? {} : { detail }),
+    ...(state === "failed" && agent.providerDetail !== undefined ? { providerDetail: agent.providerDetail } : {}),
   }
 }
 

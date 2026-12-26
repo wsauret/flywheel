@@ -135,7 +135,7 @@ describe("a Resume of a run that a failed step ended", () => {
       attemptRunner: {
         run: async (input, active) => input.definitionId === "work"
           ? { kind: "success", attemptId: input.attemptId, conversationId: active.conversationId, handoff: { summary: "work" }, reassessment: null }
-          : { kind: "fatal", attemptId: input.attemptId, conversationId: active.conversationId, reason: "fatal error - unauthorized", toolUses: 5 },
+          : { kind: "fatal", attemptId: input.attemptId, conversationId: active.conversationId, reason: "The provider rejected the request.", providerDetail: "401 unauthorized", toolUses: 5 },
       },
     }).run()
     runKind = result.kind
@@ -184,9 +184,9 @@ describe("a Resume of a run that a failed step ended", () => {
       ...await readWorkflowCompletionEvidence(asAsyncEventReadSurface(createMemoryStore(failedEvents)), "session"),
       status: "failed", label: "Host sequential", sessionId: "session",
     })
-    expect(content).toContain(`1 agent failed: "Review" (fatal error - unauthorized).`)
+    expect(content).toContain(`1 agent failed: "Review" (The provider rejected the request. Provider detail: 401 unauthorized).`)
     // The parent reads each agent's result, failed ones as such, in graph order.
-    expect(content).toContain("Agent results, in the order of the workflow:\n\n## work: completed\n\n### Summary\nwork\n\n## review: failed (fatal error - unauthorized)")
+    expect(content).toContain("Agent results, in the order of the workflow:\n\n## work: completed\n\n### Summary\nwork\n\n## review: failed (The provider rejected the request. Provider detail: 401 unauthorized)")
     expect(content).toContain(`A Resume runs the failed agents and the agents that wait on them again, and every finished agent that does not read a failed agent's output keeps its result: use process action "resume" with process_id "session".`)
   })
 })

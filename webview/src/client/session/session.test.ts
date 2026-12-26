@@ -372,6 +372,35 @@ test("catalog metadata errors remain separate from healthy sessions", async () =
 })
 
 
+test("a capacity wait says on this client's clock when the session or the named agent tries again, and any other notice keeps the runtime's words", async () => {
+  const base = selectionConnection()
+  const soon = new Date()
+  soon.setHours(23, 59, 30, 0)
+  const clock = soon.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })
+  const at = { startedAt: 0, updatedAt: 0, severity: "warning" as const, message: "The runtime's own words." }
+  const waiting = (agentName: string) => ({
+    ...at, id: "wait", scope: "wait", presentation: "provider.reconnect_progress" as const, title: "Waiting for model capacity",
+    wait: { agentName, continuesAt: soon.getTime(), model: "gpt-6.3-astra", reason: "rate_limited" as const, answer: "OpenAI: HTTP 429, slow down." },
+  })
+  const status = { ...at, id: "status", scope: "status", presentation: "provider.status_alert" as const, title: "Provider status" }
+  const query = runtimeQuery({
+    snapshot: async (request) => { const answer = await base.query(request); return { ...answer, rows: answer.rows.map((row) => ({ ...row, notices: [waiting("Chat"), status] })) } },
+    sessionDetailSnapshot: async (request) => {
+      const answer = await base.query(request)
+      return { ...answer, views: answer.views.map(({ sessionId, view }) => ({ sessionId, view: view && detailView({ ...view.row, notices: [waiting(view.row.kind === "chat" ? "Chat" : "review"), status] }) })) }
+    },
+  }, base.query)
+  const session = createRuntimeSession({ connection: { ...base, query } })
+  const messages = () => session.notices.map(({ message }) => message)
+  try {
+    await settle()
+    assert.deepEqual(messages(), [`gpt-6.3-astra: it is rate limited. OpenAI: HTTP 429, slow down. This session tries again at ${clock}.`, "The runtime's own words."])
+    await session.select("cold-workflow")
+    await settle()
+    assert.deepEqual(messages(), [`gpt-6.3-astra: it is rate limited. OpenAI: HTTP 429, slow down. review tries again at ${clock}.`, "The runtime's own words."])
+  } finally { session.dispose() }
+})
+
 test("a session control the runtime refuses says why instead of doing nothing", async () => {
   const commands: unknown[] = []
   const refuse = async () => ({ ok: false as const, error: "the runtime refused" })

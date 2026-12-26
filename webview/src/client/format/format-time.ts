@@ -22,6 +22,12 @@ export function formatClock(timestamp: number, locale?: string, now = Date.now()
   return parts.date === undefined ? parts.time : `${parts.date} · ${parts.time}`
 }
 
+/** The same clock inside a sentence, such as `12:07 AM` or `Dec 27, 2026, 2:10 AM`. */
+export function formatMoment(timestamp: number): string {
+  const { time, date } = formatClockParts(timestamp)
+  return date === undefined ? time : `${date}, ${time}`
+}
+
 /** The same clock and optional date as separate layout parts. */
 export function formatClockParts(timestamp: number, locale?: string, now = Date.now()) {
   const date = new Date(timestamp)

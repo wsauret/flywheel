@@ -28,7 +28,9 @@ import { DebugLog } from "../../../infra/diagnostics/debug-log.js"
 import { errorMessage } from "../../../infra/diagnostics/error-message.js"
 import type { AsyncEventStateReadSurface, AsyncEventWriter } from "../../../infra/substrate/store/event-store-types.js"
 import { Log } from "../../../infra/diagnostics/log.js"
-import { capacityWaitReasonText, type CapacityWaitReason, type SessionNotice } from "../../../infra/substrate/events/session-notice.js"
+import type { CapacityWaitReason, SessionNotice } from "../../../infra/substrate/events/session-notice.js"
+import { formatMoment } from "../../../protocol/client/format.js"
+import { capacityWaitText } from "../../../protocol/client/session/capacity-wait-text.js"
 import { dropCapacityWait, putCapacityWait, readCapacityWaits } from "./capacity-wait-cell.js"
 
 const log = Log.create({ service: "capacity-wait" })
@@ -59,21 +61,22 @@ export function recordCapacityWait(event: CapacityWaitEvent, fields: { readonly 
 /** The one notice of a session's capacity wait, which every client shows
  *  while it waits: the live wait raises it, and a detail read derives it
  *  from the durable row while no run of the session waits (PI-MODEL-063).
- *  One id per session, so the two are the same notice. */
-export function capacityWaitNotice(input: { readonly sessionId: string; readonly agentName: string; readonly atMs: number; readonly now: number; readonly unserved?: UnservedWait }): SessionNotice {
+ *  One id per session, so the two are the same notice. `own` is true for the
+ *  person's own session and false for a child, whose name the text states.
+ *  A client writes the text from `wait` on its reader's clock; `message`
+ *  holds it on this computer's clock for a reader that prints it here, such
+ *  as a headless run. */
+export function capacityWaitNotice(input: { readonly sessionId: string; readonly agentName: string; readonly own: boolean; readonly atMs: number; readonly now: number; readonly unserved?: UnservedWait }): SessionNotice {
   const id = `capacity-wait:${input.sessionId}`
-  const { unserved } = input
-  const cause = unserved === undefined
-    ? `No provider can run the model of agent "${input.agentName}" now.`
-    : `${unserved.model} cannot serve agent "${input.agentName}" now: ${capacityWaitReasonText(unserved.reason)}.${unserved.answer === undefined ? "" : ` ${unserved.answer}`}`
+  const wait = { agentName: input.agentName, continuesAt: input.atMs, ...input.unserved }
   return {
     id,
     scope: id,
     presentation: "provider.reconnect_progress",
     severity: "warning",
     title: "Waiting for model capacity",
-    message: `${cause} The agent continues at ${new Date(input.atMs).toLocaleString()}.`,
-    wait: { agentName: input.agentName, continuesAt: input.atMs, ...(unserved === undefined ? {} : unserved) },
+    message: capacityWaitText(wait, input.own, (ms) => formatMoment(ms, input.now)),
+    wait,
     startedAt: input.now,
     updatedAt: input.now,
   }

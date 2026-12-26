@@ -52,6 +52,9 @@ export interface WebModuleClient {
   readonly reveal?: (sessionId: string) => void
   readonly command?: (command: ClientCommand) => boolean
   readonly initialMessageLabel?: (block: Extract<FrontendOutputBlock, { kind: "userMessage" }>) => string | undefined
+  /** Draws what follows the transcript's last row and scrolls with it, such as
+   *  why a workflow agent failed. */
+  readonly transcriptEnd?: () => JSX.Element
   readonly block?: {
     readonly matches: (block: FrontendOutputBlock) => boolean
     readonly render: (props: BlockProps) => JSX.Element

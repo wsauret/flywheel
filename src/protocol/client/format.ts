@@ -174,6 +174,16 @@ const SHORT_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "S
 export function formatDateTime(ms: number, now = Date.now()): string {
   const date = new Date(ms)
   const year = date.getFullYear() === new Date(now).getFullYear() ? "" : `, ${date.getFullYear()}`
-  const clock = `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`
-  return `${SHORT_MONTHS[date.getMonth()]} ${date.getDate()}${year}, ${clock}`
+  return `${SHORT_MONTHS[date.getMonth()]} ${date.getDate()}${year}, ${clockTime(date)}`
+}
+
+/** A moment close to now, such as `17:21`, with its date, as
+ *  {@link formatDateTime} writes it, only for another day. */
+export function formatMoment(ms: number, now = Date.now()): string {
+  const date = new Date(ms)
+  return date.toDateString() === new Date(now).toDateString() ? clockTime(date) : formatDateTime(ms, now)
+}
+
+function clockTime(date: Date): string {
+  return `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`
 }

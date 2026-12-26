@@ -140,6 +140,9 @@ describe("protocol package closure", () => {
         "infra/substrate/events/error-presentation.ts",
         "infra/substrate/events/notification-episode.ts",
         "infra/substrate/events/output-blocks.ts",
+        // Reviewed: every client words a capacity wait from the notice's facts. The file imports only the presentation
+        // registry above.
+        "infra/substrate/events/session-notice.ts",
         "infra/substrate/events/tool-result-action.ts",
         "infra/substrate/file-mutations/mutation-evidence-schema.ts",
         "infra/substrate/file-mutations/not-applied-files.ts",

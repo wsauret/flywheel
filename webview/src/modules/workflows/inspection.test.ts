@@ -219,6 +219,37 @@ test("a run and its agent opened from a forked chat go back level by level to th
   } finally { page.dispose() }
 })
 
+for (const [where, sessionId, shown, empty] of [["after its conversation", "member", "end", "surface"], ["in place of the conversation that it never had", undefined, "surface", "end"]] as const) test(`the view of a failed agent states why it failed and what the provider said ${where}`, async () => {
+  const { mountWorkflowPlaces } = await loadActivityFixture()
+  const { connection } = navigationConnection({ rows: ["chat", "earlier"] })
+  const attempt = { id: "draft", agentNodeId: "draft", definitionId: "draft", briefId: "draft", name: "Draft", status: "failed" as const, ...(sessionId === undefined ? {} : { sessionId }) }
+  const tree = { nodes: plainAgentTree([attempt]).nodes.map(node => node.kind === "agent" ? { ...node, reason: "The provider rejected the request.", providerDetail: "400 No such model." } : node) }
+  const page = mountWorkflowPlaces({ ...connection, query: runtimeQuery({
+    workflowDetail: () => ({ snapshotPosition: 0, view: detail }),
+    workflowViewSnapshot: () => ({ snapshotPosition: 0, view: { attemptsStatus: "loaded", state: "failed", attempts: [{ ...attempt, id: "before", sessionId: "earlier", conversationId: "conversation" }, attempt], tree } }),
+    workflowLiveSnapshot: () => ({ snapshotPosition: 0, view: { agents: [] } }),
+  }, connection.query) })
+  try {
+    const pane = page.draw()
+    await settle()
+    await page.session.select("chat")
+    page.client.openUri("flywheel://workflow/run#agent=draft")
+    await settle()
+    expect(pane.words("header")).toContain("draftfailed")
+    expect(pane.words(shown)).toBe("The provider rejected the request.400 No such model.")
+    expect(pane.words(empty)).toBe("")
+
+    // The earlier session of the agent is not the one that failed last.
+    pane.press("Earlier session 1")
+    await settle()
+    expect(page.place().sessionId).toBe("earlier")
+    expect(pane.words("end") + pane.words("surface")).toBe("")
+    pane.press("Latest session")
+    await settle()
+    expect(pane.words(shown)).toBe("The provider rejected the request.400 No such model.")
+  } finally { page.dispose() }
+})
+
 test("inline workflow menus keep admitted controls and dispatch the selected action or parent-call Cancel", async () => {
   const { mountWorkflowActivity } = await loadActivityFixture()
   const sent: string[] = []

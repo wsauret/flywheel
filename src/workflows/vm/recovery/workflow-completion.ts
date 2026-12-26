@@ -11,7 +11,7 @@ import { itemScopeOf } from "../transitions/list-transitions.js"
 import { parseWorkflowSessionFact } from "../facts/session-facts.js"
 import { workflowAggregateId } from "../../run/run-facts.js"
 import type { WorkflowTree, WorkflowTreeAgent, WorkflowTreeNode, WorkflowTreePhase } from "../../../protocol/session/workflow-view-protocol-types.js"
-import { roundCount, workflowCoverage, workflowProgress } from "../../../protocol/client/work/workflow/workflow-progress.js"
+import { agentFailureText, roundCount, workflowCoverage, workflowProgress } from "../../../protocol/client/work/workflow/workflow-progress.js"
 import { createReplayingWorkflowView } from "./workflow-view.js"
 import type { WorkflowView } from "../../view/types.js"
 import type { CommittedWorkflowControl } from "../../control-facts/committed-control.js"
@@ -74,7 +74,7 @@ function completionSources(reader: AsyncEventReadSurface, sessionId: string) {
         const fact = parseProjectionFact(event, parseWorkflowSessionFact)
         if (fact.type === "attempt.failed") {
           state.failures.delete(fact.payload.attemptId)
-          state.failures.set(fact.payload.attemptId, fact.payload.reason)
+          state.failures.set(fact.payload.attemptId, agentFailureText(fact.payload))
         }
       }
       if (event.type === "workflow.control.recovered") state.retry = NO_RETRY_EVIDENCE
@@ -257,7 +257,7 @@ function treeResults(tree: WorkflowTree, sources: ResultSources, joins: Readonly
       return { label: `join of ${node.phaseId}`, status: "completed", ...(content ? { content } : {}) }
     }
     const place = placeOf(node, nodes)
-    return attemptResult(place ? `${node.definitionId}, ${place}` : node.definitionId, node.disposition, node.currentAttemptId, sources, node.reason)
+    return attemptResult(place ? `${node.definitionId}, ${place}` : node.definitionId, node.disposition, node.currentAttemptId, sources, node.reason === undefined ? undefined : agentFailureText({ reason: node.reason, providerDetail: node.providerDetail }))
   })
 }
 

@@ -268,7 +268,7 @@ describe("the workflow card", () => {
     expect(lines(stopped, "stopped").slice(3)).toEqual(["skipped review | 3/14 | 11 stopped", "skipped gates | 0/2 | not started", "skipped report | not started", "bar 10/24 done"])
     // A list's failed agent counts as finished, as its join counts it, and
     // its line stays under the phase (T12).
-    const reviews = REVIEW_KEYS.map((key, index) => key === "db.ts" ? { disposition: "failed" as const, startedAt: 500, completedAt: 560, reason: "Type check failed" }
+    const reviews = REVIEW_KEYS.map((key, index) => key === "db.ts" ? { disposition: "failed" as const, startedAt: 500, completedAt: 560, reason: "Type check failed. It expects a Pool.\nSee db.ts:42." }
       : index < 9 ? { disposition: "completed" as const, startedAt: 500, completedAt: 569 } : { disposition: "running" as const, startedAt: 507 })
     expect(lines(fanout({ ...FANOUT.reviews, reviews }, { settled: true, cut: "stopped" }), "stopped").slice(3, 5)).toEqual(["skipped review | 8/14 | 5 stopped", "  └ failed db.ts | Type check failed"])
     // Lane 1 probes while its check waits for it; lane 2 probed.

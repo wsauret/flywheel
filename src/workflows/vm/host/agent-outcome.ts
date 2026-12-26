@@ -21,8 +21,13 @@ export type AgentOutcome =
   | {
       readonly output: "failed";
       readonly failureKind: AgentFailureKind;
+      /** Why the run failed, in plain sentences. */
       readonly failureMessage: string;
+      /** The raw text that classification reads. */
       readonly failureDetail: string;
+      /** The provider's own text, when the failure has one that
+       *  `failureMessage` does not hold. */
+      readonly providerDetail?: string;
     };
 
 interface WorkerHandoffContent {

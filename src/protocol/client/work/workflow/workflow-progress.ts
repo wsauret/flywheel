@@ -2,6 +2,13 @@ import type { LoadedWorkflowView, WorkflowTree, WorkflowTreeAgent, WorkflowTreeC
 
 type WorkflowAttempt = LoadedWorkflowView["attempts"][number]
 
+/** Why an agent failed, as one text with every fact, for a reader that shows
+ *  no second line, such as the parent agent. A client's agent view shows the
+ *  two parts apart. */
+export function agentFailureText({ reason, providerDetail }: { readonly reason: string; readonly providerDetail?: string | undefined }): string {
+  return providerDetail === undefined ? reason : `${reason} Provider detail: ${providerDetail}`
+}
+
 /** One list of a tree workflow as its progress reads it: the last phase of
  *  its stream, which holds its join. */
 interface WorkflowListProgress {

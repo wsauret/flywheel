@@ -36,7 +36,7 @@ type HostNode = ReturnType<typeof createElement>
 /** Publishes resident frames through the production transcript and its row
  *  ownership. `restored` is the place a reload handed this mount, or the
  *  places of the page, which two mounts share as pages of one browser do. */
-export function mountToolGroup(initial: readonly FrontendOutputBlock[], restored?: ReadingState | ReadingPlaces, showThinking = false, canOpenFiles = false, evidenceReader?: MutationEvidenceReader, find?: FakeConnectionScript) {
+export function mountToolGroup(initial: readonly FrontendOutputBlock[], restored?: ReadingState | ReadingPlaces, showThinking = false, canOpenFiles = false, evidenceReader?: MutationEvidenceReader, find?: FakeConnectionScript, end?: string) {
   const noop = () => {}
   const frames = new Map<number, FrameRequestCallback>()
   let frameId = 0
@@ -139,6 +139,10 @@ export function mountToolGroup(initial: readonly FrontendOutputBlock[], restored
         const transcript = () => createComponent(Transcript, {
           get paging() { return readAhead() === undefined ? "manual" : readAhead() ? "ahead" : "paused" },
         })
+        if (end !== undefined) return createComponent(ClientExtensionsProvider, { value: [{
+          provide: render => render(), header: () => undefined, surface: () => undefined, input: () => undefined, coversConversation: () => false, openUri: () => false, move: () => false, back: () => false,
+          transcriptEnd: () => end,
+        }], get children() { return transcript() } })
         if (!find) return transcript()
         return createComponent(FindProvider, {
           get children() { return [createComponent(FindBar, {

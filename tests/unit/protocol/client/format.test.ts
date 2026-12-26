@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 
-import { chatScopeChoices, formatAutoDeleteSessionDays, formatClock, formatDateTime, parseAutoDeleteSessionDays, projectNameOf, settingScopeMark } from "../../../../src/protocol/client/format.js"
+import { chatScopeChoices, formatAutoDeleteSessionDays, formatClock, formatDateTime, formatMoment, parseAutoDeleteSessionDays, projectNameOf, settingScopeMark } from "../../../../src/protocol/client/format.js"
 
 test("the active profile mark follows the selected chat scope, not the profile name", () => {
   expect(chatScopeChoices(undefined)).toEqual([{ scope: { kind: "defaults" }, label: "New chats" }])
@@ -55,6 +55,11 @@ describe("formatDateTime", () => {
 
   test("names the year only when it is not this year", () => {
     expect(formatDateTime(new Date(2025, 8, 6, 17, 21).getTime(), now)).toBe("Sep 6, 2025, 17:21")
+  })
+
+  test("a moment gives the clock alone today, and the date for another day", () => {
+    expect(formatMoment(new Date(2026, 8, 6, 23, 59, 59).getTime(), now)).toBe("23:59")
+    expect(formatMoment(new Date(2026, 8, 7, 0, 7).getTime(), now)).toBe("Sep 7, 00:07")
   })
 })
 

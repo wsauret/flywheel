@@ -34,6 +34,7 @@ import { createWorkflowRuntimePublisher } from "./host-publication.js"
 import { continueWorkflowReplay } from "./replay.js"
 import { parseWorkflowSessionFact } from "../facts/session-facts.js"
 import { workflowAggregateId } from "../../run/run-facts.js"
+import { agentFailureText } from "../../../protocol/client/work/workflow/workflow-progress.js"
 import { admissionCommand, nextWorkflowCommand, transitionDecodedWorkflow } from "../control/transition.js"
 
 const COMMAND_QUANTUM = 8
@@ -334,7 +335,7 @@ export function createWorkflowVmHost(deps: WorkflowVmHostDeps): WorkflowVmHost {
       stops.length = 0
       return transition
     }
-    lastPauseReason = stop.type === "PAUSE" ? stop.reason : stop.type === "ATTEMPT_FAILED" ? stop.failure.reason : lastPauseReason
+    lastPauseReason = stop.type === "PAUSE" ? stop.reason : stop.type === "ATTEMPT_FAILED" ? agentFailureText(stop.failure) : lastPauseReason
     return drive(transition.result, stop)
   }
 

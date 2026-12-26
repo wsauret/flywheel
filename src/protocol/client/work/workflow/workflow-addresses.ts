@@ -12,6 +12,7 @@
 import type { LoadedWorkflowView, WorkflowTreeNode } from "../../../session/workflow-view-protocol-types.js"
 import { workflowCurrentAgent, workflowOutline, workflowTreeIndex, type WorkflowPhaseAgent } from "./workflow-outline.js"
 import { workflowAgentDetail } from "./workflow-card.js"
+import { agentFailureText } from "./workflow-progress.js"
 import type { WorkflowAgentModel } from "./workflow-agent.js"
 import type { WorkflowAgentState } from "../../../../infra/substrate/events/output-blocks.js"
 
@@ -60,6 +61,7 @@ function finishedNode(node: WorkflowTreeNode | undefined): boolean {
  *  the state it holds. */
 function addressDetail(agent: WorkflowPhaseAgent, cut: string | undefined): string {
   if (agent.state === "running") return "working"
+  if (agent.state === "failed" && agent.detail !== undefined) return agentFailureText({ reason: agent.detail, providerDetail: agent.providerDetail })
   const detail = workflowAgentDetail(agent, cut)
   if (detail?.kind === "summary") return `"${detail.text}"`
   return detail?.text ?? agent.state

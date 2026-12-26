@@ -189,6 +189,8 @@ export function unattendedReset(recovery: Extract<ProviderRecovery, { kind: "at"
 
 export function createUnattendedRecovery(deps: UnattendedRecoveryDeps): UnattendedRecovery {
   const now = deps.now ?? Date.now
+  // The person's own session, whose notices name no agent.
+  const own = deps.caller === "chat" || deps.caller === "headless"
   // The wait ends early when its signal aborts, which is the expected end of
   // a cut wait, so that rejection is the wait's end and not a failure.
   const sleep = deps.sleep ?? ((ms: number, signal: AbortSignal) => abortableSleep(ms, signal).catch(() => undefined))
@@ -300,7 +302,7 @@ export function createUnattendedRecovery(deps: UnattendedRecoveryDeps): Unattend
         presentation: "provider.reconnect_progress",
         severity: "warning",
         title: "Recovering from a provider fault",
-        message: `The model request of agent "${deps.agentName}" failed. The agent continues at ${new Date(nextAttemptAt).toLocaleString()}.`,
+        message: `The model request failed. ${own ? "This session" : deps.agentName} tries again by itself.`,
         retry: { count, delayMs: waitMs, nextAttemptAt },
         startedAt: now(),
         updatedAt: now(),
@@ -340,7 +342,7 @@ export function createUnattendedRecovery(deps: UnattendedRecoveryDeps): Unattend
     try {
       end = await wait(failure, signal, now(), atMs, {
         notice: (nextAttemptAt) => capacityWaitNotice({
-          sessionId: deps.sessionId, agentName: deps.agentName, atMs: nextAttemptAt, now: now(),
+          sessionId: deps.sessionId, agentName: deps.agentName, own, atMs: nextAttemptAt, now: now(),
           ...(unserved === undefined ? {} : { unserved }),
         }),
         wallClock: true,

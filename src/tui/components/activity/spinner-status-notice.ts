@@ -24,11 +24,13 @@ export function noticeSpinnerStatus(notice: SessionNotice, width: number, nowMs 
   if (notice.action) {
     segments.push({ text: notice.action.command ?? notice.action.label, colored: true })
   }
+  // A wait for capacity ends on its own, so it is no stall and stays neutral (PI-INTERACTION-066).
+  const neutral = notice.wait !== undefined || notice.severity === "info"
   return {
     verb,
     segments: composeSegments(verb, segments, width),
-    colorMode: notice.severity === "info" ? "normal" : "stalled",
-    intensity: notice.severity === "error" ? 1 : notice.severity === "warning" ? 0.5 : 0,
+    colorMode: neutral ? "normal" : "stalled",
+    intensity: neutral ? 0 : notice.severity === "error" ? 1 : 0.5,
     indicator: "spinner",
   }
 }

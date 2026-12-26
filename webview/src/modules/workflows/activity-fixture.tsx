@@ -4,7 +4,7 @@ import { fakeRuntimeSession, fakeWebModuleHost } from "../../app/client-context-
 import type { WebModuleClient, WebModuleClientHost } from "../../web-module-client.js"
 import { WorkflowsProvider, type WorkflowsClient } from "./context.js"
 import { WorkflowActivity } from "./activity.js"
-import { createRoot, createSignal, onCleanup } from "solid-js"
+import { createRoot, createSignal, getOwner, onCleanup, runWithOwner } from "solid-js"
 import type { ScreenStackNavigation } from "../../app/screens/screen-stack.js"
 import { sessionOf } from "../../client/session/navigation/history-place.js"
 import { createRuntimeSession } from "../../client/session/session.js"
@@ -12,6 +12,7 @@ import { createViewProjection } from "../../client/session/view-state.js"
 import { memoryNavigation } from "../../test-support/browser-history-fixture.js"
 import type { RuntimeConnection } from "../../../../src/protocol/client/runtime/connection.js"
 import type { TranscriptChange } from "../../../../src/protocol/client/chat/transcript/transcript-store.js"
+import { createElement, insert, nodes, textContent } from "../../test-support/render-ownership-host-fixture.js"
 import { workflowsWeb } from "./index.js"
 import type { WorkflowCardChoices } from "../../../../src/protocol/client/work/workflow/workflow-card.js"
 
@@ -80,10 +81,28 @@ export function mountWorkflowPlaces(connection: RuntimeConnection) {
     memory.navigation.addPopStateListener(({ state: entry }) => { const id = sessionOf(entry); if (id !== undefined) void session.select(id) })
     const client = workflowsWeb.createClient?.(fakeWebModuleHost({ connection, session, state, selectSession: (id, link) => { void session.select(id, link) } }))
     if (client === undefined) throw new Error("The workflows module has no client")
+    const owner = getOwner()
     return {
       session, client,
       /** What the pane shows and where Back leads: the session, its way back, and whether the run's card covers it. */
       place: () => ({ sessionId: state().sessionId, parentSessionId: state().parentSessionId, card: client.coversConversation() }),
+      /** Draws the module's header, its surface, and what it adds after the transcript. */
+      draw() {
+        const parts = { header: client.header, surface: client.surface, end: () => client.transcriptEnd?.() }
+        const root = createElement("pane")
+        runWithOwner(owner, () => {
+          for (const [name, part] of Object.entries(parts)) { const slot = createElement(name); insert(slot, client.provide(part)); insert(root, slot) }
+        })
+        return {
+          /** The words in one part. */
+          words: (name: keyof typeof parts) => nodes(root).filter(node => node.tag === name).map(textContent).join(""),
+          press(label: string) {
+            const click = nodes(root).find(node => node.tag === "button" && textContent(node) === label)?.properties.onClick
+            if (typeof click !== "function") throw new TypeError(`Missing button: ${label}`)
+            click()
+          },
+        }
+      },
       /** The chat or view that the workflow's view goes back to. */
       over: () => { const entry = memory.navigation.state; return entry instanceof Object && "flywheelPlace" in entry && entry.flywheelPlace instanceof Object && "chatSessionId" in entry.flywheelPlace ? entry.flywheelPlace.chatSessionId : undefined },
       dispose() { dispose(); session.dispose(); restoreBrowser() },

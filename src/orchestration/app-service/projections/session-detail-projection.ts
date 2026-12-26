@@ -283,7 +283,7 @@ interface EvidenceReads {
  *  detail read serves it, so only it pays for it. */
 async function sessionActionEvidence({ reader, projectionReader }: EvidenceReads, sessionId: string, kind: Session["kind"], conversationId: string | undefined, continuationOwed: boolean, metadata: Session, running = false): Promise<SessionActionEvidence> {
   const wait = running ? undefined : await readCapacityWait(projectionReader, sessionId)
-  const capacityNotice = wait === undefined ? undefined : capacityWaitNotice({ sessionId, agentName: kind === "chat" ? "Chat" : metadata.label || metadata.name || sessionId, atMs: wait.continuesAt, now: Date.now(), ...(wait.unserved === undefined ? {} : { unserved: wait.unserved }) })
+  const capacityNotice = wait === undefined ? undefined : capacityWaitNotice({ sessionId, agentName: kind === "chat" ? "Chat" : metadata.label || metadata.name || sessionId, own: kind === "chat", atMs: wait.continuesAt, now: Date.now(), ...(wait.unserved === undefined ? {} : { unserved: wait.unserved }) })
   const owed = { ...(continuationOwed ? { continuationOwed } : {}), ...(capacityNotice ? { capacityNotice } : {}) }
   if (kind === "subagent") return { childRun: await readChildSessionRunEvidence(projectionReader, sessionId), ...owed }
   if (metadata.kind === "workflow-agent") {

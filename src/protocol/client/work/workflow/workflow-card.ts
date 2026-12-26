@@ -14,6 +14,7 @@ import { workflowDriftExplanation } from "./workflow-drift-copy.js"
 import { childCardFinal, presentedWorkflowState, runStatusLabel, workflowParked, workflowStateLabel, CONDITIONAL_PHASE_LABEL, type ControlRow, type WorkflowStateRow } from "../session-controls.js"
 import { formatActivity, formatDuration, formatElapsed } from "../../format.js"
 import { activeTimeMs } from "../session-time.js"
+import { summaryLine } from "../../../../infra/substrate/output/text/summary-line.js"
 import { workflowUnitCounts, type WorkflowUnitCounts } from "./workflow-chits.js"
 import { workflowPhaseTitle, type WorkflowActiveTime, type WorkflowAgentSeat, type WorkflowOutline, type WorkflowPhase, type WorkflowPhaseAgent } from "./workflow-outline.js"
 import type { SummaryPart } from "./workflow-progress.js"
@@ -57,10 +58,6 @@ export function workflowRunConfigurable(status: CardStatus): boolean {
  *  it (PI-INTERACTION-170). */
 function workflowAgentConfigures(agent: { readonly state: WorkflowAgentState; readonly startedAt?: number }, status: CardStatus): boolean {
   return workflowRunConfigurable(status) && notStarted(agent.state) && !workflowAgentOpens(agent)
-}
-
-function firstLine(text: string): string {
-  return text.split("\n", 1)[0]?.trim() ?? ""
 }
 
 /** The quiet column of an agent's line: the newest call of a running agent,
@@ -151,8 +148,8 @@ function phaseDetail(phase: WorkflowPhase, cut: string, full: boolean): CardPhas
       return full ? { text: phase.total === 0 ? "0 targets" : count, tone: "muted" } : undefined
     }
     case "failed":
-      if (phase.form === "single") return { text: firstLine(agent?.detail ?? "") || "failed", tone: "failed" }
-      return { text: phase.join?.text ?? (full ? count : phase.agents.find(({ state }) => state === "failed")?.detail ?? "failed"), tone: "failed" }
+      if (phase.form === "single") return { text: summaryLine(agent?.detail ?? "") || "failed", tone: "failed" }
+      return { text: phase.join?.text ?? (full ? count : summaryLine(phase.agents.find(({ state }) => state === "failed")?.detail ?? "") || "failed"), tone: "failed" }
     case "skipped": return { text: "skipped", tone: "muted" }
     case "parked":
     case "running": return { text: phase.form === "single" ? cut : `${full ? `${count}, ` : ""}${phase.total - phase.done} ${cut}`, tone: "muted" }
@@ -181,7 +178,7 @@ function cardAgent(agent: WorkflowPhaseAgent): CardAgent {
     state: agent.state,
     ...(agent.startedAt === undefined ? {} : { startedAt: agent.startedAt }),
     ...activeTime(agent),
-    ...(agent.detail === undefined ? {} : { detail: agent.state === "done" ? agent.detail : firstLine(agent.detail) }),
+    ...(agent.detail === undefined ? {} : { detail: agent.state === "done" ? agent.detail : summaryLine(agent.detail) }),
   }
 }
 

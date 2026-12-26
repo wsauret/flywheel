@@ -297,7 +297,7 @@ describe("computeComposerBorderLayout", () => {
     const textSubtle = RGBA.fromInts(160, 160, 160)
     const theme = { ...resolvedTheme, background: RGBA.fromInts(0, 0, 0), text: RGBA.fromInts(240, 240, 240), textSubtle, textMuted: textSubtle, warning, error: warning, border: textSubtle }
     const now = new Date(2026, 9, 28, 23, 0).getTime()
-    const wait = capacityWaitNotice({ sessionId: "chat-1", agentName: "Chat", atMs: new Date(2026, 9, 29, 2, 0).getTime(), now })
+    const wait = capacityWaitNotice({ sessionId: "chat-1", agentName: "Chat", own: true, atMs: new Date(2026, 9, 29, 2, 0).getTime(), now })
     const fault: SessionNotice = { id: "fault", scope: "fault", presentation: "provider.reconnect_progress", severity: "warning", title: "Recovering from a provider fault", message: "", startedAt: now, updatedAt: now, retry: { count: 2, nextAttemptAt: now + 4_000 } }
 
     const waiting = await renderStatusFrame({ theme, status: noticeSpinnerStatus(wait, 120, now), idle: false, maxWidth: 120 })
@@ -308,7 +308,8 @@ describe("computeComposerBorderLayout", () => {
       expect(frame).not.toContain("Waiting for model capacity")
       expect(frame).not.toContain("Retrying")
       expect(frame).not.toContain("retry")
-      expect(sameColor(spanColor(waiting.captureSpans(), "Waiting ")!, textSubtle)).toBe(false)
+      // A wait is no stall, so it keeps the neutral color (PI-INTERACTION-066).
+      expect(sameColor(spanColor(waiting.captureSpans(), "Waiting ")!, theme.text)).toBe(true)
     } finally {
       waiting.renderer.destroy()
     }
@@ -322,12 +323,12 @@ describe("computeComposerBorderLayout", () => {
     }
   })
 
-  it("uses border separators between token metadata and thinking hints", () => {
+  it("uses border separators between plain and colored segments", () => {
     const parts = statusLineParts({
       verb: "Thinking",
       segments: [
         { text: "↓ 1.0k tokens", colored: false },
-        { text: "working on it", colored: true },
+        { text: "retry 2", colored: true },
       ],
       colorMode: "normal",
       indicator: "spinner",
@@ -337,7 +338,7 @@ describe("computeComposerBorderLayout", () => {
 
     expect(tokenIndex).toBeGreaterThan(-1)
     expect(parts[tokenIndex + 1]).toEqual({ text: "──", tone: "border" })
-    expect(parts[tokenIndex + 2]).toEqual({ text: " working on it ", tone: "status" })
+    expect(parts[tokenIndex + 2]).toEqual({ text: " retry 2 ", tone: "status" })
   })
 
   it("renders static circle for Waiting status", async () => {

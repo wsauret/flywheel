@@ -5,11 +5,10 @@
  * body, optional provider detail, optional command action - that the blocked
  * session notice and the one-line transcript record render. `formatAgentFailure`
  * composes the same copy into neutral prose for surfaces that embed a failure
- * into a larger sentence ("Subagent 'x' failed: <detail>", "Worker failed:
- * <detail>"), so an identical failure reads identically regardless of which
- * surface reports it. That prose keeps the whole provider detail because a
- * workflow attempt stores it as its durable failure reason; each display bounds
- * the detail where a person reads it.
+ * into a larger sentence ("Subagent 'x' failed: <detail>"), so an identical
+ * failure reads identically regardless of which surface reports it. That prose
+ * keeps the whole provider detail; each display bounds the detail where a
+ * person reads it.
  *
  * The retryable kinds (`transient_disconnect`, `api_overloaded`) surface
  * through `runWithResilience`'s exhaustion path with an already-humanized

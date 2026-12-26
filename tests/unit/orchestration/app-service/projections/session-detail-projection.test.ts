@@ -21,6 +21,7 @@ import type { ChatSessionEntry } from "../../../../helpers/session-entries.js"
 import type { SessionSummaryIndex } from "../../../../../src/orchestration/session/metadata/catalog/summary-index/session-summary-index.js"
 import type { SessionManager } from "../../../../../src/orchestration/session/manager.js"
 import { isInterruptible, offeredSessionControls } from "../../../../../src/protocol/client/work/session-controls.js"
+import { formatMoment } from "../../../../../src/protocol/client/format.js"
 import { SessionCatalogRowSchema } from "../../../../../src/protocol/session/session-catalog-protocol-schemas.js"
 import type { RuntimeSessionDetailResult } from "../../../../../src/protocol/session/session-detail-protocol-types.js"
 import { createOutputSession } from "../../../../../src/orchestration/session-store/output-session.js"
@@ -469,7 +470,7 @@ describe("controls of a session a successor owes its continuation", () => {
     }
   })
 
-  test("a session whose capacity wait no run holds shows the wait with its agent, model, reason, and continue time, with or without an idle runner, until the wait is withdrawn (PI-MODEL-063)", async () => {
+  test("a session whose capacity wait no run holds shows the wait with its model, its reason, and when it tries again, with or without an idle runner, until the wait is withdrawn (PI-MODEL-063)", async () => {
     const { store, writer } = openStore()
     const continuesAt = Date.parse("2026-10-29T02:00:00.000Z")
     const notices = async (liveEntry?: ChatSessionEntry) => {
@@ -482,14 +483,14 @@ describe("controls of a session a successor owes its continuation", () => {
     }
     try {
       await putCapacityWait(writer, { sessionId: "chat-1", continuesAt })
-      const waiting = [{ title: "Waiting for model capacity", message: `No provider can run the model of agent "Chat" now. The agent continues at ${new Date(continuesAt).toLocaleString()}.`, retry: undefined, wait: { agentName: "Chat", continuesAt } }]
+      const waiting = [{ title: "Waiting for model capacity", message: `No provider can run the model now. This session tries again at ${formatMoment(continuesAt)}.`, retry: undefined, wait: { agentName: "Chat", continuesAt } }]
       // A wait without a recorded model names none.
       expect(await notices()).toEqual(waiting)
       expect(await notices(entry([]))).toEqual(waiting)
       await putCapacityWait(writer, { sessionId: "chat-1", continuesAt, unserved: { model: "claude-opus-5.5", reason: "spent" } })
       expect(await notices()).toEqual([{
         title: "Waiting for model capacity",
-        message: `claude-opus-5.5 cannot serve agent "Chat" now: its usage limit is spent. The agent continues at ${new Date(continuesAt).toLocaleString()}.`,
+        message: `claude-opus-5.5: its usage limit is spent. This session tries again at ${formatMoment(continuesAt)}.`,
         retry: undefined, wait: { agentName: "Chat", continuesAt, model: "claude-opus-5.5", reason: "spent" },
       }])
       // A rate limit or an outage also names what the provider answered.
@@ -497,7 +498,7 @@ describe("controls of a session a successor owes its continuation", () => {
       await putCapacityWait(writer, { sessionId: "chat-1", continuesAt, unserved: { model: "gpt-5.5", reason: "unavailable", answer } })
       expect(await notices()).toEqual([{
         title: "Waiting for model capacity",
-        message: `gpt-5.5 cannot serve agent "Chat" now: its providers cannot serve it. OpenAI: HTTP 503, busy. The agent continues at ${new Date(continuesAt).toLocaleString()}.`,
+        message: `gpt-5.5: its providers cannot serve it. OpenAI: HTTP 503, busy. This session tries again at ${formatMoment(continuesAt)}.`,
         retry: undefined, wait: { agentName: "Chat", continuesAt, model: "gpt-5.5", reason: "unavailable", answer },
       }])
 

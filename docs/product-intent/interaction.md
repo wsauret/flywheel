@@ -658,6 +658,10 @@ Workflow surface text is never cut while its line has room, and the workflow's n
 
 The agent's transcript opens with one closed line for the brief that it received, which names its item or agent, the phase whose handoff it carries, and its length. The agent's state reads in the words of its line on the card, so a running agent never reads as interrupted. While the agent runs or waits, the view offers a words-only composer whose placeholder names the item or agent that its message reaches, and a finished agent shows no composer.
 
+## PI-INTERACTION-263: A failed agent's view says why it failed
+
+After the last row of a failed agent's transcript, its view states the whole reason in plain words, in the error color. The provider's own text, when it gave one, stands below in a muted color. An agent that failed before it had a transcript shows the same words in its place. The text wraps at any width and moves no row above it.
+
 ## PI-INTERACTION-174: Workflow surfaces answer the keyboard
 
 In the terminal, the full-size card selects with Up and Down, opens agents with Enter, expands and folds phases with Enter, Right, and Left, and scrolls by page. With an empty composer, Left leaves an agent view. Tab and Shift+Tab cycle agents in run order unless Tab completes a suggestion. On the web client, the full-size card's list answers the arrow keys, Home, End, and Enter. Outside a text field, brackets open the previous and next agent. The back control looks and acts as a button with hover and keyboard-focus feedback. The keyboard shortcuts sheet lists them all.
