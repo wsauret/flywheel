@@ -1,0 +1,27 @@
+tests/unit/protocol/modules/remote/machine-picker.test.ts
+  h_4b47e9e4a8b456 1-66
+src/protocol/modules/remote/relay-channel.ts
+  h_4b47e9e4a8b456 297-306,315-319,337-338,354-358,366
+docs/architecture-intent/protocol.md
+  h_4b47e9e4a8b456 194-199
+tests/unit/protocol/modules/remote/relay-channel.test.ts
+  h_4b47e9e4a8b456 5,185-239
+tests/unit/protocol/modules/remote/relay-client.test.ts
+  h_4b47e9e4a8b456 7,127-249,279,281,283-284,291
+  h_4b47e9e4a8b456 13
+src/protocol/modules/remote/relay-client.ts
+  h_4b47e9e4a8b456 5,26-27,99-101,172,190,200-201,203,205-206,208,213-226,325-330,332-333,337-354,361,386
+tests/unit/protocol/modules/remote/_ended-channel.ts
+  h_4b47e9e4a8b456 1-34
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "1fd778a975600983b8311c61f1b4531b9b2113a3",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
