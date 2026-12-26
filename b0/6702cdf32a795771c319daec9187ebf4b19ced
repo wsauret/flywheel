@@ -1,0 +1,80 @@
+src/orchestration/app-service/account/projects/account-module-services.ts
+  h_4b47e9e4a8b456 80-82
+src/orchestration/modules.ts
+  h_4b47e9e4a8b456 10,42
+src/orchestration/modules/cloud-machines/account-removal.ts
+  h_4b47e9e4a8b456 1-151
+src/orchestration/modules/cloud-machines/account-service.ts
+  h_4b47e9e4a8b456 1-291
+src/orchestration/modules/cloud-machines/account/account-objects.ts
+  h_4b47e9e4a8b456 1-131
+src/orchestration/modules/cloud-machines/account/account-setup.ts
+  h_4b47e9e4a8b456 1-132
+src/orchestration/modules/cloud-machines/account/foreign-object.ts
+  h_4b47e9e4a8b456 1-17
+src/orchestration/modules/cloud-machines/account/iam-role.ts
+  h_4b47e9e4a8b456 1-74
+src/orchestration/modules/cloud-machines/account/identity-objects.ts
+  h_4b47e9e4a8b456 1-162
+src/orchestration/modules/cloud-machines/account/machine-price.ts
+  h_4b47e9e4a8b456 1-42
+src/orchestration/modules/cloud-machines/aws/aws-cli-credentials.ts
+  h_4b47e9e4a8b456 1-80
+src/orchestration/modules/cloud-machines/aws/aws-client.ts
+  h_4b47e9e4a8b456 1-226
+src/orchestration/modules/cloud-machines/aws/aws-error.ts
+  h_4b47e9e4a8b456 1-63
+src/orchestration/modules/cloud-machines/aws/aws-signature.ts
+  h_4b47e9e4a8b456 1-124
+src/orchestration/modules/cloud-machines/config.ts
+  h_4b47e9e4a8b456 1-45
+src/orchestration/modules/cloud-machines/identity/certificates.ts
+  h_4b47e9e4a8b456 1-91
+src/orchestration/modules/cloud-machines/identity/identity-credentials.ts
+  h_4b47e9e4a8b456 1-66
+src/orchestration/modules/cloud-machines/identity/identity-store.ts
+  h_4b47e9e4a8b456 1-68
+src/orchestration/modules/cloud-machines/image/image-build.ts
+  h_4b47e9e4a8b456 1-231
+src/orchestration/modules/cloud-machines/image/image-store.ts
+  h_4b47e9e4a8b456 1-84
+src/orchestration/modules/cloud-machines/image/refresh-rule.ts
+  h_4b47e9e4a8b456 1-38
+src/orchestration/modules/cloud-machines/machines.ts
+  h_4b47e9e4a8b456 1-99
+src/orchestration/modules/cloud-machines/module.ts
+  h_4b47e9e4a8b456 1-24
+src/protocol/runtime/module-ids.ts
+  h_4b47e9e4a8b456 30
+src/workflows/docs/configuration.md
+  h_4b47e9e4a8b456 130-198
+tests/fixtures/modules/baseline.json
+  h_4b47e9e4a8b456 1885
+tests/unit/orchestration/agent-runtime/request/request-tool-surface.test.ts
+  h_4b47e9e4a8b456 583
+tests/unit/orchestration/module-contract/module-complete-off.test.ts
+  h_4b47e9e4a8b456 81
+tests/unit/orchestration/modules/cloud-machines/_fake-aws.ts
+  h_4b47e9e4a8b456 1-253
+tests/unit/orchestration/modules/cloud-machines/account-service.test.ts
+  h_4b47e9e4a8b456 1-449
+tests/unit/orchestration/modules/cloud-machines/aws-client.test.ts
+  h_4b47e9e4a8b456 1-194
+tests/unit/orchestration/modules/cloud-machines/image-build.test.ts
+  h_4b47e9e4a8b456 1-76
+tests/unit/orchestration/modules/cloud-machines/refresh-rule.test.ts
+  h_4b47e9e4a8b456 1-20
+tests/unit/orchestration/modules/module-service.test.ts
+  h_4b47e9e4a8b456 76
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "b06702cdf32a795771c319daec9187ebf4b19ced",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
