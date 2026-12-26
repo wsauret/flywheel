@@ -94,6 +94,8 @@ export interface ChildSessionBodyProps {
   readonly recalledSubmissions?: ReadonlySet<string>
   readonly placeholder: string
   readonly initialMessageLabel?: (block: UserMessageBlock) => string
+  /** Draws what follows the conversation's last row and scrolls with it. */
+  readonly transcriptEnd?: () => JSX.Element
   readonly controls: Accessor<{
     readonly interrupt?: () => void
     readonly resume?: () => void
@@ -174,10 +176,11 @@ export function ChildSessionBody(props: ChildSessionBodyProps) {
             roleView={props.roleView}
             childStatus={(childSessionId) => props.childStatus(childSessionId, props.sessionId)}
             ensureChildViews={props.ensureChildViews}
+            {...(props.transcriptEnd === undefined ? {} : { end: props.transcriptEnd })}
           /></InitialMessageProvider>
         }</Show>
       </box>
-      <CapacityWaitNotice notices={notices()} />
+      <CapacityWaitNotice notices={notices()} own={false} width={props.width} />
       <ComposerFrame theme={theme} width={props.width} bodyHeight={props.messaging.shown() ? geometry().height : outcomeNoticeLines()}
         popupHeight={props.messaging.shown() ? editor.popupHeight() : 0}
         popup={<editor.Popup width={geometry().width} />}

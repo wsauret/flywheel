@@ -87,6 +87,9 @@ interface OutputWindowProps {
   find?: { readonly matcher: Accessor<FindMatcher | undefined>; readonly landing: Accessor<FindLanding | undefined> }
   /** The find bar floats over the top right of the transcript. */
   findBar?: JSX.Element
+  /** Draws what follows the transcript's last row and scrolls with it, such as
+   *  why a workflow agent failed. It never shows before the last row does. */
+  end?: () => JSX.Element
 }
 
 /** The collapsible regions of a block that a find landing opens, by block kind. */
@@ -157,6 +160,11 @@ export function OutputWindow(props: OutputWindowProps) {
   // slot for the same reason as introRows: a 0-row spacer on remount shrinks
   // the scroll extent for one frame and the restored offset paints clamped.
   const [pendingRows, setPendingRows] = createSlotSignal(layoutSlot, "pendingRows")
+  const [endRows, setEndRows] = createSignal(0)
+  const showEnd = () => {
+    const current = snapshot()
+    return current !== undefined && current.status.kind !== "loading" && !current.window.hasAfter
+  }
   const queuedBlocks = createMemo(() => {
     const { pendingBlocks } = projection()
     return props.recalledSubmissions === undefined ? pendingBlocks : shownQueuedRows(pendingBlocks, props.recalledSubmissions)
@@ -179,7 +187,7 @@ export function OutputWindow(props: OutputWindowProps) {
   // anchor on their source text and requests fresh measurements after a
   // width change or demotion (see MountedRowRegistry in output-window-scroll.ts).
   const mountedRows = createMountedRowRegistry()
-  const unindexedRows = () => (showIntro() ? introRows() : 0) + pendingRows()
+  const unindexedRows = () => (showIntro() ? introRows() : 0) + (showEnd() ? endRows() : 0) + pendingRows()
   const scroll = createOutputScrollController({
     snapshot,
     projection,
@@ -453,6 +461,21 @@ export function OutputWindow(props: OutputWindowProps) {
               roleView={props.roleView}
               childStatus={props.childStatus}
             />
+            <Show when={showEnd() && props.end}>
+              {(end) => (
+                <box
+                  width="100%"
+                  flexDirection="column"
+                  flexShrink={0}
+                  onSizeChange={function (this: BoxRenderable) {
+                    // NaN between layouts (see intro above): skip, next event is real.
+                    if (Number.isFinite(this.height)) setEndRows(this.height)
+                  }}
+                >
+                  {end()()}
+                </box>
+              )}
+            </Show>
             <box height={pendingRows()} flexShrink={0} />
             </ImageClipBottomProvider>
           </scrollbox>

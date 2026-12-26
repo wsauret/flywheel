@@ -4,6 +4,7 @@ import { workerOutcome } from "../../../src/orchestration/workflow-host/attempt/
 import type { AgentRunResult } from "../../../src/orchestration/agent-runtime/types.js"
 import type { ConnectionState } from "../../../src/infra/substrate/events/output-blocks.js"
 import { applySessionNoticeOperation, type SessionNotice, type SessionNoticeOperation } from "../../../src/infra/substrate/events/session-notice.js"
+import { PersistenceWriteRefused } from "../../../src/infra/substrate/store/event-store-types.js"
 import { exhaustedProvidersCopy } from "../../../src/infra/providers/llm/errors/provider-error-copy.js"
 
 describe("workerOutcome", () => {
@@ -22,22 +23,21 @@ describe("workerOutcome", () => {
 
   it("returns 'failed' for transient_disconnect with the kind and message as the cause", () => {
     expect(workerOutcome({ servedRequests: 0, durationMs: 100, terminal: { kind: "transient_disconnect", message: "x" } }))
-      .toEqual({ output: "failed", failureKind: "transient_disconnect", failureMessage: "x", failureDetail: "x" })
+      .toEqual({ output: "failed", failureKind: "transient_disconnect", failureMessage: "The connection to the model provider dropped. This is usually temporary.", failureDetail: "x", providerDetail: "x" })
   })
 
   it("surfaces an actionable auth message for a provider api_error", () => {
     const outcome = workerOutcome({ servedRequests: 0, durationMs: 100, terminal: { kind: "api_error", message: "401 Incorrect API key provided by OpenAI", recovery: { kind: "none" } } })
     if (outcome.output !== "failed") { expect.unreachable(); return }
-    expect(outcome.failureMessage).toContain("Authentication failed")
     expect(outcome.failureMessage).toContain("API key was rejected")
   })
 
-  it("frames an unclassified api_error as a failed model request, keeping the raw detail", () => {
+  it("states an api_error in plain words, with the provider's own text apart and the raw text for classification", () => {
     expect(workerOutcome({ servedRequests: 0, durationMs: 100, terminal: { kind: "api_error", message: "x", recovery: { kind: "none" } } }))
-      .toEqual({ output: "failed", failureKind: "api_error", failureMessage: "Model request failed: x", failureDetail: "x" })
+      .toEqual({ output: "failed", failureKind: "api_error", failureMessage: "The provider rejected the request.", failureDetail: "x", providerDetail: "x" })
     const copy = exhaustedProvidersCopy([{ provider: "OpenAI", cause: "rate_limit", detail: "slow down", reset: undefined }])
     expect(workerOutcome({ servedRequests: 0, durationMs: 100, terminal: { kind: "api_error", message: "raw aggregate", copy, recovery: { kind: "none" } } }))
-      .toEqual({ output: "failed", failureKind: "api_error", failureMessage: "Rate limited: OpenAI: Rate limited. slow down", failureDetail: "raw aggregate" })
+      .toEqual({ output: "failed", failureKind: "api_error", failureMessage: "The model providers throttled this request. This is not exhausted quota or credits.", failureDetail: "raw aggregate", providerDetail: "OpenAI: Rate limited. slow down" })
   })
 
   // Every kind that maps to "failed" must carry a cause; an opaque
@@ -204,6 +204,16 @@ describe("describeAgentFailure (via runWithResilience pushSystemMessage)", () =>
     const last = messages[messages.length - 1]
     expect(last?.text).toBe("Output limit exceeded. The model response exceeded the output limit. Ask for a smaller result or split the request.")
     expect(last?.level).toBe("error")
+  })
+
+  it("writes no transcript line for a failure that the caller's own surface states, and still states a refused write", async () => {
+    const messages: string[] = []
+    const deps = { failureStatedByCaller: true as const, pushSystemMessage: (text: string) => { messages.push(text) } }
+    await runWithResilience(() => Promise.resolve<AgentRunResult>({ servedRequests: 0, durationMs: 50, terminal: { kind: "api_error", message: "400 rejected", recovery: { kind: "none" } } }), deps)
+    expect(messages).toEqual([])
+    const error = new PersistenceWriteRefused({ kind: "too-large", encodedBytes: 2, limitBytes: 1 })
+    await runWithResilience(() => Promise.resolve<AgentRunResult>({ servedRequests: 0, durationMs: 50, terminal: { kind: "local_persistence_error", error } }), deps)
+    expect(messages).toHaveLength(1)
   })
 
   it("does not frame a non-connection api_error as a connection failure", async () => {

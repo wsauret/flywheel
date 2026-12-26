@@ -137,13 +137,14 @@ const AttemptFailedV4FactSchema = defineFact({
   type: "attempt.failed", version: 4, actor: ActorSchema,
   payload: Schema.Struct({ ...AttemptFailedV3FactSchema.fields.payload.fields, budgetEnded: Schema.optionalKey(Schema.Literal(true)) }),
 });
-// Version 5 adds the file changes that did not land, and the kind of an
-// attempt that failed for them alone.
+// Version 5 adds the file changes that did not land, the kind of an attempt
+// that failed for them alone, and the provider's own text beside the reason.
 const AttemptFailedFactSchema = defineFact({
   type: "attempt.failed", version: 5, actor: ActorSchema,
   payload: Schema.Struct({
     ...AttemptFailedV4FactSchema.fields.payload.fields,
     kind: Schema.Literals([...AttemptFailedV3FactSchema.fields.payload.fields.kind.literals, "work_not_landed"]),
+    providerDetail: Schema.optionalKey(Schema.String),
     unlanded: Schema.optionalKey(UnlandedWorkSchema),
   }),
 });

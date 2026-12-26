@@ -40,6 +40,17 @@ describe("the agent view of one agent", () => {
     expect(workflowAgentMove(frontendView(phaseControl(false), phaseBindings(false)), undefined, 1)).toBeUndefined()
   })
 
+  it("says why a failed agent failed, with the provider's own text apart, and nothing for any other agent", () => {
+    const failed = frontendView(drive(phaseControl(false), () => ({ fail: "The provider rejected the request.", providerDetail: "400 rejected" })), phaseBindings(false))
+    const agents = failed.tree.nodes.filter(({ kind }) => kind === "agent").map(({ id }) => workflowAgentModel(failed, pinned(id)))
+    expect(agents.map((agent) => [agent?.state, agent?.failure])).toEqual([
+      ["failed", { reason: "The provider rejected the request.", providerDetail: "400 rejected" }], ["skipped", undefined], ["skipped", undefined],
+    ])
+    // A row from before the provider's text had its own field keeps its whole reason.
+    const old = frontendView(drive(phaseControl(false), () => ({ fail: "unexpected error - Worker failed: 400" })), phaseBindings(false))
+    expect(workflowAgentModel(old, pinned(old.tree.nodes.find(({ kind }) => kind === "agent")!.id))?.failure).toEqual({ reason: "unexpected error - Worker failed: 400" })
+  })
+
   it("follows an item to its next phase once that agent runs, and stays on a pinned agent or a settled one", () => {
     const first = startNext(wideControl(1))
     const running = frontendView(first, wideBindings)

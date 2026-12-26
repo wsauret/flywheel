@@ -177,6 +177,7 @@ function treeAgent(control: CommittedWorkflowControl, node: AgentNode, attempts:
   return {
     ...base, disposition, attempts: attempts.length, currentAttemptId: current.id,
     ...(reason === undefined ? {} : { reason }), ...(evidence === undefined ? {} : { evidence }),
+    ...(current.state._tag === "failed" && current.state.providerDetail !== undefined ? { providerDetail: current.state.providerDetail } : {}),
   };
 }
 

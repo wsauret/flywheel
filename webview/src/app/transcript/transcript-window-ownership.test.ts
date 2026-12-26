@@ -562,3 +562,18 @@ describe("a recovery under a reader in the middle of several pages", () => {
     } finally { transcript.dispose(); store.dispose() }
   })
 })
+
+test("a module's words follow the last row, keep their node as rows arrive, and leave while a later window is not loaded", () => {
+  const rows = [textBlock("a", "first"), textBlock("b", "second"), textBlock("c", "third")]
+  const mounted = mountToolGroup(rows.slice(0, 2), undefined, false, false, undefined, undefined, "It failed.")
+  const end = () => mounted.elements().find(node => node.text === "It failed.")
+  try {
+    assert.match(mounted.text(), /second.*It failed\./s)
+    const node = end()
+    mounted.publish({ blocks: rows })
+    assert.match(mounted.text(), /third.*It failed\./s)
+    assert.ok(node !== undefined && end() === node, "the words keep their node")
+    mounted.publish({ atTail: false })
+    assert.equal(end(), undefined)
+  } finally { mounted.dispose() }
+})

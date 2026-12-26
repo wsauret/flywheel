@@ -79,6 +79,7 @@ export const WorkflowTreeNodeSchema: Schema.Codec<WorkflowTreeNode> = Schema.Uni
       definitionId: Schema.NonEmptyString,
       attempts: TreeCountSchema,
       currentAttemptId: Schema.optionalKey(Schema.NonEmptyString),
+      providerDetail: Schema.optionalKey(Schema.String),
       evidence: Schema.optionalKey(Schema.Struct({
         summary: Schema.optionalKey(Schema.String),
         contractIssues: Schema.optionalKey(Schema.Struct({ count: TreeCountSchema, lines: Schema.Array(Schema.String) })),

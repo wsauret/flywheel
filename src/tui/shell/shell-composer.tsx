@@ -147,7 +147,7 @@ export function ShellComposer(props: {
       <Show when={signals.sessionState() !== null && signals.foregroundId()} keyed>
         {(id) => <ModuleStrips sessionId={id} width={lineWidth} />}
       </Show>
-      <CapacityWaitNotice notices={signals.sessionNotices()} />
+      <CapacityWaitNotice notices={signals.sessionNotices()} own={inChat()} width={lineWidth()} />
       <Composer
         ref={composer.mount}
         foregroundId={draftKey}

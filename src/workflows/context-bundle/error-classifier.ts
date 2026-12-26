@@ -14,8 +14,9 @@ export class WorkerFailedError extends Error {
     readonly failureKind: AgentFailureKind,
     failureMessage: string,
     readonly failureDetail: string,
+    readonly providerDetail?: string,
   ) {
-    super(`Worker failed: ${failureMessage}`);
+    super(failureMessage);
     this.name = "WorkerFailedError";
   }
 }

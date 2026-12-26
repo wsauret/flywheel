@@ -19,6 +19,11 @@ export interface ResilienceDeps {
   onNotice?: (operation: SessionNoticeOperation) => void
   /** The caller records the failure that ends the turn, so it is not logged here. */
   recordsFailure?: true
+  /** The caller's own surface states the failure that ends the turn, such as
+   *  a workflow agent's failed state, so no transcript line repeats it. A
+   *  refused write is still published, because it can keep that state from
+   *  being recorded. */
+  failureStatedByCaller?: true
   signal?: AbortSignal
   originalProviderSessionKey?: string
   /** The caller's recovery policy (`unattended-recovery.ts`). It receives
@@ -61,7 +66,7 @@ function handleTerminalFailure(reason: AgentFailureReason, deps: ResilienceDeps)
   const copy = describeAgentFailure(reason)
   if (!deps.recordsFailure) log.warn("agent fatal failure", { kind: reason.kind, message: boundProviderDetail(providerErrorProse(copy)) })
   deps.setConnectionState?.("connected")
-  publishBlockedFailure(copy, deps)
+  if (!deps.failureStatedByCaller) publishBlockedFailure(copy, deps)
 }
 
 /** Publishes the emergency through live state, even when durable finalization itself failed. */

@@ -19,10 +19,6 @@
 @media (hover: hover) {
   .initial-message-row:hover { background: var(--fw-list-hover); }
 }
-.workflow-profile {
-  color: var(--fw-fg-muted);
-  font-size: var(--fw-text-sm);
-}
 /* The workflow band: the way back and the workflow's name, then the whole
    workflow's progress at the right. A rule closes it, so everything under
    it reads as one agent's. A band too narrow for both on one line moves
@@ -147,6 +143,15 @@
      leftward to stay inside the pane. */
   .workflow-agent-controls [title]:hover:not(:has([title]:hover))::after { left: auto; right: 0; }
 }
+
+/* Why the open agent failed, after the last row of its conversation, on the
+   text column that the rows share. */
+.workflow-agent-failure { padding-left: var(--fw-gutter); margin-top: var(--fw-s3); font-size: var(--fw-text-sm); white-space: pre-wrap; overflow-wrap: anywhere; }
+.workflow-agent-failure > p { margin: 0; }
+.workflow-agent-failure-reason { color: var(--fw-error); }
+.workflow-agent-failure-detail { color: var(--fw-fg-muted); }
+/* The same words for an agent that has no conversation to scroll. */
+.workflow-agent-sessionless { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding-inline: var(--fw-workflow-inset); }
 
 .workflow-agent-empty { color: var(--fw-fg-muted); font-size: var(--fw-text-sm); }
 

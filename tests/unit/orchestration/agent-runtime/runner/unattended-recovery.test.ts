@@ -115,7 +115,7 @@ describe("unattended recovery", () => {
     let notices: readonly SessionNotice[] = []
     const fold = (operation: SessionNoticeOperation) => { notices = applySessionNoticeOperation(notices, operation, NOW) }
     const waiting = fakeClock()
-    const first = policy(waiting, { onNotice: fold })
+    const first = policy(waiting, { caller: "workflow-agent", onNotice: fold })
     const second = policy(fakeClock(), { sessionId: "sibling", runId: "sibling", agentName: "Review", onNotice: fold })
     waiting.holdNextSleep()
     const wait = first.recover({ kind: "api_error", message: "usage limit", recovery: { kind: "at", atMs: NOW + HOUR, hold: { kind: "usage_limit", stated: true } } }, 0, signal)
@@ -123,7 +123,7 @@ describe("unattended recovery", () => {
     // scope, and its own wait starts and ends.
     fold(resolveProviderNotices())
     await second.recover({ kind: "api_error", message: "usage limit", recovery: { kind: "at", atMs: NOW + 60_000, hold: { kind: "usage_limit", stated: true } } }, 0, signal)
-    expect(notices.map(({ id, message }) => [id, message])).toEqual([["capacity-wait:workflow", expect.stringContaining('"Work"')]])
+    expect(notices.map(({ id, message }) => [id, message])).toEqual([["capacity-wait:workflow", expect.stringContaining("Work tries again at")]])
     waiting.release()
     await wait
     expect(notices).toEqual([])
@@ -249,7 +249,7 @@ describe("unattended recovery", () => {
     const waiting = recovery.recover({ kind: "api_error", message: "usage limit", recovery: { kind: "at", atMs: NOW + 2 * HOUR, hold: { kind: "usage_limit", stated: true } }, unserved: { model: "claude-opus-5.5", reason: "spent" } }, 0, signal)
     await Bun.sleep(0)
     expect(notices[0]).toMatchObject({ type: "upsert", notice: { wait: { agentName: "Work", continuesAt: NOW + 2 * HOUR, model: "claude-opus-5.5", reason: "spent" } } })
-    expect(notices[0]?.type === "upsert" ? notices[0].notice.message : "").toStartWith(`claude-opus-5.5 cannot serve agent "Work" now: its usage limit is spent. The agent continues at `)
+    expect(notices[0]?.type === "upsert" ? notices[0].notice.message : "").toStartWith("claude-opus-5.5: its usage limit is spent. Work tries again at ")
     recheck?.()
     expect(await waiting).toEqual({})
     expect(recheck).toBeUndefined()
@@ -460,11 +460,11 @@ describe("unattended recovery", () => {
     captureRecords()
     const clock = fakeClock()
     const notices: SessionNoticeOperation[] = []
-    const recovery = policy(clock, { onNotice: (operation) => { notices.push(operation) } })
+    const recovery = policy(clock, { caller: "workflow-agent", onNotice: (operation) => { notices.push(operation) } })
     clock.holdNextSleep()
     const waiting = recovery.recover(disconnect, 0, signal)
     await Promise.resolve()
-    expect(notices[0]).toMatchObject({ type: "upsert", notice: { id: "unattended:wait:attempt", severity: "warning", title: "Recovering from a provider fault", retry: { count: 1, delayMs: 5_000, nextAttemptAt: NOW + 5_000 } } })
+    expect(notices[0]).toMatchObject({ type: "upsert", notice: { id: "unattended:wait:attempt", severity: "warning", title: "Recovering from a provider fault", message: "The model request failed. Work tries again by itself.", retry: { count: 1, delayMs: 5_000, nextAttemptAt: NOW + 5_000 } } })
     expect(notices[0]?.type === "upsert" ? notices[0].notice.action : "absent").toBeUndefined()
     expect(recovery.cutWait("person")).toBe(true)
     expect(await waiting).toEqual({})
@@ -472,7 +472,7 @@ describe("unattended recovery", () => {
     expect(recovery.takeCutInterrupt()).toBe("person")
     expect(recovery.takeCutInterrupt()).toBeUndefined()
     expect(recovery.cutWait("person")).toBe(false)
-    expect(recoveryRecords().at(-1)).toEqual(record({ decision: "interrupted", failure: "transient_disconnect", streak: 1, served: 0 }))
+    expect(recoveryRecords().at(-1)).toEqual({ ...record({ decision: "interrupted", failure: "transient_disconnect", streak: 1, served: 0 }), caller: "workflow-agent" })
   })
 
   it("returns a cut access wait to the turn owner without retrying the failed run", async () => {

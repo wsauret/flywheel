@@ -5,16 +5,6 @@ import { formatActivity, formatElapsed } from "../../../../../src/protocol/clien
 import type { ClientViewState } from "../../../client/session/view-state.js"
 import { TranscriptClock } from "../reading/row-time.js"
 
-/** The terminal's reassurance ramp for a long think, so a quiet minute reads as
- *  the machine still working rather than the connection having died. */
-function reassurance(elapsedMs: number): string | undefined {
-  if (elapsedMs >= 90_000) return "hang tight"
-  if (elapsedMs >= 45_000) return "almost there"
-  if (elapsedMs >= 30_000) return "this one's tricky"
-  if (elapsedMs >= 20_000) return "bear with me"
-  return undefined
-}
-
 interface ActivityStatusProps {
   readonly startedAt?: number | null | undefined
   readonly activity?: FrontendActivity
@@ -95,10 +85,6 @@ export function ActivityStatus(props: ActivityStatusProps) {
 
   onCleanup(cancelExit)
   const elapsed = () => lifecycle() !== "active" || props.startedAt == null ? undefined : Math.max(0, (sharedClock?.now() ?? Date.now()) - props.startedAt)
-  const reassuranceText = () => {
-    const duration = elapsed()
-    return duration === undefined || props.waitingOn !== undefined || props.activity !== "thinking" ? undefined : reassurance(duration)
-  }
 
   return (
     <div ref={element => { row = element }} class="activity-status" classList={{ hidden: lifecycle() === "exiting" }} aria-hidden={lifecycle() === "exiting"}>
@@ -106,7 +92,6 @@ export function ActivityStatus(props: ActivityStatusProps) {
         <span class="working-marker" />
         <span>{verb()}</span>
         <Show when={elapsed() !== undefined}><span>{formatElapsed(elapsed()!)}</span></Show>
-        <Show when={reassuranceText()}><span class="working-aside">{reassuranceText()}</span></Show>
       </div>
     </div>
   )

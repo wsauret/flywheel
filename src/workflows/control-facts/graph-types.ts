@@ -85,8 +85,10 @@ const attemptStateSchema = <Failed extends Schema.Struct.Fields>(failed: Failed)
 // Replay proves the recorded bytes, so this reader stays (ARCH-SUBSTRATE-051).
 const AttemptStateV12Schema = attemptStateSchema({ reason: Schema.String });
 // `budgetEnded` marks a failure after the run ended at its turn budget,
-// which a Resume reopens with no budget (PI-AGENT-019).
-const AttemptStateSchema = attemptStateSchema({ reason: Schema.String, budgetEnded: Schema.optionalKey(Schema.Literal(true)) });
+// which a Resume reopens with no budget (PI-AGENT-019). `providerDetail` is
+// the provider's own text; an attempt that failed before 2026-12-26 holds it
+// in `reason`.
+const AttemptStateSchema = attemptStateSchema({ reason: Schema.String, providerDetail: Schema.optionalKey(Schema.String), budgetEnded: Schema.optionalKey(Schema.Literal(true)) });
 
 /** How often an agent's failed handoff tries again, and whether it stops
  *  when the failure repeats word for word. */

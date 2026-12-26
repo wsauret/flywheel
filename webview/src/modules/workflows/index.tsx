@@ -6,7 +6,7 @@ import { controlActionKey, actionKey } from "../../client/action-key.js"
 import { summaryOf } from "../../client/session/view-state.js"
 import type { WebModule } from "../../web-module.js"
 import type { WebModuleClient, WebModuleClientHost } from "../../web-module-client.js"
-import { AgentHeader, agentInput } from "./screen/agent-header.js"
+import { AgentFailure, AgentHeader, agentInput } from "./screen/agent-header.js"
 import { WorkflowActivity } from "./activity.js"
 import { WorkflowCardScreen } from "./screen/card-screen.js"
 import { WorkflowsProvider, type WorkflowsClient } from "./context.js"
@@ -43,6 +43,19 @@ function createClient(host: WebModuleClientHost): WebModuleClient {
     const selected = host.state().sessionId
     return selected === (place.kind === "card" ? place.chatSessionId : navigation.sessionId()) ? place : undefined
   })
+  /** The open agent, when it failed before it got a session: its view has no conversation to select. */
+  const sessionless = createMemo(() => {
+    const place = navigation.place()
+    return place?.kind === "agent" && navigation.sessionId() === undefined && navigation.model()?.failure ? place : undefined
+  })
+  const shownAgent = createMemo(() => { const place = visible(); return place?.kind === "agent" ? place : sessionless() })
+  /** Why the shown agent failed. An earlier session of it is not the one that failed last. */
+  const failure = createMemo(() => {
+    const place = shownAgent()
+    const model = navigation.model()
+    const past = place?.target.historySessionId
+    return place && (past === undefined || past === model?.sessionId) ? model?.failure : undefined
+  })
   const configure = (id: string, definitionId?: string): void => {
     host.openSheet(() => <WorkflowModelsSheet host={host} workflowId={id} definitionId={definitionId} inspect={inspections.subscribe} onClose={host.closeSheet} />)
   }
@@ -73,13 +86,16 @@ function createClient(host: WebModuleClientHost): WebModuleClient {
   }
   return {
     provide: children => <WorkflowsProvider value={context}>{children()}</WorkflowsProvider>,
-    header: () => <Show when={visible()?.kind === "agent" ? visible() : undefined}>{place => {
-      const agentPlace = () => { const current = place(); if (current.kind !== "agent") throw new Error("Expected agent place"); return current }
-      return <AgentHeader host={host} place={agentPlace} reading={reading} model={navigation.model} back={navigation.back} move={navigation.move} history={navigation.history} />
-    }}</Show>,
-    surface: () => <Show when={visible()?.kind === "card" ? visible() : undefined}>{place =>
-      <WorkflowCardScreen workflowId={place().workflowId} reading={reading} view={() => { const view = reading().view; return view?.attemptsStatus === "loaded" ? view : undefined }} onOpen={target => context.open(place().workflowId, target)} onBack={navigation.back} />
+    header: () => <Show when={shownAgent()}>{place =>
+      <AgentHeader host={host} place={place} reading={reading} model={navigation.model} back={navigation.back} move={navigation.move} history={navigation.history} />
     }</Show>,
+    surface: () => <>
+      <Show when={visible()?.kind === "card" ? visible() : undefined}>{place =>
+        <WorkflowCardScreen workflowId={place().workflowId} reading={reading} view={() => { const view = reading().view; return view?.attemptsStatus === "loaded" ? view : undefined }} onOpen={target => context.open(place().workflowId, target)} onBack={navigation.back} />
+      }</Show>
+      <Show when={sessionless() && failure()}>{failed => <div class="workflow-agent-sessionless"><AgentFailure failure={failed()} /></div>}</Show>
+    </>,
+    transcriptEnd: () => <Show when={!sessionless() && failure()}>{failed => <AgentFailure failure={failed()} />}</Show>,
     coversConversation: () => visible()?.kind === "card" || (navigation.place()?.kind === "agent" && navigation.sessionId() === undefined),
     input: () => agentInput(reading(), visible(), navigation.model()),
     openUri(uri) {

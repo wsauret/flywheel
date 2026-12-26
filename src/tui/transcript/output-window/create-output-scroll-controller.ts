@@ -52,8 +52,8 @@ export interface OutputScrollControllerDeps {
    *  intro when the window reaches the head). Scroll offsets are leading + index
    *  rows; anchor math subtracts it and re-pins add it back. */
   readonly leadingRows?: Accessor<number>
-  /** Every scroll-content row outside the height index: the leading rows and
-   *  the pending spacer below the transcript rows. Read for diagnostics only. */
+  /** Every scroll-content row outside the height index: the leading rows, and
+   *  the end content and the pending spacer below the transcript rows. Read for diagnostics only. */
   readonly unindexedRows?: Accessor<number>
   /** The mounted transcript rows: the source positions that hold the
    *  reading anchor across reflow. Their heights reach the index through

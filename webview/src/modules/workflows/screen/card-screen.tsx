@@ -1,7 +1,8 @@
-import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack, type Accessor } from "solid-js"
+import { createEffect, createMemo, createSignal, onCleanup, Show, untrack, type Accessor } from "solid-js"
+import { Key } from "@solid-primitives/keyed"
 
 import type { LoadedWorkflowView } from "../../../../../src/protocol/session/workflow-view-protocol-types.js"
-import { formatElapsed } from "../../../../../src/protocol/client/format.js"
+import { formatCostSplit, formatElapsed } from "../../../../../src/protocol/client/format.js"
 import { activeTimeMs } from "../../../../../src/protocol/client/work/session-time.js"
 import { childCardFinal, workflowCardControls, workflowResumeBesideTitle, workflowResumeTitle } from "../../../../../src/protocol/client/work/session-controls.js"
 import { workflowCard, workflowCardChoice, workflowCardNotice, workflowCardSettled, workflowRunConfigurable, workflowRunName, workflowRunState, type WorkflowCardChoices } from "../../../../../src/protocol/client/work/workflow/workflow-card.js"
@@ -10,16 +11,29 @@ import { workflowAgentOpenTarget } from "../../../../../src/protocol/client/work
 import { workflowAgentRecord } from "../../../../../src/protocol/client/work/workflow/workflow-model-settings.js"
 import { actionKey, controlActionKey } from "../../../client/action-key.js"
 import type { WorkflowAgentViewTarget } from "../navigation.js"
-import { WORKFLOW_CONTROLS, WorkflowCard } from "../card.js"
+import { WORKFLOW_CONTROL_TITLES, WorkflowCard } from "../card.js"
 import { childCancelRequest } from "../../../app/controls/child-cancel.js"
+import { Icon, ICONS } from "../../../app/controls/icons.js"
+import { CARD_ACTION_COPY, CardActionButton, createCardActionMenu, type CardAction } from "../../../app/transcript/blocks/agents/card-action-header.js"
 import { useWorkflows } from "../context.js"
 import type { WorkflowReading } from "../inspection.js"
+import type { WorkflowDetail } from "../../../../../src/protocol/modules/workflows.js"
+
+/** The run's cost as the terminal's header splits it, without a part that
+ *  rounds to no cent, and nothing while the totals still load. */
+function runCost(run: WorkflowDetail | undefined): string {
+  if (run === undefined || run.totalsLoading) return ""
+  const cents = (usd: number) => usd < 0.005 ? 0 : usd
+  const billed = cents(run.totals.totalBilledCost)
+  return formatCostSplit(billed + cents(run.totals.totalCost - run.totals.totalBilledCost), billed)
+}
 
 /** A workflow's full-size card: its whole plan, in place of a transcript,
- *  in the pane of the selected workflow. The toolbar names it and its way
- *  back to the chat. The header line names the workflow's state and time,
- *  and the controls its row admits: Interrupt, Resume, or Restart,
- *  then Cancel. Every phase follows in run order, with every agent of an
+ *  in the pane of the selected workflow. The header names the workflow, its
+ *  way back to the session, its state, time, and cost, and the actions its
+ *  row admits: Interrupt, Resume, or Restart, then the others. A narrow
+ *  header takes two lines and moves the others into its `⋯` menu
+ *  (PI-INTERACTION-169). Every phase follows in run order, with every agent of an
  *  expanded phase in item order, and the plan bar stays at the foot of the
  *  scroller. The card is one tree that the keys move through; a selection
  *  of an agent opens its agent view. */
@@ -73,60 +87,63 @@ export function WorkflowCardScreen(props: {
     const timer = setInterval(() => setNow(Date.now()), 1000)
     onCleanup(() => clearInterval(timer))
   })
-  const stats = createMemo(() => {
+  const stateText = () => { const word = stateWord() ?? ""; return `${word.slice(0, 1).toUpperCase()}${word.slice(1)}` }
+  const time = createMemo(() => {
     // The time the workflow worked, as its inline card and the terminal
     // count it: an interrupt adds none.
     const detail = row()
     const elapsed = detail ? activeTimeMs(detail.durationMs, detail.streamingStartedAt, now()) : 0
-    const word = stateWord() ?? ""
-    return [word === "" ? "" : `${word[0]?.toUpperCase() ?? ""}${word.slice(1)}`, elapsed >= 1000 ? formatElapsed(elapsed) : ""].filter(Boolean)
+    return elapsed >= 1000 ? formatElapsed(elapsed) : ""
   })
+  const cost = createMemo(() => runCost(row()))
+  const name = () => workflowRunName(props.view(), row()?.title)
   // A final run offers nothing, whatever an older held row still admits.
   const controls = () => workflowCardControls(childCardFinal(status()) ? undefined : row(), false, parked(), props.view())
+  const working = (key: string) => client.host.actions.working(key)
+  const primary = (): CardAction | undefined => {
+    const kind = controls().primary
+    return kind && { kind, ...CARD_ACTION_COPY[kind], title: kind === "resume" ? workflowResumeTitle(props.view()?.state) : WORKFLOW_CONTROL_TITLES[kind],
+      busyKey: controlActionKey(kind, sessionId()), run: () => client.control(sessionId(), kind) }
+  }
+  /** The actions beside the main one: buttons where the header has room, and
+   *  the rows of its menu where it has none. */
+  const others = createMemo((): readonly CardAction[] => {
+    const { resumeBeside, stop } = controls()
+    const result: CardAction[] = []
+    if (resumeBeside) result.push({ kind: "resume", ...CARD_ACTION_COPY.resume, title: workflowResumeBesideTitle(resumeBeside),
+      busyKey: controlActionKey("resume", sessionId()), run: () => client.control(sessionId(), "resume") })
+    if (stop) result.push({ kind: "stop", ...CARD_ACTION_COPY.stop, title: WORKFLOW_CONTROL_TITLES.stop, busyKey: actionKey("stop", sessionId()), run: () => {
+      // The card can show another workflow before the person answers.
+      const workflowId = sessionId()
+      void client.host.confirm(childCancelRequest(name())).then(confirmed => { if (confirmed) client.control(workflowId, "stop") })
+    } })
+    if (workflowRunConfigurable(status())) result.push({ kind: "models", word: "Models", meaning: "Choose each agent's model.",
+      title: "Choose the model and effort of each agent of this workflow", run: () => client.configure(sessionId()) })
+    return result
+  })
+  let menuRoot!: HTMLDivElement
+  const menu = createCardActionMenu({ get actions() { return others() }, working, root: () => menuRoot })
 
   return (
     <div class="workflow-card-screen">
       <div class="workflow-card-screen-head">
-        <button class="workflow-agent-back" onClick={props.onBack}>Back to chat</button>
-        <strong>{row() === undefined && props.view() === undefined ? "Loading workflow…" : workflowRunName(props.view(), row()?.title)}</strong>
-        <Show when={row()?.auth}>{auth => <label class="workflow-profile">Profile
-          <select aria-label="Workflow auth profile" value={auth().profile.id} disabled={!workflowRunConfigurable(status())} onChange={event => {
-            const profileId = event.currentTarget.value
-            void client.host.actions.run(`workflow-profile:${props.workflowId}`, async () => {
-              const result = await client.host.connection.dispatch({ type: "workflow.profile.select", workflowId: props.workflowId, profileId })
-              if (!result.ok) throw new Error(result.error)
-            })
-          }}><For each={auth().profile.availableProfiles}>{profile => <option value={profile.id}>{profile.displayName}</option>}</For></select>
-        </label>}</Show>
-        <span class="workflow-card-screen-stats">{stats().join(" · ")}</span>
-        <Show when={controls().primary}>
-          {(control) => (
-            <button type="button" class="workflow-action" aria-label={WORKFLOW_CONTROLS[control()].word} title={control() === "resume" ? workflowResumeTitle(props.view()?.state) : WORKFLOW_CONTROLS[control()].title}
-              aria-busy={client.host.actions.working(controlActionKey(control(), sessionId())) || undefined}
-              onClick={() => client.control(sessionId(), control())}
-            ><span aria-hidden="true">{WORKFLOW_CONTROLS[control()].icon}</span><span class="control-word">{WORKFLOW_CONTROLS[control()].word}</span></button>
-          )}
-        </Show>
-        <Show when={controls().resumeBeside}>
-          {(beside) => <button type="button" class="workflow-action" aria-label={WORKFLOW_CONTROLS.resume.word} title={workflowResumeBesideTitle(beside())}
-            aria-busy={client.host.actions.working(controlActionKey("resume", sessionId())) || undefined}
-            onClick={() => client.control(sessionId(), "resume")}
-          ><span aria-hidden="true">{WORKFLOW_CONTROLS.resume.icon}</span><span class="control-word">{WORKFLOW_CONTROLS.resume.word}</span></button>}
-        </Show>
-        <Show when={controls().stop}>
-          <button type="button" class="workflow-action" aria-label="Cancel" title="Cancel this workflow for good. It cannot resume."
-            aria-busy={client.host.actions.working(actionKey("stop", sessionId())) || undefined}
-            onClick={() => {
-              // The card can show another workflow before the person answers.
-              const workflowId = sessionId()
-              void client.host.confirm(childCancelRequest(workflowRunName(props.view(), row()?.title))).then(confirmed => { if (confirmed) client.control(workflowId, "stop") })
-            }}
-          ><span aria-hidden="true">{"■"}</span><span class="control-word">Cancel</span></button>
-        </Show>
-        <Show when={workflowRunConfigurable(status())}>
-          <button type="button" class="workflow-action" aria-label="Models" title="Choose the model and effort of each agent of this workflow"
-            onClick={() => client.configure(props.workflowId)}><span aria-hidden="true">{"\u2699"}</span><span class="control-word">Models</span></button>
-        </Show>
+        <div class="workflow-card-screen-title">
+          <button type="button" class="workflow-agent-back" aria-label="Back to session" onClick={props.onBack}>
+            <span class="workflow-card-screen-arrow"><Icon path={ICONS.chevronLeft} /></span><span class="control-word">Back to session</span>
+          </button>
+          <strong>{row() === undefined && props.view() === undefined ? "Loading workflow…" : name()}</strong>
+          <Show when={others().length > 0}>
+            <div class="workflow-card-screen-menu" ref={element => { menuRoot = element }}>{menu.trigger()}{menu.view()}</div>
+          </Show>
+        </div>
+        <div class="workflow-card-screen-run">
+          <span class="workflow-card-screen-stats">
+            <span class="workflow-card-screen-state"><span class="workflow-card-screen-word">{stateText()}</span><span>{time()}</span></span>
+            <span>{cost()}</span>
+          </span>
+          <Show when={primary()}>{action => <CardActionButton action={action()} working={working} />}</Show>
+          <span class="card-inline-actions"><Key each={others()} by="kind">{action => <CardActionButton action={action()} working={working} />}</Key></span>
+        </div>
       </div>
       <div class="workflow-card-screen-scroll">
         <Show when={card() !== undefined && outline() !== undefined ? { card: card()!, outline: outline()! } : undefined} fallback={

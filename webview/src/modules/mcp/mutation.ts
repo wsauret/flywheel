@@ -67,7 +67,7 @@ export function createMcpMutation(client: McpMutationClient, active: () => boole
     }),
     remove: (row: McpStatusRow) => run(serverKey(row.name), async () => {
       const { title, message, confirmLabel } = mcpRemovalConfirmation(row, client.project())
-      const confirmed = await client.confirm({ title, detail: message, confirmLabel, destructive: true, cancelByDefault: true }, signal)
+      const confirmed = await client.confirm({ title, detail: message, confirmLabel, destructive: true }, signal)
       return confirmed ? { type: "mcp.remove", server: row.name, scope: row.definitionScope, expected: row.expected } : undefined
     }),
   }

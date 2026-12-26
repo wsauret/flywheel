@@ -25,6 +25,10 @@ const AttemptFailureV15Fields = {
 
 const AttemptFailureFields = {
   ...AttemptFailureV15Fields,
+  /** The provider's own text, which `reason` does not hold. Absent when the
+   *  failure has none, and in every failure recorded before 2026-12-26, whose
+   *  `reason` holds it. */
+  providerDetail: Schema.optionalKey(Schema.String),
   /** The agent's file changes that did not land (ARCH-SESSIONS-059). */
   unlanded: Schema.optionalKey(UnlandedWorkSchema),
 };

@@ -78,7 +78,7 @@ export function mapControl(): CommittedWorkflowControl {
 
 /** A handoff, with `issues` when the runtime delivered it after its
  *  correction ran out, or a failure. */
-type Outcome = { readonly handoff: { readonly [key: string]: unknown }; readonly issues?: readonly OutputIssue[] } | { readonly fail: string }
+type Outcome = { readonly handoff: { readonly [key: string]: unknown }; readonly issues?: readonly OutputIssue[] } | { readonly fail: string; readonly providerDetail?: string }
 
 /** Run ready attempts in order until `until` holds or nothing is ready.
  *  `outcome` answers each attempt by its id. */
@@ -91,7 +91,7 @@ export function drive(control: CommittedWorkflowControl, outcome: (attemptId: st
     current = startExecution(prepared, next.attemptId, `conversation-${next.attemptId}`).control
     const answer = outcome(next.attemptId)
     current = "fail" in answer
-      ? failAttempt(current, { type: "ATTEMPT_FAILED", failure: { attemptId: next.attemptId, kind: "invalid_handoff", reason: answer.fail, conversationId: `conversation-${next.attemptId}`, content: {}, issues: [{ path: "summary", message: answer.fail }] } }).committed
+      ? failAttempt(current, { type: "ATTEMPT_FAILED", failure: { attemptId: next.attemptId, kind: "invalid_handoff", reason: answer.fail, conversationId: `conversation-${next.attemptId}`, content: {}, issues: [{ path: "summary", message: answer.fail }], ...(answer.providerDetail === undefined ? {} : { providerDetail: answer.providerDetail }) } }).committed
       : completeAttempt(current, { type: "ATTEMPT_SUCCEEDED", outcome: { attemptId: next.attemptId, conversationId: `conversation-${next.attemptId}`, handoff: answer.handoff, reassessment: null, ...(answer.issues === undefined ? {} : { issues: answer.issues }) } }).committed
   }
   return current

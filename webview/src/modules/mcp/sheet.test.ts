@@ -128,7 +128,6 @@ test("Remove reviews Cancel-first before dispatch and shares one server action o
   void operation.authenticate(row)
   assert.equal(operation.working(row.name), true)
   assert.equal(requests.length, 1)
-  assert.equal(requests[0]?.cancelByDefault, true)
   assert.equal(requests[0]?.destructive, true)
   assert.match(requests[0]?.detail ?? "", /All projects|all projects/)
   assert.equal(dispatched.length, 0)

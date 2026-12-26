@@ -4,10 +4,13 @@ import { Key } from "@solid-primitives/keyed"
 import type { EffortOptionRow, ModelAssignmentRow, ModelOptionRow, RuntimeSaveModelEffortMutation } from "../../../../../src/protocol/auth/model-assignment-protocol-types.js"
 import { modelSeatLabel } from "../../../../../src/protocol/auth/role-protocol-types.js"
 import { catalogRevision, readWorkflowModelSettings, workflowModelSettingsEmptyText } from "../../../../../src/protocol/client/work/workflow/workflow-model-settings.js"
+import { workflowRunConfigurable, workflowRunState } from "../../../../../src/protocol/client/work/workflow/workflow-card.js"
+import type { WorkflowDetail } from "../../../../../src/protocol/modules/workflows.js"
 import type { WorkflowSurface } from "../../../../../src/protocol/client/work/workflow/workflow-surface.js"
 import { actionKey } from "../../../client/action-key.js"
 import { describeFailure } from "../../../client/format/failure-message.js"
 import { EffortOptionList, effortWithoutPage, ModelOptionList, offersEffortPage } from "../../../app/sheets/models/model-option-list.js"
+import { SettingRow, SheetSegment } from "../../../app/sheets/controls.js"
 import { Sheet, SheetEmpty, SheetLoading, SheetRow } from "../../../app/sheets/sheet.js"
 import type { WebModuleClientHost } from "../../../web-module-client.js"
 import type { WorkflowReading } from "../inspection.js"
@@ -23,7 +26,8 @@ type Page =
  *  models that its seat can use as every picker lists them, with Inherit,
  *  which clears the person's choice; picking a model asks for an effort when
  *  the model offers a choice or Fast. The row of `definitionId` takes the focus when
- *  the sheet opens. */
+ *  the sheet opens. The run's auth profile leads the records while the run can
+ *  still start agents and the account has another profile to choose. */
 export function WorkflowModelsSheet(props: {
   readonly host: Pick<WebModuleClientHost, "connection" | "actions" | "report" | "confirm">
   readonly workflowId: string
@@ -38,16 +42,23 @@ export function WorkflowModelsSheet(props: {
   let navigation = 0
   const controller = new AbortController()
   onCleanup(() => { navigation += 1; controller.abort() })
+  const [run, setRun] = createSignal<WorkflowDetail>()
+  const profile = createMemo(() => {
+    const detail = run()
+    if (!detail?.auth || detail.auth.profile.availableProfiles.length < 2) return undefined
+    return workflowRunConfigurable(workflowRunState(detail.workflowState, detail, []).status) ? detail.auth.profile : undefined
+  })
   // The rows follow the catalog of the run's profile while the sheet shows,
   // which the run's detail publishes (PI-MODEL-046). The first revision is
   // the one the first read answered with.
   let revision: string | undefined
-  let discovering = false
+  let discovered: string | undefined
   onCleanup(props.inspect(props.workflowId, ({ detail }) => {
+    setRun(detail)
     const auth = detail?.auth
     if (!auth) return
-    if (!discovering) {
-      discovering = true
+    if (discovered !== auth.profile.id) {
+      discovered = auth.profile.id
       void props.host.connection.dispatch({ type: "auth.catalog.refresh", scope: { kind: "profile", profileId: auth.profile.id } }).catch(() => {})
     }
     const next = catalogRevision(auth)
@@ -55,6 +66,15 @@ export function WorkflowModelsSheet(props: {
     revision = next
   }, { kind: "settings" }))
   const failed = (verb: string) => (cause: unknown) => props.host.report("warning", `Flywheel could not ${verb}: ${describeFailure(cause)}`)
+  const profileQueue = () => actionKey("workflows.profile", props.workflowId)
+  const profileKey = (profileId: string) => actionKey("workflows.profile", props.workflowId, profileId)
+  const chooseProfile = (profileId: string) => {
+    const workflowId = props.workflowId
+    void props.host.actions.runInOrder(profileQueue(), profileKey(profileId), async () => {
+      const result = await props.host.connection.dispatch({ type: "workflow.profile.select", workflowId, profileId })
+      if (!result.ok) throw new Error(result.error)
+    }, failed("change this workflow's profile"))
+  }
   const recordKey = (row: ModelAssignmentRow) => actionKey("workflows.model", `${props.workflowId}:${row.slot.roleId}`)
   const optionKey = (row: ModelAssignmentRow, option: ModelOptionRow) => actionKey("workflows.model", `${props.workflowId}:${row.slot.roleId}:${option.model ?? ""}`)
   const effortKey = (row: ModelAssignmentRow, option: ModelOptionRow, effort: EffortOptionRow["effort"]) => actionKey("workflows.model-effort", `${props.workflowId}:${row.slot.roleId}:${option.model ?? ""}:${String(effort)}`)
@@ -141,10 +161,17 @@ export function WorkflowModelsSheet(props: {
     <Sheet title={title()} place={page().kind} onClose={props.onClose}
       tools={<Show when={page().kind !== "records"}><button class="ghost-text" onClick={back}>Back</button></Show>}>
       <Show when={page().kind === "records"}>
+        <Show when={profile()}>{current => {
+          const enforced = () => current().source === "environment"
+          return <SettingRow label="Profile" detail={enforced() ? `The environment enforces ${current().displayName}.` : "This workflow's agents use this profile's accounts."}>
+            <SheetSegment picker label="Profile" value={current().id} options={current().availableProfiles.map(({ id, displayName }) => ({ value: id, label: displayName }))}
+              disabled={enforced()} working={props.host.actions.working(profileQueue())} writing={profileId => props.host.actions.working(profileKey(profileId))} onChange={chooseProfile} />
+          </SettingRow>
+        }}</Show>
         <Show when={settings.error === undefined} fallback={<SheetEmpty>Could not read this workflow's models: {describeFailure(settings.error)}</SheetEmpty>}>
           <Show when={shown()} fallback={<SheetLoading />}>
             <Show when={(shown()?.phases.length ?? 0) > 0} fallback={<SheetEmpty>{workflowModelSettingsEmptyText(shown()!)}</SheetEmpty>}>
-              <div class="sheet-row-detail">Agents start on these. A running agent that inherits switches on its next request.</div>
+              <div class="sheet-row-detail">Agents start on these models. A running agent that inherits switches on its next request.</div>
               <Key each={shown()?.phases ?? []} by={(phase) => phase.phaseId}>
                 {(phase) => <>
                   <div class="sheet-section">{phase().phaseId}</div>

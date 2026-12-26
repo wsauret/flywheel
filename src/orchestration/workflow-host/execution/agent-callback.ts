@@ -672,13 +672,13 @@ export function createWorkerCallback(
         createContextOptions,
         onContextCreated: (context) => { slot.runner = context },
         onContextStarted: () => {
-          const opening = agentInput.takeOpeningInterrupt()
-          if (opening) slot.runner?.interruptGeneration?.()
+          if (agentInput.takeOpeningInterrupt()) slot.runner?.interruptGeneration?.()
         },
         message: userPrompt,
         resilience: {
           setConnectionState,
           pushSystemMessage: showSystemMessage,
+          failureStatedByCaller: true,
           onNotice,
           signal,
           originalProviderSessionKey: conversationId,

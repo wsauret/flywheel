@@ -169,7 +169,7 @@ describe("attempt runner prompt parity", () => {
     });
 
     expect(acquired).toBe(false);
-    expect(outcome).toMatchObject({ kind: "fatal", reason: 'fatal error - Workflow "workflow" agent "work" needs command evidence. bash is turned off. Turn it on in Settings, or remove it from disabled_modules in flywheel.toml.' });
+    expect(outcome).toMatchObject({ kind: "fatal", reason: 'Workflow "workflow" agent "work" needs command evidence. bash is turned off. Turn it on in Settings, or remove it from disabled_modules in flywheel.toml.' });
     expect(await run({ resolvedAgents: new Map([[citing.definitionId, citing]]) })).toMatchObject({ kind: "success" });
   });
 
@@ -184,6 +184,6 @@ describe("attempt runner prompt parity", () => {
     });
 
     expect(acquired).toBe(false);
-    expect(outcome).toMatchObject({ kind: "fatal", reason: `fatal error - attempt names unknown agent record "${attempt.definitionId}"` });
+    expect(outcome).toMatchObject({ kind: "fatal", reason: `Flywheel error: the attempt names the unknown agent record "${attempt.definitionId}".` });
   });
 });

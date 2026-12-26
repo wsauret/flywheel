@@ -2,14 +2,14 @@
 
 import { useTerminalSize } from "@tui/context/terminal-size.js"
 import { StyledText, bold as stBold, fg as stFg, type TextChunk } from "@opentui/core"
-import { createEffect, createMemo, createSignal, Show, untrack, type Accessor } from "solid-js"
+import { createEffect, createMemo, createSignal, Show, untrack, type Accessor, type JSX } from "solid-js"
 import { Key } from "@solid-primitives/keyed"
 import { errorMessage } from "../../../infra/diagnostics/error-message.js"
 import type { ChatInput } from "../../../infra/substrate/events/chat-input.js"
 import type { RuntimeClient } from "../../../protocol/runtime/app-service-types.js"
 import { dispatchInterrupt, offeredSessionControls, resumeMutation, resumeNotice, sessionControls, type ControlRefusal } from "../../../protocol/client/work/session-controls.js"
 import { workflowAgentPlace, workflowOutline } from "../../../protocol/client/work/workflow/workflow-outline.js"
-import { workflowAgentBand, workflowAgentHeaderDrops, workflowAgentModel, workflowAgentMove, workflowAgentOpenTarget, workflowBriefLine, NEXT_AGENT_LABEL, type WorkflowAgentHeaderDrop, type WorkflowAgentTarget } from "../../../protocol/client/work/workflow/workflow-agent.js"
+import { workflowAgentBand, workflowAgentHeaderDrops, workflowAgentModel, workflowAgentMove, workflowAgentOpenTarget, workflowBriefLine, NEXT_AGENT_LABEL, type WorkflowAgentFailure, type WorkflowAgentHeaderDrop, type WorkflowAgentTarget } from "../../../protocol/client/work/workflow/workflow-agent.js"
 import { workflowAgentAddress } from "../../../protocol/client/work/workflow/workflow-addresses.js"
 import { workflowRunName, workflowRunState } from "../../../protocol/client/work/workflow/workflow-card.js"
 import { CHIT_SLOTS } from "../../../protocol/client/work/workflow/workflow-chits.js"
@@ -73,12 +73,22 @@ export interface WorkflowAgentViewerProps {
   readonly showToast: (opts: { message: string; variant: "info" | "warning" | "error" | "success" }) => void
 }
 
+/** Why the agent failed: the whole reason in the error color, and under it
+ *  the provider's own text in muted text. Both wrap. */
+function AgentFailure(props: { readonly failure: WorkflowAgentFailure }) {
+  const { theme } = useTheme()
+  return <box flexDirection="column" flexShrink={0} paddingLeft={1} paddingTop={1}>
+    <text fg={theme.error} wrapMode="word">{props.failure.reason}</text>
+    <Show when={props.failure.providerDetail}>{(detail) => <text fg={theme.textMuted} wrapMode="word">{detail()}</text>}</Show>
+  </box>
+}
+
 /** One agent's view of a workflow, in two bands. The workflow band is the title line: the way back, which reads
  *  the chat's title or `All agents` as the place it opened from, the
  *  workflow's name, and the whole workflow's progress, which a rule
  *  closes. The agent line with the
- *  agent's own Interrupt or Resume and the agent's transcript follow, then
- *  the composer, which addresses the agent's item or the agent while it
+ *  agent's own Interrupt or Resume and the agent's transcript follow, with
+ *  why the agent failed after the transcript's last row, then the composer, which addresses the agent's item or the agent while it
  *  takes a message. Tab and Shift+Tab move to the next or previous agent
  *  that started, and the Next agent button shows the open agent's place in
  *  its phase. Left on an empty composer and Escape go back, and Close
@@ -255,6 +265,8 @@ export function WorkflowAgentViewer(props: WorkflowAgentViewerProps) {
     const second = own === undefined ? undefined : new StyledText([stFg(theme.text)(" ".repeat(Math.max(0, full - chunksWidth(own)))), ...own])
     return { back, content: new StyledText([stBold(stFg(theme.text)(`${NAME_GLYPH}${named}`)), stFg(theme.text)(" ".repeat(fill)), ...tail]), second }
   })
+  // The transcript does not record the failure, so the view states it.
+  const failure = (): JSX.Element => <Show when={history() === undefined ? model()?.failure : undefined}>{(failed) => <AgentFailure failure={failed()} />}</Show>
   function seat(): string | undefined {
     const id = shownSessionId()
     return id === undefined ? undefined : props.body(id).modelLabel()
@@ -265,11 +277,12 @@ export function WorkflowAgentViewer(props: WorkflowAgentViewerProps) {
     {/* The rule closes the workflow band: everything under it is about one
         phase or one agent. */}
     <text fg={theme.borderSubtle} wrapMode="none" overflow="hidden" flexShrink={0}>{"─".repeat(contentWidth())}</text>
-    <Show when={shownSessionId()} keyed fallback={<text fg={theme.textMuted}>{view() === undefined ? "Loading…" : model()?.emptyText ?? "This conversation is unavailable."}</text>}>{(sessionId) =>
+    <Show when={shownSessionId()} keyed fallback={<Show when={model()?.failure === undefined} fallback={failure()}><text fg={theme.textMuted}>{view() === undefined ? "Loading…" : model()?.emptyText ?? "This conversation is unavailable."}</text></Show>}>{(sessionId) =>
       <ChildSessionBody {...props.body(sessionId)} agentKind="workflow-agent" sessionId={sessionId} surface={surface} input={props.input}
         active={props.active} focused={props.focused} width={contentWidth()} height={Math.max(1, height() - (band().second === undefined ? 1 : 2))}
         messaging={messaging} placeholder={address()?.placeholder ?? ""} controls={() => ({})}
         initialMessageLabel={(block) => { const shown = model(); return shown === undefined ? "Request" : workflowBriefLine(shown, block) }}
+        transcriptEnd={failure}
         header={<WorkflowAgentHeader model={model} seat={seat} now={now} control={agentControl} />}
         navigation={<box flexDirection="row" flexWrap="wrap" columnGap={1} flexShrink={0}>
         <Button label="Back" hotkey="← esc" muted onPress={props.onBack} />

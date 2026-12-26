@@ -203,6 +203,10 @@ export interface WorkflowTreeAgent extends WorkflowTreeNodeFields {
    *  the agent's row in `FrontendWorkflowView.attempts`. */
   readonly currentAttemptId?: string
   readonly evidence?: WorkflowTreeEvidence
+  /** The provider's own text of a failed agent, which its `reason` does not
+   *  hold. Absent when the failure has none, and for an agent that failed
+   *  under a build whose `reason` held it. */
+  readonly providerDetail?: string
   /** The item of an agent of a list phase. */
   readonly item?: WorkflowTreeItem
 }

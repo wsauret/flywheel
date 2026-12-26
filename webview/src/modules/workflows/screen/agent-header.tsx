@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createSignal, Index, onCleanup, Show, untrack, type Accessor, type JSX } from "solid-js"
 import { Key } from "@solid-primitives/keyed"
-import { workflowAgentBand, workflowAgentHeaderDrops, workflowAgentLine, type WorkflowAgentHeaderDrop, type WorkflowAgentLine, type WorkflowAgentModel } from "../../../../../src/protocol/client/work/workflow/workflow-agent.js"
+import { workflowAgentBand, workflowAgentHeaderDrops, workflowAgentLine, type WorkflowAgentFailure, type WorkflowAgentHeaderDrop, type WorkflowAgentLine, type WorkflowAgentModel } from "../../../../../src/protocol/client/work/workflow/workflow-agent.js"
 import { workflowOutline } from "../../../../../src/protocol/client/work/workflow/workflow-outline.js"
 import { workflowRunName } from "../../../../../src/protocol/client/work/workflow/workflow-card.js"
 import { workflowAgentAddress } from "../../../../../src/protocol/client/work/workflow/workflow-addresses.js"
@@ -42,6 +42,15 @@ function agentLineDrops(element: HTMLElement, line: WorkflowAgentLine): Readonly
   ]) + gap + side(line.facts.filter(part => part.kind === "state" || !dropped.has(part.kind)).map(part => measure(part.text))) <= width)
 }
 
+/** Why the agent failed: the whole reason in the error color, and under it
+ *  the provider's own text in muted text. Both wrap. */
+export function AgentFailure(props: { readonly failure: WorkflowAgentFailure }) {
+  return <div class="workflow-agent-failure">
+    <p class="workflow-agent-failure-reason">{props.failure.reason}</p>
+    <Show when={props.failure.providerDetail}>{detail => <p class="workflow-agent-failure-detail">{detail()}</p>}</Show>
+  </div>
+}
+
 /** Workflow chrome only. Transcript, status, models, and input belong to the selected session. */
 export function AgentHeader(props: {
   readonly host: WebModuleClientHost
@@ -54,7 +63,8 @@ export function AgentHeader(props: {
 }) {
   const state = props.host.state
   const roles = createSessionReading(() => state().sessionId, untrack(() => ({ get: state().roleAssignments, subscribe: state().subscribeRoleAssignments })))
-  const seat = () => sessionServingLabel(roles())
+  // The selected session is the agent's own only when the agent has one.
+  const seat = () => (props.place().target.historySessionId ?? props.model()?.sessionId) === undefined ? undefined : sessionServingLabel(roles())
   const band = createMemo(() => {
     const reading = props.reading()
     const parent = summaryOf(state(), props.place().chatSessionId)

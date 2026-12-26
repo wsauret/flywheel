@@ -299,7 +299,7 @@ describe("buildStatus — normal and thinking", () => {
     expect(waiting!.segments.map((seg) => seg.text)).toEqual(["↑ 1.0k tokens"])
   })
 
-  it("thinking for over a minute with no streamed progress shows elapsed time before colored reassurance", () => {
+  it("thinking for over a minute with no streamed progress shows elapsed time alone", () => {
     const thinking = { activity: "thinking" as const, realChars: 0, agentActive: true, backgroundWaitActive: false, connectionState: "connected" as const, compacting: false, notice: null }
     const start = advanceAnimation(initialAnimationState(0, 0), thinking, 0)
     const sustained = advanceAnimation(start, thinking, 61_000)
@@ -308,7 +308,6 @@ describe("buildStatus — normal and thinking", () => {
     expect(status?.segments).toEqual([
       { text: "2 background processes", colored: false, action: "background" },
       { text: "for 1m 1s", colored: false },
-      { text: "almost there", colored: true },
     ])
   })
 
@@ -322,7 +321,7 @@ describe("buildStatus — normal and thinking", () => {
     }
 
     expect(buildStatus({ ...thinking, lastSampledAt: 9_999 }, baseLive)!.segments.map((seg) => seg.text)).toEqual(["↓ 1 tokens"])
-    expect(buildStatus({ ...thinking, lastSampledAt: 10_000 }, baseLive)!.segments.map((seg) => seg.text)).toEqual(["for 10s", "↓ 1 tokens", "working on it"])
+    expect(buildStatus({ ...thinking, lastSampledAt: 10_000 }, baseLive)!.segments.map((seg) => seg.text)).toEqual(["for 10s", "↓ 1 tokens"])
   })
 
   it("narrow thinking status keeps elapsed time before token metadata", () => {

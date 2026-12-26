@@ -257,7 +257,7 @@ test("settings turns a module with a turn-on warning on only after the shared co
     await mounted.ready()
     assert.equal(mounted.confirmations.length, 1)
     assert.equal(mounted.confirmations[0]?.detail, turnOnWarning)
-    assert.equal(mounted.confirmations[0]?.cancelByDefault, true)
+    assert.equal(mounted.confirmations[0]?.destructive, true)
     mounted.answerDefault()
     await mounted.ready()
     assert.deepEqual(mounted.mutations, [])

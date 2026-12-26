@@ -28,6 +28,8 @@ import { isWindowCurrent } from "./view-state.js"
 import { createResidency } from "../../../../src/protocol/client/session/residency.js"
 import { createResidentSession, trimResidentBodies, WEB_RESIDENT_SESSIONS, type ResidentSession, type SessionMemory } from "./residents/session-residents.js"
 import { createSeatReading, type SeatReading } from "./residents/session-seat.js"
+import { capacityWaitText } from "../../../../src/protocol/client/session/capacity-wait-text.js"
+import { formatMoment } from "../format/format-time.js"
 import { withDetailEvidence } from "../../../../src/protocol/client/work/session-controls.js"
 import { createSessionInput, NEW_CHAT_ENTRIES, type SessionInput } from "./session-input.js"
 import type { SessionNoticeSummary, SessionState } from "./session-state.js"
@@ -625,7 +627,8 @@ export function createRuntimeSession(options: RuntimeSessionOptions): RuntimeSes
         scope: notice.scope,
         severity: notice.severity,
         title: notice.title,
-        message: notice.message,
+        // The runtime's own message holds the time on its computer's clock.
+        message: notice.wait === undefined ? notice.message : capacityWaitText(notice.wait, row?.kind === "chat", formatMoment),
         ...(notice.action?.label === undefined ? {} : { actionLabel: notice.action.label }),
         ...(notice.action?.command === undefined ? {} : { actionCommand: notice.action.command }),
       }))]

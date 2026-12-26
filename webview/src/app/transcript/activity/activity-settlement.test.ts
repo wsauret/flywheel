@@ -5,11 +5,11 @@ import { mountActivityStatus } from "../render-ownership-loader-fixture.js"
 const settle = async () => { for (let i = 0; i < 10; i++) await Promise.resolve() }
 
 describe("mounted activity settlement", () => {
-  test("the runtime start survives a mid-status mount and each new status restarts its count and reassurance", () => {
+  test("the runtime start survives a mid-status mount and each new status restarts its count", () => {
     const frame = { sessionId: "session-a", activity: "thinking", activityStartedAt: 1000, now: 26000, transcriptAvailable: true, atTail: true, settledOutputPosition: null, appliedOutputPosition: 1, transcriptText: "" } as const
     const mounted = mountActivityStatus(frame)
     try {
-      assert.equal(mounted.statusText(), "Thinking…25sbear with me")
+      assert.equal(mounted.statusText(), "Thinking…25s")
       mounted.setFrame({ ...frame, activity: "generating", activityStartedAt: 26000 })
       assert.equal(mounted.statusText(), "Generating…0s")
       mounted.setFrame({ ...frame, activity: "generating", activityStartedAt: 26010 })

@@ -6,6 +6,7 @@ import { lifecycleError } from "./host-failures.js"
 import { itemScopeOf } from "../transitions/list-transitions.js"
 import type { WorkflowRuntimeEvent } from "./host-types.js"
 import { parseWorkflowSessionFact } from "../facts/session-facts.js"
+import { agentFailureText } from "../../../protocol/client/work/workflow/workflow-progress.js"
 
 /** The facts of a batch that end or pause the run. A batch also carries
  *  view and context companions, whose bodies this publisher never reads. */
@@ -66,13 +67,13 @@ export function createWorkflowRuntimePublisher(deps: RuntimePublisherDeps): Work
         const row = requireAttempt(projected, event.failure.attemptId)
         await emit({
           type: "workflow.attempt.failed",
-          data: { attemptId: row.id, agentName: row.name, reason: event.failure.reason },
+          data: { attemptId: row.id, agentName: row.name, reason: agentFailureText(event.failure) },
         })
         if (projected.status === "paused") {
-          deps.setPauseReason(event.failure.reason)
+          deps.setPauseReason(agentFailureText(event.failure))
           await emit({
             type: "workflow.run.paused",
-            data: { reason: event.failure.reason, attemptsCompleted: completedAttempts(projected) },
+            data: { reason: agentFailureText(event.failure), attemptsCompleted: completedAttempts(projected) },
           })
         }
       }
@@ -94,7 +95,7 @@ export function createWorkflowRuntimePublisher(deps: RuntimePublisherDeps): Work
         // each agent that failed, even when the commit that ends the run
         // settles other work after it.
         const reason = failedAgentsReason(committed)
-          ?? (terminalFact?.type === "workflow.control.committed" && terminalFact.payload.event.type === "ATTEMPT_FAILED" ? terminalFact.payload.event.failure.reason : "Workflow failed")
+          ?? (terminalFact?.type === "workflow.control.committed" && terminalFact.payload.event.type === "ATTEMPT_FAILED" ? agentFailureText(terminalFact.payload.event.failure) : "Workflow failed")
         await emit({ type: "workflow.run.failed", data: { reason, attemptsCompleted: completedAttempts(projected) } })
       }
     }
@@ -116,7 +117,7 @@ function failedAgentsReason(control: CommittedWorkflowControl): string | null {
     return item === null ? agent : `${agent}, item ${item.key}`
   }
   const failed = control.attempts.flatMap((attempt) => attempt.state._tag === "failed"
-    ? [`Agent "${name(attempt)}" failed: ${attempt.state.reason}`]
+    ? [`Agent "${name(attempt)}" failed: ${agentFailureText(attempt.state)}`]
     : [])
   return failed.length === 0 ? null : failed.join("; ")
 }

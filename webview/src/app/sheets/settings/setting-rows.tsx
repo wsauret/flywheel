@@ -212,7 +212,7 @@ function moduleSwitchModel(client: ClientContextValue, view: () => RuntimeModule
         // A module that declares a turn-on warning turns on only after the person confirms it; off asks nothing.
         const warning = setting?.control === "binary" ? setting.turnOnWarning : undefined
         if (!next || warning === undefined) { apply(); return }
-        void client.confirm({ title: setting?.label ?? id, detail: warning, confirmLabel: "Turn on", destructive: true, cancelByDefault: true })
+        void client.confirm({ title: setting?.label ?? id, detail: warning, confirmLabel: "Turn on", destructive: true })
           .then((confirmed) => { if (confirmed) apply() })
       },
     }
@@ -459,7 +459,6 @@ function browserSettingParts(client: ClientContextValue, state: SettingRowState,
         void client.confirm({
           title: "Reset settings to their defaults?",
           detail: resetSettingsDetail(owner.displayName),
-          cancelByDefault: true,
           confirmLabel: "Reset",
           destructive: true,
         }).then((confirmed) => {

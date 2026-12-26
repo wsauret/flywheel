@@ -13,7 +13,7 @@ import { offeredControls, summaryOf } from "../../../client/session/view-state.j
 import type { ClientContextValue } from "../../client-context.js"
 import { copySessionId } from "../../sessions/copy/session-copy.js"
 import { childCancelRequest } from "../../controls/child-cancel.js"
-import { promptSessionRename } from "../../sessions/session-actions.js"
+import { promptSessionRename, sessionDeleteRequest } from "../../sessions/session-actions.js"
 import { createInPlaceSettingRows, createSettingRowState, type InPlaceSettingRow } from "../../sheets/settings/setting-rows.js"
 import { commandReading, commandRefusal, offeredCommandGroups } from "../../sheets/commands/surfaces.js"
 import "../../../styles/command-panel.css"
@@ -223,8 +223,7 @@ function buildGroups(deps: PanelDeps, settingRows: () => readonly InPlaceSetting
       description: childActions === undefined ? "Remove this conversation permanently" : `Remove this ${noun} permanently`,
       filterOnly: true,
       run: () => {
-        const title = selectedSession?.title ?? sessionId
-        void client.confirm({ title: `Delete "${title}"?`, detail: "The conversation and its history are removed. This cannot be undone. Files it changed on disk are not touched.", confirmLabel: "Delete", destructive: true })
+        void client.confirm(sessionDeleteRequest(selectedSession?.title ?? sessionId))
           .then((confirmed) => { if (confirmed) actions.removeSession(sessionId) })
       },
     }]),

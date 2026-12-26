@@ -34,14 +34,15 @@ export function buildGroupSettledFact(payload: Draft<"group.settled">["payload"]
 }
 /** Build the fact of an attempt that failed for good at `encoding`. The
  *  budget-end mark came with encoding 15 and version 4 of the fact, and the
- *  changes that did not land with encoding 16 and version 5. */
+ *  changes that did not land and the provider's own text with encoding 16 and
+ *  version 5. */
 export function buildAttemptFailedFact(
-  { attemptId, kind, reason, toolUses, budgetEnded, unlanded }: Pick<AttemptFailure, "attemptId" | "kind" | "reason" | "toolUses" | "budgetEnded" | "unlanded">,
+  { attemptId, kind, reason, providerDetail, toolUses, budgetEnded, unlanded }: Pick<AttemptFailure, "attemptId" | "kind" | "reason" | "providerDetail" | "toolUses" | "budgetEnded" | "unlanded">,
   encoding: WorkflowProposalEncoding = CURRENT_PROPOSAL_ENCODING,
 ): Draft<"attempt.failed"> {
   const counted = toolUses === undefined ? {} : { toolUses };
   const ended = budgetEnded ? { budgetEnded } : {};
-  if (encoding >= 16) return { type: "attempt.failed", version: 5, actor: "flywheel", payload: { attemptId, kind, reason, ...counted, ...ended, ...(unlanded ? { unlanded } : {}) } };
+  if (encoding >= 16) return { type: "attempt.failed", version: 5, actor: "flywheel", payload: { attemptId, kind, reason, ...(providerDetail === undefined ? {} : { providerDetail }), ...counted, ...ended, ...(unlanded ? { unlanded } : {}) } };
   if (kind === "work_not_landed") throw new Error(`Workflow invariant rejected failure kind "${kind}" at encoding ${encoding}`);
   if (encoding === 15) return { type: "attempt.failed", version: 4, actor: "flywheel", payload: { attemptId, kind, reason, ...counted, ...ended } };
   return { type: "attempt.failed", version: 3, actor: "flywheel", payload: { attemptId, kind, reason, ...counted } };

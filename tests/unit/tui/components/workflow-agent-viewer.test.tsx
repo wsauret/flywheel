@@ -16,7 +16,7 @@ import type { LoadedWorkflowView, WorkflowAgentLive } from "../../../../src/prot
 import { attemptOf, stage } from "../../workflows/vm/_map-fixtures.js"
 import { drive, frontendView, items, mapBindings, mapControl, mapOutcome, phaseBindings, phaseControl, startNext } from "../../workflows/vm/_tree-fixtures.js"
 import { childBodyProps, viewerSurface, viewerComposer } from "../child-viewer/_child-session-viewer-fixtures.js"
-import { workflowDetail } from "../../../helpers/runtime-views.js"
+import { statusView, workflowDetail } from "../../../helpers/runtime-views.js"
 import { transcriptOf } from "../transcript/output-window/_output-window-transcript.js"
 import type { StatusView } from "../../../../src/protocol/session/status-protocol-types.js"
 import flywheelTheme from "../../../../src/protocol/settings/themes/flywheel.json" with { type: "json" }
@@ -57,8 +57,8 @@ function mapRun(): LoadedWorkflowView {
 
 const unexpectedQuery = async (query: RuntimeQuery): Promise<never> => { throw new Error(`unexpected query ${query.type}`) }
 
-async function renderAgent(props: Partial<WorkflowAgentViewerProps> & Pick<WorkflowAgentViewerProps, "target">, view: () => LoadedWorkflowView, options: { readonly admitted?: readonly ("session.send" | "workflow.interrupt" | "workflow.resume")[]; readonly live?: () => readonly WorkflowAgentLive[]; readonly interruptible?: () => boolean; readonly status?: () => StatusView | undefined; readonly streamingOutputChars?: () => number; readonly width?: number; readonly blocks?: readonly FrontendOutputBlock[] } = {}) {
-  const loaded = () => ({ ...view(), attempts: view().attempts.map((attempt) => ({ ...attempt, sessionId: `member-${attempt.id}` })) })
+async function renderAgent(props: Partial<WorkflowAgentViewerProps> & Pick<WorkflowAgentViewerProps, "target">, view: () => LoadedWorkflowView, options: { readonly admitted?: readonly ("session.send" | "workflow.interrupt" | "workflow.resume")[]; readonly live?: () => readonly WorkflowAgentLive[]; readonly interruptible?: () => boolean; readonly status?: () => StatusView | undefined; readonly streamingOutputChars?: () => number; readonly width?: number; readonly blocks?: readonly FrontendOutputBlock[]; readonly sessionless?: true } = {}) {
+  const loaded = () => options.sessionless ? view() : { ...view(), attempts: view().attempts.map((attempt) => ({ ...attempt, sessionId: `member-${attempt.id}` })) }
   const base = viewerSurface("workflow-agent").summary()
   if (base?.kind !== "workflow-agent") throw new Error("Expected a member row")
   const surfaces = (sessionId: () => string | undefined) => viewerSurface("workflow-agent", {
@@ -141,6 +141,56 @@ describe("workflow agent viewer", () => {
     expect(shown.frame()).toContain("Second brief line")
     expect(shown.frame()).toContain("Agent response")
   })
+  /** A run whose first agent failed because the provider refused its request. */
+  const refusedRun = (): LoadedWorkflowView =>
+    frontendView(drive(phaseControl(false), () => ({ fail: "The provider rejected the request.", providerDetail: "400 The request was rejected by the model provider, which gave this long explanation of the cause." })), phaseBindings(false))
+  const agentOf = (view: LoadedWorkflowView): string => view.tree.nodes.find(({ kind }) => kind === "agent")!.id
+  const contentRows = (frame: string) => frame.split("\n").map((row) => row.replace(/^[│\s]+|[│\s]+$/g, ""))
+  const brief = { kind: "userMessage" as const, id: "brief", content: "Change the SDK.", timestamp: 1, pending: false, injected: false }
+
+  it.each([
+    [100, "under the brief", { blocks: [brief] }],
+    [60, "under the brief", { blocks: [brief] }],
+    [60, "in an empty transcript", { blocks: [] }],
+    [60, "of an agent that never got a session", { sessionless: true as const }],
+  ] as const)("at %i columns says why an agent failed %s: the whole reason in the error color, then the provider's text muted", async (width, _place, options) => {
+    const run = refusedRun()
+    const shown = await renderAgent({ target: { agentNodeId: agentOf(run) } }, () => run, { width, status: () => statusView("idle"), ...options })
+    const rows = contentRows(shown.frame())
+    const at = rows.indexOf("The provider rejected the request.")
+    expect(at).toBeGreaterThan(rows.findIndex((row) => row.includes("▸ Brief")))
+    const detail = rows.slice(at + 1, rows.indexOf("", at + 1))
+    expect(detail.join(" ")).toBe("400 The request was rejected by the model provider, which gave this long explanation of the cause.")
+    const color = (text: string) => shown.render.captureSpans().lines.flatMap(({ spans }) => spans).find((span) => span.text.includes(text))!.fg
+    expect(sameColor(color("The provider rejected"), resolvedTheme.error)).toBe(true)
+    expect(sameColor(color("400 The request was"), resolvedTheme.textMuted)).toBe(true)
+    expect(shown.frame()).not.toContain("This agent wrote nothing.")
+  })
+
+  it("adds the failure below the last row when a running agent fails: a reader at the end sees it, and a reader above keeps their rows", async () => {
+    const running = frontendView(startNext(phaseControl(false)), phaseBindings(false))
+    const lines: FrontendOutputBlock[] = Array.from({ length: 60 }, (_, index) => ({ kind: "text", id: `line-${index}`, content: `Row ${index}.`, timestamp: index }))
+    for (const reads of ["the end", "above"] as const) {
+      const [view, setView] = createSignal(running)
+      const shown = await renderAgent({ target: { agentNodeId: agentOf(running) } }, view, { blocks: lines })
+      expect(shown.frame()).toContain("Row 59.")
+      expect(shown.frame()).not.toContain("rejected")
+      if (reads === "above") {
+        for (let turn = 0; turn < 8; turn += 1) await shown.render.mockMouse.scroll(20, 12, "up")
+        await shown.render.flush()
+        expect(shown.frame()).not.toContain("Row 59.")
+      }
+      const before = contentRows(shown.frame()).filter((row) => row.startsWith("Row "))
+      setView(refusedRun())
+      await shown.render.flush()
+      await shown.render.flush()
+      if (reads === "the end") {
+        expect(shown.frame()).toContain("Row 59.")
+        expect(shown.frame()).toContain("The provider rejected the request.")
+      } else expect(contentRows(shown.frame()).filter((row) => row.startsWith("Row "))).toEqual(before)
+    }
+  })
+
   it("renders the selected member's live status in the ordinary border with its color and no blinking", async () => {
     const [status, setStatus] = createSignal<StatusView>({
       activity: "thinking", activityStartedAt: Date.now(), settledOutputPosition: null, connectionState: "connected", activeSubagentCount: 0,

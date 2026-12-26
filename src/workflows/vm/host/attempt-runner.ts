@@ -8,6 +8,7 @@ import { Result, Schema } from "effect";
 import { Log } from "../../../infra/diagnostics/log.js";
 import type { UnknownRecord } from "../../../infra/guards/record.js";
 import { classifyError, type ErrorType, WorkerFailedError } from "../../context-bundle/error-classifier.js";
+import { agentFailureText } from "../../../protocol/client/work/workflow/workflow-progress.js";
 import { HandoffError, HandoffNotProducedError } from "../../context-bundle/handoff-errors.js";
 import { assembleAgentPrompt } from "../../context-bundle/prompt-assembly.js";
 import { describeOutputIssues, schemaIssues } from "../../output-contract/accept.js";
@@ -145,32 +146,27 @@ function attemptRowFor(
   };
 }
 
-/** The failure reason of the failed attempt that the attempt `attemptId`
- *  reopens. Only a failed attempt is reopened. */
+/** Why the failed attempt that the attempt `attemptId` reopens failed. Only a failed attempt is reopened. */
 function failureOfReopened(control: ReassessmentControl, attemptId: string): string {
   const parentAttemptId = control.attempts.find(({ id }) => id === attemptId)?.parentAttemptId;
   const state = control.attempts.find(({ id }) => id === parentAttemptId)?.state;
   if (state?._tag !== "failed") throw new Error(`Workflow invariant: attempt "${attemptId}" reopens no failed attempt`);
-  return state.reason;
+  return agentFailureText(state);
 }
 
-function describeInvariant(error: unknown): string {
-  if (error instanceof InvariantViolation) return `${error.kind}: ${error.detail}`;
-  if (error instanceof Error) return `${error.name}: ${error.message}`;
-  return String(error);
-}
-
+/** Why an attempt failed, in the words that a person reads. An opening
+ *  stays only where it adds a fact that the reason does not state. */
 function failureReason(errorType: ErrorType, error: unknown, input: AttemptExecutionInput): string {
   const reason = errorMessage(error);
   switch (errorType) {
-    case "fatal": return `fatal error - ${reason}`;
-    case "invariant": return `invariant violation - ${describeInvariant(error)}`;
+    case "fatal":
+    case "unknown": return reason;
+    case "invariant": return `Flywheel error: ${error instanceof InvariantViolation ? `${error.kind}: ${error.detail}` : reason}`;
     case "handoff": {
       const attempts = input.iteration > 1 || input.priorRetryFeedback !== null ? ` after ${input.iteration} of ${input.iteration} attempts` : "";
       return `agent handoff failed${attempts} - ${reason}`;
     }
     case "transient": return `provider not responding - ${reason}`;
-    case "unknown": return `unexpected error - ${reason}`;
     default: return assertNever(errorType);
   }
 }
@@ -180,13 +176,14 @@ function failure(
   conversationId: string,
   kind: ClassifiedAttemptFailure["kind"],
   reason: string,
-  toolUses?: number,
+  { toolUses, providerDetail }: Pick<ClassifiedAttemptFailure, "toolUses" | "providerDetail"> = {},
 ): ClassifiedAttemptFailure {
   return {
     attemptId: input.attemptId,
     conversationId,
     kind,
     reason,
+    ...(providerDetail === undefined ? {} : { providerDetail }),
     ...(toolUses === undefined ? {} : { toolUses }),
   };
 }
@@ -310,7 +307,7 @@ export function createAttemptExecutor(deps: AttemptExecutorDeps): AttemptExecuto
     // Compilation resolves every graph position to a resolved record, so an
     // attempt that names none is a corrupted control record, not a record
     // to improvise.
-    if (!resolvedAgent) return failure(input, host.conversationId, "fatal", `fatal error - attempt names unknown agent record "${input.definitionId}"`);
+    if (!resolvedAgent) return failure(input, host.conversationId, "fatal", `Flywheel error: the attempt names the unknown agent record "${input.definitionId}".`);
     const attempt = attemptRowFor(input, host.conversationId, resolvedAgent);
     let toolUses: number | undefined;
     try {
@@ -359,7 +356,7 @@ export function createAttemptExecutor(deps: AttemptExecutorDeps): AttemptExecuto
         workerOutput = await deps.worker(attempt, brief, host.signal, host.conversationId, { toolUses: (count) => { toolUses = count; }, unlanded: onUnlanded }, context.request, input.turnBudget);
       } catch (error) {
         if (refusal === undefined) throw error;
-        return failure(input, host.conversationId, "fatal", `fatal error - ${refusal}`);
+        return failure(input, host.conversationId, "fatal", refusal);
       }
       toolUses = workerOutput.toolUses ?? toolUses;
       host.signal.throwIfAborted();
@@ -369,7 +366,7 @@ export function createAttemptExecutor(deps: AttemptExecutorDeps): AttemptExecuto
           host.conversationId,
           "context_overflow",
           "context overflow - the agent's conversation outgrew the model's context window",
-          toolUses,
+          toolUses === undefined ? {} : { toolUses },
         );
       }
       if (workerOutput.output === "failed") {
@@ -377,6 +374,7 @@ export function createAttemptExecutor(deps: AttemptExecutorDeps): AttemptExecuto
           workerOutput.failureKind,
           workerOutput.failureMessage,
           workerOutput.failureDetail,
+          workerOutput.providerDetail,
         );
       }
       const content = workerOutput.handoffContent;
@@ -441,7 +439,10 @@ export function createAttemptExecutor(deps: AttemptExecutorDeps): AttemptExecuto
         host.conversationId,
         errorType === "transient" ? "transient" : error instanceof HandoffError ? "handoff" : "fatal",
         failureReason(errorType, error, input),
-        toolUses,
+        {
+          ...(toolUses === undefined ? {} : { toolUses }),
+          ...(error instanceof WorkerFailedError && error.providerDetail !== undefined ? { providerDetail: error.providerDetail } : {}),
+        },
       );
     }
   }

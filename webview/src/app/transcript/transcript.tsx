@@ -1,5 +1,5 @@
 import { Key } from "@solid-primitives/keyed"
-import { type Accessor, batch, createComponent, createComputed, createEffect, createMemo, createSignal, mergeProps, on, onCleanup, onMount, Show, untrack } from "solid-js"
+import { type Accessor, batch, createComponent, createComputed, createEffect, createMemo, createSignal, For, mergeProps, on, onCleanup, onMount, Show, untrack } from "solid-js"
 
 import { isActiveActivity, type FrontendOutputBlock } from "../../../../src/protocol/runtime/app-service-types.js"
 import { blockIdentity } from "../../../../src/protocol/transcript/block-identity.js"
@@ -699,6 +699,10 @@ export function Transcript(props: { readonly phoneSelection?: boolean; readonly 
 
           <Show when={lead()?.stalled("newer")}>
             <button class="load-newer" aria-busy={loadingNewer() || undefined} onClick={() => lead()?.retryNewer()}>{loadingNewer() ? "Loading later messages…" : "Load later messages"}</button>
+          </Show>
+
+          <Show when={state().atTail}>
+            <For each={extensions}>{extension => extension.transcriptEnd?.()}</For>
           </Show>
 
           {/* What this client sent and the runtime has not shown back yet, in

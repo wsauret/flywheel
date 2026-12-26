@@ -321,7 +321,7 @@ function failStep(
   const reason = refusedRetry === null ? failure.reason : `${failure.reason}. ${refusedRetry}`;
   let proposed = replaceAttempt(control, current.id, (attempt) => ({
     ...attempt,
-    state: { _tag: "failed", reason, ...(failure.budgetEnded ? { budgetEnded: true as const } : {}) },
+    state: { _tag: "failed", reason, ...(failure.providerDetail === undefined ? {} : { providerDetail: failure.providerDetail }), ...(failure.budgetEnded ? { budgetEnded: true as const } : {}) },
     // A conversation that outgrew the context window cannot hold the attempt
     // again, so a Resume (`reopenFailedNodes`) starts it in a new one.
     conversationId: failure.kind === "context_overflow" ? null : failure.conversationId,

@@ -56,6 +56,13 @@ function earlierSessions(view: View, agentNodeId: string, attempt: View["attempt
   return sessions
 }
 
+/** Why an agent failed, as its agent view shows it: the whole reason in
+ *  plain words, and the provider's own text, when it gave one. */
+export interface WorkflowAgentFailure {
+  readonly reason: string
+  readonly providerDetail?: string
+}
+
 /** One agent of a workflow as its agent view shows it, with the time its
  *  session worked. */
 export interface WorkflowAgentModel extends WorkflowActiveTime {
@@ -78,6 +85,9 @@ export interface WorkflowAgentModel extends WorkflowActiveTime {
   readonly stateText: string
   /** What the view says while the agent's transcript has no block. */
   readonly emptyText: string
+  /** Present for a failed agent. The view shows it after the agent's
+   *  transcript, which does not record it. */
+  readonly failure?: WorkflowAgentFailure
   /** The agent's item key in a list, or its record id. */
   readonly label: string
   /** The record id that the agent runs, such as `review`. */
@@ -152,6 +162,7 @@ export function workflowAgentModel(view: View, target: WorkflowAgentTarget, cut?
     state,
     stateText,
     emptyText,
+    ...(state !== "failed" || agent.detail === undefined ? {} : { failure: { reason: agent.detail, ...(agent.providerDetail === undefined ? {} : { providerDetail: agent.providerDetail }) } }),
     label: agent.label,
     definitionId: node.definitionId,
     name: node.label,

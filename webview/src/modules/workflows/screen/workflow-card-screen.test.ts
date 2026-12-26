@@ -4,6 +4,8 @@ import { fileURLToPath } from "node:url"
 import { importBuiltModule } from "../../../test-support/import-built-module.js"
 import { loadSolidFixture } from "../../../test-support/solid-transform.js"
 import type { LoadedWorkflowView } from "../../../../../src/protocol/session/workflow-view-protocol-types.js"
+import type { RuntimeAuthView } from "../../../../../src/protocol/auth/auth-status-protocol-types.js"
+import { workflowDetail } from "../../../../../tests/helpers/runtime-views.js"
 
 const build = await Bun.build({
   entrypoints: [fileURLToPath(new URL("card-screen-fixture.tsx", import.meta.url))],
@@ -150,7 +152,7 @@ test("the full-size card names the run as its inline card does, lists every phas
   const mounted = fixture.mountCardScreen(VIEW, {}, new Map([["review", "chosen-model low"]]))
   try {
     // The run's one name is its record's, never the workflow session's own title.
-    assert.match(mounted.text(), /^Back to chatMap Run/)
+    assert.match(mounted.text(), /^Back to sessionMap Run/)
     assert.match(mounted.text(), /plan[\s\S]*draft[\s\S]*review/)
     assert.deepEqual(mounted.labels(), ["Interrupt", "Cancel", "Models"])
     // An agent that has not started names the pair it starts with.
@@ -207,6 +209,87 @@ test("the full-size card cancels its workflow only after the person confirms it"
   } finally { mounted.dispose() }
 })
 
+test("the full-size header's menu holds every action beside the main one, and gives the focus back to its trigger", async () => {
+  const failed: LoadedWorkflowView = { ...VIEW, tree: { ...VIEW.tree, nodes: VIEW.tree.nodes.map(node => node.id === "map:item:1:phase:1" ? { ...node, disposition: "failed" as const } : node) } }
+  const live = [{ attemptId: "map:item:1:phase:2:attempt:1", sessionId: "review-a", operations: 1, duration: 0, revision: 1 }]
+  const mounted = fixture.mountCardScreen(failed, { admittedActions: ["workflow.interrupt", "workflow.resume", "workflow.stop"] }, undefined, live)
+  try {
+    assert.deepEqual(mounted.labels(), ["Interrupt", "Resume", "Cancel", "Models"])
+    assert.deepEqual(mounted.openMenu(), ["Resume", "Cancel", "Models"])
+    assert.equal(mounted.focused(), "Resume")
+    mounted.chooseRow("Cancel")
+    assert.equal(mounted.focused(), "Actions", "the question returns the focus to the trigger")
+    mounted.confirmations[0]!.answer(true)
+    await Promise.resolve()
+    assert.deepEqual(mounted.openMenu(), ["Resume", "Cancel", "Models"], "a choice closes the menu")
+    mounted.chooseRow("Resume")
+    assert.deepEqual(mounted.controls, [{ workflowId: "workflow", control: "stop" }, { workflowId: "workflow", control: "resume" }])
+    mounted.openMenu()
+    mounted.chooseRow("Models")
+    assert.deepEqual(mounted.configured, ["workflow"])
+  } finally { mounted.dispose() }
+  const final = fixture.mountCardScreen({ ...VIEW, state: "completed" }, { admittedActions: [] })
+  try {
+    assert.deepEqual(final.labels(), [])
+    assert.deepEqual(final.openMenu(), [])
+  } finally { final.dispose() }
+})
+
+test("the full-size header shows what the run cost, without an amount that rounds to no cent", () => {
+  const totals = { priceUnavailable: false, totalInputTokens: 0, totalOutputTokens: 0 }
+  for (const { totalCost, totalBilledCost, totalsLoading, shown } of [
+    { totalCost: 1.64, totalBilledCost: 0.4, totalsLoading: false, shown: ["$0.40", "$1.24"] },
+    { totalCost: 1.243, totalBilledCost: 0.003, totalsLoading: false, shown: ["$1.24"] },
+    { totalCost: 0.004, totalBilledCost: 0, totalsLoading: false, shown: [] },
+    { totalCost: 1.64, totalBilledCost: 0.4, totalsLoading: true, shown: [] },
+  ]) {
+    const mounted = fixture.mountCardScreen(VIEW, { totalsLoading, totals: { ...totals, totalCost, totalBilledCost } })
+    try { assert.deepEqual(mounted.text().match(/\$\d+\.\d\d/g) ?? [], shown) } finally { mounted.dispose() }
+  }
+})
+
+const AUTH: RuntimeAuthView = {
+  providers: [], warnings: [], eligibilityRevision: 1,
+  profile: { id: "home", displayName: "Home", source: "default", availableProfiles: [{ id: "home", displayName: "Home" }, { id: "work", displayName: "Work" }] },
+  subscriptionSpendConsent: { kind: "available", profileId: "home", usageGeneration: 0, authorityIncarnation: "test", authorityRevision: 0, accounts: [] },
+}
+
+test("workflow Models leads with the profile while the run can start agents and another profile exists, also when it lists no agent", async () => {
+  const settle = async () => { for (let i = 0; i < 20; i++) await Promise.resolve() }
+  const writes: unknown[] = []
+  const running = workflowDetail({ workflowId: "run-42", workflowState: "running", auth: AUTH })
+  const mounted = fixture.mountRunModels({
+    queries: { "workflow.modelRecords": () => ({ records: [] }), modelAssignments: () => [] },
+    mutations: {
+      "auth.catalog.refresh": () => ({ ok: true }),
+      "workflow.profile.select": request => { writes.push(request); return { ok: true } },
+    },
+  }, running)
+  try {
+    await settle()
+    const trigger = mounted.profile()
+    assert.equal(trigger?.properties["aria-label"], "Profile: Home")
+    assert.match(mounted.text(), /This workflow has no agents that can start\./)
+    trigger?.click()
+    mounted.button("Work")?.click()
+    await settle()
+    assert.deepEqual(writes, [{ type: "workflow.profile.select", workflowId: "run-42", profileId: "work" }])
+    mounted.publish({ ...running, auth: { ...AUTH, profile: { ...AUTH.profile, id: "work", displayName: "Work" } } })
+    assert.equal(mounted.profile(), trigger, "a new profile keeps the row")
+    assert.equal(trigger?.properties["aria-label"], "Profile: Work")
+    mounted.publish({ ...running, workflowState: "paused" })
+    assert.ok(mounted.profile(), "an interrupted run can still start agents")
+    mounted.publish({ ...running, workflowState: "completed" })
+    assert.equal(mounted.profile(), undefined)
+    mounted.publish({ ...running, stoppedBy: "person" })
+    assert.equal(mounted.profile(), undefined)
+    mounted.publish({ ...running, auth: { ...AUTH, profile: { ...AUTH.profile, availableProfiles: AUTH.profile.availableProfiles.slice(0, 1) } } })
+    assert.equal(mounted.profile(), undefined)
+    mounted.publish({ ...running, auth: { ...AUTH, profile: { ...AUTH.profile, source: "environment" } } })
+    assert.equal(mounted.profile()?.properties.disabled, true)
+  } finally { mounted.dispose() }
+})
+
 test("the full-size card says why a changed definition stops the run and offers Resume, and offers Restart for saved progress that cannot run", () => {
   const drifted = fixture.mountCardScreen({ ...VIEW, state: "paused" }, {
     admittedActions: ["workflow.resume", "workflow.delete"],
@@ -218,7 +301,7 @@ test("the full-size card says why a changed definition stops the run and offers 
   } finally { drifted.dispose() }
   const damaged = fixture.mountCardScreen(VIEW, { admittedActions: ["workflow.restart", "workflow.delete"], durationMs: 51_400 })
   try {
-    assert.match(damaged.text(), /Interrupted · 51s/)
+    assert.match(damaged.text(), /Interrupted51s/)
     assert.match(damaged.text(), /Restart runs it again from its recorded request\./)
     damaged.click("Restart")
     assert.deepEqual(damaged.controls, [{ workflowId: "workflow", control: "restart" }])
@@ -252,21 +335,21 @@ test("the full-size card's header counts active time for interrupted and cancele
     totals: { totalCost: 0, totalBilledCost: 0, priceUnavailable: false, totalInputTokens: 9000, totalOutputTokens: 1000 },
   })
   try {
-    assert.match(interrupted.text(), /Interrupted · 51s/)
-    assert.doesNotMatch(interrupted.text(), /tokens|10k/)
+    assert.match(interrupted.text(), /Interrupted51s/)
+    assert.doesNotMatch(interrupted.text(), /tokens|10k|\$/)
   } finally { interrupted.dispose() }
   // A canceled run has no runner to report active time, so the header reads
   // the duration its row recorded.
   const canceled = fixture.mountCardScreen(VIEW, { stoppedBy: "person", admittedActions: [], durationMs: 103_600 })
   try {
-    assert.match(canceled.text(), /Canceled · 1m 43s/)
+    assert.match(canceled.text(), /Canceled1m 43s/)
   } finally { canceled.dispose() }
 })
 
 test("the full-size card of saved progress that cannot be read keeps its header, its notice, and Restart in place of the plan", () => {
   const damaged = fixture.mountCardScreen(undefined, { admittedActions: ["workflow.restart", "workflow.stop"], durationMs: 17_300 })
   try {
-    assert.match(damaged.text(), /Interrupted · 17s/)
+    assert.match(damaged.text(), /Interrupted17s/)
     assert.match(damaged.text(), /This workflow's saved progress cannot run\. Restart runs it again from its recorded request\./)
     assert.match(damaged.text(), /This workflow's plan is unavailable\./)
     assert.deepEqual(damaged.labels(), ["Restart", "Cancel", "Models"])
