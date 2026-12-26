@@ -1,0 +1,22 @@
+tests/unit/orchestration/modules/cloud-agents/_in-memory-machine.ts
+  h_4b47e9e4a8b456 1,206-209
+tests/unit/orchestration/modules/cloud-agents/connection/machine-connection.test.ts
+  h_4b47e9e4a8b456 64-65
+tests/unit/orchestration/modules/cloud-agents/connection/machine-files.test.ts
+  h_4b47e9e4a8b456 20-21,27,31
+tests/unit/orchestration/modules/cloud-agents/connection/machine-session.test.ts
+  h_4b47e9e4a8b456 6,31,44,58,67,88,101,115,125
+tests/unit/orchestration/modules/cloud-agents/machine.test.ts
+  h_4b47e9e4a8b456 20,48,70,121,146,342,357,379,444,458,476
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "af0f5cfaf15aca1e66ee4759ea444a2c0fd4253f",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
