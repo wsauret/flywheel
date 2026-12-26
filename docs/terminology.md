@@ -148,6 +148,7 @@ Each entry: the canonical term, its definition, and the synonyms it retires. Ret
 - **tool host**: the process on a cloud machine that runs Flywheel's own tools for the project's computer. TypeScript stem `ToolHost`.
 - **machine image**: the prepared disk and memory from which the cloud machines of a project start. The unqualified word image keeps its picture sense.
 - **setup script**: the tracked, repeatable script of a project, `.agents/setup`, that prepares a machine image.
+- **cloud identity**: the certificate, private key, and narrow role with which one Flywheel installation runs cloud machines in one cloud account and region (ARCH-BOUNDARIES-019). TypeScript stem `CloudIdentity`. Not the person's cloud sign-in.
 - **capture**: the file content of a cloud machine at one time, as a difference from its base. **base**: the captured files from which a cloud machine started or with which it was last merged.
 - **landing**: the publication into the real directory of file changes that were made in a separate copy, which is the private copy of a mutating shell command or a cloud machine.
 

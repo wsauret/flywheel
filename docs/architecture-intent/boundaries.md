@@ -80,10 +80,11 @@ Not: Placing server instructions in the system prompt.
 Everything that a cloud machine returns is external input, because an agent's commands run beside the tool host. One adapter on the project's computer decodes each message with a versioned schema. It accepts files only for the agent's work tree and session scratch folders. It refuses Git metadata, Flywheel state, and a path that leaves these folders through a link.
 Not: Trusting the tool host because it runs Flywheel's own code.
 
-## ARCH-BOUNDARIES-019: Cloud credentials are borrowed from the program that owns the sign-in
+## ARCH-BOUNDARIES-019: Cloud work runs on an identity of its own
 
-The cloud provider's own command-line program owns the person's sign-in and its stored tokens. Flywheel asks it for short-lived credentials when a call needs them, holds them redacted, never writes them, and never sends them to a cloud machine. It never reads the program's credential files.
-Not: A second cloud sign-in or a stored cloud key in Flywheel.
+Only account setup and removal use the person's cloud sign-in, through short-lived credentials from the provider's own command-line program. All other work uses one narrow identity for each installation, account, and region. Its private key is made on the project's computer, kept in owner-only account state, and never sent anywhere, a cloud machine and a copied project included. Flywheel proves the key to get short-lived credentials, holds them redacted, and never writes them.
+Because: A person's sign-in ends after a fixed time, also while it is in use.
+Not: Work that waits for the person's sign-in, or a stored access key.
 
 ## ARCH-BOUNDARIES-020: A cloud machine holds no authority of the person
 

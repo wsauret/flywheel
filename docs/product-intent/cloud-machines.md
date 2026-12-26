@@ -4,7 +4,7 @@ This document states the current intended experience for the setup, placement, f
 
 ## PI-CLOUD-001: One question sets up an AWS account
 
-A person sets up cloud machines once for each AWS account and region by choosing an AWS profile and a region. Before Flywheel creates anything, it shows the account number, the objects that it will create, and the price of a machine hour, and asks once. When the profile lacks the rights to create them, Flywheel creates nothing and shows the policy that an administrator can grant.
+A person sets up cloud machines once for each AWS account and region by choosing an AWS profile and a region. Before Flywheel creates anything, it shows the account number, the objects that it will create, and the price of a machine hour, and asks once. When the profile lacks the rights to create them, Flywheel creates nothing and shows the policy that an administrator can grant. The person needs an AWS sign-in only for this setup and for removal.
 
 ## PI-CLOUD-002: Each project gets one machine image
 
@@ -66,9 +66,9 @@ When the connection to a cloud machine drops, or Flywheel restarts, updates, or 
 
 When the project's computer sleeps, stops, or loses its connection for five minutes, its cloud machines suspend with their commands. The machine of an interrupted agent suspends too. A suspended machine ends after one hour. The agent later continues on the same machine, or on a new one from the last capture. No machine runs longer than eight hours: an agent that still works continues on a new one.
 
-## PI-CLOUD-017: An expired AWS sign-in asks once and agents wait
+## PI-CLOUD-017: Cloud machines never depend on the person's AWS sign-in
 
-When the AWS sign-in expires, agents that need a cloud machine wait, and every client asks once in each project to sign in again. Yes starts the sign-in and shows its link and any code. A successful sign-in continues every waiting agent. Declining ends the waiting agents with the reason.
+Cloud machines work while nobody is present. At setup, Flywheel creates an AWS identity for this computer that can only run cloud machines and build their images. It renews its access by itself, so an expired AWS sign-in stops nothing. When AWS refuses that identity, for example because an administrator removed it, the agents that need it fail with the reason. Their captured work is kept, and one notice says how to repair the setup.
 
 ## PI-CLOUD-018: A machine that cannot start fails its agent with the reason
 
