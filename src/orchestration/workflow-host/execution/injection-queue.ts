@@ -70,6 +70,9 @@ export class WorkflowInjectionQueue implements InputSource {
     return true;
   }
 
+  /** The handoff that closed the input was refused, so the agent works on. */
+  handoffReopened(): void { this.handingOff = false; }
+
   get isHandingOff(): boolean { return this.handingOff; }
 
   /** The loop has yet to park on an interrupt that a hand-back here already

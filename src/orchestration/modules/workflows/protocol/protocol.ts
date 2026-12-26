@@ -54,7 +54,8 @@ export const workflowProtocolServices: ModuleWorkflowRuns["protocolServices"] = 
     // A person's Cancel takes the one path of every child Cancel, on the
     // parent's launching call, so it answers honestly and cascades.
     cancel: (parentSessionId: string, toolUseId: string) => input.supervisor.terminateBackgroundWork(parentSessionId, toolUseId),
-    abort: input.hosts.abort,
+    // Only a deletion aborts here, and a deletion is always the person's.
+    abort: (id: string) => input.hosts.abort(id, "person"),
     deletion: input.deletion,
   }
   const own = composeModuleServices([["workflows", control]])

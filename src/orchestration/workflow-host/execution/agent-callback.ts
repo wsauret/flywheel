@@ -1,7 +1,5 @@
 import type { AuthContext } from "../../../infra/providers/auth/auth-context.js"
 import { errorMessage } from "../../../infra/diagnostics/error-message.js"
-import { isRecord } from "../../../infra/guards/record.js"
-import { currentToolState } from "../../session/conversation/conversation-projection.js"
 import { emitBackgroundCommandRecorded, emitToolExecutionOutput, emitToolExecutionOutputRecorded } from "../../agent-runtime/runner/emit.js"
 import type { EmitFn } from "../../../infra/substrate/events/event-bus.js"
 import type { ConnectionState } from "../../../infra/substrate/events/output-blocks.js"
@@ -17,7 +15,7 @@ import type { DefinitionAvailabilitySnapshot } from "../../config/policy/definit
 import type { ResolvedAgent } from "../../../workflows/definitions/agent-resolution.js"
 import { agentPersonaRun, personaTask } from "../attempt/agent-persona.js"
 import type { AgentOutput } from "../../../workflows/vm/host/agent-outcome.js"
-import type { ComposeAttemptBrief } from "../../../workflows/vm/host/attempt-runner.js"
+import type { AttemptReport, ComposeAttemptBrief } from "../../../workflows/vm/host/attempt-runner.js"
 import { contextFilesLocation, recordedContextFiles, writeContextFiles } from "../../../workflows/context-bundle/context-files.js"
 import { Log } from "../../../infra/diagnostics/log.js"
 import type { CapabilityCheck } from "../../../infra/definitions/capability-text.js"
@@ -32,8 +30,9 @@ import { personaRoleChain, resolveWorkflowAgentRole } from "../../config/models/
 import type { RoleResolver } from "../../config/roles.js"
 import { createUnattendedRecovery } from "../../agent-runtime/runner/unattended-recovery.js"
 import { capacityWaitAuthority } from "../../session/control/capacity-wait.js"
+import type { WorkflowCancel } from "../runner-types.js"
 import { workerOutcome } from "../attempt/worker-outcome.js"
-import { HandoffCorrectionExhausted } from "../../agent-runtime/handoff-correction-exhausted.js"
+import { HandoffCorrectionExhausted } from "../../agent-runtime/handoff-failures.js"
 import type { WorkflowRequest } from "../../../workflows/context-bundle/context.js"
 import { requestPersonWords } from "../../../workflows/context-bundle/workflow-request.js"
 import { HandoffInvalidError } from "../../../workflows/context-bundle/handoff-errors.js"
@@ -43,14 +42,13 @@ import type { CommandHandoverAuthority } from "../../agent-runtime/background-ex
 import { createBackgroundWorkRegistry, type BackgroundWorkTracking } from "../../session/control/background-work/background-work.js"
 import { createForegroundBashHoldController } from "../../session/control/background-work/foreground-bash-hold.js"
 import type { FirstPartyModuleComposition } from "../../module-contract/module-catalog.js"
-import type { ModuleExecutionEnvironments } from "../../module-contract/module-execution-environments.js"
-import type { ExecutionEnvironment } from "../../agent-runtime/tools/environment/execution-environment.js"
+import { createAgentEnvironment } from "../../agent-runtime/runner/agent-environment.js"
 import type { RetryState } from "../../agent-runtime/llm/retry-budget.js"
 import type { Agent, AgentFactory, CreateChildConversation, RoleHold } from "../../agent-runtime/types.js"
 import type { CaptureProviderConnection, LLMClientFactory } from "../../agent-runtime/request/model-runtime-capture.js"
 import { createRefusedHandoff, handoffToolSchemaFromOutput } from "../../agent-runtime/tools/sessions/handoff-tool-schema.js"
 import { createRunnerBusBridge } from "../../agent-runtime/runner/bus-bridge.js"
-import { createWorkflowLoopObservers } from "./loop-observers.js"
+import { afterDurableFacts, createWorkflowLoopObservers, type AgentObserverChain } from "./loop-observers.js"
 import type { CapabilityAccess } from "../../agent-runtime/tools/types.js"
 import type { AttachChildSessionProjection, ChildSessionAuthority } from "../../module-contract/module-seams.js"
 import type { SessionMessaging } from "../../session/control/messaging/session-messaging.js"
@@ -74,7 +72,10 @@ import { registerLiveSessionControl } from "../../session/control/live-session-c
 import { createWorkflowMemberInputs } from "./member-inputs.js"
 import { workflowMemberDelivery } from "./member-delivery.js"
 import { settleMember, settlementFailures } from "./member-settlement.js"
-import { buildPriorAgentContext } from "./agent-prior-context.js"
+import { buildPriorAgentContext, savedAgentHandoff } from "./agent-prior-context.js"
+import { unlandedWorkEntry } from "../attempt/kept-work.js"
+import { createModuleWaiters } from "../attempt/module-waiters.js"
+import { replacedAttemptSession } from "../attempt/replaced-session.js"
 import { maxLLMCallsOf, type TurnBudget } from "../../../infra/definitions/turn-budget.js"
 
 const log = Log.create({ service: "workflow-agent" })
@@ -131,9 +132,10 @@ export interface WorkerCallbackDeps {
   eventWriter: AsyncEventWriter
   createChildConversation?: CreateChildConversation
   subagentSessions?: ChildSessionAuthority
-  /** Opens the execution environment of each attempt at its launch. Absent, every agent works on the project's
-   *  computer. */
-  executionEnvironments?: ModuleExecutionEnvironments
+  /** The runtime runs headless, which the launch of each agent's execution environment states. */
+  headless?: boolean
+  /** The run's Cancel, which ends the work of each agent for good. */
+  cancel?: WorkflowCancel
   /** The project's session messaging authority, which the agent's tools and
    *  every child it launches use. */
   sessionMessaging?: SessionMessaging
@@ -157,12 +159,6 @@ interface WorkerHandoffContent {
   [field: string]: unknown
 }
 
-/** The batch observers of one agent. */
-interface AgentObserverChain {
-  onBatchSettled(): Promise<string[]>
-  reset(): void
-}
-
 /** One agent that runs. Several run at the same time, each in its
  *  own attempt and conversation. */
 interface WorkerSlot {
@@ -175,6 +171,7 @@ interface WorkerSlot {
   /** The agent's recovery between failed runs, whose capacity wait an
    *  interrupt ends. */
   readonly recovery: ReturnType<typeof createUnattendedRecovery>
+  readonly environment: ReturnType<typeof createAgentEnvironment>
   runner: Agent | null
   modules: ModuleRuntimes | undefined
   readonly continueHeldInput: () => Promise<void>
@@ -184,7 +181,7 @@ interface WorkerCallbackControls {
   emitToAgent(attemptId: string): EmitFn | undefined
   releaseForegroundBash(toolUseId: string): boolean
   transferForegroundForReplacement(): Promise<void>
-  worker: (attempt: AttemptRow, brief: ComposeAttemptBrief, signal?: AbortSignal, conversationId?: string, onToolUses?: (count: number) => void, request?: WorkflowRequest, turnBudget?: TurnBudget) => Promise<AgentOutput>
+  worker: (attempt: AttemptRow, brief: ComposeAttemptBrief, signal?: AbortSignal, conversationId?: string, report?: AttemptReport, request?: WorkflowRequest, turnBudget?: TurnBudget) => Promise<AgentOutput>
   continueMemberMessages(): Promise<void>
   /** Waits for an admitted agent's assembly or settlement; the caller cancels if the workflow ends first. */
   workerModules(conversationId: string, signal: AbortSignal): Promise<ModuleRuntimes | undefined>
@@ -203,11 +200,11 @@ export function createWorkerCallback(
 
   // The workers that run now, by attempt id, in the order they started.
   const slots = new Map<string, WorkerSlot>()
-  const moduleWaiters = new Map<string, Set<(modules: ModuleRuntimes | undefined) => void>>()
+  const moduleWaiters = createModuleWaiters()
   // One captured prefix for all workers in this admitted workflow.
   const memorySnapshot = opts.moduleSelection.contributions.flatMap((entry) => entry.domain === "memory" ? [entry.value.snapshot({ projectRoot, accountHome: opts.accountHome })] : []).filter((value): value is string => value !== null).join("\n\n") || null
 
-  const worker = async (attempt: AttemptRow, composeBrief: ComposeAttemptBrief, signal?: AbortSignal, conversationId?: string, onToolUses?: (count: number) => void, request?: WorkflowRequest, attemptTurnBudget?: TurnBudget): Promise<AgentOutput> => {
+  const worker = async (attempt: AttemptRow, composeBrief: ComposeAttemptBrief, signal?: AbortSignal, conversationId?: string, report?: AttemptReport, request?: WorkflowRequest, attemptTurnBudget?: TurnBudget): Promise<AgentOutput> => {
     if (!conversationId) throw new Error("worker invoked without a conversationId; workflow host must mint and persist it before invoking the attempt runner")
     const resolvedAgent = resolvedAgents.get(attempt.definitionId)
     if (!resolvedAgent) throw new Error(`worker invoked without admitted agent '${attempt.definitionId}'`)
@@ -259,14 +256,8 @@ export function createWorkerCallback(
     // earlier calls from context while they still belong to this attempt.
     // The parked count of the live view reads the same rule.
     const toolUseIds = conversationToolUseIds(tree)
-    if (!fresh) {
-      const saved = (await currentToolState(tree, "handoff")).find(([id]) => id === attempt.id)
-      if (saved) {
-        const handoff: unknown = JSON.parse(saved[1])
-        if (!isRecord(handoff)) throw new Error("The workflow agent's saved handoff is unreadable")
-        return { output: "completed", handoffContent: handoff, durationMs: 0, toolUses: toolUseIds.length }
-      }
-    }
+    const savedHandoff = fresh ? undefined : await savedAgentHandoff(tree, attempt.id)
+    if (savedHandoff) return { output: "completed", handoffContent: savedHandoff, durationMs: 0, toolUses: toolUseIds.length }
     // The agent's own input and its own events: every event it emits names
     // the agent's own session, so a client tells the agents that run at the
     // same time apart.
@@ -285,18 +276,12 @@ export function createWorkerCallback(
       getContextUse: async () => ({ ...await resources.contextUtilization(), resets: contextResets }),
       capabilities: (term) => capabilities(term),
     })
-    // The batch notices read the usage that the agent's requests recorded as
-    // facts of its session, which its writer stores after the request ends:
-    // a notice that reads before they are durable reports stale usage.
-    const observerChain = chain && {
-      onBatchSettled: async () => { await resources.awaitDurableFacts(); return chain.onBatchSettled() },
-      reset: () => { chain.reset() },
-    }
+    const observerChain = chain && afterDurableFacts(chain, resources.awaitDurableFacts)
     const countToolUses = createToolUseCounter(toolUseIds)
     // The agent's live entry carries the same count, so the workflow's live
     // view reads no durable tree while the agent runs.
     let toolUses = countToolUses()
-    const reportToolUses = (): void => { onToolUses?.(toolUses); resources.projection?.updateOperations(toolUses) }
+    const reportToolUses = (): void => { report?.toolUses(toolUses); resources.projection?.updateOperations(toolUses) }
     const forward = (event: RuntimeEvent): void => {
       if (event.type === "agent.compaction.completed" && event.data.status === "completed") contextResets += 1
       // An agent emits an event per streamed delta; only a new call restates
@@ -336,13 +321,15 @@ export function createWorkerCallback(
       // Adoption runs before the agent's first request, which then reads it.
       deliver: async (completion) => { await treeWriter.commitBackgroundNotification(completion) },
     } : undefined, { records: { reader: opts.projectionReader, sessionId } })
+    const onNotice: Parameters<typeof createAgentEnvironment>[0]["onNotice"] = (operation) => { emitAgent("agent.notice.changed", { sessionId, data: { operation } }) }
+    const showSystemMessage = (message: string, level?: "info" | "error"): void => { emitAgent("agent.system_message.recorded", { sessionId, data: { message, level } }) }
     const recovery = createUnattendedRecovery({
       sessionId,
       runId: attempt.id,
       caller: "workflow-agent",
       unattendedRun: opts.capabilityAccess?.unattended === true,
       agentName: attempt.name,
-      onNotice: (operation) => { emitAgent("agent.notice.changed", { sessionId, data: { operation } }) },
+      onNotice,
       awaitAccessSettled: opts.awaitModelAccessSettled,
       // Each agent holds a row of its own session, and a continuation
       // resumes only the agents that hold one.
@@ -382,7 +369,24 @@ export function createWorkerCallback(
     let task: string
     let reopenedFailure: string | undefined
     // One environment for every run of this attempt, so a recovery continues with the files of the run before it.
-    let executionEnvironment: ExecutionEnvironment | undefined
+    const environment = createAgentEnvironment({
+      composition: opts.moduleSelection, reader: opts.projectionReader,
+      sessionId, projectRoot, executionCwd: opts.executionCwd, signal,
+      publishes: persona?.role === "ship", needsThisComputer: resolvedAgent.needsThisComputer, headless: opts.headless === true,
+      replacedSession: () => replacedAttemptSession(opts.projectionReader, workflowId, attempt.id, sessionId),
+      continued: !fresh,
+      onNotice,
+    })
+    const endWork = async (): Promise<void> => {
+      const forNow = agentInput.cut?.by === "exit" ? "handed_over" : parkedByInterrupt ? "parked" : "paused"
+      await environment.end(!opts.cancel?.requested && (signal?.aborted || forNow === "handed_over") ? forNow : "ended")
+      if (environment.unlanded) report?.unlanded(environment.unlanded)
+      if (!environment.unlanded || !opts.cancel?.requested) return
+      opts.cancel.unlanded.push({ agent: attempt.name, work: environment.unlanded })
+      const notice = unlandedWorkEntry(attempt.id, environment.unlanded)
+      await treeWriter.commitSystemMessage(notice)
+      emitAgent("agent.system_message.recorded", { sessionId, data: { id: notice.id, message: notice.content, level: "error" } })
+    }
     // Writes again each file that the committed brief names, so a reset that
     // restates the brief finds them (ARCH-CONTEXT-047).
     let restoreContextFiles = (): void => {}
@@ -422,6 +426,7 @@ export function createWorkerCallback(
     // every wake of a park.
     let parkedByInterrupt = false
     const onTurnParked = async (ctx: TurnParkedContext): Promise<void> => {
+      const interrupted = ctx.userResumeRequired && !parkedByInterrupt
       parkedByInterrupt = ctx.userResumeRequired
       if (ctx.userResumeRequired) {
         await treeWriter.flushSavePoint()
@@ -429,6 +434,7 @@ export function createWorkerCallback(
       }
       agentInput.parked(ctx.park)
       busBridge.lifecycle.onTurnParked(ctx)
+      if (interrupted && environment.own && agentInput.cut?.by !== "exit") await environment.pause()
     }
     const onTurnResumed = async (): Promise<void> => {
       const handedBack = parkedByInterrupt
@@ -444,6 +450,11 @@ export function createWorkerCallback(
       // An agent that has not assembled its module runtimes cannot run a
       // subagent yet. Its assembly continues them.
       if (handedBack && pausable && slot.modules) await continuePausedChildren({ ...childWork, agent: pausable })
+    }
+    /** Parks on a cut that no generation took, until a hand-back or the end of `until`. */
+    const parkOnCut = async (until = new AbortController().signal): Promise<void> => {
+      await slot.interruptions.parkCutWait(agentInput, onTurnParked, () => background.tasks.awaitedTaskCount(), until)
+      if (!until.aborted) await onTurnResumed()
     }
     const selectModel = (roles: Awaited<ReturnType<RoleResolver>>) => resolveWorkflowAgentRole(attempt, roles, persona?.role)
     // The options of one run of the agent. Its capability plan reads them before the brief commits, with no history.
@@ -507,21 +518,20 @@ export function createWorkerCallback(
         waitForEventCapacity: resources.waitForEventCapacity,
         runtimeSurfaces: {
           handoff: {
-            onContent: (content) => { capturedHandoff = content },
+            onContent: (content) => { capturedHandoff = content; environment.handedOff() },
+            ...(environment.own ? { workCopy: environment.own } : {}),
             onRejected: refused.record,
             ...(opts.commandEvidenceSource ? { readCommandEvidence: opts.commandEvidenceSource.forConversation(conversationId), readToolResults: opts.commandEvidenceSource.toolResultsOf(conversationId) } : {}),
             ...(handoffSchema ? { schema: handoffSchema } : {}),
           },
           background,
           foregroundBashHold,
-          ...(executionEnvironment ? { executionEnvironment } : {}),
+          ...(environment.current ? { executionEnvironment: environment.current } : {}),
           ...(opts.sessionMessaging ? { sessions: opts.sessionMessaging } : {}),
         },
         ...busBridge,
         onEvent: forward,
-        onSystemMessage: (message, level) => {
-          emitAgent("agent.system_message.recorded", { sessionId, data: { message, level } })
-        },
+        onSystemMessage: showSystemMessage,
         onChildEvent: (childSessionId, event) => { opts.emit(event.type, { sessionId: childSessionId, data: event.data }) },
         lifecycle: {
           kind: "parkable", ...(restoredWait ? { restoredWait } : {}), ...(continuedWait ? { continuedWait } : {}),
@@ -531,6 +541,7 @@ export function createWorkerCallback(
           onTurnEnded: observers.onTurnEnded,
           onToolBatchSettled: observers.onToolBatchSettled,
           onHandoffStarted: () => { injectionQueue.handoffStarted() },
+          onHandoffReopened: () => { injectionQueue.handoffReopened() },
           onTurnParked,
           onTurnResumed,
           // The agent's module runtimes are published before its first
@@ -544,7 +555,7 @@ export function createWorkerCallback(
             const firstGeneration = !runnerAssembled
             runnerAssembled = true
             slot.modules = modules
-            for (const resolve of moduleWaiters.get(conversationId) ?? []) resolve(modules)
+            moduleWaiters.settle(conversationId, modules)
             if (firstGeneration) await restoreChildWork({ ...childWork, reader: eventStore, agent: pausable })
           },
         },
@@ -570,6 +581,7 @@ export function createWorkerCallback(
     const finalizeResources = async (): Promise<void> => {
       const failures = await settlementFailures([
         () => background.close(),
+        endWork,
         () => notifications.settle(),
         () => tail,
         () => foregroundBashHold.awaitSettlement(),
@@ -581,10 +593,8 @@ export function createWorkerCallback(
       if (failures.length > 1) throw new AggregateError(failures, "worker tree finalization failed")
     }
 
-    const slot: WorkerSlot = { resources, foreground: foregroundBashHold, input: agentInput, conversationId, interruptions: createWorkflowTurnInterruptions(agentInput, () => { emitAgent("agent.turn.interrupted", { sessionId, data: {}, timestamp: agentInput.cut?.timestamp }) }, (saved) => { resources.eventWriter.openInterruptWindow(saved) }), background, recovery, runner: null, modules: undefined, continueHeldInput: privateInputs.continueHeld }
+    const slot: WorkerSlot = { resources, foreground: foregroundBashHold, input: agentInput, conversationId, interruptions: createWorkflowTurnInterruptions(agentInput, () => { emitAgent("agent.turn.interrupted", { sessionId, data: {}, timestamp: agentInput.cut?.timestamp }) }, (saved) => { resources.eventWriter.openInterruptWindow(saved) }), background, recovery, environment, runner: null, modules: undefined, continueHeldInput: privateInputs.continueHeld }
     try {
-    executionEnvironment = await opts.executionEnvironments?.open({ sessionId, projectRoot, executionCwd: opts.executionCwd, signal })
-    signal?.throwIfAborted()
     // The brief renders for the check of the agent's first request, which its
     // run's own tool plan answers. A fresh brief commits before the live view
     // attaches, because the view's seed is the only way a committed turn
@@ -650,6 +660,8 @@ export function createWorkerCallback(
     // From here until it ends, the worker holds the agent's conversation.
     const releaseConversation = slot.interruptions.hold((by) => treeWriter.commitTurnEnd(by))
     try {
+      // The view is attached now, so its row can state what the environment waits for.
+      await environment.open?.(() => parkOnCut(signal))
       if (agentInput.cut !== undefined) await privateInputs.continueHeld()
       // A re-entered agent adopts the commands a previous build handed to its
       // conversation before its first request, and parks on them as on its own.
@@ -666,12 +678,8 @@ export function createWorkerCallback(
         message: userPrompt,
         resilience: {
           setConnectionState,
-          pushSystemMessage: (msg, level) => {
-            emitAgent("agent.system_message.recorded", { sessionId, data: { message: msg, level } })
-          },
-          onNotice: (operation) => {
-            emitAgent("agent.notice.changed", { sessionId, data: { operation } })
-          },
+          pushSystemMessage: showSystemMessage,
+          onNotice,
           signal,
           originalProviderSessionKey: conversationId,
           // A run again is a new attempt of the agent, so its observers and
@@ -680,9 +688,8 @@ export function createWorkerCallback(
             let next = await slot.recovery.recover(failure, servedRequests, recoverySignal)
             if (slot.recovery.takeCutInterrupt() !== undefined) {
               // No generation took the cut, so the worker parks before authorizing any retry (ARCH-RUNTIME-082).
-              await slot.interruptions.parkCutWait(agentInput, onTurnParked, () => background.tasks.awaitedTaskCount(), recoverySignal)
+              await parkOnCut(recoverySignal)
               if (recoverySignal.aborted) return null
-              await onTurnResumed()
               next ??= {}
             }
             if (next !== null) observers.reset()
@@ -692,6 +699,7 @@ export function createWorkerCallback(
         },
         onAttemptFailure: flushAttemptFailure,
       }).catch((error: unknown) => {
+        if (environment.failedToLand(error)) return error
         if (!(error instanceof HandoffCorrectionExhausted)) throw error
         // The runner's handoff correction bound ran out. An agent that handed
         // off at least once finished its work, so its last refused handoff is
@@ -702,6 +710,7 @@ export function createWorkerCallback(
         if (delivered !== undefined) return delivered
         throw new HandoffInvalidError(attempt.id, error.message)
       })
+      if (agentResult instanceof Error) return { output: "completed", handoffContent: null, durationMs: Date.now() - runStartedAt, toolUses }
       if (!("terminal" in agentResult)) {
         return { output: "completed", handoffContent: agentResult.payload, handoffIssues: agentResult.issues, durationMs: Date.now() - runStartedAt, toolUses }
       }
@@ -724,7 +733,7 @@ export function createWorkerCallback(
       slot.runner = null
       releaseConversation()
       slots.delete(attempt.id)
-      for (const resolve of moduleWaiters.get(conversationId) ?? []) resolve(undefined)
+      moduleWaiters.settle(conversationId, undefined)
     }
     } finally {
       // Close producers, flush buffered writes, and dispose the tree in order.
@@ -748,6 +757,8 @@ export function createWorkerCallback(
   function stopTurn(slot: WorkerSlot, by: TurnInterruption): void {
     slot.interruptions.cut()
     if (!isRuntimeInterruption(by)) slot.background.tasks.pause()
+    // The exit waits until the agent parks, and the next runtime opens the environment again.
+    if (by === "exit") slot.environment.cutOpen()
     if (slot.recovery.cutWait(by)) return
     if (slot.runner?.interruptGeneration?.()) slot.input.takeOpeningInterrupt()
   }
@@ -760,18 +771,7 @@ export function createWorkerCallback(
     continueMemberMessages: async () => { await Promise.all([...slots.values()].map(slot => slot.continueHeldInput())) },
     workerModules: async (conversationId, signal) => {
       const modules = [...slots.values()].find((slot) => slot.conversationId === conversationId)?.modules
-      if (modules || signal.aborted) return modules
-      const ready = Promise.withResolvers<ModuleRuntimes | undefined>()
-      const waiters = moduleWaiters.get(conversationId) ?? new Set()
-      moduleWaiters.set(conversationId, waiters)
-      waiters.add(ready.resolve)
-      const cancel = (): void => { ready.resolve(undefined) }
-      signal.addEventListener("abort", cancel, { once: true })
-      try { return await ready.promise } finally {
-        signal.removeEventListener("abort", cancel)
-        waiters.delete(ready.resolve)
-        if (waiters.size === 0) moduleWaiters.delete(conversationId)
-      }
+      return modules || signal.aborted ? modules : moduleWaiters.wait(conversationId, signal)
     },
     terminateBackgroundWork: (toolUseId) => { [...slots.values()].some((slot) => slot.background.tasks.terminate(toolUseId)) },
     workerBackgroundTasks: (conversationId) => [...slots.values()].find((slot) => slot.conversationId === conversationId && slot.modules)?.background.tasks,

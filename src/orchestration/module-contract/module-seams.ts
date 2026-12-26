@@ -439,6 +439,8 @@ export interface ChildSessionRun {
   readonly fork?: true
   /** The JSON Schema that a script gave for the run's answer, which its handoff must match. */
   readonly answerSchema?: unknown
+  /** The launching agent stated that the task needs the project's computer. */
+  readonly needsThisComputer?: true
   readonly capabilityGrant: NonNullable<CapabilityAccess["grant"]>
   readonly admittedModuleIds: readonly ModuleId[]
   readonly skillsRevision: number

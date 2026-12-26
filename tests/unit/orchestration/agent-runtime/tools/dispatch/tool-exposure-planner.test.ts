@@ -44,7 +44,7 @@ import { promptOptions } from "../../../../../helpers/prompt-capabilities.js";
 const TEXT = { type: "string" };
 const TEXTS = { type: "array", items: TEXT };
 const SHORT_SCHEMAS = {
-  subagent: { type: "object", properties: { persona: TEXT, description: TEXT, rationale: TEXT, prompt: TEXT, fork: { type: "boolean" }, cwd: TEXT, images: TEXTS, max_llm_calls: { anyOf: [{ type: "integer" }, TEXT] } }, additionalProperties: true },
+  subagent: { type: "object", properties: { persona: TEXT, description: TEXT, rationale: TEXT, prompt: TEXT, fork: { type: "boolean" }, cwd: TEXT, images: TEXTS, max_llm_calls: { anyOf: [{ type: "integer" }, TEXT] }, needs_this_computer: { type: "boolean" } }, additionalProperties: true },
   message_session: { type: "object", properties: { target: TEXT, to: TEXT, text: TEXT, images: TEXTS, targets: TEXTS, wait: { type: "boolean" } }, additionalProperties: true },
 };
 const STATIC_TOOL_NAMES = ["bash", "read", "write", "edit", "search", "list"];

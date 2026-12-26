@@ -52,7 +52,9 @@ export function createRuntimeSupervisor(deps: RuntimeSupervisorDeps): RuntimeSup
         await deps.sessionStore.remove(target.sessionId)
         return await deps.manager.finalizeDeletionTarget(target)
       },
-      abort: async (sessionId) => { await deps.sessionStore.abort(sessionId) },
+      // A workflow that ended before the deletion can wait to report its end until the running turn of its parent chat
+      // saves, so that turn ends with it.
+      abort: async (workflowId) => { await Promise.all([deps.workflowHosts.abort(workflowId, "person"), deps.sessionStore.abort(plan.rootSessionId)]) },
       deliverNotification: attachedRunnerDelivery(deps.sessionStore),
     }, plan)
   }

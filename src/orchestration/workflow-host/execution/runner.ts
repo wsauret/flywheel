@@ -20,7 +20,8 @@ import { reconcilePendingFileMutations } from "../../session/file-mutations/file
 import type { WorkflowRunnerFactoryOptions } from "../host-collection.js"
 import { generateSessionTitle, type SessionTitleGeneration } from "../../agent-runtime/session-title-generation.js"
 import { treeRootSessionIdOf } from "../../session/control/messaging/session-messaging.js"
-import { automaticWake, type WorkflowHandBack, type WorkflowResult, type WorkflowRunner } from "../runner-types.js"
+import { holdQueuedBackgroundNotification } from "../../session/conversation/queued-background-notifications.js"
+import { automaticWake, canceledWorkText, workflowCancel, type WorkflowHandBack, type WorkflowResult, type WorkflowRunner } from "../runner-types.js"
 import { chatInputImages, type ChatInput, type ChatInputLike } from "../../../infra/substrate/events/chat-input.js"
 import { errorMessage } from "../../../infra/diagnostics/error-message.js"
 import { messageSenderOf } from "../../../infra/substrate/events/output-blocks.js"
@@ -82,7 +83,8 @@ export function createWorkflowRunner(opts: WorkflowRunnerFactoryOptions): Workfl
   let running = false
   let committedQueue: WorkflowView | undefined
   // Immutable, so `prepare` reads it once and no control waits for the store.
-  let parentSessionId: string | undefined
+  let launch: { readonly parentSessionId: string; readonly conversationId: string } | undefined
+  const cancel = workflowCancel()
   let publishedInterruption: ControlInterruption | undefined
   /** The interrupt that the whole run shows, from the cut of its last agent:
    *  every agent that started is cut, or none started and the run is. */
@@ -235,6 +237,7 @@ export function createWorkflowRunner(opts: WorkflowRunnerFactoryOptions): Workfl
         return resources
       },
       agentInputs,
+      cancel,
       admissionHeld: () => runCut.cut !== null,
       onAdmissionHeld: interruptAtRest,
       onDefinitionAccepted: opts.onDefinitionAccepted,
@@ -277,7 +280,7 @@ export function createWorkflowRunner(opts: WorkflowRunnerFactoryOptions): Workfl
     const failure = await created.host.preflight()
     if (!failure) await readQueue()
     const runs = workflowRunReader(opts.projectionReader)
-    parentSessionId = (await runs.read(sessionId))?.launchedFrom.parentSessionId
+    launch = (await runs.read(sessionId))?.launchedFrom
     const recorded = await runs.readCut(sessionId)
     if (recorded === null) return failure
     const { by } = recorded
@@ -295,7 +298,7 @@ export function createWorkflowRunner(opts: WorkflowRunnerFactoryOptions): Workfl
     const unregisterControl = registerLiveWorkflowControl(eventStore, {
       workflowId: sessionId,
       kind: "workflow",
-      parentSessionId,
+      parentSessionId: launch?.parentSessionId,
       get view() { return committedQueue },
       get unsavedInterrupt() { return runCut.saving || agentInputs.saving(() => true) ? shownInterrupt() : undefined },
       handBackMember: async (continueMember) => {
@@ -366,6 +369,7 @@ export function createWorkflowRunner(opts: WorkflowRunnerFactoryOptions): Workfl
 
   async function abort(cause: WorkflowInterruption): Promise<void> {
     if (cause === "exit") exiting = true
+    if (cause === "person" || cause === "agent") cancel.request()
     await Log.runWithSession(sessionId, async () => {
       abortPromise ??= createdRuntime?.host.abort(ABORT_REASONS[cause]) ?? Promise.resolve(false)
       await abortPromise
@@ -638,7 +642,7 @@ export function createWorkflowRunner(opts: WorkflowRunnerFactoryOptions): Workfl
    *  make the latest cut, or the hold that a message to the whole workflow
    *  would end. */
   async function parentHandsBack(producer: Parameters<LiveWorkflowControl["deliver"]>[0]["producer"], address: WorkflowDeliveryAddress): Promise<boolean> {
-    if (producer?.kind !== "session" || producer.sessionId !== parentSessionId) return false
+    if (producer?.kind !== "session" || producer.sessionId !== launch?.parentSessionId) return false
     if (addressesWholeWorkflow(address) && runCut.cut?.by === "person") return false
     const latest = await cut(address)
     return latest === undefined || parentMayContinue(latest)
@@ -711,6 +715,8 @@ export function createWorkflowRunner(opts: WorkflowRunnerFactoryOptions): Workfl
       createdRuntime = null
       hostEnded.resolve()
       await settleRunCut()
+      // The parent's next reconciliation delivers it, which who canceled the run starts after this teardown.
+      if (launch && cancel.unlanded.length > 0) await holdQueuedBackgroundNotification(eventWriter, launch.parentSessionId, launch.conversationId, canceledWorkText(sessionId, cancel.unlanded), `workflow-unlanded:${sessionId}`)
       if (hostDisposal?.kind === "failed") throw new Error(hostDisposal.failure.message)
     })
     return disposePromise

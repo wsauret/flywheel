@@ -18,7 +18,7 @@ import { readChildCall, readChildStop, workflowSessionActions, workflowToolCall 
 import { putHostedWorkflow } from "../../../../src/orchestration/session/control/hosted-workflow-cell.js"
 import { readOwedWork } from "../../../../src/orchestration/session/control/owed-work.js"
 import { workflowRunReader, workflowRunOwner } from "../../../../src/orchestration/module-contract/module-catalog.js"
-import { QUEUED_BACKGROUND_NOTIFICATION_IN_FLIGHT_KIND } from "../../../../src/orchestration/session/conversation/queued-background-notifications"
+import { holdQueuedBackgroundNotification, QUEUED_BACKGROUND_NOTIFICATION_IN_FLIGHT_KIND } from "../../../../src/orchestration/session/conversation/queued-background-notifications"
 import { WorkflowSessionFactSchema } from "../../../../src/workflows/vm/facts/session-facts"
 import { recordCompletionEntry, replaceWorkflowState, terminalWorkflowFacts } from "./_child-session-reconciliation-fixtures"
 import { createConversationTreeWriterController, type ConversationTreeWriterController } from "../../../../src/orchestration/chat/tree-writer"
@@ -260,6 +260,20 @@ describe("a workflow Stop", () => {
     expect(store.readInFlight("parent", QUEUED_BACKGROUND_NOTIFICATION_IN_FLIGHT_KIND).map(({ key }) => key)).toEqual([expect.stringContaining(`workflow-completion:child:${settlement}:`)])
     expect(aborted).toEqual(["child"])
     expect(store.read({ aggregateId: "session:parent", types: ["tool.result.recorded"] }).map(({ payload }) => payload.outcome)).toEqual(["stopped"])
+  })
+
+  test("a deletion delivers what the teardown of the run still tells the parent", async () => {
+    const { store, writer } = await setup()
+    const run = await workflowRunReader(asAsyncEventReadSurface(store)).read("child")
+    if (!run) throw new Error("the workflow is missing")
+    const delivered: (string | undefined)[] = []
+    await workflowRunOwner().settleDeletion({
+      projectRoot: tmpDir, workflowId: "child", run,
+      reader: asAsyncEventReadSurface(store), projectionReader: asAsyncEventReadSurface(store), writer,
+      abort: async () => { await holdQueuedBackgroundNotification(writer, "parent", "conversation", "The work of an agent did not land.", "teardown") },
+      deliverNotification: async (_parent, { key }) => { delivered.push(key); return true },
+    })
+    expect(delivered).toContain("teardown")
   })
 
   test("neither a person nor the parent can replace a completed result with a Stop", async () => {

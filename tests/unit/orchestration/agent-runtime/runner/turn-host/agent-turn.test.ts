@@ -8,7 +8,7 @@ import { runAgentTurn } from "../../../../../../src/orchestration/agent-runtime/
 import { createUnattendedRecovery } from "../../../../../../src/orchestration/agent-runtime/runner/unattended-recovery.js"
 import { AgentTurnAborted } from "../../../../../../src/orchestration/agent-runtime/runner/turn-host/agent-turn-types.js"
 import type { Agent, AgentRunResult } from "../../../../../../src/orchestration/agent-runtime/types.js"
-import { HandoffCorrectionExhausted } from "../../../../../../src/orchestration/agent-runtime/handoff-correction-exhausted.js"
+import { HandoffCorrectionExhausted } from "../../../../../../src/orchestration/agent-runtime/handoff-failures.js"
 import { PersistenceWriteRefused } from "../../../../../../src/infra/substrate/store/event-store-types.js"
 import { applySessionNoticeOperation, type SessionNotice, type SessionNoticeOperation } from "../../../../../../src/infra/substrate/events/session-notice.js"
 import { createEmit, EventBus } from "../../../../../../src/infra/substrate/events/event-bus.js"

@@ -16,6 +16,7 @@ import {
   type DefinitionIdentityMigrationId,
 } from "./definition-identity.js";
 import { ExpansionChangeSchema, ReducerSummarySchema } from "./graph-types.js";
+import { UnlandedWorkSchema } from "../../infra/substrate/file-mutations/unlanded-work.js";
 import {
   CURRENT_PROPOSAL_ENCODING,
   encodeProposalEvent,
@@ -24,6 +25,7 @@ import {
   WorkflowProposalEventSchema,
   WorkflowProposalEventV13Schema,
   WorkflowProposalEventV14Schema,
+  WorkflowProposalEventV15Schema,
   type WorkflowProposalEncoding,
   type WorkflowProposalEvent,
 } from "./events.js";
@@ -131,9 +133,19 @@ const AttemptFailedV3FactSchema = defineFact({
 // Version 4 adds `budgetEnded`, which marks an attempt whose run ended at its
 // turn budget before it failed. A failure of version 3 reads as a
 // run that did not end at its budget.
-const AttemptFailedFactSchema = defineFact({
+const AttemptFailedV4FactSchema = defineFact({
   type: "attempt.failed", version: 4, actor: ActorSchema,
   payload: Schema.Struct({ ...AttemptFailedV3FactSchema.fields.payload.fields, budgetEnded: Schema.optionalKey(Schema.Literal(true)) }),
+});
+// Version 5 adds the file changes that did not land, and the kind of an
+// attempt that failed for them alone.
+const AttemptFailedFactSchema = defineFact({
+  type: "attempt.failed", version: 5, actor: ActorSchema,
+  payload: Schema.Struct({
+    ...AttemptFailedV4FactSchema.fields.payload.fields,
+    kind: Schema.Literals([...AttemptFailedV3FactSchema.fields.payload.fields.kind.literals, "work_not_landed"]),
+    unlanded: Schema.optionalKey(UnlandedWorkSchema),
+  }),
 });
 const AttemptStartedFactSchema = defineFact({
   type: "attempt.started", version: 1, actor: ActorSchema, payload: Schema.Struct({ attemptId: IdSchema }),
@@ -183,6 +195,8 @@ const WorkflowControlCommittedV13FactSchema = committedFact(13, WorkflowProposal
 // Version 14 predates turn budgets: the effective budget of each started
 // attempt, the budget of a Resume, and the budget-end mark of a failure.
 const WorkflowControlCommittedV14FactSchema = committedFact(14, WorkflowProposalEventV14Schema);
+// Version 15 predates work that did not land.
+const WorkflowControlCommittedV15FactSchema = committedFact(15, WorkflowProposalEventV15Schema);
 const WorkflowControlCommittedFactSchema = committedFact(CURRENT_PROPOSAL_ENCODING, WorkflowProposalEventSchema);
 const DefinitionIdentityMigratedFactSchema = defineFact({
   type: "workflow.definition_identity.migrated", version: 1, actor: ActorSchema,
@@ -208,6 +222,7 @@ export const WorkflowControlFactSchemas = [
   GroupExpansionRejectedFactSchema,
   GroupSettledFactSchema,
   AttemptFailedV3FactSchema,
+  AttemptFailedV4FactSchema,
   AttemptFailedFactSchema,
   AttemptStartedFactSchema,
   AttemptSucceededFactSchema,
@@ -221,6 +236,7 @@ export const WorkflowControlFactSchemas = [
   WorkflowCompletedFactSchema,
   WorkflowFailedFactSchema,
   WorkflowControlCommittedFactSchema,
+  WorkflowControlCommittedV15FactSchema,
   WorkflowControlCommittedV14FactSchema,
   WorkflowControlCommittedV13FactSchema,
   DefinitionIdentityMigratedFactSchema,

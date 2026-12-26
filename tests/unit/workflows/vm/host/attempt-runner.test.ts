@@ -79,7 +79,7 @@ describe("attempt runner outcomes", () => {
     async (_name, worker, expectedKind, reason) => {
       const failure = expectFailure(await run({ worker: async (...args) => {
         await args[1](EVERY_CAPABILITY, UNWRITTEN_SCRATCH);
-        args[4]?.(3);
+        args[4]?.toolUses(3);
         const execute: AttemptExecutorDeps["worker"] = worker;
         return execute(...args);
       } }));
@@ -88,6 +88,22 @@ describe("attempt runner outcomes", () => {
       expect(failure.reason).toContain(reason);
     },
   );
+
+  it.each([
+    ["a handoff", async () => completed({ summary: "done" }), "work_not_landed", ""],
+    ["no handoff", async () => completed(null), "work_not_landed", ""],
+    ["a broken handoff contract", async () => { throw new HandoffError("handoff contract failed"); }, "work_not_landed", ""],
+    ["an overflow", async () => ({ output: "context_overflow", handoffContent: null, durationMs: 1 } as const), "context_overflow", "context overflow - the agent's conversation outgrew the model's context window. "],
+    ["another failure", async () => { throw new Error("surprising failure."); }, "fatal", "unexpected error - surprising failure. "],
+  ] satisfies ReadonlyArray<readonly [string, AttemptExecutorDeps["worker"], AttemptRunOutcome["kind"], string]>)("fails an attempt whose work did not land after %s, with the reason, the files, and the kept copy", async (_name, worker, kind, lead) => {
+    const unlanded = { reason: "src/a.ts still conflicts", files: ["src/a.ts"], kept: "refs/kept/1" };
+    const failure = expectFailure(await run({ worker: async (...args) => {
+      args[4]?.unlanded(unlanded);
+      const execute: AttemptExecutorDeps["worker"] = worker;
+      return execute(...args);
+    } }));
+    expect(failure).toMatchObject({ kind, unlanded, reason: `${lead}The file changes did not reach the project: src/a.ts still conflicts. Files: src/a.ts. Flywheel kept the changes as refs/kept/1.` });
+  });
 
   it("maps a reassessment output to a proposal without applying it", async () => {
     const item = { id: "p2", goal: "Second, revised" };

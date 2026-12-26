@@ -90,6 +90,9 @@ export const AgentRecordFields = {
    *  without it the persona's applies, and an agent with no persona has no
    *  limit (PI-AGENT-139). */
   max_llm_calls: Schema.optionalKey(TurnBudgetSchema),
+  /** The task needs a program, device, network, or file of the project's
+   *  computer, so the agent never works on another one (PI-CLOUD-005). */
+  needs_this_computer: Schema.optionalKey(Schema.Boolean),
   output: Schema.optionalKey(OutputRefSchema),
   dependencies: Schema.optionalKey(Schema.Array(SkillIdSchema)),
   subagents: Schema.optionalKey(Schema.Array(Schema.NonEmptyString)),
@@ -368,7 +371,7 @@ export interface AgentRecordRef {
 
 /** The keys that a phase with `agents` gives each named agent as a default:
  *  every record key but the phase's display `name`. */
-const NAMED_AGENT_DEFAULT_KEYS = ["runs", "brief", "output", "dependencies", "subagents", "persona", "model", "effort", "retry", "max_llm_calls", "reads", "writes"] as const satisfies readonly (keyof AgentRecordKeys)[];
+const NAMED_AGENT_DEFAULT_KEYS = ["runs", "brief", "output", "dependencies", "subagents", "persona", "model", "effort", "retry", "max_llm_calls", "needs_this_computer", "reads", "writes"] as const satisfies readonly (keyof AgentRecordKeys)[];
 
 function isRecordKey(key: string): key is keyof AgentRecordKeys {
   return Object.hasOwn(AgentRecordFields, key);

@@ -31,6 +31,7 @@ export const LOCAL_ENVIRONMENT: ExecutionEnvironment = {
   loadImage: async (path, context) => readImage(await toolPathOf(context, path), context.executionCwd),
   tool: (_registrationId, tool) => tool,
   streamingEditValidation: (home) => home,
+  workCopy: undefined,
 };
 
 /** The environment that `holder` carries, or the project's computer when it carries none: the person's chat, a side

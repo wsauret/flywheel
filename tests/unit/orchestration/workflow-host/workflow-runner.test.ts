@@ -1,4 +1,7 @@
-import { afterEach, describe, expect, it } from "bun:test"
+import { afterEach, describe, expect, it, spyOn } from "bun:test"
+import type { ExecutionEnvironment } from "../../../../src/orchestration/agent-runtime/tools/environment/execution-environment.js"
+import * as moduleComposition from "../../../../src/orchestration/module-contract/module-composition.js"
+import type { ExecutionEnvironmentLaunch } from "../../../../src/orchestration/module-contract/module-execution-environments.js"
 import { EventReaderService, EventStoreWriterService } from "../../../../src/infra/substrate/store/event-store-effect.js"
 import { liveWorkflowControl, liveWorkflowControls } from "../../../../src/orchestration/session/control/live-session-control.js"
 import { QUEUED_BACKGROUND_NOTIFICATION_IN_FLIGHT_KIND } from "../../../../src/orchestration/session/conversation/queued-background-notifications.js"
@@ -22,6 +25,7 @@ import { createWorkflowController } from "../../../../src/orchestration/workflow
 import { readOwedWork } from "../../../../src/orchestration/session/control/owed-work.js"
 import { HOSTED_WORKFLOW_IN_FLIGHT_KIND, isHostedWorkflow, putHostedWorkflow } from "../../../../src/orchestration/session/control/hosted-workflow-cell.js"
 import { WHOLE_WORKFLOW } from "../../../../src/orchestration/session/conversation/addressed-workflow-messages.js"
+import { launchFacts, UNLANDED, withExecutionEnvironments, workCopyEnvironment } from "../../../helpers/work-copy.js"
 import { disposeWorkflowRuns, runContext, servedHosts, workflowRun } from "./_workflow-run-fixture.js"
 
 afterEach(disposeWorkflowRuns)
@@ -122,6 +126,89 @@ describe("workflow durable completion ownership", () => {
     expect(liveWorkflowControl(run.reader, "child")).toBeUndefined()
     expect(abortReasons(run)).toEqual([])
     expect((await readWorkflowControl(run.reader, "child")).status).toBe("completed")
+  })
+})
+
+describe("a Cancel of a workflow whose agent has work that cannot land", () => {
+  /** A running workflow whose one agent streams until its runner aborts it, in the environment that `open` answers. */
+  async function streamingRun(answer: (launch: ExecutionEnvironmentLaunch) => ExecutionEnvironment | undefined) {
+    const workflow = loadedWorkflow({ id: "work", name: "Work", phases: [{ phase: "work", brief: "Do the work.", name: "Work", writes: [], needs_this_computer: true }] }, { layer: "session" })
+    const base = makeWorkflowDeps()
+    const opened: ExecutionEnvironmentLaunch[] = []
+    const modules = withExecutionEnvironments(base.moduleSelection(), async (launch) => { opened.push(launch); return answer(launch) })
+    const streaming = Promise.withResolvers<void>()
+    const workflowDeps: WorkflowDeps = {
+      ...base,
+      moduleSelection: () => modules,
+      createAgent(options) {
+        if (options.purpose.kind !== "workflow-agent") return base.createAgent(options)
+        return newTestRunner({ ...options, runtimeSurfaces: { ...options.runtimeSurfaces, launcher: refusingLauncher }, agentRegistry: new Map(), agentsMd: "" }, async () => asModelClient({
+          accessProvider: "openai_api", modelFamily: "openai", model: "gpt-5.4", contextLimit: 100_000, outputLimit: 8_000, supportsReasoning: false,
+          priceFor: () => ({ status: "unavailable", reason: "missing-rate-card" }),
+          async *streamWithTools({ signal }) {
+            yield { kind: "text_delta", text: "working", blockKey: "text" }
+            streaming.resolve()
+            await new Promise<void>((resolve) => { if (signal?.aborted) resolve(); else signal?.addEventListener("abort", () => resolve(), { once: true }) })
+          },
+        }), undefined, base.captureProviderConnection)
+      },
+    }
+    const run = await workflowRun("pending", false, "Work", { workflow, workflowDeps })
+    await streaming.promise
+    const conversation = (sessionId: string) => JSON.stringify(run.ctx.store.read({ sessionId }).filter(({ aggregateId }) => aggregateId.startsWith("conversation:")).map(({ payload }) => payload))
+    return { ...run, modules, opened, conversation }
+  }
+
+  it.each(["person", "agent"] as const)("by the %s ends the environment for good and tells the parent the files and the kept copy after the teardown", async (stoppedBy) => {
+    const copy = workCopyEnvironment({ land: () => UNLANDED })
+    const run = await streamingRun(() => copy.environment)
+    await run.lifecycle.stopLaunch("child", stoppedBy)
+    // The Cancel is the call's result before the teardown ends.
+    expect(await run.tracking.done).toMatchObject({ status: stoppedBy === "person" ? "stopped" : "cancelled" })
+    await run.ended
+    await until(() => run.conversation("parent").includes("refs/kept/1"), "the parent's notice of the work that did not land")
+    expect(copy.log).toEqual(["land end", "release settled"])
+    expect(run.conversation("parent")).toContain("src/a.ts still conflicts")
+    expect(run.ctx.store.readInFlight("parent", QUEUED_BACKGROUND_NOTIFICATION_IN_FLIGHT_KIND)).toEqual([])
+    expect(abortReasons(run)).toHaveLength(1)
+  })
+
+  it.each([
+    ["an exit", false, ["release handed_over"]],
+    ["a person's Interrupt and an exit", true, ["land pause", "release paused"]],
+  ] as const)("after %s lands the work that the agent's environment keeps, with the facts of its launch, and tells the parent", async (_case, interrupted, before) => {
+    const copy = workCopyEnvironment({ land: () => UNLANDED })
+    const run = await streamingRun(() => copy.environment)
+    const runner = run.workflowHosts.get("child")!
+    if (interrupted) expect(await runner.interrupt("person")).toBe(true)
+    await runner.interruptForExit()
+    await run.workflowHosts.disposeAll("exit")
+    expect(copy.log).toEqual([...before])
+
+    using _installed = spyOn(moduleComposition, "composeFirstPartyModules").mockReturnValue(run.modules)
+    await run.lifecycle.stopLaunch("child", "person")
+    await until(() => run.conversation("parent").includes("refs/kept/1"), "the parent's notice of the work that did not land")
+    expect(copy.log).toEqual([...before, "land end", "release settled"])
+    const [first, again] = run.opened.map(launchFacts)
+    expect(first).toMatchObject({ needsThisComputer: true, executionCwd: run.ctx.baseDir })
+    expect(again).toEqual({ ...first!, settles: true })
+    expect(run.conversation("parent")).toContain("src/a.ts still conflicts")
+    await until(() => run.conversation(first!.sessionId).includes("refs/kept/1"), "the entry in the agent's own conversation")
+    expect(run.workflowHosts.isRunning("child")).toBe(false)
+  })
+
+  it("after an exit says nothing about an agent that has no environment of its own", async () => {
+    const run = await streamingRun(() => undefined)
+    await run.workflowHosts.get("child")!.interruptForExit()
+    await run.workflowHosts.disposeAll("exit")
+    using _installed = spyOn(moduleComposition, "composeFirstPartyModules").mockReturnValue(run.modules)
+    const reports = run.reports()
+    await run.lifecycle.stopLaunch("child", "person")
+    await until(() => run.opened.length === 2, "the open that lands")
+    await Bun.sleep(5)
+    expect(run.conversation("parent")).not.toContain("is not in the project")
+    // The Cancel's own sweep, and none after a teardown that left nothing.
+    expect(run.reports()).toBe(reports + 1)
   })
 })
 

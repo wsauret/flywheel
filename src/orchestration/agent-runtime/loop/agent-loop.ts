@@ -4,7 +4,7 @@ import { Effect, Exit, Scope } from "effect";
 import { mergeAbortSignals } from "../../../infra/timing/abort.js";
 import type { AgentLoopInput } from "../../../infra/substrate/events/agent-loop-events.js";
 import { Log } from "../../../infra/diagnostics/log.js";
-import { BUDGET_STOP_LIMIT, createLoopTurnBudget, runBudgetExhaustionTurn } from "./budget-exhaust.js";
+import { BUDGET_STOP_LIMIT, CONFLICT_CALLS, createLoopTurnBudget, runBudgetExhaustionTurn } from "./budget-exhaust.js";
 import { attemptContextOverflowRecovery, type PlannedCompactionOperation } from "../compaction/triggers.js";
 import { captureForkMessages, recordInterruptedTurn, seedAgentLoopTurn } from "./turn/agent-loop-history.js";
 import { createPendingWorkNudge } from "./nudges/pending-work-nudge.js";
@@ -110,7 +110,8 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
   const turnBudget = createLoopTurnBudget(modelCalls, options.maxLLMCalls, handoffRequired, options.turnBudgetOverride);
   const withinTurnBudget = (requestsAhead: number): boolean => turnBudget.max === undefined || modelCalls.started + requestsAhead <= turnBudget.max;
   const cleanupReminders = createCleanupReminders(options, handoffRequired);
-  const handoffTracker = createHandoffTracker({ background: options.background?.tasks, reminder: cleanupReminders.atHandoff, onStarted: lifecycle?.onHandoffStarted });
+  const handoffTracker = createHandoffTracker({ background: options.background?.tasks, reminder: cleanupReminders.atHandoff, onStarted: lifecycle?.onHandoffStarted,
+    landing: handoff?.workCopy && { copy: handoff.workCopy, sessionId: options.sessionId ?? options.providerSessionKey, onRefused: (reopened) => { turnBudget.keep(CONFLICT_CALLS); if (reopened) lifecycle?.onHandoffReopened?.(); } } });
   const contentFilter = createContentFilterRecovery({
     history: () => preparation.messages, providerSessionKey: options.providerSessionKey, pushMessage,
   });
@@ -462,6 +463,8 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
         if (parked === "continue") continue;
         return parked;
       }
+      // A refused landing of the handoff gave the agent requests to resolve its conflict with every tool.
+      if (withinTurnBudget(1)) continue;
       // The turn end gives a stop without a handoff its handoff reminders, and the next exhaustion turn runs only
       // handoff again, up to BUDGET_STOP_LIMIT stops (PI-AGENT-115, PI-AGENT-138). A started handoff ends with its refusals.
       await endCompletedTurn();
@@ -522,6 +525,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
       let observedCalls: readonly ToolCall[] = [];
       const handoffAdmission = handoffTracker.request();
       toolContext.refuseAfterHandoff = handoffAdmission.refuse;
+      toolContext.landHandoff = handoffAdmission.land;
       const dispatcher = createTurnDispatcher({
         tools: requestSurface.tools, executionAdmission: requestSurface.executionAdmission, toolContext, signal: turnSignal, background: options.background,
         turnScope: executionScope, committedTree: persistence.committedTree, afterToolCall: options.afterToolCall, onEvent,

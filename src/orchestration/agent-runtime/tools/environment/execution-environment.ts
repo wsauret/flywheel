@@ -1,4 +1,5 @@
 import type { EnvCaptureResolver } from "../../../../infra/environment/env-detection.js";
+import type { UnlandedWork } from "../../../../infra/substrate/file-mutations/unlanded-work.js";
 import type { OutputFiles } from "../../../../workflows/output-contract/accept.js";
 import type { HostEnvironment } from "../../llm/history/runtime-reminders.js";
 import type { StreamingEditValidationService } from "../edit/streaming-edit-validation.js";
@@ -8,8 +9,8 @@ import type { RuntimeTool, ToolContext, ToolResult } from "../types.js";
 /**
  * What one agent works in (ARCH-RUNTIME-097): it answers for the files, the directories, and the platform that the
  * agent's workspace tools meet. The project's computer is the local one (`local-environment.ts`), and one module can
- * contribute another (ARCH-STRUCTURE-048). An agent keeps its environment for its whole run, and its children inherit
- * it. A caller asks the environment and never which one it is.
+ * contribute another (ARCH-STRUCTURE-048). An agent keeps its environment for its whole run. A child that works in its
+ * parent's copy of the work tree shares its parent's, and every other child gets its own. A caller asks the environment and never which one it is.
  *
  * Every path in and out is an absolute path as the project's computer spells it, so callers compare paths with this
  * process's own path rules. An environment with another platform translates. A read that the environment cannot answer
@@ -41,4 +42,57 @@ export interface ExecutionEnvironment {
   /** The service that checks the agent's edits against its files while they stream, or undefined for none. `home` checks
    *  them against the files of the project's computer. */
   streamingEditValidation(home: StreamingEditValidationService): StreamingEditValidationService | undefined;
+  /** The agent's own copy of its work tree, which stays the same object as long as this environment is in use, or undefined where its tools change the directory on the project's computer
+   *  itself, so that nothing has to come back. */
+  readonly workCopy: WorkCopy | undefined;
+}
+
+/** Why the changes in a work copy land: the agent hands off, it starts a child that works outside the copy, its turn waits
+ *  for a Resume, or its run ends without an accepted handoff. */
+export type LandingPurpose = "handoff" | "child" | "pause" | "end";
+
+/** What became of the changes. `unlanded` is final for a handoff and an end, which fail the attempt (ARCH-SESSIONS-059);
+ *  after a pause the changes stay in the copy, and a later landing brings them. */
+type Landing = { readonly kind: "landed" } | { readonly kind: "unlanded"; readonly work: UnlandedWork };
+
+/** A conflict waits in the files of the copy. `text` tells the agent which files, and what to do. */
+interface RefusedLanding { readonly kind: "refused"; readonly text: string }
+
+/**
+ * An agent's copy of its work tree, which lies outside the project's computer. Its changes reach the directory there only
+ * by a landing (ARCH-TOOLS-096), which takes the files as they are at that moment. Landings of one copy run in the order
+ * of the calls, and one that finds no change costs little.
+ *
+ * A `pause` landing with no release after it means that the agent waits in this runtime and keeps this environment. The
+ * implementation can suspend what lies behind it. The agent's next call, which can come hours later, uses the same
+ * object, so the implementation then continues or replaces what it suspended. Only after a release does a Resume open the
+ * environment again.
+ *
+ * The agent that opened the environment owns the landings at its handoff and its ends, and the release. A child that
+ * shares the copy only works in it.
+ */
+export interface WorkCopy {
+  /** Whether `path` lies in the copied work tree. A child whose directory does works in this copy (ARCH-SESSIONS-058),
+   *  and a file that does exists for others only once it landed. `path` is canonical, as `ExecutionEnvironment.directory`
+   *  and `mutationPath` return it, and does not have to exist. */
+  holds(path: string): boolean;
+  /** The worktrees, branches, commits, and stashes in the copy whose content no landing brings back, as text for the
+   *  agent (ARCH-TOOLS-099). Each is named once, so a later call names only new ones, or answers undefined. */
+  leftBehind(signal?: AbortSignal): Promise<string | undefined>;
+  /** Lands the changes. Only a purpose whose agent can act on a conflict gets a refusal. The implementation counts the
+   *  conflicts, and answers `unlanded` after a bounded number of refusals. A pause and an end leave no conflict markers.
+   *  Rejects promptly when `signal` aborts, and then keeps the changes. The implementation settles such a cut landing
+   *  before it acts on a release that follows, because the caller waits for neither. */
+  land(purpose: "handoff" | "child", signal?: AbortSignal): Promise<Landing | RefusedLanding>;
+  land(purpose: "pause" | "end", signal?: AbortSignal): Promise<Landing>;
+  /** What did not land yet, for a landing that rejected: the changed files, and the name of the kept changes. It answers
+   *  at once from what the implementation knows, also while the connection to the copy hangs. */
+  kept(): Pick<UnlandedWork, "files" | "kept">;
+  /** Tells that this runtime uses the copy no more, after the last landing. The caller does not wait for what follows.
+   *  It speaks only for the `open` that gave this environment. A Resume that overtakes a Cancel opens the session's
+   *  environment again before the Cancel releases its own, and that release changes nothing for the later `open`.
+   *  - `settled`: the agent's run ended. A Resume, which a canceled agent never gets, opens the environment again and continues from the kept changes.
+   *  - `paused`: the agent waits for a Resume, which opens the environment again.
+   *  - `handed_over`: this runtime leaves, and the next one continues the agent with the same copy. Nothing landed. */
+  release(cause: "settled" | "paused" | "handed_over"): void;
 }

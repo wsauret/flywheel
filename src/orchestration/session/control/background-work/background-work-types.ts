@@ -7,6 +7,7 @@
 
 import type { InFlightWrite } from "../../../../infra/substrate/store/event-store-types.js";
 import type { MutationEvidence } from "../../../../infra/substrate/file-mutations/mutation-evidence.js";
+import type { UnlandedWork } from "../../../../infra/substrate/file-mutations/unlanded-work.js";
 import type { PausedBy } from "../../../../infra/substrate/events/output-blocks.js";
 import type { BackgroundCommandRecord } from "../../../../infra/substrate/runtime-facts/runtime-fact-types.js";
 
@@ -48,6 +49,8 @@ interface BackgroundWorkResultBase {
    *  registry records it with the settled tail, against the original tool
    *  call, so that call's row and per-file undo find it. */
   mutationEvidence?: MutationEvidence;
+  /** The file changes of a child run that did not land. The run failed for them, unless a Cancel had ended it. */
+  unlanded?: UnlandedWork;
   usage?: {
     totalTokens: number;
     inputTokens?: number;

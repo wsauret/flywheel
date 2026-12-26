@@ -24,6 +24,7 @@ export async function recordSubagentCompletion(
     // A person's Stop fails the parent's call, as a failure does.
     isError: input.result.status === "failed" || input.result.status === "stopped",
     ...(input.result.status === "failed" && input.result.modelFailure ? { modelFailure: true } : {}),
+    ...(input.result.unlanded ? { unlanded: input.result.unlanded } : {}),
     content: input.result.content,
     ...(input.publications ? { publications: Schema.decodeUnknownSync(PublicationReceipts)(input.publications) } : {}),
     durationMs: usage?.durationMs ?? 0,

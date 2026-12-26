@@ -1,20 +1,24 @@
 import type { ModuleWorkflowRuns } from "../../module-contract/module-seams.js"
 import { recordChildWorkflowStop } from "../../session/control/children/child-workflow-result.js"
 import { reconcileChildSessionCompletions } from "../../session/control/children/child-session-reconciliation.js"
+import { endRunWork } from "../../workflow-host/attempt/kept-work.js"
 
-/** The launching call settles before teardown, which can wait on its parent. */
+/** The launching call settles before teardown, which can wait on its parent. The teardown can leave the parent another
+ *  notice, about agents' work that did not land, which goes to the parent after it. A project that opens finishes an
+ *  earlier deletion without `abort`: no agent can run there, and a landing would hold the open. */
 export const settleWorkflowDeletion: ModuleWorkflowRuns["settleDeletion"] = async (input) => {
-  const binding = input.run.launchedFrom
-  const deliverNotification = input.deliverNotification
+  const { run, abort, deliverNotification } = input
+  const { parentSessionId, toolUseId } = run.launchedFrom
   await recordChildWorkflowStop({
     reader: input.reader, projectionReader: input.projectionReader, writer: input.writer,
-    parentSessionId: binding.parentSessionId, toolUseId: binding.toolUseId,
-    childSessionId: input.workflowId, workflowDefinitionId: input.run.workflowDefinitionId, stoppedBy: "person",
+    parentSessionId, toolUseId,
+    childSessionId: input.workflowId, workflowDefinitionId: run.workflowDefinitionId, stoppedBy: "person",
   })
   await reconcileChildSessionCompletions({
-    parentSessionId: binding.parentSessionId, reader: input.reader,
+    parentSessionId, reader: input.reader,
     projectionReader: input.projectionReader, writer: input.writer,
-    ...(deliverNotification ? { deliverNotification: (notice) => deliverNotification(binding.parentSessionId, notice) } : {}),
+    ...(deliverNotification ? { deliverNotification: (notice) => deliverNotification(parentSessionId, notice) } : {}),
   })
-  await input.abort?.(input.workflowId)
+  if (!abort) return
+  for (const notice of await endRunWork(input, () => abort(input.workflowId))) await deliverNotification?.(parentSessionId, notice)
 }

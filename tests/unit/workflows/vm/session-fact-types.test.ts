@@ -42,7 +42,7 @@ function control(): CommittedWorkflowControl {
 
 describe("workflow session facts", () => {
   it("keeps an unknown tool count absent and a measured count, and refuses a negative one", () => {
-    for (const fact of [buildAttemptSucceededFact("attempt"), buildAttemptFailedFact("attempt", "fatal", "failed", 14), buildAttemptFailedFact("attempt", "fatal", "failed"), buildAttemptRetryInsertedFact("attempt", "retry", "feedback")]) {
+    for (const fact of [buildAttemptSucceededFact("attempt"), buildAttemptFailedFact({ attemptId: "attempt", kind: "fatal", reason: "failed" }, 14), buildAttemptFailedFact({ attemptId: "attempt", kind: "fatal", reason: "failed" }), buildAttemptRetryInsertedFact("attempt", "retry", "feedback")]) {
       expect(parseWorkflowSessionFact(fact).payload).not.toHaveProperty("toolUses");
       expect(parseWorkflowSessionFact({ ...fact, payload: { ...fact.payload, toolUses: 0 } }).payload).toHaveProperty("toolUses", 0);
       expect(() => parseWorkflowSessionFact({ ...fact, payload: { ...fact.payload, toolUses: -1 } })).toThrow();
@@ -71,7 +71,7 @@ describe("workflow session facts", () => {
     ];
     expect(initialized.version).toBe(14);
     expect(drafts.find(({ type }) => type === "workflow.reassessed")?.version).toBe(3);
-    expect(facts.at(-1)?.version).toBe(15);
+    expect(facts.at(-1)?.version).toBe(16);
 
     expect(facts.map(({ type }) => type)).toEqual([
       "workflow.control.initialized",
@@ -258,7 +258,7 @@ describe("workflow session facts", () => {
     for (const event of [{ type: "RECOVER", progressed: ["attempt"] }, { type: "RESUME", readers: { report: { reads: ["node"], transient: true } } }] as const) {
       const current = buildWorkflowControlCommittedFact("proposal", event);
       if (current.type !== "workflow.control.committed") throw new Error("Expected a committed fact");
-      expect(current.version).toBe(15);
+      expect(current.version).toBe(16);
       expect(committedWorkflowEvent(current)).toEqual(event);
     }
   });
@@ -281,8 +281,9 @@ describe("workflow session facts", () => {
       { type: "ATTEMPT_FAILED", failure: { attemptId: "attempt", kind: "missing_handoff", reason: "spent", conversationId: "conversation", budgetEnded: true } },
     ] as const) {
       const current = buildWorkflowControlCommittedFact("proposal", event);
-      expect(current.version).toBe(15);
+      expect(current.version).toBe(16);
       expect(parseWorkflowSessionFact(current)).toEqual(current);
+      expect(parseWorkflowSessionFact({ ...current, version: 15 }).version).toBe(15);
       expect(() => parseWorkflowSessionFact({ ...current, version: 14 })).toThrow();
     }
     const stored = { type: "workflow.control.committed", version: 14, actor: "flywheel", payload: { proposalId: "proposal", event: { type: "ATTEMPT_STARTED", attemptId: "attempt", conversationId: "conversation" } } } as const;
@@ -291,10 +292,24 @@ describe("workflow session facts", () => {
     expect(committedWorkflowEvent(fact)).toEqual(stored.payload.event);
     expect<unknown>(buildWorkflowControlCommittedFact("proposal", committedWorkflowEvent(fact), 14)).toEqual(stored);
 
-    const failed = buildAttemptFailedFact("step", "missing_handoff", "spent", 15, undefined, true);
+    const failed = buildAttemptFailedFact({ attemptId: "step", kind: "missing_handoff", reason: "spent", budgetEnded: true }, 15);
     expect(failed).toEqual({ type: "attempt.failed", version: 4, actor: "flywheel", payload: { attemptId: "step", kind: "missing_handoff", reason: "spent", budgetEnded: true } });
-    expect(buildAttemptFailedFact("step", "missing_handoff", "spent", 14, undefined, true).version).toBe(3);
+    expect(buildAttemptFailedFact({ attemptId: "step", kind: "missing_handoff", reason: "spent", budgetEnded: true }, 14).version).toBe(3);
     expect(() => parseWorkflowSessionFact({ ...failed, version: 3 })).toThrow();
+  });
+
+  // Work that did not land came with encoding 16 and attempt.failed version 5.
+  it("records work that did not land only at the current versions", () => {
+    const unlanded = { reason: "src/a.ts still conflicts", files: ["src/a.ts"], kept: "refs/kept/1" };
+    for (const kind of ["work_not_landed", "context_overflow"] as const) {
+      const failure = { attemptId: "attempt", conversationId: "conversation", kind, reason: "lost", unlanded };
+      const committed = buildWorkflowControlCommittedFact("proposal", { type: "ATTEMPT_FAILED", failure });
+      expect(parseWorkflowSessionFact(committed)).toEqual(committed);
+      expect(() => parseWorkflowSessionFact({ ...committed, version: 15 })).toThrow();
+      const failed = buildAttemptFailedFact(failure);
+      expect(parseWorkflowSessionFact(failed)).toEqual({ type: "attempt.failed", version: 5, actor: "flywheel", payload: { attemptId: "attempt", kind, reason: "lost", unlanded } });
+      expect(() => parseWorkflowSessionFact({ ...failed, version: 4 })).toThrow();
+    }
   });
 
   it("admits queue deletion but rejects excess properties and unregistered fact versions", () => {
@@ -328,7 +343,7 @@ describe("workflow session facts", () => {
         payload: { control: { ...control(), aggregateSeq: 1, reads: ["legacy"] } },
       },
       {
-        type: "workflow.control.committed", version: 15, actor: "flywheel",
+        type: "workflow.control.committed", version: 16, actor: "flywheel",
         payload: { proposalId: "proposal", event: { type: "START", reads: ["legacy"] } },
       },
       {

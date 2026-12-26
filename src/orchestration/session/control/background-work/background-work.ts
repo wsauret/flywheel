@@ -192,8 +192,11 @@ interface TaskLifecycle extends BackgroundWorkProgress {
   /** Stops serving the host: no new work is admitted, and no notification is
    *  delivered, because the host that would read one is closing. `track()` from
    *  here on registers what it is given and terminates it at once, so a task
-   *  that arrives while its host closes cannot outlive that host. Idempotent. */
-  stopAdmission(): void;
+   *  that arrives while its host closes cannot outlive that host. Idempotent.
+   *  With `until`, it ends new tasks only until that signal aborts, and
+   *  notifications still arrive: for a host that serves its agent on when a
+   *  pending step fails, such as the landing of a handoff. */
+  stopAdmission(until?: AbortSignal): void;
   /** A person's Stop of the background task of a tool use. True when a stop of
    *  the task is under way, which this call or an earlier one began; false when
    *  nothing here can stop it, because it is unknown, settled, or has no kill
@@ -385,6 +388,7 @@ export function createBackgroundWorkRegistry(opts: RegistryOptions): BackgroundW
   const lastExecutionOutputs = new Map<string, string>();
   let publishedIds = "";
   let admitting = true;
+  let hold: AbortSignal | undefined;
   let savedWork: SavedWorkCommands | undefined;
   /** Whether saved work gets this end, so the conversation hears nothing of it. */
   const savedWorkTakesEnd = ({ command }: ActiveEntry, result: BackgroundWorkResult): boolean => command !== undefined && savedWork?.takeEnd(command, result) === true;
@@ -536,7 +540,7 @@ export function createBackgroundWorkRegistry(opts: RegistryOptions): BackgroundW
     if (opts.isPaused?.() === true) pauseEntry(entry);
     // Admission can close while a task is launching. Host-owned work dies at
     // once; session-owned work only loses this host's observer.
-    if (!admitting) {
+    if (!admitting || hold?.aborted === false) {
       entry.suppressNotification = !isHostExecution(entry.meta);
       if (entry.hostClose === "detach") detach(args.meta.id);
       else requestStop(entry, "runtime", false);
@@ -662,7 +666,8 @@ export function createBackgroundWorkRegistry(opts: RegistryOptions): BackgroundW
     return true;
   }
 
-  function stopAdmission(): void {
+  function stopAdmission(until?: AbortSignal): void {
+    if (until) { hold = until; return; }
     admitting = false;
     interruptedByPerson.clear();
     for (const entry of active.values()) entry.suppressNotification = !isHostExecution(entry.meta);

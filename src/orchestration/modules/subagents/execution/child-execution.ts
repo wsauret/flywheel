@@ -1,7 +1,5 @@
-import { errorMessage } from "../../../../infra/diagnostics/error-message.js";
 import { probeLoopUnit, trackLoopSpan } from "../../../../infra/diagnostics/event-loop-lag.js";
-import { readCapturedFacts } from "../../../../infra/substrate/store/event-store-types.js";
-import { usageEntriesFromFacts } from "../../../session/runtime-facts/durable-usage.js";
+import { countRunUsage } from "./result/run-usage.js";
 import { Log } from "../../../../infra/diagnostics/log.js";
 import { createRuntimeEvent } from "../../../../infra/substrate/runtime-facts/runtime-event-factory.js";
 import type { RuntimeEvent } from "../../../../infra/substrate/runtime-facts/runtime-event-types.js";
@@ -12,36 +10,38 @@ import { mergeAbortSignals } from "../../../../infra/timing/abort.js";
 import type { RetryState } from "../../../agent-runtime/llm/retry-budget.js";
 import { createAgentGeneration } from "../../../agent-runtime/runner/turn-host/host.js";
 import { AgentTurnAborted } from "../../../agent-runtime/runner/turn-host/agent-turn-types.js";
-import { createSubagentRunInputs } from "./run-inputs.js";
+import { commitHeldInput, createSubagentRunInputs } from "./run-inputs.js";
 import type { BackgroundWorkResult, EndedWorkResult } from "../../../session/control/background-work/background-work-types.js";
 import type { ModuleRuntimes } from "../../../../infra/definitions/modules/module-runtime.js";
 import { createChildBackgroundExecution } from "./child-background.js";
+import { settlementFailures } from "../../../workflow-host/execution/member-settlement.js";
+import { createAgentEnvironment } from "../../../agent-runtime/runner/agent-environment.js";
 import { isReadOnlyPersona } from "../../../agent-runtime/request/prompt/persona-tool-rules.js";
 import { answerHandoff, continuedTurnBudgetNotice, SUBAGENT_HANDOFF_SCHEMA } from "./prompts.js";
-import { publicationHandoff, publicationScope } from "./publication.js";
+import { publicationHandoff, publicationScope, publishes } from "./publication.js";
 import { recordSubagentCompletion } from "./run-recorder.js";
 import { buildSubagentPaused } from "../history/subagent-run-fact-writers.js";
 import { interruptedTurnEnd, isRuntimeInterruption, CONTINUATION_MESSAGES } from "../../../session/conversation/turn-end-record.js";
 import { publishLiveParentResult, reconcileParentCompletion } from "./parent-delivery.js";
-import { HandoffCorrectionExhausted } from "../../../agent-runtime/handoff-correction-exhausted.js";
+import { HandoffCorrectionExhausted } from "../../../agent-runtime/handoff-failures.js";
 import { maxLLMCallsOf } from "../../../../infra/definitions/turn-budget.js";
 import { createRefusedHandoff } from "../../../agent-runtime/tools/sessions/handoff-tool-schema.js";
 import {
   deliveredHandoffResult,
   failedRunResult,
   resolveSubagentResult,
+  unlandedRunResult,
   usageFromStats,
   type SubagentResultContext,
 } from "./result/result-resolver.js";
-import { countSettledUsage, createFilteredSubagentStream, createSubagentStats } from "./result/stream-filter.js";
+import { createFilteredSubagentStream, createSubagentStats } from "./result/stream-filter.js";
 import { createSubagentTurnLog } from "./result/work-log.js";
 import { resultCharBudget } from "./result/result-budget.js";
-import type { ChildSlotReservation } from "../../../agent-runtime/request/module-services/child-slot-registry.js";
 import { createChildActivity } from "./child-activity.js";
 import { createChildSlot } from "./child-slot.js";
 import { withCapabilityGrant } from "../../../agent-runtime/tools/types.js";
-import { readConversationQueuedUserInputs, readUnreadMessages, type QueuedUserInputCell } from "../../../session/conversation/queued-user-inputs.js";
-import { readConversationBackgroundNotifications, type HeldBackgroundNotification } from "../../../session/conversation/queued-background-notifications.js";
+import { readConversationQueuedUserInputs, readUnreadMessages } from "../../../session/conversation/queued-user-inputs.js";
+import { readConversationBackgroundNotifications } from "../../../session/conversation/queued-background-notifications.js";
 import type { AnswerSchema } from "../../../../infra/definitions/answer-schema.js";
 import type { ChildLaunch, ContinuationTarget, SubagentContext } from "./dispatch/control-actions.js";
 import type { prepareSubagentDispatch, prepareSubagentTools } from "./dispatch/dispatch-preparation.js";
@@ -110,17 +110,6 @@ export function createChildExecution(options: {
     turnLog,
   });
   const childConversation = published.conversation;
-  /** Commits held messages, then held `notices`, into the child
-   *  conversation, so a resumed or retried run reads them. A pause commits
-   *  every message and leaves the notices to the resumed run; a settle
-   *  commits the person's messages and every notice, and returns the
-   *  sessions' messages (ARCH-SESSIONS-031). */
-  const commitHeldMessages = async (cells: readonly QueuedUserInputCell[], notices: readonly HeldBackgroundNotification[] = []): Promise<void> => {
-    for (const queued of cells) {
-      if (queued.target === "conversation" && queued.conversationId === childConversationId) await childConversation.commitQueuedUserInput(queued);
-    }
-    for (const notice of notices) await childConversation.commitBackgroundNotification(notice);
-  };
 
   // Acquire before constructing the runner so concurrent dispatches cannot
   // race past the cap. At capacity the dispatch queues instead of failing:
@@ -129,6 +118,7 @@ export function createChildExecution(options: {
   // One reservation covers every recovery attempt of the dispatch.
   let acquisition: ChildLaunch["acquisition"] | undefined;
   const launched = Promise.withResolvers<ChildLaunch["acquisition"]>();
+  const acknowledge = (): void => { if (acquisition) launched.resolve(acquisition); };
   let startupError: unknown;
 
   let runner: Agent | undefined;
@@ -167,7 +157,8 @@ export function createChildExecution(options: {
   });
   // The last handoff that the tool refused (refer to `deliveredHandoffResult`).
   const refusedHandoff = createRefusedHandoff();
-  const scope = agentType === "ship" && agent.kind === "persona" && agent.role === "ship" ? publicationScope(prompt) : undefined;
+  const publication = publishes(agentType, agent);
+  const scope = publication ? publicationScope(prompt) : undefined;
 
   // The tracked promise adopts the complete execution before its first asynchronous acquisition.
   const settled = Promise.withResolvers<BackgroundWorkResult>();
@@ -200,6 +191,20 @@ export function createChildExecution(options: {
     awaitsWork: () => childBackground.owner.tasks.awaitedTaskCount() > 0,
   });
   const slot = createChildSlot(deps.childSlots, activity.runsCall);
+  const parentEnvironment = deps.inheritableRuntimeSurfaces.executionEnvironment;
+  const environment = createAgentEnvironment({
+    composition: deps.moduleSelection(), reader: published.projectionReader,
+    sessionId: childSessionId, projectRoot: context.projectRoot, executionCwd,
+    ...(options.preparation.sharesWorkCopy && parentEnvironment ? { shares: parentEnvironment } : {}),
+    needsThisComputer: options.preparation.needsThisComputer, publishes: publication,
+    headless: deps.inheritableRuntimeSurfaces.headless === true,
+    continued: continuation !== undefined, signal: dispatchSignal,
+    onNotice: (operation) => {
+      // The parent goes on while the environment starts.
+      acknowledge();
+      published.emit("agent.notice.changed", { sessionId: childSessionId, data: { operation } });
+    },
+  });
   // Runs a failed run again from its recorded conversation. Its waits hold
   // the stall watchdog open, and its notice shows on the child's session.
   const recovery = createUnattendedRecovery({
@@ -275,7 +280,8 @@ export function createChildExecution(options: {
   });
   // A child has message_session exactly when it inherits session messaging.
   const handoffObserver = createHandoffObserver({ injectionQueue, parentChannel: deps.inheritableRuntimeSurfaces.sessions !== undefined });
-  const runnerOptions: OmitAgentOptions<RunnableAgentOptions, "conversation" | "model"> = {
+  // Read for each run, because the child's environment opens only once the child has its slot.
+  const runnerOptions = (): OmitAgentOptions<RunnableAgentOptions, "conversation" | "model"> => ({
     effort: typeof effortForRunner === "string" ? effortForRunner : undefined,
     requestSelection: (currentRoles) => resolveChildRole(agent, currentRoles, deps.briefScope) ?? { roleId: agent.kind === "persona" ? agent.role : "chat" },
     // One hold for every attempt of the child, so a recovered run keeps the pair that its first run resolved.
@@ -316,6 +322,7 @@ export function createChildExecution(options: {
         await published.projection?.lifecycle.onTurnParked?.(ctx);
       },
       onHandoffStarted: () => { if (runInputs.handoffStarted()) log.info("subagent handoff admission closed", { childSessionId, childRunId }); },
+      onHandoffReopened: runInputs.handoffReopened,
       onTurnResumed: () => {
         runInputs.resumed();
         slot.park(false);
@@ -358,9 +365,10 @@ export function createChildExecution(options: {
     allowedSubagentTypes: grantedTypes,
     runtimeSurfaces: {
       ...deriveChildRuntimeSurfaces(deps.inheritableRuntimeSurfaces, {
-        handoff: { onContent: runEnd.handOff, onRejected: refusedHandoff.record, schema: scope ? publicationHandoff(scope) : options.answer ? answerHandoff(options.answer) : SUBAGENT_HANDOFF_SCHEMA },
+        handoff: { onContent: (payload) => { environment.handedOff(); runEnd.handOff(payload); }, ...(environment.own ? { workCopy: environment.own } : {}), onRejected: refusedHandoff.record, schema: scope ? publicationHandoff(scope) : options.answer ? answerHandoff(options.answer) : SUBAGENT_HANDOFF_SCHEMA },
         background: childBackground.owner,
       }),
+      executionEnvironment: environment.current,
     },
     // Shared cap: grandchildren reserve from the same registry as this child.
     childSlots: slot.nested,
@@ -371,11 +379,11 @@ export function createChildExecution(options: {
     ...(deps.usageProfile ? { usageProfile: deps.usageProfile } : {}),
     ...(deps.auditObserver ? { auditObserver: deps.auditObserver } : {}),
     ...(deps.usageObserver ? { usageObserver: deps.usageObserver } : {}),
-  };
+  });
 
   // Read once per execution: the publication recorded it, and it never changes.
   let inheritedIntent: Promise<string | undefined> | undefined;
-  const startRunner = (): Promise<AgentRunResult> => createAgentGeneration<RunnableAgentOptions>({ createRunner: deps.createRunner }).runTurn({
+  const runTurn = (): Promise<AgentRunResult> => createAgentGeneration<RunnableAgentOptions>({ createRunner: deps.createRunner }).runTurn({
     createContextOptions: async (attempt: RetryState) => {
       if (dispatchAbort.signal.aborted) throw new AgentTurnAborted();
       // The run before a recovery attempt or a continuation has ended, so a
@@ -389,7 +397,7 @@ export function createChildExecution(options: {
       if (continuation) {
         // A notice that this run's own background work held is on its way through the child's queue, which commits it.
         const notices = await readConversationBackgroundNotifications(published.projectionReader, childSessionId, childConversationId);
-        await commitHeldMessages([], notices.filter(({ key }) => !childConversation.holdsBackgroundNotification(key)));
+        await commitHeldInput(childConversation, childConversationId, [], notices.filter(({ key }) => !childConversation.holdsBackgroundNotification(key)));
       }
       const selectedModel = resolveChildRole(agent, await published.resolveRoles(await deps.captureProviderConnection?.()), deps.briefScope);
       {
@@ -432,10 +440,11 @@ export function createChildExecution(options: {
         const intent = await inheritedIntent;
         // A cut during the reads above found no runner to abort.
         if (dispatchAbort.signal.aborted) throw new AgentTurnAborted();
+        const run = runnerOptions();
         return {
-          ...runnerOptions,
-          ...(intent === undefined ? {} : { purpose: { ...runnerOptions.purpose, inheritedIntent: intent } }),
-          lifecycle: { ...runnerOptions.lifecycle, ...(restoredWait ? { restoredWait } : {}), ...(continuedWait ? { continuedWait } : {}) },
+          ...run,
+          ...(intent === undefined ? {} : { purpose: { ...run.purpose, inheritedIntent: intent } }),
+          lifecycle: { ...run.lifecycle, ...(restoredWait ? { restoredWait } : {}), ...(continuedWait ? { continuedWait } : {}) },
           model: selectedModel?.model ?? (modelString === undefined ? undefined : canonicalModelId(modelString)),
           speed: selectedModel === undefined ? speedForRunner : selectedModel.speed,
           providerOptions: selectedModel?.providerOptions ?? providerOptionsForRunner,
@@ -465,7 +474,7 @@ export function createChildExecution(options: {
     onAttemptFailure: async () => { await childConversation.flushSavePoint(); },
     onContextCreated: (runnerContext) => {
       runner = runnerContext;
-      if (acquisition) launched.resolve(acquisition);
+      acknowledge();
     },
     onContextStarted: (_context, attempt) => {
       rearmStall();
@@ -503,18 +512,24 @@ export function createChildExecution(options: {
     },
   });
 
-  // A queued dispatch is idle by design, not stalled: hold the keep-alive
-  // until the grant lands; after that the runner's own events bump it.
-  const startWhenSlotFrees = async (grant: Promise<ChildSlotReservation>): Promise<AgentRunResult> => {
+  // A child that waits for its slot or its environment is idle by design, not
+  // stalled: hold the keep-alive until the wait ends; after that the runner's
+  // own events bump it.
+  const runAfter = async (wait: () => Promise<void>, run: () => Promise<AgentRunResult>): Promise<AgentRunResult> => {
     try {
-      slot.hold(await activity.during(() => grant));
+      await activity.during(wait);
     } catch (err) {
-      // A cancelled queued dispatch is an intentional stop, not a failure:
+      // A dispatch cancelled in the wait is an intentional stop, not a failure:
       // settle it as `aborted` so the parent gets an interrupted result.
       if (dispatchAbort.signal.aborted) return { durationMs: 0, servedRequests: 0, terminal: { kind: "aborted" } };
       throw err;
     }
-    return startRunner();
+    return run();
+  };
+  const startRunner = (): Promise<AgentRunResult> => {
+    const { open } = environment;
+    // The parent hears of an environment that did not open as of any failed run.
+    return open ? runAfter(() => open().catch((error: unknown) => { acknowledge(); throw error; }), runTurn) : runTurn();
   };
 
   const started = Promise.resolve().then(async (): Promise<AgentRunResult> => {
@@ -536,23 +551,10 @@ export function createChildExecution(options: {
       const modelLabel = effortForRunner ? `${modelString} ${effortForRunner}` : modelString;
       deps.onRenderEvent(createRuntimeEvent("agent.subagent_model.selected", { tool_use_id: toolUseId, model: modelLabel }));
     }
-    return acquisition.status === "acquired"
-      ? startRunner()
-      : startWhenSlotFrees(acquisition.reservation);
+    if (acquisition.status === "acquired") return startRunner();
+    const grant = acquisition.reservation;
+    return runAfter(async () => { slot.hold(await grant); }, startRunner);
   });
-  /** Reads the usage that this run settled in the child's session, once, after its last script ended. A failed read
-   *  costs the completion only the usage of its scripts, never the finished work. */
-  const readSettledUsage = async (): Promise<void> => {
-    try {
-      await published.awaitDurableFacts();
-      const facts = await readCapturedFacts(published.projectionReader, {
-        aggregateId: `session:${childSessionId}`, types: ["model.usage.measured"], fromSeq: continuation?.attempt.expectedSeq ?? 0,
-      });
-      countSettledUsage(stats, usageEntriesFromFacts(facts));
-    } catch (error) {
-      log.warn("subagent usage was not read; its completion counts only its own requests", { childSessionId, childRunId, error: errorMessage(error) });
-    }
-  };
   const runnerDone = started.then((result) => {
     // A dispatch cancelled before its runner started returns here without
     // a settle; for a run that settled, the end is already decided.
@@ -566,17 +568,19 @@ export function createChildExecution(options: {
     // settles is refused and the parent still receives the work.
     const delivered = err instanceof HandoffCorrectionExhausted ? refusedHandoff.delivered() : undefined;
     if (delivered !== undefined) runEnd.handOff(delivered.payload);
+    if (environment.failedToLand(err)) runEnd.fail();
     throw err;
   }).finally(async () => {
     const end = trackLoopSpan("subagent-teardown", childSessionId);
     try {
-      probeLoopUnit("subagent-teardown", "release-run", () => {
-        slot.release();
-        activity.loopEnded();
-      });
-      await runInputs.close();
-      await childBackground.close();
-      await readSettledUsage();
+      probeLoopUnit("subagent-teardown", "release-run", () => { slot.release(); activity.loopEnded(); });
+      const failures = await settlementFailures([
+        () => runInputs.close(),
+        () => childBackground.close(),
+        () => environment.own && environment.end(runEnd.current.kind !== "paused" ? "ended" : runEnd.current.by === "exit" ? "handed_over" : "paused"),
+        () => countRunUsage(stats, published, childRunId, continuation?.attempt.expectedSeq ?? 0),
+      ]);
+      if (failures.length > 0) throw failures.length === 1 ? failures[0] : new AggregateError(failures, "Subagent teardown failed");
     } finally {
       end();
     }
@@ -613,22 +617,29 @@ export function createChildExecution(options: {
       agentType,
     },
   });
+  /** `result`, or the failure of a run whose changes did not land. */
+  const landedResult = async (result: EndedWorkResult): Promise<EndedWorkResult> => {
+    if (!environment.unlanded) return result;
+    if (runEnd.current.kind !== "stopped") runEnd.fail();
+    return unlandedRunResult(result, environment.unlanded, resultContext());
+  };
   const resolveSettledRun = async (result: AgentRunResult): Promise<EndedWorkResult> => {
     const end = trackLoopSpan("subagent-completion", childSessionId);
     try {
       if (runEnd.current.kind === "paused") {
         return { status: "stopped", content: "Subagent interrupted.", usage: usageFromStats(stats, result.durationMs) };
       }
-      return await probeLoopUnit("subagent-completion", "resolve-result", () => resolveSubagentResult(result, resultContext()));
+      return await landedResult(await probeLoopUnit("subagent-completion", "resolve-result", () => resolveSubagentResult(result, resultContext())));
     } finally {
       end();
     }
   };
   const resolveFailedRun = async (err: unknown, phase: "run" | "settlement"): Promise<EndedWorkResult> => {
     const delivered = phase === "run" && err instanceof HandoffCorrectionExhausted ? refusedHandoff.delivered() : undefined;
-    if (delivered !== undefined) return deliveredHandoffResult(delivered, resultContext());
+    if (delivered !== undefined) return landedResult(await deliveredHandoffResult(delivered, resultContext()));
     runEnd.fail();
-    return failedRunResult(err, phase, resultContext());
+    const failed = await failedRunResult(err, phase, resultContext());
+    return environment.failedToLand(err) ? { ...failed, unlanded: err.work } : landedResult(failed);
   };
   // Exactly one terminal publication per dispatch, whatever the run did: the
   // durable completion fact, then the live parent row and the terminal drain.
@@ -663,7 +674,7 @@ export function createChildExecution(options: {
       // call was cut, which it reads from the tail of the branch. The
       // resumed run then reads every held message after the record.
       await childConversation.commitTurnEnd(end.by);
-      await commitHeldMessages(await readUnreadMessages(published.projectionReader, childSessionId));
+      await commitHeldInput(childConversation, childConversationId, await readUnreadMessages(published.projectionReader, childSessionId));
       const { pausedBy } = interruptedTurnEnd(end.by);
       // `subagent.paused` stays version 1, which an older build reads: the
       // parent agent's interrupt is saved there as a person's, and the turn
@@ -694,7 +705,7 @@ export function createChildExecution(options: {
           await recordSubagentCompletion(published.eventWriter, { childRunId, result: completed, publications }, parentReturn?.retirements);
           return true;
         },
-        commitHeld: async (person) => commitHeldMessages(person, await readConversationBackgroundNotifications(published.projectionReader, childSessionId, childConversationId)),
+        commitHeld: async (person) => commitHeldInput(childConversation, childConversationId, person, await readConversationBackgroundNotifications(published.projectionReader, childSessionId, childConversationId)),
       });
       publishLiveParentResult(deps.onRenderEvent, toolUseId, backgroundResult);
     }

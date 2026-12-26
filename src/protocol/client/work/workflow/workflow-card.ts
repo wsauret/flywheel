@@ -74,12 +74,13 @@ export type WorkflowAgentDetail =
   | { readonly kind: "state"; readonly text: string }
 
 /** What the quiet column of an agent's line reads, including its live
- *  activity before the first call. `cut` is the run's cut
- *  word, which a parked agent reads. A parent agent reads the same words in
- *  its address lines. */
-export function workflowAgentDetail(agent: { readonly state: WorkflowAgentState; readonly detail?: string; readonly activity?: ToolPresentation; readonly runtimeActivity?: FrontendActivity | undefined }, cut: string | undefined): WorkflowAgentDetail | undefined {
+ *  activity before the first call. A running agent whose environment waits,
+ *  such as for its machine, reads that wait in place of its call. `cut` is
+ *  the run's cut word, which a parked agent reads. A parent agent reads the
+ *  same words in its address lines. */
+export function workflowAgentDetail(agent: { readonly state: WorkflowAgentState; readonly detail?: string; readonly activity?: ToolPresentation; readonly runtimeActivity?: FrontendActivity | undefined; readonly environmentWait?: string | undefined }, cut: string | undefined): WorkflowAgentDetail | undefined {
   switch (agent.state) {
-    case "running": return agent.activity === undefined ? { kind: "state", text: formatActivity(agent.runtimeActivity) } : { kind: "activity", tool: agent.activity.name, text: agent.activity.detail }
+    case "running": return agent.environmentWait !== undefined || agent.activity === undefined ? { kind: "state", text: agent.environmentWait ?? formatActivity(agent.runtimeActivity) } : { kind: "activity", tool: agent.activity.name, text: agent.activity.detail }
     case "done": return agent.detail === undefined ? undefined : { kind: "summary", text: agent.detail }
     case "failed":
     case "skipped": return agent.detail === undefined ? undefined : { kind: "reason", text: agent.detail }
@@ -482,7 +483,7 @@ export type WorkflowCardLine =
     /** The agents of a phase of named agents that has not started, which
      *  its line names in place of a detail. */
     readonly agentNames?: readonly string[]
-    /** The newest call of the running agent of a phase of one agent. */
+    /** The newest call of the running agent of a phase of one agent, absent while its environment waits. */
     readonly activity?: ToolPresentation
     /** The phase's active time, which {@link workflowCardTime} reads. */
     readonly activeMs?: number
@@ -554,9 +555,9 @@ function phaseLine(phase: CardPhase, input: { readonly status: CardStatus; reado
   const agent = phase.form === "single" ? phase.agents?.[0] : undefined
   const toggles = input.copy === undefined && phase.form !== "single" && (phase.agentCount ?? 0) > 0
   const own = agent?.attemptId === undefined || state !== "running" ? undefined : input.live.get(agent.attemptId)
-  const activity = own?.activity
+  const activity = own?.environmentWait === undefined ? own?.activity : undefined
   const detail = phase.agentNames !== undefined ? undefined : phase.detail
-    ?? (phase.form === "single" && state === "running" && activity === undefined ? { text: formatActivity(own?.runtimeActivity), tone: "muted" as const } : undefined)
+    ?? (phase.form === "single" && state === "running" && activity === undefined ? { text: own?.environmentWait ?? formatActivity(own?.runtimeActivity), tone: "muted" as const } : undefined)
     ?? (phase.form === "single" && state === "parked" ? { text: workflowCardCut(input.status) ?? "interrupted", tone: "muted" as const } : undefined)
     ?? (state === "conditional" ? { text: CONDITIONAL_PHASE_LABEL, tone: "muted" as const } : undefined)
     ?? (input.full && units !== undefined && (state === "running" || state === "parked") ? {
@@ -621,7 +622,7 @@ export function workflowCardLines(card: WorkflowCard, input: {
     for (const [index, agent] of agents.entries()) {
       const own = agent.attemptId === undefined ? undefined : live.get(agent.attemptId)
       const state = workflowCardDisplayState(agent.state, input.status, own?.interruptedAt !== undefined)
-      const detail = workflowAgentDetail({ state, runtimeActivity: own?.runtimeActivity, ...(agent.detail === undefined ? {} : { detail: agent.detail }), ...(own?.activity === undefined ? {} : { activity: own.activity }) }, cut)
+      const detail = workflowAgentDetail({ state, runtimeActivity: own?.runtimeActivity, environmentWait: own?.environmentWait, ...(agent.detail === undefined ? {} : { detail: agent.detail }), ...(own?.activity === undefined ? {} : { activity: own.activity }) }, cut)
       const outlined = agentsOf.get(agent.agentNodeId)
       lines.push({
         kind: "agent",

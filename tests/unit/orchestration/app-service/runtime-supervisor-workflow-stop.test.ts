@@ -1,19 +1,24 @@
-import { afterEach, describe, expect, test } from "bun:test"
+import { afterEach, describe, expect, spyOn, test } from "bun:test"
 import type { SupervisorTestContext } from "../../../fixtures/runtime-supervisor-fixtures.js"
 import { until } from "../workflow-host/_workflow-controller-fixtures.js"
 import type { AgentFactory } from "../../../../src/orchestration/agent-runtime/types.js"
-import { newTestRunner } from "../../../helpers/agent-runner.js"
-import { asModelClient } from "../agent-runtime/_model-client.js"
+import * as moduleComposition from "../../../../src/orchestration/module-contract/module-composition.js"
+import type { ExecutionEnvironmentLaunch, ModuleExecutionEnvironments } from "../../../../src/orchestration/module-contract/module-execution-environments.js"
+import { UNLANDED, withExecutionEnvironments, workCopyEnvironment } from "../../../helpers/work-copy.js"
 import { contentEvidence } from "../../../../src/infra/substrate/runtime-facts/content-evidence.js"
 import { createSessionFactWriter } from "../../../../src/orchestration/session/persistence/session-fact-writer.js"
 import { readChildStop } from "../../../../src/orchestration/session/control/chat-session-run-evidence.js"
 import { QUEUED_BACKGROUND_NOTIFICATION_IN_FLIGHT_KIND } from "../../../../src/orchestration/session/conversation/queued-background-notifications.js"
-import { cleanup, compose, context, parentChat, branch, modelCall } from "./_runtime-supervisor-workflow-launch-fixtures.js"
+import { cleanup, compose, context, parentChat, branch, modelCall, quietAgent, streamingAgent } from "./_runtime-supervisor-workflow-launch-fixtures.js"
 import { workflowRunReader } from "../../../../src/orchestration/module-contract/module-catalog.js"
 import { workflowProtocol } from "./app-service-doubles.js"
+import { NO_MODULE_SERVICES } from "../../../../src/infra/definitions/modules/module-service.js"
+import { createRuntimeUiBus } from "../../../../src/orchestration/app-service/projections/runtime-ui-bus.js"
+import { createWorkflowsProtocol, workflowProtocolServices } from "../../../../src/orchestration/modules/workflows/protocol/protocol.js"
 import { EventReaderService } from "../../../../src/infra/substrate/store/event-store-effect.js"
 
 afterEach(cleanup)
+const { composeFirstPartyModules } = moduleComposition
 
 describe("a person's Stop of a workflow child", () => {
   /** The parent's results for `toolUseId`. */
@@ -86,28 +91,17 @@ describe("a person's Stop of a workflow child", () => {
         if (options.purpose.kind === "workflow-agent") stepRuns.resolve()
         return { send() {}, abort() {}, done: Promise.resolve({ servedRequests: 0, durationMs: 0, terminal: options.purpose.kind === "workflow-agent" ? { kind: "api_error", message: "the provider failed", recovery: { kind: "none" } } : { kind: "completed" } }) }
       }
-      return newTestRunner({ ...options, agentRegistry: new Map(), agentsMd: "" }, async () => asModelClient({
-        accessProvider: "openai_api", modelFamily: "openai", model: "gpt-5.4", contextLimit: 100_000, outputLimit: 8_000, supportsReasoning: false,
-        priceFor: () => ({ status: "unavailable", reason: "missing-rate-card" }),
-        async *streamWithTools(request) {
-          stepRuns.resolve()
-          yield { kind: "text_delta", text: "working", blockKey: "text" }
-          await new Promise<void>((resolve) => {
-            if (request.signal?.aborted) resolve()
-            request.signal?.addEventListener("abort", () => resolve(), { once: true })
-          })
-        },
-      }))
+      return streamingAgent(options, stepRuns.resolve)
     }
     // What the parent's running turn waits on once the launch exists.
     const turnWaitsOn: Promise<unknown>[] = []
     let waitingReconciliations = 0
     const turnEnds = Promise.withResolvers<void>()
     const ctx = context()
-    const composition = compose(ctx, { reconcilesThroughParentActor: true, runsWorkflows, parentTurnEnds: async () => {
+    const composition = compose(ctx, { reconcilesThroughParentActor: true, runsWorkflows, parentTurnEnds: async (aborted) => {
       if (turnWaitsOn.length === 0) return
       waitingReconciliations += 1
-      await Promise.all([...turnWaitsOn, turnEnds.promise])
+      await Promise.race([Promise.all([...turnWaitsOn, turnEnds.promise]), aborted])
     } })
     const parentId = await parentChat(ctx)
     expect(await composition.supervisor.activateSession(parentId)).toBe(true)
@@ -206,6 +200,18 @@ describe("a person's Stop of a workflow child", () => {
     expect(delivered).toEqual([])
   })
 
+  // The ended run reports to its parent behind the parent's running turn, which can hold a long tool call.
+  test("by deleting the parent of a model launch whose run already ended does not wait for the parent's running turn", async () => {
+    const running = await launchWhileParentTurnRuns("fails")
+    const { ctx, composition, parentId, launch } = running
+    await until(() => running.waitingReconciliations() > 0, "the run's end report to the parent")
+
+    expect(await composition.supervisor.deleteSession(parentId)).toBe(true)
+
+    expect(ctx.workflowHosts.isRunning(launch.workflowId)).toBe(false)
+    expect(await ctx.manager.read(parentId)).toBeNull()
+  })
+
   test("of a model launch whose runtime still starts runs no step of the child", async () => {
     const preflight = Promise.withResolvers<void>()
     const preflightRuns = Promise.withResolvers<void>()
@@ -259,5 +265,63 @@ describe("a person's Stop of a workflow child", () => {
     expect(reads).toEqual([])
     expect(callResults(ctx, parentId, "command-call")).toEqual([])
     expect(composition.workflows._abortCalls).toEqual([])
+  })
+})
+
+/** The deletion of a workflow by a client, over the reader of the runtime that runs it, as production composes it. */
+async function deleteWorkflow(ctx: SupervisorTestContext, { reader, writer, controller, supervisor }: ReturnType<typeof compose>, workflowId: string) {
+  const bus = createRuntimeUiBus()
+  const refuse = (): never => { throw new Error("A deletion reads no sign-in") }
+  const unused = async (): Promise<never> => refuse()
+  const protocol = createWorkflowsProtocol({
+    eventStore: reader, projectionReader: reader, eventWriter: writer, manager: ctx.manager, sessionStore: ctx.sessionStore,
+    onStored: () => () => {}, publish: bus.publish, snapshotPosition: bus.snapshotPosition,
+    modules: workflowProtocolServices({
+      modules: NO_MODULE_SERVICES, projectRoot: ctx.baseDir, controller, supervisor, bus, deletion: ctx.manager, hosts: ctx.workflowHosts,
+      auth: { snapshot: unused, select: unused, list: unused, resident: unused }, authStatus: { view: refuse },
+    }),
+  })
+  try { return await protocol.mutate["workflow.delete"]({ type: "workflow.delete", workflowId }) } finally { protocol.dispose?.() }
+}
+describe("a deletion of a workflow whose agent works in its own copy of the work tree", () => {
+  test.each([
+    ["the workflow", "runs", ["land end", "release settled"]],
+    ["the workflow", "was left by an exit", ["release handed_over", "land end", "release settled"]],
+    ["its parent chat", "runs", ["land end", "release settled"]],
+    ["its parent chat", "was left by an exit", ["release handed_over", "land end", "release settled"]],
+  ] as const)("of %s, which %s, lands the agent's work for good, and a parent that stays reads what did not land once", async (deleted, state, expected) => {
+    const copy = workCopyEnvironment({ land: () => UNLANDED })
+    const opened: ExecutionEnvironmentLaunch[] = []
+    const open: ModuleExecutionEnvironments["open"] = async (launch) => { opened.push(launch); return copy.environment }
+    const installed = withExecutionEnvironments(composeFirstPartyModules(), open)
+    const streaming = Promise.withResolvers<void>()
+    const delivered: string[] = []
+    const ctx = context()
+    const composition = compose(ctx, {
+      reconcilesThroughParentActor: true, moduleSelection: installed,
+      onBackgroundNotification: (_sessionId, _key, text) => { delivered.push(text) },
+      runsWorkflows: (options) => options.purpose.kind === "workflow-agent" ? streamingAgent(options, streaming.resolve) : quietAgent(options),
+    })
+    const parentId = await parentChat(ctx)
+    expect(await composition.supervisor.activateSession(parentId)).toBe(true)
+    await composition.supervisor.ensureChatRunner(parentId)
+    const { workflowId } = await modelCall(ctx, composition, parentId)
+    await streaming.promise
+    if (state !== "runs") {
+      await ctx.workflowHosts.get(workflowId)?.interruptForExit()
+      await ctx.workflowHosts.remove(workflowId, "exit")
+    }
+
+    using _installed = spyOn(moduleComposition, "composeFirstPartyModules").mockReturnValue(installed)
+    if (deleted === "the workflow") expect(await deleteWorkflow(ctx, composition, workflowId)).toEqual({ ok: true })
+    else expect(await composition.supervisor.deleteSession(parentId)).toBe(true)
+
+    expect(copy.log).toEqual([...expected])
+    expect(ctx.workflowHosts.isRunning(workflowId)).toBe(false)
+    expect(await workflowRunReader(composition.reader).read(workflowId)).toBeNull()
+    expect(opened.map(({ settles }) => settles)).toEqual(state === "runs" ? [undefined] : [undefined, true])
+    expect(new Set(opened.map(({ sessionId }) => sessionId)).size).toBe(1)
+    // The completion reaches a live parent through its registry of background work.
+    expect(delivered).toEqual(deleted === "the workflow" ? [expect.stringContaining("refs/kept/1")] : [])
   })
 })

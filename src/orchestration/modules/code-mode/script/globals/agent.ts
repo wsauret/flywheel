@@ -1,7 +1,7 @@
 import { promptCall } from "./prompt-call.js"
 import { nestedCall, type RunContext } from "./run-context.js"
 
-const OPTIONS = ["persona", "label", "schema", "cwd", "max_llm_calls"]
+const OPTIONS = ["persona", "label", "schema", "cwd", "max_llm_calls", "needs_this_computer"]
 
 /** `await agent(prompt, options?)`: starts a subagent and waits for its result. The subagents module registers the
  *  function that runs the call. The input takes the field names of the subagent tool, which the call's records name,

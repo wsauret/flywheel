@@ -2,6 +2,7 @@ import { Schema } from "effect";
 import { BudgetLimitKindSchema, CommittedWorkflowControlSchema } from "./committed-control.js";
 import { HandoffIssueSchema } from "./graph-types.js";
 import { TurnBudgetSchema } from "../../infra/definitions/turn-budget.js";
+import { UnlandedWorkSchema } from "../../infra/substrate/file-mutations/unlanded-work.js";
 
 const IdSchema = Schema.NonEmptyString;
 const NonNegativeIntSchema = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
@@ -15,11 +16,17 @@ const AttemptFailureV14Fields = {
   conversationId: Schema.NullOr(IdSchema),
   toolUses: Schema.optionalKey(NonNegativeIntSchema),
 };
-const AttemptFailureFields = {
+const AttemptFailureV15Fields = {
   ...AttemptFailureV14Fields,
   /** The agent's run ended at its turn budget before the attempt failed,
    *  so an explicit Resume runs it again with no budget (PI-AGENT-019). */
   budgetEnded: Schema.optionalKey(Schema.Literal(true)),
+};
+
+const AttemptFailureFields = {
+  ...AttemptFailureV15Fields,
+  /** The agent's file changes that did not land (ARCH-SESSIONS-059). */
+  unlanded: Schema.optionalKey(UnlandedWorkSchema),
 };
 
 const attemptFailureSchema = <Fields extends typeof AttemptFailureV14Fields>(fields: Fields) => Schema.Union([
@@ -44,7 +51,11 @@ const attemptFailureSchema = <Fields extends typeof AttemptFailureV14Fields>(fie
   }),
 ]);
 const AttemptFailureV14Schema = attemptFailureSchema(AttemptFailureV14Fields);
-const AttemptFailureSchema = attemptFailureSchema(AttemptFailureFields);
+const AttemptFailureV15Schema = attemptFailureSchema(AttemptFailureV15Fields);
+const AttemptFailureSchema = Schema.Union([
+  ...attemptFailureSchema(AttemptFailureFields).members,
+  Schema.Struct({ ...AttemptFailureFields, kind: Schema.Literal("work_not_landed"), unlanded: UnlandedWorkSchema }),
+]);
 
 // The reassessment vocabulary. Each change edits the remaining items of a
 // repeat over items, by item id, in order.
@@ -176,13 +187,19 @@ const RecoverEventSchema = Schema.Struct({
   type: Schema.Literal("RECOVER"),
   progressed: Schema.Array(IdSchema),
 });
-export const WorkflowProposalEventSchema = Schema.Union([
-  ...proposalEventArmsBeforeRecover(AttemptStartedSchema, AttemptOutcomeSchema, AttemptFailureSchema, PauseEventSchema),
+const currentProposalEvents = <Failure extends typeof AttemptFailureSchema | typeof AttemptFailureV15Schema>(failure: Failure) => Schema.Union([
+  ...proposalEventArmsBeforeRecover(AttemptStartedSchema, AttemptOutcomeSchema, failure, PauseEventSchema),
   ResumeEventSchema,
   RecoverEventSchema,
   AbortEventSchema,
   TurnBudgetSetEventSchema,
 ]);
+export const WorkflowProposalEventSchema = currentProposalEvents(AttemptFailureSchema);
+
+// Proposals of encoding 15 predate work that did not land, which only a
+// failure states. Replay proves the recorded bytes, so this reader stays
+// (ARCH-SUBSTRATE-051).
+export const WorkflowProposalEventV15Schema = currentProposalEvents(AttemptFailureV15Schema);
 
 // Proposals of encoding 14 predate turn budgets: their starts, failures, and
 // Resumes carry none. Replay proves the recorded bytes, so this reader stays
@@ -227,14 +244,15 @@ export type WorkflowEvent = typeof WorkflowEventSchema.Type;
 
 /** The `workflow.control.committed` version whose semantics a proposal
  *  carries. Strict replay re-derives a stored proposal at its recorded
- *  version. Version 15 records budgets: the effective turn budget of each
+ *  version. Version 16 records the file changes of a failed attempt that did
+ *  not land. Version 15 records budgets: the effective turn budget of each
  *  started attempt, the turn budget of a Resume, the budget-end mark of a
  *  failure, the budget pause and its lift, and the budget that a Resume
  *  gives the agents it hands back in a run that executes. Version 14 names
  *  the progressed attempts of a RECOVER and continues an agent whose
  *  conversation overflowed after tool calls. */
-export type WorkflowProposalEncoding = 13 | 14 | 15;
-export const CURRENT_PROPOSAL_ENCODING = 15;
+export type WorkflowProposalEncoding = 13 | 14 | 15 | 16;
+export const CURRENT_PROPOSAL_ENCODING = 16;
 
 /** The current event of a decoded event of encoding 13. No version before 14
  *  reruns a reader or resets a restart count, so an empty reader map and an

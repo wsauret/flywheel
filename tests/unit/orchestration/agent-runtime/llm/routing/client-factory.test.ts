@@ -8,7 +8,7 @@ import { credentialSlotClassifier, installedModules } from "../../../../../../sr
 import { createSubscriptionSpendEnvelope } from "../../../../../../src/infra/providers/auth/subscription/subscription-spend-consent.js";
 import { createSubscriptionAccountIdentity } from "../../../../../../src/infra/providers/auth/subscription/subscription-account-identity.js";
 import { isAgentRuntimeError } from "../../../../../../src/orchestration/agent-runtime/llm/routing/runtime-errors.js";
-import { HandoffCorrectionExhausted } from "../../../../../../src/orchestration/agent-runtime/handoff-correction-exhausted.js";
+import { HandoffCorrectionExhausted } from "../../../../../../src/orchestration/agent-runtime/handoff-failures.js";
 import { toFailureReason } from "../../../../../../src/orchestration/agent-runtime/runner/errors.js";
 import { captureAccountConnection, createAdmittedClient, createClient, providerAdapter, type AccessProviderBuild, type ModelRefusalRecord } from "../../../../../../src/orchestration/agent-runtime/llm/routing/client-factory.js";
 import { ModelAccessRefusedError } from "../../../../../../src/orchestration/agent-runtime/llm/errors.js";

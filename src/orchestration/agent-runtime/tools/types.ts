@@ -552,6 +552,9 @@ export interface ToolContext {
   };
   /** The stream-start handoff decision, shared by top-level and nested calls. */
   refuseAfterHandoff?: (call: ToolCall) => ToolResult | undefined;
+  /** Lands the changes of the agent's work copy for its admitted handoff, and answers why the handoff is refused. Absent
+   *  when nothing has to land. */
+  landHandoff?: (signal?: AbortSignal) => Promise<ToolResult | undefined>;
   /** Generic live execution-output channel. Tools may report ephemeral,
    *  accumulated, tail-capped output here while work is still running. */
   onExecutionOutput?: (text: string) => void;

@@ -29,7 +29,7 @@ import type { PersistentProcessClient } from "../../infra/supervision/persistent
 import type { BridgedPersistentProcessClient } from "../../infra/supervision/persistent/persistent-process-bridge.js";
 import type { ReadCommandEvidence, ReadToolResults } from "../../workflows/output-contract/evidence.js";
 import type { StreamingEditValidationService } from "./tools/edit/streaming-edit-validation.js";
-import type { ExecutionEnvironment } from "./tools/environment/execution-environment.js";
+import type { ExecutionEnvironment, WorkCopy } from "./tools/environment/execution-environment.js";
 import type { RestoredAgentWait } from "../session/conversation/turn-end-record.js";
 import type { FinalizedCheckpointSwap } from "../session/conversation/tree/conversation-tree-writer.js";
 import type { AgentRunTally, PersonWait, TurnModelCalls } from "./loop/agent-loop-state.js";
@@ -137,7 +137,10 @@ export interface AgentLoopMaintenance {
 }
 
 interface AgentLoopLifecycle {
+  /** The agent's handoff was admitted and its changes landed, so it reads no more input. */
   onHandoffStarted?: () => void;
+  /** The changes of a corrected handoff were refused, so the agent reads input again (ARCH-SESSIONS-024). */
+  onHandoffReopened?: () => void;
   /** A runtime-cut background wait, rebuilt from its committed tool batch. */
   readonly restoredWait?: RestoredAgentWait;
   /** The open wait of a running turn that a planned replacement cut
@@ -233,6 +236,9 @@ export interface AgentLoopOptions {
   /** Validated handoff capture and its co-varying runtime behavior. */
   handoff?: {
     onContent: (content: HandoffContent) => void;
+    /** The work copy that the agent's own launch opened, whose changes land before a handoff counts. An agent that shares
+     *  its parent's copy has none, because only the parent's landing brings that work back (ARCH-SESSIONS-058). */
+    workCopy?: WorkCopy;
     /** Receives each handoff that the tool refused. */
     onRejected?: (rejection: HandoffRejection) => void;
     readCommandEvidence?: ReadCommandEvidence;

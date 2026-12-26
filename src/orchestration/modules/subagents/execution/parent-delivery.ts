@@ -1,3 +1,4 @@
+import { unlandedFailureDisplay } from "../../../../infra/substrate/file-mutations/unlanded-work.js";
 import { emitToolResultAvailable } from "../../../agent-runtime/runner/emit.js";
 import type { BackgroundWorkResult } from "../../../session/control/background-work/background-work-types.js";
 import type { SubagentDispatchDeps } from "./dispatch/dispatch-deps.js";
@@ -15,6 +16,7 @@ export function publishLiveParentResult(onRenderEvent: SubagentDispatchDeps["onR
       details: {
         ...(result.usage ? { totalTokens: result.usage.totalTokens } : {}),
         ...(result.status === "partial" ? { partial: true } : {}),
+        ...(result.status === "failed" && result.unlanded ? { agentFailure: unlandedFailureDisplay(result.unlanded) } : {}),
       },
     },
   );

@@ -6,7 +6,7 @@ import { resolveQuotes, type ReadCommandEvidence, type ReadToolResults } from ".
 import { withoutEmptyOptionals } from "../../../../workflows/output-contract/leniency.js";
 import type { OutputIssue } from "../../../../workflows/output-contract/paths.js";
 import { coerceToolInput } from "../input/coerce-input.js";
-import { executionEnvironmentOf } from "../environment/local-environment.js";
+import { executionEnvironmentOf, LOCAL_ENVIRONMENT } from "../environment/local-environment.js";
 import type { ToolContext } from "../types.js";
 
 /** What one handoff call can reach when it accepts a submission. */
@@ -16,6 +16,8 @@ interface HandoffAcceptContext extends Pick<ToolContext, "spawnOwned" | "signal"
   readonly readToolResults?: ReadToolResults;
   /** The submitting agent's scratchpad, which holds a `submit: file` output. */
   readonly scratchDir?: string;
+  /** This handoff landed the agent's work copy, so an artifact in the work tree counts only where the landing put it. */
+  readonly landed?: true;
 }
 
 /** The handoff tool's contract. Orchestration owns this type because only
@@ -93,6 +95,22 @@ async function deliverablePayload(output: CompiledOutput, payload: UnknownRecord
   return await resolveQuotes(output.payloadFields, withoutEmptyOptionals(output.payloadFields, converted).payload, readToolResults);
 }
 
+/** How a handoff looks for the artifacts that it names. The parent and later agents read a file of the work tree on the
+ *  project's computer, and not every file of a work copy lands (PI-CLOUD-011). Any other path stays where the agent works. */
+function artifactPaths(context: HandoffAcceptContext) {
+  const environment = executionEnvironmentOf(context);
+  const copy = context.landed ? environment.workCopy : undefined;
+  /** The files that only the copy has. */
+  const leftInCopy: string[] = [];
+  const pathExists = copy === undefined ? environment.files.pathExists : async (path: string): Promise<boolean> => {
+    if (!copy.holds(await environment.mutationPath(path))) return environment.files.pathExists(path);
+    if (await LOCAL_ENVIRONMENT.files.pathExists(path)) return true;
+    if (await environment.files.pathExists(path)) leftInCopy.push(path);
+    return false;
+  };
+  return { files: { ...environment.files, pathExists }, leftInCopy };
+}
+
 /** The handoff tool of one agent of a workflow, from the agent's compiled
  *  output. A refused submission carries its deliverable payload, so its
  *  owner delivers the repaired work when correction runs out. */
@@ -101,8 +119,11 @@ export function handoffToolSchemaFromOutput(output: CompiledOutput): HandoffTool
     input: output.toolInput,
     async accept(submission, context) {
       const { executionCwd, scratchDir, readCommandEvidence, readToolResults } = context;
-      const accepted = await acceptAgentOutput(output, submission, { ...executionEnvironmentOf(context).files, executionCwd, scratchDir, readCommandEvidence, readToolResults });
-      return accepted.ok || accepted.payload === undefined ? accepted : { ...accepted, payload: await deliverablePayload(output, accepted.payload, readToolResults) };
+      const { files, leftInCopy } = artifactPaths(context);
+      const accepted = await acceptAgentOutput(output, submission, { ...files, executionCwd, scratchDir, readCommandEvidence, readToolResults });
+      if (accepted.ok) return accepted;
+      const recovery = leftInCopy.length === 0 ? accepted.recovery : `These files exist, but they did not land in the project: ${leftInCopy.join(", ")}. A file that the project ignores never lands. Write them to a path that is not ignored, and name that path. ${accepted.recovery}`;
+      return { ...accepted, recovery, ...(accepted.payload === undefined ? {} : { payload: await deliverablePayload(output, accepted.payload, readToolResults) }) };
     },
   };
 }

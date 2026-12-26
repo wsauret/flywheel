@@ -46,6 +46,7 @@ export function buildDurableSubagentCreated(input: DurableSubagentRunCreateInput
       description: input.description,
       ...(input.fork ? { fork: true } : {}),
       ...(input.answerSchema === undefined ? {} : { answerSchema: input.answerSchema }),
+      ...(input.needsThisComputer ? { needsThisComputer: true } : {}),
     },
   })
 }
@@ -75,6 +76,7 @@ export function buildSubagentCompleted(input: SubagentCompletionInput): Subagent
       status: input.status,
       isError: input.isError,
       ...(input.modelFailure ? { modelFailure: true as const } : {}),
+      ...(input.unlanded ? { unlanded: input.unlanded } : {}),
       durationMs: input.durationMs,
       ...(input.totalTokens !== undefined ? { totalTokens: input.totalTokens } : {}),
       ...(input.inputTokens !== undefined ? { inputTokens: input.inputTokens } : {}),

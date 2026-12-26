@@ -304,7 +304,7 @@ describe("workflow VM host", () => {
     })
     expect(await resumed.run()).toMatchObject({ kind: "completed" })
     const resumes = store.events.map((fact) => parseProjectionFact(fact, parseWorkflowSessionFact))
-      .flatMap((fact) => fact.type === "workflow.control.committed" && fact.version === 15 && fact.payload.event.type === "RESUME" ? [fact.payload.event] : [])
+      .flatMap((fact) => fact.type === "workflow.control.committed" && fact.version === 16 && fact.payload.event.type === "RESUME" ? [fact.payload.event] : [])
     expect(resumes).toEqual([expect.objectContaining({ liftBudget: ["invocations"] })])
     const completed = replayWorkflowControl(store.events)
     expect(completed).toMatchObject({ status: "completed", liftedBudgetLimits: ["invocations"] })

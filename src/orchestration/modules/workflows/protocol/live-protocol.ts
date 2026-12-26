@@ -32,8 +32,9 @@ interface WorkflowLiveProtocolProjectionDeps {
 }
 
 /** The live entries of members: the view reads their blocks, their active
- *  clock, and, while an attempt runs, the operations it counted. */
-interface LiveEntries { get(sessionId: string): (Pick<SessionEntry, "outputBlocks" | "runnerState" | "streamPhase" | "accumulatedActiveMs" | "streamingStartedAt"> & { readonly operations?: number | null }) | undefined }
+ *  clock, their environment's wait, and, while an attempt runs, the operations
+ *  it counted. */
+interface LiveEntries { get(sessionId: string): (Pick<SessionEntry, "outputBlocks" | "notices" | "runnerState" | "streamPhase" | "accumulatedActiveMs" | "streamingStartedAt"> & { readonly operations?: number | null }) | undefined }
 
 function countsLive(sessions: LiveEntries | undefined, sessionId: string | undefined): boolean {
   return sessionId !== undefined && typeof sessions?.get(sessionId)?.operations === "number"
@@ -56,13 +57,19 @@ function composeAgent(workflow: Pick<HeldWorkflow, "conversationOf" | "durable" 
   const interruptedAt = live ? live.interruptedAt : prior?.interruptedAt
   const operations = workflow.conversationOf.has(attemptId) ? entry?.operations ?? prior?.operations ?? 0 : undefined
   if (entry) {
-    return agentLive(sessionId, attemptId, operations, entry.outputBlocks(), entryActivity(entry), entryTime(entry), interruptedAt)
+    return { ...agentLive(sessionId, attemptId, operations, entry.outputBlocks(), entryActivity(entry), entryTime(entry), interruptedAt), ...entryWait(entry) }
   }
   return {
     attemptId, sessionId, duration: workflow.recorded.get(sessionId) ?? 0, revision: 0,
     ...(operations === undefined ? {} : { operations }),
     ...(interruptedAt === undefined ? {} : { interruptedAt }),
   }
+}
+
+/** What the environment of a member that a live entry holds waits for, as the session's own notice states it. */
+function entryWait(entry: Pick<SessionEntry, "notices">): Pick<WorkflowAgentLive, "environmentWait"> {
+  const wait = entry.notices.find(({ presentation }) => presentation === "session.environment_wait")
+  return wait === undefined ? {} : { environmentWait: wait.title }
 }
 
 /** The active clock of a member that a live entry holds. */

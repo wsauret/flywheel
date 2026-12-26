@@ -8,7 +8,7 @@ import { AllCandidatesExhaustedError, ContentFilteredError, ContentRefusedError,
 import { classifyProviderFailure, ProviderAttemptFailure, providerRecovery, type ProviderFailure } from "../stream/provider-failure.js"
 import { DegenerateRepetitionError } from "../stream/reasoning-repetition.js"
 import { ThinkingStallError } from "../stream/thinking-stall.js"
-import { HandoffCorrectionExhausted } from "../../handoff-correction-exhausted.js"
+import { HandoffCorrectionExhausted, WorkNotLanded } from "../../handoff-failures.js"
 
 export class ContextOverflow extends Schema.TaggedError<ContextOverflow>()("ContextOverflow", {}) {}
 export class OutputOverflow extends Schema.TaggedError<OutputOverflow>()("OutputOverflow", {}) {}
@@ -85,8 +85,8 @@ export function isAgentRuntimeError<Failure>(err: Failure): err is Failure & Age
 
 /** Maps an error that crossed a provider request onto the typed runtime
  *  channel. A request's catch also sees what the caller's own turn work threw,
- *  and a HandoffCorrectionExhausted from that work is not a request failure:
- *  it is rethrown unchanged, so it never reads as a provider error and never
+ *  and a HandoffCorrectionExhausted or a WorkNotLanded from that work is not a
+ *  request failure: it is rethrown unchanged, so it never reads as a provider error and never
  *  advances failover.
  *
  *  `failure` is the normalized classification of the attempt that raised
@@ -95,7 +95,7 @@ export function isAgentRuntimeError<Failure>(err: Failure): err is Failure & Age
  *  that normalization found in its cause chain. */
 export function fromStreamError(err: unknown, failure: ProviderFailure = err instanceof ProviderAttemptFailure ? err.failure : classifyProviderFailure(err)): AgentRuntimeError {
   if (err instanceof PersistenceWriteRefused) throw err
-  if (err instanceof HandoffCorrectionExhausted) throw err
+  if (err instanceof HandoffCorrectionExhausted || err instanceof WorkNotLanded) throw err
   // Our own tagged runtime errors resurface through provider catch blocks.
   if (isAgentRuntimeError(err)) return err
   if (err instanceof ContextLengthExceededError) return new ContextOverflow()

@@ -84,6 +84,7 @@ export interface ContinuationTarget {
   readonly maxTokens: number
   /** The JSON Schema that the run's answer must match (`agent()`). */
   readonly answerSchema?: unknown
+  readonly needsThisComputer?: true
 }
 
 type ContinueDispatch = (
@@ -145,6 +146,7 @@ export async function resumeSubagentSession(
       statedMaxTurns: resume.run.maxTurns,
       maxTokens: resume.run.maxTokens,
       ...(resume.run.answerSchema === undefined ? {} : { answerSchema: resume.run.answerSchema }),
+      ...(resume.run.needsThisComputer ? { needsThisComputer: true } : {}),
     })
     // A refused dispatch is the answer; reporting "resumed" over it would
     // leave the caller waiting on a child that never started.

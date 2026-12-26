@@ -12,7 +12,7 @@ interface HandoffContent {
   [key: string]: unknown;
 }
 
-interface EngineHandoffContext extends Pick<ToolContext, "spawnOwned" | "openToolState" | "executionEnvironment"> {
+interface EngineHandoffContext extends Pick<ToolContext, "spawnOwned" | "openToolState" | "executionEnvironment" | "landHandoff"> {
   executionCwd: string;
   /** The agent's scratchpad, the only place a `submit: file` output may be. */
   scratchDir?: string;
@@ -28,8 +28,7 @@ interface EngineHandoffContext extends Pick<ToolContext, "spawnOwned" | "openToo
   };
 }
 
-interface EngineHandoffResult extends Pick<ToolResult, "reserveToolState"> {
-  content: string;
+interface EngineHandoffResult extends Pick<ToolResult, "reserveToolState" | "content"> {
   outcome: ToolOutcome;
   terminate?: boolean;
   details?: unknown;
@@ -222,6 +221,9 @@ export function createHandoffToolCore<Context extends EngineHandoffContext>(
         return { content: options.noHandoffMessage, outcome: "error" };
       }
       const handoff = context.handoff;
+      // First, because the output checks read the landed files.
+      const refused = context.landHandoff && await context.landHandoff(context.signal);
+      if (refused) return refused;
 
       // One refusal names every problem, so the agent fixes them all in one
       // turn: collapsed markup that the split found ambiguous (prepareAdmission
@@ -248,6 +250,7 @@ export function createHandoffToolCore<Context extends EngineHandoffContext>(
         const accepted = await schema.accept(input, {
           executionCwd: context.executionCwd,
           ...(context.executionEnvironment ? { executionEnvironment: context.executionEnvironment } : {}),
+          ...(context.landHandoff ? { landed: true } : {}),
           ...(context.spawnOwned ? { spawnOwned: context.spawnOwned } : {}),
           ...(context.signal ? { signal: context.signal } : {}),
           ...(context.scratchDir ? { scratchDir: context.scratchDir } : {}),

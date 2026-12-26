@@ -2,6 +2,7 @@ import { CorruptEventRowError, type AsyncEventStateReadSurface } from "../../../
 import { Log } from "../../../../infra/diagnostics/log.js"
 import { createReadQueue } from "../../../../infra/substrate/projection/read-queue.js"
 import { memoizeSuccess } from "../../../../infra/async/success-memo.js"
+import { unlandedFailureDisplay } from "../../../../infra/substrate/file-mutations/unlanded-work.js"
 import { formatAgentFailureDisplay } from "../../../../infra/substrate/output/output-formatter.js"
 import { agentResultSummary } from "../../../../infra/substrate/output/projector/structured-event-tool-results.js"
 import type { ToolHistorySummary, SessionToolSummaryReader, SessionToolSummarySnapshot } from "../../../module-contract/module-seams.js"
@@ -398,7 +399,7 @@ function summarizeRun(
     case "stopped":
       return { ...base, status: run.status }
     case "failed":
-      return { ...base, status: "error", failure: formatAgentFailureDisplay(run.result ?? run.resultPreview ?? "Subagent failed") }
+      return { ...base, status: "error", failure: run.unlanded ? unlandedFailureDisplay(run.unlanded) : formatAgentFailureDisplay(run.result ?? run.resultPreview ?? "Subagent failed") }
     case "paused": {
       if (!run.pausedBy) throw new Error(`Paused subagent run ${run.childRunId} does not record who paused it`)
       // The child's own last turn end names who interrupted it last: a

@@ -25,7 +25,7 @@ function driver(control: ReturnType<typeof runningControl>) {
       facts.push(...pending.facts);
       state = acknowledge(result).state;
       expect(replayWorkflowControl(facts)).toEqual(state.context.committed);
-      expect(pending.facts.at(-1)?.version).toBe(15);
+      expect(pending.facts.at(-1)?.version).toBe(16);
       return state.context.committed;
     },
   };

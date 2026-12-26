@@ -1,8 +1,20 @@
 import type { AsyncEventStateReadSurface } from "../../../infra/substrate/store/event-store-types.js"
+import { isRecord, type UnknownRecord } from "../../../infra/guards/record.js"
+import { currentToolState } from "../../session/conversation/conversation-projection.js"
 import type { ConversationTreeWriterController } from "../../chat/tree-writer.js"
 import { readChatTurnEndEvidence } from "../../session/control/chat-session-run-evidence.js"
 import { AssistantPrefillSessionContextError } from "../../session/conversation/tree/conversation-tree-context.js"
 import { CONTINUATION_MESSAGES } from "../../session/conversation/turn-end-record.js"
+
+/** The handoff that the attempt `attemptId` saved in its conversation before its runtime ended, or undefined. Throws for
+ *  one that it cannot read. */
+export async function savedAgentHandoff(tree: Parameters<typeof currentToolState>[0], attemptId: string): Promise<UnknownRecord | undefined> {
+  const saved = (await currentToolState(tree, "handoff")).find(([id]) => id === attemptId)
+  if (!saved) return undefined
+  const handoff: unknown = JSON.parse(saved[1])
+  if (!isRecord(handoff)) throw new Error("The workflow agent's saved handoff is unreadable")
+  return handoff
+}
 
 type AgentContext = Awaited<ReturnType<ConversationTreeWriterController["buildContext"]>>
 

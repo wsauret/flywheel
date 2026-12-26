@@ -10,6 +10,9 @@ import { createSqliteEventStore } from "../../../../../src/infra/substrate/store
 import { composeFirstPartyModules } from "../../../../../src/orchestration/module-contract/module-composition.js"
 import { createSessionToolSummaryReader } from "../../../../../src/orchestration/session/runtime-facts/module-tool-history.js"
 import { subagentsModule } from "../../../../../src/orchestration/modules/subagents.js"
+import { publishLiveParentResult } from "../../../../../src/orchestration/modules/subagents/execution/parent-delivery.js"
+import { OutputProjector } from "../../../../../src/infra/substrate/output/projector/output-projector.js"
+import { RuntimeEventProjector } from "../../../../../src/infra/substrate/output/projector/runtime-event-projector.js"
 import { TreeBlockProjection } from "../../../../../src/orchestration/session/conversation/transcript/conversation-block-projection.js"
 import type { MessageEntry } from "../../../../../src/orchestration/session/conversation/conversation-entry-types.js"
 import { entriesVisited } from "../../../../helpers/entries-visited.js"
@@ -106,6 +109,26 @@ test.each([
   const summary = (await summaryReader().replay()).summaries.get("child")
   expect(summary).toMatchObject({ status: expected, ownsSettlement })
   if (status === "failed") expect(summary).toMatchObject({ failure: { message: "Provider refused" } })
+})
+
+test.each([
+  ["with a kept copy", { reason: "src/a.ts still conflicts.", files: ["src/a.ts", "src/b.ts"], kept: "refs/kept/1" }, "src/a.ts still conflicts.\nFlywheel kept the changes as refs/kept/1.\nFiles: src/a.ts, src/b.ts."],
+  ["with nothing kept", { reason: "The machine ended before a capture", files: [] }, "The machine ended before a capture."],
+] as const)("the live and the replayed row of a run whose work did not land state the same evidence, %s", async (_name, unlanded, detail) => {
+  const content = "Subagent 'explorer' (Read history) failed, because its work is not in the project."
+  created()
+  settleChild({ status: "failed", isError: true, content, unlanded })
+  const replayed = (await summaryReader().replay()).summaries.get("child")
+
+  const output = new OutputProjector({ executionCwd: directory, onChange: () => {} })
+  const events = new RuntimeEventProjector(output)
+  output.apply({ type: "tool-use", toolUseId: "child", name: "subagent", input: { persona: "explorer", description: "Read history" }, timestamp: 9 })
+  publishLiveParentResult((event) => { events.dispatch(event, 10) }, "child", { status: "failed", content, unlanded })
+  const live = output.getBlocks().find((block) => block.kind === "agentGroup")
+
+  const failure = { title: "Subagent failed", message: "The file changes did not reach the project", guidance: "Send a message to retry.", detail }
+  expect(replayed).toMatchObject({ status: "error", failure })
+  expect(live).toMatchObject({ status: "error", failure })
 })
 
 test("a replay reads no child's history, and each measured child's history is read once per reader", async () => {
