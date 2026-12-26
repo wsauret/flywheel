@@ -1,0 +1,84 @@
+src/cli/events/event-search-format.ts
+  h_4b47e9e4a8b456 117-118,323-327
+src/infra/diagnostics/diagnostics-registry.ts
+  h_4b47e9e4a8b456 211-214
+src/infra/owned-command.ts
+  h_4b47e9e4a8b456 39-40,183-184
+src/infra/platform/files/descriptor-directory/descriptor-directory-contract.ts
+  h_4b47e9e4a8b456 35-37,66-68,72-73,143
+src/infra/platform/files/descriptor-directory/descriptor-directory-posix-write.ts
+  h_4b47e9e4a8b456 1-20
+src/infra/platform/files/descriptor-directory/descriptor-directory-posix.ts
+  h_4b47e9e4a8b456 6,12,15,270-287,323,325-326,330-332,346-369,471
+src/infra/platform/files/descriptor-directory/descriptor-directory-win32.ts
+  h_4b47e9e4a8b456 217-220
+src/infra/platform/files/descriptor-directory/edit-publication.ts
+  h_4b47e9e4a8b456 73-74
+src/infra/substrate/store/fact-retention-registry.ts
+  h_4b47e9e4a8b456 106
+src/infra/substrate/store/sqlite-event-store-core.ts
+  h_4b47e9e4a8b456 170,342
+src/orchestration/agent-runtime/tools/bash/git/git-excludes-file.ts
+  h_4b47e9e4a8b456 1-12
+src/orchestration/agent-runtime/tools/bash/private-copy/bash-copy-rebase.ts
+  h_4b47e9e4a8b456 23,39,58
+src/orchestration/agent-runtime/tools/bash/private-copy/bash-private-copy-tree.ts
+  h_4b47e9e4a8b456 27-28,102-103,423
+src/orchestration/agent-runtime/tools/bash/private-copy/bash-private-copy.ts
+  h_4b47e9e4a8b456 17,473,478
+src/orchestration/agent-runtime/tools/bash/private-copy/bash-project-mutation.ts
+  h_4b47e9e4a8b456 16,28-29,39,404,406,416-420,425,452,479
+src/orchestration/agent-runtime/tools/file-edits/file-edit-operation.ts
+  h_4b47e9e4a8b456 56-59,279-284
+src/orchestration/agent-runtime/tools/file-edits/file-state.ts
+  h_4b47e9e4a8b456 1,6-8,12,14,20,31
+src/orchestration/agent-runtime/tools/file-edits/project-changes.ts
+  h_4b47e9e4a8b456 1-170
+src/orchestration/agent-runtime/tools/file-edits/retained-file-edit-host.ts
+  h_4b47e9e4a8b456 2-3,75-80,82-83,185-191,215
+src/orchestration/modules/cloud-machines/landing/git-answers.ts
+  h_4b47e9e4a8b456 1-163
+src/orchestration/modules/cloud-machines/landing/home-publication.ts
+  h_4b47e9e4a8b456 1-207
+src/orchestration/modules/cloud-machines/landing/landing-record.ts
+  h_4b47e9e4a8b456 1-106
+src/orchestration/modules/cloud-machines/landing/private-repository.ts
+  h_4b47e9e4a8b456 1-427
+src/orchestration/modules/cloud-machines/landing/work-landings.ts
+  h_4b47e9e4a8b456 1-482
+src/orchestration/session/file-mutations/file-mutation-access.ts
+  h_4b47e9e4a8b456 11-12,14
+src/orchestration/session/file-mutations/file-mutation-facts.ts
+  h_4b47e9e4a8b456 3,121-143,150
+src/orchestration/session/history/bounded-evidence.ts
+  h_4b47e9e4a8b456 13-14,24
+src/orchestration/session/metadata/catalog/session-file-edits.ts
+  h_4b47e9e4a8b456 7,15-30,39-41,54,59,64,76-80,82,89-130,179-185,245-246,257-258
+src/orchestration/workflow-host/attempt/artifact-context.ts
+  h_4b47e9e4a8b456 16,53-56,122-124,126-129,138,140-141,172,190-209,215-218,240-243,246-249,255,258-259,283,380-381,432
+tests/integration/orchestration/modules/cloud-machines/landing/_landing-harness.ts
+  h_4b47e9e4a8b456 1-187
+tests/integration/orchestration/modules/cloud-machines/landing/private-repository.test.ts
+  h_4b47e9e4a8b456 1-138
+tests/integration/orchestration/modules/cloud-machines/landing/work-landings.test.ts
+  h_4b47e9e4a8b456 1-663
+tests/unit/orchestration/agent-runtime/tools/file-edits/project-changes.test.ts
+  h_4b47e9e4a8b456 1-102
+tests/unit/orchestration/session/metadata/catalog/session-file-edits.test.ts
+  h_4b47e9e4a8b456 5,101-122
+tests/unit/orchestration/workflow-host/attempt/artifact-context.test.ts
+  h_4b47e9e4a8b456 9,235-307
+tests/unit/orchestration/workflow-host/attempt/command-evidence.test.ts
+  h_4b47e9e4a8b456 8-9,56-59,181-186
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "d6836c23e203c284fde8c7428705dedaf56897cb",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
