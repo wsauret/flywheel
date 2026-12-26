@@ -1,0 +1,78 @@
+src/orchestration/app-service/mutations/chat-mutations.ts
+  h_4b47e9e4a8b456 89-90
+src/orchestration/app-service/supervisor/actor/session-runtime-actor.ts
+  h_4b47e9e4a8b456 726
+src/orchestration/app-service/supervisor/runtime-supervisor-types.ts
+  h_4b47e9e4a8b456 223-225
+src/orchestration/app-service/supervisor/runtime-supervisor.ts
+  h_4b47e9e4a8b456 317,323-326,330-332,336,338-339
+src/orchestration/chat/host-ports.ts
+  h_4b47e9e4a8b456 104
+src/orchestration/chat/runner-types.ts
+  h_4b47e9e4a8b456 106-108
+src/orchestration/chat/session.ts
+  h_4b47e9e4a8b456 292
+src/orchestration/modules/subagents/execution/child-execution.ts
+  h_4b47e9e4a8b456 250
+src/orchestration/session/control/background-work/background-work.ts
+  h_4b47e9e4a8b456 197-200,647
+src/orchestration/session/control/live-session-control.ts
+  h_4b47e9e4a8b456 28-30,79-81
+src/orchestration/workflow-host/execution/agent-callback.ts
+  h_4b47e9e4a8b456 632
+src/tui/hooks/sessions/create-session-process-controls.ts
+  h_4b47e9e4a8b456 29,33,36,44-46,48-49
+tests/fixtures/runtime-supervisor-fixtures.ts
+  h_4b47e9e4a8b456 252
+tests/helpers/live-child-run.ts
+  h_4b47e9e4a8b456 25
+tests/unit/orchestration/agent-runtime/loop/agent-loop-turn-hop.test.ts
+  h_4b47e9e4a8b456 329
+tests/unit/orchestration/app-service/_frontend-projection-fixtures.ts
+  h_4b47e9e4a8b456 143
+tests/unit/orchestration/app-service/projections/catalog/status-projection-interrupt.test.ts
+  h_4b47e9e4a8b456 59
+tests/unit/orchestration/app-service/runtime-supervisor-immediacy.test.ts
+  h_4b47e9e4a8b456 115,164
+tests/unit/orchestration/app-service/runtime-supervisor-settlement.test.ts
+  h_4b47e9e4a8b456 88,92,94,104
+tests/unit/orchestration/app-service/runtime-supervisor-workflow-stop.test.ts
+  h_4b47e9e4a8b456 257
+tests/unit/orchestration/chat/chat-controls.test.ts
+  h_4b47e9e4a8b456 81
+tests/unit/orchestration/headless-chat.test.ts
+  h_4b47e9e4a8b456 172
+tests/unit/orchestration/modules/subagents/subagent-command-stop.test.ts
+  h_4b47e9e4a8b456 1-106
+tests/unit/orchestration/modules/subagents/subagent-session-send.test.ts
+  h_4b47e9e4a8b456 85
+tests/unit/orchestration/modules/workflows/protocol/live-protocol.test.ts
+  h_4b47e9e4a8b456 488
+tests/unit/orchestration/session-store/session-store.test.ts
+  h_4b47e9e4a8b456 28
+tests/unit/orchestration/session/child-reconciliation-work-count.test.ts
+  h_4b47e9e4a8b456 62
+tests/unit/orchestration/session/control/background-work/background-task-registry.test.ts
+  h_4b47e9e4a8b456 50,229,235
+tests/unit/orchestration/session/control/messaging/reply-waits.test.ts
+  h_4b47e9e4a8b456 223,265,290,306,614
+tests/unit/orchestration/session/reply-wait-parks.test.ts
+  h_4b47e9e4a8b456 20
+tests/unit/orchestration/session/subagent-completion-single-delivery.test.ts
+  h_4b47e9e4a8b456 195,198
+tests/unit/tui/hooks/sessions/create-session-process-controls.test.ts
+  h_4b47e9e4a8b456 65-77
+tests/unit/tui/hooks/state/shell-state-harness.ts
+  h_4b47e9e4a8b456 110
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "af16f3383786a31d81702abc21c7378452a728f6",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
