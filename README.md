@@ -1,14 +1,10 @@
 # Flywheel
 
-**Your subscriptions. One coding team.**
+Run a team of coding agents on your subscriptions.
 
-Give Flywheel a goal and a few constraints. Its team of agents keeps planning brief. Agents run small experiments in parallel on your code, then use the results to decide what to build next.
+[Flywheel](https://flywl.sh/) is an open-source coding agent. Give it a goal and a few constraints. Planning stays brief: its agents run small experiments on your code in parallel, check each other's findings, and use the results to decide what to build.
 
-Flywheel is an open-source coding agent that puts the subscriptions you already have to work together. Follow the same session in your terminal, browser, VS Code, or on your phone.
-
-In our [published comparison with Claude Code workflows](bench/findings/workflow-audit-results.md#2026-10-23-parity-run), Flywheel won twice as many blinded comparisons as it lost at **30% lower estimated API cost**.
-
-[Install](#install) · [Remote setup](#run-flywheel-on-another-machine) · [CI and headless](#ci-and-headless) · [Safety](#safety) · [Privacy](#privacy) · [Website](https://flywl.sh/)
+In our [October 2026 comparison](bench/findings/workflow-audit-results.md#2026-10-23-parity-run) against Claude Code with Ultracode, Flywheel had **30% lower estimated API cost** and **22 wins, 11 losses, and 11 ties** in blinded judging. Standalone subagents were off in Flywheel. While tuning Flywheel, we repeatedly saw estimated costs 20 to 30% below Claude Code's.
 
 ## Install
 
@@ -24,107 +20,114 @@ Windows (PowerShell):
 irm https://github.com/wsauret/flywheel/releases/latest/download/install.ps1 | iex
 ```
 
-Run `flywheel` in your project and sign in if prompted. The release includes the Claude engine. You do not need a separate Bun, Node, or Claude installation. On Alpine Linux, run `apk add libstdc++ curl` before you install.
+Run `flywheel` in your project and sign in if prompted. The release includes the Claude engine and needs no separate Bun, Node, or Claude installation. On Alpine Linux, run `apk add libstdc++ curl` before you install.
 
 ## Why Flywheel
 
-- [Test ideas side by side](#less-planning-more-experiments). Agents compare approaches on your code before building the change.
-- [Keep your model when an account hits its limit](#use-your-included-quota-first). Flywheel tries your other eligible accounts before spending extra.
-- [Close the terminal without stopping the job](#unattended-work-and-recovery). If quota runs out overnight, work can resume when it resets.
-- [Recall a decision weeks later](#recall-exact-details-weeks-later). Ask why you ruled out an approach, even in another chat.
-- [Choose a model for each role](#model-selection-by-role). Use a fast model to explore and a stronger one to review.
-- [Follow one session across devices](#one-live-session-on-every-screen). Start in the terminal and answer questions from your phone.
+- [Test several ideas in parallel before you build](#parallel-experiments)
+- [Continue on another account when one reaches its limit](#subscriptions-and-quota)
+- [Close the terminal while the work continues](#unattended-work-and-recovery)
+- [Ask about decisions from earlier chats](#search-earlier-chats)
+- [Choose a model for each role](#models-by-role)
+- [Use the same chat on every device](#browser-phone-and-vs-code)
 
-## Less planning. More experiments.
+## Parallel experiments
 
-> Add CSV export for filtered orders. Keep the public API unchanged. Show that the export respects permissions and matches the filters on screen.
+Agents try different approaches on your code at the same time, and the results decide what gets built. For example, two agents can each write a query for a CSV export and run it on the same orders. If one query returns an order that the user cannot access, the team builds on the other.
 
-Two agents try different queries in parallel on the same set of orders. One reuses the query behind the page. The other writes a query just for the export.
+Open the workflow card to see what each agent tried and how it verified the result.
 
-Suppose the first query returns the two orders on screen. The second also returns a third order from a store the user cannot access. That experiment settles the choice before anyone builds the export. The team reuses the page's query, then checks the finished CSV against the filters and permissions you specified.
+<p align="center"><img src="website/public/media/hero.png" alt="A chat in Flywheel's terminal with five reviewers working in parallel" width="92%"></p>
 
-Your goals and constraints stay with the team through implementation and review. Open the workflow card to see what each agent tried and how they verified the result.
+Set **Workflows** to **On**, **Off**, or **Ask**, which lets you approve each team before it starts. You can interrupt or resume individual agents in the terminal. Limits on time, attempts, or reported tokens stop new attempts from starting.
 
-<p align="center"><img src="website/public/media/hero.png" alt="Flywheel's terminal showing five reviewers working in parallel" width="92%"></p>
+**Persistent mode** defaults to **Auto**. Use `/persistent on` to ask for deeper verification. It does not change your model, effort, or approvals.
 
-- **Choose when to use a team.** Set Workflows to **On**, **Ask**, or **Off**. Interrupt or resume individual agents in the terminal. Limits on time, attempts, or reported tokens stop new attempts from starting.
-- **Choose how far to check.** Persistent mode defaults to **Auto**. Use `/persistent on` to ask for deeper verification, such as comparing the exported rows with the filtered list in the browser. It does not change your model, effort, or approvals.
+## Subscriptions and quota
 
-**How the workflows compared.** While tuning Flywheel, we repeatedly saw estimated costs 20–30% below Claude Code's. In the [October 2026 comparison](bench/findings/workflow-audit-results.md#2026-10-23-parity-run), we ran 11 tasks four times each against Claude Code 2.1.310 with Ultracode. Both used Sonnet 5.5 for the main chat and workflow agents. With standalone subagents disabled in Flywheel, estimated cost at API rates was **30% lower** and average time was **5% shorter**. In blinded judging, Flywheel won 22, lost 11, and tied 11.
+Connect paid accounts for **Claude, ChatGPT, GitHub Copilot, SuperGrok, OpenCode Go, or OMP Pass**. When one account reaches its limit, Flywheel continues the same turn on your next eligible account for the same model. It tries these accounts before it spends money on extra usage. When providers report reset times, it prefers the account whose included quota expires soonest.
 
-## Use your included quota first
-
-Connect paid accounts for **Claude, ChatGPT, GitHub Copilot, SuperGrok, OpenCode Go, or OMP Pass**. Flywheel tries your other eligible accounts before it spends money on extra usage. For example, if two Claude accounts can serve the same model, Flywheel can keep the turn going on the second when the first hits its cap. You never retry by hand.
-
-- **Use quota before it expires.** When the provider reports reset times, Flywheel prefers the account whose included quota expires soonest.
-- **Decide what to pay for.** Subscription overage starts off. Approve prepaid or automatic billing per account and mode in Provider Settings. Authorized paid routes and configured API keys can serve when included quota cannot. On OpenRouter and OpenCode Go, you can also prefer eligible free routes where available.
-- **Know what is left.** `/usage` shows reported allowances, reset times, and usage history. It separates estimated spend from included subscription value. Set alerts per profile. The Copilot monthly cap checks provider-reported pooled included credits, not Flywheel-only consumption or paid usage.
-
-For interactive Claude sign-in, Anthropic's Claude engine handles the login and keeps the token. To use Google Antigravity for Gemini, enable the separate route in Settings and confirm the warning. It uses Google's own sign-in and does not rotate between Antigravity accounts.
+- **Paid usage:** Subscription overage starts off. Approve prepaid or automatic billing per account and mode in Provider Settings. Authorized paid routes and configured API keys can serve when included quota cannot. On OpenRouter and OpenCode Go, you can also prefer eligible free routes where available.
+- **Usage and alerts:** `/usage` shows reported allowances, reset times, and usage history. It separates estimated spend from included subscription value. Set alerts per profile. The Copilot monthly cap checks provider-reported pooled included credits, not Flywheel-only consumption or paid usage.
+- **Claude sign-in:** For interactive sign-in, Anthropic's Claude engine handles the login and keeps the token.
+- **Google Antigravity:** To use Antigravity for Gemini, enable the separate route in Settings and confirm the warning. It uses Google's own sign-in and does not rotate between Antigravity accounts.
 
 ## Unattended work and recovery
 
-Run the work on your machine or a server. You can close the terminal without stopping the job. Choose **Interrupt** to pause a turn or **Close chat** to close the chat. If Flywheel crashes or restarts, running work resumes on its own.
+Work continues on your machine or server after you close the terminal. Choose **Interrupt** to pause a turn or **Close chat** to close the chat. If Flywheel crashes or restarts, running work resumes on its own. During a planned update, Flywheel hands running commands and turns to the new release.
 
-If every eligible account runs out of quota, your chat can wait for the reset and continue automatically. During a planned update, Flywheel hands running commands and turns to the new release.
+If every eligible account runs out of quota, the chat can wait for the reset and continue on its own.
 
-## Recall exact details weeks later
+## Search earlier chats
 
-Ask the main chat, “What was the exact error we hit last month, and why did we change the plan?” It can check the original messages and tool results, including those in earlier chats in the same project. You do not need to keep the entire transcript in the model's context.
+Ask the main chat, “What was the exact error we hit last month, and why did we change the plan?” It can search the original messages and tool results of every chat in the project.
 
-Before planned compaction, the agent saves the goal, decisions, and next steps in a checkpoint. That tells it where to resume. For details, it searches the original transcript. [You Don't Need Long Context, You Need the Record](https://arxiv.org/abs/2611.39334) studies how transcript search helps coding agents recover details that summaries leave out.
+Before planned compaction, the agent saves the goal, decisions, and next steps in a checkpoint, and it searches the original transcript for details. The paper [You Don't Need Long Context, You Need the Record](https://arxiv.org/abs/2611.39334) studies this approach.
 
-- **Search yourself.** In the terminal, `/find` searches the open transcript and `Ctrl+S` finds earlier chats by content. In the web client, use Find > **All chats**.
-- **Explore an alternative.** Ask a side question with `/btw` without interrupting the job, or use `/fork` to branch the conversation. Use `/compact` to make room now.
-- **Coordinate chats.** One chat can ask another about its work or send instructions to a running workflow. You can see the messages in both transcripts.
+- **Search:** In the terminal, `/find` searches the open transcript and `Ctrl+S` finds earlier chats by content. In the web client, use Find > **All chats**.
+- **Side questions and branches:** `/btw` asks a side question without interrupting the job. `/fork` branches the conversation. `/compact` makes room in the context now.
+- **Messages between chats:** One chat can ask another about its work or send instructions to a running workflow. You can see the messages in both transcripts.
 
-## Model selection by role
+## Models by role
 
-Use `/model` to see eligible providers, known prices, and supported effort. Set a model and effort for each role, or override them for a workflow or an individual agent. You can also switch models mid-chat without starting the conversation again.
+Use `/model` to see eligible providers, known prices, and supported effort. Set a model and effort for each role, such as a fast model to explore and a stronger one to review. You can override them for a workflow or an individual agent, and switch a chat's model without starting the conversation again.
 
-## One live session on every screen
+## Browser, phone, and VS Code
 
 <p align="center">
-  <img src="website/public/media/web.webp" alt="The Flywheel browser client showing a branch review with agents at work" width="71%">
+  <img src="website/public/media/web.webp" alt="A chat in the Flywheel browser client showing a branch review with agents at work" width="71%">
   <img src="website/public/media/phone.webp" alt="The Flywheel phone client showing the same chat at the same moment" width="20.4%">
 </p>
 
-Start in the terminal, check a review in the browser, and answer a question from your phone.
+- **Local browser:** Run `flywheel web` in your project. In the browser that it opened, [remote.flywl.sh/local](https://remote.flywl.sh/local) opens the known projects on that machine again while the service runs.
+- **Phone or another browser:** In Flywheel, run `/remote` and scan the QR code or open the pairing link. The phone can wake a known project or clone a repository using the machine's Git access. Add the app to your Home Screen to retain pairing. Use `flywheel remote devices` to list or revoke paired devices.
+- **Relay:** The hosted relay carries end-to-end encrypted chats, sees routing data, and delivers the phone's client files. Read the [relay privacy details](docs/privacy.md#remote-access) or [run your own relay](relay/README.md#self-hosting-the-relay).
+- **VS Code:** Install the [Flywheel extension](https://marketplace.visualstudio.com/items?itemName=flywheel-core-team.flywheel) to use the same workspace chats and send an error from the lightbulb menu. Opt in to installation on SSH hosts through Microsoft Remote - SSH.
 
-- **Local browser.** Run `flywheel web` in your project. In the browser that it opened, [remote.flywl.sh/local](https://remote.flywl.sh/local) opens the known projects on that machine again while the service runs.
-- **Phone or another browser.** In Flywheel, run `/remote` and scan the QR code or open the pairing link. No Flywheel account is needed. The phone can wake a known project or clone a repository using the machine's Git access. Add the app to your Home Screen to retain pairing. Use `flywheel remote devices` to list or revoke paired devices.
-- **Relay.** The hosted relay carries end-to-end encrypted chats, sees routing data, and delivers the phone's client files. Read the [relay privacy details](docs/privacy.md#remote-access) or [run your own relay](relay/README.md#self-hosting-the-relay).
-- **VS Code.** Install the [Flywheel extension](https://marketplace.visualstudio.com/items?itemName=flywheel-core-team.flywheel) to use the same workspace chats and send an error from the lightbulb menu. Opt in to installation on SSH hosts through Microsoft Remote - SSH.
+**Needs you** lists the chats with an open question and the chats that finished or failed since you last looked. Phone push is optional and needs permission. On iOS, add the app to the Home Screen first. The separate project **Notifications** list keeps notices for 48 hours.
 
-Use **Needs you** to find open questions and unread stops. Phone push is optional and needs permission. On iOS, add the app to the Home Screen first. The separate project **Notifications** list keeps notices for 48 hours.
+## Memory and skills
 
-## Teach it how you work
+Tell Flywheel which checks your project needs before a release. It can remember them across chats and save a repeatable procedure as a skill you can read and edit.
 
-Tell Flywheel which checks your project needs before a release. It can remember the preference across chats and save a repeatable procedure as a skill you can read and edit. Run `/learn` to review a chat for lessons, `/memory history` to inspect saved changes, or `flywheel skills why <name>` to trace a skill's use. You can turn Learning off and still search earlier chats with Recall.
+- `/learn` reviews a chat for lessons.
+- `/memory history` shows saved changes.
+- `flywheel skills why <name>` traces a skill's use.
+
+You can turn Learning off and still search earlier chats with Recall.
 
 ## Run Flywheel on another machine
 
-Set up a cloud server or a desktop at home, then open its projects from your computer.
+Use a cloud server or a desktop at home, and open its projects from your computer.
 
 1. Run `flywheel remote machines setup` on your computer.
 2. Paste the SSH command you use to connect, such as `ssh ubuntu@203.0.113.7`.
 3. Press Enter to clone your local environment, or type `f` to start fresh.
 
-**Clone** makes the machine work like your computer. Choose a project, read the list of what setup sends, and press Enter to start. Approve the sign-ins in your browser, and the rest needs no one. The machine gets the project with its uncommitted files, branches, and stashes, all of its chats, the auth profiles they use, your settings, skills, and memory, and the project's private files, each shown by path first. Sign-in tokens never leave your computer. Chats that were working wait on the machine until you resume them. If the upload stops, run setup again to continue it.
+**Clone** asks you to choose a project and shows what setup sends. Press Enter to start, then approve the sign-ins in your browser. The rest needs no input. The machine gets:
+
+- the project with its uncommitted files, branches, and stashes
+- all of the project's chats and the auth profiles they use
+- your settings, skills, and memory
+- the project's private files, each shown by path first
+
+Sign-in tokens never leave your computer. Chats that were working wait on the machine until you resume them. If the upload stops, run setup again to continue it.
 
 **Start fresh** sends nothing from your computer. Setup signs the machine in to GitHub, clones the repository you name, and installs its tools.
 
 Setup installs the release you are running if needed. If you run a source or local build, Flywheel must already be installed on the other machine. Existing files on the machine stay as they are. Without SSH, use the link from `flywheel remote pair` on the other machine and start fresh.
 
-For scripts, supply SSH access that does not prompt. `--clone` names the project, and `--copy-env` allows the private files. For a fresh start, use `--repository`. Run `flywheel --remote` to open a project from a paired terminal. Run `flywheel remote machines setup --help` for all options.
+For scripts, supply SSH access that does not prompt. `--clone` names the project, and `--copy-env` allows the private files. For a fresh start, use `--repository`. `flywheel remote machines setup --help` lists all options.
 
 ```bash
 flywheel remote machines setup --clone my-app --copy-env --no-open ssh -i ~/keys/new.pem ubuntu@203.0.113.7
 ```
 
+Run `flywheel --remote` to open a project from a paired terminal.
+
 ## CI and headless
 
-Run a direct task in your project without opening the terminal UI. Add `--jsonl` for versioned progress and result records on standard output.
+Run one task in your project without opening the terminal interface. Add `--jsonl` for versioned progress and result records on standard output.
 
 ```bash
 flywheel --headless --task 'Summarize the changes in this branch' --jsonl
@@ -132,16 +135,24 @@ flywheel --headless --task 'Summarize the changes in this branch' --jsonl
 
 For an editor or automation client that speaks Agent Client Protocol, run `flywheel --headless` without `--task`. Add `--unattended` for one ACP prompt without interactive questions or waits for spent quota. `flywheel --help` lists the model, profile, deadline, and tool options.
 
-## Make it your own
+## Profiles, tools, and themes
 
-- **Separate work from personal projects.** Use separate accounts, model choices, and spend permissions in Work and Personal profiles. Bind each project to a private default. Use `/profile` to switch a chat or change the default for new chats.
-- **Bring your tools.** Import your MCP servers with `flywheel mcp import .mcp.json`, and sign in to servers that require OAuth. Optional claude.ai connectors can serve models from other providers. Disable optional capabilities in Settings without losing their history.
-- **Try the agent without switching.** The [latest release](https://github.com/wsauret/flywheel/releases/latest) includes a separate package for Claude Code with the chat agent, specialist agents, and skills, not the full Flywheel runtime.
-- **Make the terminal yours.** Switch among about 40 bundled themes without a restart. Run `flywheel font install` for Monaspace Argon, then select it in your terminal settings. `Ctrl+N` opens another chat tab, and `/stats` compares measured streaming speed by model and effort for the current chat and its agents.
+- **Profiles:** Give Work and Personal profiles their own accounts, model choices, and spend permissions. Bind each project to a private default. Use `/profile` to switch a chat or change the default for new chats.
+- **MCP servers and connectors:** Import your MCP servers with `flywheel mcp import .mcp.json`, and sign in to servers that require OAuth. Optional claude.ai connectors can serve models from other providers.
+- **Optional capabilities:** Disable them in Settings without losing their history.
+- **Claude Code package:** The [latest release](https://github.com/wsauret/flywheel/releases/latest) includes a separate package for Claude Code with the chat agent, specialist agents, and skills, not the full Flywheel runtime.
+- **Themes and font:** Switch among about 40 bundled themes without a restart. Run `flywheel font install` for Monaspace Argon, then select it in your terminal settings.
+- **Tabs and speed:** `Ctrl+N` opens another chat tab. `/stats` compares measured streaming speed by model and effort for the current chat and its agents.
 
 ## Status and requirements
 
-Flywheel is early software (0.x). Interfaces, commands, and settings can still change between releases. Flywheel has no model service of its own. Use a supported subscription, an API key for Anthropic, OpenAI, Google, Vertex AI express, DeepSeek, OpenRouter, or a compatible endpoint, or a local OpenAI-compatible server that does not require a key.
+Flywheel is early software (0.x). Interfaces, commands, and settings can still change between releases.
+
+Flywheel has no model service of its own. Use one of these:
+
+- a supported subscription
+- an API key for Anthropic, OpenAI, Google, Vertex AI express, DeepSeek, OpenRouter, or a compatible endpoint
+- a local OpenAI-compatible server that does not require a key
 
 ## Platforms
 

@@ -23,7 +23,6 @@ describe("built site output", () => {
       "blocked", "profiles", "themes", "get-started",
     ]);
     const chapters = [...html.matchAll(/\shref="#([^"]+)"/g)].map((match) => match[1]);
-    expect(chapters).toContain("remote-setup");
     expect(ids).toEqual(expect.arrayContaining(chapters));
     expect(html).toContain('<link rel="canonical" href="https://flywl.sh/">');
     expect(html).toMatch(/<meta property="og:title" content="[^"]+">/);
@@ -49,9 +48,7 @@ describe("built site output", () => {
     expect(summary).toContain("22 wins, 11 losses, and 11 ties");
     expect(summary).toContain("blinded judging");
     expect(summary).toContain("with standalone subagents off");
-    const comparator = html.match(/>Flywheel vs\. ([^,<]+),/)?.[1];
-    expect(comparator).toBeDefined();
-    expect(summary).toContain(`than ${comparator}`);
+    expect(summary).toContain("than Claude Code with Ultracode");
     expect(summary).toContain('href="https://github.com/wsauret/flywheel/blob/main/bench/findings/workflow-audit-results.md#2026-10-23-parity-run"');
     expect(hero.indexOf(summary)).toBeLessThan(hero.indexOf('id="install"'));
   });
@@ -82,8 +79,9 @@ describe("built site output", () => {
   });
 
   test("renders both install commands without hidden tab panels before JavaScript runs", () => {
-    expect(html).toContain("curl -fsSL https://github.com/wsauret/flywheel/releases/latest/download/install.sh | bash");
-    expect(html).toContain("irm https://github.com/wsauret/flywheel/releases/latest/download/install.ps1 | iex");
+    const text = html.replaceAll("<wbr>", "");
+    expect(text).toContain("curl -fsSL https://github.com/wsauret/flywheel/releases/latest/download/install.sh | bash");
+    expect(text).toContain("irm https://github.com/wsauret/flywheel/releases/latest/download/install.ps1 | iex");
     const panels = html.match(/<div\s[^>]*role="tabpanel"[^>]*>/g);
     expect(panels).toHaveLength(4);
     expect(panels?.filter((panel) => /\shidden\b/.test(panel))).toEqual([]);

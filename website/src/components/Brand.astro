@@ -1,0 +1,14 @@
+---
+import { FLYWHEEL_MARK_PATHS } from "../../../src/protocol/client/brand.ts"
+
+interface Props {
+  href: string;
+}
+
+const { href } = Astro.props;
+---
+
+<a class="brand" href={href}>
+  <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true" set:html={FLYWHEEL_MARK_PATHS} />
+  Flywheel
+</a>

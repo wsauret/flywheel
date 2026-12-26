@@ -74,7 +74,7 @@ for (const widget of installWidgets) {
 
       let message = "Copied";
       try {
-        await navigator.clipboard.writeText((code.textContent ?? "").replace(/^[$>]\s*/, ""));
+        await navigator.clipboard.writeText(code.textContent ?? "");
       } catch {
         message = "Copy failed";
       }

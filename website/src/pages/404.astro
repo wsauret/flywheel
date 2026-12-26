@@ -1,11 +1,14 @@
 ---
+import Brand from "../components/Brand.astro";
 import SiteLayout from "../layouts/SiteLayout.astro";
 ---
 
 <SiteLayout title="Page not found - Flywheel" description="The requested page could not be found.">
-  <main>
+  <header>
+    <div class="shell nav"><Brand href="/" /></div>
+  </header>
+  <main class="shell chapter">
     <h1>Page not found</h1>
-    <p>The page you requested does not exist.</p>
-    <a href="/">Return to Flywheel</a>
+    <p class="body"><a href="/">Go to the home page</a></p>
   </main>
 </SiteLayout>
