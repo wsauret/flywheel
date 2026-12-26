@@ -1,0 +1,48 @@
+docs/product-intent/cloud-machines.md
+  h_4b47e9e4a8b456 15
+src/orchestration/modules/cloud-agents/agents/project-agents.ts
+  h_4b47e9e4a8b456 26,148,151
+src/orchestration/modules/cloud-agents/image/image-archive.ts
+  h_4b47e9e4a8b456 1,28-45,63-64,82-87,105-106,115-116
+src/orchestration/modules/cloud-agents/image/refresh-rule.ts
+  h_4b47e9e4a8b456 9-10,20,41,58
+tests/integration/orchestration/modules/cloud-agents/agents/files/machine-files.test.ts
+  h_4b47e9e4a8b456 12-13,66,69,214-216,224,233,414
+tests/integration/orchestration/modules/cloud-agents/agents/project-agents.test.ts
+  h_4b47e9e4a8b456 73
+tests/integration/orchestration/modules/cloud-agents/image/prepare-image.test.ts
+  h_4b47e9e4a8b456 68
+tests/unit/orchestration/modules/cloud-agents/account-service.test.ts
+  h_4b47e9e4a8b456 25
+tests/unit/orchestration/modules/cloud-agents/agents/contribution.test.ts
+  h_4b47e9e4a8b456 50
+tests/unit/orchestration/modules/cloud-agents/agents/files/machine-work.test.ts
+  h_4b47e9e4a8b456 4,14,20-21,25,53-80
+tests/unit/orchestration/modules/cloud-agents/agents/life/_agent-project.ts
+  h_4b47e9e4a8b456 127
+tests/unit/orchestration/modules/cloud-agents/agents/life/agent-machine.test.ts
+  h_4b47e9e4a8b456 446
+tests/unit/orchestration/modules/cloud-agents/agents/life/shared-tool-host.test.ts
+  h_4b47e9e4a8b456 4
+tests/unit/orchestration/modules/cloud-agents/agents/life/start-groups.test.ts
+  h_4b47e9e4a8b456 6
+tests/unit/orchestration/modules/cloud-agents/agents/live/live-view.test.ts
+  h_4b47e9e4a8b456 137
+tests/unit/orchestration/modules/cloud-agents/cloud-agents.test.ts
+  h_4b47e9e4a8b456 32
+tests/unit/orchestration/modules/cloud-agents/image-build.test.ts
+  h_4b47e9e4a8b456 31
+tests/unit/orchestration/modules/cloud-agents/refresh-rule.test.ts
+  h_4b47e9e4a8b456 6-7,13
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "cec9f336d3d6c74843724cd3a0ae8b9e55da2247",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
