@@ -32,8 +32,8 @@ describe("a subagent", () => {
 })
 
 describe("a workflow agent", () => {
-  const agent = (ctx: SupervisorTestContext, sessionId: string, conversationId: string): void => {
-    ctx.store.append(buildSessionMetadataAppend(sessionId, buildSessionCreatedFact({
+  const agent = async (ctx: SupervisorTestContext, sessionId: string, conversationId: string): Promise<void> => {
+    await ctx.store.append(buildSessionMetadataAppend(sessionId, buildSessionCreatedFact({
       kind: "workflow-agent", command: "workflow-agent", conversationId, label: "Implement", lifecycleState: "inactive", lastUpdated: "2026-01-01T00:00:00.000Z",
       launchedFrom: { parentSessionId: "parent", toolUseId: "launch" }, workflowMembership: { kind: "attempt", workflowId: WORKFLOW, attemptId: "step-1" },
     })))
@@ -42,9 +42,9 @@ describe("a workflow agent", () => {
   test("goes on while its open workflow holds its attempt, and a replaced attempt ended", async () => {
     await withProject(async (ctx, writer) => {
       await cutWorkflow(ctx, writer)
-      agent(ctx, "current", STEP_CONVERSATION)
-      agent(ctx, "replaced", "earlier-conversation")
-      expect(await read(ctx, "current")).toBeUndefined()
+      await agent(ctx, "current", STEP_CONVERSATION)
+      await agent(ctx, "replaced", "earlier-conversation")
+      expect(await readEndedAgent(asAsyncEventReadSurface(ctx.store), "current")).toBeUndefined()
       expect(await read(ctx, "replaced")).toEqual(PARENT)
     })
   })
@@ -59,7 +59,7 @@ describe("a workflow agent", () => {
         executionMode: "background", traceKind: "subagent", childHasOwnViewport: true, modelRequestId: "request",
       } }))
       await cutWorkflow(ctx, writer)
-      agent(ctx, "current", STEP_CONVERSATION)
+      await agent(ctx, "current", STEP_CONVERSATION)
       await recordChildWorkflowStop({ reader: asAsyncEventReadSurface(ctx.store), projectionReader: asAsyncEventReadSurface(ctx.store), workflowDefinitionId: "implement", writer, parentSessionId: PARENT.sessionId, toolUseId: "launch", childSessionId: WORKFLOW, stoppedBy: "person" })
       expect(await read(ctx, "current")).toEqual(PARENT)
     })
