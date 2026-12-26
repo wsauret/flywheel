@@ -9,11 +9,15 @@ describe("formatCostSplit", () => {
 
   it("rounds sub-cent estimates to cents", () => {
     expect(formatCostSplit(3.7598, 3.75)).toBe("$3.75 · ~$0.01")
-    expect(formatCostSplit(1.344, 1.34)).toBe("$1.34 · ~$0.00")
   })
 
-  it("shows only billed spend for metered usage, even below one cent", () => {
+  it("shows only billed spend for metered usage", () => {
     expect(formatCostSplit(0.0098, 0.0098)).toBe("$0.01")
-    expect(formatCostSplit(0.004, 0.004)).toBe("$0.00")
+  })
+
+  it("leaves out an amount that rounds to no cent", () => {
+    expect(formatCostSplit(1.344, 1.34)).toBe("$1.34")
+    expect(formatCostSplit(1.243, 0.003)).toBe("~$1.24")
+    expect(formatCostSplit(0.004, 0.004)).toBe("")
   })
 })

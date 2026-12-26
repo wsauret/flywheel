@@ -1,7 +1,7 @@
 ---
 import Recording from "./Recording.astro";
 
-/* The recordings `theme-<id>` show one chat at one moment. Without scripts, the first theme stands alone. */
+/* The recordings `theme-<id>` show one session at one moment. Without scripts, the first theme stands alone. */
 const themes = [
   { id: "system", label: "Follow the terminal" },
   { id: "flywheel", label: "Flywheel" },
@@ -20,5 +20,5 @@ const themes = [
       <button type="button" data-theme={id} aria-pressed={index === 0 ? "true" : "false"}>{label}</button>
     ))}
   </div>
-  <Recording name={`theme-${themes[0]?.id}`} title="flywheel" alt="A Flywheel chat in the terminal. The agent changed the order export, ran the tests, and reports the result." />
+  <Recording name={`theme-${themes[0]?.id}`} title="flywheel" alt="A Flywheel session in the terminal. The agent changed the order export, ran the tests, and reports the result." />
 </div>

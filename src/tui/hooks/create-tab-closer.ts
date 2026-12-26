@@ -1,3 +1,4 @@
+import { isUntitledSession } from "../../protocol/runtime/untitled-session.js"
 import type { Accessor } from "solid-js"
 import { batch } from "solid-js"
 import { errorMessage } from "../../infra/diagnostics/error-message.js"
@@ -58,7 +59,7 @@ export function createTabCloser(deps: TabCloserDeps): TabCloser {
   function closeTab(tabId: string): void {
     const list = deps.tabs()
     const only = list.length === 1 ? list[0] : undefined
-    if (only?.id === tabId && only.kind === "session" && only.title === "New Chat" && !only.isBusy && only.mark === undefined) return
+    if (only?.id === tabId && only.kind === "session" && isUntitledSession(only.title) && !only.isBusy && only.mark === undefined) return
     const target = remove(tabId)
     if (!target) return
     if (target.kind === "pending") {
@@ -78,7 +79,7 @@ export function createTabCloser(deps: TabCloserDeps): TabCloser {
     const result = await deps.appService.dispatch({ type: "session.close", sessionId })
     if (!result.ok) throw new Error(result.error)
     if (result.sessionCatalogRow) deps.seedSessionCatalogRow(result.sessionCatalogRow)
-    // Even a sole idle New Chat tab goes: Close chat removes an empty chat.
+    // Even a sole idle untitled tab goes: Close session removes an empty session.
     remove(sessionId)
   }
 

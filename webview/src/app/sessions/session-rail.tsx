@@ -29,18 +29,18 @@ export function SessionRail() {
           <Icon path={ICONS.search} size={13} />
           <input
             type="search"
-            placeholder="Search chats"
-            aria-label="Search chats"
+            placeholder="Search sessions"
+            aria-label="Search sessions"
             value={filter()}
             onInput={(event) => setFilter(event.currentTarget.value)}
           />
         </label>
         <ModuleCounts />
-        <button class="ghost" title="New chat" aria-label="New chat" aria-busy={client.actions.working(actionKey("new-chat")) || undefined} onClick={() => client.actions.newSession()}>
+        <button class="ghost" title="New session" aria-label="New session" aria-busy={client.actions.working(actionKey("new-chat")) || undefined} onClick={() => client.actions.newSession()}>
           <Icon path={ICONS.plus} />
         </button>
       </div>
-      <div class="rail-list scroll-edges" ref={scrollEdges} role="listbox" aria-label="Chats">
+      <div class="rail-list scroll-edges" ref={scrollEdges} role="listbox" aria-label="Session list">
         <SessionList
           sessions={client.state().sessions}
           needsYou={client.state().needsYou}

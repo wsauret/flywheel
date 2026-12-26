@@ -35,7 +35,7 @@ export function createHandoffTool(options?: { schema?: HandoffToolSchema | undef
     logService: "agent-handoff",
     terminateOnSuccess: true,
     noHandoffMessage:
-      "The handoff tool was called but this session has no handoff capture configured; this is a chat session, not an agent of a workflow. There is no handoff to submit. Respond directly to the user instead.",
+      "The handoff tool was called but this session has no handoff capture configured; this is a session with a person, not an agent of a workflow. There is no handoff to submit. Respond directly to the user instead.",
     successMessage: "Handoff recorded.",
     failureMessage: (message) => `Failed to record handoff: ${message}. The handoff was NOT submitted; retry the handoff call.`,
   });

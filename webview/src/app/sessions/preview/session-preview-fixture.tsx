@@ -11,10 +11,8 @@ import { fakeClient, fakeClientActions, fakePanelSettings, fakeSessionSummary, f
 import { SessionList } from "../session-list.js"
 import { SessionsSheet } from "../sessions-sheet.js"
 import { useSessionActions } from "../session-actions.js"
-import type { ClientViewState } from "../../../client/session/view-state.js"
-import { createResidentHolds } from "../../../client/session/residents/session-holds.js"
 
-export function mountPreview(row: SessionRow, withTabs = false, fromSheet = false, frame: Partial<ClientViewState> = {}) {
+export function mountPreview(row: SessionRow, fromSheet = false) {
   return createRoot((dispose) => {
     const lanes = fakeLanes()
     const reads: RuntimeQuery[] = []
@@ -45,7 +43,6 @@ export function mountPreview(row: SessionRow, withTabs = false, fromSheet = fals
     const [sessions, setSessions] = createSignal(["front", row.id].map((id) => fakeSessionSummary({ id, title: id, subtitle: `About ${id}`, kind: "chat" })))
     const view = fakeViewState({
       sessionId: "front",
-      ...frame,
       settings: fakePanelSettings(),
       subscribeStatus(id, listener) {
         if (id !== row.id) throw new Error(id)
@@ -54,24 +51,6 @@ export function mountPreview(row: SessionRow, withTabs = false, fromSheet = fals
         return () => { status = undefined }
       },
     })
-    let current: string | undefined = "front"
-    const ids = () => sessions().map((session) => session.id)
-    const holds = createResidentHolds({
-      connection,
-      initialPlaces: withTabs ? ids() : [],
-      selected: () => current, chatInFront: () => current, created: () => false, passiveDetails: () => [],
-      listed: () => true, known: () => true, rowOf: () => undefined, focusReady: async () => {},
-      residents: {
-        ids, awake: ids, evict() {}, onAwakeChange: () => () => {},
-        get: (id) => id === row.id ? { transcript: { view: { visibleMessageCount: 0 } } } : undefined,
-      },
-      children: { retainChains() {}, lost: () => undefined, root: (id) => id },
-      show: (id) => { current = id },
-    })
-    if (withTabs) {
-      holds.places.drafts.set(row.id, { text: "Not sent", attachments: [] })
-      holds.sync()
-    }
     const baselineListeners = lanes.listeners
     const client = fakeClient({
       connection, state: () => ({ ...view, sessions: sessions() }),
@@ -92,7 +71,7 @@ export function mountPreview(row: SessionRow, withTabs = false, fromSheet = fals
     })
     const root = createElement("root")
     function List() {
-      const actions = { ...useSessionActions(), places: holds.places }
+      const actions = useSessionActions()
       return <>
         {fromSheet ? <Show when={origin()}><SessionsSheet /></Show> :
           <SessionList sessions={sessions()} needsYou={view.needsYou} turns={undefined} errors={[]} selected="front" shown={shown()} actions={actions} />}
@@ -107,7 +86,7 @@ export function mountPreview(row: SessionRow, withTabs = false, fromSheet = fals
     const query = away.querySelector
     away.querySelector = selector => selector === ".session-row-actions" ? tray : query(selector)
     return {
-      dispose() { dispose(); holds.dispose() }, setShown, reads, writes, selected, marked, lanes, current: () => current,
+      dispose, setShown, reads, writes, selected, marked, lanes,
       elements: () => nodes(root), text: () => textContent(root),
       sheet: () => nodes(root).findLast(node => node.properties.role === "dialog"),
       row: () => away,

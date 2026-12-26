@@ -30,7 +30,7 @@ export async function handleSessionSend(mutation: Extract<FrontendMutation, { ty
 
 async function sendByKind({ sessionId, input, targets }: Extract<FrontendMutation, { type: "session.send" }>, deps: SessionSendDeps): Promise<MutationResult> {
   const kind = await deps.supervisor.sessionKind(sessionId)
-  if (targets !== undefined) return { ok: false, error: "Session messages address one conversation. Workflow direction uses workflow.send." }
+  if (targets !== undefined) return { ok: false, error: "A session message has one recipient. Workflow direction uses workflow.send." }
   switch (kind) {
     case undefined:
       return { ok: false, error: `Session ${sessionId} is no longer available` }

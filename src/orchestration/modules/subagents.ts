@@ -77,7 +77,7 @@ function createSubagentsProtocol(services: ModuleProtocolServices): ModuleProtoc
         if (!services.enabled()) return { ok: false as const, error: "Subagents are disabled" }
         if (!services.manager || !services.eventWriter) return { ok: false as const, error: "Subagent control is unavailable" }
         const child = await services.manager.read(sessionId)
-        if (child?.kind !== "subagent") return { ok: false as const, error: "Subagent session was not found" }
+        if (child?.kind !== "subagent") return { ok: false as const, error: "The subagent was not found" }
         await savingChildInterrupt(services.eventStore, sessionId)
         const outcome = await deliverSessionInput({
           manager: services.manager,
@@ -86,7 +86,7 @@ function createSubagentsProtocol(services: ModuleProtocolServices): ModuleProtoc
         }, sessionId, input)
         if (outcome.status === "refused") return { ok: false as const,
           ...(outcome.reason === "handing_off" ? { kind: "handing_off" as const } : {}),
-          error: outcome.reason === "handing_off" ? "This agent has started its handoff and cannot read another message. Your draft was kept." : outcome.reason === "settled" ? await settledSendRefusal(services.eventStore, sessionId) : "Subagent session was not found" }
+          error: outcome.reason === "handing_off" ? "This agent has started its handoff and cannot read another message. Your draft was kept." : outcome.reason === "settled" ? await settledSendRefusal(services.eventStore, sessionId) : "The subagent was not found" }
         // A receipt confirms a message the child holds already, and the
         // child's transcript retires the sender's copy when it shows it.
         const receipt = outcome.confirmedSubmissionIds ? { confirmedSubmissionIds: outcome.confirmedSubmissionIds, inTranscript: outcome.status === "delivered" ? outcome.inTranscript ?? true : true } : {}
@@ -326,7 +326,7 @@ export const subagentsModule = {
     // session tier and the dispatch tool's bytes stay shared (ARCH-CONTEXT-018). A
     // short-form dispatch tool, which every agent below the root of an attended tree
     // gets, carries it in its contract instead (ARCH-CONTEXT-039).
-    { domain: "promptSections", id: SUBAGENT_ROSTER_SECTION, value: { name: "Subagents", description: "Which agents the chat can start, and when to use each one.", because: "It goes away with the Subagents switch in Agents & workflows." } },
+    { domain: "promptSections", id: SUBAGENT_ROSTER_SECTION, value: { name: "Subagents", description: "Which agents the main agent can start, and when to use each one.", because: "It goes away with the Subagents switch in Agents & workflows." } },
     { domain: "promptFragments", id: SUBAGENT_ROSTER_SECTION, value: {
       order: 0,
       render: ({ kernel, tools, capabilities }) => {

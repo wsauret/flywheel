@@ -75,7 +75,7 @@ export function describeAgentFailure(reason: AgentFailureReason): AgentFailureCo
           presentation: "provider.unavailable",
           title: "Model access still being checked",
           message: "Flywheel is still checking which models your provider account can use.",
-          guidance: "Try again in a moment; the chat does not send the message again by itself.",
+          guidance: "Try again in a moment; the session does not send the message again by itself.",
         };
       }
       return {

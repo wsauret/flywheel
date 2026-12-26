@@ -26,7 +26,7 @@ export function createShellInput(options: {
     const text = command()
     if (text === undefined) return
     const frame = state()
-    if (options.otherInput() || (frame.sessionId !== undefined && summaryOf(frame, frame.sessionId)?.kind !== "chat")) return "Open a chat to run commands."
+    if (options.otherInput() || (frame.sessionId !== undefined && summaryOf(frame, frame.sessionId)?.kind !== "chat")) return "Open a session to run commands."
     if (frame.health.kind !== "healthy" || !frame.windowCurrent || !frame.projectRoot || !frame.projectShell || !frame.settings) return "Waiting for the project to connect."
     if (!frame.settings.moduleIds.includes("bash")) return "Shell commands are turned off in Settings."
     if (options.files()) return "Remove attachments to run a command."
@@ -67,7 +67,7 @@ export function createShellInput(options: {
       <Show when={problem()}>{reason => <div>{reason()}</div>}</Show>
     </div>,
     backButton: () => <button type="button" class="composer-back" data-input-focus={options.focusKey("chat")}
-      aria-label="Back to chat" aria-keyshortcuts="Escape" onClick={back}>Back to chat<kbd>Esc</kbd></button>,
+      aria-label="Back to session" aria-keyshortcuts="Escape" onClick={back}>Back to session<kbd>Esc</kbd></button>,
     runButton: () => <button type="button" class="composer-send composer-run" data-input-focus={options.focusKey("run")}
       aria-label="Run" aria-keyshortcuts="Enter" aria-busy={busy() || undefined}
       disabled={busy() || problem() !== undefined} onClick={run}>Run<kbd>Enter</kbd></button>,

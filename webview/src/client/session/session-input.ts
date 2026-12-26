@@ -147,13 +147,13 @@ export function createSessionInput(options: {
         // chat and goes out again on the next lane, so the message waits for
         // it like any other. Only the runtime's refusal fails the message,
         // which stays for the person to edit and send.
-        return { error: `Flywheel could not start a new chat: ${describeFailure(cause)}` }
+        return { error: `Flywheel could not start a new session: ${describeFailure(cause)}` }
       }
     }
     if (options.created(destination)) return { sessionId: destination }
     const row = options.row(destination) ?? await heldRow(destination)
     if (typeof row === "string") return { error: row }
-    if (!sessionControls(row).message) return { error: "This session is read-only" }
+    if (!sessionControls(row).message) return { error: "This agent is read-only" }
     return { sessionId: destination }
   }
   /** The row of a destination the pane moved to before its detail arrived,
@@ -167,7 +167,7 @@ export function createSessionInput(options: {
     if (outcome.kind === "released") return readRow(sessionId)
     if (outcome.kind === "missing") return SESSION_MISSING
     if (outcome.kind === "failed") return unreadable(outcome.cause)
-    return options.row(sessionId) ?? "Session detail is unavailable"
+    return options.row(sessionId) ?? "Flywheel has not loaded where this message goes yet"
   }
   /** A read lost with its lane is not a reason to refuse the message: the
    *  rejection reaches the submissions owner, and the message waits for the
@@ -211,7 +211,7 @@ export function createSessionInput(options: {
     const id = options.selected()
     if (id === undefined) throw new Error(`No session is open to ${verb}`)
     const row = options.row(id)
-    if (!row) throw new Error(`The session's details have not loaded yet, so Flywheel cannot ${verb} it. Try again in a moment`)
+    if (!row) throw new Error(`The details have not loaded yet, so Flywheel cannot ${verb} it. Try again in a moment`)
     return row
   }
   const interruptRow = async (row: SessionRow, targets?: readonly string[]): Promise<void> => {
@@ -268,5 +268,5 @@ export function createSessionInput(options: {
 /** The controls that act on the open session and answer only accepted or refused. */
 type OpenSessionMutation = Extract<FrontendMutation, { type: "question.answer" | "question.cancel" | "chat.compact" | "bash.detach" }>
 
-const SESSION_MISSING = "Flywheel could not find this session"
-const unreadable = (cause: unknown): string => `Flywheel could not read this session: ${describeFailure(cause)}`
+const SESSION_MISSING = "Flywheel could not find where this message goes"
+const unreadable = (cause: unknown): string => `Flywheel could not open where this message goes: ${describeFailure(cause)}`

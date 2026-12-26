@@ -257,7 +257,7 @@ async function newestKept(deps: FinalizeChildRunDeps, commit: string): Promise<R
   const configuration = snapshot?.configuration
   if (!snapshot || !configuration) throw new Error("This session has no recorded experiment to audit.")
   const segments = new Set(snapshot.segments.filter((segment) => segment.workDir === deps.workDir).map((segment) => segment.segment))
-  if (segments.size === 0) throw new Error(`No experiment of this session ran in ${deps.workDir}, the chat's current directory. Move the chat to the experiment's worktree first.`)
+  if (segments.size === 0) throw new Error(`No experiment of this session ran in ${deps.workDir}, its current directory. Move the session to the experiment's worktree first.`)
   const keptTip = snapshot.runs.findLast((run) => run.status === "keep" && segments.has(run.segment))
   if (keptTip === undefined) throw new Error("This experiment has no kept result to audit.")
   // The audit compares with the best and the noise floor of the current segment.
@@ -368,9 +368,9 @@ function isSessionFile(path: string): boolean {
  *  when the worktree holds anything that no finalize branch holds. */
 async function removeWorktree(deps: FinalizeChildRunDeps, path: string): Promise<{ readonly removed: boolean; readonly reason?: string }> {
   const kept = (reason: string) => ({ removed: false, reason })
-  if (deps.workDir === path) throw new Error(`The chat is still in ${path}. Call change_directory with the project root first.`)
+  if (deps.workDir === path) throw new Error(`The session is still in ${path}. Call change_directory with the project root first.`)
   const finalized = deps.finalizations.get(path)
-  if (!finalized) return kept(`${FINALIZE_SCRIPT} did not create the branches of the experiment in ${path} in this chat, so the branches may not hold every kept change.`)
+  if (!finalized) return kept(`${FINALIZE_SCRIPT} did not create the branches of the experiment in ${path} in this session, so the branches may not hold every kept change.`)
   if (finalized.stashed) return kept(`${FINALIZE_SCRIPT} stashed uncommitted changes of the worktree; restore them with git stash pop in ${path}.`)
   const git = (args: readonly string[]) => deps.runOwnedCommand(["git", "-C", path, ...args])
   const status = await git(["status", "--porcelain", "--untracked-files=all"])

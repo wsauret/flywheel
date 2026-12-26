@@ -36,7 +36,7 @@ bun run record:website                  # all screens that spend nothing
 bun run record:website usage themes     # only the named screens
 ```
 
-These screens show an invented account. The client runs in an isolated home and cannot reach the internet, because a local server answers as the model. `scripts/website/shop-story.ts` holds the accounts, the older chats, and the answers, and `scripts/website/still-scenes.ts` holds the steps and the part of the screen that each picture shows.
+These screens show an invented account. The client runs in an isolated home and cannot reach the internet, because a local server answers as the model. `scripts/website/shop-story.ts` holds the accounts, the older sessions, and the answers, and `scripts/website/still-scenes.ts` holds the steps and the part of the screen that each picture shows.
 
 The clip at the top of the page, the clip that quits and returns, and the browser and phone pictures come from one run with real models. A new run spends quota or money of the auth profile that you name:
 
@@ -45,7 +45,7 @@ bun run record:website live --take <folder> --auth-profile <name>   # record a n
 bun run record:website live --take <folder>                         # write the files again from the same run
 ```
 
-The agents of a live run work on your own computer. The command turns the computer tool off, and the shell rules of `scripts/uat/harness.ts` keep the agents from starting or controlling your desktop apps. The films stop when the workflow completes, so they do not show the last answer of the chat.
+The agents of a live run work on your own computer. The command turns the computer tool off, and the shell rules of `scripts/uat/harness.ts` keep the agents from starting or controlling your desktop apps. The films stop when the workflow completes, so they do not show the last answer of the session.
 
 The folder keeps the full films. Do not commit it. A new run needs a folder that holds no take, so that it never replaces the films of an earlier run. When you change how a clip is cut or sped up in `scripts/website/live-scene.ts`, write the files again from the same folder. Then read the texts beside the clips and below them on the page, because they describe what that run shows.
 

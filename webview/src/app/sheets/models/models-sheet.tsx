@@ -199,9 +199,9 @@ export function ModelsSheet() {
     const owner = scopeOwner()
     const resetTarget = target()
     const detail = {
-      session: "Remove this chat's overrides so its roles inherit the defaults again.",
-      defaults: "Reset the role defaults for new chats. This does not reset open chats.",
-      "defaults-and-session": "Reset the role defaults for new chats and remove this chat's overrides.",
+      session: "Remove this session's overrides so its roles inherit the defaults again.",
+      defaults: "Reset the role defaults for new sessions. This does not reset open sessions.",
+      "defaults-and-session": "Reset the role defaults for new sessions and remove this session's overrides.",
     }[owner.write.kind]
     const run = async () => {
       const confirmed = await client.confirm({
@@ -274,7 +274,7 @@ export function ModelsSheet() {
                 <SheetRow
                   label={row().label}
                   mark={profileRole(row()) ? profile()?.displayName : undefined}
-                  detail={restricted() ? "Choose New chats to edit this profile default." : row().detail}
+                  detail={restricted() ? "Choose New sessions to edit this profile default." : row().detail}
                   value={row().value}
                   disabled={restricted()}
                   working={client.actions.working(seatKey(row()))}

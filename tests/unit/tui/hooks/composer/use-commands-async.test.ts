@@ -77,7 +77,7 @@ describe("asynchronous command settlement", () => {
     const h = harness({ pendingForeground: true })
 
     expect(h.commands.handleComposerSubmit(input)).toBe(false)
-    expect(h.toasts).toEqual([{ message: "Chat is still opening; your message stays in the prompt", variant: "warning" }])
+    expect(h.toasts).toEqual([{ message: "Session is still opening; your message stays in the prompt", variant: "warning" }])
     expect(h.startChat).not.toHaveBeenCalled()
   })
 

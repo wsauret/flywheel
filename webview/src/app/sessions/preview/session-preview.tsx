@@ -1,5 +1,5 @@
 import { Key } from "@solid-primitives/keyed"
-import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js"
+import { createEffect, createMemo, createSignal, onCleanup, onMount, Show } from "solid-js"
 import { createTranscriptStore } from "../../../../../src/protocol/client/chat/transcript/transcript-store.js"
 import { formatCostSplit, formatDuration, formatTokens } from "../../../../../src/protocol/client/format.js"
 import { dispatchInterrupt, isInterruptible, offeredSessionControls, resumeNotice } from "../../../../../src/protocol/client/work/session-controls.js"
@@ -7,44 +7,12 @@ import { isActiveActivity, type FrontendOutputBlock, type SessionRow } from "../
 import type { StatusView } from "../../../../../src/protocol/session/status-protocol-types.js"
 import { blockIdentity } from "../../../../../src/protocol/transcript/block-identity.js"
 import { visibleThinking } from "../../../../../src/protocol/transcript/transcript-find.js"
-import { actionKey, controlActionKey } from "../../../client/action-key.js"
-import type { SessionPlaces } from "../../../client/session/residents/session-holds.js"
+import { controlActionKey } from "../../../client/action-key.js"
 import type { SessionSummary } from "../../../client/session/view-state.js"
 import { useClient } from "../../client-context.js"
 import { Sheet } from "../../sheets/sheet.js"
 import type { SessionRowActions } from "../session-rows.js"
 import { Icon, ICONS } from "../../controls/icons.js"
-
-export function OpenPlaces(props: {
-  places: SessionPlaces
-  sessions: readonly SessionSummary[]
-  filter: string | undefined
-  select: (id: string) => void
-}) {
-  const client = useClient()
-  const titles = createMemo(() => new Map(props.sessions.map((row) => [row.id, row.title])))
-  const ids = () => props.places.ids()
-  return (
-    <details class="session-places" hidden={ids().length === 0 || !!props.filter?.trim()}>
-      <summary class="session-group-label">Open tabs ({ids().length})</summary>
-      <For each={ids()}>{(id, index) => {
-        const title = () => titles().get(id) ?? id
-        const move = (button: HTMLButtonElement, step: -1 | 1) => {
-          props.places.move(id, step)
-          button.focus({ preventScroll: true })
-        }
-        return (
-          <div class="session-place" data-place={id}>
-            <button class="ghost-text" aria-current={client.state().chatSessionId === id || undefined} aria-label={`Switch to ${title()}`} onClick={() => props.select(id)}>{title()}</button>
-            <button class="ghost" aria-label={`Move ${title()} up`} title="Move up" aria-disabled={index() === 0} onClick={(event) => move(event.currentTarget, -1)}><Icon path={ICONS.arrowUp} /></button>
-            <button class="ghost" aria-label={`Move ${title()} down`} title="Move down" aria-disabled={index() === ids().length - 1} onClick={(event) => move(event.currentTarget, 1)}><Icon path={ICONS.arrowDown} /></button>
-            <button class="ghost" aria-label={`Close tab ${title()}`} title="Close tab" onClick={() => { void client.actions.run(actionKey("close", id, "tab"), () => props.places.close(id)) }}><Icon path={ICONS.close} /></button>
-          </div>
-        )
-      }}</For>
-    </details>
-  )
-}
 
 function previewStats(row: SessionRow | undefined): string {
   if (!row || row.totalsLoading) return "Loading totals..."
@@ -162,7 +130,7 @@ export function SessionButtons(props: { session: SessionSummary; unread: boolean
       </button>
     </Show>
     <Show when={session().active && props.actions.onClose}>
-      <button class="row-action" title="Close chat" aria-label={`Close chat ${session().title}`} onClick={event => invoke(event, props.actions.onClose)}>
+      <button class="row-action" title="Close session" aria-label={`Close session ${session().title}`} onClick={event => invoke(event, props.actions.onClose)}>
         <Icon path={ICONS.close} size={13} />
         <span class="row-action-label">Close</span>
       </button>
@@ -253,7 +221,7 @@ export function PreviewSheet(props: { id: string; actions: SessionRowActions; di
   return <Show when={session()}>{row => {
     const footer = <>
       <RunButton session={row()} select={props.actions.onSelect} control={control} />
-      <button class="primary peek-open" aria-label={`Open chat ${row().title}`} onClick={() => props.actions.onSelect(id)}>Open chat</button>
+      <button class="primary peek-open" aria-label={`Open session ${row().title}`} onClick={() => props.actions.onSelect(id)}>Open session</button>
     </>
     return <Sheet title={row().title} onClose={dismiss} footer={footer}>
       <div class="peek-head">

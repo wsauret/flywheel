@@ -64,7 +64,7 @@ async function interruptCopiedWork(directories: ProjectDirectories, dbFile: stri
       if (await interruptOwedWork({ reader, writer, manager, settle: gate.settle, id, by: "person" })) interrupted += 1
     }
     const left = await listOwedWork(reader, gate.settle)
-    if (left.owed.length > 0 || (await readCapacityWaits(reader)).length > 0) throw new Error("Some work of the copied chats would continue on its own.")
+    if (left.owed.length > 0 || (await readCapacityWaits(reader)).length > 0) throw new Error("Some work of the copied sessions would continue on its own.")
     return { interrupted, unread: left.unread.length }
   } finally {
     await runtime.dispose()

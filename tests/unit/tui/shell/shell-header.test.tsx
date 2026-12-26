@@ -76,7 +76,7 @@ async function renderHeader(options: {
     const display = headerDisplay({
       columns: () => width - 2, openTabs: () => chats, settings: saved.settings,
       signals: { moduleSelection: () => options.modules && { moduleIds: options.modules }, ...options.newChat === true
-        ? { budgetView: () => undefined, foregroundSummary: () => chatRow({ title: "New Chat" }) }
+        ? { budgetView: () => undefined, foregroundSummary: () => chatRow({ title: "New session" }) }
         : { elapsed, foregroundId: front, budgetView: (id) => id === "chat-1" ? budget() : { ...budget(), contextPromptTokens: 162_000 } } },
     })
     const shown = options.drawn === undefined ? display : { ...display, drawn: () => options.drawn ?? [] }
@@ -89,7 +89,7 @@ async function renderHeader(options: {
     }
     return <ShellStateProvider value={shell}><box width={width} flexDirection="column">
       <ShellHeader header={shown} chat={{ compactConversation: async () => { compactions += 1; return true } }}
-        places={{ tabs, switchForeground: async (id) => { setFront(id); openChat(id) }, startChat: async () => { newChats += 1; return { kind: "failed" } }, reorderTab: (id, beforeId) => { reorders.push([id, beforeId]) } }}
+        places={{ tabs, switchForeground: async (id) => { setFront(id); openChat(id) }, openNew: async () => { newChats += 1; return { kind: "failed" } }, reorderTab: (id, beforeId) => { reorders.push([id, beforeId]) } }}
         activate={(action) => { activated.push(action) }} openLink={(url) => { links.push(url) }} />
     </box></ShellStateProvider>
   }

@@ -325,7 +325,7 @@ test("a failed history baseline keeps the changes heard meanwhile and is read ag
     const first = client.dispatch({ type: "chat.open", sessionId: "0123456789ab" })
     const copy = client.dispatch({ type: "chat.open", sessionId: "0123456789ab" })
     creating.resolve()
-    expect(await first).toMatchObject({ ok: true, sessionId: "0123456789ab", sessionCatalogRow: { id: "0123456789ab", title: "New Chat" } })
+    expect(await first).toMatchObject({ ok: true, sessionId: "0123456789ab", sessionCatalogRow: { id: "0123456789ab", title: "New session" } })
     expect(await copy).toMatchObject({ ok: true, sessionId: "0123456789ab", sessionCatalogRow: { id: "0123456789ab" } })
     const created = f.creates.length
     expect(await client.dispatch({ type: "chat.open", sessionId: "0123456789ab" })).toMatchObject({ ok: true, sessionId: "0123456789ab" })

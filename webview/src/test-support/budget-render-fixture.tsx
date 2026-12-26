@@ -14,7 +14,7 @@ import { fakeRuntimeConnection, type FakeConnectionScript } from "./runtime-conn
 import { statusView } from "../../../tests/helpers/runtime-views.js"
 import type { ClientContextValue } from "../app/client-context.js"
 import { ClientContext } from "../app/client-context.js"
-import { fakeClient, fakeClientActions, fakeClientHost, fakeRuntimeSession } from "../app/client-context-fixture.js"
+import { fakeClient, fakeClientActions, fakeClientHost, fakeRuntimeSession, fakeSessionSummary } from "../app/client-context-fixture.js"
 import { createCommandPanel } from "../app/composer/menus/command-panel.js"
 import { createElement, insert, nodes, textContent } from "./render-ownership-host-fixture.js"
 import { SessionList } from "../app/sessions/session-list.js"
@@ -166,10 +166,10 @@ export function mountClientSheet(sheet: () => JSX.Element, script: FakeConnectio
   })
 }
 
-/** The command menu with the catalog's Compact conversation entry, whose value reads the budget. */
+/** The command menu with the catalog's Compact session entry, whose value reads the budget. */
 export function mountCommandPanelBudget() {
   return createRoot((dispose) => {
-    const compact = { id: "compact", title: "Compact conversation", description: "Compact", aliases: [], menu: { group: "chat", rank: 200 }, reading: "context-window" } as const
+    const compact = { id: "compact", title: "Compact session", description: "Compact", aliases: [], menu: { group: "chat", rank: 200 }, reading: "context-window" } as const
     const withCompact = (budget?: BudgetSummary): ClientViewState => ({ ...state(budget), builtInCommands: [compact] })
     const [current, setCurrent] = createSignal(withCompact())
     const root = createElement("root")
@@ -183,10 +183,10 @@ export function mountCommandPanelBudget() {
       /** The ready budget with the trigger that the runtime published for the session. */
       setPublishedTrigger(compactionTriggerTokens: number) { setCurrent(withCompact({ ...READY_BUDGET, compactionTriggerTokens })) },
       spendRow: () => panelRow("Spend"),
-      compactRow: () => panelRow("Compact conversation"),
-      compactValue: () => withClass(panelRow("Compact conversation") ?? root, "panel-value"),
+      compactRow: () => panelRow("Compact session"),
+      compactValue: () => withClass(panelRow("Compact session") ?? root, "panel-value"),
       compactValueText: () => {
-        const value = withClass(panelRow("Compact conversation") ?? root, "panel-value")
+        const value = withClass(panelRow("Compact session") ?? root, "panel-value")
         return value === undefined ? "" : textContent(value)
       },
     }
@@ -398,7 +398,7 @@ export function mountStatusBudget(nullableDetailBudget = false, source: "durable
         click()
       },
       row: (label: string) => rowLabelled(root, label),
-      selectChild() { setCurrent((frame) => ({ ...frame, sessionId: "child" })) },
+      selectChild() { setCurrent((frame) => ({ ...frame, sessionId: "child", children: [fakeSessionSummary({ id: "child", kind: "subagent", title: "Child" })] })) },
       setReady() { setCurrent(state(READY_BUDGET)) },
       setBudget(budget: BudgetSummary) { setCurrent(state(budget)) },
       setBusy(busy: boolean) { setCurrent((value) => ({ ...value, busy })) },
@@ -422,10 +422,10 @@ export function mountStatusBudget(nullableDetailBudget = false, source: "durable
       },
       settle: async () => { for (let index = 0; index < 12; index += 1) await Promise.resolve() },
       text: () => textContent(root),
-      sessionDetail: () => withClass(rowNamed(root, "Session") ?? root, "sheet-row-detail"),
+      sessionDetail: () => withClass(rowNamed(root, "ID") ?? root, "sheet-row-detail"),
       spendValue: () => withClass(rowNamed(root, "Spend") ?? root, "sheet-row-value"),
       sessionDetailText: () => {
-        const detail = withClass(rowNamed(root, "Session") ?? root, "sheet-row-detail")
+        const detail = withClass(rowNamed(root, "ID") ?? root, "sheet-row-detail")
         return detail === undefined ? "" : textContent(detail)
       },
       spendValueText: () => {

@@ -127,7 +127,7 @@ describe("createSessionCreator", () => {
 
     const creation = h.startChat()
     h.signals.setForegroundId("user-picked")
-    pending.resolve({ ok: true, sessionId: "next", sessionCatalogRow: catalogRow("next", "New Chat") })
+    pending.resolve({ ok: true, sessionId: "next", sessionCatalogRow: catalogRow("next", "New session") })
 
     expect(await creation).toEqual({ kind: "stale", sessionId: "next" })
     expect(h.foreground.current).toBe("user-picked")
@@ -156,7 +156,7 @@ describe("createSessionCreator", () => {
     const h = harness(async () => ({ ok: true }))
 
     expect(await h.startChat()).toEqual({ kind: "failed" })
-    expect(h.toasts).toEqual([{ message: "Chat failed to start", variant: "error" }])
+    expect(h.toasts).toEqual([{ message: "Session failed to start", variant: "error" }])
   })
 
   it("adopts a reused tab once and merges both drafts", async () => {

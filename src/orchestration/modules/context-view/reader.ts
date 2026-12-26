@@ -89,7 +89,7 @@ export function createContextViewReader(store: EventStoreReadSurface): ModuleBac
     "context.request": async ({ sessionId, requestId }): Promise<ContextView> => {
       const index = await readRequestIndex(reader, sessionId)
       const request = requestId === undefined ? index.conversation : index.find(requestId)
-      if (requestId !== undefined && request === undefined) throw new Error(`This chat has no request ${requestId}`)
+      if (requestId !== undefined && request === undefined) throw new Error(`This session has no request ${requestId}`)
       const own = requestId === undefined ? index.own.flatMap(({ requestId: id, kind, model, sentAt, tokens }) =>
         kind === undefined || kind === "conversation" ? [] : [{ requestId: id, purpose: kind, model, sentAt, tokens }]) : []
       if (request === undefined) return { reading: index.reading, resetSince: false, request: null, own }

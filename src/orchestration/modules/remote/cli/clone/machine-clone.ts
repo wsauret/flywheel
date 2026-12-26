@@ -108,11 +108,11 @@ export function planLines(plan: ClonePlan, machine: string, resumedFrom: number 
     `Sends to ${machine}${plan.occupied ? "" : `, about ${formatStorageBytes(plan.bytes)} before compression`}:`,
     ...(plan.occupied
       ? [`  ${project.label}: not sent. ${target.root} exists on the machine and stays as it is.`]
-      : [`  ${project.label}, to ${target.project}: project files with .git and ignored files, all chats, their files, skills and memory`,
+      : [`  ${project.label}, to ${target.project}: project files with .git and ignored files, all sessions, their files, skills and memory`,
         ...(plan.root === project.root ? [] : [`  The whole repository goes, not only this folder: ${plan.root}, to ${target.root}`])]),
     `  Profiles: ${profiles.length === 0 ? "none" : profiles.map(({ displayName }, index) => index === profiles.length - 1 && profiles.length > 1 ? `${displayName} (default)` : displayName).join(", ")}`,
     "  Account: Flywheel settings, tool servers, skills, memory, instructions, git name and email, ~/.aws/config",
-    ...listed("Private files of chats", privatePaths.filter(inState)),
+    ...listed("Private files of sessions", privatePaths.filter(inState)),
     ...listed("Private files", privatePaths.filter((path) => !inState(path))),
     ...(plan.occupied ? [] : ["  Then runs the project's setup with mise and direnv."]),
     ...(resumedFrom === undefined ? [] : [`Continues with the copy of ${new Date(resumedFrom).toLocaleString()}.`]),
@@ -168,7 +168,7 @@ export async function buildClone(plan: ClonePlan, directory: string, { directori
     const sealed = sealExport(directory, units, {
       privateFiles: { sent: plan.sendsPrivate, paths: plan.privatePaths, late },
       omits: (unit, path) => unit === 0 && !plan.occupied && path.startsWith(`${state}/`) && path !== `${state}/${EVENT_STORE}` && isLocalState(path.slice(state.length + 1)),
-      sectionOf: (unit, path) => unit !== 0 || plan.occupied ? undefined : path === `${state}/${EVENT_STORE}` ? "Chats" : path === state ? "Session files" : undefined,
+      sectionOf: (unit, path) => unit !== 0 || plan.occupied ? undefined : path === `${state}/${EVENT_STORE}` ? "Sessions" : path === state ? "Session files" : undefined,
     })
     log.info("a copy for a machine was made", { units: units.length, parts: sealed.parts.length, occupied: plan.occupied, durationMs: Date.now() - startedAt })
     return sealed

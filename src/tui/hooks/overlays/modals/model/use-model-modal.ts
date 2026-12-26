@@ -1,3 +1,4 @@
+import { DEFAULT_ROLES } from "../../../../../orchestration/config/roles.js"
 import { createEffect, createMemo, on, untrack, type Accessor, type JSX } from "solid-js"
 import { createStore } from "solid-js/store"
 import { errorMessage } from "../../../../../infra/diagnostics/error-message.js"
@@ -359,7 +360,7 @@ export function useModelModal(deps: ModelModalDeps): ModelModalHook {
     if (target !== undefined) return target
     const slot = roleSlot("chat")
     const title = deps.foregroundSessionId?.() === undefined ? undefined : deps.foregroundTitle?.()
-    return { slot, label: title ?? state.assignments.find((row) => sameSlot(row.slot, slot))?.label ?? "Chat" }
+    return { slot, label: title ?? state.assignments.find((row) => sameSlot(row.slot, slot))?.label ?? DEFAULT_ROLES.chat.label }
   }
 
   /** Opens Effort of one session: an agent's serving seat when a

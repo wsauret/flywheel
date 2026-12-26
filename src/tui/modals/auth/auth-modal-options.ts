@@ -148,7 +148,7 @@ export function buildProviderOptions(statuses: readonly AuthProviderStatus[], co
   }))
 }
 
-export function buildAuthRows(providers: readonly ProviderOption[], profile?: RuntimeAuthProfileView, scopeLabel: AuthProfileScopeLabel = "New chats", pending = false, consent?: SubscriptionSpendConsentView, fileAttention?: AuthFileAttention): AuthRow[] {
+export function buildAuthRows(providers: readonly ProviderOption[], profile?: RuntimeAuthProfileView, scopeLabel: AuthProfileScopeLabel = "New sessions", pending = false, consent?: SubscriptionSpendConsentView, fileAttention?: AuthFileAttention): AuthRow[] {
   const profileIndex = profile?.availableProfiles.findIndex((candidate) => candidate.id === profile.id) ?? -1
   const profileRow: AuthRow[] = profile === undefined ? [] : [{
     kind: "profile",

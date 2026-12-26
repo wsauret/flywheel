@@ -198,7 +198,7 @@ export function createSessionRuntimeActor(sessionId: string, ctx: SessionRuntime
     }
     const message = errorMessage(error)
     startup = { kind: "failed", message }
-    ctx.sessionStore.showStartupFailure(sessionId, `Chat startup failed: ${message}`)
+    ctx.sessionStore.showStartupFailure(sessionId, `Session startup failed: ${message}`)
     ctx.onRunnerError(sessionId, message)
     if (restWatch) {
       void mailbox.run(() => vacateFailedStart()).then((tail) => tail()).catch((cause: unknown) => { recordBackgroundFailure(log, "vacate failed start", { sessionId }, cause) })

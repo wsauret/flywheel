@@ -525,7 +525,7 @@ describe("createFinalizeChildGrant", () => {
   test("remove-worktree removes a finalized worktree without force from the project root once the chat left it", async () => {
     const runner = removalRunner(["", ""])
     const remove = await finalized(runner)
-    await expect(remove("/work/tree")).rejects.toThrow("The chat is still in /work/tree")
+    await expect(remove("/work/tree")).rejects.toThrow("The session is still in /work/tree")
     expect((await remove()).output).toEqual({ removed: true })
     expect(runner.commands.at(-1)).toBe("git -C /repo worktree remove /work/tree")
     expect((await remove()).output).toMatchObject({ removed: false, reason: expect.stringContaining("did not create the branches") })

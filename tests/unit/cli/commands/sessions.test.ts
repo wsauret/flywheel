@@ -40,7 +40,7 @@ function listing(answers?: QueryAnswers) {
 
 test("reports an empty project without initializing or attaching", async () => {
   const { run, options, connect } = listing()
-  expect(await run()).toEqual({ code: 0, stdout: "No chats in this project.", stderr: "" })
+  expect(await run()).toEqual({ code: 0, stdout: "No sessions in this project.", stderr: "" })
   expect(await run("--json")).toEqual({ code: 0, stdout: "[]", stderr: "" })
   expect(connect).not.toHaveBeenCalled()
   expect(readdirSync(options.projectRoot)).toEqual([])
@@ -124,7 +124,7 @@ test.each([
 ] as const)("says why the project was refused ($refusal)", async ({ refusal, words }) => {
   // The transport wraps the refusal in its own error, which says only that an open failed.
   const { run } = listing({ snapshot: () => { throw new RuntimeLaneLost(new Error("An error occurred during Open", { cause: new AccountAttachFailedError("refused", refusal) })) } })
-  expect(await run()).toEqual({ code: 1, stdout: "", stderr: `Could not list chats: ${words}` })
+  expect(await run()).toEqual({ code: 1, stdout: "", stderr: `Could not list sessions: ${words}` })
 })
 
 test("reports a failed read only on stderr and releases the client", async () => {

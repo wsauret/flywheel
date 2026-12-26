@@ -22,7 +22,7 @@ export function SessionsScreen() {
       <header class="toolbar">
         <PlacementButton />
         <span class="toolbar-spacer" />
-        <button class="ghost" title="New chat" aria-label="New chat" aria-busy={client.actions.working(actionKey("new-chat")) || undefined} onClick={() => { client.actions.newSession(); client.stack?.openChat() }}>
+        <button class="ghost" title="New session" aria-label="New session" aria-busy={client.actions.working(actionKey("new-chat")) || undefined} onClick={() => { client.actions.newSession(); client.stack?.openChat(client.state().sessionId) }}>
           <Icon path={ICONS.plus} />
         </button>
       </header>
@@ -33,15 +33,15 @@ export function SessionsScreen() {
               the very list this screen exists to show. */}
           <input
             type="search"
-            placeholder="Search chats"
-            aria-label="Search chats"
+            placeholder="Search sessions"
+            aria-label="Search sessions"
             value={filter()}
             onInput={(event) => setFilter(event.currentTarget.value)}
           />
         </label>
         <ModuleCounts />
       </div>
-      <div class="rail-list scroll-edges" ref={scrollEdges} role="listbox" aria-label="Chats">
+      <div class="rail-list scroll-edges" ref={scrollEdges} role="listbox" aria-label="Session list">
         <SessionList
           sessions={client.state().sessions}
           needsYou={client.state().needsYou}

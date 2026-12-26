@@ -78,7 +78,7 @@ test("a touch prompt corrects messages by default, pauses for commands, and refr
     mounted.key("Escape")
     assert.equal(mounted.text(), "git status")
     assert.deepEqual(await keyboard.refreshed(), [message])
-    assert.deepEqual(mounted.selection(), [4, 10], "Back to chat keeps its adjusted selection through the refresh")
+    assert.deepEqual(mounted.selection(), [4, 10], "Back to session keeps its adjusted selection through the refresh")
 
     toggle()?.click()
     assert.equal(toggle()?.properties["aria-pressed"], false)

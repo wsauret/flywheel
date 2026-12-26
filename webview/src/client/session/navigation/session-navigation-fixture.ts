@@ -3,6 +3,7 @@ import type { RuntimeConnection } from "../../../../../src/protocol/client/runti
 import { CONNECTED_PROVIDER, fakeConnection } from "../../../test-support/session-connection-fixture.js"
 import { detailView, tailWindow } from "../../../../../tests/helpers/runtime-views.js"
 import { fakeLanes, LANE_BREAK } from "../../../../../tests/helpers/fake-lanes.js"
+import { UNTITLED_SESSION_TITLE } from "../../../../../src/protocol/runtime/untitled-session.js"
 import { recordedDispatch, runtimeDispatch, runtimeQuery } from "../../../../../tests/helpers/runtime-dispatch.js"
 
 const chatRow = (id: string, title: string): SessionCatalogRow => ({
@@ -37,8 +38,10 @@ export interface TailRead {
  *  `detail` answers each detail read of the first child, `unreadable` names the sessions whose detail read fails,
  *  `open` answers each `chat.open`, `catalog` holds every catalog read, `created` holds every
  *  catalog read after the first and every detail read of a created chat,
- *  `remove` answers each `session.delete`, and `tail` answers each tail
- *  read of a session's transcript. A `session.close` removes its chat. */
+ *  `createdTitle` titles each created chat and `createdName` is the person's name for it, `untitled` names the
+ *  listed chats without a title, `reading` holds a tail read, `remove` answers each `session.delete`, and `tail` answers each tail
+ *  read of a session's transcript. A `session.close` removes its chat, and so does a `session.discard_transient`
+ *  unless another client shows the chat, as `shownElsewhere` names it, once `discard` lets it. */
 export function navigationConnection(options: {
   readonly rows?: readonly string[]
   readonly tail?: (sessionId: string) => TailRead
@@ -47,6 +50,12 @@ export function navigationConnection(options: {
   readonly open?: () => Promise<void>
   readonly catalog?: () => Promise<void>
   readonly created?: () => Promise<void>
+  readonly createdTitle?: string
+  readonly createdName?: { readonly title?: string; readonly shortTitle?: string }
+  readonly untitled?: readonly string[]
+  readonly reading?: (sessionId: string) => Promise<void> | undefined
+  readonly shownElsewhere?: readonly string[]
+  readonly discard?: () => Promise<void>
   readonly remove?: () => Promise<{ readonly ok: false; readonly error: string } | void>
 }) {
   const opened: string[] = []
@@ -54,7 +63,7 @@ export function navigationConnection(options: {
   const listeners = new Set<(event: FrontendEvent) => void>()
   let created = 0
   let snapshots = 0
-  const rows = (options.rows ?? ["chat"]).map((id) => chatRow(id, id === "chat" ? "Chat" : id))
+  const rows = (options.rows ?? ["chat"]).map((id) => chatRow(id, options.untitled?.includes(id) ? UNTITLED_SESSION_TITLE : id === "chat" ? "Chat" : id))
   /** Sessions whose catalog metadata the next snapshot cannot read. They
    *  still exist, so their detail still reads. */
   const metadataUnreadable = new Set<string>()
@@ -85,11 +94,20 @@ export function navigationConnection(options: {
     },
     commandCatalog: async () => ({ revision: 1, builtInCommands: [{ id: "review", title: "Review", description: "Review the change", aliases: [] }], offCommands: [], snapshotPosition: 0 }),
     ...(tail === undefined ? {} : { outputWindow: async (request) => {
+      await options.reading?.(request.sessionId)
       const { blocks, hasBefore } = tail(request.sessionId)
       return tailWindow(blocks, { startBlockIndex: hasBefore ? 500 : 0 })
     } }),
   }, base.query)
   const acknowledge = async () => ({ ok: true as const })
+  /** Takes `sessionId` off the runtime's list and publishes the removal. */
+  const drop = (sessionId: string) => {
+    const listed = rows.findIndex((row) => row.id === sessionId)
+    if (listed >= 0) rows.splice(listed, 1)
+    for (const listener of listeners) listener({ type: "patch", patch: {
+      cursor: { scope: "session", domain: "session", sessionId }, position: 1, prevPosition: 0, payload: { kind: "session.removed" },
+    } })
+  }
   const dispatch = recordedDispatch((command) => { dispatched.push(command) }, runtimeDispatch({
     "session.delete": async (command) => {
       const refused = await options.remove?.()
@@ -101,18 +119,20 @@ export function navigationConnection(options: {
     // Close removes a chat that holds nothing of the person's, as each
     // chat here is (PI-INTERACTION-075), and publishes the removal first.
     "session.close": async (command) => {
-      const listed = rows.findIndex((row) => row.id === command.sessionId)
-      if (listed >= 0) rows.splice(listed, 1)
-      for (const listener of listeners) listener({ type: "patch", patch: {
-        cursor: { scope: "session", domain: "session", sessionId: command.sessionId }, position: 1, prevPosition: 0, payload: { kind: "session.removed" },
-      } })
+      drop(command.sessionId)
       return { ok: true }
+    },
+    "session.discard_transient": async ({ sessionId }) => {
+      await options.discard?.()
+      const sessionRemoved = options.shownElsewhere?.includes(sessionId) !== true
+      if (sessionRemoved) drop(sessionId)
+      return { ok: true, sessionId, sessionRemoved }
     },
     "chat.open": async () => {
       await options.open?.()
       const sessionId = `new-${++created}`
       opened.push(sessionId)
-      rows.push(chatRow(sessionId, "Named chat"))
+      rows.push({ ...chatRow(sessionId, options.createdTitle ?? "Named chat"), ...options.createdName })
       return { ok: true, sessionId }
     },
     "session.activate": acknowledge, "session.release": acknowledge, "session_detail.release": acknowledge,

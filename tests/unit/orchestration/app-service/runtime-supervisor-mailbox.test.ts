@@ -62,7 +62,7 @@ describe("RuntimeSupervisor actor mailbox", () => {
 
     const doomed = await supervisor.sendChat(sessionId, "doomed")
     if (doomed.ok) throw new Error("expected the failed commit to surface as a failure")
-    expect(doomed.reason).toContain("Chat message could not be saved")
+    expect(doomed.reason).toContain("The message could not be saved")
     expect(doomed.reason).toContain("durable write failed")
 
     await expect(supervisor.sendChat(sessionId, "recovers")).resolves.toEqual({ ok: true })
@@ -131,7 +131,7 @@ describe("RuntimeSupervisor actor mailbox", () => {
     await Promise.resolve()
     expect(await durableUserTexts(sessionId, conversationId)).toEqual(["retained"])
     expect(supervisor.runtimeState(sessionId)).toEqual({ kind: "failed", message: "capabilities unavailable" })
-    expect(chatEntry(sessionId).outputBlocks()).toContainEqual(expect.objectContaining({ kind: "system", level: "error", message: "Chat startup failed: capabilities unavailable" }))
+    expect(chatEntry(sessionId).outputBlocks()).toContainEqual(expect.objectContaining({ kind: "system", level: "error", message: "Session startup failed: capabilities unavailable" }))
     expect(failures).toEqual(["capabilities unavailable"])
     await expect(supervisor.disposeAll()).resolves.toBeUndefined()
   })
@@ -376,7 +376,7 @@ describe("RuntimeSupervisor actor mailbox", () => {
         await settled()
       }
       expect(starts).toBe(3)
-      expect(notices()).toEqual([expect.objectContaining({ id: "startup-failure", level: "error", message: "Chat startup failed: auth profile does not exist: Work" })])
+      expect(notices()).toEqual([expect.objectContaining({ id: "startup-failure", level: "error", message: "Session startup failed: auth profile does not exist: Work" })])
       expect(await ctx.manager.read(sessionId)).not.toBeNull()
 
       failing = false
@@ -406,7 +406,7 @@ describe("RuntimeSupervisor actor mailbox", () => {
     const id = await supervisor.openSessionRuntime()
     await supervisor.ensureChatRunner(id)
 
-    await expect(supervisor.sendChat(id, "during the lock")).resolves.toEqual({ ok: false, reason: "Chat message could not be saved: database is locked" })
+    await expect(supervisor.sendChat(id, "during the lock")).resolves.toEqual({ ok: false, reason: "The message could not be saved: database is locked" })
     await expect(supervisor.sendChat(id, "after the lock")).resolves.toEqual({ ok: true })
     expect(chatEntry(id).runner).toBe(runner)
   })

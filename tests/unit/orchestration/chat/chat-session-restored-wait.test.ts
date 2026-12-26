@@ -32,7 +32,7 @@ describe("a restored background wait", () => {
     { label: "a completion", end: interruptedTurnEnd("exit"), message: "The build completed while the runtime was down.", requests: 1 },
     { label: "a completion after a recoverable crash", end: { reason: "crash", recovery: true } as const, message: "The build completed while the runtime was down.", requests: 1 },
     { label: "a Resume that already began", end: interruptedTurnEnd("exit"), message: CONTINUATION_MESSAGES.resumed, requests: 0 },
-    { label: "the notice of the command Close chat ended", end: interruptedTurnEnd("close"), message: "Background command ended by signal SIGTERM", requests: 0 },
+    { label: "the notice of the command Close session ended", end: interruptedTurnEnd("close"), message: "Background command ended by signal SIGTERM", requests: 0 },
   ])("reads $label committed during downtime without an unsolicited request or continuation", async ({ end, message, requests }) => {
     const projectRoot = temporary("chat-restored-completion-")
     const store = createSqliteEventStore(resolveEventStoreDbFile(projectRoot))

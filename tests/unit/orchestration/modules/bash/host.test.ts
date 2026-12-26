@@ -52,7 +52,7 @@ test("a Windows chat runs PowerShell call-operator commands and refuses backgrou
     expect(await run(command)).toEqual({ ok: true })
   }
   for (const command of ["Write-Output hi &", "& Write-Output hi & Write-Output done", "Start-Job { Write-Output hi }", "Start-Process cmd"]) {
-    expect(await run(command)).toEqual({ ok: false, error: "Run the command without a background job. You can stop it from the chat." })
+    expect(await run(command)).toEqual({ ok: false, error: "Run the command without a background job. You can stop it from the session." })
   }
   expect(probe.launches.map((launch) => launch.cmd[0])).toEqual(["powershell.exe", "powershell.exe", "powershell.exe"])
 })

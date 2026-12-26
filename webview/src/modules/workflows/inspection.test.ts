@@ -240,11 +240,11 @@ for (const [where, sessionId, shown, empty] of [["after its conversation", "memb
     expect(pane.words(empty)).toBe("")
 
     // The earlier session of the agent is not the one that failed last.
-    pane.press("Earlier session 1")
+    pane.press("Earlier run 1")
     await settle()
     expect(page.place().sessionId).toBe("earlier")
     expect(pane.words("end") + pane.words("surface")).toBe("")
-    pane.press("Latest session")
+    pane.press("Latest run")
     await settle()
     expect(pane.words(shown)).toBe("The provider rejected the request.400 No such model.")
   } finally { page.dispose() }

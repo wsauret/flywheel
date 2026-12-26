@@ -64,10 +64,10 @@ describe("saved script variables", () => {
     await chat.run(noise("newest", 300_000, 3))
     await chat.run("helper(); oldest.length")
     const over = await chat.run(noise("latest", 300_000, 4))
-    expect(over.notes).toEqual([`Variables not saved for later scripts: middle. Reason: the saved variables of a chat share a limit of ${LIMIT} stored characters with store().`])
+    expect(over.notes).toEqual([`Variables not saved for later scripts: middle. Reason: the saved variables of a session share a limit of ${LIMIT} stored characters with store().`])
     expect(over.variables?.dropped).toEqual([{ reason: "limit", names: 1, characters: expect.any(Number) }])
     expect(chat.chars()).toBeLessThanOrEqual(LIMIT)
-    expect((await chat.run("return middle.length")).text).toStartWith("The script did not start, because it uses 'middle', which was not saved: the saved variables of a chat share a limit")
+    expect((await chat.run("return middle.length")).text).toStartWith("The script did not start, because it uses 'middle', which was not saved: the saved variables of a session share a limit")
     expect((await chat.run("return [helper(), oldest.length, newest.length, latest.length, typeof middle]")).text).toBe('["kept",300000,300000,300000,"undefined"]')
   })
 
@@ -187,7 +187,7 @@ describe("saved script variables", () => {
     const chat = branch()
     const put = (name: string, chars: number, seed: number) => `${noise(`make${name}`, 1, 1)}; globalThis.${name} = (() => { ${noise("made", chars, seed)}; return made })()`
     const huge = await chat.run(`globalThis.helper = () => 'helps'; ${put("huge", 2_000_000, 1)}`)
-    expect(huge.notes).toEqual([expect.stringContaining("later scripts: huge. Reason: the saved variables of a chat share a limit")])
+    expect(huge.notes).toEqual([expect.stringContaining("later scripts: huge. Reason: the saved variables of a session share a limit")])
     await chat.run(put("big", 300_000, 2))
     await chat.run(noise("middle", 300_000, 3))
     await chat.run(noise("newest", 300_000, 4))

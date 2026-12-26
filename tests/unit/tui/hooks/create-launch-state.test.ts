@@ -123,7 +123,7 @@ describe("the terminal's place", () => {
   it("rejects an id outside the chat catalog without opening any tab or creating a chat", async () => {
     await createRoot(async (dispose) => {
       const { deps, events } = fixture(undefined)
-      await expect(createLaunchState(deps).restore("000000000000")).rejects.toThrow("Chat 000000000000 not found in this project")
+      await expect(createLaunchState(deps).restore("000000000000")).rejects.toThrow("Session 000000000000 not found in this project")
       expect(events).toEqual([])
       dispose()
     })

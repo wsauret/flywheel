@@ -10,7 +10,7 @@ const DAY_MS = 86_400_000
 const PER_PROJECT_NOTICE = {
   sourceId: "session.auto-delete.per-project",
   title: "Auto-delete is now set per project",
-  message: "Automatic deletion of unused chats is now a setting of each project, and it is off in every project. Turn it on in Settings in each project where you want it.",
+  message: "Automatic deletion of unused sessions is now a setting of each project, and it is off in every project. Turn it on in Settings in each project where you want it.",
   severity: "warning",
   action: { kind: "open-settings" },
 } as const

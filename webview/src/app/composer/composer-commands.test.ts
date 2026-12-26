@@ -58,7 +58,7 @@ test("Enter opens the ranked surface for search terms and exact tokens", () => {
   try {
     // The token "compact" holds the text; the title "Active profile" starts with it.
     mounted.type("/ac")
-    assert.deepEqual(mounted.selected(), ["Compact conversation"])
+    assert.deepEqual(mounted.selected(), ["Compact session"])
     for (const [query, label, surface] of [
       ["/credentials", "Authentication", "providers"],
       ["/offered models", "Available models", "provider-models"],
@@ -101,7 +101,7 @@ test("Send and Enter reach one restart confirmation without a provider, but neve
 test("an agent keeps refused commands and can open a surface before the next catalog paint", async () => {
   const mounted = mountComposerSubmission({ catalogLater: true, catalog: {
     revision: 1, offCommands: [], builtInCommands: [
-      { id: "close", aliases: [], title: "Close chat", description: "", opens: "close-chat" },
+      { id: "close", aliases: [], title: "Close session", description: "", opens: "close-chat" },
       { id: "status", aliases: [], title: "Status", description: "", opens: "status" },
     ],
   } })
@@ -114,7 +114,7 @@ test("an agent keeps refused commands and can open a surface before the next cat
     mounted.type("/close")
     mounted.send()
     assert.equal(mounted.text(), "/close")
-    assert.deepEqual(mounted.reports, ["/close works in a chat, not in this subagent"])
+    assert.deepEqual(mounted.reports, ["/close works in a session, not in this subagent"])
   } finally { mounted.dispose() }
 })
 
@@ -290,7 +290,7 @@ test("a bare slash opens on the top commands with no Most used, and background c
   const mounted = mountComposerSubmission()
   try {
     mounted.type("/")
-    assert.deepEqual(mounted.sections(), ["Common", "Settings", "Chat", "More"])
+    assert.deepEqual(mounted.sections(), ["Common", "Settings", "Session", "More"])
     // Skills answer to typing only.
     assert.deepEqual(mounted.labels().filter((label) => label.startsWith("/")), [])
     mounted.type("/s")

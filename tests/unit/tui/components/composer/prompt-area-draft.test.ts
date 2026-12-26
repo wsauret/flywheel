@@ -54,7 +54,7 @@ describe("Composer draft loading", () => {
       expect(frame).toMatch(/Agent in .*cart/)
       expect(frame).toContain("GPT-6.3 · high")
       expect(frame).toContain("Generating")
-      expect(frame).toContain("enter run · esc chat")
+      expect(frame).toContain("enter run · esc back")
       expect(slot.input({ name: "escape" })).toBe(true)
       result.mockInput.pressEscape()
       await result.flush()

@@ -44,20 +44,20 @@ export async function runHeadlessChat(options: HeadlessChatOptions): Promise<num
       ...(invocation ? { completion: { bind: (id: string) => { root = id }, result: () => handoff } } : {}),
     })
   } catch (error) {
-    options.progressWriter?.(`Headless chat failed: ${errorMessage(error)}`)
+    options.progressWriter?.(`Headless session failed: ${errorMessage(error)}`)
   } finally {
     if (runtime) {
       try {
         const disposed = await runtime.dispose({ clientsHold: true })
         if (disposed.kind === "blocked") {
           outcome = "failed"
-          options.progressWriter?.(`Headless chat shutdown blocked in ${disposed.phase}`)
+          options.progressWriter?.(`Headless session shutdown blocked in ${disposed.phase}`)
         } else {
           releaseExecution?.()
         }
       } catch (error) {
         outcome = "failed"
-        options.progressWriter?.(`Headless chat shutdown failed: ${errorMessage(error)}`)
+        options.progressWriter?.(`Headless session shutdown failed: ${errorMessage(error)}`)
       }
     }
     // Failed assembly reports rollback errors only to its logger. It proves

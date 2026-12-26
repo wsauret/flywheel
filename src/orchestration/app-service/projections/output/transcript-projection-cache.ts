@@ -422,7 +422,7 @@ export function createTranscriptProjectionCache(deps: TranscriptProjectionCacheD
     const { session } = await memoizeSuccess(names.metadata, namedSessionId, async () => ({ session: await readSessionMetadata(projectionReader, namedSessionId) }))
     if (!session) return { name: recorded }
     const name = sessionDisplayName({ id: namedSessionId, session })
-    if (session.kind === "chat") return { name, typeLabel: messageSessionTypeLabel("chat") }
+    if (session.kind === "chat") return { name, typeLabel: "Session" }
     if (session.kind === "workflow-agent") return { name }
     const { parentSessionId, toolUseId } = session.launchedFrom
     if (toolUseId === undefined) return { name: recorded }

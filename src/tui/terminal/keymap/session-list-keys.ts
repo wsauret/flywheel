@@ -17,7 +17,7 @@ export const SESSION_ROW_KEYS = {
   interrupt: { key: "ctrl+g", label: "interrupt" },
   markRead: { key: "ctrl+t", label: "mark read", shortLabel: "read" },
   markUnread: { key: "ctrl+t", label: "mark unread", shortLabel: "unread" },
-  closeChat: { key: "ctrl+x", label: "close chat" },
+  closeChat: { key: "ctrl+x", label: "close session" },
 } as const satisfies { readonly [name: string]: SessionListKey }
 
 /** The keys of the list itself, which every selectable row shares. */

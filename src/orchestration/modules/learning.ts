@@ -223,7 +223,7 @@ export const learningModule = {
       aliases: [],
       execute: async (host) => {
         const reviewed = await host.session?.review()
-        return reviewed ? { kind: "none" } : { kind: "warning", message: "No active chat session to review" }
+        return reviewed ? { kind: "none" } : { kind: "warning", message: "No active session to review" }
       },
     } },
   ],

@@ -159,7 +159,7 @@ export async function continueSavedScripts({ authority, manager, supervisor, sig
       } catch (err) {
         if (signal.aborted) return
         log.warn("a chat with a saved script could not start", { sessionId, reason: errorMessage(err) })
-        await endSavedWorkAtRest(authority, sessionId, "its chat could not start")
+        await endSavedWorkAtRest(authority, sessionId, "its session could not start")
       }
     })().catch((err: unknown) => { log.warn("a saved script could not be ended; it waits for the next start", { sessionId, reason: errorMessage(err) }) }))
   }

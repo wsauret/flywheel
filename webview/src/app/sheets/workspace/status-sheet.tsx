@@ -9,11 +9,14 @@ import type { ModuleRowAction } from "../../../../../src/protocol/protocol-modul
 import type { WebModule } from "../../../web-module.js"
 import { describeFailure } from "../../../client/format/failure-message.js"
 import type { BudgetSummary } from "../../../../../src/protocol/client/host/host-contract.js"
+import { formatCost } from "../../../../../src/protocol/client/format.js"
 import type { RuntimeHealth, RuntimeRestartReadiness } from "../../../../../src/protocol/runtime/app-service-types.js"
 import { restartReadinessUnknownReason } from "../../../../../src/protocol/client/runtime/copy/service-restart-copy.js"
 import { requestServiceRestart, serviceRestartStatus } from "./service-restart.js"
 import { runtimeFaultCopy } from "../../../../../src/protocol/client/runtime/copy/runtime-fault-copy.js"
 import { actionKey } from "../../../client/action-key.js"
+import { CHAT_SLOT } from "../../../client/session/residents/active-model.js"
+import { sessionNoun, summaryOf } from "../../../client/session/view-state.js"
 import { useClient } from "../../client-context.js"
 import { SheetRow } from "../sheet.js"
 import { Icon, ICONS } from "../../controls/icons.js"
@@ -91,7 +94,6 @@ export function StatusSheet(props: { readonly docked?: boolean; readonly onClose
       // A live session has a runner, which waits for input between turns. It
       // is working only while a turn runs, as the session dot shows.
       view.source !== "live" ? "loaded from history" : state().busy ? "working" : "open",
-      view.kind,
       view.row.lifecycleState,
       budget === null || budget === undefined
         ? undefined
@@ -105,16 +107,16 @@ export function StatusSheet(props: { readonly docked?: boolean; readonly onClose
   const roleFacts = () => {
     const roles = assignments()
     if (!roles) return undefined
-    return Object.entries(roles.assignments).map(([role, assignment]) => `${role}: ${assignment.model}`).join("\n")
+    return Object.entries(roles.assignments).map(([role, assignment]) => `${role === CHAT_SLOT.roleId ? "Main agent" : role}: ${assignment.model}`).join("\n")
   }
 
   return (
     <WorkspaceSurface title={KERNEL_COMMAND_NAMES.status} docked={props.docked} onClose={props.onClose ?? client.closeSheet}
       tools={<Show when={props.onBack}>{back => <button class="ghost-text" onClick={() => back()()}>Back to Settings</button>}</Show>}>
-        <div class="sheet-section">This chat</div>
-        <Show when={state().sessionId} fallback={<SheetRow label="No chat selected" />}>
+        <div class="sheet-section">{`This ${sessionNoun(summaryOf(state(), state().sessionId)?.kind)}`}</div>
+        <Show when={state().sessionId} fallback={<SheetRow label="No session selected" />}>
           {(sessionId) => (
-            <StatusRow label="Session" mark={updating() ? "totals updating" : undefined} detail={sessionFacts()} value={sessionId().slice(0, 8)} detailBusy={sessionFactsBusy()} copy={sessionId()} />
+            <StatusRow label="ID" mark={updating() ? "totals updating" : undefined} detail={sessionFacts()} value={sessionId().slice(0, 8)} detailBusy={sessionFactsBusy()} copy={sessionId()} />
           )}
         </Show>
         <Show when={state().panelSettings?.seatModel}>{(model) => <StatusRow label="Model" value={model()} onClick={() => client.openSheet("model")} />}</Show>
@@ -258,8 +260,11 @@ function contextReading(budget: BudgetSummary): string {
 function spendReading(budget: BudgetSummary | null | undefined): { readonly value: string; readonly detail?: string; readonly busy?: true } | undefined {
   if (budget === null || budget === undefined) return undefined
   if (budget.totalsLoading) return { value: "totals loading", busy: true }
+  const cost = formatCost(budget.cost)
+  const billed = formatCost(budget.billedCost)
+  const amounts = budget.priceUnavailable ? [cost && `${cost} known`, "price unavailable"] : [budget.totalTokens === 0 ? "no usage" : cost]
   return {
-    value: `${budget.totalTokens.toLocaleString()} tokens · ${budget.totalTokens === 0 && !budget.priceUnavailable ? "no usage" : `$${budget.cost.toFixed(2)}`}${budget.priceUnavailable ? " known · price unavailable" : ""}`,
-    detail: budget.billedCost > 0 ? `$${budget.billedCost.toFixed(2)} billed${budget.cost > budget.billedCost ? ", the rest covered by a subscription" : ""}` : undefined,
+    value: [`${budget.totalTokens.toLocaleString()} tokens`, ...amounts].filter(Boolean).join(" · "),
+    detail: billed ? `${billed} billed${budget.cost > budget.billedCost ? ", the rest covered by a subscription" : ""}` : undefined,
   }
 }

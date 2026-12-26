@@ -221,10 +221,10 @@ test("search matches title prefixes immediately and adds message results for lon
     answers[3]!.reject(new Error("index closed"))
     await pause()
     assert.deepEqual(mounted.rowOrder(), [])
-    assert.match(mounted.text(), /No chats match/)
+    assert.match(mounted.text(), /No sessions match/)
     mounted.setFilter("lagsx")
     assert.match(mounted.text(), /Searching messages/)
-    assert.doesNotMatch(mounted.text(), /No chats match/)
+    assert.doesNotMatch(mounted.text(), /No sessions match/)
 
     mounted.setFilter("")
     assert.deepEqual(mounted.rowOrder(), ["kafka", "other", "third"])
@@ -305,7 +305,7 @@ test("every tray action names itself in visible words beside its unchanged acces
     assert.deepEqual(buttons.map((button) => [trayLabel(button), button.properties["aria-label"], button.properties.title]), [
       ["Copy ID", "Copy session ID for Session A", "Copy session ID"],
       ["Rename", "Rename Session A", "Rename"],
-      ["Close", "Close chat Session A", "Close chat"],
+      ["Close", "Close session Session A", "Close session"],
       ["Delete", "Delete Session A", "Delete permanently"],
       ["Copy ID", "Copy session ID for unreadable", "Copy session ID"],
       ["Delete", "Delete unreadable", "Delete permanently"],

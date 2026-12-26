@@ -9,8 +9,8 @@ import type { ModelOptionRow } from "../auth/model-assignment-protocol-types.js"
 import type { SettingScope } from "../settings/setting-catalog.js"
 
 const CHAT_SCOPE_LABELS = {
-  session: "This chat",
-  defaults: "New chats",
+  session: "This session",
+  defaults: "New sessions",
   "defaults-and-session": "Both",
 } as const
 
@@ -27,7 +27,7 @@ export function chatScopeChoices(sessionId: string | undefined) {
 export function modelScopeRestriction(workflowAgent: boolean, chatId: string | undefined, defaultId: string | undefined) {
   if (workflowAgent) return "Workflow agents cannot update both scopes."
   if (!chatId || !defaultId) return "Reading profiles…"
-  if (chatId !== defaultId) return "This chat and new chats use different profiles. Change them separately."
+  if (chatId !== defaultId) return "This session and new sessions use different profiles. Change them separately."
   return undefined
 }
 
@@ -134,10 +134,11 @@ function formatWholeSeconds(seconds: number): string {
   return `${Math.floor(minutes / 60)}h ${minutes % 60}m ${remainder}s`
 }
 
-/** Formats positive USD amounts to the nearest cent; omits nonpositive amounts. */
+/** Formats a USD amount to the nearest cent. An amount that rounds to no cent
+ *  is empty, so no compact reading shows a cost of zero. */
 export function formatCost(usd: number): string {
-  if (usd <= 0) return ""
-  return `$${usd.toFixed(2)}`
+  const cents = usd.toFixed(2)
+  return Number(cents) > 0 ? `$${cents}` : ""
 }
 
 /** A price per million tokens, which can be a fraction of a cent. */
@@ -155,8 +156,8 @@ export function fastOfferText({ fast, cost }: { readonly fast: NonNullable<Model
 }
 
 /** Cost figure split by billing: real API-key spend first in plain form,
- *  subscription-covered value as a "~$" estimate, each shown only when
- *  nonzero. The two parts are disjoint; they sum to the total. */
+ *  subscription-covered value as a "~$" estimate, each shown only when it
+ *  comes to a cent. The two parts are disjoint; they sum to the total. */
 export function formatCostSplit(totalUsd: number, billedUsd: number): string {
   const billed = formatCost(billedUsd)
   const included = formatCost(totalUsd - billedUsd)

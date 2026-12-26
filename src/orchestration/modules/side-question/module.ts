@@ -14,16 +14,16 @@ export const sideQuestionModule = {
     { domain: "commands", id: SIDE_QUESTION_COMMAND, value: {
       id: SIDE_QUESTION_COMMAND,
       title: SIDE_QUESTION_COMMAND_NAME,
-      description: "Ask the question that follows the command on the side, without interrupting the main chat",
+      description: "Ask the question that follows the command on the side, without interrupting the session",
       aliases: [],
       execute: async (host, argument) => {
         const session = host.session
         const current = await session?.host(sideQuestionHost)
-        if (!session || !current) return { kind: "unavailable", message: "Side questions need an open chat" }
+        if (!session || !current) return { kind: "unavailable", message: "Side questions need an open session" }
         if (argument?.trim()) await current.ask(argument)
         return { kind: "open", surface: SIDE_QUESTION_SURFACE, sessionId: session.id }
       },
     } },
-    { domain: "settings", id: "side-question", value: { control: "binary", topic: "Chats & storage", shortcutRank: 190, label: "Side questions", description: "Ask temporary contextual questions with /btw" } },
+    { domain: "settings", id: "side-question", value: { control: "binary", topic: "Sessions & storage", shortcutRank: 190, label: "Side questions", description: "Ask temporary contextual questions with /btw" } },
   ],
 } as const satisfies FirstPartyModule

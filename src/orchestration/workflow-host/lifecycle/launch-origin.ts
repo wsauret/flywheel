@@ -15,7 +15,7 @@ import { NO_WORKFLOW_DIRECTORY, type ModelWorkflowLaunchContext, type ModelWorkf
  *  role. Only a root chat asks the person (PI-AGENT-024). A child that planned
  *  `workflow` under On mode still reaches this refusal when the person sets
  *  Ask before its call lands, because the mode is read at the call. */
-const WORKFLOW_LAUNCH_RETRY_INSTRUCTION = "Call ask_user with a workflow_launch decision naming the same source. After the user approves, retry workflow with the confirmation_id returned by ask_user. A child session has no ask_user: message your parent with message_session to ask it for the launch."
+const WORKFLOW_LAUNCH_RETRY_INSTRUCTION = "Call ask_user with a workflow_launch decision naming the same source. After the user approves, retry workflow with the confirmation_id returned by ask_user. An agent that another agent started has no ask_user: message your parent with message_session to ask it for the launch."
 
 export interface ModelWorkflowLaunchOrigin extends ModelWorkflowLaunchContext {
   readonly kind: "model"
@@ -79,7 +79,7 @@ export function workflowLaunchMismatch(input: {
 }): string | undefined {
   const { decision, source } = input
   if (decision.kind !== "workflow_launch") return "That confirmation carries no workflow_launch decision, and an ordinary answered question is not approval."
-  if (input.conversationId !== input.origin.conversationId) return "That confirmation was answered in another conversation."
+  if (input.conversationId !== input.origin.conversationId) return "That confirmation was answered in another session."
   const approved = decision.source
   if (approved.path !== source.path) return `That confirmation approves the workflow file ${approved.path}, not the workflow file ${source.path}.`
   if (approved.definitionSha256 !== source.definitionSha256) {

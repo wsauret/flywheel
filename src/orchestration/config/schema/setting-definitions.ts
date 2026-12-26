@@ -195,7 +195,7 @@ export function projectSettingRowOfKey(key: string): ProjectSettingRowId | undef
 }
 
 const ProjectSettingsSchema = Schema.Struct({
-  auto_delete_session_days: described(NonNegativeInt.pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(PROJECT_SETTING_DEFINITIONS.autoDeleteSessionDays.defaultValue))), "Permanently delete this project's chats that no one has used for this many days. 0 turns it off."),
+  auto_delete_session_days: described(NonNegativeInt.pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(PROJECT_SETTING_DEFINITIONS.autoDeleteSessionDays.defaultValue))), "Permanently delete this project's sessions that no one has used for this many days. 0 turns it off."),
   // The ids are open strings: a closed list would reject the whole value for one id that a newer Flywheel wrote.
   header: described(Schema.Array(Schema.String).pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(PROJECT_SETTING_DEFINITIONS.header.defaultValue)), Schema.annotate({ exampleValue: PROJECT_SETTING_DEFINITIONS.header.defaultValue })), "The readings that the header shows in this project, in order."),
   header_tabs: described(NonNegativeInt.pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(PROJECT_SETTING_DEFINITIONS.headerTabs.defaultValue))), "How many whole tabs the terminal header always shows in this project. The header readings use the room that is left."),

@@ -66,8 +66,9 @@ export interface ClientActions {
   resume(targets?: readonly string[]): void
   /** Cancels a session that answers a parent's tool call, which ends the call. */
   stop(sessionId: string): void
-  /** Moves to a new chat at once. A tap while one is being created joins it
-   *  in the session, which also moves the pane back to it. */
+  /** Moves to a new session at once. A tap while one is being created joins it
+   *  in the session, which also moves the pane back to it. On an unused
+   *  session the pane stays, and the prompt takes the focus. */
   newSession(): void
   /** Moves to `sessionId` at once. `link` is what the tap knew: the name the
    *  person tapped and the session the link sat in, which the pane shows
@@ -160,6 +161,8 @@ export interface ClientActionDeps {
   readonly report: (severity: "info" | "warning", message: string) => void
   /** Captures the placement and opening intent before a runtime invocation. */
   readonly captureSurfaceOpener: CaptureSurfaceOpener
+  /** Focuses the prompt. Absent where nothing mounts one. */
+  readonly focusPrompt?: () => void
 }
 
 /** The actions on a session itself, which every surface that names the
@@ -292,13 +295,13 @@ export function createClientActions(deps: ClientActionDeps): ClientActions {
     }
     // A blank pane is not a request to create a chat. Only join a New chat
     // already in flight, then run under the same key as a tap in that chat.
-    if (placement !== session.navigationVersion) { deps.report("warning", "The selected chat changed. Try again."); return false }
+    if (placement !== session.navigationVersion) { deps.report("warning", "The view changed before the command ran. Try again."); return false }
     let target = session.sessionId
     if (target === undefined && session.opening !== undefined && session.opening.failure === undefined) {
       target = await join(actionKey("new-chat", builtIn.id, args), async () => {
         try {
           const created = await session.newChat()
-          if (created !== session.sessionId) { deps.report("warning", "The selected chat changed. Try again."); return }
+          if (created !== session.sessionId) { deps.report("warning", "The view changed before the command ran. Try again."); return }
           if (session.commands.builtIn(name)?.revision !== builtIn.revision) { deps.report("warning", "Commands changed, try again"); return }
           return created
         } catch (cause) { reportFailure(cause); return }
@@ -329,14 +332,14 @@ export function createClientActions(deps: ClientActionDeps): ClientActions {
       }
       try {
         let sessionId = source
-        if (source !== session.sessionId) throw new Error("The selected chat changed. Try again.")
+        if (source !== session.sessionId) throw new Error("The view changed before the command ran. Try again.")
         if (sessionId === undefined) {
           // Opening a chat survives a lost connection. Permission to launch does not.
           let disconnected = false
           const stop = connection.onStateChange(state => { if (state !== "connected") disconnected = true })
           try { sessionId = await session.newChat() } finally { stop() }
           if (disconnected) throw new Error("The connection changed. Run the command again.")
-          if (sessionId !== session.sessionId) throw new Error("The selected chat changed. Try again.")
+          if (sessionId !== session.sessionId) throw new Error("The view changed before the command ran. Try again.")
         }
         // The catch below states that the action failed, which holds only
         // before the send. After it, the host can have started the command.
@@ -355,7 +358,9 @@ export function createClientActions(deps: ClientActionDeps): ClientActions {
     // Every tap reaches the session, because each tap moves the pane; the
     // session joins the one creation, so this only shows that it works.
     newSession: () => {
+      const before = session.sessionId
       const opening = session.openNew()
+      if (before !== undefined && session.sessionId === before) deps.focusPrompt?.()
       void perform(actionKey("new-chat"), () => opening)
     },
     selectSession: (sessionId, link) => attempt(() => session.select(sessionId, link)),
@@ -466,7 +471,7 @@ export function createClientActions(deps: ClientActionDeps): ClientActions {
           const current = session.panelSettings
           outcome = refusal ?? (write === settingKeys(action, current).write
             ? await applyInlineSetting(deps.connection, action, current, session.update?.autoInstall)
-            : { kind: "notice", severity: "warning", message: "The setting's target changed. Check the selected chat and profile before trying again." })
+            : { kind: "notice", severity: "warning", message: "The setting's target changed. Check the selected session and profile before trying again." })
         } catch (cause) {
           outcome = { kind: "notice", severity: "warning", message: `Flywheel did not change that setting: ${describeFailure(cause)}` }
         }

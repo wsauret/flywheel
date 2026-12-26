@@ -15,12 +15,12 @@ If Flywheel is not installed yet, the extension installs the current release the
 
 ## What is in the panel
 
-The toolbar always offers **+** for a new chat. After a session exists, it can also show the session picker, context and cost information, and a connection badge while the runtime reconnects. Provider, model, workflow, settings, and help actions are not toolbar buttons.
+The toolbar always offers **+** for a new session. Once you have one, it can also show the session picker, context and cost information, and a connection badge while the runtime reconnects. Provider, model, workflow, settings, and help actions are not toolbar buttons.
 
 Type `/` on an otherwise empty composer line to open the action panel. It groups the actions available from the current runtime and configuration:
 
 - Session creation, switching, renaming, compaction, closing, and deletion.
-- Chat model, effort, provider accounts, profiles, available models, and usage.
+- Model, effort, provider accounts, profiles, available models, and usage.
 - Skills, capabilities, web search, persistent processes, and update settings.
 - Runtime status, logs, reconnect, setup help, and problem reporting.
 
@@ -30,7 +30,7 @@ Press Enter to send and Shift+Enter for a new line. With an empty composer, Arro
 
 Use the command palette and editor actions to attach what Flywheel needs:
 
-- **Add selection to chat** sends the selected code.
+- **Add selection to message** inserts the selected code.
 - **Attach files** inserts workspace file references.
 - **Add symbol to message** searches workspace symbols.
 - **Add problems to message** attaches selected errors and warnings.
@@ -40,7 +40,7 @@ The default shortcuts are `Cmd+Shift+L` or `Ctrl+Shift+L` for the current select
 
 ## Durable workflows
 
-Ask the chat for the work you need. The chat writes and launches a workflow when it needs one. The workflow shows as a card in that chat. Open the card to see its phases and agents, progress, model, effort, duration, and state above its transcript.
+Ask for the work you need. Flywheel writes and launches a workflow when it needs one. The workflow shows as a card in the session. Open the card to see its phases and agents, progress, model, effort, duration, and state above its transcript.
 
 Pause or resume the queue when those actions are available. **Flywheel: Interrupt workflow** interrupts the active workflow. A workflow that has not ended takes a message from the composer, and a message to an interrupted workflow resumes it. If the editor window reloads, the detached runtime keeps working and the panel reconnects.
 
@@ -48,13 +48,13 @@ Pause or resume the queue when those actions are available. **Flywheel: Interrup
 
 Sign in with ChatGPT, GitHub Copilot, SuperGrok, OpenCode Go, or OMP Pass, or use an API key for Anthropic, OpenAI, Google, OpenRouter, or an OpenAI-compatible endpoint. Provider setup uses an API-key prompt, device code, or browser flow as required.
 
-You can connect several accounts, switch account profiles, select the chat model and effort, assign models to other roles, and inspect provider-reported usage. The available providers and models come from the installed runtime and connected accounts.
+You can connect several accounts, switch account profiles, select the model and effort of the main agent, assign models to other roles, and inspect provider-reported usage. The available providers and models come from the installed runtime and connected accounts.
 
 ## Sessions and transcript
 
-Use the session picker to switch between chats and workflow sessions. You can create, rename, close, or permanently delete sessions. Closing preserves history; deletion does not modify files in the workspace.
+Use the session picker to switch between sessions. You can create, rename, close, or permanently delete them. Closing preserves history; deletion does not modify files in the workspace.
 
-Long transcripts load a recent window first. Scroll upward or select the older-messages action to load more. Tool output that was shortened says so and offers **Load the rest**. Active subagent groups can expand and open their own session.
+Long transcripts load a recent window first. Scroll upward or select the older-messages action to load more. Tool output that was shortened says so and offers **Load the rest**. Active subagent groups can expand and open their own view.
 
 ## Status and recovery
 

@@ -92,7 +92,7 @@ for (const kind of ["model", "models"] as const) {
       try {
         await mounted.publishSeat({ seatModel: "other", ...(speed === undefined ? {} : { seatSpeed: speed }) })
         await mounted.ready()
-        if (kind === "models") mounted.click("Chat")
+        if (kind === "models") mounted.click("Main agent")
         mounted.resolveOptions("new-model", true, [], { ...FAST, ...(speed === undefined ? {} : { speed }) })
         await mounted.ready()
         mounted.click("new-model")

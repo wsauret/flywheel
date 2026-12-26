@@ -16,33 +16,6 @@ function clickIn(mounted: ReturnType<typeof mountPreview>) {
   }
 }
 
-test("tab moves leave the canonical list alone and closing a tab closes only at rest", () => {
-  // The pane shows a child of another chat, opened from a card of this one.
-  const mounted = mountPreview(readyCatalogRow("away", "away"), true, false, { sessionId: "child", rootSessionId: "source", chatSessionId: "away" })
-  const click = clickIn(mounted)
-  const order = (key: string) => mounted.elements().flatMap((node) => node.properties[key] ?? [])
-  try {
-    assert.deepEqual(order("data-place"), ["front", "away"])
-    assert.deepEqual(mounted.elements().filter((node) => node.properties["aria-current"] === true).map((node) => node.properties["aria-label"]), ["Switch to away"])
-    assert.deepEqual(order("data-session"), ["away", "front"])
-    click("Move away up")
-    assert.deepEqual(order("data-place"), ["away", "front"])
-    assert.deepEqual(order("data-session"), ["away", "front"])
-    click("Switch to away")
-    assert.deepEqual(mounted.selected, ["away"])
-    click("Close tab front")
-    assert.deepEqual(order("data-place"), ["away"])
-    assert.equal(mounted.current(), "away")
-    click("Close tab away")
-    assert.deepEqual(order("data-place"), [])
-    assert.equal(mounted.current(), undefined)
-    // The second chat has only a local draft. Closing it at the runtime
-    // would remove the chat, so it releases the runner only.
-    assert.deepEqual(mounted.writes.filter((mutation) => mutation.type === "session.close"), [{ type: "session.close", sessionId: "front", atRest: true }])
-    assert.deepEqual(mounted.writes.filter((mutation) => mutation.type === "session.release").map((mutation) => mutation.sessionId), ["front", "away"])
-  } finally { mounted.dispose() }
-})
-
 test("a listed preview reads only its chat, keeps its scroll, targets controls and releases its readers", async () => {
   const chat = readyCatalogRow("away", "away")
   const mounted = mountPreview({ ...chat, admittedActions: ["chat.interrupt"] })
@@ -151,19 +124,20 @@ test("a hold yields to swipes and scrolling, consumes its release, and opens the
     clickIn(mounted)("Close")
     assert.equal(mounted.gesture("contextmenu"), true)
     assert.ok(mounted.sheet())
-    clickIn(mounted)("Open chat away")
+    clickIn(mounted)("Open session away")
     assert.deepEqual(mounted.selected, ["away"])
     assert.equal(mounted.sheet(), undefined)
   } finally { mounted.dispose(); jest.useRealTimers() }
 })
 
-test("a preview returns to the same filtered Sessions sheet until Open chat exits both", () => {
+test("a preview returns to the same filtered Sessions sheet until Open session exits both", () => {
   const media = globalThis.matchMedia
   Reflect.set(globalThis, "matchMedia", () => ({ matches: false }))
-  const mounted = mountPreview(readyCatalogRow("away", "away"), false, true)
+  const mounted = mountPreview(readyCatalogRow("away", "away"), true)
   try {
     const origin = mounted.sheet()
-    const search = mounted.elements().find(node => node.properties["aria-label"] === "Search chats")
+    assert.deepEqual(mounted.elements().filter(node => node.properties.class === "session-group-label").map(node => node.textContent), ["Recent"], "each session is listed once, with no group of open ones")
+    const search = mounted.elements().find(node => node.properties["aria-label"] === "Search sessions")
     const input = search?.properties.onInput
     assert.ok(typeof input === "function")
     input({ currentTarget: { value: "away" } })
@@ -174,7 +148,7 @@ test("a preview returns to the same filtered Sessions sheet until Open chat exit
     assert.equal(mounted.sheet(), origin)
     assert.equal(search?.properties.value, "away")
     mounted.gesture("contextmenu")
-    clickIn(mounted)("Open chat away")
+    clickIn(mounted)("Open session away")
     assert.equal(mounted.sheet(), undefined)
     assert.deepEqual(mounted.selected, ["away"])
   } finally {

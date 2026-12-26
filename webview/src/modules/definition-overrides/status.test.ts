@@ -17,7 +17,7 @@ test("Status asks for the definition files again when it opens, so a file writte
     await mounted.settle()
     const row = mounted.row() ?? ""
     assert.match(row, /1 overridden/)
-    assert.ok(row.includes("/home/me/.flywheel/system-prompt.md replaces the opening text of subagents, workflow agents, and unattended runs. A chat does not use it."), row)
+    assert.ok(row.includes("/home/me/.flywheel/system-prompt.md replaces the opening text of subagents, workflow agents, and unattended runs. A session with a person does not use it."), row)
   } finally {
     mounted.dispose()
   }

@@ -10,7 +10,7 @@ const status = (mode: PersistentMode) => `Persistent: ${mode.charAt(0).toUpperCa
 export const persistentCommand = {
   id: "persistent",
   title: "Persistent",
-  description: "Show or set how deeply this chat or agent verifies its work: auto, on, or off",
+  description: "Show or set how deeply this session or agent verifies its work: auto, on, or off",
   aliases: [],
   target: { kind: "transcript-in-view" },
   async execute(host, argument) {
@@ -27,7 +27,7 @@ export const persistentCommand = {
     const stored = await session.facts().record({
       type: "persistent.mode.changed", version: 1, actor: "flywheel", payload: { mode },
     })
-    if (!stored) return { kind: "warning", message: "Could not save Persistent mode for this conversation." }
+    if (!stored) return { kind: "warning", message: "Could not save Persistent mode for this session or agent." }
     return { kind: "message", message: `${status(mode)}. Applies from the next model request.` }
   },
 } satisfies TranscriptCommand

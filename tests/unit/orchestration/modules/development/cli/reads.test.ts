@@ -106,5 +106,5 @@ test("counts each time a readable chat was opened again by the idle time since i
 
   const lines = report()
   expect(lines).toContain("No reads are recorded for the last 7 days.")
-  expect(lines).toContain("Chats opened again, by idle days before (since 2026-06-07): 1-2: 1, 2-7: 2, 7-30: 1, 30-90: 1, over 90: 1")
+  expect(lines).toContain("Sessions opened again, by idle days before (since 2026-06-07): 1-2: 1, 2-7: 2, 7-30: 1, 30-90: 1, over 90: 1")
 })

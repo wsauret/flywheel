@@ -8,7 +8,7 @@ Every optional capability is one module that a user can turn off. A module adds 
 
 ## PI-CAP-021: Agents read only guidance that they can follow
 
-When a module or agent type is off, or Workflows is Off, no Flywheel instruction, tool text, skill, agent role, reminder, or tool result mentions it or asks for work that only it can do. Text that needs it says what to do without it, or is absent. Refusals and stop statements still name it. A running agent keeps instructions shared with its chat tree and is told once what it lost. Agent roles keep their remaining tools. A command rule that needs a skill applies only while it is available. Text that people or repositories wrote is unchanged.
+When a module or agent type is off, or Workflows is Off, no Flywheel instruction, tool text, skill, agent role, reminder, or tool result mentions it or asks for work that only it can do. Text that needs it says what to do without it, or is absent. Refusals and stop statements still name it. A running agent keeps instructions shared across its session and is told once what it lost. Agent roles keep their remaining tools. A command rule that needs a skill applies only while it is available. Text that people or repositories wrote is unchanged.
 
 ## PI-CAP-036: A person can turn off sections of the built-in instructions
 
@@ -16,7 +16,7 @@ On every client, Settings can turn off nine sections of Flywheel's built-in inst
 
 ## PI-CAP-037: Turning an instruction section off removes only its text
 
-Turning an instruction section off removes its text from the instructions of chats and of the agents that they start, and never removes a tool. Turning Commit and push off also turns Worktrees off. A choice applies to the whole account from each chat's next message, and agents that already run keep their instructions. What Flywheel promises about its agents' methods holds for the sections that are on. Text that a person or a repository wrote always applies.
+Turning an instruction section off removes its text from the instructions of sessions and of the agents that they start, and never removes a tool. Turning Commit and push off also turns Worktrees off. A choice applies to the whole account from each session's next message, and agents that already run keep their instructions. What Flywheel promises about its agents' methods holds for the sections that are on. Text that a person or a repository wrote always applies.
 
 ## PI-CAP-022: A person can turn off agent types
 
@@ -64,7 +64,7 @@ When the person turns on claude.ai connectors, which are off by default, the con
 
 ## PI-CAP-024: A person can build and iterate on a claude.ai artifact
 
-With a Claude sign-in other than a setup token, a person can ask Flywheel to build a claude.ai artifact. Flywheel's agent writes the page, publishes it privately to the person's account, and revises it at the same link from comments on the page or feedback in chat. It replies to and resolves the threads that the person sends to Claude. Flywheel offers an artifact when a design settles or a report finishes, and never publishes on its own.
+With a Claude sign-in other than a setup token, a person can ask Flywheel to build a claude.ai artifact. Flywheel's agent writes the page, publishes it privately to the person's account, and revises it at the same link from comments on the page or feedback in the session. It replies to and resolves the threads that the person sends to Claude. Flywheel offers an artifact when a design settles or a report finishes, and never publishes on its own.
 
 ## PI-CAP-025: Computer use controls open apps
 
@@ -72,7 +72,7 @@ From any client, an agent with Computer use can inspect and operate open apps on
 
 ## PI-CAP-026: Computer use explains desktop access
 
-The Computer use setting explains that agents can control apps across projects and send app content and unmasked screenshots to model providers. Chat history can retain this content.
+The Computer use setting explains that agents can control apps across projects and send app content and unmasked screenshots to model providers. Session history can retain this content.
 
 ## PI-CAP-027: Code mode includes native tools
 
@@ -80,7 +80,7 @@ With Code mode on, an agent can use its permitted tools directly or from a scrip
 
 ## PI-CAP-028: Code mode remembers values on a branch
 
-Top-level variables, functions and classes of a script stay available to later scripts on the current branch, also after a script that fails with an error. Values that a script puts on the global object stay available the same way, by their own names. Scripts can also save, load and delete small JSON values. Both survive compaction and resume. A chat fork inherits them at its fork point and changes them independently. Other sessions start empty. Scripts of one request run in call order, and each sees the values of the one before.
+Top-level variables, functions and classes of a script stay available to later scripts on the current branch, also after a script that fails with an error. Values that a script puts on the global object stay available the same way, by their own names. Scripts can also save, load and delete small JSON values. Both survive compaction and resume. A fork of a session inherits them at its fork point and changes them independently. Other sessions start empty. Scripts of one request run in call order, and each sees the values of the one before.
 
 ## PI-CAP-032: A script result names the values that were not kept
 
@@ -92,7 +92,7 @@ An update that changes the script engine can reset script variables. The next sc
 
 ## PI-CAP-034: Long scripts continue in the background
 
-A script that runs longer than the foreground limit continues in the background while the agent goes on, and its result reaches the agent when it ends. An agent can also start a script there. A script that only waits does not delay the scripts of other chats.
+A script that runs longer than the foreground limit continues in the background while the agent goes on, and its result reaches the agent when it ends. An agent can also start a script there. A script that only waits does not delay the scripts of other sessions.
 
 ## PI-CAP-035: A script takes multi-line text from an input block
 
@@ -104,7 +104,7 @@ A script can inspect the input and result types of every tool it can call. Disco
 
 ## PI-CAP-030: An agent can make a picture
 
-With the Image generation module on, an agent can create a picture from a description, or from a description and up to five reference pictures. The picture is saved as a file at the path that the agent names, and the agent sees it. An existing file is never replaced. The module is on by default and serves chats on every model. While no connected account can make pictures, the capability is unavailable and gives its reason.
+With the Image generation module on, an agent can create a picture from a description, or from a description and up to five reference pictures. The picture is saved as a file at the path that the agent names, and the agent sees it. An existing file is never replaced. The module is on by default and serves sessions on every model. While no connected account can make pictures, the capability is unavailable and gives its reason.
 
 ## PI-CAP-031: Pictures are made on request and checked
 
@@ -112,7 +112,7 @@ An agent makes a picture when the person asks for one or gives a task that inclu
 
 ## PI-CAP-004: Headless runs reach the same MCP servers
 
-A headless chat, the agents of its workflows, its subagents, and a direct headless task can use the project's enabled MCP servers, as an interactive session can. Each run waits for the servers to connect before its first request, but never longer than the connection deadline. A server that needs a sign-in or fails to connect does not stop the run, which names that server on standard error with the command that repairs it. The servers the run starts stop when the run ends.
+A headless session, the agents of its workflows, its subagents, and a direct headless task can use the project's enabled MCP servers, as an interactive session can. Each run waits for the servers to connect before its first request, but never longer than the connection deadline. A server that needs a sign-in or fails to connect does not stop the run, which names that server on standard error with the command that repairs it. The servers the run starts stop when the run ends.
 
 ## PI-CAP-005: Full and Minimal presets set every module at once
 

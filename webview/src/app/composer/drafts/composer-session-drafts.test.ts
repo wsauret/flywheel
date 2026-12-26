@@ -119,7 +119,7 @@ for (const next of [undefined, "review"]) {
       if (next) mounted.openAgent(next, "running", "json")
       else mounted.openAgent("json", "done")
       assert.equal(mounted.text(), "")
-      assert.deepEqual(mounted.reports, ["The agent finished. Your unsent draft is in the chat's composer."])
+      assert.deepEqual(mounted.reports, ["The agent finished. Your unsent draft is in the session's composer."])
       mounted.closeWorkflow()
       assert.equal(mounted.text(), "", "the chat that launched the workflow gets nothing")
       mounted.openChat("fork")

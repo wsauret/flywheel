@@ -7,10 +7,10 @@ test("Status copies current readings through the host without activating their r
   const mounted = (await loadBudgetRenderFixture()).mountStatusBudget()
   try {
     await mounted.settle()
-    mounted.copy("Session")
+    mounted.copy("ID")
     const roles = mounted.row("Roles")
     assert.ok(roles)
-    assert.match(mounted.rolesText(), /chat: chat-model/)
+    assert.match(mounted.rolesText(), /Main agent: chat-model/)
     assert.doesNotMatch(mounted.rolesText(), /undefined/)
     mounted.changeModel("next-model")
     assert.equal(mounted.row("Roles"), roles)
@@ -19,7 +19,7 @@ test("Status copies current readings through the host without activating their r
     mounted.setHealth({ kind: "faulted", since: 1 })
     mounted.copy("Runtime")
     mounted.copy("Debug")
-    assert.deepEqual(mounted.copies, ["session-a", "chat: next-model", "answering", "not answering", "flywheel events search --session session-a --errors"])
+    assert.deepEqual(mounted.copies, ["session-a", "Main agent: next-model", "answering", "not answering", "flywheel events search --session session-a --errors"])
     assert.equal(mounted.reconnects(), 0)
     assert.deepEqual(mounted.opened, [])
     const click = roles.properties.onClick

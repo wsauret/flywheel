@@ -31,7 +31,7 @@ export function SideQuestionModal(props: { model: SideQuestionModel }) {
     </box>
     <scrollbox ref={props.model.scroll.attach} minHeight={1} flexGrow={1} flexShrink={1} scrollY scrollX={false}>
       <box flexDirection="column" gap={compact() ? 0 : 1}>
-        <Show when={row()} fallback={<text fg={theme.textMuted}>Ask a side question. The main chat continues.</text>}>{(selected) => <>
+        <Show when={row()} fallback={<text fg={theme.textMuted}>Ask a side question. The session continues.</text>}>{(selected) => <>
           <text fg={theme.primary}>{selected().question}</text>
           <Show when={selected().answer} fallback={<text fg={theme.textMuted}>{state() === "running" ? "Waiting for an answer..." : "No answer."}</text>}>
             <MarkdownBody cache={state() !== "running"}>{selected().answer}</MarkdownBody>

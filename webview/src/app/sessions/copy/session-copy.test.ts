@@ -12,5 +12,5 @@ test("session copy reports a refused platform write without claiming success", a
     "session-full-id",
   )
 
-  assert.deepEqual(reports, [{ severity: "warning", message: "Could not copy the session ID. Check clipboard access and try again." }])
+  assert.deepEqual(reports, [{ severity: "warning", message: "Could not copy the ID. Check clipboard access and try again." }])
 })

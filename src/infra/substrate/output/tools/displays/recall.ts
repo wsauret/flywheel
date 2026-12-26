@@ -3,7 +3,7 @@ import type { ToolDisplay } from "../types.js";
 
 function recallDetail(input: ToolInput): string {
   const parts: string[] = [];
-  if (strField(input, "action") === "list") parts.push("list chats");
+  if (strField(input, "action") === "list") parts.push("list sessions");
   const query = singleLine(strField(input, "query"));
   if (query) parts.push(`"${query}"`);
   const expand = input.expand;

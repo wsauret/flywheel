@@ -187,7 +187,7 @@ describe("running work reads as running", () => {
       const html = renderBlock(status === "error"
         ? { ...base, status, failure: { title: "Provider failed", message: "Provider refused the request", guidance: "Send a message to retry.", detail: "HTTP 500" } }
         : { ...base, status }, { reopened: true })
-      assert.match(html, /Open this run&#39;s own session|Open this run's own session/)
+      assert.match(html, /Open this run/)
       assert.doesNotMatch(html.slice(0, html.indexOf("</button>")), /disclosure static|aria-expanded=/)
       assert.doesNotMatch(html, /<button[^>]*disabled/)
       assert.match(html, /marker-dot/)

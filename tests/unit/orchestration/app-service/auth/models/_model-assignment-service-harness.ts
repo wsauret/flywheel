@@ -30,7 +30,7 @@ export const UNUSED_EVENT_WRITER = refusingEventWriter()
 export function transientChatStore() {
   return {
     get: (id: string) => id === "chat-new"
-      ? chatEntry({ conversationId: "conv-new", description: "New Chat", outputBlocks: () => [] })
+      ? chatEntry({ conversationId: "conv-new", description: "New session", outputBlocks: () => [] })
       : undefined,
   }
 }

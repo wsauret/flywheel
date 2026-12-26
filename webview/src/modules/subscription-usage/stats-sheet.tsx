@@ -4,6 +4,7 @@ import { Key } from "@solid-primitives/keyed"
 import { formatUsd, generationSpeedLines, ownRequestLines, type UsageSessionStats, USAGE_SPEND_SURFACE, USAGE_STATS_COMMAND_NAME } from "../../../../src/protocol/modules/subscription-usage.js"
 import { readRetainedQuery, type QueryReading } from "../../../../src/protocol/client/modules/retained-query.js"
 import { actionKey } from "../../client/action-key.js"
+import { sessionNoun, summaryOf } from "../../client/session/view-state.js"
 import { useClient } from "../../app/client-context.js"
 import { Sheet, SheetEmpty, SheetLoading, SheetRow } from "../../app/sheets/sheet.js"
 import { describeFailure } from "../../client/format/failure-message.js"
@@ -41,7 +42,7 @@ export function StatsSheet() {
   return (
     <Sheet title={USAGE_STATS_COMMAND_NAME} onClose={client.closeSheet} tools={<button class="ghost-text" aria-busy={client.actions.working(refreshKey) || undefined} onClick={refresh}>{error() ? "Retry" : "Refresh"}</button>}>
       <Show when={sessionId() !== undefined} fallback={<SheetEmpty>No active session. Select a session to see its stats.</SheetEmpty>}>
-        <div class="usage-summary">This session, including descendant work</div>
+        <div class="usage-summary">{`This ${sessionNoun(summaryOf(client.state(), sessionId())?.kind)}, including descendant work`}</div>
         <Show when={error()}>{(message) => <div class="usage-summary" role="alert">Could not read stats: {describeFailure(message())}. Retry to update.</div>}</Show>
         <Show when={current()} fallback={<Show when={stats.loading} fallback={<SheetEmpty>Stats unavailable. Retry to update.</SheetEmpty>}><SheetLoading /></Show>}>
           {(data) => (
@@ -55,7 +56,7 @@ export function StatsSheet() {
               <SheetRow label="Subscription-equivalent value" value={formatUsd(data().totals.includedValueUsd)} />
               <SheetRow label="Tool calls" value={data().tools.reduce((sum, tool) => sum + tool.calls, 0).toLocaleString()} />
               <SheetRow label="Tool errors" value={data().tools.reduce((sum, tool) => sum + tool.errors, 0).toLocaleString()} />
-              <div class="sheet-section">Cost by session</div>
+              <div class="sheet-section">Cost by agent</div>
               <SheetRow label="Direct billed" value={formatUsd(data().direct.estimatedBilledUsd)} />
               <SheetRow label="Direct subscription-equivalent value" value={formatUsd(data().direct.includedValueUsd)} />
               <SheetRow label={`${data().descendantCount.toLocaleString()} descendant${data().descendantCount === 1 ? "" : "s"} billed`} value={formatUsd(data().descendants.estimatedBilledUsd)} />

@@ -48,7 +48,7 @@ function answerSnapshot(fixture: ReturnType<typeof createModal>, auth: () => Run
 function harness(sessionId?: string) {
   setAuthStatuses({ providerId: "github_copilot", source: "oauth", accounts: [account] })
   const fixture = createModal("default", authView, sessionId === undefined ? {} : {
-    authProfileSelection: { scope: () => ({ kind: "session", sessionId }), scopeLabel: () => "This chat", select: async () => {} },
+    authProfileSelection: { scope: () => ({ kind: "session", sessionId }), scopeLabel: () => "This session", select: async () => {} },
   })
   answerSnapshot(fixture, authView, 5)
   // The Copilot login completes as soon as its question is answered.

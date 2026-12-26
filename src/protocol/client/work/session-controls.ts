@@ -91,7 +91,7 @@ export function subagentCardControls(row: Parameters<typeof offeredSessionContro
  *  keeps its Resume. Nothing for any other child. */
 export function subagentOutcomeNotice(row: Pick<SessionRow, "kind"> & { readonly runOutcome?: string } | null | undefined): string | undefined {
   if (row?.kind !== "subagent") return undefined
-  if (row.runOutcome === "completed") return "This subagent finished. Unread messages stay in the parent chat and return to the sending window's composer while it is open."
+  if (row.runOutcome === "completed") return "This subagent finished. Unread messages stay in the session that started it and return to the sending window's composer while it is open."
   return row.runOutcome === "partial" ? `${PARTIAL_LABEL}: this subagent stopped before its work was done. Resume continues it.` : undefined
 }
 

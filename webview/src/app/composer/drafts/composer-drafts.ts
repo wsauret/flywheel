@@ -4,7 +4,7 @@ import { restoreAttachments } from "../attachments.js"
 type Draft = ComposerCheckpoint["active"]
 
 /** The composer holds active input. Inactive drafts outlive transcript eviction. */
-export function createComposerDrafts(inactive: Map<string, Draft>, initialSessionId: string | undefined) {
+export function createComposerDrafts(inactive: Map<string, Draft>, initialSessionId: string | undefined, orphaned: (sessionId: string) => boolean = () => false) {
   let sessionId = initialSessionId
   let newChat: Draft | undefined
   const read = (id: string) => inactive.get(id)
@@ -13,7 +13,10 @@ export function createComposerDrafts(inactive: Map<string, Draft>, initialSessio
     else if (input?.text || input?.attachments.length) inactive.set(id, input)
     else inactive.delete(id)
   }
-  function take(id: string | undefined) {
+  /** A draft whose session is gone waits for the next new session, which takes one at a time. */
+  function take(id: string | undefined): Draft | undefined {
+    const orphan = id === undefined && !newChat?.text && !newChat?.attachments.length ? [...inactive.keys()].find(orphaned) : undefined
+    if (orphan !== undefined) return take(orphan)
     const input = id === undefined ? newChat : read(id)
     keep(id, undefined)
     return input

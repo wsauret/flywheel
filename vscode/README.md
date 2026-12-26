@@ -2,7 +2,7 @@
 
 **Run a team of coding agents on your subscriptions, without leaving the editor**
 
-![Flywheel in VS Code: a source file open in the editor, and a chat beside it that changed the file, shows the edit as a diff, and reports the result](https://flywl.sh/media/vscode.webp)
+![Flywheel in VS Code: a source file open in the editor, and a Flywheel session beside it that changed the file, shows the edit as a diff, and reports the result](https://flywl.sh/media/vscode.webp)
 
 Flywheel is an open-source coding agent. Ask for a change and it edits the files, runs the commands, and checks the result. For a bigger job, it can put a team of agents on it: they try ideas on your code at the same time, check each other's work, and build on what held up. It runs on the Claude, ChatGPT, Copilot, and other subscriptions you already pay for.
 
@@ -18,7 +18,7 @@ You don't need to install anything else. If Flywheel isn't on your machine yet, 
 
 ### Point at code instead of describing it
 
-Select code and send it to the chat, or attach files, symbols, and problems with VS Code's own pickers. The lightbulb on an error or a warning offers **Fix**, and on a selection it offers **Explain**. The chat shows each file edit as a diff.
+Select code and add it to your message, or attach files, symbols, and problems with VS Code's own pickers. The lightbulb on an error or a warning offers **Fix**, and on a selection it offers **Explain**. Flywheel shows each file edit as a diff.
 
 | Do this | macOS | Windows and Linux |
 | --- | --- | --- |
@@ -31,11 +31,11 @@ Every action is also in the command palette under **Flywheel:**.
 
 ### Close the window while the work continues
 
-Agents work in a background service, so you can reload or close VS Code in the middle of a job. The panel shows the same chat when you come back. If Flywheel crashes or updates, running work picks up again by itself.
+Agents work in a background service, so you can reload or close VS Code in the middle of a job. The panel shows the same session when you come back. If Flywheel crashes or updates, running work picks up again by itself.
 
 ### Keep going when an account hits its limit
 
-Connect Claude, ChatGPT, GitHub Copilot, SuperGrok, OpenCode Go, or OMP Pass, with several accounts if you have them. When one runs out in the middle of a turn, Flywheel continues that turn on the next account that has the same model. It never touches paid overage until you allow it. If every account is spent, the chat can wait for the reset and carry on.
+Connect Claude, ChatGPT, GitHub Copilot, SuperGrok, OpenCode Go, or OMP Pass, with several accounts if you have them. When one runs out in the middle of a turn, Flywheel continues that turn on the next account that has the same model. It never touches paid overage until you allow it. If every account is spent, your session can wait for the reset and carry on.
 
 You can also add API keys for Anthropic, OpenAI, Google, DeepSeek, OpenRouter, or any OpenAI-compatible endpoint. An API key serves only when no subscription can.
 
@@ -43,11 +43,11 @@ For Claude, Anthropic's own engine handles the sign-in and keeps the token. The 
 
 ### See what every agent is doing
 
-A team of agents shows as a card in the chat. Open the card to see each agent, its model, and what it found. You can interrupt the team, and a message to an interrupted team starts it again. To approve each team before it starts, set Workflows to **Ask**.
+A team of agents shows as a card in the session. Open the card to see each agent, its model, and what it found. You can interrupt the team, and a message to an interrupted team starts it again. To approve each team before it starts, set Workflows to **Ask**.
 
-### Take the chat with you
+### Take the session with you
 
-The same live chat opens in your terminal, your browser, and on your phone. Run `flywheel` in a terminal, `flywheel web` for the browser, or `/remote` to pair your phone with a QR code. There is no account to create. Chats are end-to-end encrypted on their way to your phone. The relay in between can't read them, but it does see [connection and routing data](https://github.com/wsauret/flywheel/blob/main/docs/privacy.md#remote-access).
+The same live session opens in your terminal, your browser, and on your phone. Run `flywheel` in a terminal, `flywheel web` for the browser, or `/remote` to pair your phone with a QR code. There is no account to create. Sessions are end-to-end encrypted on their way to your phone. The relay in between can't read them, but it does see [connection and routing data](https://github.com/wsauret/flywheel/blob/main/docs/privacy.md#remote-access).
 
 The [user guide](https://github.com/wsauret/flywheel/blob/main/docs/guide.md) covers models for each role, profiles, memory and skills, MCP servers, and CI.
 
@@ -70,7 +70,7 @@ Two settings cover unusual setups: `flywheel.executablePath` selects another Fly
 
 There is no Flywheel account and no product analytics. Your prompts and code go to the model providers you configure. Agent tools can also send content elsewhere, such as to an MCP server, a web search service, or a host that a shell command reaches. Credentials go only to their own provider.
 
-Chats stay in the project's `.flywheel/` folder and settings in `~/.flywheel/`, on the machine where Flywheel runs. Automatic crash reports are off unless you opt in, and they never hold conversations or file content. [What Flywheel sends over the network](https://github.com/wsauret/flywheel/blob/main/docs/privacy.md) lists the traffic and its controls.
+Sessions stay in the project's `.flywheel/` folder and settings in `~/.flywheel/`, on the machine where Flywheel runs. Automatic crash reports are off unless you opt in, and they never hold conversations or file content. [What Flywheel sends over the network](https://github.com/wsauret/flywheel/blob/main/docs/privacy.md) lists the traffic and its controls.
 
 ## Help
 

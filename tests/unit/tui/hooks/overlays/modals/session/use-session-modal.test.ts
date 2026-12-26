@@ -160,7 +160,7 @@ describe("useSessionModal", () => {
 
       hook.openSessionsModal()
       expect(hook.sessionModalActions().map((action) => action.key)).toEqual(["ctrl+d", "ctrl+e", "ctrl+y", "ctrl+t", "ctrl+x"])
-      expect(hook.sessionModalActions().at(-1)?.label).toBe("close chat")
+      expect(hook.sessionModalActions().at(-1)?.label).toBe("close session")
 
       pressCtrl(modals, "x")
       await Bun.sleep(1)

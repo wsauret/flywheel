@@ -143,7 +143,7 @@ export const CONTEXT_ACTIONS = {
 
 export const CONTEXT_NOTES = {
   /** In place of the parts, before the chat's first request. */
-  nothingSent: "This chat has not sent a request yet.",
+  nothingSent: "This session has not sent a request yet.",
   estimates: "Sizes are estimates that add up to the total.",
   /** In place of a size that the record does not state. */
   noSize: "size not recorded",
@@ -152,7 +152,7 @@ export const CONTEXT_NOTES = {
   /** While `ContextView.resetSince` holds. */
   reset: "The context was reset after this request. The next request sends the new context.",
   /** While `ContextRequest.exact` is false. */
-  inexact: "This text was rebuilt from the chat's history and does not match the record of the request exactly.",
+  inexact: "This text was rebuilt from the session's history and does not match the record of the request exactly.",
   /** While `contextMoved` holds, beside the control that reads the newer request. */
   moved: "The context changed after this reading.",
 } as const

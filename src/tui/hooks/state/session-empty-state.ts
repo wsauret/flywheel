@@ -1,3 +1,4 @@
+import { isUntitledSession } from "../../../protocol/runtime/untitled-session.js"
 import type { SessionRow } from "../../../protocol/runtime/app-service-types.js"
 import type { OutputView } from "../../../protocol/transcript/output-protocol-types.js"
 
@@ -6,5 +7,5 @@ export function isEmptyNewChat(
   row: Pick<SessionRow, "kind" | "title"> | null | undefined,
   output: Pick<OutputView, "blocks"> | undefined,
 ): boolean {
-  return row?.kind === "chat" && row.title === "New Chat" && (output?.blocks.length ?? 0) === 0
+  return row?.kind === "chat" && isUntitledSession(row.title) && (output?.blocks.length ?? 0) === 0
 }

@@ -383,15 +383,15 @@ test("a save says when its saved model cannot serve and that its agents wait, na
     }),
   })
   const session = { kind: "session", sessionId: "chat-new" } as const
-  const unservable = "Saved Chat, but lost-model cannot serve now. Agents that use it wait until it can."
+  const unservable = "Saved Main agent, but lost-model cannot serve now. Agents that use it wait until it can."
   try {
-    expect(await service.saveEffort({ scope: session, slot: roleSlot("chat"), model: "gpt-5.4", effort: "low", expected: { kind: "absent" } })).toEqual({ label: "Chat" })
-    expect(await service.saveEffort({ scope: session, slot: roleSlot("chat"), model: "lost-model", effort: "high", expected: { kind: "absent" } })).toEqual({ label: "Chat", warning: unservable })
+    expect(await service.saveEffort({ scope: session, slot: roleSlot("chat"), model: "gpt-5.4", effort: "low", expected: { kind: "absent" } })).toEqual({ label: "Main agent" })
+    expect(await service.saveEffort({ scope: session, slot: roleSlot("chat"), model: "lost-model", effort: "high", expected: { kind: "absent" } })).toEqual({ label: "Main agent", warning: unservable })
     expect(await service.saveEffort({ scope: { kind: "defaults-and-session", sessionId: "chat-new" }, slot: roleSlot("chat"), model: "lost-model", effort: "high", expected: { kind: "absent" } }))
-      .toEqual({ label: "Chat", mirrored: true, warning: unservable })
+      .toEqual({ label: "Main agent", mirrored: true, warning: unservable })
     expect(rechecks).toBe(3)
     // A save of the speed alone names no model, and warns by the model that the seat holds.
-    expect(await service.saveEffort({ scope: session, slot: roleSlot("chat"), speed: "fast", expected: { kind: "absent" } })).toEqual({ label: "Chat", warning: unservable })
+    expect(await service.saveEffort({ scope: session, slot: roleSlot("chat"), speed: "fast", expected: { kind: "absent" } })).toEqual({ label: "Main agent", warning: unservable })
     await service.saveEffort({ scope: session, slot: roleSlot("chat"), speed: "standard", expected: { kind: "absent" } })
     // A waiting agent's model serves now only through a route that the session's capture offers.
     expect(await service.servesNow("chat-new", "gpt-5.4")).toBe(true)
@@ -399,7 +399,7 @@ test("a save says when its saved model cannot serve and that its agents wait, na
     auth = testAuthContext({})
     expect(await service.servesNow("chat-new", "gpt-5.4")).toBe(false)
     expect(await service.saveEffort({ scope: session, slot: roleSlot("chat"), model: "gpt-5.4", effort: "low", expected: { kind: "absent" } }))
-      .toEqual({ label: "Chat", warning: "Saved Chat, but gpt-5.4 cannot serve now. Agents that use it wait until it can." })
+      .toEqual({ label: "Main agent", warning: "Saved Main agent, but gpt-5.4 cannot serve now. Agents that use it wait until it can." })
     expect((await manager.read("chat-new"))?.roleAssignments?.overrides.chat).toEqual({ model: "gpt-5.4", effort: "low" })
   } finally {
     await preferences.dispose()

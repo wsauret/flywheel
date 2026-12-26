@@ -82,7 +82,7 @@ function residentConnection(count: number, bodyBytes = BODY_BYTES, history = fal
       kind: "available", sessionId: request.sessionId, manifest: request.manifest, requestedOffset: request.offset, offset: request.offset,
       totalFiles: evidenceManifest.entries, totalBytes: evidenceManifest.bytes, files: evidenceFiles, nextOffset: null,
     }),
-    modelAssignments: async () => [{ slot: { kind: "role", roleId: "chat" }, label: "Chat", model: "model-a", effort: "high", modelSource: "default", matchesInheritedPair: true, configured: { kind: "absent" } }],
+    modelAssignments: async () => [{ slot: { kind: "role", roleId: "chat" }, label: "Main agent", model: "model-a", effort: "high", modelSource: "default", matchesInheritedPair: true, configured: { kind: "absent" } }],
     roleSnapshot: async (request) => ({ snapshotPosition: 0, views: request.sessionIds.map((id) => ({ sessionId: id, view: { assignments: {}, serving: { slot: { kind: "role", roleId: "chat" }, selection: { model: "model-a", effort: "high" } } } })) }),
     effortOptions: async () => [],
     commandCatalog: async () => ({ revision: 1, builtInCommands: [], offCommands: [], snapshotPosition: 0 }),
@@ -288,7 +288,7 @@ test("the page holds the root chat of each of its eight most recently shown sess
       "session.release chat-0",
       "session.activate chat-8",
     ])
-    // The tab stays open, but a return must read its transcript again.
+    // A return must read its transcript again.
     const from = fake.reads.length
     await session.select("chat-0")
     await settle()
@@ -350,7 +350,7 @@ test("a hidden resident whose chat is closed elsewhere keeps what it held and it
   const session = createRuntimeSession({ connection: fake.connection })
   try {
     await settle()
-    for (const id of ["chat-0", "chat-1"]) session.places.drafts.set(id, { text: `draft for ${id}`, attachments: [] })
+    for (const id of ["chat-0", "chat-1"]) session.drafts.inactive.set(id, { text: `draft for ${id}`, attachments: [] })
     await session.select("chat-1")
     await session.select("chat-2")
     await settle()
@@ -360,8 +360,8 @@ test("a hidden resident whose chat is closed elsewhere keeps what it held and it
     fake.removedElsewhere("chat-1")
     await settle()
     assert.deepEqual(fake.claims().filter((claim) => claim.startsWith("session.release")), ["session.release chat-1"])
-    assert.equal(session.places.drafts.get("chat-0")?.text, "draft for chat-0")
-    assert.equal(session.places.drafts.has("chat-1"), false)
+    assert.equal(session.drafts.inactive.get("chat-0")?.text, "draft for chat-0")
+    assert.equal(session.drafts.inactive.has("chat-1"), false)
     assert.equal(session.memory("chat-1"), undefined)
     fake.breakLane()
     const claimsFrom = fake.claims().length
@@ -371,7 +371,7 @@ test("a hidden resident whose chat is closed elsewhere keeps what it held and it
     await session.select("chat-0")
     await settle()
     assert.deepEqual(fake.claims().slice(claimsFrom), ["session.activate chat-2", "session.activate chat-0"])
-    assert.equal(session.places.drafts.get("chat-0")?.text, "draft for chat-0")
+    assert.equal(session.drafts.inactive.get("chat-0")?.text, "draft for chat-0")
   } finally { session.dispose() }
 })
 

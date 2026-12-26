@@ -74,7 +74,7 @@ export async function returnUnreadHumanInput(store: {
  * immutable; a lost claim reply loses only the optional local draft copy. */
 export async function claimComposerReturns(store: { readonly reader: AsyncEventStateReadSurface; readonly writer: AsyncEventWriter }, sessionId: string, submissionIds: readonly string[]): Promise<ClaimComposerReturnsResult> {
   const chat = await owningChat(store.reader, sessionId)
-  if (!chat || chat.id !== sessionId) return { ok: false, error: "Composer returns require an existing parent chat." }
+  if (!chat || chat.id !== sessionId) return { ok: false, error: "Composer returns require an existing parent session." }
   const sent = new Set(submissionIds)
   for (;;) {
     const rows = await store.reader.readInFlight(sessionId, COMPOSER_RETURN_KIND)

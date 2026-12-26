@@ -30,7 +30,7 @@ function assertNamedOpen(command: unknown): string {
 const FORK_CATALOG = {
   revision: 3, snapshotPosition: 0,
   commands: [{ name: "ship", title: "Ship", description: "Commit and push", aliases: [] }],
-  builtInCommands: [{ id: "fork", title: "Fork", description: "Fork this chat", aliases: ["branch"] }], offCommands: [],
+  builtInCommands: [{ id: "fork", title: "Fork", description: "Fork this session", aliases: ["branch"] }], offCommands: [],
 }
 
 function forkConnection(rows: readonly SessionCatalogRow[], forkResult: CommandOutcome): ForkConnection {
@@ -145,12 +145,12 @@ test("only a transcript handler reaches the selected editable agent, never its p
       { id: "mode", title: "Mode", description: "", aliases: [], target: { kind: "transcript-in-view" } },
     ] })
     await settle()
-    assert.deepEqual(reports, ["The selected chat changed. Try again."])
+    assert.deepEqual(reports, ["The view changed before the command ran. Try again."])
     assert.equal(connection.dispatched.some(command => command.type === "command.invoke"), false)
     for (const [sessionId, view] of [["cold-workflow", "workflow agent"], ["cold-subagent", "subagent"]] as const) {
       await session.select(sessionId)
       connection.clearDispatched()
-      assert.deepEqual(await session.invokeCommand(sessionId, "review"), { kind: "unavailable", message: `/review works in a chat, not in this ${view}` })
+      assert.deepEqual(await session.invokeCommand(sessionId, "review"), { kind: "unavailable", message: `/review works in a session, not in this ${view}` })
       actions.invokeCommand("mode", "on")
       await settle()
       assert.deepEqual(connection.dispatched.filter(command => command.type === "command.invoke"), [
@@ -159,7 +159,7 @@ test("only a transcript handler reaches the selected editable agent, never its p
       connection.clearDispatched()
       connection.publishStatus(sessionId, "idle")
       await settle()
-      assert.deepEqual(await session.invokeCommand(sessionId, "mode"), { kind: "unavailable", message: "This session is read-only" })
+      assert.deepEqual(await session.invokeCommand(sessionId, "mode"), { kind: "unavailable", message: "This agent is read-only" })
       assert.equal(connection.dispatched.some(command => command.type === "command.invoke"), false)
     }
   } finally { actions.dispose(); session.dispose() }

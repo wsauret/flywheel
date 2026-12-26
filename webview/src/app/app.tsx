@@ -141,7 +141,7 @@ export function App(props: AppProps) {
   const composerReturns = createComposerReturns({
     client: props.connection,
     submissions: () => props.session.submissions,
-    append: (sessionId, item) => { composer?.appendInput(sessionId, item.input); report("info", `${item.sourceName} finished. Its unread message is in the parent chat transcript and composer.`) },
+    append: (sessionId, item) => { composer?.appendInput(sessionId, item.input); report("info", `${item.sourceName} finished. Its unread message is in the transcript and composer of the session that started it.`) },
     report: (message) => report("warning", message),
   })
   onCleanup(composerReturns.dispose)

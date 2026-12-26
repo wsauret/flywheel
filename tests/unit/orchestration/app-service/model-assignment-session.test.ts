@@ -25,7 +25,7 @@ const EVENT_WRITER = refusingEventWriter()
 function modelAssignmentService(manager: ManagerDouble, defaults: RoleAssignments = DEFAULT_ROLES, availability = FULL_AVAILABILITY) {
   return createRuntimeModelAssignmentService({
     roleCaptureStore: manager,
-    sessionStore: { get: (id: string) => id === "chat-new" ? chatEntry({ conversationId: "conv-new", description: "New Chat", outputBlocks: () => [] }) : undefined },
+    sessionStore: { get: (id: string) => id === "chat-new" ? chatEntry({ conversationId: "conv-new", description: "New session", outputBlocks: () => [] }) : undefined },
     projectRoot: "/scratch/flywheel-models-test",
     eventStore: asAsyncEventReadSurface(inMemoryEventReader([])),
     eventWriter: EVENT_WRITER,
@@ -60,7 +60,7 @@ describe("RuntimeModelAssignmentService", () => {
   test("session-scoped save on a transient chat writes the materialized snapshot", async () => {
     const manager = managerDouble()
     const result = await modelAssignmentService(manager).saveEffort({ scope: { kind: "session", sessionId: "chat-new" }, slot: roleSlot("chat"), model: "gpt-5-mini", effort: "low", expected: { kind: "absent" } })
-    expect(result).toEqual({ label: "Chat" })
+    expect(result).toEqual({ label: "Main agent" })
     expect((await manager.read("chat-new"))?.roleAssignments?.overrides.chat).toEqual({ model: "gpt-5-mini", effort: "low" })
   })
 
@@ -83,9 +83,9 @@ describe("RuntimeModelAssignmentService", () => {
     const manager = managerDouble()
     const service = modelAssignmentService(manager, DEFAULT_ROLES, await availabilityOwner(["skills"]))
     const rows = await service.loadAssignments({ scope: { kind: "session", sessionId: "chat-new" }, slots: [roleSlot("chat"), roleSlot("explorer"), roleSlot("brief.plan-flow.plan"), roleSlot("brief.plan-flow.plan.persona.explorer")] })
-    expect(manager.created()).toEqual([{ id: "chat-new", conversationId: "conv-new", name: "New Chat", initialState: "active", initialRoles: {} }])
+    expect(manager.created()).toEqual([{ id: "chat-new", conversationId: "conv-new", initialState: "active", initialRoles: {} }])
     expect(rows.map((row) => row.slot.roleId)).toEqual(["chat", "brief.plan-flow.plan"])
-    expect(rows[0]).toMatchObject({ label: "Chat", model: "gpt-5.5", effort: "medium" })
+    expect(rows[0]).toMatchObject({ label: "Main agent", model: "gpt-5.5", effort: "medium" })
   })
 
   test("a reset answers only for the slots the selection still assigns", async () => {

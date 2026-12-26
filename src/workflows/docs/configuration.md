@@ -454,7 +454,7 @@ foreground_bash_hold_seconds = 240
 - Application: `live`. Applies to the running interface immediately.
 - Application: `use-time-revalidate`. Revalidates from disk when the protected operation starts.
 
-Save notes and reset large idle chats before cache expiry.
+Save notes and reset large idle sessions before cache expiry.
 
 ```toml
 idle_compaction = true
@@ -2676,7 +2676,7 @@ speed = "fast"
 - Default: `0`
 - Application: `live`. Applies to the running interface immediately.
 
-Permanently delete this project's chats that no one has used for this many days. 0 turns it off.
+Permanently delete this project's sessions that no one has used for this many days. 0 turns it off.
 
 ```toml
 [projects."/workspace/project"]
@@ -2977,7 +2977,7 @@ max_attempts = 50
 - Default: `"nord"`
 - Application: `live`. Applies to the running interface immediately.
 
-Write tool colors only. Chat Markdown keeps the interface theme.
+Write tool colors only. Markdown keeps the interface theme.
 
 ```toml
 write_syntax_theme = "nord"

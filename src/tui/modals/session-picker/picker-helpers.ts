@@ -95,7 +95,7 @@ type TurnFailureKind = Extract<ChatTurnEnding, { readonly kind: "failed" }>["fai
 
 /** The words for each way a run fails, as the person reads them. */
 const FAILURE_WORDS = {
-  local_persistence_error: "Could not save the conversation",
+  local_persistence_error: "Could not save the session",
   context_overflow: "The conversation is too long for the model",
   output_overflow: "The answer was longer than the model allows",
   api_error: "The model provider returned an error",

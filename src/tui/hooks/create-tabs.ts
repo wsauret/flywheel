@@ -1,3 +1,4 @@
+import { UNTITLED_SESSION_TITLE } from "../../protocol/runtime/untitled-session.js"
 import type { Accessor } from "solid-js"
 import { createMemo, createSignal, mapArray } from "solid-js"
 import { effectiveSessionShortTitle, type SessionCatalogRow } from "../../protocol/runtime/app-service-types.js"
@@ -66,7 +67,7 @@ function createTabs(deps: TabsDeps): Accessor<readonly TabInfo[]> {
       const summary = summariesById().get(id)
       if (!summary) {
         if (!isForeground) return undefined
-        return { kind: "session", id, title: liveShortTitle || "New Chat", isForeground: true, ...liveState() }
+        return { kind: "session", id, title: liveShortTitle || UNTITLED_SESSION_TITLE, isForeground: true, ...liveState() }
       }
       const title = effectiveSessionShortTitle(summary.title, isForeground ? liveShortTitle || summary.shortTitle : summary.shortTitle)
       return { kind: "session", id, title, isForeground, ...liveState() }

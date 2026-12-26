@@ -58,11 +58,11 @@ test("a child that cannot open says why in its pane, and the same tap tries agai
     await settle()
     await session.select("child", { label: "Review agent" })
     assert.equal(session.sessionId, "child")
-    assert.deepEqual(project(session).opening, { failure: "Flywheel could not open this session: the read timed out" })
+    assert.deepEqual(project(session).opening, { failure: "Flywheel could not open it: the read timed out" })
 
     answers = ["missing"]
     await session.select("child", { label: "Review agent" })
-    assert.deepEqual(project(session).opening, { failure: "Flywheel could not find this session." })
+    assert.deepEqual(project(session).opening, { failure: "Flywheel could not find it." })
 
     answers = ["row"]
     await session.select("child", { label: "Review agent" })
@@ -141,7 +141,7 @@ test("a reloaded child address that cannot open says why in its pane instead of 
     await settle()
     await settle()
     assert.equal(session.sessionId, "child")
-    assert.deepEqual(project(session).opening, { failure: "Flywheel could not open this session: the read timed out" })
+    assert.deepEqual(project(session).opening, { failure: "Flywheel could not open it: the read timed out" })
     assert.deepEqual(claims(runtime.dispatched), [])
 
     answers = ["row"]
@@ -162,7 +162,7 @@ test("a reloaded address the runtime no longer has opens the default chat and sa
     assert.equal(session.sessionId, "chat")
     assert.equal(session.opening, undefined)
     assert.deepEqual(session.notices.map(({ title, message }) => ({ title, message })), [
-      { title: "Session not found", message: "Flywheel could not find that session, so it opened another chat." },
+      { title: "Session not found", message: "Flywheel could not find that session, so it opened another one." },
     ])
   } finally { session.dispose() }
 })
@@ -177,7 +177,7 @@ test("a chat another client deletes moves the pane to the next chat and says so 
     await settle()
     assert.equal(session.sessionId, "second")
     assert.deepEqual(session.notices.map(({ title, message }) => ({ title, message })), [
-      { title: "Session deleted", message: "The session you had open was deleted, so Flywheel opened another chat." },
+      { title: "Session deleted", message: "The session you had open was deleted, so Flywheel opened another session." },
     ])
     const [notice] = session.notices
     await session.dismissNotice("second", notice?.scope ?? "")
@@ -195,7 +195,7 @@ test("the last chat another client deletes leaves the pane on a new chat and say
     runtime.deletedElsewhere("chat")
     await settle()
     assert.equal(session.sessionId, undefined)
-    assert.deepEqual(session.notices.map(({ message }) => message), ["The session you had open was deleted, and this project has no other chat."])
+    assert.deepEqual(session.notices.map(({ message }) => message), ["The session you had open was deleted, and this project has no other session."])
   } finally { session.dispose() }
 })
 
@@ -206,7 +206,7 @@ test("a reloaded address the runtime no longer has, in a project with no chat, s
     await settle()
     await settle()
     assert.equal(session.sessionId, undefined)
-    assert.deepEqual(session.notices.map(({ message }) => message), ["Flywheel could not find that session, and this project has no other chat."])
+    assert.deepEqual(session.notices.map(({ message }) => message), ["Flywheel could not find that session, and this project has no other session."])
   } finally { session.dispose() }
 })
 
@@ -234,7 +234,7 @@ test("a chat whose detail never read still leaves the pane when another client d
     runtime.deletedElsewhere("chat")
     await settle()
     assert.equal(session.sessionId, "second")
-    assert.deepEqual(session.notices.map(({ message }) => message), ["The session you had open was deleted, so Flywheel opened another chat."])
+    assert.deepEqual(session.notices.map(({ message }) => message), ["The session you had open was deleted, so Flywheel opened another session."])
   } finally { session.dispose() }
 })
 
@@ -249,7 +249,7 @@ test("a child another client deletes returns the pane to its parent, which stays
     runtime.deletedElsewhere("child")
     await settle()
     assert.equal(session.sessionId, "chat")
-    assert.deepEqual(session.notices.map(({ message }) => message), ["The session you had open was deleted, so Flywheel opened its parent."])
+    assert.deepEqual(session.notices.map(({ message }) => message), ["The agent you had open was deleted, so Flywheel opened its parent."])
     assert.deepEqual(claims(runtime.dispatched), ["session.activate chat"])
   } finally { session.dispose() }
 })
@@ -269,7 +269,7 @@ test("a delete made here moves the pane without a notice, even when the runtime'
   } finally { gate.resolve(); session.dispose() }
 })
 
-test("Close chat on an empty chat in view moves the pane to the next chat without a notice", async () => {
+test("Close session on an empty chat in view moves the pane to the next chat without a notice", async () => {
   const runtime = navigationConnection({ rows: ["chat", "second"] })
   const session = createRuntimeSession({ connection: runtime.connection })
   try {
@@ -281,7 +281,7 @@ test("Close chat on an empty chat in view moves the pane to the next chat withou
   } finally { session.dispose() }
 })
 
-test("New chat reopens the same pending destination and shows its intro until the catalog names it", async () => {
+test("New session reopens the same pending destination and shows its intro until the catalog names it", async () => {
   const gate = Promise.withResolvers<void>()
   const listed = Promise.withResolvers<void>()
   const runtime = navigationConnection({ open: () => gate.promise, created: () => listed.promise })
@@ -293,7 +293,7 @@ test("New chat reopens the same pending destination and shows its intro until th
     const opening = session.openNew()
     assert.equal(session.sessionId, undefined)
     assert.deepEqual(project(session).opening, {})
-    assert.equal(project(session).destinationName, "New chat")
+    assert.equal(project(session).destinationName, "New session")
     // The catalog moving while the chat is created does not open another one.
     runtime.publishCatalog()
     assert.equal(session.sessionId, undefined)
@@ -302,18 +302,18 @@ test("New chat reopens the same pending destination and shows its intro until th
     assert.equal(session.sessionId, "chat")
     const returning = session.openNew()
     assert.equal(session.sessionId, undefined)
-    assert.equal(project(session).destinationName, "New chat")
+    assert.equal(project(session).destinationName, "New session")
 
     gate.resolve()
     await Promise.all([opening, returning])
     assert.deepEqual(runtime.opened, ["new-1"])
     assert.equal(session.sessionId, "new-1")
     // The created chat is empty, so it shows its intro without a read, and
-    // it keeps the New chat name until its catalog row names it.
+    // it keeps the New session name until its catalog row names it.
     const created = project(session)
     assert.equal(session.transcript?.status, "ready")
     assert.equal(created.opening, undefined)
-    assert.equal(created.destinationName, "New chat")
+    assert.equal(created.destinationName, "New session")
 
     listed.resolve()
     await settle()
@@ -321,15 +321,15 @@ test("New chat reopens the same pending destination and shows its intro until th
   } finally { gate.resolve(); listed.resolve(); session.dispose() }
 })
 
-test("a New chat that fails says so in its pane, and a tap elsewhere leaves it", async () => {
+test("a New session that fails says so in its pane, and a tap elsewhere leaves it", async () => {
   const runtime = navigationConnection({ open: () => Promise.reject(new Error("the runtime refused")) })
   const session = createRuntimeSession({ connection: runtime.connection })
   const project = createViewProjection()
   try {
     await settle()
     await session.openNew()
-    assert.deepEqual(project(session).opening, { failure: "Flywheel could not start a new chat: the runtime refused" })
-    assert.equal(project(session).destinationName, "New chat")
+    assert.deepEqual(project(session).opening, { failure: "Flywheel could not start a new session: the runtime refused" })
+    assert.equal(project(session).destinationName, "New session")
     await session.select("chat")
     assert.equal(project(session).opening?.failure, undefined)
     assert.equal(session.sessionId, "chat")
@@ -338,7 +338,7 @@ test("a New chat that fails says so in its pane, and a tap elsewhere leaves it",
 
 // The open names its chat, so the open that goes out again on the next lane
 // opens the chat the lost one may have opened, never a second one.
-test("a New chat lost with its lane opens its one chat once the next lane opens, and shows no failure", async () => {
+test("a New session lost with its lane opens its one chat once the next lane opens, and shows no failure", async () => {
   let attempts = 0
   const runtime = navigationConnection({ open: async () => { if (++attempts === 1) throw new RuntimeLaneLost(new Error("the lane the call ran on ended")) } })
   const session = createRuntimeSession({ connection: runtime.connection })
@@ -378,7 +378,7 @@ test("a first message whose new chat is lost with its lane stays queued and land
   } finally { session.dispose() }
 })
 
-test("a message sent while a New chat is created lands in the created chat, even after a move elsewhere", async () => {
+test("a message sent while a New session is created lands in the created chat, even after a move elsewhere", async () => {
   const gate = Promise.withResolvers<void>()
   const runtime = navigationConnection({ open: () => gate.promise })
   const session = createRuntimeSession({ connection: runtime.connection })
@@ -393,7 +393,7 @@ test("a message sent while a New chat is created lands in the created chat, even
   } finally { gate.resolve(); session.dispose() }
 })
 
-test("a slash command while a New chat is created joins that creation", async () => {
+test("a slash command while a New session is created joins that creation", async () => {
   const gate = Promise.withResolvers<void>()
   const runtime = navigationConnection({ open: () => gate.promise })
   const session = createRuntimeSession({ connection: runtime.connection })
@@ -419,7 +419,7 @@ test("the first message shows immediately and both queued sends reach one new ch
     const sending = session.send("hello")
     const pending = project(session)
     assert.deepEqual(pending.localSubmissions.map((entry) => entry.input.text), ["hello"])
-    assert.equal(pending.destinationName, "New chat")
+    assert.equal(pending.destinationName, "New session")
     // The words are the new chat's whole content, so they show, not a loading screen.
     assert.equal(pending.opening, undefined)
 
@@ -439,7 +439,7 @@ test("the first message shows immediately and both queued sends reach one new ch
   } finally { gate.resolve(); session.dispose() }
 })
 
-test("a message typed into the chat New chat just created goes out before its detail answers", async () => {
+test("a message typed into the chat New session just created goes out before its detail answers", async () => {
   const detail = Promise.withResolvers<void>()
   const runtime = navigationConnection({ rows: [], created: () => detail.promise })
   const session = createRuntimeSession({ connection: runtime.connection })
@@ -461,10 +461,10 @@ test("a first message whose new chat fails stays in view, says why, and can be t
   const project = createViewProjection()
   try {
     await settle()
-    await assert.rejects(session.send("hello"), /could not start a new chat: the runtime refused/)
+    await assert.rejects(session.send("hello"), /could not start a new session: the runtime refused/)
     const frame = project(session)
     assert.equal(frame.opening, undefined)
-    assert.deepEqual(frame.localSubmissions.map((entry) => entry.delivery), [{ kind: "failed", error: "Flywheel could not start a new chat: the runtime refused" }])
+    assert.deepEqual(frame.localSubmissions.map((entry) => entry.delivery), [{ kind: "failed", error: "Flywheel could not start a new session: the runtime refused" }])
     assert.deepEqual(session.recallLocal(), { kind: "input", input: { text: "hello" } })
   } finally { session.dispose() }
 })
@@ -507,6 +507,7 @@ function navigationOver(overrides: Partial<SessionNavigationDeps>) {
     isHeld: () => true,
     hold: async () => ({ kind: "held" }),
     createChat: async () => "new-1",
+    missing: () => {}, unused: { use: () => "used", discarded: () => false, unclaimed: () => {} },
     refreshCatalog: async () => {},
     transcript: () => undefined,
     fallback: () => undefined,
@@ -527,7 +528,7 @@ const failedRead = (blocks: readonly FrontendOutputBlock[]) => ({
 test("a first transcript read that failed is the destination's failure, in words, and a read over a window already shown is not", () => {
   let transcript = failedRead([])
   const { navigation } = navigationOver({ transcript: () => transcript })
-  assert.deepEqual(navigation.opening?.failure, "Flywheel could not read this session's transcript: the read timed out")
+  assert.deepEqual(navigation.opening?.failure, "Flywheel could not read the transcript: the read timed out")
   // The same failure is the same opening, so the pane does not paint it again.
   assert.equal(navigation.opening, navigation.opening)
   transcript = failedRead([{ kind: "text", id: "earlier", content: "Earlier answer", timestamp: 0 }])

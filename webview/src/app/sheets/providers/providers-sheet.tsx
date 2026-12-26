@@ -406,7 +406,7 @@ export function ProvidersSheet() {
             }} />
           }>
             <>
-              <SheetRow label={KERNEL_COMMAND_NAMES.profile} mark={source().scope.kind === "session" ? "This chat" : "New chats"} value={state().profile.displayName} onClick={() => client.openSheet("profiles", { kind: "pick-profile" })} />
+              <SheetRow label={KERNEL_COMMAND_NAMES.profile} mark={source().scope.kind === "session" ? "This session" : "New sessions"} value={state().profile.displayName} onClick={() => client.openSheet("profiles", { kind: "pick-profile" })} />
               <SheetRow label="Manage profiles" detail="Create, rename or delete an auth profile" onClick={() => client.openSheet("profiles")} />
               <div class="sheet-section">Accounts and paid use · {state().profile.displayName}</div>
               <Show when={state().pendingCount > 0}>

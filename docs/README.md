@@ -1,6 +1,6 @@
 # Flywheel user documentation
 
-Start with the [user guide](guide.md): accounts, workflows, chats, remote machines, and CI.
+Start with the [user guide](guide.md): accounts, workflows, sessions, remote machines, and CI.
 
 ## Reference
 

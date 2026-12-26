@@ -40,7 +40,7 @@ export function createInputReload(options: {
     } catch (cause) {
       release?.()
       if (!options.signal?.aborted) options.report(cause instanceof NewChatInputPending
-        ? `Flywheel could not ${exit ? "exit" : "reload"}. Wait for the new chat to open or take back its failed message, then try again.`
+        ? `Flywheel could not ${exit ? "exit" : "reload"}. Wait for the new session to open or take back its failed message, then try again.`
         : exit
         ? "Flywheel could not exit because it could not save your input. Your unsent input is still here."
         : "Flywheel could not replace this client. Your unsent input is still here.")

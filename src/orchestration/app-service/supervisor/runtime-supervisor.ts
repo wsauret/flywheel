@@ -1,3 +1,4 @@
+import { isUntitledSession, UNTITLED_SESSION_TITLE } from "../../../protocol/runtime/untitled-session.js"
 import { errorMessage } from "../../../infra/diagnostics/error-message.js"
 import { Log } from "../../../infra/diagnostics/log.js"
 import { loggedOperation } from "../../../infra/diagnostics/operation-log.js"
@@ -115,7 +116,7 @@ export function createRuntimeSupervisor(deps: RuntimeSupervisorDeps): RuntimeSup
       await createDurableChatSession(chatDurabilityContext(actorContext, sessionId), conversationId, options.name === undefined ? {} : { name: options.name })
       startupTrace("runtime openSessionRuntime durable metadata published")
       const actor = ensureActor(sessionId)
-      deps.sessionStore.openSessionRuntime({ sessionId, conversationId, description: options.name ?? "New Chat" })
+      deps.sessionStore.openSessionRuntime({ sessionId, conversationId, description: options.name ?? UNTITLED_SESSION_TITLE })
       startupTrace("runtime openSessionRuntime store opened")
       // A named chat (a workflow launch's parent) takes its run's generated
       // name later, so it generates no title of its own.
@@ -218,9 +219,14 @@ export function createRuntimeSupervisor(deps: RuntimeSupervisorDeps): RuntimeSup
   }
   async function discardTransientChat(sessionId: string): Promise<{ readonly removed: boolean }> {
     const entry = deps.sessionStore.get(sessionId)
-    if (entry?.kind !== "chat" || entry.outputBlocks().length > 0) return { removed: false }
+    if (entry && (entry.kind !== "chat" || entry.outputBlocks().length > 0)) return { removed: false }
+    const existing = actors.has(sessionId)
     const actor = ensureActor(sessionId)
-    if (!await actor.shouldTombstone()) return { removed: false }
+    // A chat that no runner serves has no entry, so its record alone decides.
+    if (!await actor.shouldTombstone()) {
+      if (!existing && actors.get(sessionId) === actor) actor.retireIfUnused()
+      return { removed: false }
+    }
     await actor.dispatch({ kind: "session.discard_transient" })
     return { removed: true }
   }
@@ -481,7 +487,7 @@ export function createRuntimeSupervisor(deps: RuntimeSupervisorDeps): RuntimeSup
       return undefined
     })
     const candidates = listing?.sessions.filter((row) =>
-      row.kind === "chat" && row.lifecycleState === "inactive" && row.label === "New Chat" && !open.has(row.id)) ?? []
+      row.kind === "chat" && row.lifecycleState === "inactive" && isUntitledSession(row.label) && !open.has(row.id)) ?? []
     const removed: string[] = []
     for (const { id } of candidates) {
       try {

@@ -539,7 +539,7 @@ export function workflowStopContent(input: {
 
 /** Why a canceled workflow takes no Resume, Restart, or message. */
 export function workflowCanceledText(by: "person" | "agent"): string {
-  return `This workflow was canceled${by === "agent" ? " by its parent agent" : ""} and is final. Continue in the parent chat or launch a new workflow.`
+  return `This workflow was canceled${by === "agent" ? " by its parent agent" : ""} and is final. Continue in the parent session or launch a new workflow.`
 }
 
 /** What the parent's model reads when its workflow tool call ends because the

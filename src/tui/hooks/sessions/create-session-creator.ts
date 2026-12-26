@@ -132,7 +132,7 @@ export function createSessionCreator(deps: SessionCreatorDeps): SessionCreator {
     const settlement = await create({
       type: "chat.open",
       ...(initialMessage !== undefined ? { initialMessage } : {}),
-    }, "Chat failed to start")
+    }, "Session failed to start")
     startupTrace("chat.open dispatch done")
     if (settlement.kind === "foregrounded") startupTrace("chat foreground set")
     return settlement

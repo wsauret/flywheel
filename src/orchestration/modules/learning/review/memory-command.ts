@@ -23,7 +23,7 @@ export async function runMemoryCommand(host: CommandHost, argument: string | und
 
   const session = host.session
   const learning = await session?.host(learningChatHost)
-  if (!session || !learning) return { kind: "unavailable", message: "Memory curation needs an open chat with learning on" }
+  if (!session || !learning) return { kind: "unavailable", message: "Memory curation needs an open session with learning on" }
   const outcome = await learning.curateMemory()
   if (outcome.kind === "unavailable") {
     await session.systemLine(outcome.reason, "error")
@@ -35,7 +35,7 @@ export async function runMemoryCommand(host: CommandHost, argument: string | und
   // nothing to choose, or no question to ask it with, it is only shown.
   if (!memoryCurationAsks(proposal, handling)) {
     const unasked = memoryCurationChoices(proposal).length > 0
-      ? "\n\nApplying a proposal needs the Ask User capability, which is off in this chat. Nothing was changed."
+      ? "\n\nApplying a proposal needs the Ask User capability, which is off in this session. Nothing was changed."
       : ""
     await session.systemLine(`${renderMemoryCurationProposal(proposal)}${unasked}`)
     return { kind: "none" }

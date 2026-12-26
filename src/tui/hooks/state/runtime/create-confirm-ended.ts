@@ -38,7 +38,7 @@ export function createConfirmEnded(deps: {
   }
   const action: TuiFaultAction = {
     label: "It has ended. Open the project",
-    risk: "If it still runs, both can destroy the chats of this project.",
+    risk: "If it still runs, both can destroy the sessions of this project.",
     busy,
     run: () => { void confirm() },
   }

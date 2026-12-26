@@ -98,7 +98,7 @@ describe("foldTranscript: stretches of tool work", () => {
     }
   })
   it("keeps a learning review notice and a watch notice inside the open stretch and lets every other notice close it", () => {
-    const review: FrontendOutputBlock = { kind: "system", id: reviewNoticeId("run-1"), message: "The learning review found nothing to save from this chat.", timestamp: 2 }
+    const review: FrontendOutputBlock = { kind: "system", id: reviewNoticeId("run-1"), message: "The learning review found nothing to save from this session.", timestamp: 2 }
     const created = { ...review, message: "Created skill: `x`." }
     const manual = { ...review, message: "The learning review finished. Created skills: `x`, `y`. Updated skill: `z`. Saved 1 memory entry. Recommended 2 skill changes." }
     for (const change of [created, manual]) {

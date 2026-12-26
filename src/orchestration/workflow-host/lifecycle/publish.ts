@@ -70,7 +70,7 @@ function decodeLaunchInput(workflow: WorkflowDefinition, value: unknown): Workfl
   throw new WorkflowInputRejectedError({
     workflowDefinitionId: workflow.id,
     message: value === undefined
-      ? `Workflow "${workflow.id}" requires structured input, and this launch passed none:\n${issues(decoded.failure)}\nOnly an agent launch can pass input: an agent passes it as the input object of the workflow tool. Ask a chat agent to launch this workflow.`
+      ? `Workflow "${workflow.id}" requires structured input, and this launch passed none:\n${issues(decoded.failure)}\nOnly an agent launch can pass input: an agent passes it as the input object of the workflow tool. Ask the main agent to launch this workflow.`
       : `Workflow "${workflow.id}" refused its input:\n${issues(decoded.failure)}\nCorrect the input to match the input schema of the workflow, then launch it again.`,
   })
 }

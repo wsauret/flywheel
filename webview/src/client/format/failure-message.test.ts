@@ -5,7 +5,7 @@ import { RpcClientError } from "effect/rpc"
 import { describeFailure } from "./failure-message.js"
 
 // Every failure the transport raises shows in the same plain words, whatever
-// layer named it. "Not delivered: Flywheel could not start a new chat:
+// layer named it. "Not delivered: Flywheel could not start a new session:
 // RpcClientDefect: Unknown socket error" once reached the screen.
 test("a transport failure reads as a dropped connection, never by an internal name", () => {
   const causes = [

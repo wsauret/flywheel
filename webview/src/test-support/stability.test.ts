@@ -89,10 +89,10 @@ test("provider setup retains its focused button and reads the latest provider de
 
 test("Commands keeps built-in rows in menu order, folds alias usage and filters the updated catalog", () => {
   const builtInCommands = [
-    { id: "fork", title: "Fork conversation", description: "Fork", aliases: [] },
+    { id: "fork", title: "Fork session", description: "Fork", aliases: [] },
     { id: "available", title: "Available models", description: "Choose models", aliases: [], opens: "provider-models" },
     { id: "auth", title: "Authentication", description: "Sign in", aliases: ["login"], opens: "settings", target: { kind: "place" as const, place: "authentication" as const }, menu: { group: "top" as const, rank: 50 } },
-    { id: "new", title: "New chat", description: "Start a chat", aliases: [], opens: "new-chat", menu: { group: "chat" as const, rank: 100 } },
+    { id: "new", title: "New session", description: "Start a session", aliases: [], opens: "new-chat", menu: { group: "chat" as const, rank: 100 } },
     { id: "shortcuts", title: "Keyboard shortcuts", description: "Chords", aliases: [], opens: "keyboard-shortcuts", menu: { group: "top" as const, rank: 200 } },
     { id: "status", title: "Status", description: "Status", aliases: [], opens: "status", menu: { group: "top" as const, rank: 100 } },
   ]
@@ -101,7 +101,7 @@ test("Commands keeps built-in rows in menu order, folds alias usage and filters 
   const mounted = semantic.mountSemanticRows("commands", initial)
   try {
     const text = mounted.text()
-    const sections = ["Common", "Chat", "More"].map((title) => text.indexOf(title))
+    const sections = ["Common", "Session", "More"].map((title) => text.indexOf(title))
     assert.ok(sections.every((index, at) => index >= 0 && index > (sections[at - 1] ?? -1)), text)
     // No command list shows a skill or the uses recorded for its token.
     assert.ok(!text.includes("Skills") && !text.includes("/build") && !text.includes("/learned.conventions") && !/[235] uses/.test(text), text)

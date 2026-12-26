@@ -202,7 +202,7 @@ describe("lifecycle repair on project open", () => {
     const orphanDir = path.join(sessionsDir, "orphan");
     fs.mkdirSync(path.join(orphanDir, "handoffs"), { recursive: true });
 
-    const validId = await mgr.createChat({ name: "New Chat" });
+    const validId = await mgr.createChat({ name: "New session" });
     expect((await readStoredSession(validId, baseDir))!.lifecycleState).toBe("active");
 
     removeOwnerPid(validId, baseDir); // simulate crashed process

@@ -12,6 +12,7 @@ import {
   type BackgroundIndexEntry,
 } from "../../../../../src/protocol/client/work/background-index.js"
 import { actionKey } from "../../../client/action-key.js"
+import { sessionNoun, summaryOf } from "../../../client/session/view-state.js"
 import { useClient } from "../../client-context.js"
 import { childCancelRequest } from "../../controls/child-cancel.js"
 import { createSessionReading } from "../../transcript/blocks/agents/session-reading.js"
@@ -122,7 +123,7 @@ export function BackgroundSheet(props: { readonly docked?: boolean; readonly onC
   const empty = () => {
     const current = index()
     if (current?.status === "error") return `Flywheel could not read the background work: ${current.error}`
-    if (rows().length === 0) return "No background work in this chat."
+    if (rows().length === 0) return `No background work in this ${sessionNoun(summaryOf(state(), chatId())?.kind)}.`
     return filter() === "agents" ? "No active agents. Choose All to see work that is not running." : "No active background work. Choose All to see work that is not running."
   }
   const roleReadings = untrack(() => ({ get: state().roleAssignments, subscribe: state().subscribeRoleAssignments }))
@@ -157,7 +158,7 @@ export function BackgroundSheet(props: { readonly docked?: boolean; readonly onC
         <button class="ghost-text" aria-pressed={filter() === "all"} onClick={() => choose("all")}>All</button>
       </div>
     } contentRef={(parent) => keyedRows(parent, entries, entry => entry.row.id, renderEntry)}>
-      <Show when={chatId() !== undefined} fallback={<SheetEmpty>Select a chat to see its background work.</SheetEmpty>}>
+      <Show when={chatId() !== undefined} fallback={<SheetEmpty>Select a session to see its background work.</SheetEmpty>}>
         <Show when={entries().length === 0}><Show when={index()?.status !== "loading"} fallback={<SheetLoading />}><SheetEmpty>{empty()}</SheetEmpty></Show></Show>
       </Show>
     </WorkspaceSurface>

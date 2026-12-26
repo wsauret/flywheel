@@ -14,7 +14,8 @@ import { installTouchActivation } from "./client/input/touch-activation.js"
 import type { ClientCommand } from "../../src/protocol/client/host/host-contract.js"
 import type { CaptureSurfaceOpener } from "../../src/protocol/client/commands/surface-presentation.js"
 import type { ClientHandle, ClientHost } from "./host.js"
-import type { ComposerCheckpointSource, InputReloadCheckpoint, InputReloadStorage } from "./client/input/input-reload-checkpoint.js"
+import type { ComposerHandle } from "./app/composer/composer.js"
+import type { InputReloadCheckpoint, InputReloadStorage } from "./client/input/input-reload-checkpoint.js"
 import { browserInputReloadStorage } from "./client/input/input-reload-storage.js"
 import { createInputReload, NewChatInputPending } from "./client/input/input-reload.js"
 import { createInputAdmission, createInputFocus } from "./client/input/input-reload-dom.js"
@@ -115,7 +116,7 @@ function mountLoadedClient(root: HTMLElement, host: ClientHost, scope: () => str
   const admission = createInputAdmission(root)
   const focus = createInputFocus(root, checkpoint?.focus)
   const replacementLifetime = new AbortController()
-  let composer: ComposerCheckpointSource | undefined
+  let composer: ComposerHandle | undefined
   let pendingComposer = checkpoint?.composer
   const hadCheckpoint = checkpoint !== undefined
   const replacement = host.capabilities.replacement ?? {
@@ -146,7 +147,6 @@ function mountLoadedClient(root: HTMLElement, host: ClientHost, scope: () => str
       const openedFrom = session.sessionId === undefined ? checkpoint?.openedFrom : session.destination.openedFrom
       return {
         version: 1, scope: scope(),
-        places: session.places.ids(),
         composer: composer?.capture() ?? pendingComposer,
         ...(openedFrom === undefined ? {} : { openedFrom }),
         reading: shown === undefined ? undefined : readingPlaces.of(shown) ?? { sessionId: shown, following: true, open: [] },
@@ -177,8 +177,8 @@ function mountLoadedClient(root: HTMLElement, host: ClientHost, scope: () => str
       return place?.following === false ? place.top?.index : undefined
     },
     initialNewChat: host.initialSessionId === undefined && checkpoint?.composer !== undefined && checkpoint.composer.sessionId === undefined,
-    initialPlaces: checkpoint?.places ?? [],
     recordedWayBack: historyPlaces.recorded,
+    reuseHistoryEntry: historyPlaces.reuse,
     connection,
     unsent: checkpoint?.outbox ?? [],
     onDiagnostic: diagnostic,
@@ -195,6 +195,7 @@ function mountLoadedClient(root: HTMLElement, host: ClientHost, scope: () => str
     report: (severity, message) => {
       for (const listener of reports) listener(severity, message)
     },
+    focusPrompt: () => composer?.focus(),
     captureSurfaceOpener: () => {
       const openers = [...surfaceOpeners].map((capture) => capture())
       return (surface, sessionId, opening) => { for (const open of openers) open(surface, sessionId, opening) }

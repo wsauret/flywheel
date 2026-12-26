@@ -40,7 +40,7 @@ export function StartupViewport(props: {
     </Match>
     <Match when={props.foregroundKind === "pending"}>
       <box flexGrow={1} justifyContent="center" alignItems="center">
-        <text fg={theme.textMuted}>Opening chat...</text>
+        <text fg={theme.textMuted}>Opening session...</text>
       </box>
     </Match>
   </Switch>

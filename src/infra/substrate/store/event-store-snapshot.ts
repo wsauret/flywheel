@@ -41,7 +41,7 @@ export async function snapshotEventStore(source: string, target: string): Promis
     }
   } catch (cause) {
     removeDatabase(target)
-    throw new Error(`The chats could not be copied: ${errorMessage(cause)}. Run setup again.`, { cause })
+    throw new Error(`The sessions could not be copied: ${errorMessage(cause)}. Run setup again.`, { cause })
   }
 }
 

@@ -176,14 +176,14 @@ export async function runHeadlessChatChannel(client: HeadlessChatClient, transpo
         try {
           let attachedSessionId: string | undefined
           const attach = async (requested?: string): Promise<string | undefined> => {
-            if (attachedSessionId !== undefined) throw new Error(`The channel already attached chat ${attachedSessionId}`)
+            if (attachedSessionId !== undefined) throw new Error(`The channel already attached session ${attachedSessionId}`)
             let sessionId = requested
             if (sessionId) {
               const detail = await client.query({ type: "sessionDetail", sessionId })
               if (detail.view?.kind !== "chat") return undefined
             } else {
               const opened = await client.dispatch({ type: "chat.open" })
-              if (!opened.ok || !opened.sessionId) throw new Error(opened.ok ? "Chat open returned no session id" : opened.error)
+              if (!opened.ok || !opened.sessionId) throw new Error(opened.ok ? "The new session has no id" : opened.error)
               sessionId = opened.sessionId
             }
             if (transport.authProfile !== undefined) {
@@ -207,7 +207,7 @@ export async function runHeadlessChatChannel(client: HeadlessChatClient, transpo
                 settlement = sessionId === undefined ? { state: "complete" }
                   : await client.query({ type: "chatSettlement", sessionId, ...(turnOnly() ? { scope: "turn" as const } : {}) })
               } catch (error) {
-                if (!lostWithLane(error)) throw new Error(`The chat's settlement could not be read: ${errorMessage(error)}`, { cause: error })
+                if (!lostWithLane(error)) throw new Error(`The session's settlement could not be read: ${errorMessage(error)}`, { cause: error })
               }
               if (outputFailure !== undefined) throw new Error(errorMessage(outputFailure))
               if (inputFailure !== undefined) throw new Error(errorMessage(inputFailure))

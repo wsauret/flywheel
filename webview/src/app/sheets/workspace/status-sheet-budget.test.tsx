@@ -4,7 +4,7 @@ import { test } from "node:test"
 import { loadBudgetRenderFixture } from "../../../test-support/budget-render-test-loader.js"
 import { textContent } from "../../../test-support/render-ownership-host-fixture.js"
 
-test("Status Session and Spend follow the reactive selected budget", async () => {
+test("Status ID and Spend follow the reactive selected budget", async () => {
   const fixture = await loadBudgetRenderFixture()
   const mounted = fixture.mountStatusBudget()
   try {
@@ -12,6 +12,7 @@ test("Status Session and Spend follow the reactive selected budget", async () =>
     const stable = mounted.stableControl()
     const context = mounted.row("Context")
     assert.ok(context)
+    assert.match(mounted.text(), /This sessionID/)
     assert.equal(mounted.sessionDetail()?.properties["aria-busy"], true)
     assert.match(mounted.sessionDetailText(), /totals loading/)
     assert.equal(mounted.spendValue()?.properties["aria-busy"], true)
@@ -32,6 +33,9 @@ test("Status Session and Spend follow the reactive selected budget", async () =>
     assert.match(mounted.spendValueText(), /0 tokens · no usage/)
     mounted.setBudget({ ...empty, totalTokens: 10, contextPromptTokens: 5, cost: 1, priceUnavailable: true, contextPercent: 5 })
     assert.match(mounted.spendValueText(), /10 tokens · \$1\.00.*price unavailable/)
+    mounted.setBudget({ ...empty, totalTokens: 10, cost: 0.004, billedCost: 0.004 })
+    assert.equal(mounted.spendValueText(), "10 tokens")
+    assert.doesNotMatch(mounted.text(), /\$0\.00/)
 
     mounted.setReady()
     assert.equal(mounted.row("Context"), context)
@@ -45,7 +49,7 @@ test("Status Session and Spend follow the reactive selected budget", async () =>
     const spend = mounted.spendValue()
     const known = { ...empty, totalTokens: 10, contextPromptTokens: 5, cost: 1, contextPercent: 5 }
     mounted.setBudget({ ...known, totalsUpdating: true })
-    for (const [label, mark] of [["Session", "totals updating"], ["Context", "updating"], ["Spend", "updating"]] as const) {
+    for (const [label, mark] of [["ID", "totals updating"], ["Context", "updating"], ["Spend", "updating"]] as const) {
       const marked = mounted.row(label)
       assert.ok(marked)
       assert.ok(textContent(marked).startsWith(`${label}${mark}`))
@@ -61,7 +65,7 @@ test("Status Session and Spend follow the reactive selected budget", async () =>
     const restart = mounted.row("Restart")
     mounted.selectChild()
     await mounted.settle()
-    assert.match(mounted.sessionDetailText(), /subagent/)
+    assert.match(mounted.text(), /This subagentID/)
     assert.equal(mounted.row("Context"), undefined)
     assert.equal(mounted.row("Restart"), restart)
   } finally {
@@ -74,7 +78,7 @@ test("a nullable retained detail budget suppresses only scoped budget copy", asy
   const mounted = fixture.mountStatusBudget(true)
   try {
     await mounted.settle()
-    assert.match(mounted.sessionDetailText(), /loaded from history · chat/)
+    assert.match(mounted.sessionDetailText(), /^loaded from history · inactive/)
     assert.doesNotMatch(mounted.sessionDetailText(), /totals loading|tokens|usage unavailable/)
   } finally {
     mounted.dispose()
@@ -86,9 +90,9 @@ test("Status calls a live chat open between turns and working while a turn runs"
   const mounted = fixture.mountStatusBudget(false, "live")
   try {
     await mounted.settle()
-    assert.match(mounted.sessionDetailText(), /^open · chat/)
+    assert.match(mounted.sessionDetailText(), /^open · inactive/)
     mounted.setBusy(true)
-    assert.match(mounted.sessionDetailText(), /^working · chat/)
+    assert.match(mounted.sessionDetailText(), /^working · inactive/)
   } finally {
     mounted.dispose()
   }

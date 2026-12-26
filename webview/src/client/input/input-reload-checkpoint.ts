@@ -53,10 +53,6 @@ const Unsent = Schema.Struct({
 const InputReloadCheckpointSchema = Schema.Struct({
   version: Schema.Literal(1),
   scope: Schema.String,
-  /** Before 2026-12-13 only the selected place was saved. Restore it through
-   *  the normal selection path when absent.
-   *  Compatibility: last written by v0.1.6. */
-  places: Schema.optional(Schema.Array(Schema.NonEmptyString)),
   composer: Schema.optional(ComposerCheckpointSchema),
   /** The views that the composer's session was opened from, nearest first, for
    *  a page that starts with no history. A page omits it when it knows none. */

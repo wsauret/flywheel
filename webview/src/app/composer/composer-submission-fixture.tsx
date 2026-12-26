@@ -63,10 +63,10 @@ export function mountComposerSubmission(options: { readonly inputScope?: string;
       { id: "effort", title: "Effort", description: "The model of the transcript in view", aliases: [], opens: "models", target: { kind: "transcript-in-view" }, menu: { group: "top", rank: 20 } },
       { id: "model", title: "Models", description: "Every role's model", aliases: [], opens: "models", menu: { group: "top", rank: 30 } },
       { id: "status", title: "Status", description: "Show Flywheel's status", aliases: [], opens: "status", menu: { group: "top", rank: 100 } },
-      { id: "bg", title: "Background work", description: "The chat's background work", aliases: [], opens: "background", menu: { group: "top", rank: 200 } },
+      { id: "bg", title: "Background work", description: "The session's background work", aliases: [], opens: "background", menu: { group: "top", rank: 200 } },
       { id: "shortcuts", title: "Keyboard shortcuts", description: "Every key chord", aliases: [], opens: "keyboard-shortcuts", menu: { group: "top", rank: 300 } },
-      { id: "compact", title: "Compact conversation", description: "Compact", aliases: [], menu: { group: "chat", rank: 100 } },
-      { id: "resume", title: "Resume", description: "Continue the chat", aliases: [], opens: "resume" },
+      { id: "compact", title: "Compact session", description: "Compact", aliases: [], menu: { group: "chat", rank: 100 } },
+      { id: "resume", title: "Resume", description: "Continue the session", aliases: [], opens: "resume" },
       { id: "usage", title: "Usage", description: "Usage", aliases: [], opens: "usage" },
       { id: "find", title: "Find in transcripts", description: "Search the transcripts", aliases: ["search"], opens: "find", menu: { group: "chat", rank: 200 } },
       { id: "inspect", title: "Inspect", description: "View service status and reauthenticate", aliases: [] },
@@ -218,7 +218,7 @@ export function mountComposerSubmission(options: { readonly inputScope?: string;
     submissionHeld: () => state().stage !== "ready",
     attention,
     residents: {
-      memory: session.memory, places: session.places,
+      memory: session.memory, drafts: session.drafts,
       get destination() { return created === undefined || created !== state().sessionId ? {} : { created: true as const } },
     },
     report: (_severity, message) => { reports.push(message) },
@@ -384,6 +384,8 @@ export function mountComposerSubmission(options: { readonly inputScope?: string;
       /** The transcript shows a queued message, which Up asks the runtime for. */
       queue(answer: QueuedRecall = { kind: "input", input: { text: "queued words\n[File #1 a.txt]", attachments: [{ marker: "[File #1 a.txt]", mediaType: "text/plain", name: "a.txt", data: "YQ==" }] } }) { queuedRecall = answer },
       publishActivity: setActivity,
+      /** What the page hears of the input in the box. */
+      composing: () => session.drafts.composing?.(),
       activityText: () => nodes(root).filter(node => node.properties.class === "activity-status").map(textContent).join(""),
       placeholder: () => field().properties.placeholder,
       sendWorking: () => sendButton().properties["aria-busy"] === true,

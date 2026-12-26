@@ -195,7 +195,7 @@ function integers(value: unknown): number[] | undefined {
  *  interactive chat applies a proposal (ARCH-LEARNING-027), so the review
  *  fork is refused. */
 async function applyCurationCall(input: RuntimeToolInput, deps: MemoryToolDeps, context: ToolContext, config: MemoryStoreConfig, write: AuditedMemoryWrite): Promise<ToolResult> {
-  if (deps.origin?.kind === "review") return errorResult("Only an interactive chat applies a memory curation proposal.");
+  if (deps.origin?.kind === "review") return errorResult("Only an interactive session applies a memory curation proposal.");
   const reader = context.projectionReader ?? deps.store;
   if (!reader) return errorResult("This runtime reads no event store, so it cannot find the curation proposal.");
   const proposalId = typeof input.proposal_id === "string" ? input.proposal_id : "";

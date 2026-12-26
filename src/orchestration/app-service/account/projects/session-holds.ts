@@ -60,6 +60,9 @@ export interface SessionHolds {
   hold(holder: SessionHolder, sessionId: string): void
   /** `holder` no longer shows `sessionId`. */
   release(holder: SessionHolder, sessionId: string): void
+  /** Whether a holder other than `holder` shows `sessionId`, or can come back
+   *  to it within its grace. */
+  heldElsewhere(holder: SessionHolder | undefined, sessionId: string): boolean
   /** `holder` ended. Its holds on the sessions that no other connection
    *  shows stay until a connection shows each one again or the grace runs
    *  out, and the executor hides those sessions at once. After `dispose`, it
@@ -153,6 +156,7 @@ export function createSessionHolds(options: SessionHoldsOptions): SessionHolds {
       }
     },
     release: letGo,
+    heldElsewhere: (holder, sessionId) => [...holders.get(sessionId) ?? []].some((other) => other !== holder),
     drop(holder) {
       if (disposed) return
       // A session that another holder keeps needs no grace of its own. That

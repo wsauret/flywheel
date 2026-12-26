@@ -384,12 +384,12 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     catalogCommand("flywheel.status"),
     catalogCommand("flywheel.learn"),
     catalogCommand("flywheel.drainPapercuts"),
-    vscode.commands.registerCommand("flywheel.switchSession", withRuntime((runtime) => pickSession(runtime, "Switch to chat", async (row) => {
+    vscode.commands.registerCommand("flywheel.switchSession", withRuntime((runtime) => pickSession(runtime, "Switch to session", async (row) => {
       panel.revealCommand({ type: "selectSession", sessionId: row.id })
     }))),
-    vscode.commands.registerCommand("flywheel.renameSession", withRuntime((runtime) => pickSession(runtime, "Edit chat description", async (row) => {
+    vscode.commands.registerCommand("flywheel.renameSession", withRuntime((runtime) => pickSession(runtime, "Edit session description", async (row) => {
       const title = await vscode.window.showInputBox({
-        title: "Edit chat description",
+        title: "Edit session description",
         value: row.title,
         prompt: "Change the longer description. The tab title stays the same.",
         validateInput: (value) => (value.trim().length === 0 ? "A description cannot be empty." : undefined),
@@ -397,10 +397,10 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       if (title === undefined) return
       await runtime.connection.dispatch({ type: "session.rename", sessionId: row.id, title: title.trim() })
     }))),
-    vscode.commands.registerCommand("flywheel.deleteSession", withRuntime((runtime) => pickSession(runtime, "Delete chat", async (row) => {
+    vscode.commands.registerCommand("flywheel.deleteSession", withRuntime((runtime) => pickSession(runtime, "Delete session", async (row) => {
       const confirmed = await vscode.window.showWarningMessage(
         `Delete "${row.title}"?`,
-        { modal: true, detail: "The conversation and its history are removed. This cannot be undone. Files it changed on disk are not touched." },
+        { modal: true, detail: "This also deletes its subagents and workflows, and cannot be undone. Files that it changed in your project stay as they are." },
         "Delete",
       )
       if (confirmed !== "Delete") return
@@ -408,7 +408,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       // falls to whatever the catalog still holds.
       await runtime.connection.dispatch({ type: "session.delete", sessionId: row.id })
     }))),
-    vscode.commands.registerCommand("flywheel.closeSession", withRuntime((runtime) => pickSession(runtime, "Close chat", async (row) => {
+    vscode.commands.registerCommand("flywheel.closeSession", withRuntime((runtime) => pickSession(runtime, "Close session", async (row) => {
       await runtime.connection.dispatch({ type: "session.close", sessionId: row.id })
     }, "open"))),
     vscode.commands.registerCommand("flywheel.interrupt", inClient({ type: "interrupt" })),
@@ -524,7 +524,7 @@ async function pickSession(
   const snapshot = await runtime.connection.query({ type: "snapshot" })
   const items: readonly SessionChoice[] = sessionChoices(snapshot.rows, among)
   if (items.length === 0) {
-    void vscode.window.showInformationMessage(snapshot.rows.length === 0 ? "Flywheel has no chats yet." : "Flywheel has no open chats.")
+    void vscode.window.showInformationMessage(snapshot.rows.length === 0 ? "Flywheel has no sessions yet." : "Flywheel has no open sessions.")
     return
   }
   const picked = await vscode.window.showQuickPick(items, { title, matchOnDescription: true })

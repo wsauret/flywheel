@@ -14,7 +14,7 @@ import type { ShellServices, ShellSignals } from "../../../../src/tui/hooks/stat
 
 const BG_COMMAND = { id: "bg", title: "Background work", description: "Manage background commands", aliases: ["tasks"] } as const
 const REFLECT_COMMAND = { id: "learn", title: "Reflect", description: "Run review", aliases: [] } as const
-const NEW_COMMAND = { id: "new", title: "New chat", description: "Start a new chat session", aliases: [], opens: "new-chat" } as const
+const NEW_COMMAND = { id: "new", title: "New chat", description: "Start a new session", aliases: [], opens: "new-chat" } as const
 
 interface HarnessOverrides {
   showToast?: ShellServices["showToast"]
@@ -144,7 +144,7 @@ describe("slash dispatch", () => {
     for (const typed of ["/tasks", "/close", "/resume", "/profile", "/compact", "/new", "/effort", "/login", "/xyzzy"]) await dispatchSlashCommand(typed)
 
     expect(showToast.mock.calls.map(([toast]) => toast.message)).toEqual([
-      ...["bg", "close", "resume", "profile", "compact"].map(id => `/${id} works in a chat, not in this ${named}`),
+      ...["bg", "close", "resume", "profile", "compact"].map(id => `/${id} works in a session, not in this ${named}`),
       UNKNOWN_COMMAND_NOTICE,
     ])
     expect(openSurface.mock.calls).toEqual([

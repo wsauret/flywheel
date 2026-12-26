@@ -40,7 +40,7 @@ The workflow card shows what every agent tried and how it checked the result. If
 
 Connect Claude, ChatGPT, GitHub Copilot, SuperGrok, OpenCode Go, or OMP Pass, with several accounts if you have them. When one runs out in the middle of a turn, Flywheel continues that turn on the next account that has the same model. Where providers report reset times, it uses the quota that expires soonest first. It never touches paid overage until you allow it.
 
-If every account is spent at 2 a.m., the chat can wait for the reset and carry on by itself.
+If every account is spent at 2 a.m., your session can wait for the reset and carry on by itself.
 
 ### Close the terminal and come back later
 
@@ -48,28 +48,28 @@ Agents work in a background service, so quitting the terminal doesn't stop them.
 
 ### Ask what happened last month
 
-<p align="center"><img src="https://flywl.sh/media/recall.webp" alt="A Flywheel chat that searched the project's earlier chats, quotes an exact error message, and explains why the plan changed" width="75%"></p>
+<p align="center"><img src="https://flywl.sh/media/recall.webp" alt="A Flywheel session that searched the project's earlier sessions, quotes an exact error message, and explains why the plan changed" width="75%"></p>
 
-"What was the exact error we hit last month, and why did we change the plan?" Flywheel looks up the original messages and tool results, in this chat or any earlier one in the project, and answers from those.
+"What was the exact error we hit last month, and why did we change the plan?" Flywheel looks up the original messages and tool results, in this session or any earlier one in the project, and answers from those.
 
-It works the same way inside a long chat. Before the context is compacted, the agent writes a short checkpoint of the goal, the decisions, and the next steps. When it needs a detail later, it searches the transcript. The paper [You Don't Need Long Context, You Need the Record](https://arxiv.org/abs/2611.39334) studies this approach.
+It works the same way inside a long session. Before the context is compacted, the agent writes a short checkpoint of the goal, the decisions, and the next steps. When it needs a detail later, it searches the transcript. The paper [You Don't Need Long Context, You Need the Record](https://arxiv.org/abs/2611.39334) studies this approach.
 
-### Follow the same chat from your phone
+### Follow the same session from your phone
 
 <p align="center">
   <img src="https://flywl.sh/media/web.webp" alt="The branch review in the Flywheel browser client, with agents at work" width="71%">
-  <img src="https://flywl.sh/media/phone.webp" alt="The same chat at the same moment in the Flywheel phone client" width="20.4%">
+  <img src="https://flywl.sh/media/phone.webp" alt="The same session at the same moment in the Flywheel phone client" width="20.4%">
 </p>
 
-Start in the terminal, check on it in the browser, and answer an agent's question from your phone. Run `flywheel web` for the browser. For the phone, run `/remote` and scan the code. There is no account to create, and chats are [end-to-end encrypted](docs/privacy.md#remote-access) on their way through the relay. For your editor, install the [VS Code extension](https://marketplace.visualstudio.com/items?itemName=flywheel-core-team.flywheel).
+Start in the terminal, check on it in the browser, and answer an agent's question from your phone. Run `flywheel web` for the browser. For the phone, run `/remote` and scan the code. There is no account to create, and sessions are [end-to-end encrypted](docs/privacy.md#remote-access) on their way through the relay. For your editor, install the [VS Code extension](https://marketplace.visualstudio.com/items?itemName=flywheel-core-team.flywheel).
 
 ### Give each job the right model
 
-Let a fast model explore the code and a stronger one review it. `/model` sets the model and effort for each role, and you can switch a chat to another model in the middle of a conversation.
+Let a fast model explore the code and a stronger one review it. `/model` sets the model and effort for each role, and you can switch to another model in the middle of a session.
 
 ### Teach it how you work
 
-Tell Flywheel once which checks your project needs before a release, and it can remember them in later chats. It can also save a procedure that you repeat as a skill, which is a file you can read and edit.
+Tell Flywheel once which checks your project needs before a release, and it can remember them in later sessions. It can also save a procedure that you repeat as a skill, which is a file you can read and edit.
 
 ## Run Flywheel on another machine
 
@@ -77,7 +77,7 @@ Set up a cloud server or the desktop at home, and open its projects from your co
 
 1. Run `flywheel remote machines setup` on your computer.
 2. Paste the SSH command you use to connect, such as `ssh ubuntu@203.0.113.7`.
-3. Press Enter to clone your project with its chats and settings, or type `f` to start fresh.
+3. Press Enter to clone your project with its sessions and settings, or type `f` to start fresh.
 
 Setup shows what it will send before it sends anything, and your sign-in tokens never leave your computer. The [user guide](docs/guide.md#another-machine) covers what is copied, setup without SSH, and scripts.
 
@@ -85,7 +85,7 @@ Setup shows what it will send before it sends anything, and your sign-in tokens 
 
 Agents run commands and edit files with your user account's permissions, and they don't ask before each step. Flywheel's shell guards catch ordinary mistakes, but they are not a sandbox. For code you don't trust, run Flywheel in a container or a virtual machine. A separate checkout alone doesn't limit what a command can touch.
 
-**Computer use** is on by default. It lets agents control open apps, in any project, and send app content and unmasked window screenshots to your model providers. Chat history can keep that content. Turn off **Computer use** in Settings to prevent new actions.
+**Computer use** is on by default. It lets agents control open apps, in any project, and send app content and unmasked window screenshots to your model providers. Session history can keep that content. Turn off **Computer use** in Settings to prevent new actions.
 
 ## Privacy
 
@@ -99,7 +99,7 @@ Flywheel runs on macOS (Apple silicon and Intel), Linux (x64 and ARM64, glibc an
 
 ## Documentation
 
-- [User guide](docs/guide.md): accounts and paid usage, workflows, chats, remote machines, and CI
+- [User guide](docs/guide.md): accounts and paid usage, workflows, sessions, remote machines, and CI
 - [Command line](src/workflows/docs/cli.md), [slash commands](src/workflows/docs/commands.md), and [keys](src/workflows/docs/keys.md)
 - [Configuration](src/workflows/docs/configuration.md) and [custom providers](src/workflows/docs/custom-providers.md)
 

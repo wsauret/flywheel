@@ -50,10 +50,10 @@ export async function projectRecall(deps: ProjectRecallDeps, input: RecallInput,
   if (operation.kind === "list") return listChats(deps, chats, input, upperPosition)
   const target = input.conversation === undefined ? undefined : chats.find((chat) => chat.id === input.conversation)
   if (input.conversation !== undefined && target === undefined) {
-    return { hits: [], refusal: `${input.conversation} is not a root chat of this project. Use action list to find one.` }
+    return { hits: [], refusal: `${input.conversation} is not a session that recall lists in this project. Use action list to find one.` }
   }
   if (operation.kind === "search") return searchChats(deps, target ? [target] : chats, operation.query, input, upperPosition)
-  if (target === undefined) return { hits: [], refusal: "A read in project scope needs conversation: the session id of one root chat." }
+  if (target === undefined) return { hits: [], refusal: "A read in project scope needs conversation: the id of one session that action list shows." }
   const scoped = await readScopedEntries(deps.store, target.conversationId, "lineage", upperPosition, { foreign: true })
   const conversation = { sessionId: target.id, ...(target.name === undefined ? {} : { title: target.name }) }
   if (operation.kind === "recent") return { ...recentResult(scoped), conversation }

@@ -12,11 +12,11 @@ On every surface, Flywheel shows only what helps a person understand what is hap
 
 ## PI-INTERACTION-001: Text editing is consistent and contextual
 
-Flywheel text fields provide consistent, discoverable terminal editing controls while allowing the active surface to reserve keys for its own navigation and actions. The chat prompt and Ask User text inputs use the same editing behavior. In the terminal prompt, Up opens history only at column one, after pending input in empty prompts. Otherwise, Up and Down move vertically across displayed lines. Up on the first moves to its start; Down on the last moves to its end. Hotkey help is compact and groups the keys relevant to the active control. The Usage view presents its navigation vertically.
+Flywheel text fields provide consistent, discoverable terminal editing controls while allowing the active surface to reserve keys for its own navigation and actions. The message prompt and Ask User text inputs use the same editing behavior. In the terminal prompt, Up opens history only at column one, after pending input in empty prompts. Otherwise, Up and Down move vertically across displayed lines. Up on the first moves to its start; Down on the last moves to its end. Hotkey help is compact and groups the keys relevant to the active control. The Usage view presents its navigation vertically.
 
 ## PI-INTERACTION-097: Terminal prompts share completion and editing controls
 
-In the terminal, every editable chat, subagent, and workflow agent prompt offers the same editing controls, history, command completion, and file mentions. A leading slash lists only commands available in that view. Enter completes and executes the highlighted command. Tab completes it without executing it. When no suggestion is available, Enter submits the command text as typed. An open list handles its keys before the surrounding view, so Escape dismisses the list and keeps the draft.
+In the terminal, every editable session, subagent, and workflow agent prompt offers the same editing controls, history, command completion, and file mentions. A leading slash lists only commands available in that view. Enter completes and executes the highlighted command. Tab completes it without executing it. When no suggestion is available, Enter submits the command text as typed. An open list handles its keys before the surrounding view, so Escape dismisses the list and keeps the draft.
 
 ## PI-INTERACTION-245: Ctrl+J adds a line in every terminal
 
@@ -24,7 +24,7 @@ In the terminal, Ctrl+J adds a line to a prompt or to a text answer, also in ter
 
 ## PI-INTERACTION-246: Ctrl+C empties the prompt before it quits
 
-While a modal is open in the terminal, Ctrl+C acts only on that modal. Otherwise it empties a prompt that holds text, and undo brings the text back. With an empty prompt, it quits at once when nothing runs in the chats of the terminal's tabs. While work runs there, it says that the work continues and quits only on a second press within a few seconds.
+While a modal is open in the terminal, Ctrl+C acts only on that modal. Otherwise it empties a prompt that holds text, and undo brings the text back. With an empty prompt, it quits at once when nothing runs in the sessions of the terminal's tabs. While work runs there, it says that the work continues and quits only on a second press within a few seconds.
 
 ## PI-INTERACTION-216: The terminal shows an inline hint for the highlighted command
 
@@ -34,17 +34,17 @@ While the command list is open for a leading slash, the hint follows the highlig
 
 While a user extends a mouse selection beyond the visible transcript, the transcript scrolls in that direction and keeps extending the selection until the user releases the mouse or reaches the transcript boundary.
 
-## PI-INTERACTION-003: Startup reaches an interactive chat promptly
+## PI-INTERACTION-003: Startup reaches an interactive session promptly
 
-Flywheel shows an interactive prompt and makes chat ready promptly after launch in empty and populated workspaces. While the terminal waits for its first chat, it names what it is starting now over one progress bar for the whole start. A startup failure of the background service or the project appears there with its reason.
+Flywheel shows an interactive prompt and makes the session ready promptly after launch in empty and populated workspaces. While the terminal waits for its first session, it names what it is starting now over one progress bar for the whole start. A startup failure of the background service or the project appears there with its reason.
 
-## PI-INTERACTION-212: The terminal can open on an earlier chat
+## PI-INTERACTION-212: The terminal can open on an earlier session
 
-The continue option opens the terminal on the chat with the newest turn in the start folder's project, or on a new chat with a notice when that project has no earlier chat. The resume option alone opens the session list. With a full chat ID, the resume option and the session ID option open that chat of the project as the first tab. If the project has no chat with that ID, the terminal explains why and exits unsuccessfully without creating a chat. None of these options continues interrupted work.
+The continue option opens the terminal on the session with the newest turn in the start folder's project, or on a new session with a notice when that project has no earlier session. The resume option alone opens the session list. With a full session ID, the resume option and the session ID option open that session of the project as the first tab. If the project has no session with that ID, the terminal explains why and exits unsuccessfully without creating a session. None of these options continues interrupted work.
 
-## PI-INTERACTION-214: The command line lists project chats
+## PI-INTERACTION-214: The command line lists project sessions
 
-The sessions list command shows the selected project's chats with their full IDs, titles, groups, and last activity times. A person can read the list as text or request JSON. Listing opens no chat and starts no turn. Help shows how to find an ID and open that chat in the terminal.
+The sessions list command shows the selected project's sessions with their full IDs, titles, groups, and last activity times. A person can read the list as text or request JSON. Listing opens no session and starts no turn. Help shows how to find an ID and open that session in the terminal.
 
 ## PI-INTERACTION-004: Ask User options can require text
 
@@ -68,7 +68,7 @@ Cancel ends a subagent or a workflow for good. Stop ends a background command. T
 
 ## PI-INTERACTION-197: Only a person or the parent agent cancels a child
 
-Only a person's Cancel or the parent agent's Cancel ends a subagent or a workflow. The runtime never cancels: closing a chat, a restart, or a capacity wait interrupts the work instead. A Cancel also cancels each child of the canceled work that is not final.
+Only a person's Cancel or the parent agent's Cancel ends a subagent or a workflow. The runtime never cancels: closing a session, a restart, or a capacity wait interrupts the work instead. A Cancel also cancels each child of the canceled work that is not final.
 
 ## PI-INTERACTION-141: File edits preview as diffs while they stream
 
@@ -100,7 +100,7 @@ Session-note changes are clearly labeled and fully collapsed until the user expa
 
 ## PI-INTERACTION-146: Write output has its own syntax palette
 
-Write calls use language syntax highlighting, and edit and patch calls use diff colors without it, while streaming and once complete. Write highlighting uses an independently selected palette: Nord by default, with Slate and Vesper available. The selection does not change chat Markdown, fenced code, interface colors, or edit and patch diff colors. Slate and Vesper match Nord's brightness and saturation range, and write styling is neither rainbow nor monochrome.
+Write calls use language syntax highlighting, and edit and patch calls use diff colors without it, while streaming and once complete. Write highlighting uses an independently selected palette: Nord by default, with Slate and Vesper available. The selection does not change transcript Markdown, fenced code, interface colors, or edit and patch diff colors. Slate and Vesper match Nord's brightness and saturation range, and write styling is neither rainbow nor monochrome.
 
 ## PI-INTERACTION-147: Tool paths read against the session's directory
 
@@ -112,11 +112,11 @@ Tool failures show concise plain-text explanations, not serialized error envelop
 
 ## PI-INTERACTION-222: A web row says what the agent looked for
 
-On every client, a web row says in words what the agent searched for, opened, or looked for, and counts further operations. A page appears by its title or address, never by an internal reference. The row reads the same live and after the chat reopens.
+On every client, a web row says in words what the agent searched for, opened, or looked for, and counts further operations. A page appears by its title or address, never by an internal reference. The row reads the same live and after the session reopens.
 
 ## PI-INTERACTION-223: Images in tool results preview in their row
 
-A tool result that holds images previews them in its opened row on every client, also after the chat is reopened and after a source file changes. Activating a preview opens the saved image in the viewer. The row of a generated picture starts open. A client that cannot show images names the file.
+A tool result that holds images previews them in its opened row on every client, also after the session is reopened and after a source file changes. Activating a preview opens the saved image in the viewer. The row of a generated picture starts open. A client that cannot show images names the file.
 
 ## PI-INTERACTION-149: A code-tool script reads as its tool calls
 
@@ -148,7 +148,7 @@ In the terminal, a subagent's card opens its child's ordinary transcript in a ne
 
 ## PI-INTERACTION-262: A view returns to where the person opened it
 
-On every client, a subagent or workflow that a person opens from a card, a transcript row, or a link opens over the view in front, whichever chat started it. Escape or Back returns to that view, and the next message goes to the chat the person came from. This also holds after the terminal restarts, or the web page reloads, with the view open. A run opened from a chat's preview opens over that chat. One opened from a notification, a search hit, or the background list opens over the chat that started it.
+On every client, a subagent or workflow that a person opens from a card, a transcript row, or a link opens over the view in front, whichever session started it. Escape or Back returns to that view, and the next message goes to the session the person came from. This also holds after the terminal restarts, or the web page reloads, with the view open. A run opened from a session's preview opens over that session. One opened from a notification, a search hit, or the background list opens over the session that started it.
 
 ## PI-INTERACTION-155: A card header stays on one line on a phone
 
@@ -198,13 +198,13 @@ When narration resumes after tool work, every client uses ordinary message spaci
 
 Messages take priority over routine tool headers. Completed counts, tool failure counts, tool error messages and exit codes use muted, regular text. Tool names use regular weight. Running work uses normal contrast. A running call in a terminal tool group has a bold green tree branch instead of a dot, with or without hover. Other running rows and the group heading keep their animated markers. System errors, warnings and requests for input retain their emphasis. A row with nothing to open reads as a plain row, not a disabled one.
 
-## PI-INTERACTION-160: A launched workflow appears in its chat as a named row
+## PI-INTERACTION-160: A launched workflow appears in its session as a named row
 
-A workflow launched from a chat appears in its transcript marked with the workflow glyph before its name. Its header shows the workflow's goal, its total operations across all its agents, and its duration, and names no model. The card, the background list, and the workflow's views show the name its launch gave, or a name that Flywheel generates when the launch gave none.
+A workflow launched from a session appears in its transcript marked with the workflow glyph before its name. Its header shows the workflow's goal, its total operations across all its agents, and its duration, and names no model. The card, the background list, and the workflow's views show the name its launch gave, or a name that Flywheel generates when the launch gave none.
 
 ## PI-INTERACTION-006: Session statistics stay live and remain visible
 
-Session statistics update as each model request in the session reports usage, including running subagents while the parent waits. Parent statistics count each request of their subagents and workflows, at any depth, once in every total, while context-window readings stay local. Final statistics remain visible after work stops, and known statistics remain visible during a refresh. While aggregate statistics are unknown, the session picker and a new terminal chat leave them blank, other surfaces mark loading, and no surface presents partial aggregates as final.
+Session statistics update as each model request in the session reports usage, including running subagents while the parent waits. Parent statistics count each request of their subagents and workflows, at any depth, once in every total, while context-window readings stay local. Final statistics remain visible after work stops, and known statistics remain visible during a refresh. While aggregate statistics are unknown, the session picker and a new session in the terminal leave them blank, other surfaces mark loading, and no surface presents partial aggregates as final.
 
 ## PI-INTERACTION-237: Recalculated totals replace the last known ones in place
 
@@ -224,7 +224,7 @@ Requests served without a usage report count as unmeasured, and requests whose r
 
 ## PI-INTERACTION-129: Header statistics read calmly and precisely
 
-Terminal header statistics, including context usage, stay neutral colored regardless of usage or session state, and only the marks of the pull request and CI readings take color. On the web client, the context reading in the session header is a ring with its percentage. Choosing the ring explains the reading and offers the view of what the chat sends and compaction, without compacting at once. The total value reading adds money spent and subscription value, and choosing it shows each amount. Displayed session costs round to the nearest cent with two decimal places, and recorded costs keep full precision.
+Terminal header statistics, including context usage, stay neutral colored regardless of usage or session state, and only the marks of the pull request and CI readings take color. On the web client, the context reading in the session header is a ring with its percentage. Choosing the ring explains the reading and offers the view of what the session sends and compaction, without compacting at once. The total value reading adds money spent and subscription value, and choosing it shows each amount. Displayed session costs round to the nearest cent with two decimal places, and recorded costs keep full precision.
 
 ## PI-INTERACTION-232: The person chooses what the header shows
 
@@ -232,15 +232,15 @@ The person chooses which readings the header shows and in what order. Each proje
 
 ## PI-INTERACTION-233: Header readings give way from the end
 
-In a narrow header, readings show in the person's order and stop at the first that does not fit. The terminal first keeps the tabs that the person chose to always show, and the web header keeps the chat's title readable. The web header holds the remaining readings behind one control. A reading with nothing to say takes no room, except in the preview while the header editor is open. The header editor says why a chosen reading does not show.
+In a narrow header, readings show in the person's order and stop at the first that does not fit. The terminal first keeps the tabs that the person chose to always show, and the web header keeps the session's title readable. The web header holds the remaining readings behind one control. A reading with nothing to say takes no room, except in the preview while the header editor is open. The header editor says why a chosen reading does not show.
 
 ## PI-INTERACTION-234: The header can show the branch's pull request and checks
 
-The pull request reading shows the number and review decision. The CI reading shows whether checks passed, failed, or still run, and needs no pull request. Both describe the last pushed commit of the chat's branch, and choosing one opens its GitHub page. A green check marks approval and passing checks, and a red cross marks requested changes and failed checks. A merged pull request says so until newer commits are pushed, and a closed one does not show. The last reading stays through a failed refresh. Flywheel asks GitHub only in projects that show one of them.
+The pull request reading shows the number and review decision. The CI reading shows whether checks passed, failed, or still run, and needs no pull request. Both describe the last pushed commit of the session's branch, and choosing one opens its GitHub page. A green check marks approval and passing checks, and a red cross marks requested changes and failed checks. A merged pull request says so until newer commits are pushed, and a closed one does not show. The last reading stays through a failed refresh. Flywheel asks GitHub only in projects that show one of them.
 
 ## PI-INTERACTION-235: The person chooses how many tabs the terminal header always shows
 
-The person sets in the header editor how many whole tabs the terminal header always shows in each project, from none up. No line separates the tabs from the readings. Readings use the remaining room. Room that the readings do not need shows more whole tabs, never part of one. With no tab shown, a small switcher names the place of the chat in front and moves to the next or previous chat. The header's clock keeps its width while seconds pass, so tabs do not come and go.
+The person sets in the header editor how many whole tabs the terminal header always shows in each project, from none up. No line separates the tabs from the readings. Readings use the remaining room. Room that the readings do not need shows more whole tabs, never part of one. With no tab shown, a small switcher names the place of the session in front and moves to the next or previous session. The header's clock keeps its width while seconds pass, so tabs do not come and go.
 
 ## PI-INTERACTION-007: The transcript stays on screen through recovery
 
@@ -248,15 +248,15 @@ A transcript with content never shows as empty. When Flywheel's view of a sessio
 
 ## PI-INTERACTION-009: A pending question docks at the prompt
 
-While a chat waits on a question, the explanation stays in the transcript. The question and choices appear once, at the prompt in the command menu's frame. Collapsing and reopening the question preserves picks and drafts. Escape skips the question. An answer or skip that no longer applies says why. Only after an answer or skip does the question leave the prompt and appear under Ask User, with its header and answer or Cancelled. A pending question survives a closed session or a stopped Flywheel. Reopening the session shows it at the prompt again, where an answer continues the turn.
+While a session waits on a question, the explanation stays in the transcript. The question and choices appear once, at the prompt in the command menu's frame. Collapsing and reopening the question preserves picks and drafts. Escape skips the question. An answer or skip that no longer applies says why. Only after an answer or skip does the question leave the prompt and appear under Ask User, with its header and answer or Cancelled. A pending question survives a closed session or a stopped Flywheel. Reopening the session shows it at the prompt again, where an answer continues the turn.
 
 ## PI-INTERACTION-195: A question can show its choices as images
 
 An agent's question and each of its choices can carry one image. Every client previews it in a box sized before the image loads, and activating a preview opens the full image in the viewer. The image stays visible after its source file changes or is deleted, after a restart, and with the chosen answer in history. A client that cannot show images still shows every choice as text.
 
-## PI-INTERACTION-185: A waiting question holds its chat
+## PI-INTERACTION-185: A waiting question holds its session
 
-While a chat waits on a question, nothing else reaches the agent. Notices from background work, messages from other sessions, and messages that the person sends wait behind the question, and the transcript shows them after the answer in the order they arrived. An answer or a skip always reaches the agent and continues the chat, whether the chat is open, closed, or was restarted, and the chat then shows as working. An answer to a question that an earlier release left behind later entries continues the chat too.
+While a session waits on a question, nothing else reaches the agent. Notices from background work, messages from other agents, and messages that the person sends wait behind the question, and the transcript shows them after the answer in the order they arrived. An answer or a skip always reaches the agent and continues the session, whether the session is open, closed, or was restarted, and the session then shows as working. An answer to a question that an earlier release left behind later entries continues the session too.
 
 ## PI-INTERACTION-085: Ask User entries read in full in the transcript
 
@@ -274,9 +274,9 @@ On every client the transcript stays pinned to its newest output while the user 
 
 The prompt floats over the transcript rather than ending it. At the bottom the newest output sits clear above the prompt. Scrolled up, the transcript continues beneath the prompt to the bottom edge, dimmed toward the page colour. On the web client, a blank text line separates the live activity status from the prompt.
 
-## PI-INTERACTION-012: Session selection reuses an empty new chat tab
+## PI-INTERACTION-012: An unused new session goes away when another session opens
 
-Selecting an existing session replaces the current New Chat tab only when that tab is empty and has no draft. A New Chat tab with content or a draft remains open.
+An unused new session holds no message, draft, name, or shell command from the person. When the person opens another session from it, it goes away in every client and leaves no row. It stays while another client shows it. New session adds no second one to an unused session that is in front. A new session with a draft or content stays. When another client removes an unused session in which this client holds a draft, the draft appears in the next new session here.
 
 ## PI-INTERACTION-209: Terminal spinners align with their text
 
@@ -300,11 +300,11 @@ Every notification shows the date and 24-hour time it was raised, to the minute,
 
 Notification toasts and the notification list stay consistent. Condition recovery does not remove a notification: when a notification's condition clears, the notification, and any toast already shown, stays and is marked resolved. A notification remains available for 48 hours after it was raised unless it is dismissed first. If the condition comes back, it shows as a new notification.
 
-## PI-INTERACTION-016: A new chat's card names the commands that change it
+## PI-INTERACTION-016: A new session's card names the commands that change it
 
-A blank chat opens on a card that states the model, the project, the branch of the chat's working directory when that directory is on one, and the profile when more than one exists. Each fact a command changes is followed by that command, the model or the settings command, in the same words on the terminal and web clients. On the web card, tapping a command opens the matching sheet.
+A blank session opens on a card that states the model, the project, the branch of the session's working directory when that directory is on one, and the profile when more than one exists. Each fact a command changes is followed by that command, the model or the settings command, in the same words on the terminal and web clients. On the web card, tapping a command opens the matching sheet.
 
-## PI-INTERACTION-113: A chat's card shows the backend's version and optional build
+## PI-INTERACTION-113: A session's card shows the backend's version and optional build
 
 The card shows the currently connected backend's version, including at the top of an existing session after an in-place backend update. A Show build setting, off by default, adds the backend's eight-character build identifier beside the version, as in "(v0.0.10 build 3029f1ab)". The identifier names the running build or source snapshot, and the display says "build unavailable" when the backend cannot identify its build. Version, build, and visibility update in existing cards without reopening the session.
 
@@ -322,67 +322,67 @@ All links act as one interactive target, no matter how long they are: hovering a
 
 ## PI-INTERACTION-019: The model in use is always in view
 
-Every client keeps the displayed conversation session's model and effort in view beside its prompt. The reading and its model controls name that session's serving choice, and in an agent view they name that agent, never its parent chat. The prompt reading, the web model sheet, and Effort in every client's command menu all edit that one choice for the transcript in view, whether a chat, a subagent, or a workflow agent. A model edit in an agent view changes only that session.
+Every client keeps the displayed conversation's model and effort in view beside its prompt. The reading and its model controls name that conversation's serving choice, and in an agent view they name that agent, never its parent session. The prompt reading, the web model sheet, and Effort in every client's command menu all edit that one choice for the transcript in view, whether a session, a subagent, or a workflow agent. A model edit in an agent view changes only that agent.
 
 ## PI-INTERACTION-020: Context shows progress toward compaction
 
-The terminal context control shows progress toward the token count at which automatic compaction will run for that session. When compaction is off or cannot run for the session, it shows the share of the context window. Its running count uses the active model's token units. Opening it shows context details, a way to see what the chat sends, and an explicit Compact now action, without starting compaction. Context growth does not prompt users to start a new conversation.
+The terminal context control shows progress toward the token count at which automatic compaction will run for that session. When compaction is off or cannot run for the session, it shows the share of the context window. Its running count uses the active model's token units. Opening it shows context details, a way to see what the session sends, and an explicit Compact now action, without starting compaction. Context growth does not prompt users to start a new session.
 
 ## PI-INTERACTION-106: Context counts reflect what the model receives
 
 Context counts describe the content sent to the model, not omitted history or encoded transport data. The compaction report shows independent counts for the context before and after the reset. For Copilot models that models.dev describes, context capacity comes from that catalog rather than the window Copilot advertises.
 
-## PI-INTERACTION-253: A person can see what a chat sends
+## PI-INTERACTION-253: A person can see what a session sends
 
-On every client, a command opens one view of the chat's latest model request, and the context details offer it. It groups the system prompt, tools, instruction files, messages that Flywheel added, and the conversation, each with its estimated size. The sizes add up to the context reading. Groups start closed, and opening a part shows its text. A built-in section shows its name and the setting that turns it off, or why it has none (PI-CAP-036). A prompt that an earlier release recorded shows its parts by label only. The view names each part whose text was not kept.
+On every client, a command opens one view of the session's latest model request, and the context details offer it. It groups the system prompt, tools, instruction files, messages that Flywheel added, and the conversation, each with its estimated size. The sizes add up to the context reading. Groups start closed, and opening a part shows its text. A built-in section shows its name and the setting that turns it off, or why it has none (PI-CAP-036). A prompt that an earlier release recorded shows its parts by label only. The view names each part whose text was not kept.
 
 ## PI-INTERACTION-021: Action buttons have consistent affordances
 
 Ordinary terminal action buttons have consistent padding, readable default styling, and visible hover and keyboard-focus feedback. Terminal prompt-bar controls share the context control's subtle background highlight on hover, and their clickable areas include the adjacent spacing without changing the bar's layout. Remote Control opens its modal, and New, Close tab, Switch, and Sessions perform their displayed actions. The tab-close control reads "close tab", never plain "close".
 
-## PI-INTERACTION-022: Workflows belong to their parent chat
+## PI-INTERACTION-022: Workflows belong to their parent session
 
-Every workflow belongs to the chat whose agent launches it, including a headless chat, and clients offer no direct workflow launch. A workflow is not a session, but each agent attempt that starts has its own conversation session directly under that chat. Earlier workflows stay reachable from the parent chat with their history and statistics intact, and a completed or canceled workflow is read-only. Follow-up conversation happens in the parent, where unfinished follow-up input waits for the person to continue it explicitly.
+Every workflow belongs to the session whose agent launches it, including a headless session, and clients offer no direct workflow launch. A workflow is not a session, but each agent attempt that starts has its own conversation directly under the session that launched the workflow. Earlier workflows stay reachable from the parent session with their history and statistics intact, and a completed or canceled workflow is read-only. Follow-up conversation happens in the parent, where unfinished follow-up input waits for the person to continue it explicitly.
 
 ## PI-INTERACTION-087: A workflow's launch call waits for its result
 
 A workflow's launching call stays pending while the workflow runs or has interrupted work that can continue. Completion and Cancel resolve that call and deliver the result to the parent once.
 
-## PI-INTERACTION-088: Deleting a chat deletes the work it owns
+## PI-INTERACTION-088: Deleting a session deletes the work it owns
 
-Deleting a parent chat stops and deletes its workflows, their agent sessions, and its other owned child sessions, including nested descendants and workflows whose agents have not started. Independent forks remain intact, and their subagent and workflow cards lose only the link to the deleted run. Deleting a session removes it and its owned work from every client.
+Deleting a session stops and deletes its workflows, their agents, and its subagents, including nested descendants and workflows whose agents have not started. Independent forks remain intact, and their subagent and workflow cards lose only the link to the deleted run. Every deletion removes what was deleted and the work it owned from every client.
 
-## PI-INTERACTION-228: A deleted chat is erased from the disk
+## PI-INTERACTION-228: A deleted session is erased from the disk
 
-Flywheel permanently erases the recorded conversation and work of a deleted chat, its subagents, and its workflows from the project's database, and nothing can read them again. The copies that Flywheel kept of their work on cloud machines are erased too. This starts by itself the next time the project runs no work, and it covers chats deleted in earlier releases. A subagent or workflow deleted on its own is erased with its chat, so the chat's totals stay right. Reported papercuts and the history of memories and skills stay.
+Flywheel permanently erases the recorded conversation and work of a deleted session, its subagents, and its workflows from the project's database, and nothing can read them again. The copies that Flywheel kept of their work on cloud machines are erased too. This starts by itself the next time the project runs no work, and it covers sessions deleted in earlier releases. A subagent or workflow deleted on its own is erased with its session, so the session's totals stay right. Reported papercuts and the history of memories and skills stay.
 
-## PI-INTERACTION-229: A Flywheel source checkout keeps deleted chats
+## PI-INTERACTION-229: A Flywheel source checkout keeps deleted sessions
 
-In a project that is a checkout of Flywheel's own source, a deleted chat leaves every client, but its recorded conversation stays in the project's database, where the events search command can read it. Every Flywheel build follows this rule.
+In a project that is a checkout of Flywheel's own source, a deleted session leaves every client, but its recorded conversation stays in the project's database, where the events search command can read it. Every Flywheel build follows this rule.
 
-## PI-INTERACTION-231: A chat in an unsupported old format is deleted
+## PI-INTERACTION-231: A session in an unsupported old format is deleted
 
-Flywheel deletes a chat, with its subagents and workflows, when its saved format is older than Flywheel still supports.
+Flywheel deletes a session, with its subagents and workflows, when its saved format is older than Flywheel still supports.
 
-## PI-INTERACTION-023: A chat can fork without changing its source
+## PI-INTERACTION-023: A session can fork without changing its source
 
-Running the fork command in a chat copies its committed active conversation branch, as the chat reads it, and its current checkpoint into an independent paused chat. A tool call still running at the branch's end stays out of the copy, so it never blocks the fork. The source stays unchanged. The copy gets a distinct derived title and opens as the current chat, in a new tab in the terminal. Its subagent and workflow cards keep what they showed at the fork, and unfinished work reads as interrupted. They control nothing, and open their run only while it exists.
+Running the fork command in a session copies its committed active conversation branch, as the session reads it, and its current checkpoint into an independent paused session. A tool call still running at the branch's end stays out of the copy, so it never blocks the fork. The source stays unchanged. The copy gets a distinct derived title and opens as the current session, in a new tab in the terminal. Its subagent and workflow cards keep what they showed at the fork, and unfinished work reads as interrupted. They control nothing, and open their run only while it exists.
 
 ## PI-INTERACTION-024: Submitted messages appear immediately
 
-Submitting a chat message on any client shows it at once as queued, also while its chat still opens, and runtime output replaces that entry without a duplicate. A message sent while the connection is down, or dropped before the runtime confirms it, stays queued and is delivered once, in order, when the connection returns. A waiting message stays queued across client reloads, restarts, and self-updates. A message that the runtime refuses, or whose arrival a fault other than a lost connection leaves unknown, stays visible with the reason and can be recalled for editing and resubmission.
+Submitting a message in a session on any client shows it at once as queued, also while its session still opens, and runtime output replaces that entry without a duplicate. A message sent while the connection is down, or dropped before the runtime confirms it, stays queued and is delivered once, in order, when the connection returns. A waiting message stays queued across client reloads, restarts, and self-updates. A message that the runtime refuses, or whose arrival a fault other than a lost connection leaves unknown, stays visible with the reason and can be recalled for editing and resubmission.
 
 ## PI-INTERACTION-123: Up recalls an unread queued message for editing
 
-Up on an empty first row recalls the latest unread queued message, in the terminal's main chat and subagent viewer and on the web, and keeps what the person typed. A recall that Flywheel cannot complete keeps the message queued. A message still being sent or waiting for the connection cannot be edited and shows no Edit control. Up on such a message, in the terminal and on the web, keeps it queued and says that Flywheel is still sending it.
+Up on an empty first row recalls the latest unread queued message, in the terminal's session view and subagent viewer and on the web, and keeps what the person typed. A recall that Flywheel cannot complete keeps the message queued. A message still being sent or waiting for the connection cannot be edited and shows no Edit control. Up on such a message, in the terminal and on the web, keeps it queued and says that Flywheel is still sending it.
 
 ## PI-INTERACTION-227: A recall is all or nothing
 
 A recalled message leaves the transcript at the same moment that its text returns to the prompt. When the agent already has the message, the prompt stays as it is and Flywheel says so. Up never answers a recall with prompt history, which would offer the text of a sent message. For a moment after the agent reads a queued message, the first Up says that the agent has it, and the next Up opens history. A message shows as queued until the agent reads that message.
 
-## PI-INTERACTION-124: A message that starts a chat is never sent twice
+## PI-INTERACTION-124: A message that starts a session is never sent twice
 
-A message sent while no chat is open starts a new chat, and Flywheel never resends it by itself. If the connection drops before the runtime confirms the new chat, Flywheel says that the chat did not start, and the message can be recalled for editing. Sending it again can leave an earlier chat beside the new one. The first message in a chat that New chat or ctrl+n opened waits and is resent like any other.
+A message sent while no session is open starts a new session, and Flywheel never resends it by itself. If the connection drops before the runtime confirms the new session, Flywheel says that the session did not start, and the message can be recalled for editing. Sending it again can leave an earlier session beside the new one. The first message in a session that New session or ctrl+n opened waits and is resent like any other.
 
 ## PI-INTERACTION-125: A message sent during a turn reaches the agent at the next safe handoff
 
@@ -410,7 +410,7 @@ In the terminal, a copy notice says only what Flywheel knows: that the text is o
 
 ## PI-INTERACTION-250: One command copies the last answer or a code block
 
-On every client, the copy command copies the source text of the last answer in the chat in front. With a number, it copies only that code block of the answer, counted from the top. After a copy of an answer with code blocks, the notice says how to copy one of them. A number that the answer does not have copies nothing and says which numbers exist.
+On every client, the copy command copies the source text of the last answer in the session in front. With a number, it copies only that code block of the answer, counted from the top. After a copy of an answer with code blocks, the notice says how to copy one of them. A number that the answer does not have copies nothing and says which numbers exist.
 
 ## PI-INTERACTION-122: Transcript rows show when they started and how long they ran on the web client
 
@@ -424,9 +424,9 @@ On the web client, Mod+F or the command menu opens a search of the current sessi
 
 On every client, Find can match every occurrence of text or a regular expression in the whole current transcript, including offscreen, unloaded, and collapsed content. The bar offers case matching and a match count. Next and previous go to the match and highlight it. In the terminal, Ctrl+F or the find command opens the bar.
 
-## PI-INTERACTION-178: The session list search finds a chat by what was said in it
+## PI-INTERACTION-178: The session list search finds a session by what was said in it
 
-On every client, the session list search finds a chat whose title, short title, or id has a word that starts with each typed word, as the person types. Below those, chats with a person or agent message that holds every typed word show best first, each with the matching words, when the chat was last active, and where it stands. Opening such a row lands its transcript on the best match and briefly marks it. In a list of several projects, messages match in projects with an open tab, and one row searches the others.
+On every client, the session list search finds a session whose title, short title, or id has a word that starts with each typed word, as the person types. Below those, sessions with a person or agent message that holds every typed word show best first, each with the matching words, when the session was last active, and where it stands. Opening such a row lands its transcript on the best match and briefly marks it. In a list of several projects, messages match in projects with an open tab, and one row searches the others.
 
 ## PI-INTERACTION-180: Typing in the Sessions modal always searches
 
@@ -458,7 +458,7 @@ In the terminal, each dragged image path shows its own numbered image marker at 
 
 ## PI-INTERACTION-121: Attached images preview in the transcript and open full size
 
-Queued and sent messages show one marker per attachment and preview attached images below their text, also when the session is reopened. Each preview keeps its proportions within a bounded area smaller than the viewport. Activating a preview opens the full-resolution image in a viewer that fits, zooms, and scrolls, and closing the viewer returns to the chat. On a touch screen, a pinch in the viewer zooms the image around the fingers, never the page. Images behind an open modal do not show through its opaque background.
+Queued and sent messages show one marker per attachment and preview attached images below their text, also when the session is reopened. Each preview keeps its proportions within a bounded area smaller than the viewport. Activating a preview opens the full-resolution image in a viewer that fits, zooms, and scrolls, and closing the viewer returns to the session. On a touch screen, a pinch in the viewer zooms the image around the fingers, never the page. Images behind an open modal do not show through its opaque background.
 
 ## PI-INTERACTION-032: Thinking progress stays honest
 
@@ -496,9 +496,9 @@ When Flywheel cannot restore a project's sessions after its process stops, every
 
 When the background service cannot start for a cause that the kill command alone does not fix, every client that starts it shows that cause and its own remedy. The terminal keeps trying until the cause is gone.
 
-## PI-INTERACTION-037: The background list shows a chat's background work
+## PI-INTERACTION-037: The background list shows a session's background work
 
-Each chat has one background list, which shows its background commands, background scripts, subagents and workflows in the order they started. A subagent or a workflow that another child started shows under that child. Each row is one command or tool call whose work continues in the background, so a workflow is one row and its agents have no rows of their own. The list is complete, also for work whose card is outside the loaded part of the transcript and for work that finished before Flywheel restarted.
+Each session has one background list, which shows its background commands, background scripts, subagents and workflows in the order they started. A subagent or a workflow that another child started shows under that child. Each row is one command or tool call whose work continues in the background, so a workflow is one row and its agents have no rows of their own. The list is complete, also for work whose card is outside the loaded part of the transcript and for work that finished before Flywheel restarted.
 
 ## PI-INTERACTION-092: The background list opens on active work
 
@@ -510,7 +510,7 @@ A workflow's row states how many of its agents are done of all and how many fail
 
 ## PI-INTERACTION-176: The background list shows its rows at once
 
-Opening the background list of the chat a person views shows its rows at once, and the rows change in place while the list is open.
+Opening the background list of the session a person views shows its rows at once, and the rows change in place while the list is open.
 
 ## PI-INTERACTION-094: A background row shows its card in the transcript
 
@@ -536,9 +536,9 @@ The kill command stops only the Flywheel processes of the account home it runs i
 
 On Windows, Linux, macOS, Android, and iOS, a user can copy the current web session ID from the command menu and any web session ID from that session's list actions. Copy works with a pointer, keyboard, or touch and confirms whether it succeeded.
 
-## PI-INTERACTION-040: Session navigation lists chats
+## PI-INTERACTION-040: Session navigation lists no subagents or workflows
 
-Session navigation lists chats only. The terminal session picker, the web session list, tabs, and their counts never show a subagent, an agent of a workflow, or a workflow. A workflow is not a session. A person reaches a subagent or workflow from its card in the parent's transcript or from the chat's background list.
+Session navigation lists sessions only. The terminal session picker, the web session list, tabs, and their counts never show a subagent, an agent of a workflow, or a workflow. A workflow is not a session. A person reaches a subagent or workflow from its card in the parent's transcript or from the session's background list.
 
 ## PI-INTERACTION-041: Generated tab titles use title case
 
@@ -550,9 +550,9 @@ People can edit a session's tab title and longer description independently. Tab 
 
 A session open in a tab is always served. After a runtime restart it returns on its own, continuing work that was running and preserving waits and deliberate interruptions. If its runner cannot start, as when its auth profile is gone, the tab stays open. The transcript shows one failure notice until the next successful start. The next activation or message retries, and a message sent meanwhile stays in the conversation. Escape in an idle message prompt with no question does nothing.
 
-## PI-INTERACTION-043: A chat turn is interrupted, never stopped
+## PI-INTERACTION-043: A session's turn is interrupted, never stopped
 
-A running chat turn has one way to stop, which is interrupt, and a chat offers no terminal stop. Every surface's control interrupts the turn, and so does Escape in the message prompt when no question waits. Interrupting cuts the turn at once, including a tool call or a wait that it is in, keeps everything already committed, and leaves the session idle. Subagents, workflows, background commands, and background scripts that the turn started keep running. Each subagent and workflow has its own Cancel, and each command and script its own Stop.
+A running turn of a session has one way to stop, which is interrupt, and a session offers no terminal stop. Every surface's control interrupts the turn, and so does Escape in the message prompt when no question waits. Interrupting cuts the turn at once, including a tool call or a wait that it is in, keeps everything already committed, and leaves the session idle. Subagents, workflows, background commands, and background scripts that the turn started keep running. Each subagent and workflow has its own Cancel, and each command and script its own Stop.
 
 ## PI-INTERACTION-101: Interrupted work says who interrupted it
 
@@ -560,15 +560,15 @@ An interrupted session shows whether a person, its parent, the runtime, or an un
 
 ## PI-INTERACTION-102: Running work resumes after an exit, deliberate interruptions wait
 
-A deliberate interruption waits for the person. An interrupted chat stays idle and holds notifications and messages from other sessions until the person resumes or sends a message. The person's latest decision wins. When Flywheel exits, crashes, or restarts during work, the next runtime continues that work automatically, even without an open client. Questions, background waits, and capacity waits keep their wake conditions. If a chat or subagent crashes again before making progress, it waits for Resume.
+A deliberate interruption waits for the person. An interrupted session stays idle and holds notifications and messages from other agents until the person resumes or sends a message. The person's latest decision wins. When Flywheel exits, crashes, or restarts during work, the next runtime continues that work automatically, even without an open client. Questions, background waits, and capacity waits keep their wake conditions. If a session or subagent crashes again before making progress, it waits for Resume.
 
-## PI-INTERACTION-103: Resume continues an interrupted chat turn
+## PI-INTERACTION-103: Resume continues an interrupted turn
 
 An interrupted turn is always resumable, also after an unexpected exit, which the transcript shows where it happened. Resume continues the turn from where it stopped without a new message and never runs a finished tool call again, including a finished call of a script. A message typed while the turn ran is delivered as its continuation. In the terminal, Resume is a key hint beside the other session keys, and the status area shows no session controls.
 
 ## PI-INTERACTION-104: A new message after an interrupt starts a fresh turn
 
-Sending a new message to an interrupted chat starts a fresh turn instead of resuming the old one. That message withdraws any approval that the person gave during the interrupted turn and that the turn did not use, such as approval of a workflow launch, so the agent asks again. Resume keeps those approvals.
+Sending a new message to an interrupted session starts a fresh turn instead of resuming the old one. That message withdraws any approval that the person gave during the interrupted turn and that the turn did not use, such as approval of a workflow launch, so the agent asks again. Resume keeps those approvals.
 
 ## PI-INTERACTION-044: A workflow can be interrupted and resumed without a message
 
@@ -588,11 +588,11 @@ Cancel ends a workflow for good and resolves the parent's call as stopped. A can
 
 ## PI-INTERACTION-116: Escape and Back in a workflow's views
 
-In the terminal, Escape in a workflow's views goes back one level and never interrupts: from an agent view to where it opened, and from the full-size card to the chat. Close returns to the chat. On the web client, Escape in an agent view's composer interrupts only that agent and does nothing while the agent is parked or finished. On the web client, the full-size card has no Escape action, and the Back control and the browser back gesture go back one level.
+In the terminal, Escape in a workflow's views goes back one level and never interrupts: from an agent view to where it opened, and from the full-size card to the session. Close returns to the session. On the web client, Escape in an agent view's composer interrupts only that agent and does nothing while the agent is parked or finished. On the web client, the full-size card has no Escape action, and the Back control and the browser back gesture go back one level.
 
 ## PI-INTERACTION-051: A workflow shows its whole plan on its card
 
-In the terminal and on the web client, the parent chat shows every workflow it launched as a card in its transcript. A workflow has no transcript of its own, so its card alone shows its plan and progress. Each agent opens in an agent view. Opening the card from its header, the background list, or a link shows it full-size, with no composer. On a phone, the full-size card is the workflow's screen. The card's height is final from its first frame. Only run progress and the person's choices change it; width does not.
+In the terminal and on the web client, the parent session shows every workflow it launched as a card in its transcript. A workflow has no transcript of its own, so its card alone shows its plan and progress. Each agent opens in an agent view. Opening the card from its header, the background list, or a link shows it full-size, with no composer. On a phone, the full-size card is the workflow's screen. The card's height is final from its first frame. Only run progress and the person's choices change it; width does not.
 
 ## PI-INTERACTION-161: A workflow card names each phase and round of its plan
 
@@ -632,11 +632,11 @@ The header names the run by its launch title, or else by the workflow's name, an
 
 ## PI-INTERACTION-191: A workflow card states its run's current state
 
-On every client, a workflow card in the chat that launched the run states the run's current state, wherever the card sits in the transcript. No failed or interrupted display outlives a Resume there.
+On every client, a workflow card in the session that launched the run states the run's current state, wherever the card sits in the transcript. No failed or interrupted display outlives a Resume there.
 
-## PI-INTERACTION-236: A running workflow card stays current while its chat is out of view
+## PI-INTERACTION-236: A running workflow card stays current while its session is out of view
 
-After the person has opened a chat on a client, its running workflow cards keep updating while the person looks at another chat. On return, each card shows its current plan, activity, models, and controls at once, and never empties first. A workflow that starts while its chat is out of view shows the same way. After a lost connection, a card shows its last state until its current state replaces it in place.
+After the person has opened a session on a client, its running workflow cards keep updating while the person looks at another session. On return, each card shows its current plan, activity, models, and controls at once, and never empties first. A workflow that starts while its session is out of view shows the same way. After a lost connection, a card shows its last state until its current state replaces it in place.
 
 ## PI-INTERACTION-175: A workflow card hides inner tool calls and flags a changed or damaged run
 
@@ -644,7 +644,7 @@ The card shows no tool calls from inside the workflow. One notice line at the ca
 
 ## PI-INTERACTION-170: Selecting a workflow agent opens it and follows its item
 
-On either card, selecting a started agent replaces the open agent view. Selecting a pending agent opens workflow model settings at its declaration (PI-MODEL-042). The view of a running or interrupted stream agent follows its item into each later phase as its agent starts, never backward. Selecting an agent by hand, or opening a settled agent, keeps the view there. The card counts each logical agent once and opens its current session. Earlier sessions remain available as history without affecting progress or the Next agent order.
+On either card, selecting a started agent replaces the open agent view. Selecting a pending agent opens workflow model settings at its declaration (PI-MODEL-042). The view of a running or interrupted stream agent follows its item into each later phase as its agent starts, never backward. Selecting an agent by hand, or opening a settled agent, keeps the view there. The card counts each logical agent once and opens its latest run. Earlier runs remain available as history without affecting progress or the Next agent order.
 
 ## PI-INTERACTION-171: The agent view's header separates the workflow from the agent
 
@@ -676,15 +676,15 @@ The restart command on every client, and Restart in the web Status sheet, restar
 
 ## PI-INTERACTION-248: Unsent drafts survive leaving the terminal
 
-An unsent draft with its attached files survives when the person quits the terminal or closes its window. The terminal keeps it with its own state for the chat's project. The next terminal on the same machine shows it in the chat that it belongs to. A draft from an empty chat appears in the next new chat of that project.
+An unsent draft with its attached files survives when the person quits the terminal or closes its window. The terminal keeps it with its own state for the session's project. The next terminal on the same machine shows it in the session that it belongs to. A draft from an empty session appears in the next new session of that project.
 
 ## PI-INTERACTION-049: Every tap answers at once
 
-On the web client, every tap or click shows a response at once on any connection, and a pressed control shows that it is pressed. A tap that opens a session, a subagent, a workflow, or a new chat moves there at once and shows a loading screen with its name until the content arrives. A control whose action waits on the runtime shows that it is working until the action settles, and tapping it again does not repeat the action. A tap that cannot complete says why, and none of this blocks other input or announces a reconnect.
+On the web client, every tap or click shows a response at once on any connection, and a pressed control shows that it is pressed. A tap that opens a new or existing session, a subagent, or a workflow moves there at once and shows a loading screen with its name until the content arrives. A control whose action waits on the runtime shows that it is working until the action settles, and tapping it again does not repeat the action. A tap that cannot complete says why, and none of this blocks other input or announces a reconnect.
 
 ## PI-INTERACTION-050: Sessions send each other messages
 
-An agent in a chat, a subagent, or a workflow can message another session or a workflow in the same project, and it names which it addresses. A message reaches a working session after its current action and starts a turn in an idle session that a client shows. A chat that no client shows, a chat waiting on a question, and an interrupted or unexpectedly stopped session hold the message without starting work and tell the sender at once. A person's message continues interrupted work, and a parent's message continues its child unless a person made the latest interrupt.
+An agent in a session, a subagent, or a workflow can message another agent or a workflow in the same project, and it names which it addresses. A message reaches a working agent after its current action and starts a turn in an idle agent that a client shows. A session that no client shows, a session waiting on a question, and an interrupted or unexpectedly stopped agent hold the message without starting work and tell the sender at once. A person's message continues interrupted work, and a parent's message continues its child unless a person made the latest interrupt.
 
 ## PI-INTERACTION-131: Senders find and address their message targets
 
@@ -720,11 +720,11 @@ When the parent or the runtime interrupts a child, every reply wait on that chil
 
 ## PI-INTERACTION-138: A child reads no input after its handoff starts
 
-A subagent or workflow agent ends its session once its handoff is admitted and its changes are in its directory. It then reads no input and makes no tool call or model request, except to rewrite an invalid handoff. Its unread words stay in the parent transcript. They return only to the sending window's open parent composer, after any draft and a blank line. The finished subagent viewer hides its composer and says where they are kept. A refused send keeps its draft. An unsent draft moves to the chat that the view returns to, once a pending send settles.
+A subagent or workflow agent ends once its handoff is admitted and its changes are in its directory. It then reads no input and makes no tool call or model request, except to rewrite an invalid handoff. Its unread words stay in the parent transcript. They return only to the sending window's open parent composer, after any draft and a blank line. The finished subagent viewer hides its composer and says where they are kept. A refused send keeps its draft. An unsent draft moves to the session that the view returns to, once a pending send settles.
 
 ## PI-INTERACTION-052: Desktop notifications page the person when a session asks or stops
 
-While desktop notifications are on, the terminal, the web client, and the desktop app page the person with the same words when any session starts waiting on a question. They page again when a chat stops for the person unread. A workflow run that finishes, pauses, or fails pages no one, and neither does a turn that ends while work still runs. Each new question pages again, also in the session the person has open. A stop pages no one while the person is at that chat. A click on a terminal notification opens no view in the terminal.
+While desktop notifications are on, the terminal, the web client, and the desktop app page the person with the same words when any session starts waiting on a question. They page again when a session stops for the person unread. A workflow run that finishes, pauses, or fails pages no one, and neither does a turn that ends while work still runs. Each new question pages again, also in the session the person has open. A stop pages no one while the person is at that session. A click on a terminal notification opens no view in the terminal.
 
 ## PI-INTERACTION-090: A web page notifies only with browser permission and opens the asking session on click
 
@@ -760,35 +760,35 @@ On a web pane wide enough to keep the transcript column beside it, Background an
 
 ## PI-INTERACTION-057: The web session list leads with what needs the person
 
-The web session list shows Needs you, then Working, then Recent. Needs you holds every chat with a question that waits for the person's answer, then every chat that stopped and that the person has not read, closed chats included. An interrupted or crashed turn keeps a session in its place by work and recency. Needs you lists its newest first within each kind, and a row shows its state and only its line counts that are not zero. When the list first shows, the open session's row is in view.
+The web session list shows Needs you, then Working, then Recent. Needs you holds every session with a question that waits for the person's answer, then every session that stopped and that the person has not read, closed sessions included. An interrupted or crashed turn keeps a session in its place by work and recency. Needs you lists its newest first within each kind, and a row shows its state and only its line counts that are not zero. When the list first shows, the open session's row is in view.
 
-## PI-INTERACTION-184: The terminal session picker leads with chats that need an answer
+## PI-INTERACTION-184: The terminal session picker leads with sessions that need an answer
 
-The terminal session picker shows Needs you, then one group for each project. Needs you holds every chat of every project with a question that waits for the person's answer, then every chat that stopped unread, closed chats included. Its rows name their project. A project's group shows Working, then its newest chats with a row for the rest, and offers a new chat there. Each row carries the mark that a tab in that state carries. While a chat other than the one in front needs the person, the terminal shows how many do.
+The terminal session picker shows Needs you, then one group for each project. Needs you holds every session of every project with a question that waits for the person's answer, then every session that stopped unread, closed sessions included. Its rows name their project. A project's group shows Working, then its newest sessions with a row for the rest, and offers a new session there. Each row carries the mark that a tab in that state carries. While a session other than the one in front needs the person, the terminal shows how many do.
 
 ## PI-INTERACTION-196: The terminal tells its terminal program what needs the person
 
-The terminal client reports one status to the terminal program that hosts it, for terminal programs that show program status. A chat that waits for an answer comes first, then a chat that stopped unread or failed, then a chat in an open tab whose agent works; otherwise the status is idle. The status names that chat, or says how many chats need the person. The terminal client clears its status when it exits.
+The terminal client reports one status to the terminal program that hosts it, for terminal programs that show program status. A session that waits for an answer comes first, then a session that stopped unread or failed, then a session in an open tab whose agent works; otherwise the status is idle. The status names that session, or says how many sessions need the person. The terminal client clears its status when it exits.
 
-## PI-INTERACTION-186: A chat that stops for the person says so
+## PI-INTERACTION-186: A session that stops for the person says so
 
-A chat stops for the person when its agent ends a turn with nothing awaited, with a final message or on an error. Standing work, such as a comment watch, can still run, and a notice from it starts a new turn. Until the person reads it, every client lists the chat under Needs you. Its row shows the first line of the final message, or the error, and how long ago the chat stopped. A chat whose turn the person interrupted, also by closing the chat, is not listed.
+A session stops for the person when its agent ends a turn with nothing awaited, with a final message or on an error. Standing work, such as a comment watch, can still run, and a notice from it starts a new turn. Until the person reads it, every client lists the session under Needs you. Its row shows the first line of the final message, or the error, and how long ago the session stopped. A session whose turn the person interrupted, also by closing the session, is not listed.
 
-## PI-INTERACTION-187: A chat is read when the person is at it
+## PI-INTERACTION-187: A session is read when the person is at it
 
-A chat's messages are read when the chat is in front of a client and the person is at that client. A terminal that reports focus counts while it has focus; any other terminal counts from the person's next key press, click, or scroll. A browser, the phone app, and the editor count while their window is visible and focused. Read state is one per chat for every client and device, and reading on one never moves another's view. The person can mark a chat read or unread from the list.
+A session's messages are read when the session is in front of a client and the person is at that client. A terminal that reports focus counts while it has focus; any other terminal counts from the person's next key press, click, or scroll. A browser, the phone app, and the editor count while their window is visible and focused. Read state is one per session for every client and device, and reading on one never moves another's view. The person can mark a session read or unread from the list.
 
-## PI-INTERACTION-188: Unread messages mark a chat in place
+## PI-INTERACTION-188: Unread messages mark a session in place
 
-A chat with agent messages that the person has not read shows an unread mark on its row and its tab while its agent still works. The row keeps its place, and nothing notifies the person. Messages from before read tracking existed count as read.
+A session with agent messages that the person has not read shows an unread mark on its row and its tab while its agent still works. The row keeps its place, and nothing notifies the person. Messages from before read tracking existed count as read.
 
-## PI-INTERACTION-189: Session lists order chats by their latest turn
+## PI-INTERACTION-189: Session lists order sessions by their latest turn
 
-In Working and Recent, every client lists chats by the time their latest turn started or stopped, newest first. Opening, closing, or reading a chat does not move it, and neither does a restart of the service. A chat with no recorded turn takes the time of its newest message. The terminal lists the project of the chat in front first, then the other projects by their latest turn.
+In Working and Recent, every client lists sessions by the time their latest turn started or stopped, newest first. Opening, closing, or reading a session does not move it, and neither does a restart of the service. A session with no recorded turn takes the time of its newest message. The terminal lists the project of the session in front first, then the other projects by their latest turn.
 
 ## PI-INTERACTION-084: The web header names the open session and where it works
 
-The web header always shows the open session's title, shortened when space is short. When other chats need the person and the session list is not beside the chat, the header shows their count with a question mark in yellow, and choosing it opens the list. Where the header has room, it also names the project, the linked worktree when the working directory is one, and the branch that directory is on now. A web client cannot choose a session's working directory.
+The web header always shows the open session's title, shortened when space is short. When other sessions need the person and the session list is not beside the transcript, the header shows their count with a question mark in yellow, and choosing it opens the list. Where the header has room, it also names the project, the linked worktree when the working directory is one, and the branch that directory is on now. A web client cannot choose a session's working directory.
 
 ## PI-INTERACTION-058: The phone prompt and long messages stay compact
 
@@ -796,7 +796,7 @@ The web prompt is one rounded card with text above a persistent row of controls,
 
 ## PI-INTERACTION-220: Autocorrect in the touch prompt
 
-On a touch device, the web prompt lets the keyboard correct messages by default. The Autocorrect button shows and changes that choice without moving the cursor or closing the keyboard. The browser remembers the choice across chats and visits when it can. Shell and slash commands pause autocorrect without changing the choice for messages.
+On a touch device, the web prompt lets the keyboard correct messages by default. The Autocorrect button shows and changes that choice without moving the cursor or closing the keyboard. The browser remembers the choice across sessions and visits when it can. Shell and slash commands pause autocorrect without changing the choice for messages.
 
 ## PI-INTERACTION-059: The system terminal theme follows the terminal
 
@@ -806,13 +806,13 @@ When the user selects the system terminal theme, Flywheel uses the terminal's re
 
 Every built-in terminal theme keeps text, controls, and diff content readable on their surfaces, including subdued content. Each theme retains its palette character. Theme selection does not change the independent write syntax palette.
 
-## PI-INTERACTION-061: Side questions leave the main chat in place
+## PI-INTERACTION-061: Side questions leave the main session in place
 
-The btw command lets a person ask a temporary side question using the current chat's context without interrupting its work. Side questions cannot use tools and do not enter the main transcript or normal session list. Closing a side question stops its pending request and returns to the main chat without changing its draft or scroll position. Side history is temporary and bounded, and side requests keep normal request accounting and inspection.
+The btw command lets a person ask a temporary side question using the current session's context without interrupting its work. Side questions cannot use tools and do not enter the main transcript or normal session list. Closing a side question stops its pending request and returns to the main session without changing its draft or scroll position. Side history is temporary and bounded, and side requests keep normal request accounting and inspection.
 
 ## PI-INTERACTION-086: A person can continue or keep a side conversation
 
-In a side conversation, the person can ask follow-up questions, reopen or copy answers, stop a side request, and clear the side history. The person can keep a side conversation as an independent chat that holds the main chat's current checkpoint, and a kept chat stays available.
+In a side conversation, the person can ask follow-up questions, reopen or copy answers, stop a side request, and clear the side history. The person can keep a side conversation as an independent session that holds the main session's current checkpoint, and a kept session stays available.
 
 ## PI-INTERACTION-062: A surface on screen stays and updates in place
 
@@ -820,11 +820,11 @@ On every client (terminal, desktop web, phone web, editor), a surface stays moun
 
 ## PI-INTERACTION-098: The reader's place holds while content changes
 
-When content above the reader changes size or older history loads, the row the reader looks at stays at the same place on the screen. A list at its top stays at its top while its selected row stays in view, so a row that moves in above the selection, such as a chat that moves into Needs you, shows.
+When content above the reader changes size or older history loads, the row the reader looks at stays at the same place on the screen. A list at its top stays at its top while its selected row stays in view, so a row that moves in above the selection, such as a session that moves into Needs you, shows.
 
-## PI-INTERACTION-261: A chat opens where the reader left it
+## PI-INTERACTION-261: A session opens where the reader left it
 
-In a browser, the phone app, and the editor, a chat opens at the row the reader last saw, with the same rows open. This holds after a reload, a client replacement, a page that the system ended without warning, and a visit to other chats, also when refreshes follow each other. A reader who was at the newest output returns to the newest output. A tapped notification, a search result, and the control that returns to the latest output show what they name instead. Two tabs on one chat each keep their own place across a reload.
+In a browser, the phone app, and the editor, a session opens at the row the reader last saw, with the same rows open. This holds after a reload, a client replacement, a page that the system ended without warning, and a visit to other sessions, also when refreshes follow each other. A reader who was at the newest output returns to the newest output. A tapped notification, a search result, and the control that returns to the latest output show what they name instead. Two tabs on one session each keep their own place across a reload.
 
 ## PI-INTERACTION-063: A background read that fails is not announced on its own
 
@@ -838,9 +838,9 @@ An official release sends no automatic report until the person agrees. The first
 
 An automatic report holds the error name and stack frames with file names only, never the error message or other free text. A report that the person sends keeps its full text and note. Every report holds the app version and build, the operating system and architecture, the surface, and the session id. It also holds recent warning, failure, and slow-operation records, which carry only metadata such as ids, codes, counts, sizes, and timings. Recognized credential formats and the home directory path are masked; other note text is sent. No report holds conversation, prompt, tool output, or file content.
 
-## PI-INTERACTION-065: Unused chats can delete themselves
+## PI-INTERACTION-065: Unused sessions can delete themselves
 
-Automatic deletion of unused chats is a setting of each project, off by default. When a person sets it to a whole number of days, Flywheel deletes each chat of that project that no one has used and has done no work for that many days. This deletion is the same as a person's delete, including the workflows and child sessions it removes. A chat that is open in a tab, working, or owning running work is never deleted this way. Flywheel deletes when the project opens, once a day while it stays open, and when its setting changes.
+Automatic deletion of unused sessions is a setting of each project, off by default. When a person sets it to a whole number of days, Flywheel deletes each session of that project that no one has used and has done no work for that many days. This deletion is the same as a person's delete, including the workflows and agents it removes. A session that is open in a tab, working, or owning running work is never deleted this way. Flywheel deletes when the project opens, once a day while it stays open, and when its setting changes.
 
 ## PI-INTERACTION-066: An activity turns red only for a real stall
 
@@ -856,7 +856,7 @@ Each settings control shows the saved value, and while a change is being saved t
 
 ## PI-INTERACTION-199: Settings show what each setting applies to
 
-Settings marks changes to this chat, new chats, both, one named project or one named auth profile. The project is that of the chat in front. Unmarked settings apply to all projects. A change affects only its stated scope.
+Settings marks changes to this session, new sessions, both, one named project or one named auth profile. The project is that of the session in front. Unmarked settings apply to all projects. A change affects only its stated scope.
 
 ## PI-INTERACTION-204: Settings groups controls by task
 
@@ -882,15 +882,15 @@ A launch with the project root option, else a nonempty matching environment sett
 
 A launch never finds or falls back to the account home as its project. From there, a terminal opens the project used last on this machine, else offers a project on a paired machine. A headless launch, the web command, and a terminal with neither refuse when the account home is the only candidate. The refusal says that the account home holds the account's settings and that running Flywheel elsewhere starts a project there. Commands that work on the account, such as the serve and kill commands, still run from the account home.
 
-## PI-INTERACTION-242: One terminal holds the chats of every project
+## PI-INTERACTION-242: One terminal holds the sessions of every project
 
-One terminal lists the chats of every project that this machine has opened, and its tabs can hold chats of several projects. Its start folder sets only the project of the first chat. Everything on the screen follows the chat in front: project, branch, shell directory, file mentions, settings, models and profile. A notice from another project names it, and its login or cost questions wait until one of its chats is in front. A terminal on another machine shows one project.
+One terminal lists the sessions of every project that this machine has opened, and its tabs can hold sessions of several projects. Its start folder sets only the project of the first session. Everything on the screen follows the session in front: project, branch, shell directory, file mentions, settings, models and profile. A notice from another project names it, and its login or cost questions wait until one of its sessions is in front. A terminal on another machine shows one project.
 
-## PI-INTERACTION-243: A project that is asleep keeps its chats in the list
+## PI-INTERACTION-243: A project that is asleep keeps its sessions in the list
 
-The terminal lists the chats of a project that is asleep as they are now, also after another Flywheel process changed them. Showing them starts nothing. Opening a chat there, or another action on its row, starts the project. When a project cannot open, its group says why, such as another Flywheel that has it open, and its chats stay listed. A project that is asleep can be removed from the list until this machine opens it again.
+The terminal lists the sessions of a project that is asleep as they are now, also after another Flywheel process changed them. Showing them starts nothing. Opening a session there, or another action on its row, starts the project. When a project cannot open, its group says why, such as another Flywheel that has it open, and its sessions stay listed. A project that is asleep can be removed from the list until this machine opens it again.
 
-## PI-INTERACTION-259: Two systems never use the same chats at once
+## PI-INTERACTION-259: Two systems never use the same sessions at once
 
 While a Flywheel on another system, such as a container, may still use a project's data, no other Flywheel opens or moves that data. It says so instead. A Flywheel that was killed cannot report its end, so the terminal lets the person say that it ended.
 
@@ -910,9 +910,9 @@ Dismissing a notification hides it on every client. While its condition stays un
 
 The terminal shows one summary of open notifications at startup and one toast for each new notification. The web client shows the number of notifications that still need attention, named as alerts, beside the session list's search, and it opens their list, where resolved notifications stay as history. The notifications command opens the list on each client. A notification offers an action button only when it has an action, and every notification can be dismissed from the list.
 
-## PI-INTERACTION-075: An empty chat leaves no row behind
+## PI-INTERACTION-075: An empty session leaves no row behind
 
-An empty chat has no name, message or shell command from the person. It is removed when the last client that shows it closes its tab or quits, and when its project stops with no client holding it. A runtime restart, planned or not, keeps every empty chat, and each open tab reattaches to the same chat.
+An empty session has no name, message or shell command from the person. It is removed when the last client that shows it closes its tab or quits, and when its project stops with no client holding it. A runtime restart, planned or not, keeps every empty session, and each open tab reattaches to the same session.
 
 ## PI-INTERACTION-076: A malformed configuration file keeps the last valid settings
 
@@ -926,9 +926,9 @@ Flywheel ignores a setting that it does not recognize, with a warning that names
 
 The configuration reference shows authored keys, user-facing types and constraints, defaults, examples, and each setting's application mode, and never shows internal identifiers, sensitivity metadata, secrets, or retained values.
 
-## PI-INTERACTION-077: A chat closed elsewhere does not reopen behind the person
+## PI-INTERACTION-077: A session closed elsewhere does not reopen behind the person
 
-On the web client, returning to a recently shown session finds it ready without a cold start. A chat that another client closed opens again only when the person shows it, and a reconnect never reopens it in the background.
+On the web client, returning to a recently shown session finds it ready without a cold start. A session that another client closed opens again only when the person shows it, and a reconnect never reopens it in the background.
 
 ## PI-INTERACTION-078: A service that dies before it listens is named in the startup error
 
@@ -940,7 +940,7 @@ In a project under Git, the project's Flywheel state folder is not offered for c
 
 ## PI-INTERACTION-215: A web client opens provider setup on its own and lets the person cancel it
 
-When an open project has no model provider set up, a web client opens provider setup on its own once each time it loads, over the chat. The first time a device shows it, it also explains why Flywheel needs a provider. The person can cancel it, and the chat then keeps its full screen. A message sent while no provider is set up waits, and provider setup opens again.
+When an open project has no model provider set up, a web client opens provider setup on its own once each time it loads, over the session. The first time a device shows it, it also explains why Flywheel needs a provider. The person can cancel it, and the session then keeps its full screen. A message sent while no provider is set up waits, and provider setup opens again.
 
 ## PI-INTERACTION-210: Clickable transcript entries highlight on hover
 
@@ -958,21 +958,21 @@ In the terminal, one key selects the lowest row in view that a click would open.
 
 The terminal, desktop web, phone, and editor offer every command under the same name, slash token, and aliases. The name appears in menus, palettes, and the heading of the surface it opens. Each command accepts the same arguments and performs the same action. An unknown command keeps its text in the prompt with the same notice on every client. Settings shows the same sections, order, row names, choices, and effects. A device permission belongs to the device that grants it.
 
-## PI-INTERACTION-082: Closing a tab ends no work, and Close chat ends it now
+## PI-INTERACTION-082: Leaving a session ends no work, and Close session ends it now
 
-Closing a chat's tab only stops showing the chat. Its running turn, its background commands, its subagents, and its workflows go on, and the chat stays active and shows as working while they do. When its turn comes to rest, the chat closes as Close chat closes it, unless the person opens the chat again before then. Close chat is the one action that ends a chat's work now, and in the terminal it also removes the chat's tab.
+Closing a session's tab in the terminal, or opening another session on the web, only stops showing the session. Its running turn, its background commands, its subagents, and its workflows go on, and the session shows as working while they do. A used session left on the web stays open, and an unused one goes away (PI-INTERACTION-012). One whose tab closed closes when its turn comes to rest, unless the person opens it again before then. Close session is the one action that ends a session's work now, and in the terminal it also removes the session's tab.
 
-## PI-INTERACTION-119: Close chat interrupts the turn and leaves workflows running
+## PI-INTERACTION-119: Close session interrupts the turn and leaves workflows running
 
-Close chat is the close command, which acts on the chat in front in every client and is refused in a subagent or a workflow agent. Every client offers Close chat on an active chat's session row, and Close chat asks for no confirmation. It interrupts the running turn as the runtime so that Resume can continue it, stops the chat's background commands and scripts, pauses its subagents, and closes the chat. Workflows that the chat started keep running, each with its own Cancel.
+Close session is the close command, which acts on the session in front in every client and is refused in a subagent or a workflow agent. Every client offers Close session on the row of an active session, and Close session asks for no confirmation. It interrupts the running turn as the runtime so that Resume can continue it, stops the session's background commands and scripts, pauses its subagents, and closes the session. Workflows that the session started keep running, each with its own Cancel.
 
 ## PI-INTERACTION-247: Quitting the terminal names the work that goes on
 
-When a person quits the terminal while a chat of its tabs works or runs background commands, the shell shows those chats after the exit. Each entry names the chat and its project, says that its agent works or names each background command, and gives the command that opens the chat again. One line says how to stop the work. With nothing running, the exit prints nothing.
+When a person quits the terminal while a session of its tabs works or runs background commands, the shell shows those sessions after the exit. Each entry names the session and its project, says that its agent works or names each background command, and gives the command that opens the session again. One line says how to stop the work. With nothing running, the exit prints nothing.
 
 ## PI-INTERACTION-181: The service gives back store space while a project is idle
 
-While a project runs no work, the Flywheel service erases deleted chats and deletes stored values that newer values replaced or that no record names. It stores repeated prompt text once and gives the freed space back to the disk, a little at a time. When work starts, it stops at once, so work never waits on it.
+While a project runs no work, the Flywheel service erases deleted sessions and deletes stored values that newer values replaced or that no record names. It stores repeated prompt text once and gives the freed space back to the disk, a little at a time. When work starts, it stops at once, so work never waits on it.
 
 ## PI-INTERACTION-230: An older store is rebuilt once while nobody uses the project
 
@@ -986,13 +986,13 @@ Reclaim storage is a command in every client. It first shows the store's size, t
 
 When Reclaim storage can give back more than 1 GiB, the welcome card suggests it, and choosing the suggestion opens the command. The status view always shows the store's size and the space that Reclaim storage can give back.
 
-## PI-INTERACTION-194: A chat can move its work into another directory
+## PI-INTERACTION-194: A session can move its work into another directory
 
-An agent can move its chat's work into another existing directory, such as a worktree that it created. The agent's later tool calls, commands, and child agents start there, and children that already run keep their directory. Earlier history keeps the meaning of its paths, also after a restart or a fork. Every client shows the current directory, and the model gets a reminder of each move.
+An agent can move its session's work into another existing directory, such as a worktree that it created. The agent's later tool calls, commands, and child agents start there, and children that already run keep their directory. Earlier history keeps the meaning of its paths, also after a restart or a fork. Every client shows the current directory, and the model gets a reminder of each move.
 
 ## PI-INTERACTION-218: People run shell commands in the project they opened
 
-In a chat, an initial exclamation mark and space switch the prompt to a shell command. Before submission, every client names the shell and the project directory where it runs, and shows the agent's directory if different. Enter or Run executes the visible command. Escape or Back to chat returns the command text to the message prompt. Each command starts in the project directory, even after the agent moves. A directory change inside the command affects only that command.
+In a session, an initial exclamation mark and space switch the prompt to a shell command. Before submission, every client names the shell and the project directory where it runs, and shows the agent's directory if different. Enter or Run executes the visible command. Escape or Back to session returns the command text to the message prompt. Each command starts in the project directory, even after the agent moves. A directory change inside the command affects only that command.
 
 ## PI-INTERACTION-219: The person's shell command has its own row
 

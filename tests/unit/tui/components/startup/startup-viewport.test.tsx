@@ -65,7 +65,7 @@ it("shows each startup step on one bar and keeps it visible until a pending chat
     setFault(null)
     setStatus(null)
     await result.renderOnce()
-    expect(result.captureCharFrame()).toContain("Opening chat...")
+    expect(result.captureCharFrame()).toContain("Opening session...")
     expect(result.captureCharFrame()).not.toContain("Starting Flywheel")
 
     setForegroundKind("session")
@@ -83,7 +83,7 @@ it("offers the act that ends a fault with its risk and its key, on a screen of 8
   const [busy, setBusy] = createSignal(false)
   const fault: TuiFaultNotice = {
     ...runtimeFaultCopy({ kind: "faulted", since: 1, cause: "refused", refusal: { kind: "open-on-another-system", since: Date.now() - 12.5 * 60_000, running: false } }, "installed"),
-    action: { label: "It has ended. Open the project", risk: "If it still runs, both can destroy the chats of this project.", busy, run },
+    action: { label: "It has ended. Open the project", risk: "If it still runs, both can destroy the sessions of this project.", busy, run },
   }
   const result = await testRender(() => createComponent(ThemeProvider, {
     mode: "dark",
@@ -95,7 +95,7 @@ it("offers the act that ends a fault with its risk and its key, on a screen of 8
     const text = lines.map((line) => line.trim()).join(" ").replace(/\s+/g, " ")
     expect(text).toContain("Flywheel cannot open this project: Flywheel on another system, such as a container, may have it open.")
     expect(text).toContain("It opened the project 12 minutes ago. Close it there, then open the project again.")
-    expect(text).toContain("If it still runs, both can destroy the chats of this project.")
+    expect(text).toContain("If it still runs, both can destroy the sessions of this project.")
     expect(text).toContain("It has ended. Open the project ctrl+r")
     const theme = resolveTheme(flywheelTheme, "dark")
     const span = (part: string) => result.captureSpans().lines.flatMap((line) => line.spans).find((candidate) => candidate.text.includes(part))

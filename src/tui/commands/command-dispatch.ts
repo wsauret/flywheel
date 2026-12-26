@@ -87,7 +87,7 @@ export function createCommandDispatch<Context>(deps: CommandDispatchDeps<Context
     const origin = deps.agentInView?.()
     const routing = routeSlashToken(deps.catalog, () => {
       if (deps.agentInView?.() !== origin) {
-        deps.showToast({ message: "The conversation changed. Try the command again.", variant: "warning" })
+        deps.showToast({ message: "The view changed. Try the command again.", variant: "warning" })
         return false
       }
       return routeToken(token, args) ?? undefined

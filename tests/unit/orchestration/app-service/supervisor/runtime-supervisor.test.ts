@@ -361,7 +361,7 @@ describe("RuntimeSupervisor", () => {
         load: async (id) => {
           const session = await ctx.manager.read(id)
           if (session?.kind !== "chat") return null
-          return chatView({ id, description: session.name ?? "New Chat", lifecycleState: session.lifecycleState, conversationId: session.conversationId })
+          return chatView({ id, description: session.name ?? "New session", lifecycleState: session.lifecycleState, conversationId: session.conversationId })
         },
       },
     })
@@ -408,7 +408,7 @@ describe("RuntimeSupervisor", () => {
 
   test("adopting a blank durable chat arms both first-message title updates", async () => {
     const sessionId = "project-control-chat"
-    await ctx.manager.createChat({ id: sessionId, name: "New Chat" })
+    await ctx.manager.createChat({ id: sessionId, name: "New session" })
     const durable = await ctx.manager.read(sessionId)
     if (durable?.kind !== "chat") throw new Error("expected chat metadata")
     const created = createDeferred<ChatRunnerDeps>()

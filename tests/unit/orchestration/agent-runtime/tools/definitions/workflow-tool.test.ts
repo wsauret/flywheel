@@ -281,10 +281,10 @@ describe("createWorkflowTool", () => {
     expect(result.content).toContain("Open this activity row");
     expect(result.content).toContain("The process tool takes this workflow id for its progress, an interrupt, a resume, or a stop.");
     expect(result.content).toContain("To answer one agent, use that agent's session id from workflow status.");
-    expect(result.content).toContain("Continue follow-up conversation in this chat");
+    expect(result.content).toContain("Continue follow-up conversation in this session");
     expect(result.content).toContain("completed and canceled workflows are read-only");
     expect(result.content).not.toContain("session switcher");
-    expect(result.content).not.toContain("Keep this chat open");
+    expect(result.content).not.toContain("Keep this session open");
   });
 
   it("propagates a rejected workflow launch", async () => {
@@ -508,7 +508,7 @@ describe("createWorkflowTool", () => {
 
     expect(result.outcome).toBe("error");
     expect(result.content).toContain("Config error: invalid workflow");
-    expect(result.content).not.toContain("Keep this chat open");
+    expect(result.content).not.toContain("Keep this session open");
     expect(renderedEvents).toEqual([]);
   });
 

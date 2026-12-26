@@ -8,7 +8,7 @@ Automatic provider failover is invisible while an eligible, authorized fallback 
 
 ## PI-MODEL-058: Failover order spends expiring included quota first
 
-Flywheel orders failover candidates by spend class: included subscription use first, then prepaid balance, automatic subscription spend, direct API spend, and aggregator spend. Inside a class, candidates follow provider rank and then account order. For included use of a provider whose accounts reset at different times, such as Claude, the soonest known reset of the expiring quota decides before account order. An account with no known future reset follows those with one, and a chat leaves its current account when another account's quota expires sooner.
+Flywheel orders failover candidates by spend class: included subscription use first, then prepaid balance, automatic subscription spend, direct API spend, and aggregator spend. Inside a class, candidates follow provider rank and then account order. For included use of a provider whose accounts reset at different times, such as Claude, the soonest known reset of the expiring quota decides before account order. An account with no known future reset follows those with one, and a session leaves its current account when another account's quota expires sooner.
 
 ## PI-MODEL-059: A failure the request caused is reported at once
 
@@ -18,13 +18,13 @@ Except for content refusals (PI-MODEL-031), Flywheel reports request failures su
 
 Flywheel retries a candidate that drops the connection, throttles, or reports overload in place with bounded backoff, and moves on only when those retries are spent. When the provider states a wait, the next try comes after it. A stated wait over a minute ends the retries at once and, without another route, becomes that agent's own wait (PI-MODEL-063). A rate limit that names no spent usage window, such as too many concurrent requests, is throttling that clears as other requests finish, never spent quota, whatever its text says. The session status shows the reconnect progress while it waits.
 
-## PI-MODEL-111: Trouble in one chat never stops another chat
+## PI-MODEL-111: Trouble in one session never stops another session
 
-When a provider rate limits one request, or answers it with an outage, other requests use their other routes first for a while. This never holds back a request that has no other route, so another chat, a subagent, or a person's new message still reaches the provider. A rate limit concerns only the account that met it, and an outage concerns the whole provider. Only a failure the provider stated has this effect, never a lost connection. The time starts short and grows only while the trouble lasts.
+When a provider rate limits one request, or answers it with an outage, other requests use their other routes first for a while. This never holds back a request that has no other route, so another session, a subagent, or a person's new message still reaches the provider. A rate limit concerns only the account that met it, and an outage concerns the whole provider. Only a failure the provider stated has this effect, never a lost connection. The time starts short and grows only while the trouble lasts.
 
-## PI-MODEL-114: A chat says when a paid key takes over a model
+## PI-MODEL-114: A session says when a paid key takes over a model
 
-When a paid key starts to serve a model that a subscription served in the chat, or was passed over for, the chat shows one line. The line names the model, the key's provider, and why no subscription serves it. Another line says when a subscription serves the model again, once no paid request ran for ten minutes. Each change gives one line, also when many agents of the chat move together. The allowed paid use of a subscription counts as the subscription. The line asks nothing, delays no request, and reaches no model.
+When a paid key starts to serve a model that a subscription served in the session, or was passed over for, the session shows one line. The line names the model, the key's provider, and why no subscription serves it. Another line says when a subscription serves the model again, once no paid request ran for ten minutes. Each change gives one line, also when many agents of the session move together. The allowed paid use of a subscription counts as the subscription. The line asks nothing, delays no request, and reaches no model.
 
 ## PI-MODEL-083: A response whose reasoning repeats itself is resampled
 
@@ -76,7 +76,7 @@ OpenRouter free routes are off by default. For an exact OpenRouter account that 
 
 ## PI-MODEL-014: Automatic session naming resumes after access recovery
 
-When a recoverable authentication or provider-configuration condition blocks automatic session naming, Flywheel keeps the immediate quick title and retries naming after that environment refreshes, without delaying chat work.
+When a recoverable authentication or provider-configuration condition blocks automatic session naming, Flywheel keeps the immediate quick title and retries naming after that environment refreshes, without delaying the session's work.
 
 ## PI-MODEL-007: Consistent provider request identity
 
@@ -148,7 +148,7 @@ In Usage, a current subscription reading shows 100% used in red when the display
 
 ## PI-MODEL-105: Pictures follow the account's spend permission
 
-A picture spends an account as a chat request does: included use first, then only the paid modes that the person allowed, then API keys. Accounts that serve the same image model stand in for each other, and Flywheel never changes the image model on its own. A request that may already have made a picture is not sent again on another account. When no account can serve, the call fails at once with the reason and any reset time, and the agent continues without the picture. Usage lists each request under its image model.
+A picture spends an account as a session's model request does: included use first, then only the paid modes that the person allowed, then API keys. Accounts that serve the same image model stand in for each other, and Flywheel never changes the image model on its own. A request that may already have made a picture is not sent again on another account. When no account can serve, the call fails at once with the reason and any reset time, and the agent continues without the picture. Usage lists each request under its image model.
 
 ## PI-MODEL-053: Usage reports each account's tracked activity
 
@@ -184,7 +184,7 @@ Adaptive is an experimental effort choice for OpenAI models on routes that suppo
 
 ## PI-MODEL-106: Fast mode is a choice beside effort
 
-Each chat and each model role has a Fast switch beside its effort, and it is off until the person turns it on. The Fast command switches it for the conversation in view. The model controls on every client show the switch with the provider's own words on speed and usage. The model label says fast while the model in use serves it. The choice applies from the next request and stays when the model changes.
+Each session and each model role has a Fast switch beside its effort, and it is off until the person turns it on. The Fast command switches it for the conversation in view. The model controls on every client show the switch with the provider's own words on speed and usage. The model label says fast while the model in use serves it. The choice applies from the next request and stays when the model changes.
 
 ## PI-MODEL-107: Fast mode never changes where a request goes
 
@@ -208,7 +208,7 @@ The role of a script's model calls appears in model settings like every other ro
 
 ## PI-MODEL-087: An agent never changes its model on its own
 
-Every agent, a chat included, runs only on its own model and effort. Flywheel never moves an agent to another model, also when its model's quota is spent, its account is signed out, or its model is turned off. The agent waits until its model can serve, and only the person changes its model. A saved model that every account turns off follows the newest turned-on later version of its family, such as a newer GPT Sol for an older one.
+Every agent, the main agent included, runs only on its own model and effort. Flywheel never moves an agent to another model, also when its model's quota is spent, its account is signed out, or its model is turned off. The agent waits until its model can serve, and only the person changes its model. A saved model that every account turns off follows the newest turned-on later version of its family, such as a newer GPT Sol for an older one.
 
 ## PI-MODEL-057: Role selection waits for model discovery
 
@@ -236,7 +236,7 @@ People can choose the model and reasoning effort used for model-written session 
 
 ## PI-MODEL-086: Automatic session naming
 
-A new chat, and a workflow run that its launch did not name, shows a quick title from the first words of its first message at once. A model then writes a better title and short title from the start of that message, unless a person named the session. A title request that calls a tool ends there, and the quick title stays. Interrupting the chat also stops a title request, and the next message asks again. A headless run keeps the quick title, and Flywheel makes no model request to name it.
+A new session, and a workflow run that its launch did not name, shows a quick title from the first words of its first message at once. A model then writes a better title and short title from the start of that message, unless a person named the session. A title request that calls a tool ends there, and the quick title stays. Interrupting the session also stops a title request, and the next message asks again. A headless run keeps the quick title, and Flywheel makes no model request to name it.
 
 ## PI-MODEL-020: Current subagent model visibility
 
@@ -262,7 +262,7 @@ Deleting a profile first moves its saved sessions and workflows to a destination
 
 ## PI-MODEL-024: Provider-scoped prompt-cache retention
 
-People can set prompt-cache retention for each API provider that supports a retention control. Without a setting, a provider that offers a choice of lifetime keeps a chat's cache for one hour and every other agent's for five minutes, and any other provider keeps its default. A policy applies from the next request to that provider, including a fallback request, and never changes subscription policies or an explicitly uncached request. A provider refusal identifies a selected model that cannot serve the requested policy. A provider-managed policy does not promise a fixed cache lifetime.
+People can set prompt-cache retention for each API provider that supports a retention control. Without a setting, a provider that offers a choice of lifetime keeps the main agent's cache for one hour and every other agent's for five minutes, and any other provider keeps its default. A policy applies from the next request to that provider, including a fallback request, and never changes subscription policies or an explicitly uncached request. A provider refusal identifies a selected model that cannot serve the requested policy. A provider-managed policy does not promise a fixed cache lifetime.
 
 ## PI-MODEL-026: Terminal API-key entry shows a character count
 
@@ -314,7 +314,7 @@ When Claude refuses an account's login, every interactive run, workflow agent, a
 
 ## PI-MODEL-075: A refused Claude login never moves to another account
 
-Flywheel never retries a waiting run's request under a different account. Later runs that meet the same refusal end with the login error without another question, until a successful login or a served request on that account clears the condition in their project. Headless tasks and stdin/stdout chat fail at once with the login error instead of waiting or asking.
+Flywheel never retries a waiting run's request under a different account. Later runs that meet the same refusal end with the login error without another question, until a successful login or a served request on that account clears the condition in their project. Headless tasks and stdin/stdout sessions fail at once with the login error instead of waiting or asking.
 
 ## PI-MODEL-076: Each project waits for a refused Claude login on its own
 
@@ -346,11 +346,11 @@ On every route, a reminder gives the model the name, knowledge cutoff, and conte
 
 ## PI-MODEL-090: Reminders stay out of the transcript, and a request reads only its own model's reminders
 
-Reminders stay in model history and out of the transcript, and the view of what a chat sends shows them. They survive resume and forks, reset with the active context, and stay across a provider or model switch. A request reads a reminder that names a model only when that model serves the request.
+Reminders stay in model history and out of the transcript, and the view of what a session sends shows them. They survive resume and forks, reset with the active context, and stay across a provider or model switch. A request reads a reminder that names a model only when that model serves the request.
 
 ## PI-MODEL-081: Context text from the Claude engine stays out of the transcript
 
-On a Claude login the engine gives the model the account's email address, which Flywheel does not record and the API-key provider never sends. A shared Claude engine also gives each agent the engine's identity line, agent instructions, environment, and resume lines. Flywheel records these in that agent's history, out of the transcript, and the view of what a chat sends shows them. The engine can name another shell than the one that runs the agent's commands, such as bash on Windows with Git for Windows. What Flywheel states about the shell is the authority.
+On a Claude login the engine gives the model the account's email address, which Flywheel does not record and the API-key provider never sends. A shared Claude engine also gives each agent the engine's identity line, agent instructions, environment, and resume lines. Flywheel records these in that agent's history, out of the transcript, and the view of what a session sends shows them. The engine can name another shell than the one that runs the agent's commands, such as bash on Windows with Git for Windows. What Flywheel states about the shell is the authority.
 
 ## PI-MODEL-028: A workflow file can set each agent's default model
 
@@ -358,7 +358,7 @@ A workflow file or its launch can set the model, the effort, or both as an agent
 
 ## PI-MODEL-040: A workflow agent's own settings come first when its model resolves
 
-Each request from a workflow agent resolves its model and effort from its session's settings and the current settings of the run's auth profile. The narrowest setting that a person saved, for the agent or its workflow, wins as a whole. Then come the workflow's default for that agent, the profile's persona or Workflow Agent setting, then the role's coded preferences and tier. A setting that names only an effort keeps the default model. The chat that launches a workflow never chooses an agent's model.
+Each request from a workflow agent resolves its model and effort from that agent's own settings and the current settings of the run's auth profile. The narrowest setting that a person saved, for the agent or its workflow, wins as a whole. Then come the workflow's default for that agent, the profile's persona or Workflow Agent setting, then the role's coded preferences and tier. A setting that names only an effort keeps the default model. The session that launches a workflow never chooses an agent's model.
 
 ## PI-MODEL-041: Briefs have no model defaults
 
@@ -382,11 +382,11 @@ The model settings list the Benchmark Judge role only while the development modu
 
 ## PI-MODEL-031: Agents handle content refusals privately
 
-Flywheel handles content refusals privately, including after restart. When a provider stops a reply, the agent keeps completed work and gets guidance to try a different permitted approach. For refused input, Flywheel withholds each identified part or, if unidentified, the latest tool calls and results once. They stay withheld on every provider. The agent never repeats the refused action. Only a stuck agent asks how to proceed and may suggest changing models. A child waits for its parent’s reply. The root chat uses Ask User. If the provider prevents even that reply, Flywheel reports the blocker once.
+Flywheel handles content refusals privately, including after restart. When a provider stops a reply, the agent keeps completed work and gets guidance to try a different permitted approach. For refused input, Flywheel withholds each identified part or, if unidentified, the latest tool calls and results once. They stay withheld on every provider. The agent never repeats the refused action. Only a stuck agent asks how to proceed and may suggest changing models. A child waits for its parent’s reply. The main agent uses Ask User. If the provider prevents even that reply, Flywheel reports the blocker once.
 
 ## PI-MODEL-032: The environment and the project select the auth profile
 
-Flywheel uses the auth profile that the auth profile environment setting names, by exact ID, else by unique display name, else by ID, the last two in any letter case. Otherwise it uses the current project's bound profile, then the last profile chosen for new chats, then Default. A profile named by the environment applies to that process only and never changes a saved choice. While the environment names the profile, that process cannot switch to another profile or delete the named one. A project's profile binding is private to the person's account and is never stored in the project.
+Flywheel uses the auth profile that the auth profile environment setting names, by exact ID, else by unique display name, else by ID, the last two in any letter case. Otherwise it uses the current project's bound profile, then the last profile chosen for new sessions, then Default. A profile named by the environment applies to that process only and never changes a saved choice. While the environment names the profile, that process cannot switch to another profile or delete the named one. A project's profile binding is private to the person's account and is never stored in the project.
 
 ## PI-MODEL-100: Available models opens the account's model list
 
@@ -394,7 +394,7 @@ Every client opens Available models from Settings, Models, Authentication and th
 
 ## PI-MODEL-101: Profile controls identify their target
 
-Profile controls show and edit the same profile. They start with the open chat's profile, otherwise the effective default. People pick a profile directly and see any override before saving.
+Profile controls show and edit the same profile. They start with the open session's profile, otherwise the effective default. People pick a profile directly and see any override before saving.
 
 ## PI-MODEL-033: A session keeps the auth profile it uses
 

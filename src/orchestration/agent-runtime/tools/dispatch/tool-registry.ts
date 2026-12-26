@@ -104,7 +104,7 @@ const KERNEL_TOOLS = {
     registrations: {
       change_directory: { capabilities: [], create: ({ kernel }) => kernel.purpose.kind === "interactive-chat" || kernel.purpose.kind === "unattended-chat"
         ? { tool: createChangeDirectoryTool(kernel.treeCapabilities) }
-        : { reason: "only a chat moves its directory" } },
+        : { reason: "only a root session moves its directory" } },
     },
   },
 } as const satisfies { readonly [name: string]: ToolDeclaration<ModuleId> };

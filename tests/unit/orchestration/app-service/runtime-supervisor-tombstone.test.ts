@@ -175,6 +175,17 @@ describe("RuntimeSupervisor close tombstone", () => {
     }
   })
 
+  test("a blank chat that no runner ever served is discarded by its durable record, and one that the person named stays", async () => {
+    const sup = supervisor()
+    for (const id of ["blank", "named"]) await ctx.manager.createChat({ id, conversationId: `conv-${id}`, name: "New session" })
+    await ctx.manager.updateLabel("named", { label: "Plan" }, "user")
+    await expect(sup.discardTransientChat("blank")).resolves.toEqual({ removed: true })
+    await expect(sup.discardTransientChat("named")).resolves.toEqual({ removed: false })
+    await expect(sup.discardTransientChat("unknown")).resolves.toEqual({ removed: false })
+    expect(await ctx.manager.read("blank")).toBeNull()
+    expect(await ctx.manager.read("named")).not.toBeNull()
+  })
+
   test("discarding a blank chat disposes its attached runner and removes the session", async () => {
     let blankRunner: ReturnType<typeof mockRunner> | undefined
     const sup = supervisorWithRunner(async (deps) => {

@@ -5,10 +5,10 @@ import { settingScopeMark } from "../../../protocol/client/format.js"
 export type ModelModalScope = ModelModalState["scope"]
 
 export function scopeSaveToast(scope: ModelModalScope, label: string, mirrored = false): string {
-  if (scope === "session") return `Updated ${label} for this chat`
+  if (scope === "session") return `Updated ${label} for this session`
   if (scope === "workflow") return `Updated ${label} for this workflow`
-  if (scope === "defaults-and-session" && mirrored) return `Updated ${label} for this chat and new chats`
-  return `Updated ${label} for new chats`
+  if (scope === "defaults-and-session" && mirrored) return `Updated ${label} for this session and new sessions`
+  return `Updated ${label} for new sessions`
 }
 
 export function scopeBreadcrumbRoot(scope: ModelModalScope): string {
@@ -17,7 +17,7 @@ export function scopeBreadcrumbRoot(scope: ModelModalScope): string {
 
 export function scopeContextLine(scope: ModelModalScope, _tabOpen = false): string {
   if (scope === "workflow") return "Agents start on these. Running agents that inherit switch on their next request."
-  if (scope === "defaults-and-session") return "This chat and new chats."
+  if (scope === "defaults-and-session") return "This session and new sessions."
   return `${scopeBreadcrumbRoot(scope)} only.`
 }
 

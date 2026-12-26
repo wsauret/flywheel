@@ -469,7 +469,7 @@ describe("SessionManager.forkChat", () => {
     const memberId = await startTestWorkflowMember(manager, store, workflowId)
     const refusal = await manager.forkChat(memberId).catch((error: unknown) => error)
     expect(refusal).toBeInstanceOf(SessionForkRefusal)
-    expect(refusal).toHaveProperty("message", "Only chat sessions can be forked")
+    expect(refusal).toHaveProperty("message", "An agent cannot be forked. Fork the session that started it.")
   })
 
   it("publishes nothing until the first exchange commits, then forks without inventing a role snapshot", async () => {
@@ -480,7 +480,7 @@ describe("SessionManager.forkChat", () => {
     const notices: unknown[] = []
     manager.subscribe((change) => notices.push(change))
     notices.length = 0
-    await expect(manager.forkChat(sourceSessionId)).rejects.toThrow("There is no committed conversation to fork")
+    await expect(manager.forkChat(sourceSessionId)).rejects.toThrow("This session has nothing saved to fork yet")
     expect(store.read({ types: ["session.forked"] })).toEqual([])
     expect((await manager.listMetadata()).sessions).toHaveLength(1)
     expect(notices).toEqual([])

@@ -63,7 +63,7 @@ export function createMockSessionStore(): SessionStore & {
         ...entryRuntimeDefaults(() => [], 0),
         kind: "chat",
         runner: null,
-        description: opts.description ?? "New Chat",
+        description: opts.description ?? "New session",
         conversationId: opts.conversationId,
       })
       return opts.sessionId

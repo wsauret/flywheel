@@ -36,9 +36,9 @@ export interface DefinitionOverridesToolDeps {
  *  alone and states its assumptions. */
 function resolutionNeedsThePerson(parentChannel: boolean): string {
   const child = parentChannel
-    ? "In a child session, message your parent with message_session and ask it to resolve the override."
-    : "In a child session, no parent can answer during this run: leave the override unresolved, decide on your own judgment, and state in your handoff that the override needs the person's approval and each assumption that you made."
-  return `Resolving an override requires the Ask User capability, because the person approves it. In a root chat, enable Ask User and retry. ${child}`
+    ? "In an agent that another agent started, message your parent with message_session and ask it to resolve the override."
+    : "In an agent that another agent started, no parent can answer during this run: leave the override unresolved, decide on your own judgment, and state in your handoff that the override needs the person's approval and each assumption that you made."
+  return `Resolving an override requires the Ask User capability, because the person approves it. In a root session, enable Ask User and retry. ${child}`
 }
 
 /** The definition_overrides tool as the model sees it. Whether this agent can

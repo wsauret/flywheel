@@ -31,11 +31,11 @@ describe("header readings", () => {
     expect(row(compose(DEFAULT_HEADER).chosen, "project")).toEqual({ id: "project", label: "Project", parts: [{ text: "app" }], words: "app" })
   })
 
-  test("the web header, which names the project and the branch beside the chat title, never shows their readings", () => {
+  test("the web header, which names the project and the branch beside the session title, never shows their readings", () => {
     const { chosen } = compose(["project", "branch"], views({}, { surface: "webview" }), undefined, true)
     expect(chosen).toEqual([
-      { id: "project", label: "Project", parts: [], words: "beside the chat title, when there is room" },
-      { id: "branch", label: "Branch", parts: [], words: "beside the chat title, when there is room" },
+      { id: "project", label: "Project", parts: [], words: "beside the session title, when there is room" },
+      { id: "branch", label: "Branch", parts: [], words: "beside the session title, when there is room" },
     ])
   })
 
@@ -55,6 +55,15 @@ describe("header readings", () => {
     expect(text(blank)).toBe("app")
     expect(blank.map(({ words }) => words)).toEqual(["app", "nothing in context yet", "nothing spent yet", "nothing used yet", "no work yet", "not measured yet", "not on a branch"])
     expect(text(compose(DEFAULT_HEADER, views({ budget: unused, elapsedMs: 999 })).chosen)).toBe("app · 0% ctx")
+  })
+
+  test("an amount that rounds to no cent takes no room, and its row says that it is not zero", () => {
+    const costs = ["money-spent", "subscription-value", "total-value"]
+    const some = (cost: number, billedCost: number) => compose(costs, views({ budget: { ...used, cost, billedCost } })).chosen
+    const small = some(0.004, 0.003)
+    expect(text(small)).toBe("")
+    expect(small.map(({ words }) => words)).toEqual(["less than a cent", "less than a cent", "less than a cent"])
+    expect(text(some(5.65, 5.647))).toBe("$5.65 · ~$5.65")
   })
 
   test("while the person edits the header, a chosen reading with nothing to say shows a muted placeholder and keeps its reason", () => {

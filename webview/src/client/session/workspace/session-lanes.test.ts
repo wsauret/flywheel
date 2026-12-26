@@ -144,7 +144,7 @@ test("a cold load whose session the detail says is gone before the catalog answe
   assert.equal(session.sessionId, "chat-1")
   assert.equal(session.opening, undefined)
   assert.deepEqual(session.notices.map(({ title, message }) => ({ title, message })), [
-    { title: "Session not found", message: "Flywheel could not find that session, so it opened another chat." },
+    { title: "Session not found", message: "Flywheel could not find that session, so it opened another one." },
   ])
   session.dispose()
 })

@@ -68,7 +68,7 @@ test("settles a pending result only once and only in the experiment worktree", a
 
   expect(await tool.execute({ metric: 8, status: "discard", theme: "cache", description: "elsewhere" }, makeContext({ executionCwd: "/repo", projectRoot: "/repo" }))).toEqual({
     outcome: "error",
-    content: "The chat's current directory is not the experiment worktree /worktree. Call change_directory with that path first.",
+    content: "The session's current directory is not the experiment worktree /worktree. Call change_directory with that path first.",
   })
   expect(state.snapshot().status).toBe("pending")
   expect((await tool.execute({ metric: 8, status: "discard", theme: "cache", description: "here" }, context)).outcome).toBe("ok")

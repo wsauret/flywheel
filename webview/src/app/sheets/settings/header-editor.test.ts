@@ -12,7 +12,7 @@ test("the editor lists what shows and what does not, each with its reading or th
     const lines = ui.lines() ?? []
     assert.deepEqual(lines.slice(0, 4), ["Shown, left to right", "Money spent: $0.50", "Context: no room at this width", "Time: no work yet"])
     assert.equal(lines[4], "Not shown")
-    for (const line of ["Subscription value: ~$0.75", "Token speed: not measured yet", "Branch: beside the chat title, when there is room"]) assert.ok(lines.indexOf(line) > 4, line)
+    for (const line of ["Subscription value: ~$0.75", "Token speed: not measured yet", "Branch: beside the session title, when there is room"]) assert.ok(lines.indexOf(line) > 4, line)
     ui.leaveOut([])
     assert.equal(ui.lines()?.[2], "Context: 4%")
     assert.match(ui.text(), /TerminalTabs always shown/)

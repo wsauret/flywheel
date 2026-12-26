@@ -1,3 +1,4 @@
+import { UNTITLED_SESSION_TITLE } from "../../protocol/runtime/untitled-session.js"
 import { canonicalDirectory } from "../../infra/platform/files/directory-authorities.js"
 import { historyCorrected } from "./conversation/tree/conversation-history-correction-pass.js"
 import { workflowRunOwner } from "../module-contract/module-catalog.js"
@@ -313,8 +314,9 @@ export function createSessionManager(deps: SessionManagerDeps): SessionManager &
     const id = opts.id ?? metadata.allocateId()
     const initialState = opts.initialState ?? "active"
     const conversationId = opts.conversationId ?? metadata.allocateId()
+    const name = opts.name ?? UNTITLED_SESSION_TITLE
     const sessionData: Session = {
-      ...sharedSessionFields({ now, name: opts.name, label: opts.name ?? "New Chat", executionCwd: opts.executionCwd ?? deps.executionCwd, initialState }),
+      ...sharedSessionFields({ now, name, label: name, executionCwd: opts.executionCwd ?? deps.executionCwd, initialState }),
       kind: "chat",
       command: "chat",
       conversationId,
@@ -334,7 +336,7 @@ export function createSessionManager(deps: SessionManagerDeps): SessionManager &
 
   async function forkChat(sourceSessionId: string): Promise<string> {
     const source = await metadata.readOrThrow(sourceSessionId)
-    if (source.kind !== "chat") throw new SessionForkRefusal("Only chat sessions can be forked")
+    if (source.kind !== "chat") throw new SessionForkRefusal("An agent cannot be forked. Fork the session that started it.")
 
     const targetSessionId = metadata.allocateId()
     const targetConversationId = metadata.allocateId()
@@ -358,8 +360,8 @@ export function createSessionManager(deps: SessionManagerDeps): SessionManager &
     // The fork sends the same prompt as its source, so the source's last
     // context measurement is also the fork's until the fork's own first turn.
     const context = contextUtilizationFromProjection(await createBudgetProjection(projectionReader, sourceSessionId).replay())
-    if (capture.entries.length === 0) throw new SessionForkRefusal("There is no committed conversation to fork")
-    if (capture.degraded) throw new SessionForkRefusal("A conversation with unreadable history cannot be forked")
+    if (capture.entries.length === 0) throw new SessionForkRefusal("This session has nothing saved to fork yet")
+    if (capture.degraded) throw new SessionForkRefusal("A session with unreadable history cannot be forked")
     const copied = await forkConversationTree({
       source: capture,
       sourceSessionId,
@@ -417,7 +419,7 @@ export function createSessionManager(deps: SessionManagerDeps): SessionManager &
 
   async function createChatFromContext(sourceSessionId: string, messages: readonly ConversationMessage[]): Promise<string> {
     const source = await metadata.readOrThrow(sourceSessionId)
-    if (source.kind !== "chat") throw new SessionForkRefusal("Only chat sessions can supply conversation context")
+    if (source.kind !== "chat") throw new SessionForkRefusal("Only a root session can supply context for a copy")
     const checkpoint = await readConversationCheckpoint(projectionReader, { kind: "session", sessionId: sourceSessionId }, source.conversationId)
     const promptBaseline = await readConversationPromptBaseline(projectionReader, { kind: "session", sessionId: sourceSessionId }, source.conversationId, messages)
     const targetSessionId = metadata.allocateId()

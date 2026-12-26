@@ -54,7 +54,7 @@ test("/persistent reports and changes only this chat without starting a turn", a
     const chat = await supervisor.openSessionRuntime()
     const changes = () => ctx.store.read({ aggregateId: `session:${chat}`, types: ["persistent.mode.changed"] }).map((fact) => fact.payload)
     expect(await run(chat)).toMatchObject({ kind: "message", message: expect.stringMatching(/Auto.*\/persistent auto.*on.*off/) })
-    expect(await run()).toMatchObject({ kind: "unavailable", message: expect.stringContaining("chat") })
+    expect(await run()).toMatchObject({ kind: "unavailable", message: expect.stringContaining("session or agent") })
     expect(await run(chat, "auto")).toMatchObject({ kind: "message" })
     expect(changes()).toEqual([])
     const results = await Promise.all([run(chat, "on"), run(chat, "on")])

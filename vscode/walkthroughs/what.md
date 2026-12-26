@@ -28,5 +28,5 @@ That principle is what makes the rest possible:
 
 - **As minimal as you want.** Workflows, skills, subagents, learning, and
   background commands are each one toggle. Turn a capability off and it
-  disappears entirely, tools, prompts, and commands with it. A plain, fast chat agent
+  disappears entirely, tools, prompts, and commands with it. A plain, fast agent
   is a supported configuration.

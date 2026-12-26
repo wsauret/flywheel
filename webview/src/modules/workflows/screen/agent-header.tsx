@@ -68,7 +68,7 @@ export function AgentHeader(props: {
   const band = createMemo(() => {
     const reading = props.reading()
     const parent = summaryOf(state(), props.place().chatSessionId)
-    return workflowAgentBand(props.place().origin, { chat: parent?.title || "Chat", workflow: workflowRunName(reading.view?.attemptsStatus === "loaded" ? reading.view : undefined, reading.detail?.title) },
+    return workflowAgentBand(props.place().origin, { chat: parent?.title || "Session", workflow: workflowRunName(reading.view?.attemptsStatus === "loaded" ? reading.view : undefined, reading.detail?.title) },
       reading.view?.attemptsStatus === "loaded" ? workflowOutline(reading.view, workflowCut(reading), reading.live) : undefined)
   })
   const historical = () => { const target = props.place().target; return target.historySessionId !== undefined && target.historySessionId !== props.model()?.sessionId }
@@ -118,8 +118,8 @@ export function AgentHeader(props: {
           <button class="workflow-agent-next" title="Open the previous agent of the workflow ([)" aria-keyshortcuts="[" onClick={() => props.move(-1)}>Previous agent</button>
           <button class="workflow-agent-next" title="Open the next agent of the workflow (])" aria-keyshortcuts="]" onClick={() => props.move(1)}>{model().next}</button>
         </>}</Show>
-        <Key each={props.model()?.history} by="sessionId">{(past, index) => <button class="workflow-agent-next" onClick={() => props.history(past().sessionId)}>{`Earlier session ${index() + 1}`}</button>}</Key>
-        <Show when={historical()}><button class="workflow-agent-next" onClick={() => props.history(undefined)}>Latest session</button></Show>
+        <Key each={props.model()?.history} by="sessionId">{(past, index) => <button class="workflow-agent-next" onClick={() => props.history(past().sessionId)}>{`Earlier run ${index() + 1}`}</button>}</Key>
+        <Show when={historical()}><button class="workflow-agent-next" onClick={() => props.history(undefined)}>Latest run</button></Show>
       </span>
     </div>
   </div>

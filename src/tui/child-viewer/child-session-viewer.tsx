@@ -150,7 +150,7 @@ export function createChildSessionViewerInput(deps: ViewerComposerHost & {
     if (!messaging.shown()) return
     const raw = draftText()
     if (personShellCommand(raw) !== undefined) {
-      deps.report("Run shell commands in a chat, not an agent view.")
+      deps.report("Run shell commands in a session, not in an agent view.")
       return
     }
     const value = raw.trim()
@@ -350,13 +350,13 @@ export function ChildSessionViewer(props: ChildSessionViewerProps) {
     if (notice) props.showToast({ message: notice, variant: "info" })
     return true
   }
-  return <ModalFrame title={summary()?.title || "Child session"} width={width()} onClose={props.onClose}>
+  return <ModalFrame title={summary()?.title || "Subagent"} width={width()} onClose={props.onClose}>
     <ChildSessionBody {...props} recalledSubmissions={props.submissions.recalled()} agentKind="subagent" surface={surface} width={contentWidth()} height={height()}
       messaging={{ admits: messageable, shown: messageable, send, sessionId: () => props.sessionId,
         ready: props.inputReady,
         returnDraft: props.returnDraft ? (input) => {
           props.returnDraft?.(input)
-          props.showToast({ message: "This subagent finished. Your unsent draft is in the chat's composer.", variant: "info" })
+          props.showToast({ message: "This subagent finished. Your unsent draft is in the session's composer.", variant: "info" })
         } : undefined,
         recall }}
       placeholder="Message this subagent"

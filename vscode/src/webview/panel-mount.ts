@@ -234,7 +234,7 @@ export class PanelMount {
         // The refusal is the request's result, and the client says it once in
         // its own notice, so the host shows no toast of its own.
         const resolved = resolveContainedPath(request.executionCwd, request.path)
-        if (resolved === undefined) throw new Error(`Flywheel opens only files inside this chat's folder, and ${request.path} is outside it. Open the file from the Explorer or your file manager.`)
+        if (resolved === undefined) throw new Error(`Flywheel opens only files inside this session's folder, and ${request.path} is outside it. Open the file from the Explorer or your file manager.`)
         await vscode.window.showTextDocument(vscode.Uri.file(resolved), { preview: true })
         return
       }

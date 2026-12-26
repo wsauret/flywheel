@@ -276,7 +276,7 @@ effort = "high"
     const write = action === "save"
       ? service.saveEffort({ scope, slot, model: "gpt-5-mini", effort: "low", expected: ABSENT })
       : service.resetDefaults({ scope, slots: [slot], expected: { chat: ABSENT } })
-    await expect(write).rejects.toThrow("This chat and new chats use different profiles")
+    await expect(write).rejects.toThrow("This session and new sessions use different profiles")
     expect(eligibilityPreparations()).toBe(0)
   })
 })
@@ -294,7 +294,7 @@ describe("defaults-and-session write scope", () => {
       effort: "low", expected: SEEDED_CHAT,
     })
 
-    expect(result).toMatchObject({ label: "Chat", mirrored: true })
+    expect(result).toMatchObject({ label: "Main agent", mirrored: true })
     expect(readFileSync(configPath, "utf-8")).not.toBe(before)
     expect((await manager.read("chat-new"))?.roleAssignments?.overrides.chat).toMatchObject({ model: "gpt-5-mini", effort: "low" })
   })
@@ -357,7 +357,7 @@ describe("defaults-and-session write scope", () => {
     const kept = { model: "gpt-5.5", effort: "high", speed: "fast" }
     expect(await saved()).toMatchObject([{ profiles: { default: { roles: { chat: kept } } } }, kept])
     // A save of the speed alone changes nothing else in either place.
-    expect(await service.saveEffort({ scope, slot, speed: "standard", expected: await configured() })).toEqual({ label: "Chat", mirrored: true })
+    expect(await service.saveEffort({ scope, slot, speed: "standard", expected: await configured() })).toEqual({ label: "Main agent", mirrored: true })
     const [config, override] = await saved()
     expect(config).toMatchObject({ profiles: { default: { roles: { chat: { model: "gpt-5.5", effort: "high" } } } } })
     expect(JSON.stringify(config)).not.toContain("speed")

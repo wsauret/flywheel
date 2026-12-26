@@ -506,7 +506,7 @@ export function createToolPresentation(props: ToolProps) {
     // dims, and a dimmed row reads as work that failed or was skipped.
     static: () => line() === undefined && !hasBody() && linkedSession() === undefined && readPath() === undefined,
     expanded: () => line()?.open() ?? (linkedSession() === undefined && hasBody() ? open() : undefined),
-    hint: () => line() ? undefined : linkedSession() !== undefined ? "Open this run's own session"
+    hint: () => line() ? undefined : linkedSession() !== undefined ? "Open this run"
       : !hasBody() && readPath() !== undefined ? "Open this file in the editor" : undefined,
     activate: () => {
       const shared = line()

@@ -20,7 +20,7 @@ export async function locateExperimentWorktree(input: ExperimentWorktreeInput): 
   const canonicalize = input.canonicalize ?? realpath
   const candidate = await canonicalize(isAbsolute(input.workDir) ? input.workDir : resolve(input.executionCwd, input.workDir))
   const executionCwd = await canonicalize(input.executionCwd)
-  if (candidate !== executionCwd) throw new Error("Experiment work_dir must equal the chat's current directory.")
+  if (candidate !== executionCwd) throw new Error("Experiment work_dir must equal the session's current directory.")
 
   const placement = await input.run(["git", "-C", candidate, "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir"])
   const [gitRoot, commonDir] = placement.stdout.trim().split("\n")
@@ -75,7 +75,7 @@ export async function createExperimentWorktree(input: {
   readonly run: OwnedCommandRunner
 }): Promise<CreatedExperimentWorktree> {
   const [from, project] = await Promise.all([gitCommonDir(input.run, input.from), gitCommonDir(input.run, input.projectRoot)])
-  if (from === null || from !== project) throw new Error("The chat's current directory is not in this project's Git repository, so it cannot hold the experiment worktree.")
+  if (from === null || from !== project) throw new Error("The session's current directory is not in this project's Git repository, so it cannot hold the experiment worktree.")
   const head = await input.run(["git", "-C", input.from, "rev-parse", "HEAD"])
   const baseCommit = head.stdout.trim()
   if (head.exitCode !== 0 || !baseCommit) throw new Error(`The experiment worktree needs a Git commit to start from: ${gitReason(head)}`)

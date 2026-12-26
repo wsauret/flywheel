@@ -343,7 +343,7 @@ describe("useSettingsModal controls", () => {
       expect(row.kind).toBe("cycle")
       expect(row.kind === "cycle" ? row.value() : "").toBe("Off")
       expect(row.kind === "cycle" ? row.scopeMark?.() : "").toBe("Work")
-      const expected = { account: undefined, project: "tidewater", profile: "Work", chat: "New chats" } as const
+      const expected = { account: undefined, project: "tidewater", profile: "Work", chat: "New sessions" } as const
       for (const catalog of settingCatalogRows()) {
         expect([catalog.id, rowOf(modal, catalog.id).scopeMark?.()]).toEqual([catalog.id, expected[catalog.scope]])
       }

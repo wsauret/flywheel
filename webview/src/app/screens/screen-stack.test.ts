@@ -445,7 +445,7 @@ test("a selection that leaves an agent view takes the chat's entry without the a
   const first = mount(undefined)
   first.stack.openChat("chat")
   first.agents.openAgent("run", "chat", { agentNodeId: "agent", follow: true }, "chat")
-  // The command menu's New chat, or a kept side question, moves the selection without the stack.
+  // The command menu's New session, or a kept side question, moves the selection without the stack.
   first.setSelected("new")
   first.dispose()
   const reloaded = mount("new")
@@ -462,7 +462,7 @@ test("Back from a chat that the person reached from a workflow's level goes to t
   const reading = () => ({ detail: undefined, view: { attemptsStatus: "loaded" as const, state: "running" as const, attempts, tree: plainAgentTree(attempts) }, live: [] })
   // The agent view from the chat's inline card, and from the full-size card,
   // which holds two entries over the chat's. Each is left by a selection
-  // that the stack does not make (New chat, a kept side question) and by an
+  // that the stack does not make (New session, a kept side question) and by an
   // open that names no parent (a notification, a question, the host).
   for (const origin of ["chat", "card"] as const) {
     for (const leave of ["selection", "open"] as const) {
@@ -532,10 +532,10 @@ test("a return to the list from a workflow's level ends where the person's lates
     return mounted
   }
   const cases: readonly { readonly name: string; readonly page: () => ReturnType<typeof mount>; readonly tap: (page: ReturnType<typeof mount>) => void; readonly selected: string | undefined }[] = [
-    // The slash panel's New chat shows the new chat before the runtime has
+    // The slash panel's New session shows the new chat before the runtime has
     // created it, and the creation can fail.
-    { name: "New chat whose creation fails", page: atAgent, tap: (page) => page.setSelected(undefined), selected: undefined },
-    { name: "an open, then New chat", page: atAgent, tap: (page) => { page.stack.openChat("other"); page.setSelected(undefined); page.setSelected("new") }, selected: "new" },
+    { name: "New session whose creation fails", page: atAgent, tap: (page) => page.setSelected(undefined), selected: undefined },
+    { name: "an open, then New session", page: atAgent, tap: (page) => { page.stack.openChat("other"); page.setSelected(undefined); page.setSelected("new") }, selected: "new" },
     { name: "an open, then an open of the shown member", page: atAgent, tap: (page) => { page.stack.openChat("other"); page.stack.openChat("member") }, selected: "member" },
     { name: "an open, then a reading that names the agent's session", page: atUnknownAgent, tap: (page) => { page.stack.openChat("other"); page.learn("member") }, selected: "other" },
   ]

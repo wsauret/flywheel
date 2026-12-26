@@ -161,7 +161,8 @@ function sessionStats(session: SessionCatalogRow, width: number): string {
   const parts: string[] = []
   parts.push(formatDuration(session.durationMs))
   const cost = formatCostSplit(session.totalCost, session.totalBilledCost)
-  if (cost) parts.push(`${cost}${session.priceUnavailable ? " · price unavailable" : ""}`)
+  if (cost) parts.push(cost)
+  if (session.priceUnavailable) parts.push("price unavailable")
   parts.push(`${formatTokens(session.totalTokens)} tokens`, `${formatContextPercent(session.contextPercent)} ctx`)
   const totals = parts.join(" · ")
   if (!session.totalsUpdating) return totals

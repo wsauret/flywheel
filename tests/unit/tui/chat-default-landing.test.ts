@@ -20,7 +20,7 @@ import { testCommandContext } from "../../helpers/command-context.js"
 import { recordedDispatch, runtimeDispatch } from "../../helpers/runtime-dispatch.js"
 
 const BG_COMMAND = { id: "bg", title: "Background work", description: "Manage background commands", aliases: ["tasks"], opens: "background" } as const
-const FORK_COMMAND = { id: "fork", title: "Fork conversation", description: "Fork the active conversation into a new chat", aliases: [] } as const
+const FORK_COMMAND = { id: "fork", title: "Fork session", description: "Fork this session into a new one", aliases: [] } as const
 const REFLECT_COMMAND = { id: "learn", title: "Learn", description: "Run review", aliases: [] } as const
 interface HarnessOverrides {
   showToast?: ShellServices["showToast"]
@@ -324,7 +324,7 @@ describe("runtime-published kernel commands", () => {
 
   it("names no session for fork outside a chat and shows the runtime's warning", async () => {
     const showToast = mock(() => {})
-    const dispatch = mock(async () => ({ kind: "warning" as const, message: "No active chat session" }))
+    const dispatch = mock(async () => ({ kind: "warning" as const, message: "No active session" }))
     const { deps, handleComposerSubmit } = createHarness({
       showToast,
       invoke: dispatch,
@@ -337,7 +337,7 @@ describe("runtime-published kernel commands", () => {
 
     expect(dispatch).toHaveBeenCalledWith({ type: "command.invoke", id: "fork", revision: 1 })
     expect(deps.focusSession).not.toHaveBeenCalled()
-    expect(showToast).toHaveBeenCalledWith({ message: "No active chat session", variant: "warning" })
+    expect(showToast).toHaveBeenCalledWith({ message: "No active session", variant: "warning" })
   })
 })
 

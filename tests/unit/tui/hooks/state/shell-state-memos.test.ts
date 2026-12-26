@@ -47,9 +47,9 @@ describe("Shell state derived memos", () => {
       try {
         const sessionStore = createSessionStore(runtime, runtime.runSync(EventReaderService))
         const { signals } = buildShellState(sessionStore)
-        attachChat(sessionStore, "kept", createMockChatRunner("kept"), "New Chat")
+        attachChat(sessionStore, "kept", createMockChatRunner("kept"), "New session")
         attachChat(sessionStore, "prior", createMockChatRunner("prior"), "Prior chat")
-        attachChat(sessionStore, "startup", createMockChatRunner("startup"), "New Chat")
+        attachChat(sessionStore, "startup", createMockChatRunner("startup"), "New session")
         signals.setForegroundId("startup")
         await waitForAssertion(() => expect(signals.sessionCatalogRows().length).toBe(3))
 
@@ -83,7 +83,7 @@ describe("Shell state derived memos", () => {
   it("keeps each chat whose discard waits on the runtime out of the Sessions list until its answer, and drops a confirmed removal before its removal patch", async () => {
     const sequencer = createRuntimeUiPatchSequencer()
     const listeners = new Set<(event: FrontendEvent) => void>()
-    const rows = [catalogRow("blank", "New Chat"), catalogRow("pong", "Pong"), catalogRow("spare", "New Chat")]
+    const rows = [catalogRow("blank", "New session"), catalogRow("pong", "Pong"), catalogRow("spare", "New session")]
     const query = runtimeQuery({ snapshot: async () => snapshotResult(rows, sequencer.snapshotPosition({ kind: "workspace", domains: ["session"] })) })
     const subscribe = (listener: (event: FrontendEvent) => void) => {
       listeners.add(listener)

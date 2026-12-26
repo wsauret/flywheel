@@ -57,7 +57,7 @@ type ModelRequest = ReturnType<typeof decodeRequest>
 function answer(request: ModelRequest, script: readonly Exchange[]): Turn {
   const everything = JSON.stringify(request.input)
   if (request.instructions?.includes("Write a title for a work session") || everything.includes("Write a title for a work session")) {
-    const { title, short = title } = script.find(({ message }) => everything.includes(message)) ?? { title: "New chat" }
+    const { title, short = title } = script.find(({ message }) => everything.includes(message)) ?? { title: "New session" }
     return { say: `TITLE: ${title}\nSHORT: ${short}` }
   }
   let results = 0

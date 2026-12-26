@@ -32,11 +32,11 @@ describe("root CLI args", () => {
       expect(await rootCliAction(args)).toEqual({ kind: "error", message: "--session requires a value" })
     }
     for (const id of ["abc123", "abc123def45g", "abc123def4567"]) {
-      expect(await rootCliAction(["--session", id])).toEqual({ kind: "error", message: "--session requires a full 12-digit hexadecimal chat ID" })
+      expect(await rootCliAction(["--session", id])).toEqual({ kind: "error", message: "--session requires a full 12-digit hexadecimal session ID" })
     }
     for (const flag of ["--session", "--session-id"]) {
       expect(await rootCliAction(["--session=abc123def456", flag, "abc123def456"]))
-        .toEqual({ kind: "error", message: "Give only one chat ID with --session-id or --session" })
+        .toEqual({ kind: "error", message: "Give only one session ID with --session-id or --session" })
     }
   })
   test("handles informational flags before runtime startup", async () => {
@@ -140,7 +140,7 @@ describe("root CLI args", () => {
   test("rejects deadlines and JSONL outside direct headless tasks", async () => {
     expect(await rootCliAction(["--headless", "--deadline-seconds=30"])).toEqual({
       kind: "error",
-      message: "--deadline-seconds is only valid with --task; chat settings use protocol mutations",
+      message: "--deadline-seconds is only valid with --task; session settings use protocol mutations",
     })
     expect(await rootCliAction(["--deadline-seconds", "30"])).toEqual({ kind: "error", message: "Unknown option: --deadline-seconds" })
     for (const args of [["--jsonl"], ["--headless", "--jsonl"], ["--headless", "--acp", "--jsonl"]]) {
@@ -182,9 +182,9 @@ describe("root CLI args", () => {
     expect(usage).toContain("  events evidence --session <id>  Read durable execution evidence as JSON.")
     expect(usage).toContain("  headless snapshot-auth --auth-profile <profile> --output <absolute-path>\n                            Export one auth profile")
     expect(usage).toContain("  --deadline-seconds <n>  Positive finite deadline in seconds for --task.")
-    expect(usage).toContain("  --disable-tool <name>\n                   Disable one active first-party tool for a headless chat or\n                   direct task.")
+    expect(usage).toContain("  --disable-tool <name>\n                   Disable one active first-party tool for a headless session or\n                   direct task.")
     // A headless form wraps between bracketed groups, never inside one.
-    expect(usage).toContain("                   flywheel --headless [--acp] [--unattended]\n                     [--disable-tool <name>]... [--auth-profile <profile>]\n                     [--auth-snapshot <absolute-path>] (Agent Client Protocol v1\n                     Chat)")
+    expect(usage).toContain("                   flywheel --headless [--acp] [--unattended]\n                     [--disable-tool <name>]... [--auth-profile <profile>]\n                     [--auth-snapshot <absolute-path>] (Session over Agent\n                     Client Protocol v1)")
     // Module nouns list from the catalog, one row per verb, in the kernel row layout.
     expect(usage).toContain("  skills why <name>         Trace a skill's loads and writes to sessions and\n                            requests.")
     expect(usage).toContain("  workflow verify <file>    Verify a workflow file compiles and is sound. With\n                            --workflow <id>, replay a workflow read-only.")

@@ -62,7 +62,7 @@ const MODELS = [
 export const CHAT = { kind: "role", roleId: "chat" } as const
 
 /** The description the runtime's command catalog gives the compact command. */
-export const COMPACT_DESCRIPTION = "Compact the conversation context"
+export const COMPACT_DESCRIPTION = "Compact the context of this session"
 
 /** The model and effort of the session's chat seat. */
 interface Seat {
@@ -203,8 +203,8 @@ export function acpFixture(onTurn: (turn: { readonly command: FrontendMutation; 
       roleSnapshot: async ({ sessionIds }) => ({ snapshotPosition: 0, views: sessionIds.map((sessionId) => ({ sessionId, view: { assignments: { chat: seat }, serving: { slot: CHAT, selection: seat } } })) }),
       moduleSnapshot: async () => ({ snapshotPosition: 0, capabilities: modulesView() }),
       commandCatalog: async () => ({ snapshotPosition: 0, revision: 1, offCommands: [], builtInCommands: [
-        { id: "new", title: "New chat", description: "Start a new chat session", aliases: [], opens: "new-chat" },
-        { id: "compact", title: "Compact conversation", description: COMPACT_DESCRIPTION, aliases: [] },
+        { id: "new", title: "New chat", description: "Start a new session", aliases: [], opens: "new-chat" },
+        { id: "compact", title: "Compact session", description: COMPACT_DESCRIPTION, aliases: [] },
       ] }),
     }),
     dispatch: recordedDispatch((command) => { calls.push(command) }, runtimeDispatch({

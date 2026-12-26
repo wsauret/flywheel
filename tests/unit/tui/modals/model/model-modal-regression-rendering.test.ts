@@ -152,10 +152,10 @@ test("catalog publication keeps model renderables and the top visible model afte
     const targets: string[] = [];
     setState((previous) => ({
       ...previous, view: { kind: "assignments" }, query: "", cursor: 1,
-      scopeChoices: ["This chat", "New chats", "Both"].map((label) => ({
-        label, selected: label === "This chat", select: () => { targets.push(label); },
+      scopeChoices: ["This session", "New sessions", "Both"].map((label) => ({
+        label, selected: label === "This session", select: () => { targets.push(label); },
       })),
-      assignmentItems: [{ kind: "available", depth: 0, target: "This chat: Work" }, { kind: "assignment", row: fakeRow("reviewer", "Reviewer"), depth: 0, disclosure: { id: "reviewer", interaction: "primary-and-disclosure", expanded: true } }],
+      assignmentItems: [{ kind: "available", depth: 0, target: "This session: Work" }, { kind: "assignment", row: fakeRow("reviewer", "Reviewer"), depth: 0, disclosure: { id: "reviewer", interaction: "primary-and-disclosure", expanded: true } }],
     }));
     await result.renderOnce();
     const assignmentFrame = result.captureCharFrame();
@@ -276,7 +276,7 @@ test.each([100, 60, 40])("the Fast line shows only for a model that offers Fast 
     const many = Array.from({ length: 20 }, (_, index) => ({ ...options[2]!, model: `priced-${index}`, label: `priced-${index}` }));
     await frame({ modelOptions: many, cursor: 0, scopeToggleAvailable: true });
     const short = await frame({});
-    for (const shown of ["Effort: build", "This chat only.", "> priced-0", "› Fast off", "$4 / 1M", "Providers:", "tab fast", "ctrl+g scope", "esc close", "╰──"]) expect(short).toContain(shown);
+    for (const shown of ["Effort: build", "This session only.", "> priced-0", "› Fast off", "$4 / 1M", "Providers:", "tab fast", "ctrl+g scope", "esc close", "╰──"]) expect(short).toContain(shown);
     if (width === 100) expect(short).toContain("faster at $8 in, $50 out");
   } finally { result.renderer.destroy(); }
 });

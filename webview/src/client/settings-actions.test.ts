@@ -116,13 +116,13 @@ test("a Fast switch saves the speed alone, expects the entry in force, and waits
     ...fakeConnection([]),
     query: runtimeQuery({
       effortOptions: async () => [{ slot, effort: "high", label: "High", selectable: true }],
-      modelAssignments: async () => [{ slot, label: "Chat", ...entry, modelSource: "explicit", matchesInheritedPair: false, configured: { kind: "value", value: entry } }],
+      modelAssignments: async () => [{ slot, label: "Main agent", ...entry, modelSource: "explicit", matchesInheritedPair: false, configured: { kind: "value", value: entry } }],
     }),
     dispatch: runtimeDispatch({ "model.save_effort": async (request) => {
       saves.push(request)
       if (saves.length === 1) await running.promise
       entry = { model: "one", effort: "high", ...(request.speed === "fast" ? { speed: "fast" } : {}) }
-      return { label: "Chat" }
+      return { label: "Main agent" }
     } }),
   }
   const seat = { ...nordSettings, seatModel: "one", seatSessionId: "chat" }

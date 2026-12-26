@@ -15,7 +15,7 @@ export function closeChatSurface(deps: {
     const agent = deps.agentInView()
     if (agent !== undefined) { deps.showToast({ message: chatOnlyCommandNotice("close", agent), variant: "warning" }); return }
     const sessionId = deps.chatInFront()
-    if (sessionId === undefined) { deps.showToast({ message: "No active chat session", variant: "warning" }); return }
+    if (sessionId === undefined) { deps.showToast({ message: "No active session", variant: "warning" }); return }
     await deps.closeChat(sessionId)
   }
 }

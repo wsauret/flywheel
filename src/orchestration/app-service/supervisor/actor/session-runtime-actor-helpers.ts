@@ -114,7 +114,7 @@ export function observeSessionDispatch(sessionId: string, command: string, start
 }
 
 export function unsavedMessageReason(cause: string): string {
-  return `Chat message could not be saved: ${cause}`
+  return `The message could not be saved: ${cause}`
 }
 
 /** The outcome of a send the runner took. Its save runs outside the actor's
@@ -125,7 +125,7 @@ export function runnerSendOutcome(sessionId: string, input: ChatInputLike, sent:
   return sent.then(
     (result): SendChatOutcome => result === "accepted" ? { ok: true }
       : result === "recorded" ? { ok: true, confirmedSubmissionIds: normalizeChatInput(input).submissionIds ?? [] }
-        : { ok: false, reason: `Chat session ${sessionId} could not accept the message` },
+        : { ok: false, reason: `Session ${sessionId} could not accept the message` },
     (error: unknown): SendChatOutcome => {
       const message = errorMessage(error)
       log.warn("chat message not saved", { sessionId, error: message })

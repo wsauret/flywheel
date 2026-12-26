@@ -22,7 +22,7 @@ const STOP_TITLE_LIMIT = 120
  *  the outcome always shows. */
 export function stopNoticeLine(stopped: Pick<StoppedChat, "ending">, title: string | undefined): string {
   const what = stopped.ending.kind === "completed" ? "finished" : "stopped on an error"
-  const chat = (title || "A chat").replace(/\s+/g, " ").trim()
+  const chat = (title || "A session").replace(/\s+/g, " ").trim()
   return `${chat.length > STOP_TITLE_LIMIT ? `${chat.slice(0, STOP_TITLE_LIMIT - 1)}…` : chat} ${what}`
 }
 

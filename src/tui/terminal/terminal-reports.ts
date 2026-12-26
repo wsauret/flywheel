@@ -49,7 +49,7 @@ function statusPairs(state: string, message?: string): string {
  *  one line with no control character, which the protocol requires, and no
  *  secret, as a page shows it. */
 function chatName(title: string | undefined): string {
-  const name = redactSecrets(title || "A chat").replace(/[\p{Cc}\s]+/gu, " ").trim()
+  const name = redactSecrets(title || "A session").replace(/[\p{Cc}\s]+/gu, " ").trim()
   return name.length > STATUS_TITLE_LIMIT ? `${name.slice(0, STATUS_TITLE_LIMIT - 1)}…` : name
 }
 
@@ -104,7 +104,7 @@ export function createTerminalReports(deps: {
     const first = needsYou.rows[0]
     if (first !== undefined) {
       const state = first.kind === "question" ? "blocked:kind=question" : first.stopped.ending.kind === "completed" ? "done" : "error"
-      if (needsYou.count > 1) return statusPairs(state, `${needsYou.count} chats need you`)
+      if (needsYou.count > 1) return statusPairs(state, `${needsYou.count} sessions need you`)
       const row = deps.row(first.sessionId)
       const name = chatName(row && effectiveSessionShortTitle(row.title, row.shortTitle))
       return statusPairs(state, `${name} ${first.kind === "question" ? "asks a question" : state === "done" ? "finished" : "failed"}`)
@@ -112,7 +112,7 @@ export function createTerminalReports(deps: {
     const busy = deps.tabs().filter((tab) => tab.isBusy)
     const only = busy.length === 1 ? busy[0] : undefined
     if (only !== undefined) return statusPairs("working", `${chatName(only.title)} is working`)
-    if (busy.length > 1) return statusPairs("working", `${busy.length} chats working`)
+    if (busy.length > 1) return statusPairs("working", `${busy.length} sessions working`)
     return statusPairs("idle")
   })
   let cleared = false

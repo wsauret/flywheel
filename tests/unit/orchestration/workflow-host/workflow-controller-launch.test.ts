@@ -315,7 +315,7 @@ describe("WorkflowController", () => {
         type, version, actor, payload, timestamp, aggregateId: "workflow:historical", sessionId: "historical",
       })))
       const controller = createWorkflowController(deps)
-      const finished = "This workflow completed and is read-only. Continue in its parent chat."
+      const finished = "This workflow completed and is read-only. Continue in its parent session."
       await expect(controller.resumeWorkflow("historical")).resolves.toEqual({ kind: "terminal", message: finished })
       await expect(controller.sendWorkflow("historical", "continue here")).resolves.toEqual({ kind: "resume_failed", sessionId: "historical", message: finished })
     })
@@ -368,12 +368,12 @@ describe("WorkflowController", () => {
 
       await expect(controller.resumeWorkflow(result.workflowId)).resolves.toEqual({
         kind: "terminal",
-        message: "This workflow completed and is read-only. Continue in its parent chat.",
+        message: "This workflow completed and is read-only. Continue in its parent session.",
       })
       await expect(controller.sendWorkflow(result.workflowId, "continue here")).resolves.toEqual({
         kind: "resume_failed",
         sessionId: result.workflowId,
-        message: "This workflow completed and is read-only. Continue in its parent chat.",
+        message: "This workflow completed and is read-only. Continue in its parent session.",
       })
     })
 

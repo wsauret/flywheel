@@ -334,9 +334,9 @@ describe("view state opening", () => {
   })
 
   test("a destination that failed says why even while a message sent to it waits", () => {
-    const opening = { awaitsDetail: true, failure: "Flywheel could not open this session: the read timed out" } as const
+    const opening = { awaitsDetail: true, failure: "Flywheel could not open it: the read timed out" } as const
     const waiting = { id: "local-1", input: { text: "focus on tests" }, timestamp: 0, delivery: { kind: "accepted", position: 0 } } as const
-    const failed = { ...waiting, delivery: { kind: "failed", error: "Flywheel could not open this session" } } as const
+    const failed = { ...waiting, delivery: { kind: "failed", error: "Flywheel could not open it" } } as const
     assert.deepEqual(buildViewState(session({ sessionId: "child", opening, localSubmissions: [waiting] })).opening, { failure: opening.failure })
     // Entries that failed say why themselves, so they stay in view instead.
     assert.equal(buildViewState(session({ sessionId: "child", opening, localSubmissions: [failed] })).opening, undefined)

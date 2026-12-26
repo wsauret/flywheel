@@ -28,7 +28,7 @@ describe("Computer use", () => {
       setting: { label: "Computer use", topic: "Tools & permissions", control: "binary" },
     })
     const description = installed?.setting?.description
-    for (const disclosure of ["across projects", "unmasked screenshots", "model providers", "Chat history"]) expect(description).toContain(disclosure)
+    for (const disclosure of ["across projects", "unmasked screenshots", "model providers", "Session history"]) expect(description).toContain(disclosure)
     expect(row('disabled_modules = ["computer-use"]')?.effective).toBe(false)
     expect(MODULE_PRESETS.full.moduleIds).toContain("computer-use")
     expect(MODULE_PRESETS.minimal.moduleIds).not.toContain("computer-use")

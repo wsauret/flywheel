@@ -25,6 +25,6 @@ test("an open chat reads open until a turn runs in it", () => {
   assert.deepEqual(sessionChoices(ROWS, "all").map(({ id, description }) => [id, description]), [["idle", "open"], ["busy", "working"], ["closed", "closed"]])
 })
 
-test("Close chat offers only the chats that are still open", () => {
+test("Close session offers only the sessions that are still open", () => {
   assert.deepEqual(sessionChoices(ROWS, "open").map(({ id }) => id), ["idle", "busy"])
 })

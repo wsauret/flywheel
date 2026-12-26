@@ -306,7 +306,7 @@ export function createScreenStack(
     else standOnList()
   }
   if (selection !== undefined) {
-    // A selection with no session (New chat, or nothing left to open) has
+    // A selection with no session (New session, or nothing left to open) has
     // moved only when one was selected before: a page mounts before its
     // selection.
     createEffect(on(selection.selectedSessionId, (sessionId, previous) => {

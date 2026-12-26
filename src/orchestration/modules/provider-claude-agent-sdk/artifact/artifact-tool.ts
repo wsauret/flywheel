@@ -238,8 +238,8 @@ async function publish(deps: ArtifactToolDeps, input: RuntimeToolInput, context:
   trace.newerVersion = true;
   return failure([
     outcome.known === undefined
-      ? `Nothing was published: this chat has not published or read the live version ${outcome.live} of ${target} (for example, Flywheel restarted since its last publish).`
-      : `Nothing was published: ${target} has a newer version ${outcome.live} that this chat did not publish, so publishing would replace it.`,
+      ? `Nothing was published: this session has not published or read the live version ${outcome.live} of ${target} (for example, Flywheel restarted since its last publish).`
+      : `Nothing was published: ${target} has a newer version ${outcome.live} that this session did not publish, so publishing would replace it.`,
     `That version's page is saved at ${outcome.livePath}. Merge the changes in it that you want to keep into ${pagePath}, tell the person what changed in that version, and publish again: the next publish replaces version ${outcome.live}.`,
   ].join("\n"));
 }
@@ -329,8 +329,8 @@ function watchEndNotice(meta: BackgroundWorkMeta, url: string, outcome: WatchOut
   return formatRuntimeNotification({
     tag: WATCH_ENDED_TAG,
     handling: byItself
-      ? "The comment watch of this artifact ended by itself and wakes this chat no more. Tell the person that comment watching stopped, and offer to start it again with the artifact tool's watch action."
-      : "The comment watch of this artifact ended and wakes this chat no more. Start it again with the artifact tool's watch action when the person still iterates on the page.",
+      ? "The comment watch of this artifact ended by itself and wakes this session no more. Tell the person that comment watching stopped, and offer to start it again with the artifact tool's watch action."
+      : "The comment watch of this artifact ended and wakes this session no more. Start it again with the artifact tool's watch action when the person still iterates on the page.",
     fields: [["process_id", meta.id], ["description", meta.description], [WATCH_SUMMARY_ELEMENT, WATCH_SUMMARY], ["summary", endings[outcome.end]], ["url", url], ["polls", String(outcome.polls)]],
   });
 }
@@ -391,7 +391,7 @@ function startWatch(deps: ArtifactToolDeps, url: string, context: ToolContext): 
     done.resolve({ status: outcome.end === "failures" ? "failed" : "completed", content: watchEndNotice(meta, url, outcome, stoppedBy) });
   });
   return {
-    content: `Watching the comments of ${url} as process ${processId}: a read every ${WATCH_POLL_MS / 60_000} minutes for up to ${WATCH_DEADLINE_MS / 3_600_000} hours, and a new viewer comment wakes this chat. End the turn so a wake can arrive; a pending question to the person holds the wakes back. Stop it with watch on false, or with process stop.`,
+    content: `Watching the comments of ${url} as process ${processId}: a read every ${WATCH_POLL_MS / 60_000} minutes for up to ${WATCH_DEADLINE_MS / 3_600_000} hours, and a new viewer comment wakes this session. End the turn so a wake can arrive; a pending question to the person holds the wakes back. Stop it with watch on false, or with process stop.`,
     outcome: "ok",
   };
 }

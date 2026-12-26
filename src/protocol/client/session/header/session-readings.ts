@@ -55,7 +55,7 @@ const nothing = (reason: string, placeholder: string): HeaderReadingValue => ({ 
 
 /** The web header names the project and the branch beside the chat's title
  *  (PI-INTERACTION-084), so their readings never show there, not even as a placeholder. */
-const BESIDE_THE_TITLE: HeaderReadingValue = { parts: [], words: "beside the chat title, when there is room" }
+const BESIDE_THE_TITLE: HeaderReadingValue = { parts: [], words: "beside the session title, when there is room" }
 
 const plain = (text: string) => ({ parts: [{ text }], words: text })
 
@@ -82,19 +82,23 @@ interface CostAmount {
   readonly label: string
   /** Stands before an amount that is zero or unknown. */
   readonly mark: "" | "~"
-  /** Empty for zero. */
-  readonly text: (statistics: HeaderStatistics) => string
+  readonly usd: (statistics: HeaderStatistics) => number
+  /** Stands before an amount that shows: "~" when part of it is an estimate. */
+  readonly estimate: (statistics: HeaderStatistics) => "" | "~"
 }
 
-const MONEY_SPENT: CostAmount = { label: "Money spent", mark: "", text: ({ billedCost }) => formatCost(billedCost) }
-const SUBSCRIPTION_VALUE: CostAmount = {
-  label: "Subscription value", mark: "~",
-  text: ({ cost, billedCost }) => { const value = formatCost(cost - billedCost); return value && `~${value}` },
-}
+const MONEY_SPENT: CostAmount = { label: "Money spent", mark: "", usd: ({ billedCost }) => billedCost, estimate: () => "" }
+const SUBSCRIPTION_VALUE: CostAmount = { label: "Subscription value", mark: "~", usd: ({ cost, billedCost }) => cost - billedCost, estimate: () => "~" }
 /** An estimate only when part of it is one, so real money alone reads without a mark. */
 const TOTAL_VALUE: CostAmount = {
-  label: "Total value", mark: "",
-  text: (statistics) => `${SUBSCRIPTION_VALUE.text(statistics) && "~"}${formatCost(statistics.cost)}`,
+  label: "Total value", mark: "", usd: ({ cost }) => cost,
+  estimate: (statistics) => SUBSCRIPTION_VALUE.usd(statistics) > 0 ? "~" : "",
+}
+
+/** Empty for an amount that rounds to no cent. */
+function costText(cost: CostAmount, statistics: HeaderStatistics): string {
+  const value = formatCost(cost.usd(statistics))
+  return value && `${cost.estimate(statistics)}${value}`
 }
 
 const zeroText = ({ mark }: CostAmount) => `${mark}$0.00`
@@ -106,12 +110,12 @@ export interface TotalValueCopy {
 }
 
 /** The breakdown behind the total value reading, shared by the terminal and
- *  the web client. Null while the amounts are unknown and when nothing was used. */
+ *  the web client. Null while the amounts are unknown and when the total rounds to no cent. */
 export function totalValueCopy(statistics: HeaderStatistics | undefined): TotalValueCopy | null {
-  if (statistics === undefined || statistics.loading || TOTAL_VALUE.text(statistics) === "") return null
+  if (statistics === undefined || statistics.loading || costText(TOTAL_VALUE, statistics) === "") return null
   return {
     title: TOTAL_VALUE.label,
-    amounts: [MONEY_SPENT, SUBSCRIPTION_VALUE].map((cost) => ({ label: cost.label, amount: cost.text(statistics) || zeroText(cost) })),
+    amounts: [MONEY_SPENT, SUBSCRIPTION_VALUE].map((cost) => ({ label: cost.label, amount: costText(cost, statistics) || zeroText(cost) })),
     notes: [
       "Subscription value is what that usage would cost at API prices.",
       ...(statistics.priceUnavailable ? ["Some usage has no known price, so the real total can be higher."] : []),
@@ -128,8 +132,8 @@ function costValue(statistics: HeaderStatistics | undefined, cost: CostAmount, n
   const opens = action === undefined ? {} : { action }
   if (statistics.loading) return { ...nothing(LOADING, unknown), state: LOADING, ...opens }
   const { priceUnavailable, updating } = statistics
-  const text = cost.text(statistics)
-  const reading = text ? plain(text) : nothing(none, priceUnavailable ? unknown : zeroText(cost))
+  const text = costText(cost, statistics)
+  const reading = text ? plain(text) : nothing(cost.usd(statistics) > 0 ? "less than a cent" : none, priceUnavailable ? unknown : zeroText(cost))
   const priced: HeaderReadingValue = priceUnavailable
     // Without a price, no amount does not mean that nothing was spent.
     ? { ...reading, words: text ? `${text}, ${PRICE_UNAVAILABLE}` : PRICE_UNAVAILABLE, remarks: [PRICE_UNAVAILABLE] }

@@ -134,7 +134,7 @@ test("nested child selection retains its root runner and sends every message as 
   // A link to a session the runtime no longer has opens a pane that says so.
   await session.select("cold-subagent")
   assert.equal(session.sessionId, "cold-subagent")
-  assert.equal(session.opening?.failure, "Flywheel could not find this session.")
+  assert.equal(session.opening?.failure, "Flywheel could not find it.")
   session.dispose()
 })
 

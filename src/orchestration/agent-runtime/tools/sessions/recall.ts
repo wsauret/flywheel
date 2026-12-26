@@ -74,7 +74,7 @@ async function executeRecallTool(recall: RecallPort, input: RuntimeToolInput, si
 
 function recallText(parsed: ParsedRecallInput, result: RecallResult): ToolResult {
   if (result.chats !== undefined) return { content: listRecallResult(parsed, result), outcome: "ok" };
-  const conversation = result.conversation ? `Chat session:${result.conversation.sessionId}${result.conversation.title ? ` "${result.conversation.title}"` : ""}\n\n` : "";
+  const conversation = result.conversation ? `From session:${result.conversation.sessionId}${result.conversation.title ? ` "${result.conversation.title}"` : ""}\n\n` : "";
   const query = parsed.query?.trim();
   if (query) return searchRecallResult(parsed, query, result, conversation);
   if (parsed.from !== undefined || parsed.expand.length > 0) return readRecallResult(parsed, result, conversation);
@@ -154,7 +154,7 @@ function isRecallRole(value: unknown): value is RecallRole {
 
 function readRecallResult(parsed: ParsedRecallInput, result: RecallResult, conversation: string): ToolResult {
   if (result.invalidExpand && result.invalidExpand.length > 0) {
-    const where = conversation ? "that chat's active branch" : parsed.scope === "all" ? "this conversation" : "active lineage";
+    const where = conversation ? "that session's active branch" : parsed.scope === "all" ? "this session" : "active lineage";
     return { content: `Cannot ${parsed.from === undefined ? "expand" : "read from"} references outside ${where}: ${result.invalidExpand.join(", ")}`, outcome: "ok" };
   }
   const next = result.nextIndex === undefined ? "" : `\n--- More follows: use from:${result.nextIndex}${conversation ? " with the same conversation" : ""} ---`;
@@ -187,8 +187,8 @@ function listRecallResult(parsed: ParsedRecallInput, result: RecallResult): stri
   const chats = result.chats ?? [];
   const first = (parsed.page - 1) * RECALL_LIST_PAGE_SIZE;
   const header = result.totalChats !== undefined
-    ? `Root chats ${chats.length === 0 ? 0 : first + 1}-${first + chats.length} of ${result.totalChats}, newest first:`
-    : `Root chats matching "${parsed.query?.trim() ?? ""}", best first (page ${parsed.page}):`;
+    ? `Sessions ${chats.length === 0 ? 0 : first + 1}-${first + chats.length} of ${result.totalChats}, newest first:`
+    : `Sessions matching "${parsed.query?.trim() ?? ""}", best first (page ${parsed.page}):`;
   const more = result.hasMore === true || (result.totalChats !== undefined && first + chats.length < result.totalChats);
-  return formatRecallChats(chats, header) + (more ? `\n--- Use page:${parsed.page + 1} for more chats ---` : "");
+  return formatRecallChats(chats, header) + (more ? `\n--- Use page:${parsed.page + 1} for more sessions ---` : "");
 }

@@ -22,18 +22,18 @@ Running flywheel with no arguments starts the interactive TUI. An explicit --pro
 | `-v, --version` | Print the Flywheel version and exit. |
 | `--project-root <dir>` | Directory that owns durable project state. Overrides FLYWHEEL_PROJECT_ROOT, established .flywheel discovery, and interactive or silent fallback selection. |
 | `--remote` | Choose a project on a machine this terminal is paired with, and open it through the relay. Set up a machine with 'flywheel remote machines setup'. |
-| `--session-id <id>, --session <id>` | Open an existing chat as the first terminal tab. Use the full 12-digit hexadecimal ID from 'flywheel sessions list' or /status. In the terminal, press Ctrl+S, select a chat, then press Ctrl+Y to copy its ID. Opening a chat does not resume paused work. If the selected project has no matching chat, Flywheel exits with status 1 without creating one. Not for --headless. |
+| `--session-id <id>, --session <id>` | Open an existing session as the first terminal tab. Use the full 12-digit hexadecimal ID from 'flywheel sessions list' or /status. In the terminal, press Ctrl+S, select a session, then press Ctrl+Y to copy its ID. Opening a session does not resume paused work. If the selected project has no matching session, Flywheel exits with status 1 without creating one. Not for --headless. |
 | `--print-logs` | Mirror structured logs to stderr. While the TUI draws on the terminal, only a redirected stderr gets them. |
-| `--headless` | Run without the TUI for CI/automation: `flywheel --headless [--acp] [--unattended] [--disable-tool <name>]... [--auth-profile <profile>] [--auth-snapshot <absolute-path>]` (Agent Client Protocol v1 Chat) or `flywheel --headless --task <text> [--system-prompt <text>] [--model <id\|tier>] [--effort <level>] [--disable-tool <name>]... [--auth-profile <profile>] [--auth-snapshot <absolute-path>] [--deadline-seconds <seconds>] [--jsonl]` (Direct Task) |
+| `--headless` | Run without the TUI for CI/automation: `flywheel --headless [--acp] [--unattended] [--disable-tool <name>]... [--auth-profile <profile>] [--auth-snapshot <absolute-path>]` (Session over Agent Client Protocol v1) or `flywheel --headless --task <text> [--system-prompt <text>] [--model <id\|tier>] [--effort <level>] [--disable-tool <name>]... [--auth-profile <profile>] [--auth-snapshot <absolute-path>] [--deadline-seconds <seconds>] [--jsonl]` (Direct Task) |
 | `--task <text>` | Run one direct headless task through the shared production runner. |
 | `--deadline-seconds <n>` | Positive finite deadline in seconds for --task. |
 | `--system-prompt <text>` | Replace the full direct-task system prompt. The override is recorded in session request-audit history and is not secret input. |
-| `--model <id>` | Run a direct headless task on this model instead of the configured chat role. |
+| `--model <id>` | Run a direct headless task on this model instead of the model of the Main agent role. |
 | `--effort <level>` | Reasoning effort for --model. |
-| `--disable-tool <name>` | Disable one active first-party tool for a headless chat or direct task. |
-| `--auth-profile <profile>` | Select the auth profile for a headless chat or direct task. |
-| `--acp` | Optional: headless chat always speaks Agent Client Protocol version 1 on standard input and output. |
-| `--unattended` | Run one unattended headless chat prompt. Omit publication and communication guidance. Omit ask_user and skills that need a person. Do not wait for a spent usage limit. |
+| `--disable-tool <name>` | Disable one active first-party tool for a headless session or direct task. |
+| `--auth-profile <profile>` | Select the auth profile for a headless session or direct task. |
+| `--acp` | Optional: a headless session always speaks Agent Client Protocol version 1 on standard input and output. |
+| `--unattended` | Run one prompt in an unattended headless session. Omit publication and communication guidance. Omit ask_user and skills that need a person. Do not wait for a spent usage limit. |
 | `--auth-snapshot <path>` | Consume a matching one-use auth snapshot from a trusted source. |
 | `--jsonl` | With --task, write versioned JSONL progress and terminal records. |
 | `--allow-persistent-processes` | Allow tools to start processes that survive this invocation. |
@@ -98,7 +98,7 @@ Run `flywheel <subcommand> --help` for the details of one subcommand.
 
 | Command | Description |
 | --- | --- |
-| `flywheel sessions list [--json]` | List open and closed chats in this local project with full IDs, groups, last activity times and titles. Use --json for one JSON array. |
+| `flywheel sessions list [--json]` | List open and closed sessions in this local project with full IDs, groups, last activity times and titles. Use --json for one JSON array. |
 
 ### `flywheel events`
 

@@ -6,7 +6,7 @@ import type { AttachedRuntimeClient } from "../../protocol/runtime/app-service-t
 import { createOpenSessionKeeper } from "../../protocol/client/session/open-session-keeper.js"
 import { discardIfTransientForeground } from "../hooks/foreground/background-foreground.js"
 import { createForegroundSwitcher } from "../hooks/foreground/create-foreground-switcher.js"
-import { createSessionCreator } from "../hooks/sessions/create-session-creator.js"
+import { createSessionCreator, type SessionCreationSettlement } from "../hooks/sessions/create-session-creator.js"
 import { createTabCloser } from "../hooks/create-tab-closer.js"
 import { createTabState, type TabInfo } from "../hooks/create-tabs.js"
 import { createSessionActivator } from "../hooks/foreground/session-activation.js"
@@ -71,20 +71,27 @@ export function createShellPlaces(deps: ShellPlacesDeps) {
     tabs, appService: deps.appService, switchForeground, startChat, closeSessionTab, removePendingTab, draftCache, seedSessionCatalogRow: services.seedSessionCatalogRow,
     showToast: services.showToast,
   })
+  /** New session, as a person asks for it. An unused session in front already is one (PI-INTERACTION-012). */
+  async function openNew(): Promise<SessionCreationSettlement | undefined> {
+    const front = signals.foregroundId()
+    if (front === undefined || !isTransientSessionTab(front)) return startChat()
+    deps.composer.handle().persistDraft()
+    return draftCache.hasDraft(front) ? startChat() : undefined
+  }
   async function startNewChat(): Promise<void> {
-    const settlement = await startChat()
-    if (settlement.kind === "foregrounded") {
-      services.showToast({ message: "New chat started", variant: "success" })
+    const settlement = await openNew()
+    if (settlement?.kind === "foregrounded") {
+      services.showToast({ message: "New session started", variant: "success" })
     }
   }
   // /clear serves muscle memory from harnesses where it wipes the session in
   // place. Flywheel sessions are tabs, so it opens a fresh tab like /new and
   // teaches the model once, at the moment the user reached for a reset.
   async function startClearedChat(): Promise<void> {
-    const settlement = await startChat()
-    if (settlement.kind === "foregrounded") {
+    const settlement = await openNew()
+    if (settlement?.kind === "foregrounded") {
       services.showToast({
-        message: `Sessions are tabs: this is a fresh one. Chats with content keep their tabs; unused empty tabs are replaced. ${keymap.chordFor("new")} new, ${keymap.chordFor("tab.close")} close tab.`,
+        message: `Sessions are tabs: this is a fresh one. Sessions with content keep their tabs; unused empty tabs are replaced. ${keymap.chordFor("new")} new, ${keymap.chordFor("tab.close")} close tab.`,
         variant: "info",
         duration: 8000,
       })
@@ -92,7 +99,7 @@ export function createShellPlaces(deps: ShellPlacesDeps) {
   }
   return {
     tabs, openSessionTab, closeSessionTab, reorderTab, activeSessionCount, switchForeground,
-    startChat, startNewChat, startClearedChat, focusSession, recallFailedChat, activateSession, closeTab, closeChat,
+    startChat, openNew, startNewChat, startClearedChat, focusSession, recallFailedChat, activateSession, closeTab, closeChat,
   }
 }
 

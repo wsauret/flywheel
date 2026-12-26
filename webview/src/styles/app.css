@@ -164,7 +164,7 @@
   align-items: center;
   min-width: 0;
 }
-/* The way to the session list and New chat sit inside the name's share. */
+/* The way to the session list and New session sit inside the name's share. */
 .toolbar-fit:has(.toolbar-sessions) { --name-controls: calc(2 * var(--fw-s6)); }
 @container pane (min-width: 40rem) { .toolbar-fit { --name-title: var(--fw-title-min-wide); } }
 /* The name takes what the readings leave. Only a pane too narrow for its least
@@ -331,7 +331,7 @@
 }
 /* A narrow pane has no room beside the title, so the location goes under it. */
 @container pane (max-width: 40rem) {
-  /* On the narrowest pane, New chat goes out of sight before it covers a control. */
+  /* On the narrowest pane, New session goes out of sight before it covers a control. */
   .toolbar-name { overflow-x: clip; overflow-clip-margin: var(--fw-s1); }
   .toolbar-name > .toolbar-sessions {
     display: grid;

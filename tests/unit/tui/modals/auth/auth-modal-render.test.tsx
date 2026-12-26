@@ -147,7 +147,7 @@ describe("AuthModal profile row", () => {
   })
 
   it.each(["default", "environment"] as const)("renders the profile scope and available actions for %s selection", async (source) => {
-    const rows = buildAuthRows([], { id: "default", displayName: "Default", source, availableProfiles: [{ id: "default", displayName: "Default" }, { id: "work", displayName: "Work" }] }, "New chats")
+    const rows = buildAuthRows([], { id: "default", displayName: "Default", source, availableProfiles: [{ id: "default", displayName: "Default" }, { id: "work", displayName: "Work" }] }, "New sessions")
     const result = await testRender(() => createComponent(ThemeProvider, {
       mode: "dark",
       get children() {
@@ -167,7 +167,7 @@ describe("AuthModal profile row", () => {
       const frame = result.captureCharFrame()
       expect(frame).toContain("Profile: Default")
       expect(frame).toContain("1/2")
-      expect(frame).toContain("New chats")
+      expect(frame).toContain("New sessions")
       expect(frame).not.toContain("Enable new models automatically")
       expect(frame).not.toContain("a auto models")
       if (source === "environment") {
@@ -375,7 +375,7 @@ describe("AuthModal provider settings", () => {
 
   it("renders wrapped file attention after the profile row", async () => {
     const path = "/a/very/long/profile/directory/whose/authentication/file/path/is/selectable/auth.json"
-    const rows = buildAuthRows([], { id: "default", displayName: "Default", source: "default", availableProfiles: [{ id: "default", displayName: "Default" }] }, "New chats", false, undefined, { kind: "malformed", path, message: "The authentication file is malformed." })
+    const rows = buildAuthRows([], { id: "default", displayName: "Default", source: "default", availableProfiles: [{ id: "default", displayName: "Default" }] }, "New sessions", false, undefined, { kind: "malformed", path, message: "The authentication file is malformed." })
     const result = await testRender(() => createComponent(ThemeProvider, {
       mode: "dark",
       get children() {

@@ -67,7 +67,7 @@ export function createAutocorrect(options: {
     field.focus({ preventScroll: true })
     twin.remove()
   }
-  // After the current handler: Back to chat edits the draft, then focuses the
+  // After the current handler: Back to session edits the draft, then focuses the
   // field and moves its selection, and the refresh starts from that state.
   // A command also changes the Return key's label, with corrections on or off.
   if (touch) createEffect(on([corrects, options.returnKey], () => queueMicrotask(refresh), { defer: true }))

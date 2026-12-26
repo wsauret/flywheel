@@ -310,7 +310,7 @@ export function eventSearchUsage(): string {
     "  flywheel events search --session <sessionId> --type chat.entries.appended --latest --json",
     "A subagent.completed fact confirms the outcome but can contain only a preview",
     "and hash. handoff.written owns a workflow handoff; chat.entries.appended owns",
-    "a notification already delivered into the parent conversation.",
+    "a notification already delivered into the parent session.",
     "",
     "Examples:",
     "  flywheel events search --session <sessionId> --errors",

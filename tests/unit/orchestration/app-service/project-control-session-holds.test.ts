@@ -22,6 +22,7 @@ function holdingExecutor() {
     "session.activate": async (command) => ({ ok: true, sessionId: command.sessionId }),
     "session.release": async () => ({ ok: true }),
     "session.close": async (command) => ({ ok: true, sessionId: command.sessionId }),
+    "session.discard_transient": async (command) => ({ ok: true, sessionId: command.sessionId, sessionRemoved: true }),
   }))
   // The account asks this executor only for the detail of the sessions it holds, which it does not know.
   executor.client.query = runtimeQuery({ sessionDetail: async () => ({ view: null }) })
@@ -145,7 +146,7 @@ describe("account project control client session holds", () => {
   test("the executor hears one release when the last connection that shows a session lets go, and the chat stays", async () => {
     const executor = holdingExecutor()
     const f = fixture(executor.client)
-    f.metadata.set("chat", durableRow("chat", { label: "New Chat", name: "New Chat" }))
+    f.metadata.set("chat", durableRow("chat", { label: "New session", name: "New session" }))
     const clock = graceClock()
     const client = createProjectControlClient({ ...f.options, ...clock.options })
     const terminal = new Rpc.ServerClient(1)
@@ -173,7 +174,7 @@ describe("account project control client session holds", () => {
     expect(clock.projectHolds()).toBe(0)
 
     // A release never closes, renames, or removes the chat, an empty one included.
-    expect(f.metadata.get("chat")).toMatchObject({ lifecycleState: "active", label: "New Chat" })
+    expect(f.metadata.get("chat")).toMatchObject({ lifecycleState: "active", label: "New session" })
     expect(f.failures).toEqual([])
     await client.close()
     await executor.bus.clear()
@@ -392,6 +393,32 @@ describe("account project control client session holds", () => {
     await client.dispatch({ type: "session.activate", sessionId: "chat" }, returned)
     await settled()
     expect(runnerChanges(executor, "chat")).toEqual(["session.activate", "session.activate", "session.release", "session.activate"])
+    expect(f.failures).toEqual([])
+    await client.close()
+    await executor.bus.clear()
+  })
+
+  test("a chat that a client discards stays while another client shows it or is about to return to it, and the discard follows the client's own activation", async () => {
+    const executor = holdingExecutor()
+    const f = fixture(executor.client)
+    f.metadata.set("chat", durableRow("chat"))
+    const client = createProjectControlClient({ ...f.options, ...graceClock().options })
+    const page = new Rpc.ServerClient(1)
+    const terminal = new Rpc.ServerClient(2)
+    const discard = () => client.dispatch({ type: "session.discard_transient", sessionId: "chat" }, page)
+    const kept = { ok: true, sessionId: "chat", sessionRemoved: false } as const
+    await client.dispatch({ type: "session.activate", sessionId: "chat" }, terminal)
+    await client.dispatch({ type: "session.activate", sessionId: "chat" }, page)
+    expect(await discard()).toEqual(kept)
+    await client.dispatch({ type: "session.release", sessionId: "chat" }, page)
+    client.disconnect(terminal)
+    expect(await discard()).toEqual(kept)
+    expect(runnerChanges(executor, "chat")).not.toContain("session.discard_transient")
+
+    // This page's activation takes over the hold of the connection that ended.
+    void client.dispatch({ type: "session.activate", sessionId: "chat" }, page)
+    expect(await discard()).toEqual({ ...kept, sessionRemoved: true })
+    expect(runnerChanges(executor, "chat").slice(-2)).toEqual(["session.activate", "session.discard_transient"])
     expect(f.failures).toEqual([])
     await client.close()
     await executor.bus.clear()
