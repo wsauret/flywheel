@@ -30,9 +30,9 @@ A phase over a list can cast several independent votes on each item, and no vote
 
 A workflow can repeat a phase over a list until a round finds nothing new, or until its declared number of rounds. Each agent of a later round sees every entry that earlier rounds kept or dropped, so it searches only for new entries. Each round's join drops those earlier entries and names the round that first saw each one. A round in which an agent failed never counts as finding nothing new, because that agent did not search.
 
-## PI-AGENT-003: Chat leads requests through delivery
+## PI-AGENT-003: A session leads requests through delivery
 
-In chat, Flywheel leads a change request through exploration, design, approval, implementation, verification, and review without the user asking for each next part. The design labels the part that the user fixed as Design intent, and that label travels into every checkpoint, brief, and review that later agents read. A delegated implementation returns to chat as a first draft, and a review checks it for drift from the design beside defects. The chat agent that designed the change revises the draft until it realizes the design and nothing beyond it. Expected drift never reaches the user as a question.
+In sessions, Flywheel leads a change request through exploration, design, approval, implementation, verification, and review without the user asking for each next part. The design labels the part that the user fixed as Design intent, and that label travels into every checkpoint, brief, and review that later agents read. A delegated implementation returns to the session as a first draft, and a review checks it for drift from the design beside defects. The main agent that designed the change revises the draft until it realizes the design and nothing beyond it. Expected drift never reaches the user as a question.
 
 ## PI-AGENT-093: Implementation follows the user's intent, not the plan
 
@@ -64,7 +64,7 @@ A design states what a person gets in the likeliest situations that the request 
 
 ## PI-AGENT-096: Uncovered work gets a complete design to approve
 
-When existing user approval does not cover the work, Flywheel presents a complete design with a recommended implementation route, and the user can approve it, revise it, or ask for an Advisor review first. The design marks each part of its Design intent that the agent inferred, and names its riskiest remaining assumption with the observation that would show it wrong. An answer that rejects the approach sends the work back to spiking with the user's guidance before Flywheel presents a new design. Before an implementation route starts, chat settles every open question through evidence or the user's exact decision.
+When existing user approval does not cover the work, Flywheel presents a complete design with a recommended implementation route, and the user can approve it, revise it, or ask for an Advisor review first. The design marks each part of its Design intent that the agent inferred, and names its riskiest remaining assumption with the observation that would show it wrong. An answer that rejects the approach sends the work back to spiking with the user's guidance before Flywheel presents a new design. Before an implementation route starts, Flywheel settles every open question through evidence or the user's exact decision.
 
 ## PI-AGENT-097: An Advisor review approves only an unchanged design
 
@@ -88,7 +88,7 @@ Flywheel verifies each change, including a revised draft, with fresh proof of it
 
 ## PI-AGENT-164: Persistent mode follows the task
 
-Each chat, subagent, and workflow agent starts independently in Auto. In an editable conversation, Persistent reports its choice or sets Auto, On, or Off from the next model request. Neither prompt bar nor web header shows it. On requires deeper verification and material improvements within scope. Off uses ordinary completion. Auto reassesses for interacting requirements, alternatives after failure, sustained monitoring, or weaknesses in open-ended work. Only chats announce the gap in a progress update. Agents respect their assignment, budget, and handoff. The choice never changes model, effort, approvals, or interruption.
+Each session, subagent, and workflow agent starts independently in Auto. In an editable conversation, Persistent reports its choice or sets Auto, On, or Off from the next model request. Neither prompt bar nor web header shows it. On requires deeper verification and material improvements within scope. Off uses ordinary completion. Auto reassesses for interacting requirements, alternatives after failure, sustained monitoring, or weaknesses in open-ended work. Only the main agent announces the gap in a progress update. Agents respect their assignment, budget, and handoff. The choice never changes model, effort, approvals, or interruption.
 
 ## PI-AGENT-102: Exhaustive QA observes every surface in every pass
 
@@ -100,7 +100,7 @@ Flywheel publishes a change without first stopping to ask for review, and the us
 
 ## PI-AGENT-070: A publication report states its deviations, proof, and gaps
 
-The chat's publication reply ends with each design change and its reason, the proof that the change works, and what that proof does not cover. That last part names what the checks and the review did not exercise and the choices the agent made where the design was silent. It also names each finding a reviewer rated P1 or P2 that the agent set aside or downgraded, and why. An agent that cannot say what its checks miss says so and asks the user to review the change. A pull request from Flywheel repeats this in its description.
+The main agent's publication reply ends with each design change and its reason, the proof that the change works, and what that proof does not cover. That last part names what the checks and the review did not exercise and the choices the agent made where the design was silent. It also names each finding a reviewer rated P1 or P2 that the agent set aside or downgraded, and why. An agent that cannot say what its checks miss says so and asks the user to review the change. A pull request from Flywheel repeats this in its description.
 
 ## PI-AGENT-055: Agents explain their work in conversation
 
@@ -124,31 +124,31 @@ Flywheel agents preserve durable memory that users mark as protected. Each memor
 
 ## PI-AGENT-008: Completed repository work is published
 
-With Commit and push on, the default, a Flywheel chat verifies, commits, and pushes each repository-changing unit before starting another unit or reporting completion. It owns publication until the destination contains the verified change, the person cancels, or no permitted recovery remains. When a standard gate also fails at the destination without the change, it proves that, uses unit-scoped verification, and publishes. When remote commits change a selected file, it verifies again on the remote tip before publishing. With the switch off (PI-CAP-036), edits stay uncommitted in the project's checkout until the person or the repository's instructions ask for publication.
+With Commit and push on, the default, a Flywheel session verifies, commits, and pushes each repository-changing unit before starting another unit or reporting completion. It owns publication until the destination contains the verified change, the person cancels, or no permitted recovery remains. When a standard gate also fails at the destination without the change, it proves that, uses unit-scoped verification, and publishes. When remote commits change a selected file, it verifies again on the remote tip before publishing. With the switch off (PI-CAP-036), edits stay uncommitted in the project's checkout until the person or the repository's instructions ask for publication.
 
 ## PI-AGENT-071: Ship publishes delegated changes
 
 After verification and review, the working agent sends Ship its changed files and a short summary of intent and implementation. It does no Git analysis and writes no commit message. Ship publishes whole selected files. Flywheel confirms on the remote that the destination branch holds the commit that Ship names. It reports an unsuccessful publication separately from agent completion, and says what it looked for and what it found. Ship inspects changes, writes the commit message, commits and pushes. It does not repeat verification, select hunks, or create worktrees.
 
-## PI-AGENT-190: A launched agent leaves publication to the chat
+## PI-AGENT-190: A launched agent leaves publication to the session
 
-An agent that another agent started leaves its changes uncommitted and lists the files that it changed, unless its assignment names publication. The chat verifies and publishes them (PI-AGENT-008).
+An agent that another agent started leaves its changes uncommitted and lists the files that it changed, unless its assignment names publication. The session verifies and publishes them (PI-AGENT-008).
 
 ## PI-AGENT-178: Agents change repositories in worktrees that the person never deals with
 
-An interactive chat, its agents, and its workflows use a worktree for every edit to a tracked file. The agents choose how to divide work among worktrees, so one chat can publish several pieces in parallel. The agent that creates a worktree removes it. Agents do not mention worktrees to the person or ask about them. Work happens in the project's checkout only without Git history, on ignored files, when the person asks for uncommitted changes there, or while Worktrees or Commit and push is off (PI-CAP-036). An unattended run and an agent on a cloud machine work in place.
+An interactive session, its agents, and its workflows use a worktree for every edit to a tracked file. The agents choose how to divide work among worktrees, so one session can publish several pieces in parallel. The agent that creates a worktree removes it. Agents do not mention worktrees to the person or ask about them. Work happens in the project's checkout only without Git history, on ignored files, when the person asks for uncommitted changes there, or while Worktrees or Commit and push is off (PI-CAP-036). An unattended run and an agent on a cloud machine work in place.
 
 ## PI-AGENT-179: Published work arrives in the project's checkout
 
-The project's checkout only follows its published branch. Except for a pull request, a change is delivered when that checkout has it. The chat never discards the person's own uncommitted edits there. When they overlap with the change, it tells the person which files overlap and what the choices are.
+The project's checkout only follows its published branch. Except for a pull request, a change is delivered when that checkout has it. The main agent never discards the person's own uncommitted edits there. When they overlap with the change, it tells the person which files overlap and what the choices are.
 
 ## PI-AGENT-009: Runtime steering stays out of the way
 
-Flywheel agents give users task-relevant progress, results, or blockers, not talk about runtime steering. The transcript leaves out the messages that Flywheel adds to steer an agent, and a person can read every added message in the view of what a chat sends (PI-INTERACTION-253).
+Flywheel agents give users task-relevant progress, results, or blockers, not talk about runtime steering. The transcript leaves out the messages that Flywheel adds to steer an agent, and a person can read every added message in the view of what a session sends (PI-INTERACTION-253).
 
-## PI-AGENT-167: Chat updates mark shifts, not routine tool calls
+## PI-AGENT-167: Progress updates mark shifts, not routine tool calls
 
-In chat, visible tool rows and shell summaries carry step-by-step progress, so consecutive reads, searches, and checks run without assistant prose between them and stay in one tool group. The agent sends a progress message only before a long run or wait, before its first edit with cause and plan, when failure changes the plan, or on a blocker. Any progress message goes in the same turn as the next tool calls, never in a text-only turn.
+In a session, visible tool rows and shell summaries carry step-by-step progress, so consecutive reads, searches, and checks run without assistant prose between them and stay in one tool group. The agent sends a progress message only before a long run or wait, before its first edit with cause and plan, when failure changes the plan, or on a blocker. Any progress message goes in the same turn as the next tool calls, never in a text-only turn.
 
 ## PI-AGENT-010: Agents preserve session working context
 
@@ -164,7 +164,7 @@ Recording a user decision always succeeds. The agent removes a decision from the
 
 ## PI-AGENT-088: Agents keep intent, decisions, and skills current
 
-A root chat agent records the user's design intent in the checkpoint when it asks for approval. It marks the intent when the user approves it, and records it again when the user changes it. A draft, and the changes that discussion and experiments make to it, wait for the save round before a compaction. Each user decision records its date, the user's words, and the decision it replaces. Agents record which loaded skills stay relevant to ongoing work and reload them when they recover context.
+The main agent records the user's design intent in the checkpoint when it asks for approval. It marks the intent when the user approves it, and records it again when the user changes it. A draft, and the changes that discussion and experiments make to it, wait for the save round before a compaction. Each user decision records its date, the user's words, and the decision it replaces. Agents record which loaded skills stay relevant to ongoing work and reload them when they recover context.
 
 ## PI-AGENT-089: Executions meet the context limit by how they can recover
 
@@ -172,15 +172,15 @@ Every execution that can compact has the checkpoint tools and instructions to ma
 
 ## PI-AGENT-090: Compaction saves work and reopens from the checkpoint
 
-Before a planned automatic or manual compaction, including one started from idle, the agent gets a bounded opportunity to save its work, and only the checkpoint tools run. Compaction then starts a fresh context that opens with the current checkpoint instead of a generated summary. The opening of a root chat also points to the recorded history that the root chat can retrieve. When the context overflows before the agent can save, the opening says that the checkpoint may miss the latest work. The transcript shows the compaction report instead of this opening.
+Before a planned automatic or manual compaction, including one started from idle, the agent gets a bounded opportunity to save its work, and only the checkpoint tools run. Compaction then starts a fresh context that opens with the current checkpoint instead of a generated summary. The main agent's opening also points to the recorded history that the main agent can retrieve. When the context overflows before the agent can save, the opening says that the checkpoint may miss the latest work. The transcript shows the compaction report instead of this opening.
 
 ## PI-AGENT-151: Agents save working state when compaction comes
 
-Agents write working state, such as current state, next step, and notes, to the checkpoint in the save round before a compaction, not during ordinary work. A root chat writes its design intent outside a save round only when it asks for approval, when the user approves it, and when the user changes it. It records each user decision as the user makes it. A subagent or workflow agent starts with an empty checkpoint, is told so, and writes it only when a save round asks.
+Agents write working state, such as current state, next step, and notes, to the checkpoint in the save round before a compaction, not during ordinary work. The main agent writes its design intent outside a save round only when it asks for approval, when the user approves it, and when the user changes it. It records each user decision as the user makes it. A subagent or workflow agent starts with an empty checkpoint, is told so, and writes it only when a save round asks.
 
-## PI-AGENT-091: Compaction of a waiting chat starts no work
+## PI-AGENT-091: Compaction of a waiting session starts no work
 
-With automatic compaction on, Flywheel compacts a large idle chat before its prompt cache expires, when the provider states a minimum cache lifetime, and the chat stays idle. It does not wake interrupted chats or chats waiting on background work. Users can turn off idle compaction in Settings, and an idle compaction that fails or is interrupted keeps the conversation context. A compaction that the person asks for while a chat waits for them runs at once, starts no turn, and keeps how the last turn ended and whether it offers Resume.
+With automatic compaction on, Flywheel compacts a large idle session before its prompt cache expires, when the provider states a minimum cache lifetime, and the session stays idle. It does not wake interrupted sessions or sessions waiting on background work. Users can turn off idle compaction in Settings, and an idle compaction that fails or is interrupted keeps the conversation context. A compaction that the person asks for while a session waits for them runs at once, starts no turn, and keeps how the last turn ended and whether it offers Resume.
 
 ## PI-AGENT-124: Automatic compaction runs only when it frees context
 
@@ -200,7 +200,7 @@ A subagent, reviewer, or workflow agent that starts while its parent's design in
 
 ## PI-AGENT-187: Launched agents receive the person's own words
 
-A subagent or workflow agent receives every message that the person sent in the chat that started it, and each answer to a question, word for word and in order. Flywheel attaches them, also after the chat's context was reset, so the launching agent does not retype them. An agent that one of those agents starts receives the same words. The words are labeled as the person's and stand apart from the agent's own assignment, which says which part of the work it does. The transcript shows them with the assignment.
+A subagent or workflow agent receives every message that the person sent in the session that started it, and each answer to a question, word for word and in order. Flywheel attaches them, also after the session's context was reset, so the launching agent does not retype them. An agent that one of those agents starts receives the same words. The words are labeled as the person's and stand apart from the agent's own assignment, which says which part of the work it does. The transcript shows them with the assignment.
 
 ## PI-AGENT-189: Every message that starts an agent covers the same points
 
@@ -210,7 +210,7 @@ The message that starts a subagent says which part of the work is its own, what 
 
 Flywheel uses limited memory selectively for durable cross-session understanding of the user and their working context. Session working notes remain separate. Agents maintain shared repository guidance in applicable project instructions rather than duplicating it in memory.
 
-## PI-AGENT-163: Prompt optimization starts from a goal in chat
+## PI-AGENT-163: Prompt optimization starts from a goal in a session
 
 Flywheel checks the runner and scorer offline and asks for approval of the evaluation, data use, and budget. Two baseline passes identify repeatable misses. Search requires room to beat variation and reach the minimum gain. Flywheel stops for independent verification before using disputed grades. It checks case rankings against full development results and retires misleading or stalled cases. If no useful targets remain, search stops. Only a distinct improvement reaches reserved confirmation. Flywheel reports quality, cost, latency, and repeat variation separately and leaves the prompt unchanged for review.
 
@@ -224,7 +224,7 @@ After the draft, the agent asks one multiple-choice question that lists each cha
 
 ## PI-AGENT-150: An experiment runs in its own worktree
 
-The experiment design command moves the chat into a new worktree on its own branch, created from the person's current commit. The charter, the loop, and every kept change live there, so the person's checkout and other work in it never block or receive experiment changes. After finalize, the agent moves the chat back and removes the worktree when its branches hold every kept change.
+The experiment design command moves the session into a new worktree on its own branch, created from the person's current commit. The charter, the loop, and every kept change live there, so the person's checkout and other work in it never block or receive experiment changes. After finalize, the agent moves the session back and removes the worktree when its branches hold every kept change.
 
 ## PI-AGENT-013: Experiment loops measure, keep, and revert autonomously
 
@@ -324,11 +324,11 @@ A person, the parent agent, or the runtime can interrupt a running subagent from
 
 ## PI-AGENT-177: Interrupting a child pauses its work, and Resume continues it
 
-Interrupting a subagent or a workflow agent also ends its background commands and scripts and pauses its subagents, at every depth. Resume also continues the subagents that the interrupt paused, and tells the agent which of its commands and scripts were stopped. The agent decides whether to run stopped work again. A subagent that a person interrupted on its own stays interrupted. An interrupted chat pauses none of its work (PI-INTERACTION-043).
+Interrupting a subagent or a workflow agent also ends its background commands and scripts and pauses its subagents, at every depth. Resume also continues the subagents that the interrupt paused, and tells the agent which of its commands and scripts were stopped. The agent decides whether to run stopped work again. A subagent that a person interrupted on its own stays interrupted. An interrupted session pauses none of its work (PI-INTERACTION-043).
 
 ## PI-AGENT-072: Any non-final subagent can resume under its running parent
 
-Every interrupted, partial, or failed subagent admits explicit Resume from a person or its parent agent. A completed or canceled subagent is final and admits no Resume. A failed agent of a non-final workflow admits Resume whatever its error, also while its siblings run. Resume continues the saved conversation, and the agents that wait for it run after it completes. A child resumes only while its parent runs; resuming opens an idle chat parent without starting its turn. Otherwise Resume says what prevents it, such as a parent to resume first.
+Every interrupted, partial, or failed subagent admits explicit Resume from a person or its parent agent. A completed or canceled subagent is final and admits no Resume. A failed agent of a non-final workflow admits Resume whatever its error, also while its siblings run. Resume continues the saved conversation, and the agents that wait for it run after it completes. A child resumes only while its parent runs; resuming opens an idle parent session without starting its turn. Otherwise Resume says what prevents it, such as a parent to resume first.
 
 ## PI-AGENT-073: A person's interrupt binds the parent agent
 
@@ -346,9 +346,9 @@ Flywheel makes command analysis ready when an agent uses Bash or exec. Recognize
 
 When a model response reaches its output limit, Flywheel makes only bounded automatic continuations. If these also reach the limit, Flywheel preserves the received output, stops automatic requests, and shows an actionable output-limit error. A successful response or a new user request starts a fresh recovery allowance.
 
-## PI-AGENT-024: Only the root chat asks the person
+## PI-AGENT-024: Only the main agent asks the person
 
-Only a chat that no other session started asks the person. A subagent or workflow agent asks its parent with the evidence and waits for the reply only when the design and evidence cannot settle a choice or a missing prerequisite blocks every next action. The parent answers from what it knows, or asks its own parent or its person in its own words, then replies. When no parent can answer now, as in an unattended run with no connected parent chat, the child learns this at once, continues on its own judgment, and states its assumptions in its result.
+Only a session that no agent started asks the person. A subagent or workflow agent asks its parent with the evidence and waits for the reply only when the design and evidence cannot settle a choice or a missing prerequisite blocks every next action. The parent answers from what it knows, or asks its own parent or its person in its own words, then replies. When no parent can answer now, as in an unattended run with no connected parent session, the child learns this at once, continues on its own judgment, and states its assumptions in its result.
 
 ## PI-AGENT-123: An open choice follows the request, then established practice
 
@@ -356,7 +356,7 @@ When nobody can answer an ambiguous requirement, the agent takes the reading tha
 
 ## PI-AGENT-137: A question to the person comes last
 
-A chat agent asks the person a blocking question only when it cannot continue without the answer. Before it asks, it finishes all work that the person already approved and that no answer can change, or starts that work in the background. It decides a small or reversible choice itself, continues, and states the choice in its final message.
+The main agent asks the person a blocking question only when it cannot continue without the answer. Before it asks, it finishes all work that the person already approved and that no answer can change, or starts that work in the background. It decides a small or reversible choice itself, continues, and states the choice in its final message.
 
 ## PI-AGENT-082: A child never stops as blocked
 
@@ -364,7 +364,7 @@ A child never stops as blocked. A child run ends only as completed, as partial a
 
 ## PI-AGENT-083: Agents message other sessions only with a purpose
 
-An agent messages another session only to ask a blocking question its tools cannot answer, answer a question, direct its own child or workflow, or send what its person asked. A root chat can also report a check that fails in a file another root chat owns. Agents send no acknowledgements, thanks, confirmations, status reports, promises of later updates, requests to be told later, "are you done?" checks, or copies of messages the recipient already has. A recipient replies only to a question or a waiting sender, one answer ends the exchange, and silence is not agreement.
+An agent messages another session only to ask a blocking question its tools cannot answer, answer a question, direct its own child or workflow, or send what its person asked. A root session can also report a check that fails in a file another root session owns. Agents send no acknowledgements, thanks, confirmations, status reports, promises of later updates, requests to be told later, "are you done?" checks, or copies of messages the recipient already has. A recipient replies only to a question or a waiting sender, one answer ends the exchange, and silence is not agreement.
 
 ## PI-AGENT-084: A session message is complete and sent once
 
@@ -374,9 +374,9 @@ One message carries everything that the recipient needs, opens with what it is a
 
 Each session message names the sender's relation as parent, child, sibling with the same parent, or other. A sender that is neither parent nor child is a peer. A parent's message applies to the recipient's current work at once, and a person's message applies to the agent or address that receives it. A peer message carries no authority. The recipient finishes its current work first and weighs the peer message as information, unless words Flywheel attached show that the person requested it. An agent never asks a session other than its own child to fix, commit, publish, or revert files.
 
-## PI-AGENT-086: Root chats exchange messages only when needed
+## PI-AGENT-086: Root sessions exchange messages only when needed
 
-A root chat contacts another root chat only when its person asks, it needs a fact only that chat has, or a check fails in that chat's file. It reports such a failure once with the file, check, and exact error. It asks nothing, then treats that file's failures as not its own without waiting for a fix. It answers another root chat's question about commits, publication, integration, or progress once from its state. It answers its person's progress questions from its state and tools. When its person writes, it stops every root-chat exchange that its person did not request.
+A root session contacts another root session only when its person asks, it needs a fact only that session has, or a check fails in that session's file. It reports such a failure once with the file, check, and exact error. It asks nothing, then treats that file's failures as not its own without waiting for a fix. It answers another root session's question about commits, publication, integration, or progress once from its state. It answers its person's progress questions from its state and tools. When its person writes, it stops every root-session exchange that its person did not request.
 
 ## PI-AGENT-087: Workflow direction adds to the original request
 
@@ -400,7 +400,7 @@ A tool call that shows no progress for four minutes ends, and the agent learns t
 
 ## PI-AGENT-136: A watch delivers a command's output while it runs
 
-An agent can start a background command as a watch. Each line it writes reaches the agent while it runs and wakes the agent as a completion does. Lines written close together arrive as one event, and oversized ones are cut. A source that writes too fast loses events and is then stopped. A watch ends after five minutes, or up to one hour when the agent says so. While its chat is interrupted or waits on the person or on capacity, it holds its lines and delivers them afterwards.
+An agent can start a background command as a watch. Each line it writes reaches the agent while it runs and wakes the agent as a completion does. Lines written close together arrive as one event, and oversized ones are cut. A source that writes too fast loses events and is then stopped. A watch ends after five minutes, or up to one hour when the agent says so. While its session is interrupted or waits on the person or on capacity, it holds its lines and delivers them afterwards.
 
 ## PI-AGENT-159: The transcript shows a watch by its summary
 
@@ -438,13 +438,13 @@ When a message changes an agent's work, the agent records the change in its hand
 
 A skill or persona definition saved into the project's or account's Flywheel definition folders is available to running sessions without a restart. A definition that an agent saves with its managing tool is available to that agent's next request, and other running sessions see it when Flywheel observes the folder change. A saved definition that cannot load is skipped, sessions keep any earlier version of it that loaded, and other saved changes still load. A definition written for another agent tool also loads when its only fault is an unquoted colon in a frontmatter value.
 
-## PI-AGENT-186: A person's system prompt file shapes agents, not the chat
+## PI-AGENT-186: A person's system prompt file shapes agents, not the session
 
-A system prompt file that a person puts in a Flywheel definition folder replaces the opening text of each subagent, workflow agent, and unattended run that starts after it. A chat with a person keeps its own opening text. Status names the file and says which agents use it, without a restart, and Flywheel says so once when it first sees the file.
+A system prompt file that a person puts in a Flywheel definition folder replaces the opening text of each subagent, workflow agent, and unattended run that starts after it. A session with a person keeps its own opening text. Status names the file and says which agents use it, without a restart, and Flywheel says so once when it first sees the file.
 
 ## PI-AGENT-029: A workflow is phases of agents that run briefs
 
-A workflow file lists phases that run in order. Each phase runs one agent, several named agents at once, or one agent for each item of a list. A phase can follow the phase before it item by item, so each item moves through both phases at its own pace. A phase can run only when an earlier phase completed or an output field is not empty. Otherwise it is skipped, and later phases run. Each agent's task is its own brief and declared inputs. The launching chat's description and the person's words are background that bounds the agent's scope.
+A workflow file lists phases that run in order. Each phase runs one agent, several named agents at once, or one agent for each item of a list. A phase can follow the phase before it item by item, so each item moves through both phases at its own pace. A phase can run only when an earlier phase completed or an output field is not empty. Otherwise it is skipped, and later phases run. Each agent's task is its own brief and declared inputs. The launching session's description and the person's words are background that bounds the agent's scope.
 
 ## PI-AGENT-103: A repeat runs phases in rounds
 
@@ -460,11 +460,11 @@ A workflow file can state an attempt limit of at most 4096, and without one its 
 
 ## PI-AGENT-105: Briefs live inline in the workflow file
 
-A chat agent writes each agent's brief, its instructions and declared output, inline in the workflow file, and another agent of the same file can reuse it. A brief can compose installed skills but cannot run a skill as its task, and Flywheel ships no briefs. An agent whose brief declares no output hands its summary to the next phase.
+The main agent writes each agent's brief, its instructions and declared output, inline in the workflow file, and another agent of the same file can reuse it. A brief can compose installed skills but cannot run a skill as its task, and Flywheel ships no briefs. An agent whose brief declares no output hands its summary to the next phase.
 
 ## PI-AGENT-106: Workflow agents differ only by brief, persona, and place
 
-Every agent gets the same tools and instructions about how to work, so an agent that must not change files says so in its brief. A workflow can run an agent as a persona, such as a reviewer, and that agent gets everything that a subagent of that persona gets, including its model and limits. Its brief still states its task and its output. An agent can run as, or dispatch, only the personas that the chat can dispatch. A workflow can state that an agent needs the project's computer.
+Every agent gets the same tools and instructions about how to work, so an agent that must not change files says so in its brief. A workflow can run an agent as a persona, such as a reviewer, and that agent gets everything that a subagent of that persona gets, including its model and limits. Its brief still states its task and its output. An agent can run as, or dispatch, only the personas that the session can dispatch. A workflow can state that an agent needs the project's computer.
 
 ## PI-AGENT-107: A handoff records the commands that it cites
 
@@ -478,13 +478,13 @@ An agent receives the output of the phase before it and the durable outputs. It 
 
 A plain read of any text file shows the file from its first line, not a summary. It ends at a whole line when it reaches 2000 lines or the size limit of one tool result, whichever comes first, and tells the agent where the next read continues.
 
-## PI-AGENT-110: A chat launches a workflow file it saves
+## PI-AGENT-110: A session launches a workflow file it saves
 
 A launch by content saves the workflow's text to the session's scratch workflow folder, named by its id and overwriting any same-named file, and launches it. A launch by path from elsewhere launches a copy saved there, so the agent never reads a file only to pass its text. The agent knows the folder's full path, so it can edit and relaunch a saved file. Flywheel offers no launch by name. Before writing a file, the agent can load an authoring reference that teaches only what the installed Flywheel runs. Its examples launch as written, and loading it launches nothing.
 
 ## PI-AGENT-111: A launch reports problems and warnings to the agent
 
-A launch refuses a file that is invalid, asks for more than the chat has, or is too large for the launch input. The file stays saved, and nothing starts. The refusal lists every independent problem with its file, phase, agent, or repeat, and key. It tells the agent to load the authoring reference first. Other findings do not stop the workflow and reach only the agent as one short located line. The launch tells the agent each agent's starting model, effort, and persona. The parent's workflow card shows no launch line or warning.
+A launch refuses a file that is invalid, asks for more than the session has, or is too large for the launch input. The file stays saved, and nothing starts. The refusal lists every independent problem with its file, phase, agent, or repeat, and key. It tells the agent to load the authoring reference first. Other findings do not stop the workflow and reach only the agent as one short located line. The launch tells the agent each agent's starting model, effort, and persona. The parent's workflow card shows no launch line or warning.
 
 ## PI-AGENT-112: A run keeps the file that it launched
 
@@ -522,21 +522,21 @@ The completion gives the parent each agent's result in workflow order, labeled b
 
 A workflow agent, subagent, or headless task recovers from provider faults alone, waits while its model's access is checked, and never asks the person. A fault that only a person can fix, such as a rejected request or an unrepairable content refusal, ends the agent at once. A fault that can clear, such as a dropped connection, gets a fresh attempt after a growing pause, also when other routes are spent. After six failed attempts in a row with no served request, the agent fails, unless a spent route states when it serves again; then it waits for capacity (PI-MODEL-039).
 
-## PI-AGENT-030: Headless chat speaks the Agent Client Protocol
+## PI-AGENT-030: A headless session speaks the Agent Client Protocol
 
-Headless chat behaves like interactive chat, with an Agent Client Protocol version 1 client on standard input and output in place of a Flywheel client. It uses the same instructions, tools, conversation history, child agents, workflow supervision, authentication profile, and provider admission and failover. An unattended run's shell offers no mutating declaration, and its session keeps the quick title. It adds no provider filter, billing ceiling, or usage pause. Unattended runs skip usage-limit waits (PI-AGENT-128). The client can start or continue a chat, send and cancel prompts, answer questions, choose the model and effort, and compact the conversation.
+A headless session behaves like an interactive session, with an Agent Client Protocol version 1 client on standard input and output in place of a Flywheel client. It uses the same instructions, tools, conversation history, child agents, workflow supervision, authentication profile, and provider admission and failover. An unattended run's shell offers no mutating declaration, and its session keeps the quick title. It adds no provider filter, billing ceiling, or usage pause. Unattended runs skip usage-limit waits (PI-AGENT-128). The client can start or continue a session, send and cancel prompts, answer questions, choose the model and effort, and compact the conversation.
 
-## PI-AGENT-134: A headless chat continues after its client restarts
+## PI-AGENT-134: A headless session continues after its client restarts
 
-A client can continue an earlier chat of the same project by its session id, with or without a replay of its history. Continuing starts no work; only the next prompt or answer does. A question that is still open is asked again.
+A client can continue an earlier session of the same project by its id, with or without a replay of its history. Continuing starts no work; only the next prompt or answer does. A question that is still open is asked again.
 
-## PI-AGENT-135: An attended headless chat shares its project
+## PI-AGENT-135: An attended headless session shares its project
 
-Several attended headless chats and the terminal, desktop, and phone clients can use one project at the same time. An unattended run, and an attended run that turns off tools or pins an authentication snapshot, keeps the project to itself in its own process.
+Several attended headless sessions and the terminal, desktop, and phone clients can use one project at the same time. An unattended run, and an attended run that turns off tools or pins an authentication snapshot, keeps the project to itself in its own process.
 
 ## PI-AGENT-121: An unattended Agent Client Protocol run serves no reader
 
-An Agent Client Protocol client can request an unattended one-shot run. That run leaves out the instructions and tools that serve a person who reads the conversation, such as publication, communication rules, and questions. It reviews a change under the same review rule as a chat (PI-AGENT-126). It keeps the skill methods that need no person, and leaves out each skill that a person answers or approves. It also leaves out Flywheel's built-in engineering doctrine; a doctrine that the user wrote still applies. It also leaves out guidance for inspecting its own session records.
+An Agent Client Protocol client can request an unattended one-shot run. That run leaves out the instructions and tools that serve a person who reads the conversation, such as publication, communication rules, and questions. It reviews a change under the same review rule as a session (PI-AGENT-126). It keeps the skill methods that need no person, and leaves out each skill that a person answers or approves. It also leaves out Flywheel's built-in engineering doctrine; a doctrine that the user wrote still applies. It also leaves out guidance for inspecting its own session records.
 
 ## PI-AGENT-128: An unattended Agent Client Protocol run does not wait for model capacity
 
@@ -544,19 +544,19 @@ No person can end a wait of an unattended one-shot Agent Client Protocol run, an
 
 ## PI-AGENT-074: A headless prompt ends when its owned work ends
 
-A prompt is answered when its turn and all work that the agent owns have ended: its subagents, its workflows, and the work that its turn awaits, not other chats of the project. A command launched to persist after Flywheel exits is not such work (PI-AGENT-047). Closing input lets submitted work finish. A cancelled prompt is answered once its turn stops, and the launched work runs on for later prompts. In an unattended run, the final reply is the result, written once, and the run then ends; a cancel ends it as incomplete. The session stays available to continue.
+A prompt is answered when its turn and all work that the agent owns have ended: its subagents, its workflows, and the work that its turn awaits, not other sessions of the project. A command launched to persist after Flywheel exits is not such work (PI-AGENT-047). Closing input lets submitted work finish. A cancelled prompt is answered once its turn stops, and the launched work runs on for later prompts. In an unattended run, the final reply is the result, written once, and the run then ends; a cancel ends it as incomplete. The session stays available to continue.
 
 ## PI-AGENT-075: Headless questions wait for the caller
 
-A question waits until the caller answers or declines it, and headless chat never invents approval. A client that can show a form gets the question as a form while the prompt stays open. Dismissing the form leaves the question open and ends the prompt. Another client gets the question as text, and its next prompt answers it. A prompt whose remaining work waits only on an open question, directly or through other agents, ends and reports that input is required.
+A question waits until the caller answers or declines it, and a headless session never invents approval. A client that can show a form gets the question as a form while the prompt stays open. Dismissing the form leaves the question open and ends the prompt. Another client gets the question as text, and its next prompt answers it. A prompt whose remaining work waits only on an open question, directly or through other agents, ends and reports that input is required.
 
 ## PI-AGENT-076: Headless runs show settings and evidence
 
-A caller can read the model, effort, authentication profile, and route of a chat without making a model request. Run evidence identifies actual provider attempts and child activity and distinguishes estimated equivalent value, billed cost, and unavailable accounting.
+A caller can read the model, effort, authentication profile, and route of a session without making a model request. Run evidence identifies actual provider attempts and child activity and distinguishes estimated equivalent value, billed cost, and unavailable accounting.
 
-## PI-AGENT-077: Headless automation runs as a chat or a direct task
+## PI-AGENT-077: Headless automation runs as a session or a direct task
 
-Headless automation runs as an Agent Client Protocol chat or as a direct task. Only a direct task offers JSONL output. Flywheel refuses unknown or misplaced launch options before anything starts.
+Headless automation runs as an Agent Client Protocol session or as a direct task. Only a direct task offers JSONL output. Flywheel refuses unknown or misplaced launch options before anything starts.
 
 ## PI-AGENT-120: An Agent Client Protocol prompt states how its turn ended
 
@@ -566,17 +566,17 @@ The answer to a prompt is "end_turn" when its turn completed and "cancelled" whe
 
 The last usage update before the answer to a prompt states the context use and the cost through the turn's last model request. An update that repeats the one the client already holds is not sent.
 
-## PI-AGENT-031: Chat orchestrates substantive work with workflows
+## PI-AGENT-031: The main agent orchestrates substantive work with workflows
 
-While Workflows is On, the root chat agent delegates every substantive task and works directly only on conversational turns and trivial mechanical edits. It aims for the most complete and correct result, not the cheapest one, and reaches it as soon as possible. While Workflows is Ask, the agent launches only when its judgment says the task needs a workflow, and each launch needs the person's approval. While Workflows is Off, no workflow can launch, and the chat works directly or through subagents.
+While Workflows is On, the main agent delegates every substantive task and works directly only on conversational turns and trivial mechanical edits. It aims for the most complete and correct result, not the cheapest one, and reaches it as soon as possible. While Workflows is Ask, the agent launches only when its judgment says the task needs a workflow, and each launch needs the person's approval. While Workflows is Off, no workflow can launch, and the main agent works directly or through subagents.
 
-## PI-AGENT-056: Chat sizes each delegation to its work
+## PI-AGENT-056: The main agent sizes each delegation to its work
 
-The root chat uses a workflow only when at least two agents are needed and a later agent reads an earlier agent's output. It uses a script that starts subagents when code decides which subagents run and only the combined result matters. It gives one agent's work to a subagent and independent work to parallel subagents. It sizes verification to the cost of acting on a wrong finding. A finding that goes to the person or to an expensive repair gets one independent check. Only a finding that blocks a release or cannot be undone gets several votes.
+The main agent uses a workflow only when at least two agents are needed and a later agent reads an earlier agent's output. It uses a script that starts subagents when code decides which subagents run and only the combined result matters. It gives one agent's work to a subagent and independent work to parallel subagents. It sizes verification to the cost of acting on a wrong finding. A finding that goes to the person or to an expensive repair gets one independent check. Only a finding that blocks a release or cannot be undone gets several votes.
 
 ## PI-AGENT-057: Delegated work runs one part at a time
 
-Work in several parts, such as understand, design, and implement, runs as separate dispatches in sequence. The chat reads the result of each part before it starts the next part. A part holds all of its own agents, so build, review, repair, and the verification of the repair run as one workflow for a unit that the review method sizes for review. A unit that it calls small is built by one agent and validated by its gates.
+Work in several parts, such as understand, design, and implement, runs as separate dispatches in sequence. The main agent reads the result of each part before it starts the next part. A part holds all of its own agents, so build, review, repair, and the verification of the repair run as one workflow for a unit that the review method sizes for review. A unit that it calls small is built by one agent and validated by its gates.
 
 ## PI-AGENT-058: Independent units of work run at the same time
 
@@ -604,7 +604,7 @@ When Flywheel reports autonomous work as done, blocked, failed, superseded, or o
 
 ## PI-AGENT-037: Instruction files stack from global to the working directory
 
-Every agent turn follows the person's global instruction file first, then the repository's instruction files from the repository root down to the agent's working directory. The more specific file takes precedence. Each section names where it came from, and a file that an instruction file names with @ is included as its own section. Edits to memory and instruction files take effect at the person's next message in a chat, and when a workflow agent or subagent starts. Instruction files below the working directory do not load, and an agent reads the governing file before it changes files there.
+Every agent turn follows the person's global instruction file first, then the repository's instruction files from the repository root down to the agent's working directory. The more specific file takes precedence. Each section names where it came from, and a file that an instruction file names with @ is included as its own section. Edits to memory and instruction files take effect at the person's next message in a session, and when a workflow agent or subagent starts. Instruction files below the working directory do not load, and an agent reads the governing file before it changes files there.
 
 ## PI-AGENT-064: Linked instruction files stay inside trusted places
 
@@ -612,19 +612,19 @@ A linked instruction file is read only when its target stays inside the project 
 
 ## PI-AGENT-038: Skills are for agents and commands are for people
 
-Skills are methods that agents load. A person never runs a skill directly: no command list, palette, completion, or typed slash token offers one. Every action a person starts is a slash command, and a command that needs a method starts it as the chat's next turn.
+Skills are methods that agents load. A person never runs a skill directly: no command list, palette, completion, or typed slash token offers one. Every action a person starts is a slash command, and a command that needs a method starts it as the session's next turn.
 
 ## PI-AGENT-039: Learning has project or global scope
 
 Every memory entry and learned skill applies either to the current project or to all of the user's projects. Learning that agents save on their own applies to the project unless it clearly concerns the user everywhere, and a background learning review may end without saving anything. A background review never changes a global skill; it recommends a promotion that the user decides. Promoting a skill moves it to global scope, so it no longer exists as a separate project skill.
 
-## PI-AGENT-125: Background learning reviews run for chats only
+## PI-AGENT-125: Background learning reviews run for sessions only
 
-Flywheel reviews a chat in the background for learning worth saving. It does not review workflow agents or subagents. What they learn reaches later work only through their results and the chat that reads them.
+Flywheel reviews a session in the background for learning worth saving. It does not review workflow agents or subagents. What they learn reaches later work only through their results and the session that reads them.
 
 ## PI-AGENT-126: Review effort follows recorded yield
 
-An agent's own code change of at most 1,500 changed lines gets no reviewer, also when a risk trigger matches: its author checks it against the intent with fresh verification. A larger change gets one review, never skipped, in a chat and an unattended run alike; risk triggers add specialists only to it. A review that a person asks for always runs. The author ranks each finding itself, ignoring reviewer severity, and fixes and verifies those it keeps, with no second review. A correction that replaces the reviewed design is a new change; a fix for a finding never is.
+An agent's own code change of at most 1,500 changed lines gets no reviewer, also when a risk trigger matches: its author checks it against the intent with fresh verification. A larger change gets one review, never skipped, in a session and an unattended run alike; risk triggers add specialists only to it. A review that a person asks for always runs. The author ranks each finding itself, ignoring reviewer severity, and fixes and verifies those it keeps, with no second review. A correction that replaces the reviewed design is a new change; a fix for a finding never is.
 
 ## PI-AGENT-040: Learned skills never duplicate or change built-in skills
 
@@ -632,7 +632,7 @@ Flywheel saves a skill it learns on its own only when an independent check appro
 
 ## PI-AGENT-041: A spent workflow budget pauses before the next attempt
 
-A workflow's configured budget limits its attempts, tokens, and wall-clock time since launch, and a chat has no workflow budget. The token limit counts only provider-reported tokens of the workflow's own agents and auxiliary usage, not of their subagents. Flywheel checks the budget only before an attempt starts, so running agents finish and the next start is refused, which pauses the workflow. The pause reason names how many requests the run made without a usage report. An explicit Resume continues a workflow that its spent budget paused, and the limit that paused it no longer pauses that run.
+A workflow's configured budget limits its attempts, tokens, and wall-clock time since launch, and a session has no workflow budget. The token limit counts only provider-reported tokens of the workflow's own agents and auxiliary usage, not of their subagents. Flywheel checks the budget only before an attempt starts, so running agents finish and the next start is refused, which pauses the workflow. The pause reason names how many requests the run made without a usage report. An explicit Resume continues a workflow that its spent budget paused, and the limit that paused it no longer pauses that run.
 
 ## PI-AGENT-042: Repeated restarts without progress pause a workflow
 
@@ -644,7 +644,7 @@ The workflow verify command checks a workflow file or a past run with the same r
 
 ## PI-AGENT-044: Subagents nest at most three deep
 
-Subagents can dispatch their own subagents, at most three deep below the chat or workflow agent that started the chain, and a deeper dispatch is refused with the reason. A dispatch is never refused for its rate or count, but subagents beyond the running limit wait in a queue and start in dispatch order. Persona grants decide which child types an agent can dispatch. On trial since 2026-11-01, every agent of a workflow can also dispatch the advisor without a grant while the advisor is on, except an agent that itself runs as the advisor.
+Subagents can dispatch their own subagents, at most three deep below the session or workflow agent that started the chain, and a deeper dispatch is refused with the reason. A dispatch is never refused for its rate or count, but subagents beyond the running limit wait in a queue and start in dispatch order. Persona grants decide which child types an agent can dispatch. On trial since 2026-11-01, every agent of a workflow can also dispatch the advisor without a grant while the advisor is on, except an agent that itself runs as the advisor.
 
 ## PI-AGENT-183: A script can start subagents
 
@@ -652,7 +652,7 @@ With Code mode and Subagents on, a script can start subagents with agent() and w
 
 ## PI-AGENT-184: A script can make single model calls
 
-With Code mode on, a script can call llm() with a prompt and receive text, or a value checked against a schema that it gives. A call sees only its own prompt, runs no tools, and stays out of the conversation. It counts toward the chat's usage and against the model-request budget of the agent whose script makes it.
+With Code mode on, a script can call llm() with a prompt and receive text, or a value checked against a schema that it gives. A call sees only its own prompt, runs no tools, and stays out of the conversation. It counts toward the session's usage and against the model-request budget of the agent whose script makes it.
 
 ## PI-AGENT-045: Large unused session scratch is reclaimed
 
@@ -704,7 +704,7 @@ A command that takes turns for processor time shows that it waits for processor 
 
 ## PI-AGENT-063: Commands that need more processor time than the computer has take turns
 
-When agent commands on the project's computer need more processor time than it has, Flywheel runs as many as its processor budget serves and holds the rest. Each second, the commands that ran give way to those that waited longest, and none stays held for more than three seconds. The budget is the computer's logical core count of ready-to-run threads from Flywheel's own commands, and other programs do not reduce it. A command that rarely has work ready to run never waits. A command that a chat's own turn starts is never held, and its demand counts toward the budget.
+When agent commands on the project's computer need more processor time than it has, Flywheel runs as many as its processor budget serves and holds the rest. Each second, the commands that ran give way to those that waited longest, and none stays held for more than three seconds. The budget is the computer's logical core count of ready-to-run threads from Flywheel's own commands, and other programs do not reduce it. A command that rarely has work ready to run never waits. A command that a session's own turn starts is never held, and its demand counts toward the budget.
 
 ## PI-AGENT-131: Rarely used tools show their full instructions on first use
 
@@ -718,13 +718,13 @@ A skill that only adds one lens to a review, or that only a reviewer agent runs,
 
 When an agent delegates work that concerns an image it can see, such as one the person attached, it passes the image itself to the subagent, workflow, or session, never only a description of it. The agent adds its own words about the image beside it.
 
-## PI-AGENT-145: Only a root chat agent recalls recorded history
+## PI-AGENT-145: Only the main agent recalls recorded history
 
-A root chat agent can search and read its own recorded history, and can search, list, and read the earlier chats of its project, filtered by words, dates, and role. A subagent or workflow agent has no access to recorded history and asks its parent for what it needs from it. A search across chats never shows another chat's checkpoint or its reset openings.
+The main agent can search and read its own recorded history, and can search, list, and read the earlier sessions of its project, filtered by words, dates, and role. A subagent or workflow agent has no access to recorded history and asks its parent for what it needs from it. A search across sessions never shows another session's checkpoint or its reset openings.
 
-## PI-AGENT-171: Chat checks the record before answering about earlier work
+## PI-AGENT-171: The main agent checks the record before answering about earlier work
 
-A root chat checks the original evidence before answering about earlier work, including later corrections and the outcomes of attempted actions. It searches recorded history if the evidence is missing from context and before saying it cannot find a fact.
+The main agent checks the original evidence before answering about earlier work, including later corrections and the outcomes of attempted actions. It searches recorded history if the evidence is missing from context and before saying it cannot find a fact.
 
 ## PI-AGENT-152: A large context section reaches a workflow agent as a file
 
@@ -732,11 +732,11 @@ When a section of a workflow agent's context is larger than 16 KB, the brief kee
 
 ## PI-AGENT-153: Memory curation proposes and an interactive review applies the person's choice
 
-On request, a separate model compares memory with instructions and skills and proposes rewrites, merges, moves, or deletions. Protected entries stay unchanged. The person can select options or answer in their own words. The chat applies accepted changes and corrections without asking again. Changes to unrelated entries or instructions do not invalidate the answer. A move keeps its source until the destination holds it. The chat reports what changed and what did not.
+On request, a separate model compares memory with instructions and skills and proposes rewrites, merges, moves, or deletions. Protected entries stay unchanged. The person can select options or answer in their own words. The main agent applies accepted changes and corrections without asking again. Changes to unrelated entries or instructions do not invalidate the answer. A move keeps its source until the destination holds it. The main agent reports what changed and what did not.
 
 ## PI-AGENT-154: Memory is maintained automatically
 
-Memory maintenance runs in the background like the learning review. A chat reviews memory on its own when a store is at least 90% full, after five writes to it, or after the loaded instruction files change. Maintenance never starts a turn, never asks the person, and adds nothing to a chat. Flywheel does not review memory and instructions again that it already reviewed, and its own maintenance changes do not count as new writes. A person can still edit memory at any time, by hand or through an agent.
+Memory maintenance runs in the background like the learning review. A session reviews memory on its own when a store is at least 90% full, after five writes to it, or after the loaded instruction files change. Maintenance never starts a turn, never asks the person, and adds nothing to a session. Flywheel does not review memory and instructions again that it already reviewed, and its own maintenance changes do not count as new writes. A person can still edit memory at any time, by hand or through an agent.
 
 ## PI-AGENT-155: Memory history shows each write
 

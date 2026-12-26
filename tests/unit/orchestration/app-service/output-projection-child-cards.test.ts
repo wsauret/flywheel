@@ -510,7 +510,7 @@ describe("output projection child cards", () => {
       store.updateChatEntry("parent", { outputBlocks: [toRecipient, toDeleted], visibleMessageCountSuffix: 0, outputChanges: batch([upsertChange(0, toRecipient), upsertChange(1, toDeleted)]) })
       await projection.flush("parent")
       expect(deltas(s.patches, "parent").flatMap((delta) => delta.blocks).map((change) => change.kind === "upsert" ? change.block : undefined)).toEqual([
-        { kind: "tool", id: "to-recipient", name: "message_session", presentation: { name: "Message to", detail: "Chat · Plan the release" }, action: "ui_meta", status: "completed", timestamp: 1 },
+        { kind: "tool", id: "to-recipient", name: "message_session", presentation: { name: "Message to", detail: "Session · Plan the release" }, action: "ui_meta", status: "completed", timestamp: 1 },
         { kind: "tool", id: "to-deleted", name: "message_session", presentation: { name: "Message to", detail: "Old helper" }, action: "ui_meta", status: "completed", timestamp: 2 },
       ])
       s.patches.length = 0
@@ -521,7 +521,7 @@ describe("output projection child cards", () => {
       await projection.flush("parent")
 
       expect(deltas(s.patches, "parent").flatMap((delta) => delta.blocks)).toEqual([
-        { kind: "edit", index: 0, blockId: "tool:to-recipient", edits: [{ kind: "assign", path: ["presentation", "detail"], value: "Chat · Ship the release" }] },
+        { kind: "edit", index: 0, blockId: "tool:to-recipient", edits: [{ kind: "assign", path: ["presentation", "detail"], value: "Session · Ship the release" }] },
       ])
     } finally {
       projection.dispose()
@@ -630,13 +630,13 @@ describe("output projection child cards", () => {
         return
       }
       // The recipient's own title names every call, before and after its result.
-      expect(activity()).toMatchObject({ detail: "Chat · Title Test" })
+      expect(activity()).toMatchObject({ detail: "Session · Title Test" })
       counter.take()
       stored([events.append({ aggregateId: "session:parent", sessionId: "parent", timestamp: Date.now(), actor: "flywheel", type: "session.label.updated", version: 1, payload: {
         label: "Renamed parent", shortLabel: "Renamed", name: "Renamed parent", lastUpdated: "2026-10-04T14:11:26.296Z", userNamed: true,
       } })])
       await projection.flush("parent")
-      expect(activity()).toMatchObject({ detail: "Chat · Renamed parent" })
+      expect(activity()).toMatchObject({ detail: "Session · Renamed parent" })
       // The card names its newest call once per projection.
       expect(counter.take().filter((request) => request.aggregateId === "session:parent" && request.query?.types?.includes("session.label.updated"))).toHaveLength(1)
     } finally {

@@ -312,7 +312,7 @@ describe("catalog-exhaustive complete-off behavior", () => {
     const links = moduleRows("settings", moduleDomainReader((domain) => domain.domain === "remote" ? EMPTY_REMOTE_VIEW : undefined));
     const sections = settingSections("browser", modules, [...links, { id: "runtimes", topic: "Remote devices", label: "Machines" } as const]);
     expect(sections.map((section) => section.title)).toEqual([
-      "Appearance & notifications", "Chats & storage", "Accounts & models", "Usage & costs",
+      "Appearance & notifications", "Sessions & storage", "Accounts & models", "Usage & costs",
       "Agents & workflows", "Tools & permissions", "Privacy & reporting", "Remote devices",
       "Status & updates", "Presets & reset",
     ]);

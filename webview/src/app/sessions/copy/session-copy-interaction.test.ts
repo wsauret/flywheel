@@ -38,8 +38,8 @@ test("session list and command menu copy the exact ID without selecting the row"
     assert.deepEqual(mounted.writes(), ["session-full-id", "session-full-id"])
     assert.deepEqual(mounted.selected(), [])
     assert.deepEqual(mounted.reports(), [
-      { severity: "info", message: "Session ID copied." },
-      { severity: "info", message: "Session ID copied." },
+      { severity: "info", message: "ID copied." },
+      { severity: "info", message: "ID copied." },
     ])
   } finally {
     mounted.dispose()

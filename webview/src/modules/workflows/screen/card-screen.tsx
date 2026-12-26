@@ -17,16 +17,6 @@ import { Icon, ICONS } from "../../../app/controls/icons.js"
 import { CARD_ACTION_COPY, CardActionButton, createCardActionMenu, type CardAction } from "../../../app/transcript/blocks/agents/card-action-header.js"
 import { useWorkflows } from "../context.js"
 import type { WorkflowReading } from "../inspection.js"
-import type { WorkflowDetail } from "../../../../../src/protocol/modules/workflows.js"
-
-/** The run's cost as the terminal's header splits it, without a part that
- *  rounds to no cent, and nothing while the totals still load. */
-function runCost(run: WorkflowDetail | undefined): string {
-  if (run === undefined || run.totalsLoading) return ""
-  const cents = (usd: number) => usd < 0.005 ? 0 : usd
-  const billed = cents(run.totals.totalBilledCost)
-  return formatCostSplit(billed + cents(run.totals.totalCost - run.totals.totalBilledCost), billed)
-}
 
 /** A workflow's full-size card: its whole plan, in place of a transcript,
  *  in the pane of the selected workflow. The header names the workflow, its
@@ -95,7 +85,10 @@ export function WorkflowCardScreen(props: {
     const elapsed = detail ? activeTimeMs(detail.durationMs, detail.streamingStartedAt, now()) : 0
     return elapsed >= 1000 ? formatElapsed(elapsed) : ""
   })
-  const cost = createMemo(() => runCost(row()))
+  const cost = createMemo(() => {
+    const detail = row()
+    return detail === undefined || detail.totalsLoading ? "" : formatCostSplit(detail.totals.totalCost, detail.totals.totalBilledCost)
+  })
   const name = () => workflowRunName(props.view(), row()?.title)
   // A final run offers nothing, whatever an older held row still admits.
   const controls = () => workflowCardControls(childCardFinal(status()) ? undefined : row(), false, parked(), props.view())

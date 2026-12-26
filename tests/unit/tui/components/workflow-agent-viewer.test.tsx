@@ -105,24 +105,24 @@ async function renderAgent(props: Partial<WorkflowAgentViewerProps> & Pick<Workf
 }
 
 describe("workflow agent viewer", () => {
-  it("retains history controls across rereads, opens an earlier session read-only and returns to the current member", async () => {
+  it("retains history controls across rereads, opens an earlier run read-only and returns to the current member", async () => {
     const initial = mapRun()
     const [view, setView] = createSignal({ ...initial, attempts: [{ ...initial.attempts[0]!, id: "earlier", agentNodeId: stage(2, 1), conversationId: "old-conversation" }, ...initial.attempts] })
     const shown = await renderAgent({ target: { agentNodeId: stage(2, 1) } }, view)
     const descendants = (node: Renderable): Renderable[] => [node, ...node.getChildren().flatMap(descendants)]
     const nodes = descendants(shown.render.renderer.root)
-    const earlier = nodes.find(node => node instanceof TextRenderable && node.plainText.includes("Earlier session 1"))
+    const earlier = nodes.find(node => node instanceof TextRenderable && node.plainText.includes("Earlier run 1"))
     const transcript = nodes.find(node => node instanceof TextRenderable && node.plainText.includes("Transcript of"))
     if (!earlier || !transcript) throw new Error("History or transcript did not render")
     setView(structuredClone(view()))
     await shown.render.renderOnce()
     expect(descendants(shown.render.renderer.root).includes(earlier)).toBe(true)
     expect(descendants(shown.render.renderer.root).includes(transcript)).toBe(true)
-    await shown.press("Earlier session 1")
+    await shown.press("Earlier run 1")
     expect(shown.frame()).toContain("Transcript of earlier")
     expect(shown.frame()).not.toContain("Message item b")
     expect(shown.frame()).not.toContain("Interrupt")
-    await shown.press("Latest session")
+    await shown.press("Latest run")
     expect(shown.frame()).toContain(`Transcript of ${attemptOf(stage(2, 1))}`)
     expect(shown.frame()).toContain("Message item b")
   })

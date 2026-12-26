@@ -135,14 +135,14 @@ describe("createTabCloser", () => {
   it("closes the tab even when the runtime close fails", async () => {
     const { closeTab, calls, showToast } = makeCloser(
       [tab("chat-1"), tab("chat-2", { isForeground: true })],
-      async () => ({ ok: false as const, error: "Unable to close chat session chat-1" }),
+      async () => ({ ok: false as const, error: "Unable to close session chat-1" }),
     )
 
     closeTab("chat-1")
     await settle()
 
-    expect(calls).toEqual(["close:chat-1", "dispatch", "toast:Unable to close chat session chat-1"])
-    expect(showToast).toHaveBeenCalledWith({ message: "Unable to close chat session chat-1", variant: "error" })
+    expect(calls).toEqual(["close:chat-1", "dispatch", "toast:Unable to close session chat-1"])
+    expect(showToast).toHaveBeenCalledWith({ message: "Unable to close session chat-1", variant: "error" })
   })
 
   it("switches to the adjacent tab when the foreground closes, even when the runtime close fails", async () => {
@@ -186,7 +186,7 @@ describe("createTabCloser", () => {
 
   it("closes a sole New Chat tab that is busy", async () => {
     const { closeTab, calls } = makeCloser(
-      [tab("chat-1", { isForeground: true, title: "New Chat", isBusy: true })],
+      [tab("chat-1", { isForeground: true, title: "New session", isBusy: true })],
       async () => ({ ok: true as const, sessionId: "chat-1" }),
     )
 
@@ -200,7 +200,7 @@ describe("createTabCloser", () => {
   // fallback, even a sole idle New Chat, because the close removed that chat.
   it("keeps the sole idle New Chat on tab close but removes it after an explicit chat close", async () => {
     const { closeTab, closeChat, calls, dispatch } = makeCloser(
-      [tab("chat-1", { isForeground: true, title: "New Chat" })],
+      [tab("chat-1", { isForeground: true, title: "New session" })],
       async () => ({ ok: true as const, sessionId: "chat-1", sessionCatalogRow: catalogRow("chat-1") }),
     )
 

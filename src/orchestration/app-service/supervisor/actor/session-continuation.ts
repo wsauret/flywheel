@@ -48,7 +48,7 @@ export function createSessionContinuation(
     const activation = await activateDurableChat(ctx, sessionId)
     if (activation.status === "unavailable") return refused(`Session ${sessionId} is no longer available`)
     const entry = ctx.sessionStore.get(sessionId)
-    if (entry?.kind !== "chat") return refused(`Session ${sessionId} is not a chat`)
+    if (entry?.kind !== "chat") return refused(`${sessionId} is an agent, not a session that Resume continues`)
     if (entry.runner && isActiveActivity(entryActivity(entry))) return refused("A turn is already running")
     // The cut of an interrupt that still saves is what this Resume continues.
     // A save that fails reports itself, and the read below then decides.

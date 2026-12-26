@@ -42,10 +42,10 @@ const FIXED = {
   delegation: { name: "Delegation", description: "When to start another agent.", because: "It goes away with the tools that start agents." },
   tools: { name: "Tool rules", description: "How to use the tools of the request.", because: "Calls fail without it. The text of a tool goes away with the tool." },
   scratchpad: { name: "Scratchpad", description: "Where temporary files go.", because: "Agents need the path of the folder." },
-  "session-identity": { name: "Session identity", description: "Which session the agent is and how it reaches the others.", because: "Messages between sessions need the ids." },
+  "session-identity": { name: "Agent identity", description: "Which agent this is and how it reaches the others.", because: "Messages between agents need the ids." },
   environment: { name: "Environment", description: "Facts of the machine and the working directory.", because: "Commands and paths depend on these facts." },
-  checkpoint: { name: "Checkpoint", description: "How to save working notes before the context resets.", because: "Without it, a long chat loses its state at a reset." },
-  "inherited-intent": { name: "Design intent", description: "The approved design that an agent inherits from its chat.", because: "The agent works toward what the person approved." },
+  checkpoint: { name: "Checkpoint", description: "How to save working notes before the context resets.", because: "Without it, a long session loses its state at a reset." },
+  "inherited-intent": { name: "Design intent", description: "The approved design that an agent inherits from the session that started it.", because: "The agent works toward what the person approved." },
   "own-instructions": { name: "Your own instructions", description: "AGENTS.md files, and the prompt files that a person wrote.", because: "Flywheel always sends the text of a person or a repository whole." },
 } as const satisfies { readonly [id: string]: PromptSectionCopy & { readonly because: string } }
 

@@ -275,7 +275,7 @@ async function cloneEnvironment(source: KnownProject, machine: Machine, host: Ma
   complete &&= sent.failed.length === 0
   if (sent.placement === undefined) return { complete }
   await installRepositoryTools(host, plan.target.root)
-  deps.print(`${source.label} is on ${machine.label}. Chats that were working here wait there until you resume them.`)
+  deps.print(`${source.label} is on ${machine.label}. Sessions that were working here wait there until you resume them.`)
   return { complete, project: { name: source.label, selection: { runtimeId: machine.runtimeId, placementId: sent.placement } } }
 }
 

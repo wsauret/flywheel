@@ -9,8 +9,8 @@ const preview = { kind: "fresh-default", source: personal } as const
 
 test("Active profile asks where to apply a named or directly chosen profile before writing", async () => {
   for (const [label, scope] of [
-    ["This chat", { kind: "session", sessionId: "chat" }],
-    ["New chats", { kind: "defaults" }],
+    ["This session", { kind: "session", sessionId: "chat" }],
+    ["New sessions", { kind: "defaults" }],
     ["Both", { kind: "defaults-and-session", sessionId: "chat" }],
   ] as const) {
     const mounted = mountProfileDeletion(preview, {
@@ -20,15 +20,15 @@ test("Active profile asks where to apply a named or directly chosen profile befo
     try {
       await mounted.ready()
       if (label !== "Both") {
-        assert.match(mounted.text(), /PersonalThis chat/)
-        assert.match(mounted.text(), /WorkNew chats/)
+        assert.match(mounted.text(), /PersonalThis session/)
+        assert.match(mounted.text(), /WorkNew sessions/)
         mounted.click("Work")
       }
-      assert.equal(mounted.focused("This chat"), true)
-      assert.match(mounted.text(), /This chat currently uses Personal/)
-      assert.match(mounted.text(), /New chatsCurrently Work/)
+      assert.equal(mounted.focused("This session"), true)
+      assert.match(mounted.text(), /This session currently uses Personal/)
+      assert.match(mounted.text(), /New sessionsCurrently Work/)
       assert.deepEqual(mounted.settings(), [])
-      assert.match(mounted.text(), /New chats in this project always use Work/)
+      assert.match(mounted.text(), /New sessions in this project always use Work/)
       assert.doesNotMatch(mounted.text(), /Delete a profile/)
       mounted.click(label)
       await mounted.ready()
@@ -46,7 +46,7 @@ test("Back restores focus to the chosen profile and lists both uses of the curre
     mounted.click("Back")
     await mounted.ready()
     assert.equal(mounted.focused("Work"), true)
-    assert.match(mounted.text(), /PersonalThis chat · New chats/)
+    assert.match(mounted.text(), /PersonalThis session · New sessions/)
     assert.deepEqual(mounted.settings(), [])
   } finally { mounted.dispose() }
 })
@@ -113,7 +113,7 @@ test("creating a profile selects only the chosen scope and preserves refusals an
       mounted.click("New profile")
       await mounted.ready()
       assert.deepEqual(mounted.mutations(), [])
-      mounted.click("This chat")
+      mounted.click("This session")
       await mounted.reported
       await mounted.ready()
       assert.equal(mounted.text().includes("Create and use Created"), "error" in result)

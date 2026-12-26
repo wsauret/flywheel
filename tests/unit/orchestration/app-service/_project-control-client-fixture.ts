@@ -1,3 +1,4 @@
+import { UNTITLED_SESSION_TITLE } from "../../../../src/protocol/runtime/untitled-session.js"
 import type { ProjectControlClientOptions, ProjectControlExecutor } from "../../../../src/orchestration/app-service/account/projects/project-control-client.js"
 import { createRuntimeUiBus } from "../../../../src/orchestration/app-service/projections/runtime-ui-bus.js"
 import type { FrontendMutation, RuntimeChatDefault, RuntimeExecutorState } from "../../../../src/protocol/runtime/app-service-types.js"
@@ -83,7 +84,8 @@ export function fixture(executor: ProjectControlClientOptions["executor"] = neve
         const id = input.id ?? "missing"
         // The durable create is guarded: it writes only a session that does not exist.
         if (metadata.has(id)) throw new Error(`Session already exists: ${id}`)
-        metadata.set(id,durableRow(id, { label: input.name ?? id, name: input.name, conversationId: input.conversationId, lifecycleState: input.initialState ?? "inactive" }))
+        const name = input.name ?? UNTITLED_SESSION_TITLE
+        metadata.set(id, durableRow(id, { label: name, name, conversationId: input.conversationId, lifecycleState: input.initialState ?? "inactive" }))
         notify({ kind: "changed", sessionIds: [id] })
         return id
       },

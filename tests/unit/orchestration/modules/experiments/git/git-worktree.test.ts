@@ -54,7 +54,7 @@ test("locates the checkout beside the person's uncommitted work, which only vali
 })
 
 test("refuses a directory other than the current one, a dirty worktree, a non-root directory, a non-worktree, and another repository", async () => {
-  await expect(validate(LINKED, ROOT, git())).rejects.toThrow("must equal the chat's current directory")
+  await expect(validate(LINKED, ROOT, git())).rejects.toThrow("must equal the session's current directory")
   await expect(validate(".", LINKED, git(" M src/a.ts\n"))).rejects.toThrow("must be clean")
   await expect(validate(".", SUBDIRECTORY, git())).rejects.toThrow("must equal the Git worktree root")
   await expect(validate(".", resolve("/plain"), git())).rejects.toThrow("must be a Git worktree root")

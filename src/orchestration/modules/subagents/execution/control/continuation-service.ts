@@ -38,7 +38,7 @@ export function createSubagentContinuationService(services: ContinuationServices
       if (!services.enabled()) return { outcome: "error", content: "Subagent execution is unavailable" }
       try {
         const child = await waitWithin(window, "the child's saved state", services.sessionManager.read(childSessionId))
-        if (child?.kind !== "subagent") return { outcome: "error", content: "Subagent session was not found" }
+        if (child?.kind !== "subagent") return { outcome: "error", content: "The subagent was not found" }
         const run = (await waitWithin(window, "the child's saved state", readSubagentRuns(services.projectionReader, childSessionId))).at(-1)
         const final = subagentFinalRefusal(run?.status)
         if (final !== undefined) return { outcome: "error", content: final }

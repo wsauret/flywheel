@@ -24,19 +24,19 @@ When the machine cannot offer its asleep projects to a phone, the Remote view sa
 
 ## PI-REMOTE-005: The phone shows the same client the editor shows
 
-The phone, desktop web, and editor offer every interactive command, setting, action, and reading the terminal offers. The controls fit the device, including touch. A control that affects the terminal names its target. Provider sign-in, paid-use review, auth profiles, role models, provider model lists, and usage work on all three. Only operations that require a device facility, such as opening a file in an editor or scanning a pairing code, depend on that facility.
+The phone, desktop web, and editor offer every interactive command, setting, action, and reading the terminal offers, except to order and close tabs, which only the terminal has. The controls fit the device, including touch. A control that affects the terminal names its target. Provider sign-in, paid-use review, auth profiles, role models, provider model lists, and usage work on all three. Only operations that require a device facility, such as opening a file in an editor or scanning a pairing code, depend on that facility.
 
-## PI-REMOTE-025: The phone moves between the session list and a chat
+## PI-REMOTE-025: The phone moves between the session list and a session
 
-On the phone a chat sits one screen above the session list, and its header names the chat and the project. A back control, a sideways swipe from anywhere on the screen, and the browser's back and forward move between them. Back follows the session hierarchy, regardless of visit order: a child session returns to its immediate parent, and a top-level session returns to the session list. Text selection has generous grab targets and takes priority over swipe navigation and transcript touch scrolling until the user clears it.
+On the phone a session sits one screen above the session list, and its header names the session and the project. A back control, a sideways swipe from anywhere on the screen, and the browser's back and forward move between them. Back follows the session hierarchy, regardless of visit order: a child session returns to its immediate parent, and a top-level session returns to the session list. Text selection has generous grab targets and takes priority over swipe navigation and transcript touch scrolling until the user clears it.
 
 ## PI-REMOTE-026: Session rows show each session's state and changes
 
-Every session row and the chat header show whether the session is closed, open and idle, or open and running, by the rule the terminal's tab spinner uses. Each row shows the session's short title, its longer description beneath it, and the lines the session added, changed, and removed. A working row adds one line that says what the chat is doing now in words of intent, never in raw shell text. A row whose chat waits on a question shows that question instead.
+Every session row and the session header show whether the session is closed, open and idle, or open and running, by the rule the terminal's tab spinner uses. Each row shows the session's short title, its longer description beneath it, and the lines the session added, changed, and removed. A working row adds one line that says what the session is doing now in words of intent, never in raw shell text. A row whose session waits on a question shows that question instead.
 
 ## PI-REMOTE-041: Session row controls include a preview
 
-On a touch screen, swiping a row left reveals its controls, on one row at a time: preview, interrupt or resume, rename, close, and delete among them. With a pointer, the same controls appear on hover. A long press, or a right click, also opens the preview. The preview shows the session's stats, its newest output as it streams, the row's controls, and a control that opens the chat. A row has no separate expand control.
+On a touch screen, swiping a row left reveals its controls, on one row at a time: preview, interrupt or resume, rename, close, and delete among them. With a pointer, the same controls appear on hover. A long press, or a right click, also opens the preview. The preview shows the session's stats, its newest output as it streams, the row's controls, and a control that opens the session. A row has no separate expand control.
 
 ## PI-REMOTE-042: The phone app wears the chosen theme edge to edge
 
@@ -52,11 +52,11 @@ A paired phone that is slow to draw or on a slow link stays attached to its mach
 
 ## PI-REMOTE-008: Leaving or revisiting a session keeps the reader's place
 
-Switching away from the phone app and back keeps the chat's scroll position, opened rows, and loaded history on screen while the phone reattaches, and reattaching starts the moment the app returns. Switching between open sessions does not reload the app, and a recently shown session appears at once with its draft as left and no loading screen. Output that arrived while the reader was away appears in place. The selected session, the reader's place, and opened rows survive a runtime replacement, a switch between sessions of different runtime versions, the phone ending the page, and an app relaunch.
+Switching away from the phone app and back keeps the session's scroll position, opened rows, and loaded history on screen while the phone reattaches, and reattaching starts the moment the app returns. Switching between open sessions does not reload the app, and a recently shown session appears at once with its draft as left and no loading screen. Output that arrived while the reader was away appears in place. The selected session, the reader's place, and opened rows survive a runtime replacement, a switch between sessions of different runtime versions, the phone ending the page, and an app relaunch.
 
-## PI-REMOTE-043: A chat loads ahead of the reader
+## PI-REMOTE-043: A session loads ahead of the reader
 
-On a phone, a chat opens at recent messages or the reader's saved place without waiting for the whole transcript. While the chat is on screen, the rest loads in the background without waiting for the person to scroll. Reading through messages that have loaded needs no tap or further wait for the connection.
+On a phone, a session opens at recent messages or the reader's saved place without waiting for the whole transcript. While the session is on screen, the rest loads in the background without waiting for the person to scroll. Reading through messages that have loaded needs no tap or further wait for the connection.
 
 ## PI-REMOTE-009: A paired phone can open an asleep known project
 
@@ -84,7 +84,7 @@ Opening the app on a phone that has paired and chosen a project shows a Flywheel
 
 ## PI-REMOTE-028: Tapping a phone notification opens what it is about
 
-Tapping a notification opens its machine and project on the chat or workflow it is about. A chat opens at its newest output, and a workflow opens as its full-size card over its chat. A question the notification is about shows open at the prompt. Back follows ordinary navigation, so Back from a workflow returns to its chat.
+Tapping a notification opens its machine and project on the session or workflow it is about. A session opens at its newest output, and a workflow opens as its full-size card over its session. A question the notification is about shows open at the prompt. Back follows ordinary navigation, so Back from a workflow returns to its session.
 
 ## PI-REMOTE-011: The machine's Remote view shows a code or the remote state, never both
 
@@ -122,13 +122,13 @@ Each machine runs at most one Flywheel service for the account. With Process ini
 
 The phone shows the client of the runtime serving the chosen project, loaded from that machine through the relay. A newer release on the machine replaces the phone's client without a phone app update or any action by the person. The page redraws in place with the same session, reading position, and opened rows, and says nothing about the change. A phone that loaded a machine's client before, or whose relay has served it, still opens while that machine or its projects sleep, and offers wake as PI-REMOTE-009 describes. Pairing a phone for the first time needs the machine awake.
 
-## PI-REMOTE-015: A phone is told when a chat needs it
+## PI-REMOTE-015: A phone is told when a session needs it
 
-While notifications are on, each paired phone shows a notification, also on the lock screen, when a chat starts waiting on a question or stops unread. A question notifies whatever any phone has open, and a stop sends none while the person is at that chat. A pausing workflow and a turn that ends while work still runs send nothing. One answered or read before its notification goes out sends none; each new one alerts again. A phone receives notifications from one machine at a time, and the installed Flywheel and a source run on that machine count as one.
+While notifications are on, each paired phone shows a notification, also on the lock screen, when a session starts waiting on a question or stops unread. A question notifies whatever any phone has open, and a stop sends none while the person is at that session. A pausing workflow and a turn that ends while work still runs send nothing. One answered or read before its notification goes out sends none; each new one alerts again. A phone receives notifications from one machine at a time, and the installed Flywheel and a source run on that machine count as one.
 
 ## PI-REMOTE-031: The phone app guides a person to turn notifications on
 
-Flywheel has no notification setting of its own, so allowing notifications on the phone is the only step. While a phone cannot receive notifications, the phone app says why and offers the one next step that fixes it, in at most two lines on a phone. The person can dismiss that offer, and it stays dismissed until a chat waits on them while notifications are still off.
+Flywheel has no notification setting of its own, so allowing notifications on the phone is the only step. While a phone cannot receive notifications, the phone app says why and offers the one next step that fixes it, in at most two lines on a phone. The person can dismiss that offer, and it stays dismissed until a session waits on them while notifications are still off.
 
 ## PI-REMOTE-032: Adding the phone app to the Home Screen keeps its pairing
 
@@ -188,7 +188,7 @@ Before a clone starts, setup lists each private file by path: untracked environm
 
 ## PI-REMOTE-046: The account travels with a clone
 
-A clone sends the Flywheel settings, tool servers, claude.ai connector choices, skills, memory, instructions, git name and email, and AWS profiles, never AWS credentials. It sends each auth profile that the project's chats use, with the same default. Existing items on the machine stay. A copied chat keeps its profile, also after a rename or replacement here. Settings that belong to one computer never leave it. Setup omits literal server environment values and names the variables to set. Each sign-in is made again there, from this computer's browser or with a pasted Claude setup token, or skipped until later.
+A clone sends the Flywheel settings, tool servers, claude.ai connector choices, skills, memory, instructions, git name and email, and AWS profiles, never AWS credentials. It sends each auth profile that the project's sessions use, with the same default. Existing items on the machine stay. A copied session keeps its profile, also after a rename or replacement here. Settings that belong to one computer never leave it. Setup omits literal server environment values and names the variables to set. Each sign-in is made again there, from this computer's browser or with a pasted Claude setup token, or skipped until later.
 
 ## PI-REMOTE-047: A person clones their local environment to a machine
 
@@ -196,11 +196,11 @@ A clone copies one project and the account around it, so that the person goes on
 
 ## PI-REMOTE-048: A cloned project arrives as it is on this computer
 
-The machine gets the project at the same place under its home: uncommitted and ignored files, branches, stashes, and all chats with their files. Folders that tools rebuild, other worktrees, system metadata, and credentials in Git settings stay behind. A chat opens and continues in the project's new folder. A folder that already exists there is never changed, and setup says so. This computer's project and chats stay as they are.
+The machine gets the project at the same place under its home: uncommitted and ignored files, branches, stashes, and all sessions with their files. Folders that tools rebuild, other worktrees, system metadata, and credentials in Git settings stay behind. A session opens and continues in the project's new folder. A folder that already exists there is never changed, and setup says so. This computer's project and sessions stay as they are.
 
 ## PI-REMOTE-049: Cloned work waits for the person
 
-Every chat, agent, and workflow that works or waits when the clone is made goes on here. In the clone it rests as interrupted, and nothing continues until the person resumes it. Commands that run here do not appear there. Cloud machines of agents here stay with those agents, and the clone never uses or ends them.
+Every session, agent, and workflow that works or waits when the clone is made goes on here. In the clone it rests as interrupted, and nothing continues until the person resumes it. Commands that run here do not appear there. Cloud machines of agents here stay with those agents, and the clone never uses or ends them.
 
 ## PI-REMOTE-050: An upload shows its progress and survives a stop
 

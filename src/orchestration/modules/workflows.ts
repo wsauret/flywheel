@@ -113,7 +113,7 @@ const workflow = {
           // tool settles only once the planned set says whether that channel exists.
           refine: (planned) => {
             const askUserAvailable = planned.has("ask_user")
-            if (mode === "ask" && !askUserAvailable) return { reason: "workflow Ask mode requires the Ask User capability, which only a root chat has; a child session messages its parent to ask for a launch" }
+            if (mode === "ask" && !askUserAvailable) return { reason: "workflow Ask mode requires the Ask User capability, which only a root session has; an agent messages its parent to ask for a launch" }
             return { tool: createWorkflowTool({ ...deps, mode, askUserAvailable, authority: runtime.authority(planned, kernel.definitionAvailability.live), capabilities: kernel.treeCapabilities, unattendedChat }) }
           },
         }
@@ -226,7 +226,7 @@ export const workflowsModule = {
     } },
     { domain: "tools", id: "workflow", value: { kind: "tool", name: "workflow", declaration: workflow } },
     { domain: "tools", id: "models", value: { kind: "tool", name: "models", declaration: models } },
-    { domain: "promptSections", id: "workflow-orchestration", value: { name: "Workflows", description: "When the chat starts a workflow, and how it splits the work.", because: "It goes away when Workflows is Ask or Off." } },
+    { domain: "promptSections", id: "workflow-orchestration", value: { name: "Workflows", description: "When the main agent starts a workflow, and how it splits the work.", because: "It goes away when Workflows is Ask or Off." } },
     { domain: "promptFragments", id: "workflow-orchestration", value: { order: 2, render: (input) => orchestrates(input) ? orchestrationSection(input.capabilities) : undefined } },
     { domain: "turnReminders", id: "workflow-orchestration", value: { ...ORCHESTRATION_REMINDER, holds: orchestrates } },
     { domain: "definitions", id: "workflows", value: { kind: "workflow" } },

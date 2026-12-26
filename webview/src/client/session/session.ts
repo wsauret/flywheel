@@ -23,7 +23,8 @@ import { createSessionReadings } from "./session-readings.js"
 import { createAuthMonitor } from "./workspace/auth-monitor.js"
 import { createModuleDomainMonitors } from "../domains/module-domain-views.js"
 import { CHAT_SLOT } from "./residents/active-model.js"
-import { createResidentHolds, type SessionPlaces } from "./residents/session-holds.js"
+import { createResidentHolds, type SessionDrafts } from "./residents/session-holds.js"
+import { createUnusedSessions } from "./residents/unused-sessions.js"
 import { isWindowCurrent } from "./view-state.js"
 import { createResidency } from "../../../../src/protocol/client/session/residency.js"
 import { createResidentSession, trimResidentBodies, WEB_RESIDENT_SESSIONS, type ResidentSession, type SessionMemory } from "./residents/session-residents.js"
@@ -54,8 +55,8 @@ const PANE_NOTICE_SCOPE = "client.pane-move"
  *
  *  The page keeps its eight most recently shown sessions resident
  *  (`session-residents.ts`), so a return shows what it kept at once and reads
- *  nothing (PI-REMOTE-008). The page's tabs are the root chats of those
- *  sessions: it holds their runners (ARCH-RUNTIME-023) and releases a root only when no
+ *  nothing (PI-REMOTE-008). The page holds the runners of the root chats of
+ *  those sessions (ARCH-RUNTIME-023) and releases a root only when no
  *  resident session descends from it.
  *
  *  It assembles the state its views read (`SessionState`), the input and
@@ -86,15 +87,16 @@ export interface RuntimeSession extends SessionState, SessionInput {
   /** What the page's surfaces left in a resident session, or undefined for a
    *  session the page does not keep. */
   memory(sessionId: string): SessionMemory | undefined
-  readonly places: SessionPlaces
+  readonly drafts: SessionDrafts
   /** The messages this page sent that the runtime has not answered, for the
    *  next page however this one goes away. A message that itself starts a
    *  new chat stays out: it never goes out again by itself. */
   unsent(): readonly UnsentChatSubmission[]
   /** True until a first message has a destination or the person takes it back. */
   readonly hasNewChatInput: boolean
-  /** Moves to a new chat at once and creates it behind the move, or joins
-   *  the creation that runs. A failure shows in the pending destination; it
+  /** Moves to a new session at once and creates it behind the move, or joins
+   *  the creation that runs. An unused session in front is the new session
+   *  already, so the pane stays on it (PI-INTERACTION-012). A failure shows in the pending destination; it
    *  rejects only when the person has already left that destination, so the
    *  failure still reaches them. */
   openNew(): Promise<void>
@@ -151,7 +153,6 @@ export interface RuntimeSession extends SessionState, SessionInput {
 export interface RuntimeSessionOptions {
   /** A replacement restores the unsent new-chat surface, not a default session. */
   readonly initialNewChat?: boolean
-  readonly initialPlaces?: readonly string[]
   readonly connection: RuntimeConnection
   /** The session a reloaded page or a direct address names. The first
    *  catalog opens it instead of the default, listed or not, through the one
@@ -162,6 +163,10 @@ export interface RuntimeSessionOptions {
   /** The way back that the page's history entry records for a session, asked
    *  for each move that names no view (`SessionDestination.openedFrom`). */
   readonly recordedWayBack?: (sessionId: string) => readonly string[] | undefined
+  /** Gives the page's current history entry to `shown` when it still names
+   *  `gone`, an unused session that the page left, so Back and Forward skip
+   *  a session that no longer exists. */
+  readonly reuseHistoryEntry?: (gone: string, shown: string) => void
   /** The row that the first read of a session's transcript should include,
    *  asked each time a session becomes resident. Undefined, or an undefined
    *  answer, reads the live end. */
@@ -267,9 +272,11 @@ export function createRuntimeSession(options: RuntimeSessionOptions): RuntimeSes
   // A held detail counts for any session, a chat the catalog has not listed
   // yet among them.
   const rowOf = (id: string): SessionRow | undefined => listedRows().find((row) => row.id === id) ?? children.detail(id)
+  /** True for the shown session that the runtime just created for this page. */
+  const justCreated = (id: string): boolean => id === sessionId && navigation.destination.created === true
   const { submissions, ...input } = createSessionInput({
     connection, selected: () => sessionId, row: rowOf, refreshStatus, hold: children.hold, newChat: () => navigation.newChat(),
-    created: (id) => id === sessionId && navigation.destination.created === true,
+    created: justCreated,
     position: (id) => { const store = residents.get(id)?.transcript; return store?.status === "ready" ? store.view.totalBlocks : undefined },
     transcript: (id) => { const store = residents.get(id)?.transcript; return store?.status === "ready" ? store.view : undefined },
     providerSetup: () => currentAuth().providerSetup,
@@ -281,12 +288,22 @@ export function createRuntimeSession(options: RuntimeSessionOptions): RuntimeSes
   const knows = (id: string): boolean => catalog.records(id) || children.has(id)
   /** The session a page opens with nothing else to open: the first live
    *  chat, else the first chat, never `gone`, a session the pane leaves
-   *  before the catalog has dropped it. */
-  const defaultSession = (gone?: string): string | undefined =>
-    (catalog.rows.find((row) => row.id !== gone && row.lifecycleState === "active") ?? catalog.rows.find((row) => row.id !== gone))?.id
+   *  before the catalog has dropped it, and never a discarded one. */
+  const defaultSession = (gone?: string): string | undefined => {
+    const rows = catalog.rows.filter((row) => row.id !== gone && !unused.discarded(row.id))
+    return (rows.find((row) => row.lifecycleState === "active") ?? rows[0])?.id
+  }
   /** Sessions this page is deleting. Their delete moves the pane itself, so
    *  the runtime's removal reaching this page first is not news to show. */
   const deleting = new Set<string>()
+  const unused = createUnusedSessions({
+    connection, rowOf,
+    created: justCreated,
+    transcript: (id) => residents.get(id)?.transcript,
+    waiting: (id) => submissions.pending(id).length,
+    drafts: () => holds.drafts,
+    ...diagnostic,
+  })
   /** Dispatches a catalog control and reads the catalog again. A refusal
    *  rejects with the runtime's words, so the control says why. */
   const settleCatalog = async (mutation: Extract<FrontendMutation, { readonly type: "session.rename" | "session.close" | "session.dismiss_notice" | "session.reorder" }>): Promise<void> => {
@@ -312,17 +329,10 @@ export function createRuntimeSession(options: RuntimeSessionOptions): RuntimeSes
   const notifier = options.notifier ?? browserDesktopNotifier()
   const holds = createResidentHolds({
     connection, residents, children, rowOf,
-    initialPlaces: options.initialPlaces ?? [],
     listed: (id) => catalog.records(id),
     known: knows,
     selected: () => sessionId,
-    chatInFront: () => chatInFront(),
-    show: (id) => {
-      openTranscript(id)
-      // Closing the last tab leaves a blank pane through the next catalog patch.
-      if (id === undefined) restoredNewChat = true
-    },
-    created: (id) => id === sessionId && navigation.destination.created === true,
+    created: justCreated,
     focusReady: shownTranscriptReady,
     passiveDetails: () => [...detailListeners.keys()],
     ...diagnostic,
@@ -367,6 +377,8 @@ export function createRuntimeSession(options: RuntimeSessionOptions): RuntimeSes
   function openTranscript(next: string | undefined, open: SessionMove = {}): void {
     restoredNewChat = false
     const left = shown
+    const use = left === undefined || left.id === next || deleting.has(left.id) ? "used" : unused.use(left.id)
+    if (left !== undefined && use === "unused" && next !== undefined) options.reuseHistoryEntry?.(left.id, next)
     navigation.moved(next, open)
     sessionId = next
     readings.select(next)
@@ -399,6 +411,10 @@ export function createRuntimeSession(options: RuntimeSessionOptions): RuntimeSes
     if (left !== undefined && left.id !== next) left.resident.show(false)
     defaultsSeat.show(next === undefined)
     shown?.resident.show(true)
+    // The discard goes out before the release of the runner, because the
+    // runtime asks the session that the runner serves what it holds.
+    if (left !== undefined && use !== "used") void unused.discard(left.id)
+    if (left !== undefined && use === "unused") residents.evict(left.id)
     holds.evictGone()
     holds.sync()
     emit()
@@ -464,6 +480,9 @@ export function createRuntimeSession(options: RuntimeSessionOptions): RuntimeSes
     isHeld: (id) => children.detail(id) !== undefined,
     hold: children.hold,
     createChat,
+    unused,
+    missing: holds.missing,
+    reuseEntry: options.reuseHistoryEntry,
     refreshCatalog,
     transcript: () => visible()?.transcript,
     fallback: defaultSession,
@@ -619,7 +638,7 @@ export function createRuntimeSession(options: RuntimeSessionOptions): RuntimeSes
     row: rowOf,
     get modules() { return modules.views(visible()?.modules) },
     memory: (target) => residents.get(target)?.memory,
-    places: holds.places,
+    drafts: holds.drafts,
     get notices() {
       const row = sessionId === undefined ? undefined : rowOf(sessionId)
       const moved = navigation.destination.notice
@@ -710,6 +729,8 @@ export function createRuntimeSession(options: RuntimeSessionOptions): RuntimeSes
         // still shows the deleted session moves, by the same rule as a delete
         // that another client made, but with no notice: the person did this.
         if (target === sessionId) navigation.leave(target, parentSessionId, false)
+        // The composer kept the draft as the pane moved. The person deleted it with its session.
+        holds.drafts.inactive.delete(target)
       } finally { deleting.delete(target) }
       await refreshCatalog()
     },

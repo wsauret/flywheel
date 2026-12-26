@@ -31,7 +31,7 @@ test("each highlight shows exactly the text of its switch, from one read, and wr
         assert.equal(ui.head(), `${name}On · ${size} characters`)
       }
     }
-    assert.match(ui.text(), /While this is off, it says instead:.*Only the agents that this chat starts get this:/s)
+    assert.match(ui.text(), /While this is off, it says instead:.*Only the agents that this session starts get this:/s)
     assert.deepEqual(ui.reads, ["chat"], "an agent in front reads the texts of its chat")
     assert.deepEqual(ui.writes, [])
   } finally { ui.dispose() }
@@ -83,7 +83,7 @@ test("Worktrees says why it is off with Commit and push, and one control turns e
     ui.publish(["from-a-newer-build"])
     assert.equal(ui.detail("Worktrees"), "Make each edit in a separate Git worktree.")
     assert.equal(ui.toggle("Worktrees")?.properties["aria-checked"], true)
-    assert.match(ui.all(), /A change applies from each chat's next message\./)
+    assert.match(ui.all(), /A change applies from each session's next message\./)
   } finally { ui.dispose() }
 })
 
@@ -148,7 +148,7 @@ test("a section without text gives its reason, a failed read can run again, and 
   try {
     empty.open(...ROW)
     await empty.settle()
-    assert.equal(empty.text(), "Open a chat to read the text that it sends.")
+    assert.equal(empty.text(), "Open a session to read the text that it sends.")
     assert.deepEqual(empty.reads, [])
   } finally { empty.dispose() }
 })

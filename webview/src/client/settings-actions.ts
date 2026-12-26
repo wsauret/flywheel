@@ -426,7 +426,7 @@ async function saveSeatEffort(connection: RuntimeConnection, current: PanelSetti
 async function saveSeatSpeed(connection: RuntimeConnection, current: PanelSettings, scope: RuntimeModelAssignmentScope, speed: "fast" | "standard"): Promise<RuntimeSaveModelEffortResult | string> {
   const slot = current.seatSlot
   const [seat] = await connection.query({ type: "modelAssignments", scope, slots: [slot] })
-  if (seat === undefined) return "Fast did not change: no model serves this chat now."
+  if (seat === undefined) return "Fast did not change: no model serves this session or agent now."
   return connection.dispatch({ type: "model.save_effort", scope, slot, speed, expected: seat.configured })
 }
 

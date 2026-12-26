@@ -118,7 +118,7 @@ function staleRefusal(plan: SkillMutationPlan): string | undefined {
 function refuseGlobalReach(origin: SkillWriteOrigin, plan: SkillMutationPlan): string | undefined {
   if (plan.reach !== "global") return undefined;
   if (origin.kind === "review" || origin.kind === "pruner") return refuseBackgroundGlobalWrite(origin.kind, plan.name);
-  return `Skill "${plan.name}" is archived in the global store, and this command restores only project skills. To restore it, ask the agent in a Flywheel chat to restore the global skill "${plan.name}": it calls skill_manage with action "restore" and reach "global".`;
+  return `Skill "${plan.name}" is archived in the global store, and this command restores only project skills. To restore it, ask the agent in a Flywheel session to restore the global skill "${plan.name}": it calls skill_manage with action "restore" and reach "global".`;
 }
 
 /** Why a background actor may not write globally. Only an interactive tool call

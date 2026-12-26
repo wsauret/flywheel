@@ -173,7 +173,7 @@ function openAcpConnection(channel: HeadlessChatChannel, version: string, execut
           const refused = await unattachable(id, decoded.value.cwd)
           if (refused) return refused
           const sessionId = await channel.attach()
-          if (sessionId === undefined) throw new Error("Chat open returned no session id")
+          if (sessionId === undefined) throw new Error("The new session has no id")
           session = openAcpSession(channel, sessionId, outbound)
           await session.start("new")
           return { lines: [acpResult(id, { sessionId, ...await session.settings() }), await session.commands()], submitted: false }

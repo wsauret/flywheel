@@ -139,15 +139,15 @@ describe("workflow Stop", () => {
     const child = await workflowRunReader(deps.projectionReader).read(id)
     expect(await readChildStop(deps.eventReader, child?.launchedFrom)).toBe("person")
     await expect(launch.done).resolves.toMatchObject({ status: "stopped", content: expect.stringContaining("The user canceled it before it finished. It is final and cannot resume.") })
-    expect(await controller.sendWorkflow(id, "keep going")).toEqual({ kind: "resume_failed", sessionId: id, message: "This workflow was canceled and is final. Continue in the parent chat or launch a new workflow." })
+    expect(await controller.sendWorkflow(id, "keep going")).toEqual({ kind: "resume_failed", sessionId: id, message: "This workflow was canceled and is final. Continue in the parent session or launch a new workflow." })
     expect(await controller.resumeWorkflow(id, WHOLE_WORKFLOW, { wake: "exit" })).toMatchObject({ kind: "stopped" })
     // A Cancel is final, whoever asks to run it again (PI-INTERACTION-115).
-    expect(await controller.resumeLaunch(id)).toEqual({ ok: false, error: "This workflow was canceled and is final. Continue in the parent chat or launch a new workflow." })
+    expect(await controller.resumeLaunch(id)).toEqual({ ok: false, error: "This workflow was canceled and is final. Continue in the parent session or launch a new workflow." })
     expect(await controller.resumeWorkflow(id)).toMatchObject({ kind: "stopped" })
     const restarted = createWorkflowController(deps)
     const starts = workflowHosts._startCalls.length
-    expect(await restarted.resumeWorkflow(id, WHOLE_WORKFLOW, { explicit: "person" })).toEqual({ kind: "stopped", message: "This workflow was canceled and is final. Continue in the parent chat or launch a new workflow." })
-    expect(await restarted.restartWorkflow(id)).toEqual({ kind: "failed", message: "This workflow was canceled and is final. Continue in the parent chat or launch a new workflow." })
+    expect(await restarted.resumeWorkflow(id, WHOLE_WORKFLOW, { explicit: "person" })).toEqual({ kind: "stopped", message: "This workflow was canceled and is final. Continue in the parent session or launch a new workflow." })
+    expect(await restarted.restartWorkflow(id)).toEqual({ kind: "failed", message: "This workflow was canceled and is final. Continue in the parent session or launch a new workflow." })
     expect(workflowHosts._startCalls).toHaveLength(starts)
     expect(await readChildCall(deps.eventReader, child?.launchedFrom)).toEqual({ stoppedBy: "person" })
   })
@@ -209,7 +209,7 @@ describe("a canceled workflow child in a workflow host", () => {
     expect(replayWorkflowControl(ctx.store.read({ aggregateId: `workflow:${id}` })).status).toBe("paused")
 
     for (const start of [{ wake: "exit" as const }, { wake: { capacity: new Set(["agent"]) } }, undefined, { explicit: "person" as const }, { explicit: "agent" as const }]) {
-      expect(await composition.controller.resumeWorkflow(id, WHOLE_WORKFLOW, start)).toEqual({ kind: "stopped", message: "This workflow was canceled and is final. Continue in the parent chat or launch a new workflow." })
+      expect(await composition.controller.resumeWorkflow(id, WHOLE_WORKFLOW, start)).toEqual({ kind: "stopped", message: "This workflow was canceled and is final. Continue in the parent session or launch a new workflow." })
     }
     expect(ctx.workflowHosts.allIds()).toEqual([])
     expect(hosted.agents()).toBe(1)
@@ -261,7 +261,7 @@ describe("a canceled workflow child in a workflow host", () => {
     expect(await readChildStop(composition.reader, launchedFrom)).toBe("person")
     hosted.releasePreparation()
 
-    expect(await resuming).toEqual({ kind: "stopped", message: "This workflow was canceled and is final. Continue in the parent chat or launch a new workflow." })
+    expect(await resuming).toEqual({ kind: "stopped", message: "This workflow was canceled and is final. Continue in the parent session or launch a new workflow." })
     expect(ctx.workflowHosts.allIds()).toEqual([])
     expect(hosted.agents()).toBe(1)
     expect(await composition.controller.resumeWorkflow(id, WHOLE_WORKFLOW, { wake: "exit" })).toMatchObject({ kind: "stopped" })

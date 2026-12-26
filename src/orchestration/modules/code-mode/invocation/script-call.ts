@@ -144,7 +144,7 @@ async function trackScript({ run, move, options, limits, registry, context, pare
     startedAtMs,
     script: () => run.progress,
     crossing: run.crossing(meta.id),
-    kill: { run: (source) => run.stop(source === "runtime" ? "The script ended because Flywheel closed or restarted its chat." : "The script was stopped before it ended.") },
+    kill: { run: (source) => run.stop(source === "runtime" ? "The script ended because Flywheel closed or restarted its session." : "The script was stopped before it ended.") },
   })
   const durationMs = Date.now() - startedAtMs
   log.info("script moved to the background", { toolUseId: parentToolUseId, processId: meta.id, reason: move, heldMs: durationMs })

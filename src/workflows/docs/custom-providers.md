@@ -76,7 +76,7 @@ base_url = "http://localhost:1234/v1"
 
 In `/auth`, a local provider shows under **Model Providers** as `no key needed`. It has no login or logout, so `flywheel auth login --provider <id>` does not apply to it.
 
-Ollama does not report the context window that it serves through its OpenAI-compatible API. Set `context_limit` to the context that your Ollama server serves (for example its `num_ctx` or `OLLAMA_CONTEXT_LENGTH`). Otherwise Flywheel uses its default of 128000 tokens, and a long chat can overflow the context that Ollama really serves.
+Ollama does not report the context window that it serves through its OpenAI-compatible API. Set `context_limit` to the context that your Ollama server serves (for example its `num_ctx` or `OLLAMA_CONTEXT_LENGTH`). Otherwise Flywheel uses its default of 128000 tokens, and a long session can overflow the context that Ollama really serves.
 
 ## Custom providers
 
@@ -183,12 +183,12 @@ Of any other model, Flywheel knows only what your entry states:
 - Only endpoints that speak OpenAI's Chat Completions or Responses API are supported. Anthropic-style and Gemini-style wires are not.
 - A custom provider takes an API key only. OAuth device flows are not available for custom providers. A local provider takes no key.
 - Custom and local providers have no toggle in the Settings screen; the config entry's presence is their enablement.
-- Config edits apply to the running app for the auth list and for new chats. A chat that is already open keeps the providers it started with; press ctrl+n for a fresh one.
+- Config edits apply to the running app for the auth list and for new sessions. A session that is already open keeps the providers it started with; press ctrl+n for a new one.
 
 ## Troubleshooting
 
 - Provider shows `misconfigured` in `/auth`: select it to see the exact reason, then fix the entry in `flywheel.toml`. The row updates when you save the file.
 - Provider missing from `/auth`: the `[custom_providers.<id>]` or `[local_providers.<id>]` table is missing, or the whole config file failed to parse. Check the file for TOML syntax errors.
 - Model missing from the picker: confirm that the endpoint lists the model at `<base_url>/models`, or that the model id is listed in `models` exactly. For a custom provider, also confirm that `/auth` shows the provider as `stored`.
-- A message fails with HTTP 404, or the error names the `api` field: the server may not have the route of the API that its entry states. When the server speaks only the other API, set `api` as the error says, and start a new chat. A server can also answer 404 for a model that it does not have.
+- A message fails with HTTP 404, or the error names the `api` field: the server may not have the route of the API that its entry states. When the server speaks only the other API, set `api` as the error says, and start a new session. A server can also answer 404 for a model that it does not have.
 - Requests fail against a local server: confirm the server is running and that `base_url` includes the `/v1` prefix your server expects.

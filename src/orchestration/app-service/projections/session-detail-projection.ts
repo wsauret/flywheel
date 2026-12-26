@@ -201,7 +201,7 @@ export function createSessionDetailProjection(deps: SessionDetailProjectionDeps)
   function sessionHistoryUnavailable(sessionId: string): TranscriptUnavailable {
     return {
       title: "Session history unavailable",
-      message: "This session is missing from the workspace catalog, so its conversation history cannot be read.",
+      message: "This session is missing from the workspace catalog, so its history cannot be read.",
       diagnostic: `session ${sessionId} has no metadata in the event store`,
     }
   }

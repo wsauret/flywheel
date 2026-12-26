@@ -1,3 +1,4 @@
+import { DEFAULT_ROLES } from "../../../orchestration/config/roles.js"
 import { detectModelFamily } from "../../../infra/providers/llm/models/model-family.js"
 import { slotDescription, slotLabel } from "../../../orchestration/config/models/role-selection.js"
 import type { ModelAssignmentItem, ModelModalState } from "./model-modal-types.js"
@@ -9,7 +10,7 @@ import { KERNEL_COMMAND_NAMES } from "../../../protocol/commands/command-names.j
 /** The screen heads with the name of the command that opens it, then whose
  *  models these are; a nested picker names its target after that. */
 export function modalTitle(state: ModelModalState): string {
-  if (state.view.kind === "models" && state.view.direct) return `${KERNEL_COMMAND_NAMES.effort}: ${state.view.displayLabel ?? "Chat"}`
+  if (state.view.kind === "models" && state.view.direct) return `${KERNEL_COMMAND_NAMES.effort}: ${state.view.displayLabel ?? DEFAULT_ROLES.chat.label}`
   const scope = state.profileOwned ? "Auth profile" : state.subagent ? "This subagent" : scopeBreadcrumbRoot(state.scope)
   const root = `${KERNEL_COMMAND_NAMES.model} › ${scope}`
   if (state.view.kind === "assignments") return root
@@ -26,7 +27,7 @@ export function contextLine(state: ModelModalState): string {
   if (state.subagent) return context("Changes apply to this subagent only.", saved)
   if (state.scope === "workflow") return state.view.kind === "assignments" ? scopeContextLine(state.scope) : saved
   if (state.auth && state.scope === "defaults-and-session") {
-    return context(`This chat and new chats using ${profileLabel(state.auth.profile)}.`, saved)
+    return context(`This session and new sessions using ${profileLabel(state.auth.profile)}.`, saved)
   }
   const direct = state.view.kind === "models" && state.view.direct
   const target = direct || (state.view.kind === "assignments" && !profile) ? scopeContextLine(state.scope) : ""

@@ -110,7 +110,7 @@ export function createLinkNavigator(deps: LinkNavigatorDeps): (uri: string) => v
   }
 }
 
-/** Selects a listed session and replaces the prior empty New Chat tab only
+/** Selects a listed session and replaces the prior empty untitled tab only
  *  when the runtime confirms its removal. A chat whose discard waits on the
  *  runtime is refused without a message, as if already gone. */
 export function createSessionActivator(deps: SessionActivatorDeps): (session: SessionCatalogRow) => Promise<SessionActivationResult> {

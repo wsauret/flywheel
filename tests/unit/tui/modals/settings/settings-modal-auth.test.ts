@@ -318,7 +318,7 @@ describe("useSettingsModal auth profiles", () => {
     await createRoot(async (dispose) => {
       const { modal, modals, dispatch } = createModal({ foregroundSessionId: "tab-1" })
       modal.openSettingsModal()
-      expect(rowOf(modal, "auth-profile").scopeMark?.()).toBe("This chat")
+      expect(rowOf(modal, "auth-profile").scopeMark?.()).toBe("This session")
       activate(modal, "auth-profile")
       modals.input({ name: "down" })
       modals.input({ name: "return" })

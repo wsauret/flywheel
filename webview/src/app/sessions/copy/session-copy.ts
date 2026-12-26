@@ -4,8 +4,8 @@ type Report = (severity: "info" | "warning", message: string) => void
 export async function copySessionId(writeText: (text: string) => Promise<void>, report: Report, sessionId: string): Promise<void> {
   try {
     await writeText(sessionId)
-    report("info", "Session ID copied.")
+    report("info", "ID copied.")
   } catch {
-    report("warning", "Could not copy the session ID. Check clipboard access and try again.")
+    report("warning", "Could not copy the ID. Check clipboard access and try again.")
   }
 }

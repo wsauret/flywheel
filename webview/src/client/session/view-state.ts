@@ -72,7 +72,7 @@ export interface ClientViewState {
    *  read, or a transcript whose first read has not answered or failed. */
   readonly opening?: PaneOpening
   /** The name of the place the pane shows: the selected session's title, else
-   *  what the person tapped to get there, such as "New chat". */
+   *  what the person tapped to get there, such as "New session". */
   readonly destinationName?: string
   /** The session Back returns to: the one the person opened the selected
    *  session from, else its own parent when no place is known. */
@@ -235,6 +235,12 @@ export interface SessionSummary {
 export function summaryOf(state: Pick<ClientViewState, "sessions" | "children">, sessionId: string | undefined): SessionSummary | undefined {
   if (sessionId === undefined) return undefined
   return state.sessions.find((session) => session.id === sessionId) ?? state.children.find((session) => session.id === sessionId)
+}
+
+/** What a person calls a session of `kind`. Only their own reads as a session; a child reads as what it is. */
+export function sessionNoun(kind: SessionRow["kind"] | undefined): "session" | "subagent" | "workflow agent" {
+  if (kind === "workflow-agent") return "workflow agent"
+  return kind === "subagent" ? "subagent" : "session"
 }
 
 /** The two lists a frame carries: the catalog, and the children this client opened. */

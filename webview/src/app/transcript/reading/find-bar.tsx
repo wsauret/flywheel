@@ -4,7 +4,7 @@ import { createTranscriptFind, type FindPage } from "../../../../../src/protocol
 import { compileFind, TRANSCRIPT_FIND_LIMIT } from "../../../../../src/protocol/transcript/transcript-find.js"
 import { useFindTarget } from "./find-target.js"
 import type { TranscriptSearchHit, TranscriptSearchResult } from "../../../../../src/protocol/transcript/transcript-protocol-types.js"
-import { summaryOf } from "../../../client/session/view-state.js"
+import { sessionNoun, summaryOf } from "../../../client/session/view-state.js"
 import type { RuntimeSession } from "../../../client/session/session.js"
 import { useClient } from "../../client-context.js"
 import { Icon, ICONS } from "../../controls/icons.js"
@@ -27,6 +27,7 @@ export function FindBar(props: { readonly query: string; readonly onClose: () =>
   const [query, setQuery] = createSignal(untrack(() => props.query))
   const [scope, setScope] = createSignal<"session" | "project" | "each">("session")
   const each = () => scope() === "each"
+  const noun = () => sessionNoun(summaryOf(client.state(), client.state().sessionId)?.kind)
   const [regex, setRegex] = createSignal(false)
   const [matchCase, setMatchCase] = createSignal(false)
   const [page, setPage] = createSignal<FindPage>()
@@ -92,7 +93,7 @@ export function FindBar(props: { readonly query: string; readonly onClose: () =>
   const status = () => {
     if (compiled() === "empty") return ""
     if (compiled() === "bad-pattern") return "Bad pattern"
-    if (!session()) return "No chat"
+    if (!session()) return "No session"
     if (failed()) return "Find failed"
     const found = page()
     if (!found) return "…"
@@ -205,9 +206,9 @@ export function FindBar(props: { readonly query: string; readonly onClose: () =>
       </div>
       <div class="find-options">
         <div class="find-scope" role="radiogroup" aria-label="Where to search">
-          <button type="button" role="radio" aria-checked={scope() === "session"} classList={{ on: scope() === "session" }} onClick={() => { setScope("session"); input?.focus() }}>This chat</button>
-          <button type="button" role="radio" aria-checked={scope() === "project"} classList={{ on: scope() === "project" }} onClick={() => { setScope("project"); input?.focus() }}>All chats</button>
-          <button type="button" role="radio" title="Find each occurrence in this chat" aria-checked={each()} classList={{ on: each() }} onClick={() => { setScope("each"); input?.focus() }}>Each match</button>
+          <button type="button" role="radio" aria-checked={scope() === "session"} classList={{ on: scope() === "session" }} onClick={() => { setScope("session"); input?.focus() }}>{`This ${noun()}`}</button>
+          <button type="button" role="radio" aria-checked={scope() === "project"} classList={{ on: scope() === "project" }} onClick={() => { setScope("project"); input?.focus() }}>All sessions</button>
+          <button type="button" role="radio" title={`Find each occurrence in this ${noun()}`} aria-checked={each()} classList={{ on: each() }} onClick={() => { setScope("each"); input?.focus() }}>Each match</button>
         </div>
         <Show when={each()}>
           <div class="find-scope">

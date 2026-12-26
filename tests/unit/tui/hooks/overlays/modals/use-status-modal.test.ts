@@ -8,7 +8,7 @@ import type { StatusRow } from "../../../../../../src/tui/modals/status-modal-ty
 import type { UpdateAutoInstall, UpdateStatus, UpdateStatusView } from "../../../../../../src/protocol/runtime/update-protocol-types.js"
 
 const ROWS: StatusRow[] = [
-  { label: "Session", value: "s1 · chat · active", copy: "s1" },
+  { label: "Session", value: "s1 · active", copy: "s1" },
   { label: "Working Directory", value: "/repo" },
   { label: "Debug", value: "flywheel events search --session s1 --errors" },
 ]
@@ -177,7 +177,7 @@ describe("statusRows", () => {
     })
     const session = rows.find((row) => row.label === "Session")
     expect(session?.copy).toBe("abc123")
-    expect(session?.value).toContain("chat · active")
+    expect(session?.value).toBe("abc123 · active")
     expect(rows.find((row) => row.label === "Debug")?.value).toBe("flywheel events search --session abc123 --errors")
     expect(rows.find((row) => row.label === "Project Root")?.value).toBe("/repo")
     expect(rows.find((row) => row.label === "Working Directory")?.value).toBe("/repo/packages/pkg")
@@ -220,6 +220,7 @@ describe("statusRows", () => {
 
   it.each([
     [{ tokens: 100, cost: 1.25, billedCost: 0.5, contextPercent: 10, contextPromptTokens: 50 }, "10% of window · 50 prompt tokens · totals updating", "100 tokens · $0.50 · ~$0.75 · price unavailable · totals updating"],
+    [{ tokens: 100, cost: 0.004, billedCost: 0, contextPercent: 10, contextPromptTokens: 50 }, "10% of window · 50 prompt tokens · totals updating", "100 tokens · price unavailable · totals updating"],
     [{ tokens: 0, cost: 0, billedCost: 0, contextPercent: 0, contextPromptTokens: 0 }, "no usage yet · totals updating", "no usage yet · totals updating"],
   ])("keeps the last known statistics and marks them while they are recalculated", (known, context, usage) => {
     const rows = statusRows({

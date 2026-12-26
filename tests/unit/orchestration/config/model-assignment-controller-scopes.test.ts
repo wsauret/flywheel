@@ -122,7 +122,7 @@ describe("session assignment settings", () => {
     const { manager, configPath } = setup()
     const api = controller(manager, undefined, configPath)
     for (const roleId of ["brief.plan", "brief.plan.at.worker"]) {
-      await expect(api.saveEffort(roleSlot(roleId), "gpt-6-luna", "low", ABSENT)).rejects.toThrow("Per-brief defaults are retired. Set the Workflow Agent default, or set this agent's model in its workflow session.")
+      await expect(api.saveEffort(roleSlot(roleId), "gpt-6-luna", "low", ABSENT)).rejects.toThrow("Per-brief defaults are retired. Set the Workflow Agent default, or set this agent's model in its workflow.")
     }
     expect(readFileSync(configPath, "utf8")).toBe("")
   })
@@ -175,9 +175,9 @@ describe("session assignment settings", () => {
       model: "gpt-6.1-sol", effort: "medium", providerOptions: { openai: { text_verbosity: "low" } },
     } } })
     const api = controller(manager, id, configPath)
-    expect(await api.saveEffort(roleSlot("chat"), "gpt-6.1-sol", "high", ABSENT)).toEqual({ label: "Chat" })
+    expect(await api.saveEffort(roleSlot("chat"), "gpt-6.1-sol", "high", ABSENT)).toEqual({ label: "Main agent" })
     expect((await manager.read(id))?.roleAssignments?.overrides.chat?.providerOptions).toEqual({ openai: { text_verbosity: "low" } })
-    expect(await api.saveEffort(roleSlot("chat"), "claude-opus-5.5", "high", ABSENT)).toEqual({ label: "Chat" })
+    expect(await api.saveEffort(roleSlot("chat"), "claude-opus-5.5", "high", ABSENT)).toEqual({ label: "Main agent" })
     expect((await manager.read(id))?.roleAssignments?.overrides.chat?.providerOptions).toBeUndefined()
     expect(await api.saveEffort(roleSlot("workflow-agent"), "claude-opus-5.5", "high", ABSENT)).toEqual({ label: "Workflow" })
     await expect(api.saveEffort(roleSlot("chat"), null, null, ABSENT)).rejects.toThrow("cannot inherit")

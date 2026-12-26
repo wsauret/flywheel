@@ -52,6 +52,12 @@ export function createHistoryPlaces(history: Pick<History, "state" | "replaceSta
       }
       return adopted?.sessionId === sessionId ? adopted.openedFrom : undefined
     },
+    /** Makes the current entry the one of `shown` when it still names `gone`.
+     *  A host that follows the selection with the page address then takes the
+     *  address into this entry instead of pushing another over it. */
+    reuse(gone: string, shown: string): void {
+      if (sessionOf(history.state) === gone) history.replaceState(entryShowing(history.state, shown), "")
+    },
     /** Writes the shown session's way back once the current entry shows it. */
     keep({ sessionId, destination: { openedFrom = [] } }: Pick<SessionState, "sessionId" | "destination">): void {
       const state: unknown = history.state

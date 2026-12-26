@@ -184,7 +184,7 @@ Correct:
 .row-meta.inline-time { visibility: hidden; font-variant-numeric: tabular-nums; }
 ```
 
-A notice that can repeat keeps one stable row. Session notices are keyed by their runtime scope in `webview/src/app/sessions/session-notices.tsx`, so a "Chat startup failed" notice that the runtime publishes again keeps its row instead of being removed and added.
+A notice that can repeat keeps one stable row. Session notices are keyed by their runtime scope in `webview/src/app/sessions/session-notices.tsx`, so a "Session startup failed" notice that the runtime publishes again keeps its row instead of being removed and added.
 
 ## 7. Keep the reader's row in place when older history is prepended
 

@@ -234,7 +234,7 @@ describe("action owner", () => {
     actions.dispose()
   })
 
-  test("every New chat tap reaches the session, which moves the pane and joins the one creation, and the control works until it ends", async () => {
+  test("every New session tap reaches the session, which moves the pane and joins the one creation, and the control works until it ends", async () => {
     const gate = deferred()
     let taps = 0
     // The session answers every tap with the one running creation.
@@ -248,6 +248,22 @@ describe("action owner", () => {
     await flush()
     assert.equal(actions.working(actionKey("new-chat")), false)
     assert.deepEqual(reports, ["Flywheel could not complete that action: the runtime refused"])
+  })
+
+  test("New session focuses the prompt when the pane stays on the unused session in front, and only then", () => {
+    const front = { sessionId: "chat-1" }
+    let next = "chat-1"
+    let focused = 0
+    const actions = createClientActions({
+      session: liveSession(Object.assign(front, { openNew: async () => { front.sessionId = next } })), connection: fakeRuntimeConnection(), capabilities: {}, report: () => {},
+      captureSurfaceOpener: () => () => {}, focusPrompt: () => { focused += 1 },
+    })
+    actions.newSession()
+    assert.equal(focused, 1)
+    next = "chat-2"
+    actions.newSession()
+    assert.equal(focused, 1)
+    actions.dispose()
   })
 
   test("Reconnect works until the connection answers again", async () => {
@@ -460,11 +476,11 @@ describe("action owner", () => {
     assert.deepEqual(asked, [])
   })
 
-  test("a command during New chat joins the creation, then a repeat joins it in the created chat", async () => {
+  test("a command during New session joins the creation, then a repeat joins it in the created chat", async () => {
     const created = Promise.withResolvers<string>()
     const gate = deferred()
     const invoked: string[] = []
-    const session: Partial<RuntimeSession> = { sessionId: undefined, opening: { label: "New chat" } }
+    const session: Partial<RuntimeSession> = { sessionId: undefined, opening: { label: "New session" } }
     const { actions } = actionsFixture(Object.assign(session, {
       newChat: () => created.promise,
       invokeCommand: async (sessionId: string, name: string) => { invoked.push(`${sessionId}:${name}`); await gate.promise; return { kind: "none" } },
@@ -479,7 +495,7 @@ describe("action owner", () => {
     assert.equal(actions.commandWorking("created", "review"), true)
     assert.equal(actions.commandWorking("other", "review"), false)
     // The key of no session covers only the wait for the chat, so a tap on a
-    // later New chat starts the command there.
+    // later New session starts the command there.
     assert.equal(actions.commandWorking(undefined, "review"), false)
     actions.invokeCommand("review")
     await flush()
@@ -490,14 +506,14 @@ describe("action owner", () => {
     assert.equal(actions.commandWorking(undefined, "review"), false)
   })
 
-  test("a catalog change during New chat refuses the old command instead of running the replacement", async () => {
+  test("a catalog change during New session refuses the old command instead of running the replacement", async () => {
     const commands = createCommandRoster()
     const published = { revision: 1, builtInCommands: [{ id: "review", title: "Review", description: "Review", aliases: [] }], offCommands: [] }
     commands.accept(published)
     const created = Promise.withResolvers<string>()
     const invoked: string[] = []
     const session: Partial<RuntimeSession> = {
-      sessionId: undefined, opening: { label: "New chat" }, commands,
+      sessionId: undefined, opening: { label: "New session" }, commands,
       newChat: () => created.promise,
       invokeCommand: async (_, id) => { invoked.push(id); return { kind: "none" } },
     }

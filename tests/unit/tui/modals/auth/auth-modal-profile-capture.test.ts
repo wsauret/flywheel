@@ -173,7 +173,7 @@ describe("auth modal profile capture", () => {
       modals.input({ name: "return" })
       expect(openProfileSwitcher).toHaveBeenCalledTimes(2)
       expect(sent("auth.profile.select")).toEqual([])
-      expect(modal.authRows()[modal.authModalCursor()]).toMatchObject({ kind: "profile", position: 1, total: 2, scopeLabel: "New chats" })
+      expect(modal.authRows()[modal.authModalCursor()]).toMatchObject({ kind: "profile", position: 1, total: 2, scopeLabel: "New sessions" })
       expect(modal.authModalCursor()).toBe(0)
       dispose()
     })

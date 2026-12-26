@@ -3,15 +3,15 @@ import { describe, expect, test } from "bun:test"
 import { chatScopeChoices, formatAutoDeleteSessionDays, formatClock, formatDateTime, formatMoment, parseAutoDeleteSessionDays, projectNameOf, settingScopeMark } from "../../../../src/protocol/client/format.js"
 
 test("the active profile mark follows the selected chat scope, not the profile name", () => {
-  expect(chatScopeChoices(undefined)).toEqual([{ scope: { kind: "defaults" }, label: "New chats" }])
+  expect(chatScopeChoices(undefined)).toEqual([{ scope: { kind: "defaults" }, label: "New sessions" }])
   expect(chatScopeChoices("current")).toEqual([
-    { scope: { kind: "session", sessionId: "current" }, label: "This chat" },
-    { scope: { kind: "defaults" }, label: "New chats" },
+    { scope: { kind: "session", sessionId: "current" }, label: "This session" },
+    { scope: { kind: "defaults" }, label: "New sessions" },
     { scope: { kind: "defaults-and-session", sessionId: "current" }, label: "Both" },
   ])
   const names = { profile: "Home", project: "flywheel" }
-  expect(settingScopeMark("chat", names)).toBe("New chats")
-  expect(settingScopeMark("chat", names, "session")).toBe("This chat")
+  expect(settingScopeMark("chat", names)).toBe("New sessions")
+  expect(settingScopeMark("chat", names, "session")).toBe("This session")
   expect(settingScopeMark("chat", names, "defaults-and-session")).toBe("Both")
   expect(settingScopeMark("profile", names, "session")).toBe("Home")
   expect(settingScopeMark("project", names, "session")).toBe("flywheel")

@@ -546,14 +546,14 @@ describe("tool entry execution output", () => {
     const { createStore, reconcile } = await import("solid-js/store")
     const [block, setBlock] = createSignal<ToolEntryType>({
       kind: "tool", id: "message", name: "message_session", action: "ui_meta", status: "streaming", timestamp: 1,
-      presentation: { name: "Message to", detail: "Chat · Release" },
+      presentation: { name: "Message to", detail: "Session · Release" },
     })
     const [streaming, setStreaming] = createStore({ [block().id]: { content: "Use the old parser" } })
     const hydrate = mock((_id: string) => {})
     const result = await renderToolEntry(block, { onHydrateBody: hydrate, streamingToolText: streaming })
     try {
       await result.renderOnce()
-      expect(result.captureCharFrame()).toContain("Message to Chat · Release")
+      expect(result.captureCharFrame()).toContain("Message to Session · Release")
       expect(result.captureCharFrame()).not.toContain("Use the old parser")
       expect(result.captureCharFrame()).not.toContain("Delivered")
       batch(() => {
@@ -572,7 +572,7 @@ describe("tool entry execution output", () => {
       await result.renderOnce()
       expect(hydrate).not.toHaveBeenCalled()
       setBlock({ kind: "tool", id: "message", name: "message_session", action: "ui_meta", status: "completed", timestamp: 1,
-        presentation: { name: "Message to", detail: "Chat · Release" }, invocationBodyOmittedBytes: 80 })
+        presentation: { name: "Message to", detail: "Session · Release" }, invocationBodyOmittedBytes: 80 })
       await result.renderOnce()
       expect(hydrate).toHaveBeenCalledWith("tool:message")
       setBlock({ ...block(), invocationBodyOmittedBytes: undefined,
@@ -583,7 +583,7 @@ describe("tool entry execution output", () => {
       await result.renderOnce()
       expect(result.captureCharFrame()).not.toContain("Hydrated message")
       setBlock({ kind: "tool", id: "message", name: "message_session", action: "ui_meta", status: "completed", timestamp: 1,
-        presentation: { name: "Message to", detail: "Chat · Release" }, content: "Not waiting on Release: it cannot answer now." })
+        presentation: { name: "Message to", detail: "Session · Release" }, content: "Not waiting on Release: it cannot answer now." })
       await result.renderOnce()
       expect(result.captureCharFrame()).not.toContain("Not waiting")
       await result.mockMouse.click(4, 0)
@@ -594,7 +594,7 @@ describe("tool entry execution output", () => {
 
   it.each(["error", "blocked"] as const)("keeps a message's %s outcome behind its arrow even when the call only waited", async (status) => {
     const block: ToolEntryType = {
-      kind: "tool", id: "message-outcome", name: "message_session", action: "ui_meta", timestamp: 1, presentation: { name: "Message to", detail: "Chat · Release" },
+      kind: "tool", id: "message-outcome", name: "message_session", action: "ui_meta", timestamp: 1, presentation: { name: "Message to", detail: "Session · Release" },
       ...(status === "error" ? { status, errorMessage: "Recipient finished" } : { status, statusMessage: "Message held" }),
     }
     const outcome = status === "error" ? "Recipient finished" : "Message held"

@@ -33,7 +33,7 @@ describe("modal option filtering and layout", () => {
 
   it("inserts a single header before each group when categories are visible", () => {
     const options = [
-      option("new", "New Chat", "App"),
+      option("new", "New session", "App"),
       option("sessions", "Sessions", "App"),
       option("debug", "Debug", "Workflow"),
     ]

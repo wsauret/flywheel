@@ -58,7 +58,7 @@ export function useProfileModal(deps: ProfileModalDeps): ProfileModalHook {
     const target = profiles.find(item => item.id === selectedId)
     if (!target) {
       return flattenWithCategories(profiles.map(({ id, displayName }) => {
-        const uses = [hasChat && id === profile?.id && "This chat", id === defaults?.id && "New chats"].filter(Boolean).join(" · ")
+        const uses = [hasChat && id === profile?.id && "This session", id === defaults?.id && "New sessions"].filter(Boolean).join(" · ")
         return { id, title: displayName, value: id, ...(uses ? { rightDetail: uses } : {}) }
       }), false)
     }
@@ -70,7 +70,7 @@ export function useProfileModal(deps: ProfileModalDeps): ProfileModalHook {
         return { id: scope.kind, title: label, value: scope.kind, ...(current ? { rightDetail: `Currently ${current.displayName}` } : {}) }
       }), false),
       scopeFor: target.displayName,
-      ...(pinned ? { warning: `New chats in this project always use ${pinned}.` } : {}),
+      ...(pinned ? { warning: `New sessions in this project always use ${pinned}.` } : {}),
     }
   })
 

@@ -9,7 +9,7 @@ export type CommandRoute = Pick<BuiltInCommandDescriptor, "id" | "opens" | "targ
 export function handlerRefusal(command: CommandRoute, row: Pick<SessionRow, "kind" | "admittedActions"> | undefined): string | undefined {
   if (row?.kind !== "subagent" && row?.kind !== "workflow-agent") return undefined
   if (command.opens !== undefined || command.target?.kind !== "transcript-in-view") return chatOnlyCommandNotice(command.id, row.kind)
-  return sessionControls(row).message ? undefined : "This session is read-only"
+  return sessionControls(row).message ? undefined : "This agent is read-only"
 }
 
 /** This client's copy of the runtime's command catalog. */
@@ -50,7 +50,7 @@ export function createCommandRoster(): CommandRoster {
 
 /** The headings of the command menu's three command groups, which the
  *  command panel and the Commands sheet share. */
-export const COMMAND_MENU_SECTIONS = { top: "Common", chat: "Chat", rest: "More" } as const
+export const COMMAND_MENU_SECTIONS = { top: "Common", chat: "Session", rest: "More" } as const
 
 /** How the bare panel describes the `commands` it is not showing: "Type to
  *  search 8 commands", and nothing at all for an empty list. */

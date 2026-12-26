@@ -21,7 +21,7 @@ export async function startClient(shell: TmuxApp): Promise<void> {
   await shell.pollPane("the shell", atPrompt, 15_000)
   await type(shell, "flywheel")
   await press(shell, "Enter")
-  await shows(shell, "for fresh chat")
+  await shows(shell, "Send a message (")
 }
 
 /** Closes the hint and the tip of a first run, which would stand in every picture. */

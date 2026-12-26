@@ -47,7 +47,7 @@ export async function runAttachedAcpChat(options: AttachedAcpChatOptions): Promi
     await attach.ensure(report)
   } catch (error) {
     attach.close()
-    progressWriter(`Headless chat failed: ${projectFailureText(error)}`)
+    progressWriter(`Headless session failed: ${projectFailureText(error)}`)
     return 1
   }
   const runtime = await launchRuntimeClient({ ...directories, attach })
@@ -58,7 +58,7 @@ export async function runAttachedAcpChat(options: AttachedAcpChatOptions): Promi
       input: options.input, write: options.write, progressWriter, framing, ...(authProfile === undefined ? {} : { authProfile }),
     })
   } catch (error) {
-    progressWriter(`Headless chat failed: ${projectFailureText(error)}`)
+    progressWriter(`Headless session failed: ${projectFailureText(error)}`)
   } finally {
     await runtime.dispose()
     framing.close()

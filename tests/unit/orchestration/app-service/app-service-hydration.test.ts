@@ -159,7 +159,7 @@ describe("FlywheelAppService session hydration", () => {
 
     await expect(service.dispatch({ type: "session.fork", sessionId: "source" })).resolves.toEqual({
       ok: false,
-      error: "Unable to fork this conversation",
+      error: "Unable to fork this session",
     })
     expect(events.filter((event) => event.type === "patch")).toEqual([])
   })
@@ -173,7 +173,7 @@ describe("FlywheelAppService session hydration", () => {
       bus: createRuntimeUiBus(),
       ...projectionsFor(entries),
       runtimeSupervisor: runtimeSupervisor({
-        forkSession: async () => { throw new SessionForkRefusal("There is no committed conversation to fork") },
+        forkSession: async () => { throw new SessionForkRefusal("This session has nothing saved to fork yet") },
       }),
     })
     const events: FrontendEvent[] = []
@@ -182,7 +182,7 @@ describe("FlywheelAppService session hydration", () => {
 
     await expect(service.dispatch({ type: "session.fork", sessionId: "source" })).resolves.toEqual({
       ok: false,
-      error: "There is no committed conversation to fork",
+      error: "This session has nothing saved to fork yet",
     })
     expect(events.filter((event) => event.type === "patch")).toEqual([])
   })

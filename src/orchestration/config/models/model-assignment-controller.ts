@@ -147,7 +147,7 @@ function createDefaultsController(deps: ModelAssignmentControllerDeps): ModelAss
   const refuseBriefDefault = (slot: ModelSelectionSlot): void => {
     if (slot.roleId.startsWith("brief.")) {
       throw new PerBriefDefaultsRetiredError({
-        message: "Per-brief defaults are retired. Set the Workflow Agent default, or set this agent's model in its workflow session.",
+        message: "Per-brief defaults are retired. Set the Workflow Agent default, or set this agent's model in its workflow.",
       });
     }
   };

@@ -49,7 +49,7 @@ test("shell input names the host and both directories, keeps the selection on Es
     assert.deepEqual(mounted.selection(), [4, 10])
     assert.deepEqual(mounted.interrupts, [])
     mounted.type("! git status")
-    button("Back to chat")?.click()
+    button("Back to session")?.click()
     assert.equal(mounted.text(), "git status")
     mounted.type("! ! test -f file")
     mounted.key("Escape")
@@ -312,6 +312,22 @@ test("a second message while the first is on its way is its own send", async () 
   } finally { mounted.dispose() }
 })
 
+test("the page hears whether the box holds words or files, until the composer goes away", async () => {
+  const mounted = mountComposerSubmission()
+  try {
+    assert.equal(mounted.composing(), false)
+    mounted.type("h")
+    assert.equal(mounted.composing(), true)
+    mounted.type("")
+    assert.equal(mounted.composing(), false)
+    const adding = mounted.attach("draft.txt")
+    assert.equal(mounted.composing(), true, "a file that still loads counts")
+    await adding
+    assert.equal(mounted.composing(), true)
+  } finally { mounted.dispose() }
+  assert.equal(mounted.composing(), undefined)
+})
+
 test("a new chat clears each send and keeps the unsent draft when the chat opens", async () => {
   const mounted = mountComposerSubmission()
   try {
@@ -561,7 +577,7 @@ test("a workflow member hides the chat question and accepts words but not files"
 
 test("agent views run transcript commands and open surfaces but refuse unknown and chat-only commands", () => {
   const mounted = mountComposerSubmission({ catalog: { revision: 1, offCommands: [], builtInCommands: [
-    { id: "compact", title: "Compact conversation", description: "", aliases: [] },
+    { id: "compact", title: "Compact session", description: "", aliases: [] },
     { id: "status", title: "Status", description: "", aliases: [], opens: "status" },
     { id: "persistent", title: "Persistent", description: "", aliases: [], target: { kind: "transcript-in-view" } },
   ] } })
@@ -576,14 +592,14 @@ test("agent views run transcript commands and open surfaces but refuse unknown a
       // under the command's own token, and the draft stays. Enter on an exact token picks its command menu row, which
       // refuses the same way as the send control.
       mounted.type("/compact")
-      assert.deepEqual(mounted.selected(), ["Compact conversation"])
+      assert.deepEqual(mounted.selected(), ["Compact session"])
       mounted.enter()
       assert.equal(mounted.text(), "/compact")
-      assert.equal(mounted.reports.pop(), `/compact works in a chat, not in this ${view}`)
+      assert.equal(mounted.reports.pop(), `/compact works in a session, not in this ${view}`)
       mounted.type("/compact x")
       mounted.send()
       assert.equal(mounted.text(), "/compact x")
-      assert.equal(mounted.reports.pop(), `/compact works in a chat, not in this ${view}`)
+      assert.equal(mounted.reports.pop(), `/compact works in a session, not in this ${view}`)
       mounted.type("/status ")
       mounted.send()
       assert.equal(mounted.opened.at(-1), "status")

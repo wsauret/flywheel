@@ -192,7 +192,7 @@ test("Exit refuses a first send while its chat is opening and keeps its files", 
   } finally { gate.resolve(); handle.dispose(); restore() }
 })
 
-test("nine ordered places and an evicted draft survive reconnect, return, Exit and Reopen", async () => {
+test("the draft of a session that the page no longer keeps survives reconnect, return, Exit and Reopen", async () => {
   const { elements, restore } = exitDocument()
   const rows = Array.from({ length: 9 }, (_, index) => `chat-${index}`)
   const runtime = navigationConnection({ rows, tail: () => ({ blocks: [], hasBefore: false }) })
@@ -204,21 +204,17 @@ test("nine ordered places and an evicted draft survive reconnect, return, Exit a
     await Promise.resolve()
     const first = headlessClient.session
     await waitUntil(() => first.sessionId === "chat-0")
-    const drafts = createComposerDrafts(first.places.drafts, first.sessionId)
+    const drafts = createComposerDrafts(first.drafts.inactive, first.sessionId)
     const draft = { text: "keep", attachments: [{ marker: "[File #1 a.txt]", name: "a.txt", mediaType: "text/plain", data: "YQ==" }] }
     const empty = { text: "", attachments: [] }
     headlessClient.onComposer({ capture: () => ({ ...drafts.capture(), active: empty, questions: {} }), settled: async () => {} })
     for (const id of rows.slice(1)) {
       await first.select(id)
       drafts.move(id, id === "chat-1" ? draft : empty, false)
-      if (id === "chat-1") first.places.move("chat-0", 1)
     }
-    const order = ["chat-1", "chat-0", ...rows.slice(2)]
-    assert.deepEqual(first.places.ids(), order)
     assert.deepEqual(drafts.capture().drafts["chat-0"], draft)
     runtime.reattach()
     await first.select("chat-8")
-    assert.deepEqual(first.places.ids(), order)
     assert.deepEqual(drafts.capture().drafts["chat-0"], draft)
     await first.select("chat-0")
     assert.deepEqual(drafts.move("chat-0", empty, false), draft)
@@ -229,17 +225,12 @@ test("nine ordered places and an evicted draft survive reconnect, return, Exit a
     elements.find(node => node.textContent === "Reopen Flywheel")?.dispatchEvent(new Event("click"))
     const reopened = headlessClient.session
     await waitUntil(() => reopened.sessionId === "chat-8")
-    assert.deepEqual(reopened.places.ids(), order)
-    const restored = createComposerDrafts(reopened.places.drafts, reopened.sessionId)
+    const restored = createComposerDrafts(reopened.drafts.inactive, reopened.sessionId)
     const saved = headlessClient.inputCheckpoint
     assert.ok(saved)
     assert.deepEqual(restored.adopt(saved), empty)
-    await reopened.places.close("chat-0")
-    assert.deepEqual(reopened.places.ids(), order.filter(id => id !== "chat-0"))
-    assert.equal(runtime.dispatched.some(command => command.type === "session.close"), false)
     await reopened.select("chat-0")
     assert.deepEqual(restored.move("chat-0", empty, false), draft)
-    assert.deepEqual(reopened.places.ids(), [...order.filter(id => id !== "chat-0"), "chat-0"])
   } finally { handle.dispose(); restore() }
 })
 
@@ -393,6 +384,11 @@ test("unknown or malformed stored input remains opaque and saved until successfu
   assert.equal(writes, 1)
   await storage.consume()
   assert.equal(await storage.load(), undefined)
+  // v0.1.7 also saved the order of the page's open tabs.
+  const saved = { version: 1 as const, scope: "project", composer: { sessionId: "first", active: { text: "words", attachments: [] }, drafts: {}, questions: {} } }
+  const older = { ...saved, places: ["second", "first"] }
+  await storage.save(older)
+  assert.deepEqual(await storage.load(), saved)
 })
 
 test("a checkpoint keeps the messages that wait", async () => {

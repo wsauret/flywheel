@@ -47,8 +47,8 @@ describe("built-in command availability", () => {
       const forks = commands.filter((command) => command.id === "fork")
       expect(forks).toEqual([{
         id: "fork",
-        title: "Fork conversation",
-        description: "Fork the active conversation into a new chat",
+        title: "Fork session",
+        description: "Fork this session into a new one",
         aliases: [],
       }])
     }

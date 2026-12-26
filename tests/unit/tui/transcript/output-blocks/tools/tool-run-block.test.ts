@@ -212,7 +212,7 @@ describe("ToolRunBlock", () => {
   it("counts only watch updates until a call joins the run and opens each update independently", async () => {
     const event = { kind: "system", id: "watch:p:1", message: "one", timestamp: 1,
       watch: { processId: "p", description: "tail -f app.log", summary: "Follow the app log", kind: "event" } } as const
-    const review = { kind: "system", id: reviewNoticeId("r"), message: "The learning review found nothing to save from this chat.", timestamp: 2 } as const
+    const review = { kind: "system", id: reviewNoticeId("r"), message: "The learning review found nothing to save from this session.", timestamp: 2 } as const
     const next = { ...event, id: "watch:p:2", message: "two", timestamp: 3 }
     const ended = { ...event, id: "watch:p:end", message: "The watch ended.", timestamp: 4, watch: { ...event.watch, kind: "end" } } as const
     expect(await renderToolRun(toolRunOf([event, review]))).toContain("1 watch update ▾")

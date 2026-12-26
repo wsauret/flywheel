@@ -1,3 +1,4 @@
+import { UNTITLED_SESSION_TITLE } from "../../protocol/runtime/untitled-session.js"
 import { statSync } from "node:fs"
 import { errorMessage } from "../../infra/diagnostics/error-message.js"
 import { Log } from "../../infra/diagnostics/log.js"
@@ -42,7 +43,7 @@ async function readListing(client: Pick<RuntimeClient, "query">) {
   if (sessionIds.length > 0) {
     // A busy executor can miss the status deadline after the catalog arrived.
     const status = await client.query({ type: "statusSnapshot", sessionIds }).catch((error: unknown) => {
-      errors.push(`Could not read live chat status: ${errorMessage(error)}`)
+      errors.push(`Could not read live session status: ${errorMessage(error)}`)
     })
     statusAvailable = status !== undefined
     for (const { sessionId, view } of status?.views ?? []) if (isWorkingStatus(view ?? undefined)) working.add(sessionId)
@@ -91,20 +92,20 @@ export async function runSessionsList(
   try {
     const { chats, errors } = await projectListing(options, io)
     if (json) io.log(JSON.stringify(chats))
-    else if (chats.length === 0 && errors.length === 0) io.log("No chats in this project.")
+    else if (chats.length === 0 && errors.length === 0) io.log("No sessions in this project.")
     else if (chats.length > 0) {
       const line = (id: string, group: string, time: string, title: string) =>
         `${id.padEnd(12)}  ${group.padEnd(9)}  ${time.padEnd(19)}  ${title}`
       io.log(line("ID", "Group", "Last active (UTC)", "Title"))
       for (const { id, title, group, lastActiveAt } of chats) {
         const time = lastActiveAt?.slice(0, 19).replace("T", " ") ?? "unknown"
-        io.log(line(id, group ?? "unknown", time, sanitizePresentationText(title) || "Untitled"))
+        io.log(line(id, group ?? "unknown", time, sanitizePresentationText(title) || UNTITLED_SESSION_TITLE))
       }
     }
     for (const error of errors) io.error(sanitizePresentationText(error))
     return errors.length ? 1 : 0
   } catch (error) {
-    io.error(`Could not list chats: ${sanitizePresentationText(projectFailureText(error))}`)
+    io.error(`Could not list sessions: ${sanitizePresentationText(projectFailureText(error))}`)
     return 1
   }
 }

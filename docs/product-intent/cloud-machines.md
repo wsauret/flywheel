@@ -16,7 +16,7 @@ Flywheel rebuilds a project's image by itself when the setup or the dependencies
 
 ## PI-CLOUD-004: One project setting says where agents run
 
-One setting of each project says whether its subagents and workflow agents run on cloud machines or on the project's computer. Cloud machines are the choice once the project's setup is done, until the person changes it. A change applies to agents that start later. The person's own chat, and every agent of a headless run, always runs on the project's computer.
+One setting of each project says whether its subagents and workflow agents run on cloud machines or on the project's computer. Cloud machines are the choice once the project's setup is done, until the person changes it. A change applies to agents that start later. The person's own session, and every agent of a headless run, always runs on the project's computer.
 
 ## PI-CLOUD-005: Some agents always run on the project's computer
 

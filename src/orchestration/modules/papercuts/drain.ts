@@ -49,7 +49,7 @@ export async function buildPapercutDrain(reader: AsyncEventReadSurface, sessionI
   const { contextPromptTokens, contextWindow } = await createBudgetProjection(reader, sessionId).replay()
   const serializedSurveyTokens = Math.ceil(context.length / CHARS_PER_TOKEN)
   if (contextWindow > 0 && contextPromptTokens + serializedSurveyTokens + OUTPUT_RESERVE_TOKENS > contextWindow) {
-    return { kind: "over-capacity", message: "The complete papercut survey does not fit this chat's selected attempt context limit. Open a fresh chat and drain again." }
+    return { kind: "over-capacity", message: "The complete papercut survey does not fit this session's selected attempt context limit. Open a new session and drain again." }
   }
   return { kind: "ready", context }
 }

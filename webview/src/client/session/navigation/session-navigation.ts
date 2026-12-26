@@ -1,13 +1,12 @@
 import type { TranscriptStore } from "../../../../../src/protocol/client/chat/transcript/transcript-store.js"
+import { UNTITLED_SESSION_TITLE } from "../../../../../src/protocol/runtime/untitled-session.js"
 import { describeFailure } from "../../format/failure-message.js"
 import type { HoldOutcome } from "../../../../../src/protocol/client/session/held-session-details.js"
-
-/** The name a new chat has until its catalog row names it. */
-const NEW_CHAT_LABEL = "New chat"
+import type { UnusedSessions } from "../residents/unused-sessions.js"
 
 /** How a notice ends when the pane had no other chat to open, so it shows
  *  the new chat. Nothing is created until the person sends a message. */
-const NO_OTHER_CHAT = "and this project has no other chat"
+const NO_OTHER_CHAT = "and this project has no other session"
 
 /** What a tap knows about its destination before the session's own row can
  *  say: the words the person tapped, and the session the link sat in. */
@@ -74,6 +73,11 @@ export interface SessionNavigationDeps {
   readonly hold: (sessionId: string) => Promise<HoldOutcome>
   /** Creates a chat in the runtime and answers its id, or rejects with why not. */
   readonly createChat: () => Promise<string>
+  readonly unused: Pick<UnusedSessions, "use" | "discarded" | "unclaimed">
+  /** Hears of an address that the runtime says it does not have, before the pane leaves it. */
+  readonly missing: (sessionId: string) => void
+  /** Gives the page's history entry of `gone`, a discarded session, to `shown`. */
+  readonly reuseEntry?: ((gone: string, shown: string) => void) | undefined
   readonly refreshCatalog: () => Promise<void>
   /** The shown session's transcript, whose first read can fail. */
   readonly transcript: () => (Pick<TranscriptStore, "status" | "unavailable"> & { readonly view: Pick<TranscriptStore["view"], "blocks"> }) | undefined
@@ -91,7 +95,7 @@ export interface SessionNavigationDeps {
  *  yet is an opening the pane draws as a loading screen, and an open that
  *  fails says why in that same pane, where the person is looking.
  *
- *  A new chat is one destination however it is reached: the New chat control,
+ *  A new chat is one destination however it is reached: the New session control,
  *  a first message with no chat open, or a slash command with no chat open.
  *  One creation runs at a time, every way in joins it, and it settles into
  *  the pane whenever the pane is on the new chat when the runtime answers. */
@@ -128,7 +132,8 @@ export interface SessionNavigation {
    *  the one that runs. Answers the created chat's id, or rejects with why
    *  the runtime could not create it. */
   newChat(): Promise<string>
-  /** `newChat` for a control: it rejects only when the person has left the
+  /** `newChat` for a control. The pane stays on an unused session, which
+   *  is the new chat already (PI-INTERACTION-012). It rejects only when the person has left the
    *  new chat, because otherwise its pane already says why it failed. */
   openNew(): Promise<void>
 }
@@ -158,7 +163,7 @@ export function createSessionNavigation(deps: SessionNavigationDeps): SessionNav
     if (transcript?.status !== "recovery-failed" || transcript.view.blocks.length > 0 || transcript.unavailable === undefined) return undefined
     const cause = transcript.unavailable
     if (unread?.destination !== destination || unread.cause !== cause) {
-      unread = { destination, cause, opening: { ...destination, failure: `Flywheel could not read this session's transcript: ${describeFailure(cause.diagnostic)}` } }
+      unread = { destination, cause, opening: { ...destination, failure: `Flywheel could not read the transcript: ${describeFailure(cause.diagnostic)}` } }
     }
     return unread.opening
   }
@@ -204,15 +209,15 @@ export function createSessionNavigation(deps: SessionNavigationDeps): SessionNav
     } catch (cause) {
       creation = undefined
       if (onNewChat()) {
-        destination = { label: NEW_CHAT_LABEL, failure: `Flywheel could not start a new chat: ${describeFailure(cause)}` }
+        destination = { label: UNTITLED_SESSION_TITLE, failure: `Flywheel could not start a new session: ${describeFailure(cause)}` }
         deps.emit()
       }
       throw cause
     }
     creation = undefined
-    // A person who left the new chat finds it in the list; the pane stays
-    // where they went.
-    if (onNewChat()) deps.show(sessionId, { label: NEW_CHAT_LABEL, created: true })
+    // The pane stays where a person who left the new chat went.
+    if (onNewChat()) deps.show(sessionId, { label: UNTITLED_SESSION_TITLE, created: true })
+    else if (!deps.disposed()) deps.unused.unclaimed(sessionId)
     void deps.refreshCatalog()
     return sessionId
   }
@@ -239,10 +244,11 @@ export function createSessionNavigation(deps: SessionNavigationDeps): SessionNav
    *  before the catalog does, so the move waits for the catalog's read and
    *  the pane shows the address opening until then. */
   async function leaveMissingAddress(gone: string, requested: number): Promise<void> {
+    deps.missing(gone)
     await deps.refreshCatalog()
     if (requested !== version || deps.selected() !== gone) return
     const fallback = deps.fallback(gone)
-    deps.show(fallback, { notice: { title: "Session not found", message: `Flywheel could not find that session, ${fallback === undefined ? NO_OTHER_CHAT : "so it opened another chat"}.` } })
+    deps.show(fallback, { notice: { title: "Session not found", message: `Flywheel could not find that session, ${fallback === undefined ? NO_OTHER_CHAT : "so it opened another one"}.` } })
     deps.emit()
   }
 
@@ -259,7 +265,7 @@ export function createSessionNavigation(deps: SessionNavigationDeps): SessionNav
         ...surviving(openedFrom),
       }
       const noticed = open.notice === undefined ? {} : { notice: open.notice }
-      if (next === undefined) destination = { ...(creation === undefined ? {} : { label: NEW_CHAT_LABEL }), ...noticed }
+      if (next === undefined) destination = { ...(creation === undefined ? {} : { label: UNTITLED_SESSION_TITLE }), ...noticed }
       else if (open.created === true) destination = { ...link, created: true }
       else if (deps.isListed(next) || deps.isHeld(next)) destination = { ...link, ...noticed }
       else destination = { ...link, ...noticed, awaitsDetail: true, ...(open.address === true ? { address: true } : {}) }
@@ -279,7 +285,15 @@ export function createSessionNavigation(deps: SessionNavigationDeps): SessionNav
     },
     async select(next, link) {
       if (deps.disposed()) return
-      if (next === deps.selected() && opening()?.failure === undefined) return
+      const shown = deps.selected()
+      // A row or a history entry can still name a session that this page left
+      // unused. The pane stays, and the entry goes to what it shows.
+      if (deps.unused.discarded(next)) {
+        if (shown !== undefined) deps.reuseEntry?.(next, shown)
+        deps.emit()
+        return
+      }
+      if (next === shown && opening()?.failure === undefined) return
       deps.show(next, link)
       const requested = version
       // The hold joins the read the open started, so this waits on it without
@@ -292,10 +306,11 @@ export function createSessionNavigation(deps: SessionNavigationDeps): SessionNav
       const kept = views.find((id) => deps.isListed(id) || deps.isHeld(id))
       const next = kept ?? deps.fallback(gone)
       const where = next === undefined ? NO_OTHER_CHAT
-        : kept === undefined ? "so Flywheel opened another chat"
+        : kept === undefined ? "so Flywheel opened another session"
           : kept === parentSessionId ? "so Flywheel opened its parent" : "so Flywheel returned to where you opened it"
-      const message = `The session you had open was deleted, ${where}.`
-      deps.show(next, noticed ? { notice: { title: "Session deleted", message } } : {})
+      // Only a child has a parent, and a person never calls a child a session.
+      const [title, name] = parentSessionId === undefined ? ["Session deleted", "session"] : ["Agent deleted", "agent"]
+      deps.show(next, noticed ? { notice: { title, message: `The ${name} you had open was deleted, ${where}.` } } : {})
       deps.emit()
     },
     forget(gone) {
@@ -310,15 +325,18 @@ export function createSessionNavigation(deps: SessionNavigationDeps): SessionNav
       deps.emit()
     },
     newChat: () => start().created,
-    openNew: () => start().opened,
+    async openNew() {
+      const shown = deps.selected()
+      if (shown === undefined || deps.unused.use(shown) !== "unused") await start().opened
+    },
   }
 }
 
-/** The words a destination shows when its session could not be opened. */
+/** The words a destination shows under its name when it could not be opened. It can be a session or an agent. */
 function holdFailure(outcome: Exclude<HoldOutcome, { readonly kind: "held" }>): string {
   switch (outcome.kind) {
-    case "missing": return "Flywheel could not find this session."
-    case "failed": return `Flywheel could not open this session: ${describeFailure(outcome.cause)}`
-    case "released": return "Flywheel stopped reading this session. Try again."
+    case "missing": return "Flywheel could not find it."
+    case "failed": return `Flywheel could not open it: ${describeFailure(outcome.cause)}`
+    case "released": return "Flywheel stopped loading it. Try again."
   }
 }

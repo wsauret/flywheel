@@ -11,7 +11,7 @@ These are the default keys of the terminal interface. The `/shortcuts` command s
 | `alt+enter / enter` | Send prompt |
 | `shift+enter / ctrl+enter / ctrl+j` | Insert new line |
 | `esc` | Close/cancel/interrupt |
-| `! command` | Run in the project directory · esc returns to chat |
+| `! command` | Run in the project directory · esc returns to the message prompt |
 | `up arrow (column 1)` | Open prompt history |
 | `up/down arrows · enter · esc` | Navigate prompt lists |
 | `tab` | Complete slash command |
@@ -68,7 +68,7 @@ These are the default keys of the terminal interface. The `/shortcuts` command s
 | Keys | Action |
 | --- | --- |
 | `ctrl+p` | Commands |
-| `ctrl+n` | New chat |
+| `ctrl+n` | New session |
 | `ctrl+s` | Sessions |
 | `ctrl+f` | Find in transcripts |
 | `ctrl+w` | Close tab |
@@ -89,7 +89,7 @@ These are the default keys of the terminal interface. The `/shortcuts` command s
 | `ctrl+r` | Resume |
 | `ctrl+g` | Interrupt |
 | `ctrl+t` | Mark read or mark unread |
-| `ctrl+x` | Close chat |
+| `ctrl+x` | Close session |
 | `enter` | Open |
 | `esc` | Close |
 
@@ -100,7 +100,7 @@ Set a new chord for an app navigation key in the `[keybindings]` table of `~/.fl
 | Command id | Default | Action |
 | --- | --- | --- |
 | `help` | `ctrl+p` | Commands |
-| `new` | `ctrl+n` | New chat |
+| `new` | `ctrl+n` | New session |
 | `sessions` | `ctrl+s` | Sessions |
 | `find` | `ctrl+f` | Find in transcripts |
 | `tab.close` | `ctrl+w` | Close tab |

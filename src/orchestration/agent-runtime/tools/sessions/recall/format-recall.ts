@@ -32,7 +32,7 @@ export const formatRecallOutput = (
 
 /** One block per chat: its id, title, and times, then its best match and its excerpt. */
 export const formatRecallChats = (chats: readonly RecallChat[], header: string): string => {
-  if (chats.length === 0) return "No root chats match.";
+  if (chats.length === 0) return "No sessions match.";
   const blocks = chats.map((chat) => [
     `session:${chat.sessionId}${chat.title ? ` "${chat.title}"` : ""}${chat.createdAt ? ` created ${chat.createdAt}` : ""} last active ${chat.lastActivityAt}`,
     ...(chat.entryId && chat.snippet ? [`  match id:${chat.entryId} ${chat.snippet}`] : []),

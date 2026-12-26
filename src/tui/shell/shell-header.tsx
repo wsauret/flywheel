@@ -16,7 +16,7 @@ export const HEADER_MARGIN = 1
 /** The header: the tabs, and the readings that the person chose for the chat in front. */
 export function ShellHeader(props: {
   readonly header: HeaderDisplay
-  readonly places: Pick<ShellPlaces, "tabs" | "switchForeground" | "startChat" | "reorderTab">
+  readonly places: Pick<ShellPlaces, "tabs" | "switchForeground" | "openNew" | "reorderTab">
   readonly chat: Pick<ChatModeHook, "compactConversation">
   /** Runs a command or opens a surface that a reading names. */
   readonly activate: (action: ModuleRowAction) => void
@@ -60,7 +60,7 @@ export function ShellHeader(props: {
     <box flexShrink={0} flexDirection="row">
       <box width={HEADER_MARGIN} flexShrink={0} />
       <box width={tabsColumns()} overflow="hidden" flexShrink={1}>
-        <TabsBar tabs={props.places.tabs} availableWidth={tabsColumns} theme={theme} onActivate={props.places.switchForeground} onNewTab={() => { void props.places.startChat() }} onReorder={props.places.reorderTab} />
+        <TabsBar tabs={props.places.tabs} availableWidth={tabsColumns} theme={theme} onActivate={props.places.switchForeground} onNewTab={() => { void props.places.openNew() }} onReorder={props.places.reorderTab} />
       </box>
       <Show when={props.header.drawn().length > 0}>
         <ReadingsBar header={props.header} onAct={act} />

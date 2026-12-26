@@ -120,9 +120,9 @@ describe("createRecallTool", () => {
   });
 
   it("renders a refusal as an error", async () => {
-    const r = await createRecallTool(async () => ({ hits: [], refusal: "s-gone is not a root chat of this project. Use action list to find one." })).execute({ scope: "project", conversation: "s-gone", query: "kafka" }, ctx);
+    const r = await createRecallTool(async () => ({ hits: [], refusal: "s-gone is not a session that recall lists in this project. Use action list to find one." })).execute({ scope: "project", conversation: "s-gone", query: "kafka" }, ctx);
     expect(r.outcome).toBe("error");
-    expect(r.content).toContain("s-gone is not a root chat");
+    expect(r.content).toContain("s-gone is not a session");
   });
 
   it("renders project hits with their chat, date, and coordinate, and a next page without a total", async () => {
@@ -154,7 +154,7 @@ describe("createRecallTool", () => {
       };
     }).execute({ action: "read", conversation: "session:s-other", from: "e-3", count: 20 }, ctx);
     const text = r.content;
-    expect(text).toStartWith('Chat session:s-other "Kafka rollout"');
+    expect(text).toStartWith('From session:s-other "Kafka rollout"');
     expect(text).toContain("#3 id:e-3 [user] offset:0-5/5\nhello");
     expect(text).toContain("#22 id:e-22 [user] offset:0-5/5\nhello");
     expect(text).toContain("--- More follows: use from:23 with the same conversation ---");
@@ -167,9 +167,9 @@ describe("createRecallTool", () => {
       totalChats: 11,
     })).execute({ action: "list" }, ctx);
     const text = r.content;
-    expect(text).toContain("Root chats 1-1 of 11, newest first:");
+    expect(text).toContain("Sessions 1-1 of 11, newest first:");
     expect(text).toContain('session:s-other "Kafka rollout" created 2026-11-20T00:00:00.000Z last active 2026-12-02T00:00:00.000Z\n  rollout finished');
-    expect(text).toContain("--- Use page:2 for more chats ---");
+    expect(text).toContain("--- Use page:2 for more sessions ---");
   });
 });
 

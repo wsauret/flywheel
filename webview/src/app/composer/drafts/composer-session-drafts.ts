@@ -1,7 +1,7 @@
 import { createEffect, createMemo, createSignal, on, untrack } from "solid-js"
 import type { ProtocolChatInputObject } from "../../../../../src/protocol/runtime/app-service-types.js"
 import { createComposerDrafts } from "./composer-drafts.js"
-import type { SessionPlaces } from "../../../client/session/residents/session-holds.js"
+import type { SessionDrafts } from "../../../client/session/residents/session-holds.js"
 
 /** A child send in flight. Once `source` finished, `chat` takes what remains of its draft. */
 interface ChildSend { readonly source: string | undefined; chat: string | undefined }
@@ -16,7 +16,8 @@ export function createComposerSessionDrafts(options: {
   readonly created: () => boolean
   /** Whether `sessionId`, the shown session or the one shown before it, takes no more input. */
   readonly finished: (sessionId: string | undefined) => boolean
-  readonly inactive: SessionPlaces["drafts"]
+  readonly inactive: SessionDrafts["inactive"]
+  readonly orphaned?: SessionDrafts["orphaned"]
   readonly read: () => ProtocolChatInputObject
   readonly write: (input: ProtocolChatInputObject) => void
   /** Makes `text` the box's draft and leaves its files as they are. */
@@ -29,7 +30,7 @@ export function createComposerSessionDrafts(options: {
   /** The chat that the view of `current` is over. */
   let over = untrack(options.chatSessionId)
   let sending: ChildSend | undefined
-  const drafts = createComposerDrafts(options.inactive, current)
+  const drafts = createComposerDrafts(options.inactive, current, options.orphaned)
   const empty = { text: "", attachments: [] }
   /** The drafts in which a file could not be added. A mark stays with its draft
    *  until the person edits that draft, so a switch away and back keeps it. */

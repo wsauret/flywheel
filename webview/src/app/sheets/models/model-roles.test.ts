@@ -14,7 +14,7 @@ const assignment = (roleId: string, model: string, matchesInheritedPair = false,
 describe("roleGroups", () => {
   test("groups roles in runtime order and distinguishes inherited, explicit and unassigned seats", () => {
     const roles = [
-      { id: "chat", label: "Chat", description: "Answers you", group: "core" },
+      { id: "chat", label: "Main agent", description: "Answers you", group: "core" },
       { id: "workflow-agent", label: "Workflow", description: "Runs workflows", group: "agents" },
       { id: "reviewer", label: "Reviewer", description: "Reviews work", group: "agents" },
       { id: "learner", label: "Learner", description: "Background", group: "background" },

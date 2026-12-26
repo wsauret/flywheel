@@ -542,7 +542,7 @@ describe("recall across the project's root chats", () => {
     expect((await recallFor()({ scope: "lineage", conversation: "s-other", expand: ["o2", "reset-opening", "reset", "o7"] })).invalidExpand).toEqual(["reset-opening", "reset", "o7"])
     expect((await recallFor()({ scope: "project", conversation: "s-other", query: "partition" })).hits.map((hit) => [hit.sessionId, hit.index])).toEqual([["s-other", 1]])
     for (const conversation of ["s-child", "s-agent", "s-deleted"]) {
-      expect((await recallFor()({ scope: "lineage", conversation, from: 0 })).refusal).toContain("is not a root chat")
+      expect((await recallFor()({ scope: "lineage", conversation, from: 0 })).refusal).toContain("is not a session that recall lists")
     }
   })
 

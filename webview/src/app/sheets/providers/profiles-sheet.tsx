@@ -35,8 +35,8 @@ export function ProfilesSheet() {
   const scopes = createMemo(() => chatScopeChoices(sessionId()))
   const mark = (id: string) => {
     const chat = sessionId() !== undefined && profile()?.id === id
-    if (defaults()?.id === id) return chat ? "This chat · New chats" : "New chats"
-    return chat ? "This chat" : undefined
+    if (defaults()?.id === id) return chat ? "This session · New sessions" : "New sessions"
+    return chat ? "This session" : undefined
   }
   const [choice, setChoice] = createSignal<ProfileChoice>()
   const selected = () => {
@@ -120,8 +120,8 @@ export function ProfilesSheet() {
   }
   const scopeDetail = (scope: RuntimeAuthProfileWriteScope) => {
     if (scope.kind === "defaults") return `Currently ${defaults()?.displayName}`
-    const subject = workflow() ? "This workflow and its agents" : "This chat"
-    return scope.kind === "session" ? `${subject} currently uses ${profile()?.displayName}` : `${subject} and new chats`
+    const subject = workflow() ? "This workflow and its agents" : "This session"
+    return scope.kind === "session" ? `${subject} currently uses ${profile()?.displayName}` : `${subject} and new sessions`
   }
 
   const remove = (id: string, displayName: string) => {
@@ -199,7 +199,7 @@ export function ProfilesSheet() {
                 {name => <>
                   <SheetRow label={choice()?.kind === "create" ? `Create and use ${name()}` : `Use ${name()}`} />
                   <Show when={defaults()?.source === "project"}>
-                    <div class="sheet-problem">New chats in this project always use {defaults()?.displayName}.</div>
+                    <div class="sheet-problem">New sessions in this project always use {defaults()?.displayName}.</div>
                   </Show>
                   <Key each={scopes()} by={item => item.scope.kind}>{(item, index) => (
                     <SheetRow label={item().label} detail={scopeDetail(item().scope)} working={working(item().scope)}

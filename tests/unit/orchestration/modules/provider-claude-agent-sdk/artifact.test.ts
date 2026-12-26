@@ -509,7 +509,7 @@ describe("the artifact tool's actions", () => {
 
     const refused = await guarded.execute({ action: "publish", path: page, url: URL_V }, makeContext());
     expect(refused.outcome).toBe("error");
-    expect(String(refused.content)).toContain(`has a newer version ${LIVE} that this chat did not publish`);
+    expect(String(refused.content)).toContain(`has a newer version ${LIVE} that this session did not publish`);
     expect(String(refused.content)).toContain(`saved at ${livePath}. Merge the changes`);
     expect(readFileSync(livePath, "utf8")).toBe(`<p>version ${LIVE}</p>`);
     expect(owners.get(URL_V)).toEqual({ accountId: "a", version: LIVE });
@@ -530,7 +530,7 @@ describe("the artifact tool's actions", () => {
     actions.length = 0;
     live = "1796941000-aaaa";
     const restarted = await guarded.execute({ action: "publish", path: page, url: URL_V }, makeContext());
-    expect(String(restarted.content)).toContain("this chat has not published or read the live version 1796941000-aaaa");
+    expect(String(restarted.content)).toContain("this session has not published or read the live version 1796941000-aaaa");
     expect(existsSync(join(dirname(page), "design.live-1796941000-aaaa.html"))).toBe(true);
     expect(actions).toEqual([{ kind: "versions", url: URL_V }, { kind: "fetch", url: URL_V, version: live, livePath: join(dirname(page), "design.live-1796941000-aaaa.html") }]);
     expect(owners.get(URL_V)).toEqual({ accountId: "a", version: live });

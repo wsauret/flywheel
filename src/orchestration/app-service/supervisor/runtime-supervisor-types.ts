@@ -168,7 +168,7 @@ export interface RuntimeSupervisor {
   claimComposerReturns(sessionId: string, submissionIds: readonly string[]): Promise<import("../../../protocol/transcript/composer-returns.js").ClaimComposerReturnsResult>
   reconcileChildSessionCompletions(parentSessionId: string): Promise<ChildSessionReconciliation>
   /** Opens a new chat. A name gives it that catalog name in place of
-   *  "New Chat" and a generated title, as a workflow launch's parent takes. */
+   *  the untitled label and a generated title, as a workflow launch's parent takes. */
   openSessionRuntime(options?: { readonly name?: string }): Promise<string>
   adoptBlankChat(options: { readonly sessionId: string; readonly conversationId: string; readonly description: string }): void
   forkSession(sourceSessionId: string): Promise<string>

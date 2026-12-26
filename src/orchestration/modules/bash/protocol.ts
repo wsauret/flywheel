@@ -78,7 +78,7 @@ export function createBashHost({ deps, background, state, emit }: ChatModuleHost
           : name === "nohup" || name === "disown" || name === "setsid"
       },
     })
-    if (detached || hasShellBackgroundJob(command, shellDialect(platform))) return refuse(sessionId, "background", "Run the command without a background job. You can stop it from the chat.")
+    if (detached || hasShellBackgroundJob(command, shellDialect(platform))) return refuse(sessionId, "background", "Run the command without a background job. You can stop it from the session.")
     if (refusal) return refuse(sessionId, "command-policy", refusal.message)
     const execution = deps.moduleSelection().gates.find((entry) => entry.seam === "toolExecution")
     if (execution) {
@@ -116,7 +116,7 @@ export function createBashHost({ deps, background, state, emit }: ChatModuleHost
   return {
     async run(command, modules) {
       const fiber = !state.ended && background.run(() => bridgeExternalPromise((signal) => launch(command, modules, signal)).owned)
-      if (!fiber) return refuse(sessionId, "closed", "The chat has closed.")
+      if (!fiber) return refuse(sessionId, "closed", "The session has closed.")
       return Effect.runPromise(Fiber.join(fiber))
     },
     async dispose() {},
@@ -135,11 +135,11 @@ export function createBashProtocol(services: ModuleProtocolServices): ModuleProt
         try {
           const entry = services.sessionStore.get(sessionId)
           const kind = entry?.kind ?? (await services.manager.read(sessionId))?.kind
-          if (kind !== "chat") return refuse(sessionId, "not-chat", "Shell commands need a chat.")
+          if (kind !== "chat") return refuse(sessionId, "not-chat", "Shell commands run in a session, not in an agent.")
           const runner = entry?.runner ?? await services.openCommandHost?.(sessionId)
           if (!services.enabled()) return refuse(sessionId, "disabled", moduleDisabledReason(["bash"]))
           const host = runner?.chatModuleHosts.get(bashHost)
-          if (!runner || !host) return refuse(sessionId, "unavailable", "Shell commands are unavailable in this chat.")
+          if (!runner || !host) return refuse(sessionId, "unavailable", "Shell commands are unavailable in this session.")
           return await host.run(command, runner.moduleRuntimes ?? NO_MODULE_RUNTIMES)
         } catch {
           return refuse(sessionId, "launch", "The shell command could not start.")

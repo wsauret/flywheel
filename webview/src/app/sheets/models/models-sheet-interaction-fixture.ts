@@ -57,10 +57,10 @@ export function mountModelsSheet(kind: "models" | "model" = "models", held: { au
       onQuery: (request) => { queries.push(request) },
       queries: {
         authStatusSnapshot: () => ({ snapshotPosition: 2, auth: auth(2, true) }),
-        modelRoles: () => ({ roles: [{ id: roleId, label: roleId === "chat" ? "Chat" : roleId, description: "Role description", group: "core", order: 0 }] }),
+        modelRoles: () => ({ roles: [{ id: roleId, label: roleId === "chat" ? "Main agent" : roleId, description: "Role description", group: "core", order: 0 }] }),
         modelAssignments: () => [{
           slot: { kind: "role", roleId },
-          label: roleId === "chat" ? "Chat" : roleId,
+          label: roleId === "chat" ? "Main agent" : roleId,
           model: "gpt-5",
           effort: "medium",
           modelSource: "explicit",

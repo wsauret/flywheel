@@ -126,10 +126,10 @@ export function createCommandInvokeService(deps: CommandInvokeDeps): CommandInvo
         facts: () => (writer ??= createSessionFactWriter({ sessionId, writer: deps.eventWriter })),
       }
       if ("execute" in command && command.target) {
-        if (!transcript || !durable || !await editable(transcript.id, durable)) return { kind: "unavailable", message: `"/${id}" needs an editable chat or agent.` }
+        if (!transcript || !durable || !await editable(transcript.id, durable)) return { kind: "unavailable", message: `"/${id}" needs an editable session or agent.` }
         return await command.execute({ session: { ...transcript, switchFast: () => deps.switchFast(transcript.id) }, projectionReader: deps.projectionReader }, argument)
       }
-      if (transcript && durable?.kind !== "chat") return { kind: "unavailable", message: `"/${id}" needs a chat session, and ${sessionId} is not one` }
+      if (transcript && durable?.kind !== "chat") return { kind: "unavailable", message: `"/${id}" needs a session, and ${sessionId} is not one` }
       // Older clients invoke commands that now open a surface locally.
       if ("opens" in command) return { kind: "open", surface: command.opens }
       const session = transcript && durable

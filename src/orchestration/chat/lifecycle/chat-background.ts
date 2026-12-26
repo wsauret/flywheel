@@ -113,5 +113,5 @@ export async function continueChatSavedWork(input: {
   const lease = turns.activeTurnLease
   await Promise.race([lent, turns.settle()])
   if (input.ended() || lease?.withdrawn) return
-  await background.abandonSavedWork("its chat could not prepare its tools")
+  await background.abandonSavedWork("its session could not prepare its tools")
 }

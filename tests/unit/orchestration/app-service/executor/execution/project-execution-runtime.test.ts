@@ -181,7 +181,7 @@ test("a system prompt file of the person raises one notice, and none when the pr
     }
     expect(raised).toEqual([expect.objectContaining({
       title: "Your system prompt file is in use", severity: "warning",
-      message: `${promptFile} replaces the opening text of subagents, workflow agents, and unattended runs. A chat does not use it.`,
+      message: `${promptFile} replaces the opening text of subagents, workflow agents, and unattended runs. A session with a person does not use it.`,
     })])
   } finally {
     persistent.releaseAll()

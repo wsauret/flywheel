@@ -26,42 +26,42 @@ Subscription overage starts off. Approve prepaid or automatic billing for each a
 
 ### Profiles
 
-Work and Personal profiles can have their own accounts, model choices, and spend permissions. Use `/profile` to switch a chat or to change the default for new chats. You can give each project a private default.
+Work and Personal profiles can have their own accounts, model choices, and spend permissions. Use `/profile` to switch a session or to change the default for new ones. You can give each project a private default.
 
 ## Models
 
 `/model` shows eligible providers, known prices, and supported effort. Set a model and effort for each role, or override them for a workflow or an individual agent.
 
-`/stats` compares the measured streaming speed of each model and effort for the current chat and its agents.
+`/stats` compares the measured streaming speed of each model and effort for the current session and its agents.
 
 ## Workflows
 
-A workflow is a team of agents that Flywheel starts from your chat. Set Workflows to **On**, **Ask**, or **Off**. With **Ask**, you approve each team before it starts. You can interrupt or resume individual agents in the terminal. Limits on time, attempts, or reported tokens stop new attempts from starting.
+A workflow is a team of agents that Flywheel starts from your session. Set Workflows to **On**, **Ask**, or **Off**. With **Ask**, you approve each team before it starts. You can interrupt or resume individual agents in the terminal. Limits on time, attempts, or reported tokens stop new attempts from starting.
 
 Persistent mode decides how far the agent checks its own work, and it starts on **Auto**. `/persistent on` asks for deeper verification. It does not change your model, effort, or approvals.
 
-## Chats
+## Sessions
 
-- `Ctrl+N` opens another chat tab.
-- `/find` searches the open transcript, and `Ctrl+S` finds earlier chats by content. In the web client, use Find > **All chats**.
+- `Ctrl+N` opens a new session in its own tab.
+- `/find` searches the open transcript, and `Ctrl+S` finds earlier sessions by content. In the web client, use Find > **All sessions**.
 - `/btw` asks a side question without interrupting the job.
 - `/fork` branches the conversation.
 - `/compact` makes room in the context now.
-- **Interrupt** pauses a turn. **Close chat** closes the chat. Closing the terminal does neither.
+- **Interrupt** pauses a turn. **Close session** closes the session. Closing the terminal does neither.
 
-One chat can ask another about its work, or send instructions to a running workflow. The messages show in both transcripts.
+One session can ask another about its work, or send instructions to a running workflow. The messages show in both transcripts.
 
-**Needs you** lists the chats with an open question and the chats that finished or failed since you last looked. The separate **Notifications** list of the project keeps notices for 48 hours.
+**Needs you** lists the sessions that have an open question, or that finished or failed since you last looked. The separate **Notifications** list of the project keeps notices for 48 hours.
 
 ## Memory and skills
 
-Flywheel can remember a preference across chats and save a repeatable procedure as a skill.
+Flywheel can remember a preference across sessions and save a repeatable procedure as a skill.
 
-- `/learn` reviews a chat for lessons.
+- `/learn` reviews a session for lessons.
 - `/memory history` shows saved changes.
 - `flywheel skills why <name>` traces a skill's use.
 
-You can turn Learning off and still search earlier chats with Recall.
+You can turn Learning off and still search earlier sessions with Recall.
 
 ## Browser, phone, and VS Code
 
@@ -69,9 +69,9 @@ You can turn Learning off and still search earlier chats with Recall.
 
 **Phone or another browser.** Run `/remote` in Flywheel, then scan the QR code or open the pairing link. Add the app to your Home Screen to keep the pairing. The phone can wake a known project or clone a repository with the machine's Git access. Push notifications are optional and need permission. On iOS, add the app to the Home Screen first. `flywheel remote devices` lists and revokes paired devices.
 
-**Relay.** The hosted relay carries end-to-end encrypted chats, sees routing data, and delivers the phone's client files. Read the [relay privacy details](privacy.md#remote-access) or [run your own relay](../relay/README.md#self-hosting-the-relay).
+**Relay.** The hosted relay carries your sessions end-to-end encrypted, sees routing data, and delivers the phone's client files. Read the [relay privacy details](privacy.md#remote-access) or [run your own relay](../relay/README.md#self-hosting-the-relay).
 
-**VS Code.** The [extension](https://marketplace.visualstudio.com/items?itemName=flywheel-core-team.flywheel) opens the same chats, and it can send an error from the lightbulb menu. It can install itself on SSH hosts through Microsoft Remote - SSH if you opt in.
+**VS Code.** The [extension](https://marketplace.visualstudio.com/items?itemName=flywheel-core-team.flywheel) opens the same sessions, and it can send an error from the lightbulb menu. It can install itself on SSH hosts through Microsoft Remote - SSH if you opt in.
 
 ## Another machine
 
@@ -82,11 +82,11 @@ You can turn Learning off and still search earlier chats with Recall.
 Choose a project, read the list of what setup sends, and press Enter to start. Approve the sign-ins in your browser, and the rest needs no input. The machine gets:
 
 - the project with its uncommitted files, branches, and stashes
-- all of the project's chats and the auth profiles they use
+- all of the project's sessions and the auth profiles they use
 - your settings, skills, and memory
 - the project's private files, each shown by path first
 
-Sign-in tokens never leave your computer. Chats that were working wait on the machine until you resume them. If the upload stops, run setup again to continue it.
+Sign-in tokens never leave your computer. Sessions that were working wait on the machine until you resume them. If the upload stops, run setup again to continue it.
 
 ### Start fresh
 
@@ -106,7 +106,7 @@ flywheel remote machines setup --clone my-app --copy-env --no-open ssh -i ~/keys
 
 ## Cloud agents
 
-Many agents at once can slow your computer. With `/cloud-agents`, subagents and workflow agents run their commands and edit their files on small machines in your own AWS account. Your chat, your sign-ins, and the history stay on your computer.
+Many agents at once can slow your computer. With `/cloud-agents`, subagents and workflow agents run their commands and edit their files on small machines in your own AWS account. Your session, your sign-ins, and the history stay on your computer.
 
 1. Run `/cloud-agents` and choose an AWS profile and a region. Flywheel shows the account, what it creates there, and the price before it changes anything. If the profile lacks a right, it shows the policy that an administrator can grant. Setup needs the AWS CLI.
 2. Let an agent write `.agents/setup`, the script that installs what your project needs. Flywheel then builds the machine image, which takes a few minutes.
@@ -135,7 +135,7 @@ Import your MCP servers with `flywheel mcp import .mcp.json`, and sign in to the
 
 You can disable optional capabilities in Settings without losing their history.
 
-To try Flywheel's agent inside Claude Code, get the separate package from the [latest release](https://github.com/wsauret/flywheel/releases/latest). It holds the chat agent, the specialist agents, and the skills, not the full runtime.
+To try Flywheel's agent inside Claude Code, get the separate package from the [latest release](https://github.com/wsauret/flywheel/releases/latest). It holds the main agent, the specialist agents, and the skills, not the full runtime.
 
 ## Appearance
 

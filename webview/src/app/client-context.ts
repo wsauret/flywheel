@@ -115,7 +115,7 @@ export interface ClientContextValue {
   readonly readingPlaces: ReadingPlaces
   /** What the surfaces leave in each session the page keeps resident, for
    *  the person's return, and where the last move took the pane. */
-  readonly residents: Pick<RuntimeSession, "memory" | "destination"> & Partial<Pick<RuntimeSession, "places">>
+  readonly residents: Pick<RuntimeSession, "memory" | "destination"> & Partial<Pick<RuntimeSession, "drafts">>
   /** The shared detail owner follows admission for child cards. */
   readonly sessionDetails?: {
     get: RuntimeSession["sessionDetail"]

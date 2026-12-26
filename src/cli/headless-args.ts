@@ -4,19 +4,19 @@ const AUTH_FLAGS = "[--auth-profile <profile>] [--auth-snapshot <absolute-path>]
 
 /** The headless invocations. The headless usage and the root help both list them, so the two cannot disagree. */
 export const HEADLESS_FORMS: readonly { readonly syntax: string; readonly note: string }[] = [
-  { syntax: `flywheel --headless [--acp] [--unattended] [--disable-tool <name>]... ${AUTH_FLAGS}`, note: "Agent Client Protocol v1 Chat" },
+  { syntax: `flywheel --headless [--acp] [--unattended] [--disable-tool <name>]... ${AUTH_FLAGS}`, note: "Session over Agent Client Protocol v1" },
   { syntax: `flywheel --headless --task <text> [--system-prompt <text>] [--model <id|tier>] [--effort <level>] [--disable-tool <name>]... ${AUTH_FLAGS} [--deadline-seconds <seconds>] [--jsonl]`, note: "Direct Task" },
 ]
 
 export const HEADLESS_USAGE =
   HEADLESS_FORMS.map(({ syntax }, index) => `${index === 0 ? "Usage: " : "       "}${syntax}\n`).join("") + "\n" +
-  "  --headless       Run without TUI (CI/automation). Without --task, speak Agent Client Protocol version 1 on stdin and stdout. The chat runs in the account service, as a terminal's chat does, and keeps running when this process ends. With --unattended, --disable-tool, or --auth-snapshot, this process runs the chat itself and holds the project alone.\n" +
-  "  --acp            Optional: headless chat always speaks Agent Client Protocol version 1.\n" +
-  "  --unattended     Run one unattended headless chat prompt. Omit publication and communication guidance. Omit ask_user and skills that need a person. Do not wait for a spent usage limit.\n" +
+  "  --headless       Run without TUI (CI/automation). Without --task, speak Agent Client Protocol version 1 on stdin and stdout. The session runs in the account service, as a terminal's session does, and keeps running when this process ends. With --unattended, --disable-tool, or --auth-snapshot, this process runs the session itself and holds the project alone.\n" +
+  "  --acp            Optional: a headless session always speaks Agent Client Protocol version 1.\n" +
+  "  --unattended     Run one prompt in an unattended headless session. Omit publication and communication guidance. Omit ask_user and skills that need a person. Do not wait for a spent usage limit.\n" +
   "  --task           Run one direct task through the shared production runner.\n" +
   "  --system-prompt  Replace the complete system prompt for a direct headless task; recorded in request-audit history, not secret input.\n" +
-  "  --model          Use a model ID or an enabled-model tier (cheap, mid, powerful) instead of the configured chat role.\n" +
-  "  --effort         Reasoning effort for --model (defaults to the chat role's effort).\n" +
+  "  --model          Use a model ID or an enabled-model tier (cheap, mid, powerful) instead of the model of the Main agent role.\n" +
+  "  --effort         Reasoning effort for --model (defaults to the effort of the Main agent role).\n" +
   "  --auth-profile   Profile ID or unique display name.\n" +
   "  --auth-snapshot  Absolute path to a matching one-use snapshot from a trusted source.\n" +
   "  --disable-tool   Disable one active first-party tool for this invocation. Repeatable.\n" +
@@ -104,7 +104,7 @@ export function headlessDisabledTools(argv: readonly string[]): readonly string[
   return values
 }
 
-/** Whether a headless chat is a client of the resident account service, as
+/** Whether a headless session is a client of the resident account service, as
  *  a terminal is (ARCH-RUNTIME-004): a chat that a person reads, with
  *  the account's own tools and credentials. A chat that no person reads, or
  *  one that disables tools or brings its own credentials, hosts its own

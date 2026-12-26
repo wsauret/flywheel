@@ -113,11 +113,11 @@ function chatSession(id: string, opts: { conversationId?: string; roleAssignment
     kind: "chat",
     command: "chat",
     conversationId: opts.conversationId ?? "conv-new",
-    label: "New Chat",
+    label: "New session",
     lastUpdated: now,
     lifecycleState: "active",
     executionCwd: "/scratch",
-    name: "New Chat",
+    name: "New session",
     createdAt: now,
     ...(opts.roleAssignments ? { roleAssignments: structuredClone(opts.roleAssignments) } : {}),
   }

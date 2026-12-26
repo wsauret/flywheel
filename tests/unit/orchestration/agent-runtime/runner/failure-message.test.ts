@@ -45,7 +45,7 @@ describe("describeAgentFailure", () => {
   it("says the account's model access is still being checked and to try again in a moment, with no setup or model switch", () => {
     const reason = { kind: "model_unavailable", missing: "access", message: "No captured provider catalog maps \"powerful\" to a wire model id." } as const
     expect(blockedFailureRecord(describeAgentFailure(reason))).toBe(
-      "Model access still being checked. Flywheel is still checking which models your provider account can use. Try again in a moment; the chat does not send the message again by itself.",
+      "Model access still being checked. Flywheel is still checking which models your provider account can use. Try again in a moment; the session does not send the message again by itself.",
     )
     expect(formatAgentFailure(reason)).not.toContain("wire model id")
   })

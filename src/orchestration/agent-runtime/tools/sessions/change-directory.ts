@@ -60,9 +60,9 @@ export const createChangeDirectoryTool = (has: CapabilityCheck): RuntimeTool => 
     } catch (error) {
       return refuse("invalid-target", context.sessionId, `${errorMessage(error)}. The directory stays ${context.executionCwd}.`);
     }
-    if (target === context.executionCwd) return { content: `This chat already runs in ${target}.`, outcome: "ok" };
+    if (target === context.executionCwd) return { content: `This session already runs in ${target}.`, outcome: "ok" };
     return {
-      content: `This chat now runs in ${target}. The calls of your next message run there, and relative paths resolve from it. Move back out of it before you remove it.`,
+      content: `This session now runs in ${target}. The calls of your next message run there, and relative paths resolve from it. Move back out of it before you remove it.`,
       outcome: "ok",
       executionDirectory: target,
     };

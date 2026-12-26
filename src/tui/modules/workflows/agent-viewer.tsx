@@ -167,7 +167,7 @@ export function WorkflowAgentViewer(props: WorkflowAgentViewerProps) {
     admits: messageable, shown: composerOpen, send, sessionId: shownSessionId,
     returnDraft: untrack(() => props.returnDraft) && ((draft) => {
       props.returnDraft?.(draft)
-      props.showToast({ message: "This agent finished. Your unsent draft is in the chat's composer.", variant: "info" })
+      props.showToast({ message: "This agent finished. Your unsent draft is in the session's composer.", variant: "info" })
     }),
   }
   // Only the agent that finishes in view ends its draft, also when the same
@@ -232,7 +232,7 @@ export function WorkflowAgentViewer(props: WorkflowAgentViewerProps) {
   // A band that would cut either of them below NAME_MIN_WIDTH columns takes
   // two lines: the way back and the name, and under them the progress.
   const band = createMemo(() => {
-    const shown = workflowAgentBand(props.origin, { chat: props.returnsTo() ?? "Chat", workflow: workflowRunName(view(), row()?.title) }, outline())
+    const shown = workflowAgentBand(props.origin, { chat: props.returnsTo() ?? "Session", workflow: workflowRunName(view(), row()?.title) }, outline())
     const progress = shown.progress
     const slots = CHIT_SLOTS.terminalFull.plan
     const progressChunks = (dropped: ReadonlySet<WorkflowAgentHeaderDrop<"band">>): TextChunk[] => progress === undefined ? [] : [
@@ -277,7 +277,7 @@ export function WorkflowAgentViewer(props: WorkflowAgentViewerProps) {
     {/* The rule closes the workflow band: everything under it is about one
         phase or one agent. */}
     <text fg={theme.borderSubtle} wrapMode="none" overflow="hidden" flexShrink={0}>{"─".repeat(contentWidth())}</text>
-    <Show when={shownSessionId()} keyed fallback={<Show when={model()?.failure === undefined} fallback={failure()}><text fg={theme.textMuted}>{view() === undefined ? "Loading…" : model()?.emptyText ?? "This conversation is unavailable."}</text></Show>}>{(sessionId) =>
+    <Show when={shownSessionId()} keyed fallback={<Show when={model()?.failure === undefined} fallback={failure()}><text fg={theme.textMuted}>{view() === undefined ? "Loading…" : model()?.emptyText ?? "The transcript of this agent is unavailable."}</text></Show>}>{(sessionId) =>
       <ChildSessionBody {...props.body(sessionId)} agentKind="workflow-agent" sessionId={sessionId} surface={surface} input={props.input}
         active={props.active} focused={props.focused} width={contentWidth()} height={Math.max(1, height() - (band().second === undefined ? 1 : 2))}
         messaging={messaging} placeholder={address()?.placeholder ?? ""} controls={() => ({})}
@@ -288,8 +288,8 @@ export function WorkflowAgentViewer(props: WorkflowAgentViewerProps) {
         <Button label="Back" hotkey="← esc" muted onPress={props.onBack} />
         <Button label="Close" muted onPress={props.onClose} />
         <Show when={canMove()}><Button label={model()?.next ?? NEXT_AGENT_LABEL} hotkey="tab" muted onPress={() => move(1)} /></Show>
-        <Key each={model()?.history} by="sessionId">{(past, index) => <Button label={`Earlier session ${index() + 1}`} muted onPress={() => { setTarget((current) => current ? { ...current, follow: false } : current); setHistory(past().sessionId) }} />}</Key>
-        <Show when={history() !== undefined}><Button label="Latest session" muted onPress={() => setHistory(undefined)} /></Show>
+        <Key each={model()?.history} by="sessionId">{(past, index) => <Button label={`Earlier run ${index() + 1}`} muted onPress={() => { setTarget((current) => current ? { ...current, follow: false } : current); setHistory(past().sessionId) }} />}</Key>
+        <Show when={history() !== undefined}><Button label="Latest run" muted onPress={() => setHistory(undefined)} /></Show>
       </box>} />
     }</Show>
   </ModalFrame>

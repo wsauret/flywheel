@@ -9,7 +9,7 @@ import { moduleMenuRows } from "../../sheets/module-menu-rows.js"
 import { catalogSummary, COMMAND_MENU_SECTIONS } from "../../../client/commands/command-choices.js"
 import { searchCommands } from "../../../../../src/protocol/settings/setting-catalog.js"
 import type { PanelSettings } from "../../../client/session-settings.js"
-import { offeredControls, summaryOf } from "../../../client/session/view-state.js"
+import { offeredControls, sessionNoun, summaryOf } from "../../../client/session/view-state.js"
 import type { ClientContextValue } from "../../client-context.js"
 import { copySessionId } from "../../sessions/copy/session-copy.js"
 import { childCancelRequest } from "../../controls/child-cancel.js"
@@ -137,8 +137,8 @@ function buildGroups(deps: PanelDeps, settingRows: () => readonly InPlaceSetting
   // one list so the row checks stay string checks.
   const childActions: readonly string[] | undefined = selectedSession && selectedSession.kind !== "chat" ? selectedSession.admittedActions ?? [] : undefined
   /** What the rows call the open session: its kind, so a workflow is never
-   *  named a subagent or a chat. */
-  const noun = selectedSession?.kind ?? "chat"
+   *  named a subagent or a session. */
+  const noun = sessionNoun(selectedSession?.kind)
   const writeClipboardText = client.host.capabilities.writeClipboardText
   /** A row for a host command, or nothing when this host lacks it. */
   const hostRow = (id: string, row: Omit<PanelRow, "run">): PanelRow[] =>
@@ -189,8 +189,9 @@ function buildGroups(deps: PanelDeps, settingRows: () => readonly InPlaceSetting
   const session: PanelRow[] = [
     ...(sessionId === undefined || writeClipboardText === undefined ? [] : [{
       id: "copy-session-id",
-      label: "Copy session ID",
+      label: `Copy ${noun} ID`,
       description: `Copy this ${noun}'s full debugging identifier`,
+      keywords: ["chat", "session"],
       run: () => { void copySessionId(writeClipboardText, client.report, sessionId) },
     }]),
     // Interrupt for every session kind while a turn runs (PI-INTERACTION-043,
@@ -213,17 +214,19 @@ function buildGroups(deps: PanelDeps, settingRows: () => readonly InPlaceSetting
     ...(sessionId === undefined || childActions !== undefined ? [] : [{
       id: "rename-chat",
       label: HOST_ACTION_NAMES["flywheel.renameSession"],
-      description: "Give this conversation a name you will recognise",
+      description: "Give this session a name you will recognise",
+      keywords: ["chat"],
       filterOnly: true,
       run: () => { void promptSessionRename(client, sessionId) },
     }]),
     ...(sessionId === undefined || (childActions !== undefined && !childActions.includes("session.delete")) ? [] : [{
       id: "delete-session",
       label: `Delete ${noun}`,
-      description: childActions === undefined ? "Remove this conversation permanently" : `Remove this ${noun} permanently`,
+      description: `Remove this ${noun} permanently`,
+      keywords: ["chat"],
       filterOnly: true,
       run: () => {
-        void client.confirm(sessionDeleteRequest(selectedSession?.title ?? sessionId))
+        void client.confirm(sessionDeleteRequest(selectedSession?.title ?? sessionId, noun))
           .then((confirmed) => { if (confirmed) actions.removeSession(sessionId) })
       },
     }]),

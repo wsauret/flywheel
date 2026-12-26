@@ -73,7 +73,7 @@ export type ResolveWorkflowLaunchTarget = (source: WorkflowCallSource) => Promis
 function launchChoices(target: WorkflowLaunchTarget, approveLabel: string) {
   return [
     { kind: "option", choiceId: APPROVE_CHOICE_ID, label: approveLabel, description: `Run the workflow file ${target.source.path}${target.description ? `: ${target.description}` : "."}` },
-    { kind: "option", choiceId: INLINE_CHOICE_ID, label: "Do the work inline", description: "Do not start the workflow file, and do the work in this chat." },
+    { kind: "option", choiceId: INLINE_CHOICE_ID, label: "Do the work inline", description: "Do not start the workflow file, and do the work in this session." },
   ] as const
 }
 

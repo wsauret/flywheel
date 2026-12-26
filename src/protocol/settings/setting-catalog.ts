@@ -1,4 +1,4 @@
-import { KERNEL_COMMAND_NAMES, SETTINGS_COMMAND_ALIASES } from "../commands/command-names.js"
+import { COMMAND_SEARCH_WORDS, KERNEL_COMMAND_NAMES, SETTINGS_COMMAND_ALIASES } from "../commands/command-names.js"
 import { PROMPT_SECTION_SWITCHES } from "./prompt-sections.js"
 import type { ModuleConfigSettingControl, ModuleProtocolRow, ModuleProviderSetting } from "../runtime/module-protocol-types.js"
 
@@ -9,7 +9,7 @@ import type { ModuleConfigSettingControl, ModuleProtocolRow, ModuleProviderSetti
  *     Only a device permission belongs to a particular host. Never add a client list or a second home.
  *  2. The most specific effect wins, not the first heading in display order:
  *     - Appearance & notifications: presentation and delivery. Show build changes the welcome card, not the installed build.
- *     - Chats & storage: sessions, side questions, context compaction, retention, and disk. Recall changes agent behavior instead.
+ *     - Sessions & storage: sessions, side questions, context compaction, retention, and disk. Recall changes agent behavior instead.
  *     - Accounts & models: Authentication connects accounts. Provider switches enable integrations. Models assigns roles
  *       and effort. Available models follows Models and limits one account's choices. A web search backend is not a model choice.
  *     - Usage & costs: metering, credits, limits, and triggers. A Copilot credit cap goes here, not with the provider.
@@ -37,7 +37,7 @@ import type { ModuleConfigSettingControl, ModuleProtocolRow, ModuleProviderSetti
  *     Check the order with modules on and off. Do not change search results or slash ranks. */
 export const SETTING_TOPICS = [
   "Appearance & notifications",
-  "Chats & storage",
+  "Sessions & storage",
   "Accounts & models",
   "Usage & costs",
   "Agents & workflows",
@@ -52,7 +52,7 @@ export type SettingTopic = (typeof SETTING_TOPICS)[number]
 
 const EXAMPLES = {
   "Appearance & notifications": "Theme, header, colours, thinking, notifications, show build",
-  "Chats & storage": "Sessions, side questions, compaction, cleanup, disk space",
+  "Sessions & storage": "Sessions, side questions, compaction, cleanup, disk space",
   "Accounts & models": "Sign in, switch profiles, choose providers, models and effort",
   "Usage & costs": "Subscription usage, credit limits and alert thresholds",
   "Agents & workflows": "Delegation, questions, skills, learning, recall, experiments",
@@ -99,11 +99,11 @@ type CatalogRowDeclaration = {
 export const COMPATIBLE_RENDERING_MODES = ["auto", "on", "off"] as const
 
 const ROWS = {
-  "auth-profile": { topic: "Accounts & models", shortcutRank: 10, tokens: ["profile"], keywords: "switch profiles", label: KERNEL_COMMAND_NAMES.profile, description: "Switch the auth profile for this chat, new chats or both.", control: "choice", scope: "chat" },
+  "auth-profile": { topic: "Accounts & models", shortcutRank: 10, tokens: ["profile"], keywords: "switch profiles chats", label: KERNEL_COMMAND_NAMES.profile, description: "Switch the auth profile for this session, new sessions or both.", control: "choice", scope: "chat" },
   "project-profile": { topic: "Accounts & models", shortcutRank: 20, keywords: "project profile pin", optionFor: "auth-profile", label: "Profile for this project", description: "Bind this project to an auth profile, or follow the selection.", control: "choice", scope: "project" },
   "show-build": { setting: "showBuild", topic: "Appearance & notifications", shortcutRank: 30, keywords: "version", label: "Show build", description: "Show the backend build id on the welcome card.", control: "switch", scope: "account" },
   "git-ai-attribution": { setting: "gitAiAttribution", topic: "Privacy & reporting", shortcutRank: 40, keywords: "co-author credit", label: "Git AI attribution", description: "Mark commits made under the active profile as AI-assisted.", control: "switch", scope: "profile" },
-  models: { topic: "Accounts & models", tokens: ["model", "effort"], keywords: "reasoning", label: KERNEL_COMMAND_NAMES.model, description: "Choose each role's model and effort, for a chat or the defaults.", control: "screen", scope: "profile" },
+  models: { topic: "Accounts & models", tokens: ["model", "effort"], keywords: "reasoning chats", label: KERNEL_COMMAND_NAMES.model, description: "Choose each role's model and effort, for a session or the defaults.", control: "screen", scope: "profile" },
   "available-models": { topic: "Accounts & models", optionFor: "models", tokens: ["available"], keywords: "provider models offered models select deselect enable disable", label: KERNEL_COMMAND_NAMES.available, description: "Choose which models Flywheel can use from a provider account.", control: "screen", scope: "profile" },
   authentication: { topic: "Accounts & models", tokens: ["auth", ...SETTINGS_COMMAND_ALIASES.auth], keywords: "log in credentials billing providers", label: KERNEL_COMMAND_NAMES.auth, description: "Sign in to a model provider, add an API key, or review paid use.", control: "screen", scope: "profile" },
   "auth-profiles": { topic: "Accounts & models", keywords: "add profile auth profiles", label: "Manage profiles", description: "Create, rename or delete an auth profile.", control: "screen", scope: "account" },
@@ -112,21 +112,21 @@ const ROWS = {
   theme: { topic: "Appearance & notifications", keywords: "dark light colours", tokens: ["theme"], label: KERNEL_COMMAND_NAMES.theme, description: "Choose the interface color theme.", control: "screen", scope: "account", setting: "theme" },
   header: { topic: "Appearance & notifications", keywords: "status line widgets readings tabs branch pull request ci", tokens: ["header", ...SETTINGS_COMMAND_ALIASES.header], label: KERNEL_COMMAND_NAMES.header, description: "Choose what the header shows, and in what order.", control: "screen", scope: "project", setting: "header" },
   "show-thinking": { topic: "Appearance & notifications", shortcutRank: 70, keywords: "reasoning", label: "Show thinking", description: "Show the model's thinking as text in the transcript.", control: "switch", scope: "account", setting: "showThinking" },
-  "write-syntax-theme": { topic: "Appearance & notifications", shortcutRank: 80, keywords: "highlighting", label: "Write syntax theme", description: "Write tool colors only. Chat Markdown keeps the interface theme.", control: "choice", scope: "account", setting: "writeSyntaxTheme" },
+  "write-syntax-theme": { topic: "Appearance & notifications", shortcutRank: 80, keywords: "highlighting", label: "Write syntax theme", description: "Write tool colors only. Markdown keeps the interface theme.", control: "choice", scope: "account", setting: "writeSyntaxTheme" },
   "diff-colors": { topic: "Appearance & notifications", shortcutRank: 90, keywords: "diff colors", label: "Diff colours", description: "Theme tints, or the standard green and red every diff tool uses.", control: "choice", scope: "account", setting: "diffColors" },
   "compatible-rendering": { topic: "Appearance & notifications", shortcutRank: 95, label: "Compatible rendering", description: "Connect borders in Terminal.app; Auto detects the terminal.", control: "choice", scope: "account", setting: "compatibleRendering" },
   font: { topic: "Appearance & notifications", tokens: ["font"], label: KERNEL_COMMAND_NAMES.font, description: "Check or install the bundled Monaspace Argon terminal font.", control: "action", scope: "account" },
   "auto-install": { topic: "Status & updates", shortcutRank: 100, keywords: "upgrade", label: "Automatic updates", description: "Install new Flywheel releases automatically.", control: "switch", scope: "account", setting: "autoInstall" },
-  "proactive-compaction-threshold": { topic: "Chats & storage", shortcutRank: 110, keywords: "compaction threshold", label: "Auto compact at", description: "Compact after this many context tokens. 0 turns it off.", control: "number", scope: "account", setting: "proactiveCompactionThreshold" },
-  "idle-compaction": { topic: "Chats & storage", shortcutRank: 120, keywords: "cleanup", label: "Idle compaction", description: "Save notes and reset large idle chats before cache expiry.", control: "switch", scope: "account", setting: "idleCompaction" },
-  "auto-delete-session-days": { setting: "autoDeleteSessionDays", topic: "Chats & storage", shortcutRank: 130, keywords: "retention cleanup old sessions", label: "Auto-delete unused chats", description: "Permanently delete chats after N inactive days. 0 turns it off.", control: "number", scope: "project" },
+  "proactive-compaction-threshold": { topic: "Sessions & storage", shortcutRank: 110, keywords: "compaction threshold", label: "Auto compact at", description: "Compact after this many context tokens. 0 turns it off.", control: "number", scope: "account", setting: "proactiveCompactionThreshold" },
+  "idle-compaction": { topic: "Sessions & storage", shortcutRank: 120, keywords: "cleanup chats", label: "Idle compaction", description: "Save notes and reset large idle sessions before cache expiry.", control: "switch", scope: "account", setting: "idleCompaction" },
+  "auto-delete-session-days": { setting: "autoDeleteSessionDays", topic: "Sessions & storage", shortcutRank: 130, keywords: "retention cleanup old chats", label: "Auto-delete unused sessions", description: "Permanently delete sessions after N inactive days. 0 turns it off.", control: "number", scope: "project" },
   "capability-preset": { topic: "Presets & reset", shortcutRank: 140, label: "Capabilities preset", description: "Minimal turns every module off. Full turns the defaults on.", control: "choice", scope: "account" },
   "workflow-mode": { topic: "Agents & workflows", shortcutRank: 150, label: "Workflow mode", description: "Whether agents may launch workflows, and whether they ask first.", control: "choice", scope: "account" },
   "disabled-prompt-sections": { topic: "Agents & workflows", keywords: `prompt sections ${PROMPT_SECTION_SWITCHES.map(({ name }) => name).join(" ")}`, label: "Built-in instructions", description: "Turn off sections of the instructions that Flywheel gives its agents.", control: "screen", scope: "account", setting: "disabledPromptSections" },
   "allow-persistent-processes": { topic: "Tools & permissions", shortcutRank: 180, keywords: "background server", label: "Allow persistent processes", description: "Let selected processes outlive Flywheel; you must stop them.", control: "switch", scope: "account", setting: "allowPersistentProcesses" },
   "shell-write-guard": { topic: "Tools & permissions", shortcutRank: 170, keywords: "shell permissions", optionFor: "module-switch:bash", label: "Restrict Bash writes", description: "Refuse Bash commands that write outside the project.", control: "switch", scope: "account", setting: "shellWriteGuard" },
   "web-search-provider": { topic: "Tools & permissions", shortcutRank: 200, keywords: "backend", optionFor: "module-switch:web", label: "Web search provider", description: "The first web retrieval provider Flywheel tries.", control: "choice", scope: "account", setting: "webSearchProvider" },
-  sessions: { topic: "Chats & storage", keywords: "history reopen", label: KERNEL_COMMAND_NAMES.sessions, description: "Browse, resume, and delete chats and workflows.", control: "screen", scope: "account" },
+  sessions: { topic: "Sessions & storage", keywords: "history reopen chats", label: KERNEL_COMMAND_NAMES.sessions, description: "Browse, resume, and delete sessions.", control: "screen", scope: "account" },
   "reset-defaults": { topic: "Presets & reset", keywords: "restore", label: "Reset to defaults", description: "Return shared settings to their defaults.", control: "action", scope: "account" },
 } as const satisfies { readonly [id: string]: CatalogRowDeclaration }
 
@@ -293,8 +293,10 @@ interface SearchableSetting {
   readonly scopeMark?: string | undefined | (() => string | undefined)
 }
 
-const keywordsByToken = new Map<string, string>(SETTING_ROWS.flatMap(entry =>
-  "tokens" in entry && "keywords" in entry ? entry.tokens.map(token => [token, entry.keywords] as const) : []))
+const keywordsByToken = new Map<string, string>([
+  ...Object.entries(COMMAND_SEARCH_WORDS),
+  ...SETTING_ROWS.flatMap(entry => "tokens" in entry && "keywords" in entry ? entry.tokens.map(token => [token, entry.keywords] as const) : []),
+])
 
 /** Commands inherit task words from their Settings destination. */
 function settingSearchDetails(row: SearchableSetting) {

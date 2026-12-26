@@ -23,7 +23,7 @@ afterEach(async () => { await disposeSupervisorTestContext(ctx) })
 /** A paused chat with the label every new chat has, whose conversation holds
  *  `messages` turns of the person, each its own batch. */
 async function pausedChatWithMessages(messages: number): Promise<string> {
-  const id = await ctx.manager.createChat({ name: "New Chat", initialState: "inactive" })
+  const id = await ctx.manager.createChat({ name: "New session", initialState: "inactive" })
   const chat = await ctx.manager.read(id)
   if (chat?.kind !== "chat") throw new Error("expected a chat")
   for (let turn = 0; turn < messages; turn += 1) {
@@ -144,7 +144,7 @@ describe("RuntimeSupervisor disposal", () => {
     // The tab's keeper attached the runner; the person has typed nothing.
     await supervisor.ensureChatRunner(blankId)
     // An earlier stop kept this one, and its tab has not attached it again yet.
-    const pausedId = await ctx.manager.createChat({ name: "New Chat", initialState: "inactive" })
+    const pausedId = await ctx.manager.createChat({ name: "New session", initialState: "inactive" })
 
     await supervisor.disposeAll()
 
@@ -156,14 +156,14 @@ describe("RuntimeSupervisor disposal", () => {
   test("a stop that no client holds the project through removes every empty chat, open or paused, and keeps every chat with a message, a name, a tab, or a conversation it cannot read", async () => {
     // A stop that a client held, or startup recovery, paused this empty
     // chat, and the client that showed it has left: nothing else removes it.
-    const abandoned = await ctx.manager.createChat({ name: "New Chat", initialState: "inactive" })
+    const abandoned = await ctx.manager.createChat({ name: "New session", initialState: "inactive" })
     // Its first message never earned a title.
     const untitled = await pausedChatWithMessages(1)
     // A person named it "New Chat".
-    const named = await ctx.manager.createChat({ name: "New Chat", initialState: "inactive" })
-    await ctx.manager.updateLabel(named, { label: "New Chat", shortLabel: "New Chat" }, "user")
+    const named = await ctx.manager.createChat({ name: "New session", initialState: "inactive" })
+    await ctx.manager.updateLabel(named, { label: "New session", shortLabel: "New session" }, "user")
     // A tab activated it, and this executor has not opened it yet.
-    const activating = await ctx.manager.createChat({ name: "New Chat", initialState: "active" })
+    const activating = await ctx.manager.createChat({ name: "New session", initialState: "active" })
     // Bytes that no reader can read may hold the person's message: a row
     // that is not JSON, and a batch that no fact schema or salvage decodes.
     const unreadable = await pausedChatWithMessages(1)
@@ -196,8 +196,8 @@ describe("RuntimeSupervisor disposal", () => {
   })
 
   test("a paused empty chat that the stop cannot remove keeps no other empty chat from removal", async () => {
-    const first = await ctx.manager.createChat({ name: "New Chat", initialState: "inactive" })
-    const second = await ctx.manager.createChat({ name: "New Chat", initialState: "inactive" })
+    const first = await ctx.manager.createChat({ name: "New session", initialState: "inactive" })
+    const second = await ctx.manager.createChat({ name: "New session", initialState: "inactive" })
     const admitDeletion = ctx.manager.admitDeletion
     let refused: string | undefined
     const refuseFirst = spyOn(ctx.manager, "admitDeletion").mockImplementation(async (id) => {

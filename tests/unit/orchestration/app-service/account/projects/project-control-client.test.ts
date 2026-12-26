@@ -173,8 +173,8 @@ describe("account project control client", () => {
     client.subscribe((event) => events.push(event))
     expect(events).toEqual([])
     const opened = await client.dispatch({ type: "chat.open" })
-    expect(opened).toMatchObject({ ok: true, sessionId: "local-1", sessionCatalogRow: { title: "New Chat", activity: "absent", lifecycleState: "active" } })
-    expect(f.creates).toEqual([{ id: "local-1", conversationId: "local-2", name: "New Chat", executionCwd: "/workspace", initialState: "active", authProfileId: "first" }])
+    expect(opened).toMatchObject({ ok: true, sessionId: "local-1", sessionCatalogRow: { title: "New session", activity: "absent", lifecycleState: "active" } })
+    expect(f.creates).toEqual([{ id: "local-1", conversationId: "local-2", executionCwd: "/workspace", initialState: "active", authProfileId: "first" }])
     f.metadata.set("local-1", { ...f.metadata.get("local-1")!, shortLabel: "Original tab" })
     const writes: unknown[] = []
     const updateLabel = f.options.state.sessions.updateLabel

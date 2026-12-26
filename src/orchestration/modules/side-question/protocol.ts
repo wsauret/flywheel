@@ -60,7 +60,7 @@ export function createSideQuestionProtocol(services: Pick<ModuleProtocolServices
     const chat = (services.sessionStore.get(sessionId)?.kind ?? (await services.manager.read(sessionId))?.kind) === "chat"
     if (chat && services.enabled()) await services.openChatRunner?.(sessionId)
     const current = follow(sessionId)
-    if (!current) return { ok: false, error: "Side questions are unavailable for this chat" }
+    if (!current) return { ok: false, error: "Side questions are unavailable for this session" }
     try { return await run(current) }
     catch { return { ok: false, error: "The side-question action failed. Try again." } }
   }

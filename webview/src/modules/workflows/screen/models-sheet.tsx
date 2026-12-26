@@ -142,7 +142,7 @@ export function WorkflowModelsSheet(props: {
       navigation += 1
       const confirmed = await props.host.confirm({
         title: "Reset all model choices for this workflow?",
-        detail: "Agents will inherit this run's models and efforts again. Choices made in individual agent sessions stay in place.",
+        detail: "Agents will inherit this run's models and efforts again. Choices made for individual agents stay in place.",
         confirmLabel: "Reset all", destructive: true,
       }, controller.signal)
       if (!confirmed || controller.signal.aborted) return

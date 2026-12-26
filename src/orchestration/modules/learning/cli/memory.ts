@@ -155,5 +155,5 @@ export async function runMemoryMaintain(args: readonly string[], directories: St
     return
   }
   console.log(renderMemoryCurationProposal(outcome.proposal))
-  console.log("\nNothing was changed. Run /memory maintain in a chat to choose which operations to apply.")
+  console.log("\nNothing was changed. Run /memory maintain in a session to choose which operations to apply.")
 }

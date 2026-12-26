@@ -33,7 +33,7 @@ const FOLDED_TYPES = new Set<string>([...BASELINE_FACT_TYPES, ENTRIES_FACT_TYPE]
 const TAIL_BATCHES = 16
 /** The answer to a mark unread of a chat with no final message, no error,
  *  and no new assistant message: there is nothing that could be unread. */
-const NOTHING_TO_MARK_UNREAD = "This chat has no message or error to mark unread."
+const NOTHING_TO_MARK_UNREAD = "This session has no message or error to mark unread."
 
 const conversationAggregate = (conversationId: string) => `conversation:${conversationId}`
 

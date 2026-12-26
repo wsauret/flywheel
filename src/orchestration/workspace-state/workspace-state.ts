@@ -101,7 +101,7 @@ function runMigrations(dbFile: string, directories: ProjectDirectories, otherOwn
   const report = (label: string) => onStartupStep?.({ step: "stored-facts", pass: { label, step: ++step, total: labels.length } })
   let complete = true
   if (!otherOwnersLive) {
-    report("chats in a retired format")
+    report("sessions in a retired format")
     complete = deleteRetiredFormatChats(dbFile, directories.projectRoot)
     // No peer can append here, so include our own deletion marks in the settlement.
     through = readFactPassSettlement(dbFile, labels).head

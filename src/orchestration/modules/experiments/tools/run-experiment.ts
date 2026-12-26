@@ -37,7 +37,7 @@ const STOPPED = "Experiment mode stopped before the measurement ran. Nothing was
 /** The loop measures, captures, and settles in one tree: the experiment's
  *  worktree, which must be the chat's current directory (PI-AGENT-150). */
 export function outsideWorktree(workDir: string): string {
-  return `The chat's current directory is not the experiment worktree ${workDir}. Call change_directory with that path first.`
+  return `The session's current directory is not the experiment worktree ${workDir}. Call change_directory with that path first.`
 }
 
 /** The proxy command of a `run_experiment` call, judged as the shell command

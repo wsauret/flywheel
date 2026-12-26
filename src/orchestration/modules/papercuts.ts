@@ -51,11 +51,11 @@ export const papercutsModule = {
     { domain: "commands", id: "papercuts", value: {
       id: "papercuts",
       title: "Papercuts",
-      description: "Drain project papercuts in the foreground chat, with any words that follow the command as direction",
+      description: "Drain project papercuts in this session, with any words that follow the command as direction",
       aliases: [],
       execute: async (host, argument) => {
         const session = host.session
-        if (!session) return { kind: "warning", message: "No active chat session" }
+        if (!session) return { kind: "warning", message: "No active session" }
         const drain = await buildPapercutDrain(host.projectionReader, session.id, () => session.capabilities())
         if (drain.kind !== "ready") {
           await session.systemLine(drain.message)

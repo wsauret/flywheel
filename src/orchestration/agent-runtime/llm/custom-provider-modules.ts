@@ -168,7 +168,7 @@ function routeFailure(attempt: ProviderAttemptFailure, entry: CustomProviderDefi
   const message = `${entry.displayName} answered HTTP ${status} to a request on the ${APIS[entry.api].name} API. If the server speaks only the ${APIS[other].name} API, set api = "${other}" under [${entry.section}.${entry.id}] in flywheel.toml. The server said: ${boundProviderDetail(extractProviderErrorDetail(attempt.message))}`;
   return new ProviderAttemptFailure(attempt.failure, new ApiError({
     message, recovery: { kind: "none" },
-    copy: { presentation: "provider.request_failed", title: "Model request failed", message, guidance: "Check the model and the entry, then start a new chat to use the change." },
+    copy: { presentation: "provider.request_failed", title: "Model request failed", message, guidance: "Check the model and the entry, then start a new session to use the change." },
   }));
 }
 

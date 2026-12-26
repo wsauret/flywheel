@@ -47,7 +47,7 @@ test("Stats keeps every row in place through a refresh but clears the readings w
     assert.match(mounted.text(), /Some output has no measurement\. Historical request coverage can be unknown\./)
     assert.match(mounted.text(), /O200kBase local comparison tokens\. Assistant text and streamed tool arguments only\. Not billed provider tokens\./)
     assert.match(mounted.text(), /Reported usage/)
-    assert.match(mounted.text(), /Cost by session/)
+    assert.match(mounted.text(), /Cost by agent/)
     assert.match(mounted.text(), /Sent by Flywheel/)
     assert.match(mounted.text(), /Requests that Flywheel sent by itself\. The totals include them\./)
     assert.equal(mounted.rowText("Titles"), "Titles100 requests · $0.25 billed · $0.00 subscription-equivalent value")

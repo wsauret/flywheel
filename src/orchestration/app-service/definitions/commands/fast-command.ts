@@ -20,7 +20,7 @@ export function createFastSwitch(deps: {
 }): (sessionId: string) => Promise<FastSwitch> {
   return async (sessionId) => {
     const slot = (await deps.roles.snapshot(sessionId))?.serving?.slot
-    if (slot === undefined) throw new Error("This conversation has no model seat to switch.")
+    if (slot === undefined) throw new Error("This session or agent has no model seat to switch.")
     if (await deps.assignments.toggleSpeed(sessionId, slot) === "standard") return { kind: "off" }
     const scope = { kind: "session", sessionId } as const
     const [seat] = await deps.assignments.loadAssignments({ scope, slots: [slot] })
@@ -40,7 +40,7 @@ function fastSwitchText(result: FastSwitch): string {
 export const fastCommand = {
   id: "fast",
   title: KERNEL_COMMAND_NAMES.fast,
-  description: "Switch faster replies on or off for the conversation in view",
+  description: "Switch faster replies on or off for the session or agent in view",
   aliases: [],
   menu: { group: "top", rank: 25 },
   target: { kind: "transcript-in-view" },

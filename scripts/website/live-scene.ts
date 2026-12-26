@@ -159,7 +159,7 @@ async function photographBrowsers(take: string): Promise<void> {
 /** Opens the list of chats and then the chat that works, which the list puts first. */
 async function returnToWorkingChat(client: TmuxApp): Promise<void> {
   await press(client, "C-s")
-  await client.pollPane("the working chat in the list", (pane) => /Working[^\n]*\n[^\n]*> [^\s] (?!New Chat)\S/.test(pane), 30_000)
+  await client.pollPane("the working chat in the list", (pane) => /Working[^\n]*\n[^\n]*> [^\s] (?!New session)\S/.test(pane), 30_000)
   await Bun.sleep(1_200)
   await press(client, "Enter")
   await client.pollPane("the chat", (pane) => !pane.includes("Session Preview"), 15_000)

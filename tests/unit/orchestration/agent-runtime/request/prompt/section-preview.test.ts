@@ -89,7 +89,7 @@ describe("the preview of the built-in instructions", () => {
     const plain = await previewPromptSections(chatSource({ roles: new Map([role("chat", PLAIN)]) }))
     expect(previewOf(plain, "model-tuning")).toEqual({ id: "model-tuning", texts: [], reason: `Flywheel has no extra guidance for ${PLAIN}.` })
     const unserved = await previewPromptSections(chatSource({ roles: new Map() }))
-    expect(previewOf(unserved, "model-tuning")).toEqual({ id: "model-tuning", texts: [], reason: "No model can serve this chat now." })
+    expect(previewOf(unserved, "model-tuning")).toEqual({ id: "model-tuning", texts: [], reason: "No model can serve this session now." })
     expect(passagesOf(previewOf(unserved, "method"), "chat").length).toBeGreaterThan(0)
 
     const shellless = await previewPromptSections(chatSource({ modules: composeFirstPartyModules(undefined, ["bash"]) }))

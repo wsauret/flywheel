@@ -60,7 +60,7 @@ test("the seat of a new chat says fast only while its route offers Fast, and kee
       connection: { query: runtimeQuery({
         effortOptions: async () => [],
         modelAssignments: async ({ slots }) => slots.map((slot) => ({
-          slot, label: "Chat", model: "gpt-6", effort: "high" as const, speed: "fast" as const, ...(runsFast ? { runsFast } : {}),
+          slot, label: "Main agent", model: "gpt-6", effort: "high" as const, speed: "fast" as const, ...(runsFast ? { runsFast } : {}),
           modelSource: "explicit" as const, matchesInheritedPair: false, configured: { kind: "absent" as const },
         })),
       }) },

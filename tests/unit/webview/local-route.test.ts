@@ -1,3 +1,4 @@
+import { UNTITLED_SESSION_TITLE } from "../../../src/protocol/runtime/untitled-session.js"
 import { describe, expect, test } from "bun:test"
 import { createRoot, createSignal } from "solid-js"
 
@@ -230,7 +231,7 @@ function loadPage(tab: ReturnType<typeof memoryTab>, connection: ReturnType<type
     const places = createHistoryPlaces(tab.history, undefined)
     const address = createAddressFollower(tab)
     const initialSessionId = sessionFromPath(tab.location.pathname)
-    const session = createRuntimeSession({ connection, recordedWayBack: places.recorded, ...(initialSessionId === undefined ? {} : { initialSessionId }) })
+    const session = createRuntimeSession({ connection, recordedWayBack: places.recorded, reuseHistoryEntry: places.reuse, ...(initialSessionId === undefined ? {} : { initialSessionId }) })
     const project = createViewProjection()
     const [frame, setFrame] = createSignal(project(session))
     const [reading, setReading] = createSignal<WorkflowReading>({ detail: undefined, view: undefined, live: [] })
@@ -306,6 +307,49 @@ describe("Back from a child that a forked chat's card opened on the local browse
       await settle()
       expect(page.agents.place()).toBeUndefined()
       expect(page.place()).toEqual(["child", "fork"])
+    } finally { page.dispose() }
+  })
+})
+
+describe("Back and Forward past an unused new session on the local browser page", () => {
+  const history = (rows: readonly string[]) => {
+    const tab = memoryTab("/session/chat")
+    const runtime = navigationConnection({ rows, createdTitle: UNTITLED_SESSION_TITLE, tail: (id) => ({ blocks: rows.includes(id) ? [{ kind: "text", id: "answer", content: "Done", timestamp: 0 }] : [], hasBefore: false }) })
+    const page = loadPage(tab, runtime.connection)
+    page.session.drafts.composing = () => false
+    return { tab, page, shown: () => [page.session.sessionId, tab.location.pathname, page.session.opening] }
+  }
+
+  test("Back from the session opened after it goes to the one before it", async () => {
+    const { tab, page, shown } = history(["chat", "other"])
+    try {
+      await settle()
+      await page.session.openNew()
+      await settle()
+      expect(shown()).toEqual(["new-1", "/session/new-1", undefined])
+      await page.session.select("other")
+      await settle()
+      expect(shown()).toEqual(["other", "/session/other", undefined])
+      expect(tab.entries()).toBe(2)
+      tab.port.back()
+      await settle()
+      expect(shown()).toEqual(["chat", "/session/chat", undefined])
+    } finally { page.dispose() }
+  })
+
+  test("Forward to one that Back left stays on the session in front", async () => {
+    const { tab, page, shown } = history(["chat"])
+    try {
+      await settle()
+      await page.session.openNew()
+      await settle()
+      tab.port.back()
+      await settle()
+      expect(shown()).toEqual(["chat", "/session/chat", undefined])
+      tab.forward()
+      await settle()
+      expect(shown()).toEqual(["chat", "/session/chat", undefined])
+      expect(page.session.sessions.map(({ id }) => id)).toEqual(["chat"])
     } finally { page.dispose() }
   })
 })

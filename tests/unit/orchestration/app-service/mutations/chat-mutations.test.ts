@@ -12,7 +12,7 @@ describe("chat.open", () => {
       sendChat: async (sessionId, sent) => {
         calls.push(`send:${sessionId}`)
         expect(sent).toEqual(input)
-        return accepted ? { ok: true } : { ok: false, reason: "Chat message could not be saved: write failed" }
+        return accepted ? { ok: true } : { ok: false, reason: "The message could not be saved: write failed" }
       },
       closeChat: async () => { calls.push("close"); return true },
       deleteSession: async () => { calls.push("delete"); return true },
@@ -21,7 +21,7 @@ describe("chat.open", () => {
 
     expect(await handleChatMutation({ type: "chat.open", initialMessage: input }, deps)).toEqual(accepted
       ? { ok: true, sessionId: "created" }
-      : { ok: false, error: "Chat message could not be saved: write failed" })
+      : { ok: false, error: "The message could not be saved: write failed" })
     expect(calls).toEqual(["open", "send:created"])
   })
 })
@@ -58,6 +58,6 @@ describe("session.activate", () => {
   test("answers an error when the session takes no runner", async () => {
     const deps = { supervisor: runtimeSupervisor({ activateSession: async () => false }) }
 
-    expect(await handleChatMutation({ type: "session.activate", sessionId: "wf-1" }, deps)).toEqual({ ok: false, error: "Unable to activate chat session wf-1" })
+    expect(await handleChatMutation({ type: "session.activate", sessionId: "wf-1" }, deps)).toEqual({ ok: false, error: "Unable to activate session wf-1" })
   })
 })

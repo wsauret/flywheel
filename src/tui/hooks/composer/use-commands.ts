@@ -42,8 +42,8 @@ export function projectShellPrompt(deps: {
 }): ShellPrompt {
   const { signals, services } = deps
   const target = signals.foregroundTarget()
-  if (target?.kind === "pending") return { problem: "Chat is still opening" }
-  if (target && signals.sessionInputMode()?.kind !== "chat") return { problem: "Open a chat to run commands" }
+  if (target?.kind === "pending") return { problem: "Session is still opening" }
+  if (target && signals.sessionInputMode()?.kind !== "chat") return { problem: "Open a session to run commands" }
   const shell = signals.projectShell()
   if (!shell || signals.runtimeHealth().kind !== "healthy") return { problem: "Waiting for the project shell" }
   const run = deps.runShell()
@@ -134,7 +134,7 @@ export function useCommands(deps: CommandDeps): CommandsHook {
     const isSlashCommand = trimmed.startsWith("/") && !input.attachments?.length
 
     if (!isSlashCommand && deps.signals.foregroundTarget()?.kind === "pending") {
-      deps.showToast({ message: "Chat is still opening; your message stays in the prompt", variant: "warning" })
+      deps.showToast({ message: "Session is still opening; your message stays in the prompt", variant: "warning" })
       return false
     }
 

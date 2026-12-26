@@ -1,3 +1,4 @@
+import { UNTITLED_SESSION_TITLE } from "../../protocol/runtime/untitled-session.js"
 import { errorMessage } from "../../infra/diagnostics/error-message.js"
 import { EventReaderService, EventStoreWriterService, type EventStoreRuntime } from "../../infra/substrate/store/event-store-effect.js"
 import type { AsyncEventStateReadSurface } from "../../infra/substrate/store/event-store-types.js"
@@ -136,7 +137,7 @@ export function createSessionStore(runtime: EventStoreRuntime, projectionReader:
     const base = {
       runner: null,
       conversationId: opts.conversationId,
-      description: opts.description ?? "New Chat",
+      description: opts.description ?? UNTITLED_SESSION_TITLE,
       ...(opts.shortDescription !== undefined ? { shortDescription: opts.shortDescription } : {}),
       ...entryRuntimeDefaults(createBlocksAccessor(opts.sessionId, opts.priorBlocks ?? []), opts.startedAt ?? Date.now(), opts.accumulatedActiveMs ?? 0),
       outputSequenceStart: opts.outputSequenceStart ?? 0,

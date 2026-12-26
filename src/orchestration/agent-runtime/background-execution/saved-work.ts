@@ -287,7 +287,7 @@ export function createSavedWorkOwner(tasks: BackgroundWorkRegistry, host: Conver
 
   /** Stops work that a previous build saved. Before it continues, its end is a report too. */
   const stop = async (work: Adopted, source: string): Promise<void> => {
-    work.stopped = source === "runtime" ? "The script ended because Flywheel closed or restarted its chat." : "The script was stopped before it ended."
+    work.stopped = source === "runtime" ? "The script ended because Flywheel closed or restarted its session." : "The script was stopped before it ended."
     if (work.continued) return work.continued.stop(work.stopped)
     await cancel(work)
     if (work.continued === undefined) await endUnrun(work, STOPPED)

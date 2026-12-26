@@ -63,7 +63,7 @@ export async function ensureDurableChatSession(ctx: ChatDurabilityContext, conve
   await createDurableChatSession(ctx, conversationId)
 }
 
-/** How a new chat is born. A chat a person opens is the active "New Chat";
+/** How a new chat is born. A chat a person opens is active and untitled;
  *  a parent chat a workflow launch creates takes the launch's name, and a
  *  headless parent that no client shows is born inactive (ARCH-SESSIONS-038). */
 interface DurableChatBirth {
@@ -79,7 +79,7 @@ export async function createDurableChatSession(ctx: ChatDurabilityContext, conve
   startupTrace("runtime materialize chat start")
   const authProfileId = ctx.authProfileId?.()
   await ctx.manager.createChat({
-    id: ctx.sessionId, conversationId, name: birth.name ?? "New Chat", initialState: birth.initialState ?? "active",
+    id: ctx.sessionId, conversationId, ...(birth.name === undefined ? {} : { name: birth.name }), initialState: birth.initialState ?? "active",
     initialRoles: {},
     ...(authProfileId === undefined ? {} : { authProfileId }),
   })

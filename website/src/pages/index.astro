@@ -61,9 +61,9 @@ const description = "Flywheel is an open-source coding agent. Use your subscript
       <Sketch class="sketch-wide" name="night" alt="The harbor town at night: two small robots keep building a boat by lantern light" width={1800} height={900} />
       <div class="shell">
         <h2>Work continues after you close the terminal</h2>
-        <p class="body">Quit during a run and come back later. If every eligible account runs out of quota, the chat can wait for the reset and continue on its own.</p>
+        <p class="body">Quit during a run and come back later. If every eligible account runs out of quota, your session can wait for the reset and continue on its own.</p>
         <div class="stage">
-          <Recording name="return" title="flywheel" alt="A recorded Flywheel run in the terminal. The person quits while the reviewers work and is back at the shell. Later the person starts Flywheel again and opens the chat from the Sessions screen. The review is over, and the next agents already work." />
+          <Recording name="return" title="flywheel" alt="A recorded Flywheel run in the terminal. The person quits while the reviewers work and is back at the shell. Later the person starts Flywheel again and opens the session from the Sessions screen. The review is over, and the next agents already work." />
           <p class="note">The same run: quit while the reviewers work, and return to the agents that check their findings.</p>
         </div>
       </div>
@@ -71,10 +71,10 @@ const description = "Flywheel is an open-source coding agent. Use your subscript
 
     <section class="chapter" id="recall">
       <div class="shell chapter-grid flip">
-        <Framed name="frame-trials"><Recording name="recall" title="flywheel" alt="A Flywheel chat. The agent searches the earlier chats of the project, quotes the exact error, and explains why the plan changed." /></Framed>
+        <Framed name="frame-trials"><Recording name="recall" title="flywheel" alt="A Flywheel session. The agent searches the earlier sessions of the project, quotes the exact error, and explains why the plan changed." /></Framed>
         <div>
-          <h2>Ask about earlier chats</h2>
-          <p class="body">“What was the exact error we hit last month, and why did we change the plan?” Flywheel searches the original messages and tool results of every chat in the project. The paper <a href="https://arxiv.org/abs/2611.39334">You Don't Need Long Context, You Need the Record</a> studies this approach.</p>
+          <h2>Ask about earlier sessions</h2>
+          <p class="body">“What was the exact error we hit last month, and why did we change the plan?” Flywheel searches the original messages and tool results of every session in the project. The paper <a href="https://arxiv.org/abs/2611.39334">You Don't Need Long Context, You Need the Record</a> studies this approach.</p>
         </div>
       </div>
     </section>
@@ -83,34 +83,34 @@ const description = "Flywheel is an open-source coding agent. Use your subscript
       <div class="shell chapter-grid">
         <div>
           <h2>Choose a model for each role</h2>
-          <p class="body">Use a fast model to explore the code and a stronger one to review it. You can switch a chat's model without starting the conversation again.</p>
+          <p class="body">Use a fast model to explore the code and a stronger one to review it. You can switch a session's model without starting the conversation again.</p>
         </div>
-        <Framed name="frame-roles"><Recording name="model" title="/model" alt="The Models screen of Flywheel. It lists the model and effort of the chat and of each agent role: GPT-6.2 Sol reviews at extra high effort, and GPT-6 Luna explores at low effort." /></Framed>
+        <Framed name="frame-roles"><Recording name="model" title="/model" alt="The Models screen of Flywheel. It lists the model and effort of the main agent and of each other role: GPT-6.2 Sol reviews at extra high effort, and GPT-6 Luna explores at low effort." /></Framed>
       </div>
     </section>
 
     <section class="chapter" id="surfaces">
       <div class="shell">
-        <h2>Use the same chat on every device</h2>
+        <h2>Use the same session on every device</h2>
         <p class="body">Start in the terminal, check a review in the browser, and answer an agent's question from your phone.</p>
         <div class="devices">
           <ProductFrame title="flywheel web">
-            <img src="/media/web.webp" alt="The Flywheel browser client. The chat shows the branch review from the top of this page while the second group of agents works." width="2880" height="1800" loading="lazy" decoding="async" />
+            <img src="/media/web.webp" alt="The Flywheel browser client. The session shows the branch review from the top of this page while the second group of agents works." width="2880" height="1800" loading="lazy" decoding="async" />
           </ProductFrame>
           <div class="phone">
-            <img src="/media/phone.webp" alt="The Flywheel phone client with the same chat at the same moment" width="780" height="1688" loading="lazy" decoding="async" />
+            <img src="/media/phone.webp" alt="The Flywheel phone client with the same session at the same moment" width="780" height="1688" loading="lazy" decoding="async" />
           </div>
         </div>
-        <p class="note">Run <code>flywheel web</code> for the browser or <code>/remote</code> for your phone, or install the <a href="https://marketplace.visualstudio.com/items?itemName=flywheel-core-team.flywheel">VS Code extension</a>. The relay carries phone chats end-to-end encrypted. <a href="https://github.com/wsauret/flywheel/blob/main/docs/privacy.md#remote-access">Relay privacy details</a></p>
+        <p class="note">Run <code>flywheel web</code> for the browser or <code>/remote</code> for your phone, or install the <a href="https://marketplace.visualstudio.com/items?itemName=flywheel-core-team.flywheel">VS Code extension</a>. The relay carries your sessions to the phone end-to-end encrypted. <a href="https://github.com/wsauret/flywheel/blob/main/docs/privacy.md#remote-access">Relay privacy details</a></p>
       </div>
     </section>
 
     <section class="chapter" id="blocked">
       <div class="shell chapter-grid flip">
-        <Framed name="frame-needs"><Recording name="sessions" title="ctrl+s" alt="The Sessions screen of Flywheel. One chat needs you, one is working, and the others are recent." /></Framed>
+        <Framed name="frame-needs"><Recording name="sessions" title="ctrl+s" alt="The Sessions screen of Flywheel. One session needs you, one is working, and the others are recent." /></Framed>
         <div>
-          <h2>See which chats need you</h2>
-          <p class="body"><b>Needs you</b> lists the chats with an open question and the chats that finished or failed since you last looked. Answer from the terminal, browser, or phone.</p>
+          <h2>See which sessions need you</h2>
+          <p class="body"><b>Needs you</b> lists the sessions that have an open question, or that finished or failed since you last looked. Answer from the terminal, browser, or phone.</p>
         </div>
       </div>
     </section>
@@ -119,8 +119,8 @@ const description = "Flywheel is an open-source coding agent. Use your subscript
       <div class="shell chapter-grid">
         <div>
           <h2>Separate work and personal accounts</h2>
-          <p class="body">Give Work and Personal profiles their own accounts, model choices, and spend permissions. Use <code>/profile</code> to switch a chat or choose the default for new chats.</p>
-          <Recording name="profile" title="/profile" alt="The Active profile screen of Flywheel offers the Work profile for this chat, for new chats, or for both." />
+          <p class="body">Give Work and Personal profiles their own accounts, model choices, and spend permissions. Use <code>/profile</code> to switch a session or choose the default for new ones.</p>
+          <Recording name="profile" title="/profile" alt="The Active profile screen of Flywheel offers the Work profile for this session, for new sessions, or for both." />
         </div>
         <Sketch name="moorings" alt="Two rowing boats moored apart: a blue one with a satchel and an orange one with a picnic basket" width={1200} height={800} />
       </div>
@@ -131,12 +131,12 @@ const description = "Flywheel is an open-source coding agent. Use your subscript
         <article id="learning">
           <Sketch name="knots" alt="A small robot copies a knot from a practice board while a cat sleeps beside it" width={1200} height={800} />
           <h2>Teach Flywheel your project's checks</h2>
-          <p class="body">Tell Flywheel which checks your project needs before a release. It can remember them across chats and save a repeatable procedure as a skill you can read and edit.</p>
+          <p class="body">Tell Flywheel which checks your project needs before a release. It can remember them across sessions and save a repeatable procedure as a skill you can read and edit.</p>
         </article>
         <article id="remote-setup">
           <Sketch name="island" alt="A small robot rows a parcel to a cottage on a tiny island, far from the harbor town" width={1200} height={800} />
           <h2>Run Flywheel on another machine</h2>
-          <p class="body">Run <code>flywheel remote machines setup</code> on your computer and paste the SSH command for your workstation or server. Setup can clone your local project with its chats. <a href="https://github.com/wsauret/flywheel#run-flywheel-on-another-machine">Remote setup guide</a></p>
+          <p class="body">Run <code>flywheel remote machines setup</code> on your computer and paste the SSH command for your workstation or server. Setup can clone your local project with its sessions. <a href="https://github.com/wsauret/flywheel#run-flywheel-on-another-machine">Remote setup guide</a></p>
         </article>
         <article id="more">
           <Sketch name="mill" alt="A windmill sends parcels down to the harbor by itself while a small robot rests in the grass" width={1200} height={800} />

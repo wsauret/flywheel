@@ -9,6 +9,7 @@ import { withRoleSpeed } from "../../config/retired-config-names.js"
 import { isRecord } from "../../../infra/guards/record.js"
 import { migrateFactVersions, restateAs, unreadableWhenRefused } from "./engine.js"
 import { roleSpeedUpgrade, snapshotWithSpeed } from "./role-speed.js"
+import { untitledSessionUpgrade } from "./untitled-session.js"
 
 /** Upgrade entry batches without re-extracting text or changing the call inputs they contain. */
 function entriesUpgrade(type: "chat.entries.appended" | "chat.entries.corrected", fromVersion: 1 | 3 | 5 | 6 | 7 | 8) {
@@ -55,4 +56,6 @@ export const sessionHistoryMigrations = [
     ([3, 5, 6, 7, 8] as const).map(version => entriesUpgrade("chat.entries.appended", version))) },
   // Compatibility: last written by v0.1.7.
   { label: "session role speeds", run: ({ dbFile }: { dbFile: string }) => migrateFactVersions(dbFile, "session-role-speed", sessionRoleSpeedUpgrades) },
+  // Compatibility: last written by v0.1.7.
+  { label: "untitled sessions", run: ({ dbFile }: { dbFile: string }) => migrateFactVersions(dbFile, "untitled-session", [untitledSessionUpgrade]) },
 ]

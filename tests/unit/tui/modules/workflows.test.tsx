@@ -244,7 +244,7 @@ it.each<[string, (client: TuiModuleClient) => Promise<boolean>]>([
 })
 
 it.each([
-  ["completed", [["fork", "unsent"]], ["This agent finished. Your unsent draft is in the chat's composer."]],
+  ["completed", [["fork", "unsent"]], ["This agent finished. Your unsent draft is in the session's composer."]],
   ["failed", [], []],
 ] as const)("an unsent draft of a workflow agent that %s goes back only when the agent finished, to the chat that its view opened over", async (status, returned, toasts) => {
   const fake = runtime(plan(agent("scout", "scout-session"), agent("report")))

@@ -466,7 +466,7 @@ export function Composer(props: ComposerProps) {
     const text = props.inChat()
       ? active
         ? "Send a message to the running turn"
-        : `Send a message (${keymap.chordFor("new")} for fresh chat)`
+        : `Send a message (${keymap.chordFor("new")} for a new session)`
       : "Send a message..."
     return props.interruptible() ? `${text} · esc to interrupt` : text
   })
@@ -484,8 +484,8 @@ export function Composer(props: ComposerProps) {
       const layout = props.promptBorderLayout()
       const target = shell()
       if (!target || props.pendingQuestion()) return layout
-      const chat = { key: "esc", label: "chat" }
-      return { ...layout, sessionsClickHint: null, hints: "problem" in target ? [chat] : [{ key: "enter", label: "run" }, chat] }
+      const back = { key: "esc", label: "back" }
+      return { ...layout, sessionsClickHint: null, hints: "problem" in target ? [back] : [{ key: "enter", label: "run" }, back] }
     },
     lineWidth: () => props.lineWidth(),
     status: spinnerStatus,

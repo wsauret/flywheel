@@ -159,7 +159,7 @@ describe("experiment command", () => {
     expect(h.prompts[0]?.context).toContain("Never push the experiment branch")
 
     const undelivered = harness({ prompt: async () => false })
-    expect(await executeExperimentCommand("start", undelivered.deps)).toEqual({ kind: "warning", message: "The experiment could not start, because this chat cannot take a turn." })
+    expect(await executeExperimentCommand("start", undelivered.deps)).toEqual({ kind: "warning", message: "The experiment could not start, because this session cannot take a turn." })
     expect(undelivered.worktrees.at(-1)).toBe(`remove:${WORKTREE.path}`)
   })
 
@@ -192,7 +192,7 @@ describe("experiment command", () => {
 
   test("start refuses a missing charter or an active experiment", async () => {
     const missing = harness({ readCharter: async () => null })
-    expect(await executeExperimentCommand("start", missing.deps)).toEqual({ kind: "warning", message: "No committed .experiment/charter.md exists in this chat's current directory." })
+    expect(await executeExperimentCommand("start", missing.deps)).toEqual({ kind: "warning", message: "No committed .experiment/charter.md exists in this session's current directory." })
 
     const active = harness({ snapshot: async () => ({ mode: { active: true, workDir: "/repo" }, worktrees: [] }) })
     expect(await executeExperimentCommand("start", active.deps)).toEqual({ kind: "warning", message: "Experiment mode is already active." })

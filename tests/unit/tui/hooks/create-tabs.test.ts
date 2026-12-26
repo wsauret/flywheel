@@ -142,7 +142,7 @@ describe("createTabState", () => {
       const signals = { ...makeSignals(), pendingDiscards }
       signals.setForegroundId("pong")
       const state = createTabState({
-        sessions: () => [catalogRow({ id: "left" }), catalogRow({ id: "blank", title: "New Chat" }), catalogRow({ id: "spare", title: "New Chat" }), catalogRow({ id: "pong" })],
+        sessions: () => [catalogRow({ id: "left" }), catalogRow({ id: "blank", title: "New session" }), catalogRow({ id: "spare", title: "New session" }), catalogRow({ id: "pong" })],
         signals,
       })
       for (const id of ["left", "blank", "spare", "pong"]) state.openSessionTab(id)
@@ -169,7 +169,7 @@ describe("createTabState", () => {
       expect(tabs()).toEqual([{
         kind: "session",
         id: "pending-fg",
-        title: "New Chat",
+        title: "New session",
         isForeground: true,
         isBusy: false,
       }])
@@ -185,8 +185,8 @@ describe("createTabState", () => {
       })
       const tabState = createTabState({
         sessions: () => [
-          catalogRow({ id: "empty-chat", title: "New Chat" }),
-          catalogRow({ id: "chat-with-output", title: "New Chat" }),
+          catalogRow({ id: "empty-chat", title: "New session" }),
+          catalogRow({ id: "chat-with-output", title: "New session" }),
           catalogRow({ id: "renamed-chat", title: "Renamed" }),
         ],
         signals: makeSignals(undefined, undefined, outputView),

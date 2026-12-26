@@ -315,7 +315,7 @@ describe("ask_user tool", () => {
       expect(asked[0]).toMatchObject({ question: "Launch the Survey workflow?", multiSelect: false });
       expect(asked[0]?.choices).toEqual([
         { kind: "option", choiceId: "approve", label: "Start the Survey workflow", description: `Run the workflow file ${FILE}: Survey the routes.` },
-        { kind: "option", choiceId: "inline", label: "Do the work inline", description: "Do not start the workflow file, and do the work in this chat." },
+        { kind: "option", choiceId: "inline", label: "Do the work inline", description: "Do not start the workflow file, and do the work in this session." },
         { kind: "freeform", label: "Other" },
       ]);
       const fact = recorded[0];

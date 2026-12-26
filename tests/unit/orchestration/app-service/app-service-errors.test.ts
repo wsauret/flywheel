@@ -14,7 +14,7 @@ describe("FlywheelAppService errors-as-values at the command boundary", () => {
       bus: createRuntimeUiBus(),
       ...fakeProjections(),
       runtimeSupervisor: runtimeSupervisor({
-        sendChat: async () => ({ ok: false, reason: "Chat message could not be saved: disk write failed" }),
+        sendChat: async () => ({ ok: false, reason: "The message could not be saved: disk write failed" }),
       }),
     })
 
@@ -22,6 +22,6 @@ describe("FlywheelAppService errors-as-values at the command boundary", () => {
     // a generic "Unable to send message" string -- a disk-write failure and a
     // missing session stay distinguishable to the TUI.
     await expect(service.dispatch({ type: "session.send", sessionId: "chat-1", input: "hi" }))
-      .resolves.toEqual({ ok: false, error: "Chat message could not be saved: disk write failed" })
+      .resolves.toEqual({ ok: false, error: "The message could not be saved: disk write failed" })
   })
 })

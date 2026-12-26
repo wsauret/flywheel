@@ -59,7 +59,7 @@ describe("papercut drain command", () => {
       const result = await buildPapercutDrain(asAsyncEventReadSurface(ctx.store), "drain-session", allOn)
       expect(result.kind).toBe("over-capacity")
       if (result.kind !== "over-capacity") throw new Error("expected capacity outcome")
-      expect(result.message).toContain("fresh chat")
+      expect(result.message).toContain("new session")
     } finally {
       await disposeSupervisorTestContext(ctx)
     }

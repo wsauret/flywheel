@@ -28,7 +28,7 @@ export function createTerminalComposerReturns(deps: {
     submissions: deps.submissions,
     append: (id, item) => {
       append(id, item.input)
-      const title = deps.row(id)?.title ?? "the parent chat"
+      const title = deps.row(id)?.title ?? "the session that started it"
       deps.report(`${item.sourceName} finished. Its unread message is in ${title}'s transcript and composer.`, "info")
     },
     report: (message) => deps.report(message, "warning"),

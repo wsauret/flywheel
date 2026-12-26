@@ -62,14 +62,14 @@ export async function handleChatMutation(mutation: ChatMutation, deps: ChatMutat
         return { ok: true, sessionId }
       }
       case "session.activate":
-        return commandResult(mutation.sessionId, await deps.supervisor.activateSession(mutation.sessionId, { shown: true }), "activate chat session")
+        return commandResult(mutation.sessionId, await deps.supervisor.activateSession(mutation.sessionId, { shown: true }), "activate session")
       case "session.release":
         // The answer carries no row: a release changes no catalog field, and
         // the runner's end reaches clients through the session's status.
         await deps.supervisor.releaseSession(mutation.sessionId)
         return { ok: true }
       case "session.close":
-        return commandResult(mutation.sessionId, await deps.supervisor.closeChat(mutation.sessionId, mutation.atRest), "close chat session")
+        return commandResult(mutation.sessionId, await deps.supervisor.closeChat(mutation.sessionId, mutation.atRest), "close session")
       case "session.discard_transient": {
         const outcome = await deps.supervisor.discardTransientChat(mutation.sessionId)
         return { ok: true, sessionId: mutation.sessionId, sessionRemoved: outcome.removed }
@@ -104,7 +104,7 @@ export async function handleChatMutation(mutation: ChatMutation, deps: ChatMutat
     return {
       ok: false,
       error: mutation.type === "session.fork"
-        ? err instanceof SessionForkRefusal ? err.message : "Unable to fork this conversation"
+        ? err instanceof SessionForkRefusal ? err.message : "Unable to fork this session"
         : errorMessage(err),
     }
   }
@@ -122,7 +122,7 @@ function questionRefusalMessage(refusal: QuestionRefusal): string {
     case "already_skipped": return "This question was already skipped."
     case "not_pending": return "This question no longer waits for an answer."
     case "invalid_answer": return "This answer does not match the question's choices."
-    case "not_chat": return "Only a chat takes answers to its questions."
+    case "not_chat": return "Only your own session takes answers to its questions."
   }
 }
 

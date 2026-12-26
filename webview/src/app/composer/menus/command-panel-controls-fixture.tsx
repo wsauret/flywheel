@@ -94,7 +94,7 @@ export async function mountChildCommandPanel(options: {
   const sheets: string[] = []
   const settingWrites: InlineSettingAction[] = []
   const prompts: PromptRequest[] = []
-  const confirmations: { readonly title: string; readonly answer: (confirmed: boolean) => void }[] = []
+  const confirmations: { readonly title: string; readonly confirmLabel: string; readonly answer: (confirmed: boolean) => void }[] = []
   const settings = mixedPanelSettings()
   const [settingsLoaded, setSettingsLoaded] = createSignal(options.settings ?? false)
   const client: ClientContextValue = fakeClient({
@@ -121,7 +121,7 @@ export async function mountChildCommandPanel(options: {
     host: fakeClientHost({ capabilities: { writeClipboardText: async () => {} } }),
     openSheet: (sheet) => { sheets.push(sheet) },
     report: (_severity, message) => { reports.push(message) },
-    confirm: (request) => new Promise((resolve) => { confirmations.push({ title: request.title, answer: resolve }) }),
+    confirm: (request) => new Promise((resolve) => { confirmations.push({ title: request.title, confirmLabel: request.confirmLabel, answer: resolve }) }),
     prompt: async (request) => { prompts.push(request); return undefined },
   })
   return createRoot((dispose) => {
@@ -219,12 +219,12 @@ export async function mountChildCommandPanel(options: {
  *  positions out of order so a panel must sort them. */
 export const PUBLISHED_COMMANDS: readonly BuiltInCommandDescriptor[] = [
   { id: "profile", title: "Active profile", aliases: [], description: "Switch", opens: "auth-profiles", menu: { group: "top", rank: 110 } },
-  { id: "fork", title: "Fork conversation", description: "Fork", aliases: [] },
+  { id: "fork", title: "Fork session", description: "Fork", aliases: [] },
   { id: "shortcuts", title: "Keyboard shortcuts", description: "Chords", aliases: [], opens: "keyboard-shortcuts", menu: { group: "top", rank: 900 } },
-  { id: "new", title: "New chat", description: "Start a chat", aliases: [], opens: "new-chat", menu: { group: "chat", rank: 100 } },
+  { id: "new", title: "New session", description: "Start a session", aliases: [], opens: "new-chat", menu: { group: "chat", rank: 100 } },
   { id: "usage", title: "Usage", description: "Usage", aliases: [], opens: "usage", menu: { group: "top", rank: 100 } },
   { id: "bg", title: "Background work", description: "Background", aliases: [], opens: "background", menu: { group: "top", rank: 500 } },
   { id: "help", title: "Commands", description: "Every command", aliases: [], opens: "commands", menu: { group: "more", rank: 10 } },
   { id: "auth", title: "Authentication", description: "Sign in", aliases: ["login"], opens: "settings", target: { kind: "place", place: "authentication" }, menu: { group: "top", rank: 300 } },
-  { id: "compact", title: "Compact conversation", description: "Compact", aliases: [], menu: { group: "chat", rank: 200 } },
+  { id: "compact", title: "Compact session", description: "Compact", aliases: [], menu: { group: "chat", rank: 200 } },
 ]

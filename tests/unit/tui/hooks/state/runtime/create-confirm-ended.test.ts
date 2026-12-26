@@ -17,7 +17,7 @@ describe("the act that ends another system's hold", () => {
       setHealth({ kind: "faulted", since: 1, refusal: { kind: "state-from-older-release", stateEpoch: 1 } })
       expect(action()).toBeUndefined()
       setHealth(REFUSED)
-      expect(action()).toMatchObject({ label: "It has ended. Open the project", risk: "If it still runs, both can destroy the chats of this project." })
+      expect(action()).toMatchObject({ label: "It has ended. Open the project", risk: "If it still runs, both can destroy the sessions of this project." })
       setHealth({ kind: "faulted", since: 1, refusal: { kind: "open-on-another-system", since: 7, running: true } })
       expect(action()).toBeUndefined()
       setHealth({ kind: "healthy" })

@@ -80,7 +80,7 @@ test("keeps inspection available but refuses resolution without Ask User, and na
   const result = await tool.execute({ action: "keep-mine", path: prepared.target.path }, makeContext());
   expect(result.outcome).toBe("error");
   expect(result.content).toContain("requires the Ask User capability");
-  expect(result.content).toContain("In a child session, message your parent with message_session");
+  expect(result.content).toContain("In an agent that another agent started, message your parent with message_session");
   // Every agent advertises the same description, so it names no ask_user mechanics; only the
   // result of an agent that can ask carries them.
   expect(`${tool.description} ${result.content}`).not.toContain("ask_user");
@@ -88,7 +88,7 @@ test("keeps inspection available but refuses resolution without Ask User, and na
   // A child without message_session has no parent that can answer, so it decides alone.
   const alone = toolFor(false);
   const refused = await alone.execute({ action: "keep-mine", path: prepared.target.path }, makeContext());
-  expect(refused.content).toContain("In a child session, no parent can answer during this run: leave the override unresolved, decide on your own judgment, and state in your handoff");
+  expect(refused.content).toContain("In an agent that another agent started, no parent can answer during this run: leave the override unresolved, decide on your own judgment, and state in your handoff");
   expect(`${alone.description} ${refused.content}`).not.toContain("message_session");
 });
 

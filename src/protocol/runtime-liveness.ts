@@ -423,8 +423,11 @@
  *  Version 124: `header` and `headerTabs` are settings of the attached
  *  project, so `config.mutate` writes each with the `project` target only. An
  *  older client names no target, and the runtime rejects its write.
+ *  Version 125: the settings topic `Chats & storage` is `Sessions & storage`,
+ *  and a session without a title has the title `New session`. An older client
+ *  rejects the topic and reads that title as a name.
  */
-export const RUNTIME_PROTOCOL_VERSION = 124
+export const RUNTIME_PROTOCOL_VERSION = 125
 
 const RUNTIME_EVENT_HEARTBEAT_INTERVAL_MS = 5_000
 

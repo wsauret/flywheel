@@ -58,7 +58,7 @@ export function statusRows(input: StatusRowsInput): readonly StatusRow[] {
   rows.push({
     label: "Session",
     value: input.sessionId
-      ? `${input.sessionId} · ${input.sessionKind ?? "unknown"} · ${input.sessionState ?? "unknown"}`
+      ? [input.sessionId, input.sessionKind !== "chat" && (input.sessionKind ?? "unknown"), input.sessionState ?? "unknown"].filter(Boolean).join(" · ")
       : "none",
     copy: input.sessionId,
   })
@@ -75,7 +75,7 @@ export function statusRows(input: StatusRowsInput): readonly StatusRow[] {
     label: "Usage",
     value: budget?.totalsLoading ? "totals loading"
       : `${budget && budget.tokens > 0
-        ? `${formatTokens(budget.tokens)} tokens · ${formatCostSplit(budget.cost, budget.billedCost)}${budget.priceUnavailable ? " · price unavailable" : ""}`
+        ? [`${formatTokens(budget.tokens)} tokens`, formatCostSplit(budget.cost, budget.billedCost), budget.priceUnavailable && "price unavailable"].filter(Boolean).join(" · ")
         : "no usage yet"}${updating}`,
   }, { label: "Sessions", value: `${input.activeSessionCount} open · ${input.sessionCount} total` }, { label: "Project Root", value: input.projectRoot })
   if (input.executionCwd) rows.push({ label: "Working Directory", value: input.executionCwd })

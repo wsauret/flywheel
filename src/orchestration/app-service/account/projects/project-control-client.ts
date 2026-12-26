@@ -703,7 +703,7 @@ export function createProjectControlClient(options: ProjectControlClientOptions)
       // the first open creates loses the guarded create, which writes only
       // to a session that does not exist, and then finds that chat.
       const exists = async (): Promise<boolean> => command.sessionId !== undefined && await state.sessions.read(sessionId) !== null
-      if (!await exists()) await state.sessions.createChat({ id: sessionId, conversationId: state.sessions.allocateId(), name: "New Chat", executionCwd: options.executionCwd, initialState: options.executionPaused?.() ? "inactive" : "active", authProfileId }).catch(async (cause: unknown) => { if (!await exists()) throw cause })
+      if (!await exists()) await state.sessions.createChat({ id: sessionId, conversationId: state.sessions.allocateId(), executionCwd: options.executionCwd, initialState: options.executionPaused?.() ? "inactive" : "active", authProfileId }).catch(async (cause: unknown) => { if (!await exists()) throw cause })
       const row = await catalogRow(sessionId)
       if (!row) return { ok: false, error: `Session not found after creation: ${sessionId}` }
       // The client that shows the chat activates it under its own hold, so
@@ -736,6 +736,9 @@ export function createProjectControlClient(options: ProjectControlClientOptions)
     // asked for before it reaches the executor first and cannot cancel it.
     // Close chat stays out of the lane: it ends work now.
     if (command.type === "session.close" && command.atRest) return holds.serialize(command.sessionId, () => send(command))
+    // So does a discard, which leaves a chat that another client shows
+    // (PI-INTERACTION-075).
+    if (command.type === "session.discard_transient") return holds.serialize(command.sessionId, async () => holds.heldElsewhere(connection, command.sessionId) ? { ok: true, sessionId: command.sessionId, sessionRemoved: false } : send(command))
     return send(command)
   }
 

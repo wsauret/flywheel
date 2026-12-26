@@ -19,9 +19,9 @@ describe("the Close chat surface", () => {
 
   it("is refused in an agent's view and with no chat in front, and closes nothing", async () => {
     for (const [view, message] of [
-      [{ agent: "subagent", chat: "chat-1" }, "/close works in a chat, not in this subagent"],
-      [{ agent: "workflow-agent" }, "/close works in a chat, not in this workflow agent"],
-      [{}, "No active chat session"],
+      [{ agent: "subagent", chat: "chat-1" }, "/close works in a session, not in this subagent"],
+      [{ agent: "workflow-agent" }, "/close works in a session, not in this workflow agent"],
+      [{}, "No active session"],
     ] as const) {
       const { open, closeChat, showToast } = surface(view)
       await open()

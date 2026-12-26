@@ -327,7 +327,7 @@ export function workflowInteractionRefusal(status: string | undefined, stoppedBy
 }
 
 
-export const WORKFLOW_COMPLETED_REFUSAL = "This workflow completed and is read-only. Continue in its parent chat."
+export const WORKFLOW_COMPLETED_REFUSAL = "This workflow completed and is read-only. Continue in its parent session."
 export const FAILED_WORKFLOW_MESSAGE_REFUSAL = "This failed workflow takes no messages. Resume runs its failed agents again."
 
 /** Whether a turn end admits Resume. A turn that waits for the person (a

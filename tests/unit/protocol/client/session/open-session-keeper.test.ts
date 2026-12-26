@@ -162,7 +162,7 @@ describe("open session keeper", () => {
 
   test("stops asking when the runtime says the session takes no runner", async () => {
     const fake = fakeClient()
-    fake.answer({ ok: false, error: "Unable to activate chat session wf-1" })
+    fake.answer({ ok: false, error: "Unable to activate session wf-1" })
     const diagnostics: string[] = []
     const keeper = createOpenSessionKeeper({ client: fake.client, setTimer: fake.setTimer, onDiagnostic: (message) => diagnostics.push(message) })
     keeper.open("wf-1")

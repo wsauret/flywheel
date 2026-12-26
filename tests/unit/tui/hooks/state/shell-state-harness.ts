@@ -132,7 +132,7 @@ function durableCatalog(sessionStore: SessionStore): Map<string, ChatSession> {
  *  Call this before openSessionRuntime, as production does. */
 export function createSessionMetadata(sessionStore: SessionStore, sessionId: string, overrides: Partial<Pick<ChatSession, "label" | "name" | "executionCwd">> = {}): void {
   durableCatalog(sessionStore).set(sessionId, {
-    label: "New Chat",
+    label: "New session",
     lifecycleState: "active",
     kind: "chat",
     command: "chat",

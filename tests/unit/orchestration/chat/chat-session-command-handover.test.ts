@@ -118,7 +118,7 @@ describe("a chat host built with a command handover", () => {
 
   it.each([
     { start: "a turn that assembles its tools", createAgent: undefined, reason: "the tool that started it is not available to this agent now" },
-    { start: "a turn that fails", createAgent: () => { throw new Error("no model can serve the chat") }, reason: "its chat could not prepare its tools" },
+    { start: "a turn that fails", createAgent: () => { throw new Error("no model can serve the chat") }, reason: "its session could not prepare its tools" },
   ])("settles the attempt to continue its saved script with $start, which makes no request, and ends the script when it cannot continue", async ({ createAgent, reason }) => {
     const dir = temporary("chat-saved-script-")
     const store = openStore(dir)

@@ -119,7 +119,7 @@ describe("tool groups", () => {
       assert.match(textOf(singleton), /Ran a command, used 1 tool \(1 failed\)/)
       assert.match(textOf(singleton), /Bashone --flag.*exit 3.*Update Skill/)
       const script = tool({ id: "script", name: "code", action: "shell_exec", status: "completed", fileChangeKind: undefined, showsCalls: true })
-      const noChange = { kind: "system" as const, id: reviewNoticeId("empty"), message: "The learning review found nothing to save from this chat.", timestamp: 2 }
+      const noChange = { kind: "system" as const, id: reviewNoticeId("empty"), message: "The learning review found nothing to save from this session.", timestamp: 2 }
       const standalone = mountToolGroup([script, noChange])
       try {
         assert.equal(standalone.wrapper(), undefined)

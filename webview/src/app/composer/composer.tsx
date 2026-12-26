@@ -1,7 +1,7 @@
 import { createEffect, createMemo, createSignal, on, onCleanup, onMount, Show, untrack } from "solid-js"
 import { Key } from "@solid-primitives/keyed"
 
-import { offeredControls, summaryOf } from "../../client/session/view-state.js"
+import { offeredControls, sessionNoun, summaryOf } from "../../client/session/view-state.js"
 import { actionKey, controlActionKey } from "../../client/action-key.js"
 import { useClient } from "../client-context.js"
 import { childCancelRequest } from "../controls/child-cancel.js"
@@ -29,6 +29,7 @@ import { publishPaneHeight } from "../transcript/transcript-scroll.js"
 import { createSessionReading } from "../transcript/blocks/agents/session-reading.js"
 import { sessionServingSelection, type RoleAssignmentView } from "../../../../src/protocol/auth/role-protocol-types.js"
 import type { ActiveModel } from "../../client/session/residents/active-model.js"
+import type { SessionDrafts } from "../../client/session/residents/session-holds.js"
 import { ModelButton } from "../sheets/models/model-button.js"
 import type { SessionRow } from "../../../../src/protocol/runtime/app-service-types.js"
 import "../../styles/composer.css"
@@ -185,7 +186,7 @@ export function Composer(props: {
     if (running !== undefined) return running
     const input = props.input?.()
     if (input !== undefined) return input.placeholder
-    if (child()) return controls().message ? `Message this ${selectedRow()?.kind}` : `This ${selectedRow()?.kind} is read-only`
+    if (child()) return controls().message ? `Message this ${sessionNoun(selectedRow()?.kind)}` : `This ${sessionNoun(selectedRow()?.kind)} is read-only`
     return "Type your task here"
   }
 
@@ -270,13 +271,17 @@ export function Composer(props: {
     const row = selectedRow(); return row?.kind === "subagent" && row.runOutcome === "completed"
   }
   const outcomeNotice = () => subagentOutcomeNotice(selectedRow())
+  const pageDrafts: SessionDrafts = client.residents.drafts ?? { inactive: new Map() }
+  const composing = () => untrack(() => draftOf(box()).length > 0 || holdsFiles())
+  pageDrafts.composing = composing
+  onCleanup(() => { if (pageDrafts.composing === composing) pageDrafts.composing = undefined })
   const drafts = createComposerSessionDrafts({
     sessionId: () => state().sessionId, chatSessionId: () => state().chatSessionId, created: () => client.residents.destination.created === true,
     finished: (id) => (id === state().sessionId && state().windowCurrent && subagentFinished()) || (id !== undefined && props.input?.()?.finished?.(id) === true),
-    inactive: client.residents.places?.drafts ?? new Map(), read: activeDraft,
+    inactive: pageDrafts.inactive, orphaned: pageDrafts.orphaned, read: activeDraft,
     write: (input) => { showDraft(input.text); attachments.adopt(input.attachments ?? []) }, commit: showDraft,
     send: (input) => { history.add(input.text); return client.actions.send(input.text, input.attachments) },
-    report: () => client.report("info", "The agent finished. Your unsent draft is in the chat's composer."),
+    report: () => client.report("info", "The agent finished. Your unsent draft is in the session's composer."),
   })
   const focusKey = (action: string, item?: string) => JSON.stringify(["composer", state().sessionId ?? null, action, item])
   const shell = createShellInput({
@@ -362,7 +367,7 @@ export function Composer(props: {
     function settle(settled: SettledSlashRoute<SlashOwner>): void {
       if (client.signal.aborted) return
       let refusal: string | undefined
-      if (source !== state().sessionId) refusal = "The selected chat changed. Try again."
+      if (source !== state().sessionId) refusal = "The view changed before the command ran. Try again."
       else if (settled.kind === "loading") refusal = settled.notice
       else if (settled.kind === "unowned") refusal = UNKNOWN_COMMAND_NOTICE
       else if (settled.route.kind === "refused") refusal = settled.route.refusal
@@ -663,7 +668,7 @@ export function Composer(props: {
           <Show when={!child()} fallback={
             <>
               <Show when={controls().message}>
-                <button data-input-focus={focusKey("send")} class="composer-send" title={submissionHeld() ? heldReason() : `Message this ${selectedRow()?.kind}`} aria-label="Send message" aria-disabled={submissionHeld() || undefined} disabled={draft().trim().length === 0} onClick={submit}>
+                <button data-input-focus={focusKey("send")} class="composer-send" title={submissionHeld() ? heldReason() : `Message this ${sessionNoun(selectedRow()?.kind)}`} aria-label="Send message" aria-disabled={submissionHeld() || undefined} disabled={draft().trim().length === 0} onClick={submit}>
                   <Icon path={ICONS.arrowUp} size={16} />
                 </button>
               </Show>

@@ -144,7 +144,7 @@ export const developmentModule = {
       aliases: [],
       execute: async (host) => host.session
         ? host.session.startMethod({ skill: "bug-report-triage", label: "/bug-report-triage" })
-        : { kind: "warning", message: "Bug report triage requires an active chat session." },
+        : { kind: "warning", message: "Bug report triage requires an active session." },
     } },
     {
       domain: "cli",

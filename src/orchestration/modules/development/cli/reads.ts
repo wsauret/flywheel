@@ -20,7 +20,7 @@ const REPORTED_AGES_MS = READ_AGE_LIMITS_MS.filter((limitMs) => limitMs >= DAY_M
  *  days that the log keeps, and how often an idle chat was opened again, from the store's session facts. */
 export const readsVerb: CliVerb = {
   syntax: "reads",
-  description: "Report how often stored history is read again by its age, and how often an idle chat is opened again.",
+  description: "Report how often stored history is read again by its age, and how often an idle session is opened again.",
   run: (_args, { directories }) => { reportReads(directories) },
 }
 
@@ -153,7 +153,7 @@ function reopenedChats(projectRoot: string): string {
       const next = REPORTED_AGES_MS[index + 1]
       return `${next === undefined ? `over ${limitMs / DAY_MS}` : `${limitMs / DAY_MS}-${next / DAY_MS}`}: ${counts[index] ?? 0}`
     })
-    return `Chats opened again, by idle days before${since === undefined ? "" : ` (since ${new Date(since).toISOString().slice(0, 10)})`}: ${ranges.join(", ")}`
+    return `Sessions opened again, by idle days before${since === undefined ? "" : ` (since ${new Date(since).toISOString().slice(0, 10)})`}: ${ranges.join(", ")}`
   } finally {
     store.close()
   }

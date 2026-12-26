@@ -58,7 +58,7 @@ test("refuses a run outside the worktree, then measures there and holds the resu
   const captured: string[] = []
   const tool = createRunExperimentTool({ replay: async () => snapshot, operation, run, platform: "linux", scratchDir: "/scratch", prepareScratch: async () => {}, record: async () => {}, captureTree: async ({ cwd }) => { captured.push(cwd); return "tree-before" } })
 
-  expect(await tool.execute({}, inDirectory("/repo"))).toEqual({ outcome: "error", content: "The chat's current directory is not the experiment worktree /experiment. Call change_directory with that path first." })
+  expect(await tool.execute({}, inDirectory("/repo"))).toEqual({ outcome: "error", content: "The session's current directory is not the experiment worktree /experiment. Call change_directory with that path first." })
   expect(operation.snapshot().status).toBe("idle")
   expect(commands).toEqual([])
   expect(captured).toEqual([])

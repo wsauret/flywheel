@@ -102,7 +102,7 @@ describe("child session viewer", () => {
     const bottom = rows.findIndex((row, index) => index > first && row.includes("╰"))
     expect(bottom).toBeGreaterThan(first)
     expect(rows.slice(first, bottom).map(row => row.replace(/[│]/g, "").trim()).join(" ")).toContain(
-      "This subagent finished. Unread messages stay in the parent chat and return to the sending window's composer while it is open.")
+      "This subagent finished. Unread messages stay in the session that started it and return to the sending window's composer while it is open.")
   })
   it("says why the child waits for model capacity and when it tries again", async () => {
     const original = viewerSurface("subagent").summary()!

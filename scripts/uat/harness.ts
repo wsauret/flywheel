@@ -16,7 +16,7 @@ import { attachApp, INSTALLED_LAUNCH_EXCLUDED_ENV, killTmuxSession, launchApp, P
 import { writeClaudeLoginReferences } from "../../src/orchestration/modules/provider-claude-agent-sdk/login/cli-login.js"
 import { shellRestrictionEnvironment } from "../../src/orchestration/agent-runtime/tools/bash/shell-restriction.js"
 
-const READY_MARKER = "for fresh chat"
+const READY_MARKER = "for a new session"
 const READY_TIMEOUT_MS = 45_000
 
 export interface TuiUatOptions {
@@ -379,7 +379,7 @@ export async function startTuiUat(options: TuiUatOptions): Promise<TuiUatApp> {
     startSessionReaper(sandbox.tmuxServer, sessionName, [process.execPath, fileURLToPath(new URL("tui.ts", import.meta.url)), "_reap", sandbox.root])
     // The composer can paint before the service accepts the harness identity.
     // Only that service can record a hub in this fresh sandbox.
-    await running.pollPane("fresh chat readiness", (pane) => {
+    await running.pollPane("new session readiness", (pane) => {
       if (process.platform !== "darwin") return pane.includes(READY_MARKER)
       if (pane.includes("isolated hub binding is reserved for the release performance harness")) {
         throw new PanePollError("This installed build does not support the macOS acceptance shell restriction. Install a build from this checkout.", pane)

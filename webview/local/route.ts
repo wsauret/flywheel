@@ -40,7 +40,10 @@ export function createAddressFollower(page: AddressPage) {
       const state: unknown = page.history.state
       if (page.location.pathname !== path) {
         const named = sessionId !== undefined && sessionOf(state) === sessionId
-        if (!addressed || named) page.history.replaceState(sessionId === undefined ? { ...(state instanceof Object ? state : {}) } : entryShowing(state, sessionId), "", path)
+        // The new session that the runtime still creates has no address yet,
+        // so its entry becomes the one of the session that takes its place.
+        const unaddressed = sessionOf(state) === undefined && sessionFromPath(page.location.pathname) === undefined
+        if (!addressed || named || unaddressed) page.history.replaceState(sessionId === undefined ? { ...(state instanceof Object ? state : {}) } : entryShowing(state, sessionId), "", path)
         else page.history.pushState(sessionId === undefined ? {} : { [SESSION_KEY]: sessionId }, "", path)
       }
       addressed = true

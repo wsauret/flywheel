@@ -50,7 +50,7 @@ export function useAuthModal(deps: AuthModalDeps): AuthModalHook {
     if (defaults()) return { kind: "defaults" as const }
     return deps.authProfileSelection?.scope() ?? { kind: "defaults" as const }
   }
-  const profileScopeLabel = () => profileBaseScope().kind === "defaults" ? "New chats" as const : "This chat" as const
+  const profileScopeLabel = () => profileBaseScope().kind === "defaults" ? "New sessions" as const : "This session" as const
   const authRows = () => settingEdits.rows(buildAuthRows(state.providers, activeAuth()?.profile, profileScopeLabel(), state.attemptKind === "profile", activeAuth()?.subscriptionSpendConsent, activeAuth()?.fileAttention))
   let attemptCounter = 0
   // Private lifecycle handle for the current attempt's external work, not a

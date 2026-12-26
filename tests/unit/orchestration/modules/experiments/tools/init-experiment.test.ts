@@ -136,7 +136,7 @@ describe("an experiment whose worktree an /experiment command created", () => {
       validateWorktree: async ({ executionCwd }) => executionCwd,
       filesAreCommitted: async () => false,
     })
-    expect(await tool.execute(args, context)).toEqual({ outcome: "error", content: `The chat's current directory is not the experiment worktree ${worktree.path}. Call change_directory with that path first.` })
+    expect(await tool.execute(args, context)).toEqual({ outcome: "error", content: `The session's current directory is not the experiment worktree ${worktree.path}. Call change_directory with that path first.` })
     expect((await tool.execute(args, moved)).content).toContain("Commit the experiment charter")
     expect(read).toEqual([worktree.path])
     const consumed = initTool(facts, [], undefined, undefined, undefined, { snapshot: created(null), validateWorktree: async () => worktree.path })

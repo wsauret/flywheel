@@ -726,7 +726,7 @@ export function createChatRunnerLifecycle(lifecycleInput: ChatRunnerLifecycleInp
       if (moduleRuntimes !== NO_MODULE_RUNTIMES) { resolve(moduleRuntimes); return }
       // A maintenance turn would extend the conversation past a question
       // that waits for the person (ARCH-SESSIONS-050).
-      if (!hasActiveTurn() && deps.treeWriter.holdsForQuestion()) { reject(new Error("The chat waits for the person to answer its question")); return }
+      if (!hasActiveTurn() && deps.treeWriter.holdsForQuestion()) { reject(new Error("The session waits for the person to answer its question")); return }
       const listener = (modules: ModuleRuntimes): void => { runtimeListeners.delete(listener); resolve(modules) }
       runtimeListeners.add(listener)
       // An active turn is assembling already. Otherwise a maintenance turn
@@ -736,7 +736,7 @@ export function createChatRunnerLifecycle(lifecycleInput: ChatRunnerLifecycleInp
     capabilities: async () => deps.planCapabilities((await requestOptions.prestart(engines.chat)).options),
     promptSections: async () => deps.previewPromptSections((await requestOptions.prestart(engines.chat)).options),
     requestCompact: () => {
-      if (deps.rootChatCompletion?.sealed) throw new Error("The one-shot Chat invocation has already completed")
+      if (deps.rootChatCompletion?.sealed) throw new Error("The one-shot session has already completed")
       const queued = !mailbox.parked
       mailbox.enqueueCompact()
       if (!hasActiveTurn()) {

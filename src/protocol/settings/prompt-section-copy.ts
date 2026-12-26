@@ -5,13 +5,13 @@ import { settingCatalogRow } from "./setting-catalog.js"
  *  the highlighted one (PI-CAP-036). */
 
 /** When a change takes effect (PI-CAP-037). */
-export const PROMPT_SECTIONS_APPLY = "A change applies from each chat's next message."
+export const PROMPT_SECTIONS_APPLY = "A change applies from each session's next message."
 
 /** The one control that writes several switches. Nothing turns every section off. */
 export const PROMPT_SECTIONS_ALL_ON = "Turn every section on"
 
 /** The preview while no chat is in front: the text follows the model and the tools of a chat. */
-export const PROMPT_SECTIONS_NO_CHAT = "Open a chat to read the text that it sends."
+export const PROMPT_SECTIONS_NO_CHAT = "Open a session to read the text that it sends."
 
 const { topic, label } = settingCatalogRow("disabled-prompt-sections")
 
@@ -52,7 +52,7 @@ export function promptSectionHead({ on, held }: PromptSectionState, preview: Pro
 /** The heading over text that the chat itself does not get, or undefined over the chat's own text. */
 export function promptSectionReaderHeading(reader: PromptSectionPreview["texts"][number]["reader"]): string | undefined {
   if (reader.kind === "chat") return undefined
-  return `Only the agents ${reader.models === undefined ? "that this chat starts" : `on ${reader.models.join(" and ")}`} get this:`
+  return `Only the agents ${reader.models === undefined ? "that this session starts" : `on ${reader.models.join(" and ")}`} get this:`
 }
 
 /** The heading over what `passage` sends while its switch is off. */

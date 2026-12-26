@@ -11,7 +11,7 @@ export function PushGuide(props: { readonly visible: boolean }) {
   const message = () => {
     const state = registration.state()
     switch (state.kind) {
-      case "permission": return "Get notified when a chat needs you."
+      case "permission": return "Get notified when a session needs you."
       case "denied": return client.host.capabilities.push?.settingsInstructions ?? "Allow notifications in browser settings."
       case "move": return `Notifications come from ${state.machine ?? "another machine"}.`
       case "unavailable": return "For notifications, use a browser that supports them."

@@ -11,8 +11,7 @@ import { sessionTitleMatcher } from "../../../../src/protocol/client/session/ses
 import type { ChatSearchRequest, ChatSearchResult, FoundChat } from "../../../../src/protocol/transcript/transcript-protocol-types.js"
 import { formatTimeAgo } from "../../client/format/format-time.js"
 import type { SessionSummary } from "../../client/session/view-state.js"
-import type { SessionPlaces } from "../../client/session/residents/session-holds.js"
-import { OpenPlaces, RunButton, SessionButtons, SessionDiff } from "./preview/session-preview.js"
+import { RunButton, SessionButtons, SessionDiff } from "./preview/session-preview.js"
 import { CARD_HOLD_MS, cardPressMoved } from "../screens/card-press.js"
 import { Icon, ICONS } from "../controls/icons.js"
 import { rowReveal, rowSettlesOpen, rowSwipeOwns } from "./row-swipe.js"
@@ -33,7 +32,6 @@ import "../../styles/session-list.css"
  *  time: the next touch anywhere else closes it. */
 
 export interface SessionListActions extends SessionRowActions {
-  readonly places?: SessionPlaces | undefined
   readonly onPreview?: (sessionId: string) => void
   /** True while an action on the session runs, such as Close or Delete. */
   readonly working: (sessionId: string) => boolean
@@ -56,13 +54,13 @@ interface Tray {
 
 const NEED_TITLES = {
   question: "A question waits for your answer",
-  stopped: "The chat stopped and waits for you",
-  error: "The session reports an error",
+  stopped: "This session stopped and waits for you",
+  error: "This session reports an error",
 } as const
 
 /** What a stop on an error says in the row's description line. */
 const ENDING_WORDS = {
-  local_persistence_error: "Stopped: the chat could not be saved",
+  local_persistence_error: "Stopped: this session could not be saved",
   context_overflow: "Stopped: the conversation is too long for the model",
   output_overflow: "Stopped: the answer was too long for the model",
   api_error: "Stopped: the provider returned an error",
@@ -180,12 +178,9 @@ export function SessionList(props: {
   const unread = createMemo(() => new Set([...props.needsYou.unread, ...props.needsYou.rows.filter(row => row.kind === "stopped").map(row => row.sessionId)]))
   return (
     <div class="session-list" ref={(root) => { listRoot = root; onCleanup(bindRowSwipe(root, tray, setTray, preview)) }}>
-      <Show when={props.actions.places}>{(places) => (
-        <OpenPlaces places={places()} sessions={props.sessions} filter={props.filter} select={props.actions.onSelect} />
-      )}</Show>
       {/* While the times are read, Working and Recent wait, so the list is not empty. */}
       <Show when={rows().length === 0 && found().length === 0 && props.errors.length === 0}>
-        <div class="session-list-empty">{searchingMessages() ? "Searching messages..." : (props.filter?.trim().length ?? 0) > 0 ? "No chats match." : "No chats yet."}</div>
+        <div class="session-list-empty">{searchingMessages() ? "Searching messages..." : (props.filter?.trim().length ?? 0) > 0 ? "No sessions match." : "No sessions yet."}</div>
       </Show>
       {/* Keyed by the session's id, not by row reference: a row object is
           minted whenever the tree is laid out again, and a reference-keyed
@@ -350,7 +345,7 @@ function SessionBody(props: { row: Row; now: () => number }) {
       <span class="session-meta" aria-busy={session().totalsLoading || undefined}>
         <Show when={session().totalsLoading || session().totalsUpdating}><span class="session-totals-loading">{session().totalsLoading ? "totals loading" : "totals updating"}</span></Show>
         <Show when={props.row.need}>
-          {(need) => <span class="session-badge" classList={{ waiting: need() === "question", stopped: need() === "stopped" && !errored(), error: errored() }} title={errored() && need() === "stopped" ? "The chat stopped on an error" : NEED_TITLES[need()]}>{errored() ? "error" : need()}</span>}
+          {(need) => <span class="session-badge" classList={{ waiting: need() === "question", stopped: need() === "stopped" && !errored(), error: errored() }} title={errored() && need() === "stopped" ? "This session stopped on an error" : NEED_TITLES[need()]}>{errored() ? "error" : need()}</span>}
         </Show>
         {/* A working row always holds the slot of its unread mark, so the
             mark coming and going never changes the row's height. */}

@@ -1358,14 +1358,14 @@
       {
         "id": "effort",
         "title": "Effort",
-        "description": "Choose the model and effort of the conversation in view",
+        "description": "Choose the model and effort of the session or agent in view",
         "aliases": [],
         "keybinding": null
       },
       {
         "id": "fast",
         "title": "Fast mode",
-        "description": "Switch faster replies on or off for the conversation in view",
+        "description": "Switch faster replies on or off for the session or agent in view",
         "aliases": [],
         "keybinding": null
       },
@@ -1404,7 +1404,7 @@
       {
         "id": "bg",
         "title": "Background work",
-        "description": "Show the work this chat runs in the background",
+        "description": "Show the work this session runs in the background",
         "aliases": [
           "tasks"
         ],
@@ -1437,7 +1437,7 @@
       {
         "id": "profile",
         "title": "Active profile",
-        "description": "Pick or name an auth profile for this chat, new chats or both",
+        "description": "Pick or name an auth profile for this session, new sessions or both",
         "aliases": [],
         "keybinding": null
       },
@@ -1467,8 +1467,8 @@
       },
       {
         "id": "new",
-        "title": "New chat",
-        "description": "Start a new chat session",
+        "title": "New session",
+        "description": "Start a new session",
         "aliases": [],
         "keybinding": "stable-chord"
       },
@@ -1481,8 +1481,8 @@
       },
       {
         "id": "compact",
-        "title": "Compact conversation",
-        "description": "Compact the conversation context",
+        "title": "Compact session",
+        "description": "Compact the context of this session",
         "aliases": [],
         "keybinding": null
       },
@@ -1503,7 +1503,7 @@
       {
         "id": "find",
         "title": "Find in transcripts",
-        "description": "Find words in chat transcripts, starting with any words that follow the command",
+        "description": "Find words in session transcripts, starting with any words that follow the command",
         "aliases": [
           "search"
         ],
@@ -1518,8 +1518,8 @@
       },
       {
         "id": "close",
-        "title": "Close chat",
-        "description": "End this chat's work now and close it; Resume can continue its turn",
+        "title": "Close session",
+        "description": "End this session's work now and close it; Resume can continue its turn",
         "aliases": [],
         "keybinding": null
       },
@@ -1548,8 +1548,8 @@
       },
       {
         "id": "fork",
-        "title": "Fork conversation",
-        "description": "Fork the active conversation into a new chat",
+        "title": "Fork session",
+        "description": "Fork this session into a new one",
         "aliases": [],
         "keybinding": null
       },
@@ -1570,7 +1570,7 @@
       {
         "id": "clear",
         "title": "Clear",
-        "description": "Open a fresh chat tab",
+        "description": "Open a new session tab",
         "aliases": [
           "reset"
         ],
@@ -1595,7 +1595,7 @@
       {
         "id": "btw",
         "title": "Side question",
-        "description": "Ask the question that follows the command on the side, without interrupting the main chat",
+        "description": "Ask the question that follows the command on the side, without interrupting the session",
         "aliases": [],
         "keybinding": null
       },
@@ -1609,7 +1609,7 @@
       {
         "id": "context",
         "title": "Context",
-        "description": "Show what the chat sends to the model, part by part, with the size and the text of each part",
+        "description": "Show what the session sends to the model, part by part, with the size and the text of each part",
         "aliases": [],
         "keybinding": null
       },
@@ -1637,14 +1637,14 @@
       {
         "id": "papercuts",
         "title": "Papercuts",
-        "description": "Drain project papercuts in the foreground chat, with any words that follow the command as direction",
+        "description": "Drain project papercuts in this session, with any words that follow the command as direction",
         "aliases": [],
         "keybinding": null
       },
       {
         "id": "persistent",
         "title": "Persistent",
-        "description": "Show or set how deeply this chat or agent verifies its work: auto, on, or off",
+        "description": "Show or set how deeply this session or agent verifies its work: auto, on, or off",
         "aliases": [],
         "keybinding": null
       },
@@ -1669,14 +1669,14 @@
       {
         "id": "effort",
         "title": "Effort",
-        "description": "Choose the model and effort of the conversation in view",
+        "description": "Choose the model and effort of the session or agent in view",
         "aliases": [],
         "keybinding": null
       },
       {
         "id": "fast",
         "title": "Fast mode",
-        "description": "Switch faster replies on or off for the conversation in view",
+        "description": "Switch faster replies on or off for the session or agent in view",
         "aliases": [],
         "keybinding": null
       },
@@ -1715,7 +1715,7 @@
       {
         "id": "profile",
         "title": "Active profile",
-        "description": "Pick or name an auth profile for this chat, new chats or both",
+        "description": "Pick or name an auth profile for this session, new sessions or both",
         "aliases": [],
         "keybinding": null
       },
@@ -1731,8 +1731,8 @@
       },
       {
         "id": "new",
-        "title": "New chat",
-        "description": "Start a new chat session",
+        "title": "New session",
+        "description": "Start a new session",
         "aliases": [],
         "keybinding": "stable-chord"
       },
@@ -1745,8 +1745,8 @@
       },
       {
         "id": "compact",
-        "title": "Compact conversation",
-        "description": "Compact the conversation context",
+        "title": "Compact session",
+        "description": "Compact the context of this session",
         "aliases": [],
         "keybinding": null
       },
@@ -1767,7 +1767,7 @@
       {
         "id": "find",
         "title": "Find in transcripts",
-        "description": "Find words in chat transcripts, starting with any words that follow the command",
+        "description": "Find words in session transcripts, starting with any words that follow the command",
         "aliases": [
           "search"
         ],
@@ -1782,8 +1782,8 @@
       },
       {
         "id": "close",
-        "title": "Close chat",
-        "description": "End this chat's work now and close it; Resume can continue its turn",
+        "title": "Close session",
+        "description": "End this session's work now and close it; Resume can continue its turn",
         "aliases": [],
         "keybinding": null
       },
@@ -1812,8 +1812,8 @@
       },
       {
         "id": "fork",
-        "title": "Fork conversation",
-        "description": "Fork the active conversation into a new chat",
+        "title": "Fork session",
+        "description": "Fork this session into a new one",
         "aliases": [],
         "keybinding": null
       },
@@ -1834,7 +1834,7 @@
       {
         "id": "clear",
         "title": "Clear",
-        "description": "Open a fresh chat tab",
+        "description": "Open a new session tab",
         "aliases": [
           "reset"
         ],

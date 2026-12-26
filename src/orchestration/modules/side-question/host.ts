@@ -134,7 +134,7 @@ export function createSideQuestionHost(deps: SideQuestionHostDeps): SideQuestion
             const noAnswer = !failure && !current.answer.trim()
             current = { ...current, state: signal.aborted || failure?.kind === "aborted" ? "stopped" : failure || noAnswer ? "error" : "done",
               ...(failure && failure.kind !== "aborted" ? { error: failure.kind === "model_unavailable" ? formatAgentFailure(failure) : "The side request failed. Try again." } : {}),
-              ...(noAnswer ? { error: "The side request returned no answer. Ask in the main conversation if the question needs tools." } : {}) }
+              ...(noAnswer ? { error: "The side request returned no answer. Ask in the session itself if the question needs tools." } : {}) }
             if (current.state === "done" && current.answer.trim()) {
               history.push({ id, question, answer: current.answer, source, prefix })
               if (history.length > 20) history.shift()

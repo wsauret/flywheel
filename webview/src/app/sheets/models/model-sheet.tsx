@@ -2,7 +2,7 @@ import { createEffect, createMemo, createResource, createSignal, on, onCleanup, 
 import { CHAT_SLOT } from "../../../client/session/residents/active-model.js"
 import { isProfileModelRole } from "../../../../../src/protocol/auth/brief-role-id.js"
 import { KERNEL_COMMAND_NAMES } from "../../../../../src/protocol/commands/command-names.js"
-import { summaryOf } from "../../../client/session/view-state.js"
+import { sessionNoun, summaryOf } from "../../../client/session/view-state.js"
 
 import type { EffortOptionRow, ModelAssignmentRow, ModelOptionRow, RuntimeSaveModelEffortMutation } from "../../../../../src/protocol/auth/model-assignment-protocol-types.js"
 import { actionKey } from "../../../client/action-key.js"
@@ -52,7 +52,7 @@ export function ModelSheet() {
   const { profile, revision } = createModelCatalog(scope)
   const destination = () => {
     const profileOwned = isProfileModelRole(slot().roleId) && inView()?.kind !== "workflow-agent"
-    const label = profileOwned ? "Auth profile" : scope().kind === "session" ? "This chat" : "New chats"
+    const label = profileOwned ? "Auth profile" : scope().kind === "session" ? `This ${sessionNoun(inView()?.kind)}` : "New sessions"
     return `${label} · ${profile()?.displayName ?? "Reading profile…"}`
   }
   const owner = createMemo(() => ({ scope: scope(), slot: slot(), profileId: profile()?.id }), undefined, {
@@ -147,14 +147,14 @@ export function ModelSheet() {
       onBack={pending() ? () => { generation += 1; setPending(undefined) } : undefined}
     >
       <Show when={(owner().profileId !== undefined && !seat.loading) || visible() !== undefined} fallback={<SheetLoading />}>
-        <Show when={seat.error === undefined || visible() !== undefined} fallback={<SheetEmpty>Could not read the chat seat: {describeFailure(seat.error)}</SheetEmpty>}>
+        <Show when={seat.error === undefined || visible() !== undefined} fallback={<SheetEmpty>Could not read the model: {describeFailure(seat.error)}</SheetEmpty>}>
           <Show
             when={pending()}
             fallback={
-              <Show when={visible()?.assignment !== undefined} fallback={<SheetEmpty>No chat model seat is configured. Connect a provider first.</SheetEmpty>}>
+              <Show when={visible()?.assignment !== undefined} fallback={<SheetEmpty>No model is set. Connect a provider first.</SheetEmpty>}>
                 <div class="sheet-section">{destination()} · currently {visible()!.assignment!.model}</div>
                 <Show when={effortStops().length > 1}>
-                  <SettingRow label="Effort" detail={agentSession() ? "How hard this agent's model tries" : "How hard this chat's model tries"}>
+                  <SettingRow label="Effort" detail={agentSession() ? "How hard this agent's model tries" : "How hard this session's model tries"}>
                     <SheetSegment label="Effort" value={effortStops().find((entry) => entry.current)?.value ?? ""} options={effortStops()}
                       working={client.actions.working(seatKey())}
                       writing={(effort) => client.actions.working(settingKeys({ kind: "set-effort", effort }, client.state().panelSettings).write)}

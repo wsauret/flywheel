@@ -167,7 +167,7 @@ test("a deleted child returns the pane to the fork it was opened from, whoever d
   for (const [remove, notice] of [
     [async (session: ReturnType<typeof createRuntimeSession>) => session.remove("child"), []],
     [async (_session: ReturnType<typeof createRuntimeSession>, runtime: ReturnType<typeof navigationConnection>) => runtime.deletedElsewhere("child"),
-      ["The session you had open was deleted, so Flywheel returned to where you opened it."]],
+      ["The agent you had open was deleted, so Flywheel returned to where you opened it."]],
   ] as const) {
     const runtime = navigationConnection({ rows: ["chat", "fork"] })
     const session = createRuntimeSession({ connection: runtime.connection })
@@ -192,34 +192,28 @@ test("a deleted child returns the pane to the fork it was opened from, whoever d
   } finally { session.dispose() }
 })
 
-test("following a child from a fork leaves the open tabs alone and holds the owner's runner, and going to it by its id opens the owner's tab", async () => {
+test("following a child from a fork holds the runner of the chat that owns it, also after the return to the fork", async () => {
   const runtime = navigationConnection({ rows: ["chat", "fork", "third"] })
   const session = createRuntimeSession({ connection: runtime.connection, initialSessionId: "third" })
   try {
     await openFromFork(session)
-    assert.deepEqual(session.places.ids(), ["third", "fork"])
-    assert.ok(claims(runtime.dispatched).includes("session.activate chat"))
-    assert.equal(claims(runtime.dispatched).includes("session.release chat"), false)
     await session.select("fork")
     await settle()
-    assert.deepEqual(session.places.ids(), ["third", "fork"])
-    await session.select("child")
-    await settle()
-    assert.deepEqual(session.places.ids(), ["third", "fork", "chat"])
+    assert.ok(claims(runtime.dispatched).includes("session.activate chat"))
+    assert.deepEqual(claims(runtime.dispatched).filter((claim) => claim.startsWith("session.release")), [])
   } finally { session.dispose() }
 })
 
-test("a page that loads again on a child opens the tab of the chat under it, also when the child's detail arrives before the catalog", async () => {
+test("a page that loads again on a child is over the chat it was opened from, also when the child's detail arrives before the catalog", async () => {
   const catalog = Promise.withResolvers<void>()
   const runtime = navigationConnection({ rows: ["chat", "fork"], catalog: () => catalog.promise })
   const session = createRuntimeSession({ connection: runtime.connection, initialSessionId: "child", recordedWayBack: (id) => id === "child" ? ["fork"] : undefined })
   try {
     await settle()
-    assert.equal(session.rootSessionId, "chat")
-    assert.deepEqual(session.places.ids(), [])
+    assert.deepEqual([session.rootSessionId, session.chatSessionId], ["chat", undefined])
     catalog.resolve()
     await settle()
-    assert.deepEqual(session.places.ids(), ["fork"])
+    assert.deepEqual([session.rootSessionId, session.chatSessionId], ["chat", "fork"])
   } finally { catalog.resolve(); session.dispose() }
 })
 
@@ -235,7 +229,7 @@ test("a page that loads again on a child that has finished gives its draft to th
     createComposerSessionDrafts({
       sessionId: () => state().sessionId, chatSessionId: () => state().chatSessionId, created: () => false,
       finished: (id) => id === "child" && state().children.some((row) => row.id === "child"),
-      inactive: session.places.drafts, read: () => ({ text: box }), write: (input) => { box = input.text }, commit() {}, send: async () => true, report() {},
+      inactive: session.drafts.inactive, read: () => ({ text: box }), write: (input) => { box = input.text }, commit() {}, send: async () => true, report() {},
     })
     return disposeRoot
   })
@@ -247,22 +241,8 @@ test("a page that loads again on a child that has finished gives its draft to th
     await settle()
     assert.equal(session.chatSessionId, "fork")
     assert.equal(box, "")
-    assert.deepEqual([...session.places.drafts], [["fork", { text: "unsent words", attachments: [] }]])
+    assert.deepEqual([...session.drafts.inactive], [["fork", { text: "unsent words", attachments: [] }]])
   } finally { catalog.resolve(); dispose(); session.dispose() }
-})
-
-test("a child whose owner another client deletes leaves no tab for that owner", async () => {
-  const runtime = navigationConnection({ rows: ["chat", "fork"] })
-  const session = createRuntimeSession({ connection: runtime.connection })
-  try {
-    await settle()
-    await session.select("child")
-    await settle()
-    assert.deepEqual(session.places.ids(), ["chat"])
-    runtime.deletedElsewhere("chat")
-    await settle()
-    assert.deepEqual(session.places.ids(), [])
-  } finally { session.dispose() }
 })
 
 test("a fork deleted under the child that is open over it leaves the way back, also where the history entry still records it", async () => {
@@ -281,7 +261,6 @@ test("a fork deleted under the child that is open over it leaves the way back, a
       await remove(session, runtime)
       await settle()
       assert.deepEqual(place(), child)
-      assert.deepEqual(session.places.ids(), ["chat"])
       await session.select("nested", { label: "Nested agent", parentSessionId: "child" })
       await settle()
       // The entry that the browser's Back shows was written before the delete.
@@ -294,36 +273,6 @@ test("a fork deleted under the child that is open over it leaves the way back, a
       assert.equal(session.opening, undefined)
     } finally { session.dispose() }
   }
-})
-
-test("closing a tab under an open child returns to the chat that the child is over, or goes to the next tab when that chat closed", async () => {
-  for (const [closed, shown] of [["chat", "fork"], ["fork", "third"], ["third", "child"]] as const) {
-    const runtime = navigationConnection({ rows: ["chat", "fork", "third"] })
-    const session = createRuntimeSession({ connection: runtime.connection })
-    try {
-      await settle()
-      await session.select("third")
-      await openFromFork(session)
-      assert.deepEqual(session.places.ids(), ["chat", "third", "fork"])
-      await session.places.close(closed)
-      assert.equal(session.sessionId, shown, `closing ${closed}`)
-      assert.deepEqual(session.places.ids(), ["chat", "third", "fork"].filter((id) => id !== closed))
-    } finally { session.dispose() }
-  }
-})
-
-test("closing the tab of a child's owner before the catalog arrives keeps the child open over the fork", async () => {
-  const catalog = Promise.withResolvers<void>()
-  const runtime = navigationConnection({ rows: ["chat", "fork"], catalog: () => catalog.promise })
-  const session = createRuntimeSession({ connection: runtime.connection, initialSessionId: "child", initialPlaces: ["chat", "fork"], recordedWayBack: (id) => id === "child" ? ["fork"] : undefined })
-  try {
-    await settle()
-    await session.places.close("chat")
-    assert.deepEqual([session.sessionId, session.places.ids()], ["child", ["fork"]])
-    catalog.resolve()
-    await settle()
-    assert.deepEqual([session.sessionId, session.chatSessionId], ["child", "fork"])
-  } finally { catalog.resolve(); session.dispose() }
 })
 
 test("a page that loads again on a child keeps the views it was opened from, by its history entry or its checkpoint, for that open alone", async () => {

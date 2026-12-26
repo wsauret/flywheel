@@ -12,7 +12,7 @@ import { StatusModal } from "../../../../src/tui/modals/status-modal.js"
 const theme = resolveTheme(flywheelTheme, "dark")
 
 const ROWS: readonly StatusRow[] = [
-  { label: "Session", value: "s1 · chat · active" },
+  { label: "Session", value: "s1 · active" },
   { label: "Papercuts", value: "3 waiting", hint: "Pick this to work through them.", action: { kind: "command", id: "papercuts" } },
   { label: "Definitions", value: "1 problem", tone: "warning", hint: "a.yaml (project): unreadable\nb.yaml (user): unreadable" },
 ]
@@ -27,7 +27,7 @@ describe("StatusModal", () => {
     try {
       await rendered.renderOnce()
       const frame = rendered.captureCharFrame()
-      expect(frame).toContain("Session     s1 · chat · active")
+      expect(frame).toContain("Session     s1 · active")
       expect(frame).toContain("Papercuts   3 waiting  /papercuts  Pick this to work through them.")
       expect(frame).toContain("Definitions 1 problem  a.yaml (project): unreadable · b.yaml (user): unreadable")
       expect(frame.indexOf("Session")).toBeLessThan(frame.indexOf("Papercuts"))
@@ -44,7 +44,7 @@ describe("StatusModal", () => {
   })
 
   it("wraps a long row whole, keeps the footer on a short screen and scrolls to the highlighted row", async () => {
-    const sentence = "/Users/someone/.flywheel/system-prompt.md replaces the opening text of subagents, workflow agents, and unattended runs. A chat does not use it."
+    const sentence = "/Users/someone/.flywheel/system-prompt.md replaces the opening text of subagents, workflow agents, and unattended runs. A session with a person does not use it."
     const rows: readonly StatusRow[] = [
       { label: "Definitions", value: "1 overridden", hint: sentence },
       ...Array.from({ length: 24 }, (_, index) => ({ label: `Row ${index}`, value: "reading" })),

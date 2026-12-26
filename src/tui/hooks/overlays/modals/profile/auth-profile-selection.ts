@@ -6,7 +6,7 @@ import type { ShellServices } from "../../../state/shell-state.js"
 
 export const AUTH_PROFILE_PENDING = "Auth profiles are unavailable until the runtime publishes its auth view"
 
-export type AuthProfileScopeLabel = "This chat" | "New chats"
+export type AuthProfileScopeLabel = "This session" | "New sessions"
 
 export interface AuthProfileSelection {
   scope: () => RuntimeAuthProfileScope
@@ -28,7 +28,7 @@ export function createAuthProfileSelection(deps: {
   }
 
   function scopeLabel(): AuthProfileScopeLabel {
-    return scope().kind === "session" ? "This chat" : "New chats"
+    return scope().kind === "session" ? "This session" : "New sessions"
   }
 
   async function select(id: string, displayName: string, selectionScope: RuntimeAuthProfileWriteScope = scope()): Promise<void> {
@@ -53,7 +53,7 @@ export function createAuthProfileSelection(deps: {
         deps.showToast({ message: warning, variant: "warning", duration: 8000 })
         return
       }
-      const target = selectionScope.kind === "defaults" ? "New chats" : selectionScope.kind === "session" ? "This chat" : "This chat and new chats"
+      const target = selectionScope.kind === "defaults" ? "New sessions" : selectionScope.kind === "session" ? "This session" : "This session and new sessions"
       deps.showToast({ message: `${target}: ${displayName}`, variant: "success" })
     } catch (err) {
       deps.showToast({ message: errorMessage(err), variant: "error" })

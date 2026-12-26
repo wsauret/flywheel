@@ -28,7 +28,7 @@ export type AgentViewKind = "subagent" | "workflow-agent"
  *  dispatch and never sent to the agent as a message (PI-INTERACTION-081). A
  *  command that opens a surface opens it there, for the transcript in view. */
 export function chatOnlyCommandNotice(token: string, view: AgentViewKind): string {
-  return `/${token} works in a chat, not in this ${view === "subagent" ? "subagent" : "workflow agent"}`
+  return `/${token} works in a session, not in this ${view === "subagent" ? "subagent" : "workflow agent"}`
 }
 
 /** A slash command's route once the client can decide it: the route that owns

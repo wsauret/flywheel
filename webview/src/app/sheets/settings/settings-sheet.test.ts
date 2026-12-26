@@ -49,7 +49,7 @@ test("Settings opens by task, returns to the chosen topic and searches all topic
     mounted.open("Available models")
     assert.deepEqual(mounted.sheets, ["providers", "provider-models", "provider-models"])
     mounted.search("tidewater")
-    assert.deepEqual(mounted.rowLabels(), ["Header", "Auto-delete unused chats", "Profile for this project"])
+    assert.deepEqual(mounted.rowLabels(), ["Header", "Auto-delete unused sessions", "Profile for this project"])
     mounted.search("no such setting")
     assert.match(mounted.text(), /No settings match/)
   } finally { mounted.dispose() }
@@ -75,7 +75,7 @@ test("Settings shows every catalog row, by its catalog name and in catalog order
     assert.deepEqual(shown.filter((label) => catalog.includes(label)), catalog)
     assert.deepEqual(mounted.outline(), [
       ["Appearance & notifications", "Header", "Theme", "Compatible rendering", "Diff colours", "Font", "Show build", "Show thinking", "Write syntax theme"],
-      ["Chats & storage", "Sessions", "Auto compact at", "Auto-delete unused chats", "Idle compaction"],
+      ["Sessions & storage", "Sessions", "Auto compact at", "Auto-delete unused sessions", "Idle compaction"],
       ["Accounts & models", "Authentication", "Manage profiles", "Models", "Available models", "Active profile", "Profile for this project", "GitHub Copilot"],
       ["Usage & costs", "Copilot limit"],
       ["Agents & workflows", "Built-in instructions", "Subagents", "Workflow mode"],
@@ -90,7 +90,7 @@ test("Settings shows every catalog row, by its catalog name and in catalog order
     for (const profile of ["Default", "Renamed"]) {
       await mounted.renameProfile(profile)
       const marks = mounted.rowMarks()
-      const expected = { account: undefined, project: "tidewater", profile, chat: "New chats" } as const
+      const expected = { account: undefined, project: "tidewater", profile, chat: "New sessions" } as const
       for (const row of settingCatalogRows()) assert.equal(marks.get(row.label), expected[row.scope], row.label)
       assert.equal(marks.get("Copilot limit"), profile)
       for (const label of ["GitHub Copilot", "Bash", "Steps"]) assert.equal(marks.get(label), undefined, label)

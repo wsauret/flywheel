@@ -40,7 +40,7 @@ function kernelSurfaces(client: ClientContextValue): KernelSurfaceTable {
   const running = () => client.state().processStatus?.activeBackgroundCommands.length ?? 0
   const closeRefusal = () => {
     const state = client.state()
-    if (state.sessionId === undefined) return "No active chat session"
+    if (state.sessionId === undefined) return "No session is open"
     const kind = summaryOf(state, state.sessionId)?.kind
     return kind === "subagent" || kind === "workflow-agent" ? chatOnlyCommandNotice("close", kind) : undefined
   }
@@ -79,7 +79,7 @@ function kernelSurfaces(client: ClientContextValue): KernelSurfaceTable {
     "attach-files": { action: true, open: () => client.pickFiles() },
     find: { open: (opening) => client.openFind(opening?.argument) },
     copy: { action: true, open: (opening) => { void copyAnswer(client, opening?.argument) }, listed: () => client.state().sessionId !== undefined },
-    // Close chat acts on the chat in front only, so a pane with no session
+    // Close session acts on the session in front only, so a pane with no session
     // lists none, and an agent's view refuses it as a chat-only command.
     "close-chat": {
       action: true,

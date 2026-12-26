@@ -157,9 +157,9 @@ export function createLaunchState(deps: LaunchStateDeps): TerminalPlace {
     if (disposed) return
     if (sessionId !== undefined) {
       const row = deps.signals.sessionRow(sessionId)
-      if (row?.kind !== "chat") throw new Error(`Chat ${sessionId} not found in this project`)
+      if (row?.kind !== "chat") throw new Error(`Session ${sessionId} not found in this project`)
       const result = await deps.activateSession(row)
-      if (!result.ok) throw new Error(result.error ?? `Could not open chat ${sessionId}`)
+      if (!result.ok) throw new Error(result.error ?? `Could not open session ${sessionId}`)
       return
     }
     // Each saved tab resolves on its own: a chat that is gone, or one lookup

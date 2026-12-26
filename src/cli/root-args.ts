@@ -59,9 +59,9 @@ export async function rootCliAction(args: readonly string[]): Promise<RootCliAct
   if (hasDeadline && !isHeadlessLaunch) return { kind: "error", message: "Unknown option: --deadline-seconds" }
   if (rest.includes("--jsonl") && (!isHeadlessLaunch || !hasDirectTask)) return { kind: "error", message: "--jsonl is only valid with --headless --task" }
   const hasSystemPrompt = rest.some((arg) => arg === "--system-prompt" || arg.startsWith("--system-prompt="))
-  if (rest.includes("--acp") && (!isHeadlessLaunch || hasDirectTask)) return { kind: "error", message: "--acp is only valid with headless chat" }
-  if (rest.includes("--unattended") && (!isHeadlessLaunch || hasDirectTask)) return { kind: "error", message: "--unattended is only valid with headless chat" }
-  if (isHeadlessLaunch && !hasDirectTask && hasDeadline) return { kind: "error", message: "--deadline-seconds is only valid with --task; chat settings use protocol mutations" }
+  if (rest.includes("--acp") && (!isHeadlessLaunch || hasDirectTask)) return { kind: "error", message: "--acp is only valid with a headless session" }
+  if (rest.includes("--unattended") && (!isHeadlessLaunch || hasDirectTask)) return { kind: "error", message: "--unattended is only valid with a headless session" }
+  if (isHeadlessLaunch && !hasDirectTask && hasDeadline) return { kind: "error", message: "--deadline-seconds is only valid with --task; session settings use protocol mutations" }
   if (hasSystemPrompt && (!isHeadlessLaunch || !hasDirectTask)) return { kind: "error", message: "--system-prompt is only valid with --headless --task" }
   const hasModel = rest.some((arg) => arg === "--model" || arg.startsWith("--model="))
   if (hasModel && (!isHeadlessLaunch || !hasDirectTask)) return { kind: "error", message: "--model is only valid with --headless --task" }
@@ -83,12 +83,12 @@ function parseLaunchFlags(run: Extract<RootCliAction, { kind: "run" }>, isHeadle
     const equals = arg.indexOf("=")
     const flag = equals < 0 ? arg : arg.slice(0, equals)
     if (!isHeadlessLaunch && (flag === "--session-id" || flag === "--session")) {
-      if (withSession !== undefined) return { kind: "error", message: "Give only one chat ID with --session-id or --session" }
+      if (withSession !== undefined) return { kind: "error", message: "Give only one session ID with --session-id or --session" }
       const start = index
       const given = equals < 0 ? rest[++index] : arg.slice(equals + 1)
       const sessionId = given?.trim().toLowerCase()
       if (!sessionId || sessionId.startsWith("--")) return { kind: "error", message: `${flag} requires a value` }
-      if (!isSessionId(sessionId)) return { kind: "error", message: `${flag} requires a full 12-digit hexadecimal chat ID` }
+      if (!isSessionId(sessionId)) return { kind: "error", message: `${flag} requires a full 12-digit hexadecimal session ID` }
       withSession = { ...run, sessionId, args: rest.toSpliced(start, index - start + 1) }
       continue
     }

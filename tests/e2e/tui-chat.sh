@@ -128,16 +128,16 @@ wait_and_capture "$WAIT_RESPONSE" "T-01b-second-message.log"
 assert_contains "T-01b-second-message.log" "test reply beta" "T-01b" || true
 assert_contains "T-01b-second-message.log" "test reply alpha" "T-01b-history" || true
 
-# ── T-02: New Chat (Ctrl+N) ──
-echo "T-02: New Chat (Ctrl+N)"
+# ── T-02: New session (Ctrl+N) ──
+echo "T-02: New session (Ctrl+N)"
 send_keys C-n
 wait_and_capture "$WAIT_MEDIUM" "T-02a-new-chat.log"
 assert_not_contains "T-02a-new-chat.log" "test reply alpha" "T-02a-cleared" || true
 # After Ctrl+N the foreground chat is fresh — its tab carries the placeholder
-# title `New Chat` (no first-message-derived title yet). The prior chat is
+# title `New session` (no first-message-derived title yet). The prior chat is
 # registered as a background session (verified separately by T-02a-cleared
 # above + the "1 session" footer counter).
-assert_contains "T-02a-new-chat.log" "New Chat" "T-02a-background" || true
+assert_contains "T-02a-new-chat.log" "New session" "T-02a-background" || true
 
 send_text "Reply only with the words new, chat, gamma separated by spaces."
 wait_and_capture "$WAIT_RESPONSE" "T-02b-new-msg.log"

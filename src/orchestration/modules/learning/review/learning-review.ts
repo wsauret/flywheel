@@ -234,7 +234,7 @@ function reviewNoticeText(
   const skills = outcome === "acted" ? skillChangeMessage(report.actions) : null;
   if (trigger !== "manual") return notifications === "off" ? null : skills;
   if (outcome === "failed") return "The learning review could not finish. Run /learn to try again.";
-  if (outcome === "nothing_to_save") return "The learning review found nothing to save from this chat.";
+  if (outcome === "nothing_to_save") return "The learning review found nothing to save from this session.";
   const memories = report.actions.filter((action) => action.surface === "memory").length;
   const clauses = [
     ...(skills === null ? [] : [skills]),

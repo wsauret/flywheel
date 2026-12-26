@@ -142,7 +142,7 @@ function promptTopRightLabel(theme: TuiTheme, layout: ComposerBorderLayout) {
 }
 
 /** The clickable bottom-right hints, by the label each one shows. */
-const hintLabelActions = new Map<string, ComposerBorderControl["action"]>([["new", "new"], ["close tab", "close"], ["switch", "switch"], ["resume", "resume"], ["run", "run"], ["chat", "chat"]])
+const hintLabelActions = new Map<string, ComposerBorderControl["action"]>([["new", "new"], ["close tab", "close"], ["switch", "switch"], ["resume", "resume"], ["run", "run"], ["back", "chat"]])
 
 function promptHintsDisplay(theme: TuiTheme, layout: ComposerBorderLayout) {
   if (layout.hints.length === 0) return { chunks: [], controls: [] }

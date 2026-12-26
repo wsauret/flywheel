@@ -150,7 +150,7 @@ describe("the adoption sweep of a later executor generation", () => {
       while (scripts(chat).length > 0) await Bun.sleep(1)
       const report = held(chat)
       expect(report.map(({ key }) => key).toSorted()).toEqual(["code-script:toolu_script-cold", "command:bash-bg-1"])
-      expect(report.find(({ key }) => key === "code-script:toolu_script-cold")?.text).toContain("Script script-cold could not continue after the restart because its chat could not start. Its remaining steps did not run. It called read.")
+      expect(report.find(({ key }) => key === "code-script:toolu_script-cold")?.text).toContain("Script script-cold could not continue after the restart because its session could not start. Its remaining steps did not run. It called read.")
       expect(existsSync(file(chat, "script-cold"))).toBe(false)
       await continuing()
       expect(held(chat)).toHaveLength(2)

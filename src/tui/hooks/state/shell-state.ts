@@ -1,3 +1,4 @@
+import { isUntitledSession } from "../../../protocol/runtime/untitled-session.js"
 import { createBackgroundIndexFollower, type BackgroundIndexView } from "./create-background-index.js"
 import type { Accessor } from "solid-js"
 import { batch, createContext, createEffect, createMemo, createSignal, onCleanup, untrack, useContext } from "solid-js"
@@ -645,10 +646,10 @@ export function createShellState(deps: {
   // does not distinguish a missing shortTitle from an empty one.
   const sessionShortTitle = () => foregroundSummary()?.shortTitle ?? ""
   // Reactive terminal title: tracks foreground session description.
-  // "New Chat" is the placeholder before a real title arrives; show base title instead.
+  // An untitled session shows the base title until a real title arrives.
   createEffect(() => {
     const desc = foregroundSummary()?.title ?? ""
-    if (desc && desc !== "New Chat") {
+    if (desc && !isUntitledSession(desc)) {
       deps.setTerminalTitle(desc)
     } else {
       deps.setTerminalTitle(TERMINAL_TITLE_BASE)

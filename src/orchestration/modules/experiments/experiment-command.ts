@@ -11,8 +11,8 @@ const USAGE = "Usage: /experiment [design <goal>|start|off|clear [discard]|final
 const HELP = [
   USAGE,
   "",
-  "design <goal> creates a worktree for the experiment, moves this chat into it, drafts the charter, and starts the loop.",
-  "start validates the committed charter and starts the experiment loop, in a new worktree when this chat is in the project's checkout.",
+  "design <goal> creates a worktree for the experiment, moves this session into it, drafts the charter, and starts the loop.",
+  "start validates the committed charter and starts the experiment loop, in a new worktree when this session is in the project's checkout.",
   "off leaves experiment mode.",
   "clear leaves experiment mode and clears its selected working directory.",
   "clear discard also discards an interrupted experiment operation and leaves the worktree as it is.",
@@ -146,7 +146,7 @@ export async function executeExperimentCommand(argument: string | undefined, dep
   if ((await deps.snapshot())?.mode.active) return refused("Experiment mode is already active.")
 
   const markdown = await deps.readCharter()
-  if (markdown === null) return refused("No committed .experiment/charter.md exists in this chat's current directory.")
+  if (markdown === null) return refused("No committed .experiment/charter.md exists in this session's current directory.")
   try {
     const charter = parseExperimentCharter(markdown)
     // Agents edit only in a worktree (PI-AGENT-178), so a loop in the
@@ -162,7 +162,7 @@ export async function executeExperimentCommand(argument: string | undefined, dep
       if (normalize(`${charter.workDir}/.`) !== ".") return refused(`The experiment runs in its own worktree, so the charter's work_dir must be ".", not "${charter.workDir}".`)
       return await startInNewWorktree(charter.name, deps, async (context) => {
         const dispatched = await prompt(`${context} It is a fresh checkout without ignored files, so install the dependencies that the charter's commands need. ${LOOP_START}`)
-        return dispatched ? HANDLED : refused("The experiment could not start, because this chat cannot take a turn.")
+        return dispatched ? HANDLED : refused("The experiment could not start, because this session cannot take a turn.")
       })
     }
     await deps.activate(workDir)

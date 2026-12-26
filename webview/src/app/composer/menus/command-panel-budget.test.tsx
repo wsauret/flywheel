@@ -3,7 +3,7 @@ import { test } from "node:test"
 
 import { loadBudgetRenderFixture } from "../../../test-support/budget-render-test-loader.js"
 
-test("command panel keeps Compact conversation loading copy without adding a Spend row", async () => {
+test("command panel keeps Compact session loading copy without adding a Spend row", async () => {
   const fixture = await loadBudgetRenderFixture()
   const mounted = fixture.mountCommandPanelBudget()
   try {

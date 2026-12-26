@@ -373,7 +373,7 @@ describe("module status scope ownership", () => {
       await tick()
       expect(built.slots.statusRows()).toEqual([{
         id: "definition-overrides", label: "Definitions", value: "1 overridden",
-        hint: "/home/me/.flywheel/system-prompt.md replaces the opening text of subagents, workflow agents, and unattended runs. A chat does not use it.",
+        hint: "/home/me/.flywheel/system-prompt.md replaces the opening text of subagents, workflow agents, and unattended runs. A session with a person does not use it.",
       }])
     } finally { built.dispose() }
   })

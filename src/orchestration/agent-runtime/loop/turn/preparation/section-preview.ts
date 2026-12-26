@@ -135,7 +135,7 @@ export async function previewPromptSections(input: RunCapabilitySource): Promise
   return previews;
 
   function withoutText(id: PromptSectionSwitch): string {
-    if (id === "model-tuning") return model === undefined ? "No model can serve this chat now." : `Flywheel has no extra guidance for ${model}.`;
+    if (id === "model-tuning") return model === undefined ? "No model can serve this session now." : `Flywheel has no extra guidance for ${model}.`;
     if ((id === "publishing" || id === "worktrees") && !has("bash")) return "The shell tool is off, and this text is about work in a shell.";
     if (id === "worktrees" && !has("skill:worktree-lifecycle")) return "The skill that this text tells agents to load is not available.";
     return "Your own engineering-doctrine.md file replaces this text.";

@@ -40,7 +40,7 @@ describe("RuntimeSupervisor re-activation execution directory", () => {
     // refused start answers the activation.
     await expect(supervisor.activateSession(sessionId)).rejects.toThrow(message)
     expect(supervisor.runtimeState(sessionId)).toEqual({ kind: "failed", message })
-    expect(ctx.sessionStore.get(sessionId)?.outputBlocks()).toContainEqual(expect.objectContaining({ kind: "system", level: "error", message: `Chat startup failed: ${message}` }))
+    expect(ctx.sessionStore.get(sessionId)?.outputBlocks()).toContainEqual(expect.objectContaining({ kind: "system", level: "error", message: `Session startup failed: ${message}` }))
     expect(created).toBe(0)
     await supervisor.disposeAll()
   })

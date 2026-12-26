@@ -450,7 +450,7 @@ describe("learning review gating", () => {
     expect(specs[0]?.instruction).toContain("Act on each destination the classifier selects");
     await finishReview(review);
     expect(recorded[0]?.payload.trigger).toBe("manual");
-    expect(notices.map((notice) => notice.content)).toEqual(["The learning review found nothing to save from this chat."]);
+    expect(notices.map((notice) => notice.content)).toEqual(["The learning review found nothing to save from this session."]);
 
     review.learn();
     await fired();

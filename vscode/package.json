@@ -57,7 +57,7 @@
       "flywheel-secondary": [
         {
           "id": "flywheel.chatSecondary",
-          "name": "Chat",
+          "name": "Session",
           "type": "webview",
           "when": "!flywheel:doesNotSupportSecondarySidebar"
         }
@@ -65,7 +65,7 @@
       "flywheel": [
         {
           "id": "flywheel.chat",
-          "name": "Chat",
+          "name": "Session",
           "type": "webview",
           "when": "flywheel:doesNotSupportSecondarySidebar"
         }
@@ -74,17 +74,17 @@
     "commands": [
       {
         "command": "flywheel.newSession",
-        "title": "Flywheel: New chat",
+        "title": "Flywheel: New session",
         "icon": "$(add)"
       },
       {
         "command": "flywheel.focusChat",
-        "title": "Flywheel: Open chat",
+        "title": "Flywheel: Open panel",
         "icon": "$(comment-discussion)"
       },
       {
         "command": "flywheel.addSelectionToChat",
-        "title": "Flywheel: Add selection to chat"
+        "title": "Flywheel: Add selection to message"
       },
       {
         "command": "flywheel.interrupt",
@@ -142,25 +142,25 @@
       },
       {
         "command": "flywheel.renameSession",
-        "title": "Flywheel: Rename chat",
+        "title": "Flywheel: Rename session",
         "icon": "$(edit)"
       },
       {
         "command": "flywheel.deleteSession",
-        "title": "Flywheel: Delete chat",
+        "title": "Flywheel: Delete session",
         "icon": "$(trash)"
       },
       {
         "command": "flywheel.closeSession",
-        "title": "Flywheel: Close chat"
+        "title": "Flywheel: Close session"
       },
       {
         "command": "flywheel.switchSession",
-        "title": "Flywheel: Switch chat"
+        "title": "Flywheel: Switch session"
       },
       {
         "command": "flywheel.compact",
-        "title": "Flywheel: Compact conversation"
+        "title": "Flywheel: Compact session"
       },
       {
         "command": "flywheel.learn",

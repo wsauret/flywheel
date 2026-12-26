@@ -68,7 +68,7 @@ describe("module rows", () => {
     const file = (id: string) => ({ family: "system-prompt" as const, id, layer: "user" as const, path: `/home/me/.flywheel/${id}.md`, status: "current" as const, snapshotAvailable: true })
     const [row] = moduleRows("status", reader({ definitionStaleness: { overrides: [file("system-prompt"), file("engineering-doctrine")], diagnostics: [], reviewCount: 0 } }))
     expect(row).toMatchObject({ value: "2 overridden" })
-    expect(row?.hint).toBe("/home/me/.flywheel/system-prompt.md replaces the opening text of subagents, workflow agents, and unattended runs. A chat does not use it.\nsystem-prompt engineering-doctrine overridden by the user copy at /home/me/.flywheel/engineering-doctrine.md")
+    expect(row?.hint).toBe("/home/me/.flywheel/system-prompt.md replaces the opening text of subagents, workflow agents, and unattended runs. A session with a person does not use it.\nsystem-prompt engineering-doctrine overridden by the user copy at /home/me/.flywheel/engineering-doctrine.md")
   })
 
   test("a view that has not landed contributes no row, and rows follow registry order", () => {

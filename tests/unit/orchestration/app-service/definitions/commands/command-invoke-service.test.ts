@@ -187,7 +187,7 @@ describe("command invocation", () => {
     for (const target of deletion.targets) await ctx.manager.finalizeDeletionTarget(target)
     const workflow = await ctx.manager.publishWorkflow({ id: ctx.manager.allocateId(), description: "QA", workflowDefinitionId: "qa", initialRoles: {}, facts: [], launchedFrom: await workflowParentBinding(ctx.manager, { workflowDefinitionId: "qa" }) })
     for (const sessionId of ["never-existed", deleted, workflow]) {
-      expect(await invoke(invocation({ id: "echo", sessionId }))).toEqual({ kind: "unavailable", message: `"/echo" needs a chat session, and ${sessionId} is not one` })
+      expect(await invoke(invocation({ id: "echo", sessionId }))).toEqual({ kind: "unavailable", message: `"/echo" needs a session, and ${sessionId} is not one` })
       expect(await invoke(invocation({ id: "persistent", sessionId, argument: "on" }))).toMatchObject({ kind: "unavailable" })
     }
     expect(invocations).toEqual([])
@@ -404,7 +404,7 @@ describe("command invocation", () => {
     const { invoke } = service()
     const sessionId = await ctx.manager.createChat({ name: "Source" })
     expect(await invoke(invocation({ id: "fork", sessionId }))).toEqual({ kind: "focus-session", sessionId: `${sessionId}-fork` })
-    expect(await invoke(invocation({ id: "fork" }))).toEqual({ kind: "warning", message: "No active chat session" })
+    expect(await invoke(invocation({ id: "fork" }))).toEqual({ kind: "warning", message: "No active session" })
   })
 
   test("a thrown handler error answers warning with its message", async () => {

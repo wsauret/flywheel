@@ -1,6 +1,6 @@
 ## Ask for a change
 
-Flywheel is not a chat window that prints suggestions for you to copy. Ask it
+Flywheel is not a window that prints suggestions for you to copy. Ask it
 for a change and it edits the files.
 
     Add tests for the file I have open

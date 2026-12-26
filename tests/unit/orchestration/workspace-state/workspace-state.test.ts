@@ -377,7 +377,7 @@ describe("prepareWorkspaceState", () => {
     const first = open()
     expect(first.length).toBeGreaterThan(0)
     expectMemoryWriteUpgradedOnce(dbFile)
-    expect(first[0]!.label).toBe(`Upgrading stored facts, pass 1 of ${first.length}: chats in a retired format`)
+    expect(first[0]!.label).toBe(`Upgrading stored facts, pass 1 of ${first.length}: sessions in a retired format`)
     const progress = startupPhase({ step: "stored-facts" }).progress
     for (const [index, phase] of first.entries()) {
       expect(phase.label).toStartWith(`Upgrading stored facts, pass ${index + 1} of ${first.length}: `)

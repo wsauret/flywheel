@@ -65,7 +65,7 @@ describe("runtime notice copy", () => {
     expect(copy).toMatchObject({
       tone: "fault",
       title: "Flywheel cannot open this project: an earlier Flywheel release saved its state (state version 1), and this release no longer reads it.",
-      remedy: "Move the `.flywheel` folder of the project aside, then open the project again. The folder that you moved keeps the earlier chats.",
+      remedy: "Move the `.flywheel` folder of the project aside, then open the project again. The folder that you moved keeps the earlier sessions.",
     })
   })
 

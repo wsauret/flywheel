@@ -392,6 +392,24 @@ const RETIRED_TERMS: readonly RetiredTerm[] = [
     // A dated conversion names the retired thing; a recorded reminder statement keeps its stored text.
     allowLines: [...STORED_LINES.slice(0, 1), /^\s*"<system-reminder>\\n/],
   })),
+
+  // Slice 20: a person reads `session`, never `chat`. The code keeps `chat` as the kind of that session, so the
+  // rule covers only text that starts with a capital letter, in the layers whose text a person reads. JSX text without
+  // quotes is outside it.
+  {
+    pattern: /["`](?:[A-Z][^"`$]*\bchats?\b|Chats?\b)/,
+    replacement: "session in text that a person reads (docs/terminology.md)",
+    slice: 20,
+    active: true,
+    onlyPaths: [
+      /^src\/(?:cli|protocol|tui)\//,
+      /^(?:webview|vscode)\/src\/(?!.*(?:\.test|-fixture)\.)/,
+      /^src\/orchestration\/app-service\/definitions\/commands\//,
+      /^src\/orchestration\/config\/roles\.ts$/,
+    ],
+    allowPaths: [PROTOCOL_VERSION_NOTES],
+    allowLines: [/^\s*(?:\/\/|\/?\*)/],
+  },
 ];
 
 const DOC_EXTENSIONS = new Set([".md", ".yaml", ".yml"]);
@@ -454,7 +472,7 @@ function termApplies(term: RetiredTerm, relPath: string, docSurface: boolean): b
   return true;
 }
 
-function scan(repoRoot: string, includeInactive: boolean): Violation[] {
+export function scan(repoRoot: string, includeInactive: boolean): Violation[] {
   const out: Violation[] = [];
   for (const file of scanTargets(repoRoot)) {
     const relPath = repoRelative(repoRoot, file);

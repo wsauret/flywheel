@@ -288,12 +288,12 @@ describe("the program status", () => {
       expect(page.statuses()).toEqual([
         report("state=idle:app=flywheel"),
         report("state=working:app=flywheel:msg=UGxhbiByZWxlYXNlIGlzIHdvcmtpbmc="),
-        report("state=blocked:kind=question:app=flywheel:msg=MiBjaGF0cyBuZWVkIHlvdQ=="),
+        report("state=blocked:kind=question:app=flywheel:msg=MiBzZXNzaW9ucyBuZWVkIHlvdQ=="),
         report("state=blocked:kind=question:app=flywheel:msg=UGxhbiByZWxlYXNlIGFza3MgYSBxdWVzdGlvbg=="),
         report("state=done:app=flywheel:msg=UGxhbiByZWxlYXNlIGZpbmlzaGVk"),
         report("state=error:app=flywheel:msg=Rml4IHRoZSBidWcgZmFpbGVk"),
         report("state=working:app=flywheel:msg=UGxhbiByZWxlYXNlIGlzIHdvcmtpbmc="),
-        report("state=working:app=flywheel:msg=MiBjaGF0cyB3b3JraW5n"),
+        report("state=working:app=flywheel:msg=MiBzZXNzaW9ucyB3b3JraW5n"),
         report("state=idle:app=flywheel"),
       ])
     } finally { page.dispose() }
@@ -306,7 +306,7 @@ describe("the program status", () => {
       page.setNeedsYou(needing(stopped("deleted", { kind: "completed" })))
       expect(page.statuses().slice(1)).toEqual([
         report("state=done:app=flywheel:msg=TGluZSBvbmUgdHdvIGZpbmlzaGVk"),
-        report("state=done:app=flywheel:msg=QSBjaGF0IGZpbmlzaGVk"),
+        report("state=done:app=flywheel:msg=QSBzZXNzaW9uIGZpbmlzaGVk"),
       ])
     } finally { page.dispose() }
   })

@@ -15,7 +15,7 @@ import { runtimeDispatch, runtimeQuery } from "../../../../helpers/runtime-dispa
 
 import { roleSlot } from "../../../../../src/orchestration/config/models/role-selection.js";
 const rows: readonly ModelAssignmentRow[] = [
-  fakeRow("chat", "Chat"),
+  fakeRow("chat", "Main agent"),
   fakeRow("workflow-agent", "Workflow"),
   fakeRow("explorer", "Explorer"),
 ]
@@ -94,10 +94,10 @@ async function withModal(foreground: string | undefined, run: (harness: ModalHar
         "model.save_effort": async (command) => {
           saves.push(command)
           if (command.scope.kind === "defaults-and-session") {
-            if (opts.failSessionSave) return { label: "Chat", warning: "Default saved, but this tab was not updated: session write refused", mirrored: false }
-            return { label: "Chat", mirrored: !(command.model !== null && command.effort == null) }
+            if (opts.failSessionSave) return { label: "Main agent", warning: "Default saved, but this tab was not updated: session write refused", mirrored: false }
+            return { label: "Main agent", mirrored: !(command.model !== null && command.effort == null) }
           }
-          return { label: "Chat" }
+          return { label: "Main agent" }
         },
         "model.reset_assignments": async (command) => {
           resets.push(command.scope.kind)
@@ -136,7 +136,7 @@ function state(overrides: Partial<ModelModalState> = {}): ModelModalState {
     view: { kind: "assignments" },
     scope: "session",
     scopeToggleAvailable: true,
-    assignmentItems: [{ kind: "assignment", row: fakeRow("chat", "Chat"), depth: 0 }],
+    assignmentItems: [{ kind: "assignment", row: fakeRow("chat", "Main agent"), depth: 0 }],
     modelOptions: [],
     highestInputPrice: 0,
     query: "",
@@ -213,9 +213,9 @@ describe("model modal scopes", () => {
       expect(view.assignmentItems[0]?.kind).toBe("available")
       expect(view.assignmentItems[view.cursor]?.kind).toBe("assignment")
       expect(contextLine(view)).toContain("Home (project)")
-      expect(view.scopeChoices?.map(choice => choice.label)).toEqual(["This chat", "New chats"])
+      expect(view.scopeChoices?.map(choice => choice.label)).toEqual(["This session", "New sessions"])
       modals.input({ name: "up" })
-      expect(descriptionLine(modelModal.modelModalState())).toContain("New chats: Home (project)")
+      expect(descriptionLine(modelModal.modelModalState())).toContain("New sessions: Home (project)")
       modals.input({ name: "return" })
       modelModal.selectModelItem(0)
       expect(opened).toEqual(["Home", "Home"])
@@ -226,7 +226,7 @@ describe("model modal scopes", () => {
   test("a workflow agent cannot select Both even on the default profile", async () => {
     await withModal("session-1", async ({ modelModal }) => {
       await modelModal.openModelsModal()
-      expect(modelModal.modelModalState().scopeChoices?.map(choice => choice.label)).toEqual(["This chat", "New chats"])
+      expect(modelModal.modelModalState().scopeChoices?.map(choice => choice.label)).toEqual(["This session", "New sessions"])
     }, { workflowAgent: true })
   })
 
@@ -248,7 +248,7 @@ describe("model modal scopes", () => {
       modelModal.selectModelItem(0)
       modals.input({ name: "return" })
       await settle()
-      expect(modelModal.modelModalState().view).toEqual({ kind: "models", displayLabel: "Chat" })
+      expect(modelModal.modelModalState().view).toEqual({ kind: "models", displayLabel: "Main agent" })
 
       modals.input({ name: "g", ctrl: true })
       await settle()
@@ -306,7 +306,7 @@ describe("model modal scopes", () => {
       await settle()
 
       modals.input({ name: "r", ctrl: true })
-      expect(modalHelpRows(modelModal.modelModalState(), 66).join(" ")).toContain(target === "defaults" ? "New chats" : "Both")
+      expect(modalHelpRows(modelModal.modelModalState(), 66).join(" ")).toContain(target === "defaults" ? "New sessions" : "Both")
       modals.input({ name: "r", ctrl: true })
       await settle()
       await settle()
@@ -335,7 +335,7 @@ describe("model modal scopes", () => {
       expect(view().scope).toBe("session")
       expect(view().view.kind).toBe("assignments")
       expect(view().pendingEfforts.size).toBe(0)
-      expect(view().scopeChoices?.map(choice => choice.label)).toEqual(["This chat", "New chats"])
+      expect(view().scopeChoices?.map(choice => choice.label)).toEqual(["This session", "New sessions"])
       both.select()
       modals.input({ name: "return" })
       await settle()
@@ -381,7 +381,7 @@ describe("model modal scopes", () => {
       await modelModal.openActiveModelPicker()
 
       expect(modelModal.modelModalState().scope).toBe("defaults")
-      expect(modelModal.modelModalState().view).toEqual({ kind: "models", displayLabel: "Chat", direct: true })
+      expect(modelModal.modelModalState().view).toEqual({ kind: "models", displayLabel: "Main agent", direct: true })
     })
   })
 
@@ -390,7 +390,7 @@ describe("model modal scopes", () => {
     await withModal("session-1", async ({ modals, modelModal, saves }) => {
       await modelModal.openActiveModelPicker()
 
-      expect(modelModal.modelModalState().view).toEqual({ kind: "models", displayLabel: "Chat", direct: true })
+      expect(modelModal.modelModalState().view).toEqual({ kind: "models", displayLabel: "Main agent", direct: true })
 
       modals.input({ name: "return" })
       await settle()
@@ -426,7 +426,7 @@ describe("model modal scopes", () => {
   test("Effort opens without a current option and restores manual save navigation on back", async () => {
     await withModal("session-1", async ({ modals, modelModal, saves, toasts }) => {
       await modelModal.openActiveModelPicker()
-      expect(modelModal.modelModalState().view).toEqual({ kind: "models", displayLabel: "Chat", direct: true })
+      expect(modelModal.modelModalState().view).toEqual({ kind: "models", displayLabel: "Main agent", direct: true })
 
       modals.input({ name: "backspace" })
       await settle()
@@ -436,7 +436,7 @@ describe("model modal scopes", () => {
       await settle()
 
       expect(saves.map((save) => save.scope)).toEqual([{ kind: "session", sessionId: "session-1" }])
-      expect(toasts.at(-1)).toBe("Updated Chat for this chat")
+      expect(toasts.at(-1)).toBe("Updated Main agent for this session")
       expect(modals.stack).toHaveLength(1)
       expect(modelModal.modelModalState().view).toEqual({ kind: "assignments" })
     }, { modelCurrent: false })
@@ -456,7 +456,7 @@ describe("model modal scopes", () => {
       await settle()
 
       expect(saves.map((s) => s.scope)).toEqual([target === "defaults" ? { kind: "defaults" } : { kind: "defaults-and-session", sessionId: "session-1" }])
-      expect(toasts.at(-1)).toBe(target === "defaults" ? "Updated Chat for new chats" : "Updated Chat for this chat and new chats")
+      expect(toasts.at(-1)).toBe(target === "defaults" ? "Updated Main agent for new sessions" : "Updated Main agent for this session and new sessions")
     })
   })
 
@@ -483,20 +483,20 @@ describe("model modal scopes", () => {
 
   test("modal chrome derives titles, context, and help from scope", () => {
     const sessionModelState = state({
-      view: { kind: "models", displayLabel: "Chat" },
+      view: { kind: "models", displayLabel: "Main agent" },
       modelOptions: [{ slot: roleSlot("chat"), model: "gpt-5.5", label: "gpt-5.5", selectable: true, efforts: ["medium"], effort: "medium", providers: [] }],
     })
     const defaultsModelState = state({
       scope: "defaults",
-      view: { kind: "models", displayLabel: "Chat" },
+      view: { kind: "models", displayLabel: "Main agent" },
       modelOptions: [{ slot: roleSlot("chat"), model: "gpt-5.5", label: "gpt-5.5", selectable: true, efforts: ["medium"], effort: "medium", providers: [] }],
     })
 
-    expect(modalTitle(sessionModelState)).toBe("Models › This chat › Chat › Model")
-    expect(modalTitle(defaultsModelState)).toBe("Models › New chats › Chat › Model")
-    expect(contextLine(state())).toBe("This chat only.")
-    expect(contextLine(state({ scope: "defaults", scopeToggleAvailable: false }))).toBe("New chats only.")
-    expect(contextLine(state({ scope: "defaults-and-session" }))).toBe("This chat and new chats.")
+    expect(modalTitle(sessionModelState)).toBe("Models › This session › Main agent › Model")
+    expect(modalTitle(defaultsModelState)).toBe("Models › New sessions › Main agent › Model")
+    expect(contextLine(state())).toBe("This session only.")
+    expect(contextLine(state({ scope: "defaults", scopeToggleAvailable: false }))).toBe("New sessions only.")
+    expect(contextLine(state({ scope: "defaults-and-session" }))).toBe("This session and new sessions.")
     expect(scopeChromeColor("session", theme)).toBe(theme.primary)
     expect(scopeChromeColor("defaults", theme)).toBe(theme.warning)
     expect(modalHelpRows(state(), 66).join(" ")).toContain("g scope")

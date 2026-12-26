@@ -34,8 +34,8 @@ export function Toolbar(props: { readonly wide: boolean; readonly rail?: { reado
   // fork, so the label never calls it the parent.
   const backLabel = () => parent() === undefined ? "Back" : `Back to ${parent()!.title}`
   // A destination still opening is named by what the person tapped, or
-  // "New chat", so the title moves with the tap.
-  const title = () => state().destinationName ?? (state().sessions.length === 0 ? "Flywheel" : "Select a chat")
+  // "New session", so the title moves with the tap.
+  const title = () => state().destinationName ?? (state().sessions.length === 0 ? "Flywheel" : "Select a session")
   // Close, Delete, and Rename of the open chat often start from the command
   // panel, which closes at once, so the chat's own title shows that they work.
   const acting = () => {
@@ -122,9 +122,9 @@ export function Toolbar(props: { readonly wide: boolean; readonly rail?: { reado
                 <span class="toolbar-location" title={location().directory}>{locationLine()}</span>
                 <Icon path={ICONS.chevronDown} />
               </button>
-              {/* New chat sits beside the picker on purpose: choosing a session and
+              {/* New session sits beside the picker on purpose: choosing a session and
                   starting one are the same decision, so they share a spot. */}
-              <button class="ghost" title="New chat" aria-label="New chat" aria-busy={client.actions.working(actionKey("new-chat")) || undefined} onClick={() => client.actions.newSession()}>
+              <button class="ghost" title="New session" aria-label="New session" aria-busy={client.actions.working(actionKey("new-chat")) || undefined} onClick={() => client.actions.newSession()}>
                 <Icon path={ICONS.plus} />
               </button>
             </>
@@ -161,5 +161,5 @@ export function Toolbar(props: { readonly wide: boolean; readonly rail?: { reado
 }
 
 function needsYouLabel(count: number): string {
-  return count === 1 ? "1 chat needs you" : `${count} chats need you`
+  return count === 1 ? "1 session needs you" : `${count} sessions need you`
 }

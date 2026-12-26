@@ -20,7 +20,7 @@ export async function startSetupAgent(
   { session, directories }: Pick<CommandHost, "directories"> & { readonly session: Pick<CommandSession, "startMethod"> | undefined },
   platform: RuntimePlatform = process.platform,
 ): Promise<CommandOutcome> {
-  if (!session) return { kind: "unavailable", message: "The setup agent works in a chat. Open one, then start it again." }
+  if (!session) return { kind: "unavailable", message: "The setup agent works in a session. Open one, then start it again." }
   const config = await createRuntimeConfigOwner({ userDataRoot: directories.userDataRoot, watch: false })
   const project = cloudAgentsProjects(config).get(directories.projectRoot)
   await config.dispose()

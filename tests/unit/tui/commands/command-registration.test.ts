@@ -201,7 +201,7 @@ describe("dispatch before the command catalog arrives", () => {
     early.arrive()
     expect(await settling).toBe(false)
     expect(early.ran).toEqual([])
-    expect(early.toasts).toEqual(["The conversation changed. Try the command again."])
+    expect(early.toasts).toEqual(["The view changed. Try the command again."])
   })
 
   it("calls a token unknown only once the catalog is known", async () => {
@@ -217,7 +217,7 @@ describe("dispatch before the command catalog arrives", () => {
 
 const PUBLISHED: readonly BuiltInCommandDescriptor[] = [
   { id: "bg", title: "Background work", description: "Manage background work", aliases: ["tasks"] },
-  { id: "fork", title: "Fork conversation", description: "Fork this chat", aliases: [] },
+  { id: "fork", title: "Fork session", description: "Fork this chat", aliases: [] },
   { id: "papercuts", title: "Papercuts", description: "Drain project papercuts", aliases: [] },
   { id: "learn", title: "Learn", description: "Run the learning review", aliases: [] },
   { id: "unheard-of", title: "Synthetic", description: "Published by a module this client never imported", aliases: [] },

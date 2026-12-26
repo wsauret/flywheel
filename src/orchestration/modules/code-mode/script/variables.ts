@@ -25,7 +25,7 @@ const NAMES = `${VARIABLES_PREFIX}names`
 
 const REASONS = {
   secret: "a variable that holds a recognized secret is never saved",
-  limit: `the saved variables of a chat share a limit of ${MAX_STORE_TOTAL_CHARS} stored characters with store()`,
+  limit: `the saved variables of a session share a limit of ${MAX_STORE_TOTAL_CHARS} stored characters with store()`,
   update: "a Flywheel update changed the script engine, which reset the variables",
   response: "a response from fetch() is never saved, only what a script read from it",
 }

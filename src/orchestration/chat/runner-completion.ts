@@ -91,11 +91,11 @@ export function createChatInvocationCompletion(onCompletion: ((content: AgentToo
       return () => { admitting-- }
     },
     beginAttempt(): void {
-      if (accepted) throw new Error("The one-shot Chat invocation has already completed")
+      if (accepted) throw new Error("The one-shot session has already completed")
     },
     /** Seals the invocation with the final reply. False when input arrived first: the loop takes that input. */
     seal: onCompletion ? (finalReply: string): boolean => {
-      if (accepted) throw new Error("The one-shot Chat invocation has already completed")
+      if (accepted) throw new Error("The one-shot session has already completed")
       if (admitting > 0 || pendingInput()) return false
       accepted = { summary: finalReply }
       return true

@@ -74,7 +74,7 @@ describe("/learn under capability policy", () => {
     // last line: policy is consulted and the review never starts.
     const { outcome, reflects, requests } = await learnWith(["learning"], [])
 
-    expect(outcome).toEqual({ kind: "warning", message: "No active chat session to review" })
+    expect(outcome).toEqual({ kind: "warning", message: "No active session to review" })
     expect(reflects).toBe(0)
     expect(requests.map((request) => request.required)).toContainEqual(["learning"])
   })

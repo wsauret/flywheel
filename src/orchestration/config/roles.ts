@@ -67,7 +67,7 @@ export function parentRoleId(roleId: RoleId): RoleId | undefined {
 }
 
 export const DEFAULT_ROLES = {
-  chat: { id: "chat", label: "Chat", group: "core", order: 0, description: "Replies to you in chat." },
+  chat: { id: "chat", label: "Main agent", group: "core", order: 0, description: "Replies to you in a session." },
   [WORKFLOW_AGENT_ROLE_ID]: { id: WORKFLOW_AGENT_ROLE_ID, label: "Workflow", group: "agents", order: 0, description: "Runs the agents of workflows." },
   reviewer: { id: "reviewer", label: "Reviewer", group: "agents", order: 1, description: "Reviews code and plans as a subagent." },
   "reviewer-quality": { id: "reviewer-quality", label: "Quality", group: "agents", order: 2, description: "Reviews correctness and maintainability." },

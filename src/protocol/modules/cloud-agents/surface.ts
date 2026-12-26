@@ -330,7 +330,7 @@ function buildItems(view: CloudAgentsView, hasScript: boolean): readonly CloudAg
   const build: CloudAgentsAct = { type: "send", mutation: { type: "cloud_agents.build", confirmedAccount: project.account } }
   if (hasScript && image?.failure === undefined) return [action("build", image?.builtAt === undefined ? "Build the image" : "Rebuild the image", build, "primary")]
   return [
-    text("agent", `An agent in this chat ${hasScript ? "reads the log, corrects .agents/setup, and builds again" : "writes .agents/setup, builds the image, and corrects the script when a build fails"}.`, "muted"),
+    text("agent", `An agent in this session ${hasScript ? "reads the log, corrects .agents/setup, and builds again" : "writes .agents/setup, builds the image, and corrects the script when a build fails"}.`, "muted"),
     action("setup-agent", hasScript ? "Let an agent correct it" : "Let an agent write the script", { type: "setup-agent" }, "primary"),
     ...(hasScript ? [action("build", "Build again", build)] : []),
   ]
@@ -393,7 +393,7 @@ function overviewItems(view: CloudAgentsView, state: CloudAgentsSurfaceState, re
     ...(view.ended?.kind === "sign-in" ? [] : endedItems(view, reader)),
     {
       kind: "switch", id: "placement", label: "Run this project's agents on machines", on, working: false,
-      detail: on ? `Subagents and workflow agents that start ${image?.builtAt === undefined ? "after the machine image is ready" : "from now on"} run in your AWS account. Your chat stays here.`
+      detail: on ? `Subagents and workflow agents that start ${image?.builtAt === undefined ? "after the machine image is ready" : "from now on"} run in your AWS account. Your session stays here.`
         : "Subagents and workflow agents that start from now on run on this computer.",
       act: { type: "send", mutation: { type: "cloud_agents.place", agents: on ? "this-computer" : "cloud-machines" } },
     },

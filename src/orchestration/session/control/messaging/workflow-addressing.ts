@@ -125,7 +125,7 @@ export async function workflowAttemptsReached(reader: AsyncEventStateReadSurface
 /** A person's message from the agent view of an attempt that its agent no
  *  longer runs, such as an attempt that a retry replaced while the person
  *  typed. It steers no replacement. */
-export const EARLIER_AGENT_SESSION_REFUSAL = "This is an earlier session of its agent, so it takes no message. Message the agent from its current session."
+export const EARLIER_AGENT_SESSION_REFUSAL = "This is an earlier run of its agent, so it takes no message. Message the agent from its latest run."
 
 function attemptResolution(view: LoadedWorkflowView, attemptId: string): WorkflowTargetResolution | string {
   const agentNodeId = attemptNodeIdOf(attemptId)

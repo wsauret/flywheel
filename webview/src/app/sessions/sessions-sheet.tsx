@@ -30,7 +30,11 @@ export function SessionsSheet() {
       fill
       onClose={client.closeSheet}
       tools={
-        <button class="ghost" title="New chat" aria-label="New chat" aria-busy={client.actions.working(actionKey("new-chat")) || undefined} onClick={() => { client.actions.newSession(); client.closeSheet() }}>
+        <button class="ghost" title="New session" aria-label="New session" aria-busy={client.actions.working(actionKey("new-chat")) || undefined} onClick={() => {
+          // The sheet returns the focus as it closes, so the prompt can take it only after that.
+          client.closeSheet()
+          client.actions.newSession()
+        }}>
           <Icon path={ICONS.plus} />
         </button>
       }
@@ -39,15 +43,15 @@ export function SessionsSheet() {
         <input
           class="sheet-search"
           type="search"
-          placeholder="Search chats"
-          aria-label="Search chats"
+          placeholder="Search sessions"
+          aria-label="Search sessions"
           value={filter()}
           onInput={(event) => setFilter(event.currentTarget.value)}
           data-autofocus={searchFirst ? true : undefined}
         />
         <ModuleCounts />
       </div>
-      <div role="listbox" aria-label="Chats" tabIndex={-1} data-autofocus={searchFirst ? undefined : true}>
+      <div role="listbox" aria-label="Session list" tabIndex={-1} data-autofocus={searchFirst ? undefined : true}>
         <SessionList
           sessions={client.state().sessions}
           needsYou={client.state().needsYou}
