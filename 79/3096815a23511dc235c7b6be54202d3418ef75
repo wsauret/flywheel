@@ -1,0 +1,30 @@
+scripts/website/devtools.ts
+  h_4b47e9e4a8b456 1-100
+scripts/website/editor-scene.ts
+  h_4b47e9e4a8b456 1-159
+scripts/website/record.ts
+  h_4b47e9e4a8b456 4,6,23-27,30-31,43,51-52,56,64
+scripts/website/scripted-provider.ts
+  h_4b47e9e4a8b456 25-26,60-61
+scripts/website/shop-story.ts
+  h_4b47e9e4a8b456 74
+scripts/website/staged-client.ts
+  h_4b47e9e4a8b456 1-42
+scripts/website/still-scenes.ts
+  h_4b47e9e4a8b456 8-9,154-155,157-158,179
+vscode/README.md
+  h_4b47e9e4a8b456 3,5,7,9,11-13,15,17,19,21,23-28,30,32,34,36,38,40,42,44,46,48,50,52,54,56,58,60,62-63,65,67,71,73,75,77,79
+website/README.md
+  h_4b47e9e4a8b456 56,66-69
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "793096815a23511dc235c7b6be54202d3418ef75",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
