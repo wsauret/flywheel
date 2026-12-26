@@ -107,7 +107,7 @@ export function createMockChatRunner(sessionId: string): ChatRunner {
     continueSavedWork: async () => {},
     adoptHeldInput: async () => {},
     prepareForShutdown: () => {},
-    terminateBackgroundWork: () => {},
+    terminateBackgroundWork: () => false,
     seedDisplayBlocks: () => {},
   }
 }

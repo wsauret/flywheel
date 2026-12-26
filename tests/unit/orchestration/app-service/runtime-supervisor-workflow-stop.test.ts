@@ -254,7 +254,7 @@ describe("a person's Stop of a workflow child", () => {
     })
     facts.dispose()
 
-    await composition.supervisor.terminateBackgroundWork(parentId, "command-call")
+    await expect(composition.supervisor.terminateBackgroundWork(parentId, "command-call")).rejects.toThrow("no running work to stop")
 
     expect(reads).toEqual([])
     expect(callResults(ctx, parentId, "command-call")).toEqual([])

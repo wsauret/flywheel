@@ -62,6 +62,19 @@ it("shows the control and the processor wait that the session's current status n
   expect(rowWaitsForProcessor(row, { id: "held", status: "completed" })).toBe(false)
 })
 
+it("shows the reason of a refused Stop", async () => {
+  const refused = "Flywheel found no running work to stop here. It may have ended already."
+  const { controls, toasts } = harness({
+    ...statusView("idle"),
+    activeBackgroundCommands: [{ id: "bash-1", description: "bun run build", toolUseId: "managed", startedAtMs: 0 }],
+  }, () => ({ ok: false, error: refused }))
+
+  controls("parent").onStop("managed")
+  await new Promise<void>((resolve) => setTimeout(resolve, 0))
+
+  expect(toasts).toEqual([{ message: refused, variant: "error" }])
+})
+
 it("cancels a child only after the person confirms it, and shows a refused Cancel", async () => {
   const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 0))
   const { controls, dispatched, toasts, questions } = harness(statusView("idle"), () => ({ ok: false, error: "This child completed; there is nothing to cancel." }))

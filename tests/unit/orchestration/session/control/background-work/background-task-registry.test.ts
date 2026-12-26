@@ -47,7 +47,7 @@ describe("createBackgroundWorkRegistry (chat)", () => {
     expect(registry.assertHandoffReady()).toBeNull();
     changes.length = 0;
     expect(registry.terminate(toolUseId)).toBe(true);
-    expect(registry.terminate(toolUseId)).toBe(false);
+    expect(registry.terminate(toolUseId)).toBe(true);
     expect(registry.activeBackgroundCommands()).toMatchObject([{ toolUseId }]);
     person.resolve({ status: "failed", content: "private", exit: { signal: "SIGTERM" } });
     await person.promise;
@@ -226,12 +226,13 @@ describe("createBackgroundWorkRegistry (chat)", () => {
 
     expect(registry.activeBackgroundCommands().map((command) => command.toolUseId)).toEqual(["toolu_live"]);
     expect(registry.terminate("toolu_live")).toBe(true);
-    expect(registry.terminate("toolu_live")).toBe(false);
+    expect(registry.terminate("toolu_live")).toBe(true);
     expect(registry.activeBackgroundCommands().map((command) => command.toolUseId)).toEqual(["toolu_live"]);
 
     done.resolve({ status: "failed", content: "stopped" });
     unowned.resolve({ status: "completed", content: "done" });
     await Promise.all([done.promise, unowned.promise]);
+    expect(registry.terminate("toolu_live")).toBe(false);
     expect(registry.activeBackgroundCommands()).toEqual([]);
     expect(changes.at(-1)).toEqual([]);
   });

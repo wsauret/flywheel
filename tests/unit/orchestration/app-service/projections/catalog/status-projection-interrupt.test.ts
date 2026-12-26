@@ -56,7 +56,7 @@ test("a workflow agent's status reads interrupted from its cut, while the store 
     member: {
       workflowId: "workflow", modules: async () => undefined, backgroundTasks: createBackgroundWorkRegistry({ kind: "workflow", enqueueNotification: () => {} }),
       compact: async () => false, interrupt: async () => true, get savingInterrupt() { return saving },
-      releaseForegroundBash: () => false, transferForegroundForReplacement: async () => {}, terminateBackgroundWork() {},
+      releaseForegroundBash: () => false, transferForegroundForReplacement: async () => {}, terminateBackgroundWork: () => false,
     },
   })
   const agent = entry({ runnerState: "streaming", streamPhase: "generating", activityStartedAt: 100 })

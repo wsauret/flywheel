@@ -249,7 +249,7 @@ export function mockRunner(sessionId: string, overrides: Partial<ChatRunner> = {
     abort: () => {},
     applyProjectionEvent: () => {},
     interrupt: () => false,
-    terminateBackgroundWork: () => {},
+    terminateBackgroundWork: () => false,
     dispose: async () => { disposed += 1 },
     send: async () => "accepted",
     deliverHeldMessage: async () => ({ status: "held", reason: "no_reader" }), messageState: async () => "at_rest",

@@ -629,7 +629,7 @@ export function createWorkerCallback(
         get interruptedAt() { return agentInput.cut && isVisibleTurnEnd(interruptedTurnEnd(agentInput.cut.by)) ? agentInput.cut.timestamp : undefined },
         releaseForegroundBash: (id) => foregroundBashHold.release(id),
         transferForegroundForReplacement: () => foregroundBashHold.transferForReplacement(),
-        terminateBackgroundWork: (id) => { background.tasks.terminate(id) },
+        terminateBackgroundWork: (id) => background.tasks.terminate(id),
       },
       state: async () => opts.agentInputs.stateOf(attempt.id),
       withInputAdmission: privateInputs.withInputAdmission,

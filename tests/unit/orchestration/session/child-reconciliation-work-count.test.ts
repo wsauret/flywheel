@@ -59,7 +59,7 @@ describe("child reconciliation work", () => {
       const registry = createBackgroundWorkRegistry({ kind: "workflow", enqueueNotification: async () => { offers += 1; await new Promise<void>(() => {}) } })
       const unregister = registerLiveSessionControl(counter.reader, {
         sessionId: parentSessionId, state: async () => "running", deliver: async () => ({ status: "delivered", startsTurn: false }),
-        ...(parentKind === "chat" ? { backgroundTasks: registry } : { member: { workflowId: `parent-workflow-${children}`, backgroundTasks: registry, modules: async () => undefined, compact: async () => false, interrupt: async () => false, releaseForegroundBash: () => false, transferForegroundForReplacement: async () => {}, terminateBackgroundWork: () => {} } }),
+        ...(parentKind === "chat" ? { backgroundTasks: registry } : { member: { workflowId: `parent-workflow-${children}`, backgroundTasks: registry, modules: async () => undefined, compact: async () => false, interrupt: async () => false, releaseForegroundBash: () => false, transferForegroundForReplacement: async () => {}, terminateBackgroundWork: () => false } }),
         notify: async (notification) => { offers += 1; await counter.reader.aggregateSeq(`session:${parentSessionId}`); await writer.putInFlight(parentSessionId, "chat.queued_background_notification", notification.key ?? "notice", { conversationId: "conversation", text: notification.text }); writes += 1; return true },
       })
       const input = { parentSessionId, reader: counter.reader, projectionReader: counter.reader, writer, projectRoot, deliverNotification: async () => { callbacks += 1; return false } }

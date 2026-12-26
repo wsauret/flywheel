@@ -247,6 +247,7 @@ export function createChildExecution(options: {
       parentToolCallId: toolUseId,
       modules: async () => modules ?? firstAssembly.promise,
       backgroundTasks: childBackground.owner.tasks,
+      terminateBackgroundWork: (id) => childBackground.owner.tasks.terminate(id),
       stop: (by) => {
         if (by === "deletion") deleting = true;
         runEnd.stop(by === "agent" ? "agent" : "user");

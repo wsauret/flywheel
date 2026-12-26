@@ -22,7 +22,7 @@ export function registerTestChildRun(store: AsyncEventStateReadSurface, run: {
     sessionId,
     state: async () => "running",
     ...(settled ? { settled } : {}),
-    child: { ...binding, modules: async () => undefined, backgroundTasks: createBackgroundWorkRegistry({ kind: "workflow", enqueueNotification: () => {} }), stop: stop ?? (() => {}), interrupt: async (by) => { await interrupt?.(by); return true }, progress: () => ({ toolUses: 0, totalTokens: 0, startedAtMs: 0 }) },
+    child: { ...binding, modules: async () => undefined, backgroundTasks: createBackgroundWorkRegistry({ kind: "workflow", enqueueNotification: () => {} }), terminateBackgroundWork: () => false, stop: stop ?? (() => {}), interrupt: async (by) => { await interrupt?.(by); return true }, progress: () => ({ toolUses: 0, totalTokens: 0, startedAtMs: 0 }) },
     deliver: async () => ({ status: "refused", reason: "settled" }),
     notify: async () => false,
   })

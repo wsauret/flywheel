@@ -192,10 +192,10 @@ describe("subagent completion delivery", () => {
         deliver: async () => ({ status: "delivered", startsTurn: false }),
         ...(parent === "subagent" ? { child: {
           runId: "parent-run", parentSessionId: "root", parentConversationId: "root-conversation", parentToolCallId: "parent-call",
-          backgroundTasks: registry, modules: async () => undefined, stop: () => {}, interrupt: async () => true,
+          backgroundTasks: registry, modules: async () => undefined, terminateBackgroundWork: () => false, stop: () => {}, interrupt: async () => true,
           progress: () => ({ toolUses: 0, totalTokens: 0, startedAtMs: 0 }),
         } } : { member: {
-          workflowId: "workflow", backgroundTasks: registry, modules: async () => undefined, compact: async () => false, interrupt: async () => false, releaseForegroundBash: () => false, transferForegroundForReplacement: async () => {}, terminateBackgroundWork: () => {},
+          workflowId: "workflow", backgroundTasks: registry, modules: async () => undefined, compact: async () => false, interrupt: async () => false, releaseForegroundBash: () => false, transferForegroundForReplacement: async () => {}, terminateBackgroundWork: () => false,
         } }),
         notify: async () => { throw new Error("completion bypassed the live registry") },
       })

@@ -103,7 +103,9 @@ export interface ChatRunner extends Runner, PooledRunner {
    *  `by` over the cut and shows it as `interrupt` does. Resolves once the
    *  record is durable, or at once with why it recorded nothing. */
   interruptExitCut(by: ControlInterruption): Promise<ExitCutInterrupt>
-  terminateBackgroundWork(toolUseId: string): void
+  /** A person's Stop of one background task of this chat. False when the
+   *  chat holds nothing that it can stop under that call. */
+  terminateBackgroundWork(toolUseId: string): boolean
   releaseForegroundBash(toolUseId: string): boolean
   /** A planned replacement's move of every held foreground command, a
    *  child's included, to the background before its cut interrupts the

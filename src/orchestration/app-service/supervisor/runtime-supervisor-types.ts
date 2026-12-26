@@ -220,6 +220,9 @@ export interface RuntimeSupervisor {
   /** Continues a chat's interrupted or unexpectedly exited turn with no new message. */
   resumeChat(sessionId: string): Promise<ResumeChatOutcome>
   releaseForegroundBash(sessionId: string, toolUseId: string): boolean
+  /** A person's Stop of the background work of one tool call of a chat, a
+   *  subagent, or a workflow agent. Resolves once a stop of it is under way,
+   *  and rejects with the reason when nothing took the Stop. */
   terminateBackgroundWork(sessionId: string, toolUseId: string): Promise<void>
   answerQuestion(sessionId: string, toolUseId: string, answers: AgentInputAnswers): Promise<QuestionSettlementOutcome>
   cancelQuestion(sessionId: string, toolUseId: string): Promise<QuestionSettlementOutcome>

@@ -723,8 +723,7 @@ export function createSessionRuntimeActor(sessionId: string, ctx: SessionRuntime
       case "question.answer":
         return settleQuestion(command)
       case "background.terminate":
-        ctx.sessionStore.activeRunner(sessionId)?.terminateBackgroundWork(command.toolUseId)
-        return ready(true)
+        return ready(ctx.sessionStore.activeRunner(sessionId)?.terminateBackgroundWork(command.toolUseId) ?? false)
       case "question.cancel":
         return settleQuestion(command)
       case "chat.compact":

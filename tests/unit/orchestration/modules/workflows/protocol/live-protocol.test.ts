@@ -485,7 +485,7 @@ describe("workflow live protocol projection", () => {
       member: {
         workflowId: "wf", modules: async () => undefined, backgroundTasks: createBackgroundWorkRegistry({ kind: "workflow", enqueueNotification: () => {} }),
         compact: async () => false, interrupt: async () => true, get interruptedAt() { return interruptedAt },
-        releaseForegroundBash: () => false, transferForegroundForReplacement: async () => {}, terminateBackgroundWork() {},
+        releaseForegroundBash: () => false, transferForegroundForReplacement: async () => {}, terminateBackgroundWork: () => false,
       },
     })
     let storeChanged: (changed: ReadonlySet<string> | undefined) => void = () => {}

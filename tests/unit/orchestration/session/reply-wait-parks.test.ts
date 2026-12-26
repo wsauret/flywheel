@@ -17,7 +17,7 @@ function registerMember(reader: AsyncEventStateReadSurface, sessionId: string, w
     sessionId, state: async () => "interrupted",
     member: {
       workflowId, modules: async () => undefined, backgroundTasks: createBackgroundWorkRegistry({ kind: "workflow", enqueueNotification: () => {} }),
-      compact: async () => false, interrupt: async () => false, releaseForegroundBash: () => false, transferForegroundForReplacement: async () => {}, terminateBackgroundWork: () => {},
+      compact: async () => false, interrupt: async () => false, releaseForegroundBash: () => false, transferForegroundForReplacement: async () => {}, terminateBackgroundWork: () => false,
     },
     deliver: async (_input, decide) => decide("interrupted"),
     notify: async () => false,

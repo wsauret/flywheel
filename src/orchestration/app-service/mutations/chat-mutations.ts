@@ -86,8 +86,8 @@ export async function handleChatMutation(mutation: ChatMutation, deps: ChatMutat
       case "question.answer":
         return questionResult(mutation.sessionId, await deps.supervisor.answerQuestion(mutation.sessionId, mutation.toolUseId, mutation.answers))
       case "background.terminate":
-        // Stop is idempotent: a task that already settled is exactly what the
-        // caller asked for, so this mutation cannot fail.
+        // Rejects when nothing took the Stop, so an ok always means that the
+        // work is stopping.
         await deps.supervisor.terminateBackgroundWork(mutation.sessionId, mutation.toolUseId)
         return { ok: true, sessionId: mutation.sessionId }
       case "question.cancel":

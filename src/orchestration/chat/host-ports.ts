@@ -101,7 +101,7 @@ export interface ChatPorts {
    *  stored yet (`ChatRunner.savingPersonInterrupt`). */
   readonly savingPersonInterrupt: Promise<void> | undefined
   terminateBackgroundWorks(): Promise<void>
-  terminateBackgroundWork(toolUseId: string): void
+  terminateBackgroundWork(toolUseId: string): boolean
   releaseForegroundBash(toolUseId: string): boolean
   transferForegroundForReplacement(): Promise<void>
   adoptHandedOver(): Promise<void>

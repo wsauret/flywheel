@@ -25,6 +25,9 @@ interface LiveChildRun {
   /** Waits for this live run's host, or returns nothing if the run ends before assembly. */
   modules(): Promise<ModuleRuntimes | undefined>
   readonly backgroundTasks: BackgroundWorkTracking
+  /** A person's Stop of one background command or script of this run. False
+   *  when the run holds nothing that it can stop under that call. */
+  terminateBackgroundWork(toolUseId: string): boolean
   /** Ends the run as a Stop: a person's Stop settles it as `stopped`, and
    *  its parent agent's Stop as `cancelled`. A `deletion` ends it for a
    *  delete, which returns the unread messages of every sender but the
@@ -73,7 +76,9 @@ export interface LiveSessionControl {
     readonly interruptedAt?: number | undefined
     releaseForegroundBash(toolUseId: string): boolean
     transferForegroundForReplacement(): Promise<void>
-    terminateBackgroundWork(toolUseId: string): void
+    /** A person's Stop of one background command or script of this agent.
+     *  False when the agent holds nothing that it can stop under that call. */
+    terminateBackgroundWork(toolUseId: string): boolean
   }
   readonly settled?: Promise<void>
   /** Releases only the terminal workflow revision that parent reconciliation made durable. */

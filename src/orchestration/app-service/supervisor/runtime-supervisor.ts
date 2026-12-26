@@ -314,26 +314,29 @@ export function createRuntimeSupervisor(deps: RuntimeSupervisorDeps): RuntimeSup
       ?? deps.sessionStore.activeRunner(sessionId)?.releaseForegroundBash(toolUseId)
       ?? false
   }
-  /** A person's Stop of one background call of a chat. A call that
+  /** A person's Stop of one background call of a session. A call that
    *  launched a child stops through the child's durable binding, and the
    *  child kind's installed owner settles it, so no runner has to hold the
    *  call: the Stop works for every launch origin and after the chat's runner
    *  restarted or ended. It runs outside the chat's mailbox, so a Stop never
    *  waits for the chat's running turn. A command a planned
-   *  replacement handed over stops through the keeper; other work, and a
-   *  child whose kind no module stops this way, through the runner. */
+   *  replacement handed over stops through the keeper. Other work stops in
+   *  the registry of the live run that owns it: a subagent's or a workflow
+   *  agent's through its live control, because neither has a chat actor, and a
+   *  chat's through its runner. */
   async function terminateBackgroundWork(sessionId: string, toolUseId: string): Promise<void> {
     if (deps.keeper.terminate(sessionId, toolUseId)) return
     const settle = await deps.sessionStops(sessionId, toolUseId)
-    log.info("background stop routed", { sessionId, route: settle ? "child-binding" : "runner" })
+    const control = liveSessionControl(reader, sessionId)
+    const agent = control?.child ?? control?.member
+    log.info("background stop routed", { sessionId, route: settle ? "child-binding" : agent ? "live-agent" : "runner" })
     if (settle) {
       const answer = await settle()
       if (!answer.ok) throw new Error(answer.error)
-    } else {
-      const member = liveSessionControl(reader, sessionId)?.member
-      if (member) member.terminateBackgroundWork(toolUseId)
-      else await ensureActor(sessionId).dispatch({ kind: "background.terminate", toolUseId })
+      return
     }
+    const stopping = agent ? agent.terminateBackgroundWork(toolUseId) : await ensureActor(sessionId).dispatch({ kind: "background.terminate", toolUseId })
+    if (!stopping) throw new Error("Flywheel found no running work to stop here. It may have ended already.")
   }
   /** An answer or a skip continues the chat's turn, so it activates a
    *  paused chat as a message and a Resume do (PI-INTERACTION-185). */

@@ -26,19 +26,14 @@ export function createSessionProcessControls(deps: SessionProcessControlDeps): (
       },
       onStop: (toolUseId) => {
         if (!toolProcess(status(), toolUseId).managed) return
-        void terminateBackgroundCommand(deps, sessionId, toolUseId)
+        void terminateBackgroundWork(deps, sessionId, toolUseId)
       },
       // A child's Cancel ends the parent's tool call it answers: the parent is
       // this transcript's session, and the call is the card's. A Cancel is
-      // final, so it waits for the person's confirmation, and a refusal
-      // shows the runtime's reason.
+      // final, so it waits for the person's confirmation.
       onStopChild: (toolUseId, name) => {
         void deps.confirmCancel(name)
-          .then(async (confirmed) => {
-            if (!confirmed) return
-            const result = await deps.appService.dispatch({ type: "background.terminate", sessionId, toolUseId })
-            if (!result.ok) deps.showToast({ message: result.error, variant: "error" })
-          })
+          .then((confirmed) => confirmed ? terminateBackgroundWork(deps, sessionId, toolUseId) : undefined)
           .catch((cause: unknown) => deps.showToast({ message: errorMessage(cause), variant: "error" }))
       },
     }
@@ -46,12 +41,12 @@ export function createSessionProcessControls(deps: SessionProcessControlDeps): (
 }
 
 /** Never throws: the inline transcript stop affordance fire-and-forgets
- *  this. Stop is idempotent (a settled task is a no-op), so the only failure
- *  mode is a transport error; the stop affordance disappearing is the
- *  success feedback. */
-async function terminateBackgroundCommand(deps: SessionProcessControlDeps, sessionId: string, toolUseId: string): Promise<void> {
+ *  this. A refusal shows the runtime's reason, and the stop affordance
+ *  disappearing is the success feedback. */
+async function terminateBackgroundWork(deps: SessionProcessControlDeps, sessionId: string, toolUseId: string): Promise<void> {
   try {
-    await deps.appService.dispatch({ type: "background.terminate", sessionId, toolUseId })
+    const result = await deps.appService.dispatch({ type: "background.terminate", sessionId, toolUseId })
+    if (!result.ok) deps.showToast({ message: result.error, variant: "error" })
   } catch (err) {
     deps.showToast({ message: errorMessage(err), variant: "error" })
   }

@@ -169,7 +169,7 @@ function registerChild(reader: AsyncEventStateReadSurface, backgroundTasks: Retu
     sessionId: "child", state,
     child: {
       runId: "child-run", parentSessionId: "root", parentConversationId: "conversation-root", parentToolCallId: "subagent-tool",
-      modules: async () => undefined, backgroundTasks, stop: () => {}, interrupt: async () => false,
+      modules: async () => undefined, backgroundTasks, terminateBackgroundWork: () => false, stop: () => {}, interrupt: async () => false,
       progress: () => ({ toolUses: 0, totalTokens: 0, startedAtMs: 0 }),
     },
     deliver: async () => ({ status: "refused", reason: "settled" }),

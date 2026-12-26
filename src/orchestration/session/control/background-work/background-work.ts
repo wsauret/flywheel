@@ -194,9 +194,10 @@ interface TaskLifecycle extends BackgroundWorkProgress {
    *  here on registers what it is given and terminates it at once, so a task
    *  that arrives while its host closes cannot outlive that host. Idempotent. */
   stopAdmission(): void;
-  /** Terminates the background task associated with a tool use. Returns true
-   *  only when this call requested a new kill; false means the task is unknown,
-   *  settled, or already stopping. */
+  /** A person's Stop of the background task of a tool use. True when a stop of
+   *  the task is under way, which this call or an earlier one began; false when
+   *  nothing here can stop it, because it is unknown, settled, or has no kill
+   *  control. */
   terminate(toolUseId: string): boolean;
   terminateProcess(processId: string, source: BackgroundKillSource): StopDecision;
   /** Drops the observer of one live task, and its process record, without
@@ -643,7 +644,7 @@ export function createBackgroundWorkRegistry(opts: RegistryOptions): BackgroundW
 
   function terminate(toolUseId: string): boolean {
     const entry = activeByToolUse.get(toolUseId);
-    return entry !== undefined && requestStop(entry, "user", true) === "requested";
+    return entry !== undefined && requestStop(entry, "user", true) !== "refused";
   }
 
   function terminateProcess(processId: string, source: BackgroundKillSource): StopDecision {

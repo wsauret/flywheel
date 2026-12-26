@@ -289,7 +289,7 @@ export function createChatSession(callbacks: ChatCallbacks, deps: ChatSessionDep
       return controls.interrupt()
     }),
     resume: (options) => inSession(() => controls.resume(options)),
-    terminateBackgroundWork: (toolUseId) => inSession(() => { lifecycle.terminateBackgroundWork(toolUseId) }),
+    terminateBackgroundWork: (toolUseId) => inSession(() => lifecycle.terminateBackgroundWork(toolUseId)),
     releaseForegroundBash: (toolUseId) => inSession(() => lifecycle.releaseForegroundBash(toolUseId)),
     transferForegroundForReplacement: () => inSession(() => lifecycle.transferForegroundForReplacement()),
     adoptHandedOver: () => inSession(() => lifecycle.adoptHandedOver()),

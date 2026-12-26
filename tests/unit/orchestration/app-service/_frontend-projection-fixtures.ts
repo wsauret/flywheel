@@ -140,7 +140,7 @@ export function chatRunner(sessionId: string): ChatRunner {
     hold: async () => NO_MODULE_RUNTIMES,
     capabilities: async () => () => true,
     promptSections: async () => [],
-    terminateBackgroundWork: () => {},
+    terminateBackgroundWork: () => false,
     releaseForegroundBash: () => false,
     transferForegroundForReplacement: async () => {},
     adoptHandedOver: async () => {},

@@ -25,7 +25,7 @@ function createMockChatRunner(sessionId: string): ChatRunner & { calls: string[]
     abort: () => { calls.push("abort") },
     interrupt: () => false,
     resume: () => { calls.push("resume"); return true },
-    terminateBackgroundWork: (toolUseId: string) => { calls.push(`terminate:${toolUseId}`) },
+    terminateBackgroundWork: (toolUseId: string) => { calls.push(`terminate:${toolUseId}`); return true },
     releaseForegroundBash: () => false,
     transferForegroundForReplacement: async () => {},
     adoptHandedOver: async () => {},

@@ -85,13 +85,13 @@ describe("RuntimeSupervisor question settlement, compaction, and recall", () => 
     let interrupted = 0
     const supervisor = supervisorWithRunner(ctx, async (deps) => mockRunner(deps.sessionId, {
       interrupt: () => { interrupted += 1; return true },
-      terminateBackgroundWork: (toolUseId) => { terminated.push(toolUseId) },
+      terminateBackgroundWork: (toolUseId) => { terminated.push(toolUseId); return toolUseId === "tool_live" },
     }))
     const sessionId = await supervisor.openSessionRuntime()
 
-    await supervisor.terminateBackgroundWork(sessionId, "tool_live")
+    await expect(supervisor.terminateBackgroundWork(sessionId, "tool_live")).rejects.toThrow("no running work to stop")
     await expect(supervisor.sendChat(sessionId, "hi")).resolves.toEqual({ ok: true })
-    await supervisor.terminateBackgroundWork(sessionId, "tool_wrong")
+    await expect(supervisor.terminateBackgroundWork(sessionId, "tool_wrong")).rejects.toThrow("no running work to stop")
     await supervisor.terminateBackgroundWork(sessionId, "tool_live")
     expect(terminated).toEqual(["tool_wrong", "tool_live"])
     expect(interrupted).toBe(0)
@@ -101,7 +101,7 @@ describe("RuntimeSupervisor question settlement, compaction, and recall", () => 
     const terminated: string[] = []
     const supervisor = createRuntimeSupervisor({
       ...supervisorBaseDeps(ctx, ctx.sessionStore, { createRunner: async (deps) => mockRunner(deps.sessionId, {
-        terminateBackgroundWork: (id) => { terminated.push(id) },
+        terminateBackgroundWork: (id) => { terminated.push(id); return true },
       }) }),
       sessionStops: async () => async () => ({ ok: false, error: "Cancellation was not confirmed." }),
     })
