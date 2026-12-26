@@ -461,7 +461,7 @@ describe("ToolRunBlock", () => {
     const frame = await renderToolRun(run, 1)
     expect(frame.trimEnd().split("\n").map(line => line.trim())).toEqual([
       "• Used 3 tools (1 failed) ▾",
-      "└ Load Skill implementation, typescript-bun, missing-skill ▾",
+      "└ Load Skill implementation, typescript-bun, missing-skill (1 failed) ▾",
       "implementation", "typescript-bun", "missing-skill Skill not found",
     ])
   })

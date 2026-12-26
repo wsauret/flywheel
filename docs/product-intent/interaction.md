@@ -164,7 +164,7 @@ On every client, consecutive reads, listings, searches, agent shell commands, be
 
 ## PI-INTERACTION-224: A failed call joins its tool group
 
-On every client, a call that fails without changing a file or starting a child joins the tool group around it, and the heading counts it as failed. This covers edits, writes, handoffs, questions, and subagent or workflow launches. Its row names the tool, its subject and the reason. In the terminal, the closed row of a refused launch takes one line, and opening it shows the whole reason.
+On every client, a call that fails without changing a file or starting a child joins the tool group around it, and the heading counts it as failed. This covers edits, writes, handoffs, questions, and subagent or workflow launches. Each of these failures has its own row, which names the tool, its subject and the reason. In the terminal, the closed row of a refused launch takes one line, and opening it shows the whole reason.
 
 ## PI-INTERACTION-238: A search that finds nothing is not a failure
 
@@ -176,7 +176,7 @@ On every client, a group's heading opens or closes the group. A group starts ope
 
 ## PI-INTERACTION-254: Repeated calls share one line
 
-On every client, consecutive reads of the same kind share one line. Consecutive calls of one other tool share one line when two read the same or begin with the same words, or when four or more follow each other. The line states their count and what their rows share, counts up in place as calls arrive, and opens to the single calls. A failed call keeps its own row.
+On every client, consecutive reads of the same kind share one line. Consecutive calls of one other tool share one line when two read the same or begin with the same words, or when four or more follow each other. The line states their count and what their rows share, counts up in place as calls arrive, and opens to the single calls. A failed read, command or other routine call stays in its line, and the line states how many failed.
 
 ## PI-INTERACTION-201: Tool rows stay compact
 

@@ -80,7 +80,61 @@ test("an opened call keeps its body when its line forms, and a line restores and
   } finally { mounted.dispose() }
 })
 
-test("a failure in the middle of a line gets its own row and leaves the calls on both sides counted", () => {
+const failed = (call: FrontendToolEntry): FrontendToolEntry => ({ ...call, status: "error", errorMessage: "No such table" })
+const detached = (call: FrontendToolEntry): FrontendToolEntry => ({ ...call, background: true })
+const failures = (mounted: ReturnType<typeof mountToolGroup>) => mounted.elements().filter(node => node.properties.class === "line-failures").map(node => node.textContent)
+
+test("scattered failures stay in one closed line, which states how many failed and no reason", () => {
+  const measure = (index: number) => query(index, { presentation: { name: "Bash", summary: "Measure one folder", detail: `du -sk ${index}` } })
+  const calls = Array.from({ length: 390 }, (_, index) => index % 13 === 7 ? { ...measure(index), exitCode: 1 } : index === 100 ? failed(measure(index)) : measure(index))
+  const mounted = mountToolGroup(calls)
+  try {
+    assert.deepEqual(childButtons(mounted).map(node => node.textContent), ["▸BashMeasure one folder×390(31 failed)"])
+    assert.doesNotMatch(mounted.text(), /No such table|exit 1/)
+    toggleChild(mounted)
+    const rows = childButtons(mounted).map(node => node.textContent)
+    assert.equal(rows.length, 391)
+    assert.deepEqual(rows.slice(7, 10), ["▸BashMeasure one folder", "▸BashMeasure one folderexit 1", "▸BashMeasure one folder"])
+    assert.equal(mounted.text().match(/No such table/g)?.length, 1)
+  } finally { mounted.dispose() }
+})
+
+test("a call that fails changes only the text of its line, closed or open", () => {
+  const calls = (settling: FrontendToolEntry) => [query(0), query(1), settling, query(3)]
+  const mounted = mountToolGroup(calls(query(2, { status: "pending" })))
+  try {
+    const [button] = childButtons(mounted)
+    assert.equal(mounted.liveMarkers(), 2)
+    mounted.publish({ blocks: calls(failed(query(2))) })
+    assert.deepEqual(childButtons(mounted), [button])
+    assert.equal(mounted.liveMarkers(), 0)
+    assert.deepEqual(failures(mounted), ["(1 failed)"])
+    assert.doesNotMatch(mounted.text(), /No such table/)
+    mounted.publish({ blocks: calls(query(2, { status: "pending" })) })
+    assert.deepEqual(failures(mounted), [])
+    toggleChild(mounted)
+    toggleChild(mounted, 2)
+    const rows = childButtons(mounted)
+    const body = mounted.elements().find(node => node.properties.class === "tool-body")
+    assert.ok(body)
+    mounted.publish({ blocks: calls(failed(query(2))) })
+    assert.deepEqual(childButtons(mounted), rows)
+    assert.deepEqual(rows.map(node => node.properties["aria-expanded"]), [true, false, true, false, false])
+    assert.ok(mounted.elements().includes(body))
+    assert.match(mounted.text(), /×4.*\(1 failed\).*No such table/)
+  } finally { mounted.dispose() }
+})
+
+test("a closed line of reads states how many failed above each reason", () => {
+  const read = (id: string) => query(0, { id, name: "read", action: "file_read", presentation: { name: "Read", detail: `${id}.ts` } })
+  const mounted = mountToolGroup([read("a"), failed(read("b")), read("c")])
+  try {
+    assert.deepEqual(childButtons(mounted).map(node => node.textContent), ["▸Reada.ts, b.ts, c.ts(1 failed)"])
+    assert.match(mounted.text(), /b\.ts: No such table/)
+  } finally { mounted.dispose() }
+})
+
+test("a call in the middle of a line that goes to the background gets its own row and leaves the calls on both sides counted", () => {
   const calls = [query(0), query(1), query(2, { status: "pending" }), query(3), query(4)]
   const mounted = mountToolGroup(calls)
   try {
@@ -89,11 +143,10 @@ test("a failure in the middle of a line gets its own row and leaves the calls on
     assert.deepEqual(counts(), ["×5"])
     assert.equal(mounted.liveMarkers(), 2)
     toggleChild(mounted)
-    mounted.publish({ blocks: [query(0), query(1), { ...query(2), status: "error", errorMessage: "No such table" }, query(3), query(4)] })
+    mounted.publish({ blocks: [query(0), query(1), detached(query(2)), query(3), query(4)] })
     assert.deepEqual(counts(), ["×2", "×2"])
     assert.equal(childButtons(mounted)[0], button)
     assert.deepEqual(childButtons(mounted).map(node => node.properties["aria-expanded"]), [true, false, false, false, true, false, false], "both parts of the opened line stay open")
-    assert.match(mounted.text(), /Ran 5 commands \(1 failed\).*×2.*No such table.*×2/)
   } finally { mounted.dispose() }
 })
 
@@ -204,7 +257,6 @@ const INTRO = { kind: "text", id: "intro", content: "Intro", timestamp: 0 } as c
 const step = (id: string, extra: Partial<RunningEntry> = {}) => query(0, { id, presentation: { name: "Bash", detail: `${id} step` }, ...extra })
 const script = step("script", { name: "code", status: "pending" })
 const calls = ["alpha", "beta", "gamma"].map(id => step(id))
-const failed = (call: FrontendToolEntry): FrontendToolEntry => ({ ...call, status: "error", errorMessage: "No such table" })
 /** A fourth unlike call, which folds the three calls into a line. */
 const FOLDED = [INTRO, script, ...calls, step("delta", { status: "pending" })]
 
@@ -221,7 +273,7 @@ test("a line that forms around an opened call puts its heading above the calls t
     layOut(["alpha", "beta", "gamma", "delta"])
     mounted.mutate()
     assert.equal(viewport.scrollTop, 523, "the first call's own row, and every call after it, keeps its place on screen")
-    mounted.publish({ blocks: [...FOLDED.slice(0, -1), failed(step("delta"))] })
+    mounted.publish({ blocks: [...FOLDED.slice(0, -1), detached(step("delta"))] })
     assert.doesNotMatch(mounted.text(), /\+3 more/)
     assert.deepEqual(["beta", "gamma"].map(call), rows)
     layOut(["alpha", "beta", "gamma", "delta"])
@@ -257,7 +309,7 @@ test("a line that dissolves around an opened call gives its heading's place back
     const body = mounted.elements().find(node => node.properties.class === "tool-body")
     layOut(["query-0", "query-1"], { "query-0": 300 })
     scroll()
-    mounted.publish({ blocks: [INTRO, query(0), failed(query(1))] })
+    mounted.publish({ blocks: [INTRO, query(0), detached(query(1))] })
     assert.doesNotMatch(mounted.text(), /×2/)
     assert.ok(body && call("query-0").children.includes(body), "the output stays mounted")
     layOut(["query-0", "query-1"], { "query-0": 300 })
@@ -290,25 +342,28 @@ test("a call that gets its own row leaves an opened output above it where the re
   try {
     layOut(ids, { "query-0": 100 })
     read()
-    mounted.publish({ blocks: [INTRO, ...repeated.map((call, index) => index === 2 ? failed(call) : call)] })
-    assert.match(mounted.text(), /×2.*No such table.*×2/)
+    mounted.publish({ blocks: [INTRO, ...repeated.map((call, index) => index === 2 ? detached(call) : call)] })
+    assert.match(mounted.text(), /×2.*×2/)
     layOut(ids, { "query-0": 100 })
     mounted.mutate()
     assert.equal(viewport.scrollTop, 500)
   } finally { mounted.dispose() }
 })
-test("an opened call that fails leaves its line, and its output stays where the reader has it", async () => {
+for (const [change, settle, text, scrollTop] of [
+  ["goes to the background leaves its line", detached, /^(?![^]*×3)[^]*×2/, 477],
+  ["fails stays in its line, which states its reason above its output", failed, /×3.*\(1 failed\).*No such table/, 522],
+] as const) test(`an opened call that ${change}, and its output stays where the reader has it`, async () => {
   const running = [query(0, { status: "pending" }), query(1), query(2)]
   const ids = running.map(call => call.id)
   const { mounted, viewport, layOut, read } = await mountReader(running, ["tool:query-0", ...ids.map(id => `tool:${id}#line`)], -100)
   try {
     layOut(ids, { "query-0": 300 })
     read()
-    mounted.publish({ blocks: [INTRO, failed(query(0)), query(1), query(2)] })
-    assert.match(mounted.text(), /No such table.*×2/)
+    mounted.publish({ blocks: [INTRO, settle(query(0)), query(1), query(2)] })
+    assert.match(mounted.text(), text)
     layOut(ids, { "query-0": 300 })
     mounted.mutate()
-    assert.equal(viewport.scrollTop, 499, "the heading of 23 px left and the reason of 22 px came, both above the output")
+    assert.equal(viewport.scrollTop, scrollTop, "the heading of 23 px leaves, or the reason of 22 px comes, above the output")
   } finally { mounted.dispose() }
 })
 for (const [id, rowTop, scrollTop] of [["beta", -64, 477], ["gamma", -87, 454]] as const) {

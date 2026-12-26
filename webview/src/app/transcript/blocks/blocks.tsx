@@ -346,6 +346,7 @@ function InjectedMessage(props: { content: string; disclosure: BlockDisclosure; 
 /** The line that a call shares, as its group holds it. */
 interface SharedLine {
   readonly shared: CallLine
+  /** A closed line of other calls than reads states how many failed. Each reason shows under its own row once the line opens. */
   readonly open: () => boolean
   readonly toggle: () => void
   /** Keeps the line open while the reader closes the call that opened it. */
@@ -538,6 +539,7 @@ export function createToolPresentation(props: ToolProps) {
         <Show when={shown()}><span class={summarized() ? "tool-detail tool-summary" : "tool-detail"}>{shown()}</span></Show>
         <Show when={line()?.shared.count}>{count => <span class="line-count">{count()}</span>}</Show>
         <Show when={line()?.shared.ending}>{ending => <span class={summarized() ? "line-ending tool-summary" : "line-ending"}>{ending()}</span>}</Show>
+        <Show when={line()?.shared.failures}>{failures => <span class="line-failures">{failures()}</span>}</Show>
         <Show when={watch()}>{current =>
           <span class="watch-counts">{` · ${current().lineCount} ${current().lineCount === 1 ? "line" : "lines"}`}</span>
         }</Show>
@@ -578,7 +580,7 @@ export function createToolPresentation(props: ToolProps) {
       <Show when={watch()?.outcome}>{outcome =>
         <div class="watch-outcome" classList={{ "tool-error": props.entry.status === "error" || (props.entry.exitCode ?? 0) !== 0 }}>{outcome()}</div>
       }</Show>
-      <Show when={!reads() && props.entry.status === "error" && props.entry.name !== "message_session"}>
+      <Show when={!reads() && props.line?.open() !== false && props.entry.status === "error" && props.entry.name !== "message_session"}>
         <div class="tool-error">{isRefusedLaunchEntry(props.entry) ? props.entry.content : "errorMessage" in props.entry ? props.entry.errorMessage : ""}</div>
       </Show>
       {/* A call whose work waits, such as a held message, did not fail: its

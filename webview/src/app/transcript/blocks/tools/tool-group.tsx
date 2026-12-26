@@ -57,7 +57,7 @@ export function ToolGroupBlock(props: {
       const ids = row.members.map(blockIdentity)
       const keys = ids.flatMap(id => [id, callLineKey(id)])
       const lineOpen = createMemo(() => keys.some(isOpen))
-      // Each call holds the choice, so both parts stay open when a call in the middle fails.
+      // Each call holds the choice, so both parts stay open when a call in the middle leaves, as when it goes to the background.
       const keepOpen = () => batch(() => {
         for (const id of ids) props.disclosure.setOpen(props.sessionId, callLineKey(id), true)
       })

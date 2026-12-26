@@ -511,7 +511,7 @@ describe("foldCallRows", () => {
     const active = foldCallRows([read("r1", 100, "/p/a.ts"), read("r2", 110, "/p/b.ts", "pending")])
     expect(active[0]?.kind === "callLine" ? active[0].status : undefined).toBe("active")
     const failed = foldCallRows([read("r1", 100, "/p/a.ts", "error"), read("r2", 110, "/p/b.ts")])
-    expect(failed[0]).toMatchObject({ kind: "callLine", status: "error", errorMessage: "failed" })
+    expect(failed[0]).toMatchObject({ kind: "callLine", status: "error", errorMessage: "failed", failures: "(1 failed)" })
   })
   it("folds an eager read before its filename arrives", () => {
     const eager: FrontendToolEntry = { ...tool("r3", "read", "file_read", 120, "streaming", "") }

@@ -350,10 +350,10 @@
   }
 }
 
-/* The heading of a line stays on one line. The shared text gives up its width first, and the count never does. */
+/* The heading of a line stays on one line. The shared text gives up its width first, and the count and the failures never do. */
 .line-head .tool-title, .line-head .line-ending { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .line-head .tool-detail { flex-shrink: 100000; }
-.line-count { flex: none; font-variant-numeric: tabular-nums; }
+.line-count, .line-failures { flex: none; font-variant-numeric: tabular-nums; }
 .line-ending { color: color-mix(in srgb, var(--fw-fg) 75%, var(--fw-fg-muted)); font-family: var(--fw-font-mono); font-size: var(--fw-text-sm); }
 .line-ending.tool-summary { font-family: var(--fw-font); }
 
@@ -424,7 +424,7 @@
 .diff-marker { color: var(--fw-fg-muted); text-align: center; user-select: none; }
 .diff-partial::after { content: "▏"; color: var(--fw-fg-muted); }
 .tool-error, .tool-advisory, .tool-notice { font-size: var(--fw-text-sm); padding: 2px 0 2px var(--fw-gutter); }
-.tool-error, .tool .tool-detail-error, .exit-code, .tool-group-outcome { color: var(--fw-fg-muted); }
+.tool-error, .tool .tool-detail-error, .exit-code, .tool-group-outcome, .line-failures { color: var(--fw-fg-muted); }
 .tool-body > .tool-error, .tool-body > .tool-notice { padding-left: 0; }
 .tool-advisory { color: var(--fw-warning); white-space: pre-wrap; overflow-wrap: anywhere; }
 /* Files a mutating command landed with conflict markers, or could not land, stay visible on the row, open or folded. */
