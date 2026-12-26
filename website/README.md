@@ -61,6 +61,8 @@ bun run record:website readme           # needs only agent-browser; records and 
 
 The clip starts at its still frame, because some readers show only the first frame of an animated picture. Look at the three pictures on a light and on a dark GitHub page before you commit them.
 
+The README loads its pictures from flywl.sh, because GitHub's file server answered many requests for the repository's pictures with an error on 2026-12-25, and pictures from another site go through GitHub's image proxy, which did not. So a new picture shows there only after the site is deployed. Deploy the site before you push a README that names a new file.
+
 ## Deployment
 
 The maintainer deploys the site to Cloudflare. A pull request does not deploy anything, and a contributor does not need a Cloudflare account.

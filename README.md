@@ -2,7 +2,7 @@
 
 <p align="center"><b>Run a team of coding agents on your subscriptions</b></p>
 
-<p align="center"><a href="https://flywl.sh/"><img src="website/public/media/hero.gif" alt="A recorded Flywheel run in the terminal: seven agents review a branch in parallel, then one agent for each finding tries to disprove it" width="100%"></a></p>
+<p align="center"><a href="https://flywl.sh/"><img src="https://flywl.sh/media/hero.gif" alt="A recorded Flywheel run in the terminal: seven agents review a branch in parallel, then one agent for each finding tries to disprove it" width="100%"></a></p>
 
 Flywheel is an open-source coding agent for your terminal, browser, phone, and VS Code. Give it a job, and it can put a whole team of agents on it. They try ideas on your real code at the same time, check each other's work, and build on what held up. It runs on the Claude, ChatGPT, Copilot, and other subscriptions you already pay for.
 
@@ -36,7 +36,7 @@ The workflow card shows what every agent tried and how it checked the result. If
 
 ### Keep going when an account hits its limit
 
-<p align="center"><img src="website/public/media/usage.webp" alt="Flywheel's usage screen: one ChatGPT account has used all of its quota and resets in 3 hours, and a second account has used 18%" width="75%"></p>
+<p align="center"><img src="https://flywl.sh/media/usage.webp" alt="Flywheel's usage screen: one ChatGPT account has used all of its quota and resets in 3 hours, and a second account has used 18%" width="75%"></p>
 
 Connect Claude, ChatGPT, GitHub Copilot, SuperGrok, OpenCode Go, or OMP Pass, with several accounts if you have them. When one runs out in the middle of a turn, Flywheel continues that turn on the next account that has the same model. Where providers report reset times, it uses the quota that expires soonest first. It never touches paid overage until you allow it.
 
@@ -48,7 +48,7 @@ Agents work in a background service, so quitting the terminal doesn't stop them.
 
 ### Ask what happened last month
 
-<p align="center"><img src="website/public/media/recall.webp" alt="A Flywheel chat that searched the project's earlier chats, quotes an exact error message, and explains why the plan changed" width="75%"></p>
+<p align="center"><img src="https://flywl.sh/media/recall.webp" alt="A Flywheel chat that searched the project's earlier chats, quotes an exact error message, and explains why the plan changed" width="75%"></p>
 
 "What was the exact error we hit last month, and why did we change the plan?" Flywheel looks up the original messages and tool results, in this chat or any earlier one in the project, and answers from those.
 
@@ -57,8 +57,8 @@ It works the same way inside a long chat. Before the context is compacted, the a
 ### Follow the same chat from your phone
 
 <p align="center">
-  <img src="website/public/media/web.webp" alt="The branch review in the Flywheel browser client, with agents at work" width="71%">
-  <img src="website/public/media/phone.webp" alt="The same chat at the same moment in the Flywheel phone client" width="20.4%">
+  <img src="https://flywl.sh/media/web.webp" alt="The branch review in the Flywheel browser client, with agents at work" width="71%">
+  <img src="https://flywl.sh/media/phone.webp" alt="The same chat at the same moment in the Flywheel phone client" width="20.4%">
 </p>
 
 Start in the terminal, check on it in the browser, and answer an agent's question from your phone. Run `flywheel web` for the browser. For the phone, run `/remote` and scan the code. There is no account to create, and chats are [end-to-end encrypted](docs/privacy.md#remote-access) on their way through the relay. For your editor, install the [VS Code extension](https://marketplace.visualstudio.com/items?itemName=flywheel-core-team.flywheel).
