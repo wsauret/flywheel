@@ -1,0 +1,40 @@
+webview/src/app/transcript/blocks/tools/call-line-ownership.test.ts
+  h_4b47e9e4a8b456 83-137,146,276,312,345-346,352-355,362-363,366
+src/tui/transcript/output-blocks/tools/tool-run-block.tsx
+  h_4b47e9e4a8b456 121
+src/tui/transcript/output-blocks/tools/tool-row.tsx
+  h_4b47e9e4a8b456 276-278,280,285-288
+tests/unit/protocol/client/chat/transcript/transcript-model.test.ts
+  h_4b47e9e4a8b456 514
+docs/product-intent/interaction.md
+  h_4b47e9e4a8b456 167,179
+tests/unit/tui/transcript/output-blocks/tools/call-line.test.ts
+  h_4b47e9e4a8b456 82-84,88,148-165,168,172-173,177-203,205,211,220-223
+tests/unit/protocol/client/chat/transcript/tool-run-category.test.ts
+  h_4b47e9e4a8b456 103,142,144-163,165-200
+webview/src/app/transcript/blocks/blocks.tsx
+  h_4b47e9e4a8b456 349,542,583
+webview/src/styles/blocks.css
+  h_4b47e9e4a8b456 353,356,427
+tests/unit/tui/transcript/output-blocks/merge-explore-reads.test.ts
+  h_4b47e9e4a8b456 94,146
+src/protocol/client/chat/transcript/tool-run-category.ts
+  h_4b47e9e4a8b456 7,30-34,40,116-117,119-120,141-145,147-149,153-154,195-200,206,221,223-224,226-229,232-233,238,255
+tests/unit/tui/transcript/output-blocks/tools/tool-run-block.test.ts
+  h_4b47e9e4a8b456 464
+webview/src/app/transcript/blocks/tools/tool-group.tsx
+  h_4b47e9e4a8b456 60
+tests/unit/tui/transcript/output-window/output-window-call-line-fold.test.tsx
+  h_4b47e9e4a8b456 17-19,107,134,161-164,171-176,196-197,200-201,208-210,213,219
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "77ce32a9863bcdd73b80755c762d486a8dd339f8",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
