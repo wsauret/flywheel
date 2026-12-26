@@ -76,7 +76,7 @@ When a cloud machine cannot start, Flywheel tries one replacement. If that fails
 
 ## PI-CLOUD-019: An agent can read files of the project's computer that it is told about
 
-An agent on a cloud machine can read a file that exists only on the project's computer at the same path. Its commands can use saved agent outputs, scratch files of the project's sessions, and skill files there too. What the agent writes into a session's scratch folder comes back to the same path. A file over the size limit is refused, and the refusal names the limit.
+An agent on a cloud machine can read a file that exists only on the project's computer at the same path. Its commands can use saved agent outputs, scratch files of the project's sessions, and skill files there too. What the agent writes into a session's scratch folder comes back to the same path. An environment file of a skill stays on the project's computer. A file or a skill over the size limit is refused, and the refusal names the limit.
 
 ## PI-CLOUD-020: A Windows computer can use cloud machines
 

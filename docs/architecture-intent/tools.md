@@ -453,7 +453,7 @@ Before a handoff from a cloud machine is admitted, the runtime names once each w
 
 ## ARCH-TOOLS-100: Flywheel's own files reach a cloud machine when a call names them
 
-Before a call runs on a cloud machine, the runtime sends the current version of each session, agent output, or skill file that the call names. A read of any other file outside the agent's work tree runs on the project's computer, and its bytes never reach the machine. For a tool that runs on the project's computer, the runtime fetches the machine files that it names and returns the files that it writes.
+Before a call runs on a cloud machine, the runtime sends the current version of each session or agent output file that the call names. When a call names a file of an installed skill, the skill's whole folder goes, without its environment files and within one size limit. A read of any other file outside the agent's work tree runs on the project's computer, and its bytes never reach the machine. For a tool that runs on the project's computer, the runtime fetches the machine files that it names and returns the files that it writes.
 Because: A copied file is readable by every command of the machine, so credentials and private files must not travel.
 
 ## ARCH-TOOLS-101: A change on a cloud machine is recorded as on the project's computer
