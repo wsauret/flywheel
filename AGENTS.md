@@ -64,7 +64,7 @@ Shipped agent prompts stay repository-generic and tell agents to search for prio
 | Verifying the packaged VS Code extension in a live editor | `vscode-uat` |
 | Verifying the web client in a browser, on the preview page or over the relay | `webview-uat` |
 | Verifying the phone app in the iOS Simulator, in Safari or installed | `ios-uat` |
-| Running a heavy command, such as an image build, on the compute host | `compute-offload` |
+| Running a build, a test suite, a type check, a script that computes, or a container | `compute-offload` |
 | Debugging a session from its facts and diagnostic records | `session-debugging` |
 | A refactor that must keep behavior unchanged across a seam | `refactor-safety-net` |
 | Auditing a skill package or workflow brief prompt | `skill-prompt-audit` |
@@ -117,7 +117,7 @@ Reaching a skill: `action:"load"` returns one skill's instructions and names the
 
 **`bun run lint`, `bun run test`, every `bun run test:integration:*` mode, and `bun run test:perf` go through one validation lane per user per machine.** The lane admits two of the larger runs at a time, in arrival order: lint, and a unit test run of more than 20 test files. Each of them uses about half of the cores. A unit test run of at most 20 test files uses one worker and does not wait for the larger runs. An integration mode or `bun run test:perf` runs alone: it waits for every earlier run, and every later run waits for it. Never bypass the lane by invoking the underlying runners or `bun test` over the whole suite directly.
 
-**A clone can name a compute host that takes its heavy runs.** With `git config flywheel.computeHost <ssh host>`, `bun run test` runs of more than 20 test files and `bun run lint` run there, in a Linux copy of your exact working state, and take turns in a lane of the host. `--here` keeps a run on this machine. Send any other heavy command that needs only the repository with `bun run offload <command...>`. The `compute-offload` package owns the method.
+**When the clone names a compute host, processing runs there, not on this machine.** `git config --get flywheel.computeHost` prints the host, or nothing. `bun run lint` and `bun run test` runs of more than 20 test files go there by themselves, in a Linux copy of your exact working state, and take turns in a lane of the host. `--here` keeps a run on this machine. Send every other build, check, test, and script with `bun run offload <command...>`, which needs no installed packages here. This machine keeps edits, Git, small reads, checks that end in a few seconds, and the exceptions that the `compute-offload` package lists. Load that package before the first such run.
 
 **Run the full unit suite once per unit of work, at the end.** A full run loads about half of the machine's cores and holds one of the lane's two places, so it slows or blocks other sessions.
 

@@ -1,35 +1,102 @@
 ---
-description: Use before a run that needs much memory, disk, or processor time, such as a container image build, to run it on the compute host.
-related: flywheel-performance
+description: Use before you run a build, a test suite, a type check, a script that computes, or a container, to run it on the compute host instead of this machine.
 ---
 
 # Compute Offload
 
-Input: the heavy command and the checkout it runs on.
+Input: the command, and the repository that it runs on.
 
-A clone can name a compute host: another machine with SSH and Docker that takes the heavy runs of every worktree. `git config --get flywheel.computeHost` prints its SSH name, and prints nothing when the clone has none. Without a host, run the command here.
+`git config --get flywheel.computeHost` prints the compute host of this clone: another machine with SSH and Docker. When it prints nothing, run the command here and stop reading.
 
-## Choose the route
+**When the clone names a host, processing goes there by default.** Many chats share this machine, and each build or test run slows all of them. This machine keeps edits, Git, small reads and searches, a check that ends in a few seconds, and the exceptions below.
 
-1. `bun run test`, `bun run lint`, `bun run check:evals`, and `bun run check:evals:integration` choose by themselves. A run of more than 20 test files, every lint run, and the checks of the Python eval package go to the host. When the host does not answer, they say so and run here. `--here` keeps a test or lint run on this machine, and the `:here` form of the two eval scripts does the same. In a checkout with a `private/` folder tests and lint always run here, because they also judge that folder and Git does not carry it.
-2. Any other command that needs only the repository: `bun run offload <command...>`, such as `bun run offload bun run check:architecture`. It fails when the host does not answer; then decide whether this machine has room for the run.
-3. A container image build, or another direct use of Docker: set `DOCKER_HOST=ssh://$(git config --get flywheel.computeHost)` for that command. The image stays on the host. A build sends its context there. A bind mount names a path of the host, not of this machine, so copy files with `docker cp` or build them into the image.
+## Send a command
 
-Keep these runs here: a check whose claim is about this operating system, `bun run test:perf`, which compares with a baseline of this machine, release and readiness gates, and any run that needs a login, a browser, or files that Git ignores.
+`git offload <command...>` runs a command on the host, from the clone or any of its worktrees. In the Flywheel repository the same command is `bun run offload <command...>`.
 
-## Know what ran
+The command starts at the top of a fresh Linux copy of your exact working state: `HEAD`, `origin/main`, and the staged, uncommitted, and new files, with the packages installed. You need no installed packages here. The exit code and both output streams come back. The copy is deleted at the end, so a formatter or generator changes nothing here.
 
-An offloaded command runs on Linux as an ordinary user, in a copy of the exact working state: `HEAD`, `origin/main`, and the staged, uncommitted, and new files. No other branch or tag is there. The copy goes when the command ends, so a formatter, a generator, or a report writer changes nothing here. The host's cache keeps Git objects, packages, and measured test durations. The first run on a new host sends the whole Git history and builds the image, which can take several minutes; a later run sends only what changed.
+| Work | Command | Know |
+|---|---|---|
+| A check, build, or test | `git offload <command...>` | A run adds about 20 seconds. Join several checks in one run: `git offload sh -c 'first; second'` |
+| A scratch script | `git offload <interpreter> - < probe.py` | It runs from the top of the repository |
+| Python with packages | `git offload uv run --with httpx python - < probe.py` | Needs `uv` in the image |
+| Files that Git ignores, or other input | `tar -cz -C in . \| git offload sh -c 'mkdir /tmp/in && tar -xz -C /tmp/in && ls /tmp/in'` | Never send a credential or an `.env` file |
+| A result file | `git offload sh -c '<build> >&2 && cat out.tgz' > out.tgz` | Only the result may go to stdout, so send every log to stderr |
+| Files that a tool changed | `git offload sh -c 'git add -A; t=$(git write-tree); <tool> >&2; git add -A; git diff --cached --binary $t' \| git apply` | Brings back only what the tool changed |
+| An image build or another container | `DOCKER_HOST=ssh://$(git config --get flywheel.computeHost) docker <command>` | See "Direct containers" |
 
-A test that passes here and fails there is evidence of a platform difference first. Run the one file here with its path, and compare with the Linux job of CI on the same commit, before you call the host the cause. A failure on Linux is a failure of the change, because Linux is a supported platform.
+- Your variables do not travel. Set them in the command: `git offload env NAME=value <command>`.
+- The command reads the input that you pipe or redirect. Inside a `while read` loop, add `</dev/null`, or the first run consumes the list.
+- Two runs go at a time, for all repositories and chats of this machine. A later run prints which run it waits for. Let it wait, and do not start it again.
+- When the host does not answer, the command fails and names the host. Tell the person that the host is off, and run here only what cannot wait.
 
-## Set up or repair a host
+## Long runs
 
-1. The host needs an SSH server that takes your key without a prompt, and a running Docker engine for Linux containers. `ssh <host> docker version` proves both. This machine needs the `docker` command, but no running engine. On Windows, Docker Desktop runs only while its user is signed in.
-2. Name it once for the clone: `git config flywheel.computeHost <ssh host>`. `git config --unset flywheel.computeHost` turns offloading off.
-3. When a run cannot start, read its first error. `docker --host ssh://<host> ps` lists the containers there; the names of offloaded runs start with `flywheel-offload-`. A container ends with the process that started it, so stop only one whose process is gone.
-4. When the host's disk fills, `docker --host ssh://<host> system df` shows what holds the space. Remove only images that you built, the images `flywheel-compute` of older recipes, and the build cache. Removing the volume `flywheel-compute` is safe while no offloaded run is active, and makes the next run send everything again.
+Start the run in a way that lets you do other work, read its output, and stop it. The output arrives as it is written. To stop the run, stop the local command: its container ends within seconds, also when the process is killed or the connection drops. Never use `docker run --detach` for work that an offload can do, because nothing ends such a container.
 
-## Clean up
+## Direct containers
 
-Remove each image that you built on the host when its last use is over. Report which machine a check ran on when the platform matters to the claim.
+- A build sends its context to the host, so keep the context small. The image stays there.
+- A bind mount names a path of the host, not of this machine. Build files into the image, or use `docker cp`.
+- A published port opens on the host. To reach it here: `ssh -N -L 8080:127.0.0.1:<port> <host>`, which holds the connection until you stop it.
+- Use `--rm` and a name of your own. When the last use is over, remove the containers and images that you made. Never remove a volume, a container, or an image that you did not make, and never run a `prune` command.
+
+## Keep here
+
+- A check whose claim is about this operating system, its processor, or its desktop.
+- Anything that needs a login, a keychain, or a secret.
+- A measurement that is compared with a baseline of this machine.
+- The installed programs and running services of the person.
+
+Work that stays here still costs the other chats. A package install in each new worktree writes a large file tree that the system then indexes: skip it when every check runs on the host. Stop each local server, browser, and container as soon as its use is over.
+
+## Read a difference
+
+The host is Linux, and its processor can differ from this one. When a check passes here and fails there, run that one check here, then compare it with CI on the same commit, before you blame the host. The last digit of functions such as `Math.log` differs between processors, so a test on an exact floating-point limit can fail on one of them. State which machine a check ran on when the platform matters to the claim.
+
+- `http2: server: error reading preface` while an image builds is noise of Docker over SSH.
+- In a Flywheel chat, `find` skips folders such as `build` and `dist`. Use `/usr/bin/find` to look inside an unpacked archive.
+
+## Flywheel repository only
+
+| Work | Command |
+|---|---|
+| Lint, or the whole unit suite | `bun run lint`, `bun run test`: they go to the host by themselves |
+| Type check | `bun run offload bun run lint:tsc` |
+| Unit tests | `bun run offload bun run test <paths>`, `bun run offload bun run test --related` |
+| One integration file | `bun run offload bun test --conditions=browser <path>` |
+| Architecture gate | `bun run offload bun run check:architecture` |
+| Python eval package | `bun run check:evals`, `bun run check:evals:integration`: they go by themselves |
+| TypeScript probe that imports `./src/...` | `bun run offload bun --env-file=.env.test run - < probe.ts` |
+| macOS app | `bun run offload sh -c 'bun run scripts/build-binary.ts --target=bun-darwin-arm64 >&2 && cat dist/flywheel-darwin-arm64.tar.gz' > app.tgz` |
+| Linux app | `bun run offload sh -c 'bun run build:binary:linux-x64 >&2 && cat dist/flywheel-linux-x64.tar.gz' > app.tgz` |
+
+- By itself, `bun run test` sends only a run of more than 20 test files. A smaller run stays here and needs `bun install`, so name `offload` for it. When the host does not answer, the commands that go by themselves say so and run here. `--here` keeps a test or lint run on this machine, and the `:here` form does the same for the eval scripts.
+- In a checkout with a `private/` folder, `bun run test` and `bun run lint` always run here, because they also judge that folder and Git does not carry it. Run them in a worktree instead.
+- The macOS app needs no further signature. Its archive unpacks to `flywheel-darwin-arm64/`, which holds `install.sh` and the executable `build/flywheel-bin`.
+- The Linux app draws its first screen in `tmux` there, without a login. Send this script with `bun run offload bash -s < screen.sh`:
+
+```bash
+set -e
+export LANG=C.UTF-8 HOME=/tmp/home FLYWHEEL_NO_MODIFY_PATH=1 FLYWHEEL_TEST_SUPPRESS_AUTO_DIALOGS=1
+mkdir -p $HOME && git init -q /tmp/project
+bun run build:binary:linux-x64 >&2
+(cd dist/flywheel-linux-x64 && ./install.sh >&2)
+tmux new-session -d -s app -x 120 -y 40 -c /tmp/project $HOME/.local/bin/flywheel
+sleep 12
+tmux capture-pane -p -t app
+```
+
+These stay here: `ios-uat`, because the iOS Simulator needs macOS; `flywheel-uat`, `webview-uat`, and `vscode-uat`, because they use the logins of this machine and the image has no browser; `bun run test:perf`; the integration modes that call a provider; and the release and readiness gates.
+
+## Set up or repair
+
+A host needs an SSH server that takes your key without a prompt, and a running Docker engine for Linux containers. `ssh <host> docker version` proves both. This machine needs the `docker` command, but no engine. On Windows, Docker Desktop runs only while its user is signed in.
+
+1. Name the host once for the clone: `git config flywheel.computeHost <ssh host>`. Add `--unset` to turn offloading off. The Flywheel repository needs nothing more.
+2. In another repository, write an image recipe at a path that Git ignores, and name it: `git config flywheel.computeRecipe <absolute path of the Dockerfile>`. The header of `scripts/offload.ts` in the Flywheel clone states what a recipe must hold, how its label `flywheel.prepare` installs the packages, and how its label `flywheel.run` adds `docker run` arguments. A recipe that mounts the Docker socket of the host, or asks for `--privileged`, gives every command in it control of the host's Docker.
+3. There, add the command: `git config alias.offload "!bun --no-env-file '<Flywheel clone>/scripts/offload.ts'"`. Name the clone, not a worktree, because a worktree goes away.
+4. Prove it: `git offload git status --short` prints your uncommitted files. The first run builds the image and sends the whole history, which can take some minutes.
+
+When a run cannot start, read its first error. `docker --host ssh://<host> ps` lists the containers, and `docker --host ssh://<host> system df` shows what fills the disk. The number after `flywheel-offload-` in a container's name is the process that owns it here: remove such a container only when that process is gone. Each repository has one cache volume, `flywheel-compute` for Flywheel and `flywheel-compute-<folder of the clone>` for another. Only when the person asks to free that space, and no offload runs, remove it: the next run sends everything again.
