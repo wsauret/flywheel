@@ -77,8 +77,9 @@ export interface AccountModuleServiceOptions<Runtime extends { dispose(): Promis
   readonly projectClone: Pick<AccountProjectClone, "clone">
   readonly launcher: LauncherContext
   readonly config: { readonly [key: string]: unknown }
-  /** The account's configuration authority, for a decision that must read the file as it is at use time. */
-  readonly configOwner: Pick<RuntimeConfigOwner, "useTimeObserver">
+  /** The account's configuration authority, for a service that reads the current choices at each use, reads the file as
+   *  it is at use time, or records a choice. */
+  readonly configOwner: Pick<RuntimeConfigOwner, "snapshot" | "mutateSection" | "useTimeObserver">
 }
 
 /** The account-lifetime module services one start brought up, and each

@@ -78,6 +78,7 @@ const COMPLETE_OFF_ROWS: CompleteOffTable = {
   bash: { contributions: { tools: ["bash"] } },
   "bug-reports": { contributions: { settings: ["bug-reports"] } },
   development: { contributions: { tools: ["benchmark", "ios_simulator"], definitions: ["development"], settings: ["development"], cli: ["claude-sdk"] } },
+  "cloud-machines": { contributions: { config: ["cloud_machines"], settings: ["cloud-machines"] } },
   "code-mode": { contributions: { tools: ["code"] } },
   "computer-use": { contributions: { tools: ["computer"], settings: ["computer-use"] }, settlesAfterAdmission: ["computer-use"] },
   "context-view": { contributions: { commands: ["context"], settings: ["context-view"] } },

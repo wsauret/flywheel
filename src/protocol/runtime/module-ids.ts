@@ -27,6 +27,7 @@ export const MODULE_IDS = [
   "background-commands",
   "bash",
   "bug-reports",
+  "cloud-machines",
   "code-mode",
   "computer-use",
   "context-view",

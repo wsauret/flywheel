@@ -127,6 +127,75 @@ Prompt-cache retention keyed by API provider id. Omitted entries preserve existi
 openai_api = "provider"
 ```
 
+## `cloud_machines`
+
+### `cloud_machines.projects."*".account`
+
+- Type: `string`
+- Default: unset
+- Application: `next-use`. Applies the next time Flywheel reads this setting.
+
+Number of the AWS account that you confirmed at setup.
+
+```toml
+[cloud_machines.projects."/workspace/project"]
+profile = "example"
+region = "example"
+agents = "cloud-machines"
+account = "123456789012"
+```
+
+### `cloud_machines.projects."*".agents`
+
+- Type: `string`
+- Allowed values: `"cloud-machines"`, `"this-computer"`
+- Default: unset
+- Application: `next-use`. Applies the next time Flywheel reads this setting.
+
+Where the project's subagents and workflow agents run.
+
+```toml
+[cloud_machines.projects."/workspace/project"]
+profile = "example"
+region = "example"
+account = "123456789012"
+agents = "cloud-machines"
+```
+
+### `cloud_machines.projects."*".profile`
+
+- Type: `string`
+- Constraints: non-empty string
+- Default: unset
+- Application: `next-use`. Applies the next time Flywheel reads this setting.
+
+AWS CLI profile that set up the AWS account. Removal uses it again.
+
+```toml
+[cloud_machines.projects."/workspace/project"]
+region = "example"
+account = "123456789012"
+agents = "cloud-machines"
+profile = "example"
+```
+
+### `cloud_machines.projects."*".region`
+
+- Type: `string`
+- Constraints: non-empty string
+- Default: unset
+- Application: `next-use`. Applies the next time Flywheel reads this setting.
+
+AWS region of the project's cloud machines.
+
+```toml
+[cloud_machines.projects."/workspace/project"]
+profile = "example"
+account = "123456789012"
+agents = "cloud-machines"
+region = "example"
+```
+
 ## `compatible_rendering`
 
 ### `compatible_rendering`

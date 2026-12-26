@@ -35,7 +35,7 @@ describe("config application modes", () => {
       .filter(({ protocolExposure }) => protocolExposure === "secret")
       .map(({ id }) => id);
 
-    expect(omitted).toEqual(["auth", "custom_providers", "local_providers", "mcp"]);
+    expect(omitted).toEqual(["auth", "custom_providers", "local_providers", "cloud_machines", "mcp"]);
     expect(settingDefinitions().find(({ id }) => id === "writeSyntaxTheme")).toMatchObject({
       applications: [{ mode: "live", path: [] }],
       protocolExposure: "ui-safe",
