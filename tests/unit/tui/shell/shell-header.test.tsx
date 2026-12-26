@@ -43,6 +43,7 @@ async function renderHeader(options: {
   readonly drawn?: readonly HeaderRow[]
   /** The chat in front is new, so it has no usage to read. */
   readonly newChat?: boolean
+  readonly projectRoot?: string
   /** The enabled modules that the runtime published. */
   readonly modules?: readonly ModuleId[]
 } = {}) {
@@ -80,7 +81,7 @@ async function renderHeader(options: {
     })
     const shown = options.drawn === undefined ? display : { ...display, drawn: () => options.drawn ?? [] }
     header = shown
-    const open = createHeaderEditor({ modal, header: shown })
+    const open = createHeaderEditor({ modal, header: shown, projectRoot: () => options.projectRoot ?? "/project" })
     openEditor = () => open({})
     openEditorOverSettings = () => {
       modal.replace(() => <text>Settings under the editor</text>)
@@ -357,7 +358,7 @@ describe("the header editor", () => {
     expect(view.text()).toContain("24% ctx")
     const rows = popup(view.lines()).map((row) => row.replace(/ {2,}/g, "  "))
     expect(rows.slice(0, 7)).toEqual([
-      `${KERNEL_COMMAND_NAMES.header}  x`,
+      `${KERNEL_COMMAND_NAMES.header} · project  x`,
       "Shown, left to right",
       "› [x] Context  24%",
       "[x] Time  3m 09s",
@@ -431,6 +432,17 @@ describe("the header editor", () => {
     const speed = at("Token speed")
     await view.click(speed.line.indexOf("Token speed"), speed.y)
     expect(view.saved.saved()?.choice).toEqual(["context", "token-speed"])
+  })
+
+  it("names its project whole beside the title or not at all, and keeps one height", async () => {
+    const frame = async (width: number, projectRoot: string) => {
+      const view = await renderHeader({ width, projectRoot })
+      await view.openEditor()
+      return { title: view.popup()[0]?.replace(/ {2,}/g, "  "), rows: view.popup().length }
+    }
+    const short = await frame(44, "/work/tidewater")
+    expect(short.title).toBe(`${KERNEL_COMMAND_NAMES.header} · tidewater  x`)
+    expect(await frame(44, "/work/a-project-with-a-long-name")).toEqual({ title: `${KERNEL_COMMAND_NAMES.header}  x`, rows: short.rows })
   })
 
   // At 44 columns the hints take two lines.

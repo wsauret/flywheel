@@ -1,7 +1,7 @@
 import { DebugLog } from "../../../../infra/diagnostics/debug-log.js"
 import type { NotificationEpisodeInput } from "../../../../infra/substrate/events/notification-episode.js"
 import type { RuntimeConfigOwner, RuntimeConfigSnapshot } from "../../../config/runtime-config-owner.js"
-import { projectSettingDefinition } from "../../../config/schema/setting-definitions.js"
+import { projectSettings } from "../../../config/schema/setting-definitions.js"
 import type { SessionManager } from "../../../session/manager.js"
 
 const DAY_MS = 86_400_000
@@ -31,7 +31,7 @@ interface SessionAutoDeletePorts {
 
 /** This project's own setting; no other project's value applies here (ARCH-RUNTIME-086). */
 function thresholdDays(snapshot: RuntimeConfigSnapshot, projectRoot: string): number {
-  return snapshot.config.projects[projectRoot]?.auto_delete_session_days ?? projectSettingDefinition("autoDeleteSessionDays").defaultValue
+  return projectSettings(snapshot.config, projectRoot).auto_delete_session_days
 }
 
 /** Resolves with the number of chats deleted in one pass. Catalog failure

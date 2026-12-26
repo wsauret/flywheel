@@ -49,7 +49,7 @@ test("Settings opens by task, returns to the chosen topic and searches all topic
     mounted.open("Available models")
     assert.deepEqual(mounted.sheets, ["providers", "provider-models", "provider-models"])
     mounted.search("tidewater")
-    assert.deepEqual(mounted.rowLabels(), ["Auto-delete unused chats", "Profile for this project"])
+    assert.deepEqual(mounted.rowLabels(), ["Header", "Auto-delete unused chats", "Profile for this project"])
     mounted.search("no such setting")
     assert.match(mounted.text(), /No settings match/)
   } finally { mounted.dispose() }

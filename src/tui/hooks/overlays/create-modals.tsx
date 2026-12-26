@@ -387,7 +387,7 @@ export function createModalModals(deps: ModalsDeps) {
     })
     return statusModal
   })
-  const header = kernelModal("header", () => kernelModalControllers.header(), ({ createHeaderEditor }) => createHeaderEditor({ modal, header: deps.header }))
+  const header = kernelModal("header", () => kernelModalControllers.header(), ({ createHeaderEditor }) => createHeaderEditor({ modal, header: deps.header, projectRoot: signals.projectRoot }))
   const help = kernelModal("help", () => kernelModalControllers.help(), ({ useHelpModal }) => useHelpModal({
     modal,
     renderModal: (scroll) => <LazyModalHelp onClose={() => modal.clear()} scroll={scroll} />,

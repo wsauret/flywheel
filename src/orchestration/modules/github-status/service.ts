@@ -9,6 +9,7 @@ import { isInterruptible } from "../../../protocol/client/work/session-controls.
 import { githubStatusCursor, githubStatusProtocol, type GithubReading, type GithubStatusView } from "../../../protocol/modules/github-status.js"
 import type { AccountProjectModuleServices } from "../../app-service/account/projects/account-module-services.js"
 import type { ModuleServiceInstance } from "../../app-service/executor/execution/module-service-host.js"
+import { projectSettings } from "../../config/schema/setting-definitions.js"
 import { createBranchReader, type BranchAnswer, type BranchReader } from "./branch-reading.js"
 
 const log = Log.create({ service: "github-status" })
@@ -54,13 +55,13 @@ export interface GithubStatusServiceOptions {
 
 /** Keeps the pull request and the checks of each branch that a client shows
  *  (PI-INTERACTION-234). It asks only while the person chose one of its
- *  readings and a client is attached: once for each new directory or branch,
+ *  readings in this project and a client is attached: once for each new directory or branch,
  *  when a turn in the directory ends, and each minute while a person is at a
  *  chat there. The requests grow with the directories, never with the chats
  *  or the clients, and a client's read of the view starts none. Only a few run
  *  at once, first where a person is. */
 export function createGithubStatusService(
-  services: Pick<AccountProjectModuleServices, "clientPlaces" | "config" | "enabled" | "launcher" | "onFrontendEvent" | "onSelectionChanged" | "publish">,
+  services: Pick<AccountProjectModuleServices, "clientPlaces" | "config" | "directories" | "enabled" | "launcher" | "onFrontendEvent" | "onSelectionChanged" | "publish">,
   options: GithubStatusServiceOptions = {},
 ): GithubStatusService {
   const { loginShellPath = processLoginShellPath, now = Date.now, refreshMs = REFRESH_MS } = options
@@ -79,7 +80,7 @@ export function createGithubStatusService(
   let running = false
   let published: GithubStatusView = null
 
-  const chosen = () => services.enabled() && services.config.snapshot().config.header.some((id) => READING_IDS.has(id))
+  const chosen = () => services.enabled() && projectSettings(services.config.snapshot().config, services.directories.projectRoot).header.some((id) => READING_IDS.has(id))
 
   function view(): GithubStatusView {
     if (!running || !chosen()) return null
@@ -222,7 +223,7 @@ export function createGithubStatusService(
       running = true
       stops.push(
         services.clientPlaces().subscribe(reconcile),
-        services.config.subscribe("header", reconcile),
+        services.config.subscribe("projects", reconcile),
         services.onSelectionChanged(reconcile),
         services.onFrontendEvent((event) => {
           if (event.type !== "patch") return

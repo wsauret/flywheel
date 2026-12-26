@@ -13,6 +13,8 @@ import { temporaryDirectories } from "../../../../helpers/directories.js"
 import { refusingLauncher } from "../../../../helpers/launcher-fake.js"
 
 const temporaryDirectory = temporaryDirectories()
+const PROJECT = "/work/app"
+const headerOf = (projectRoot: string, header: readonly string[]) => `[projects.${JSON.stringify(projectRoot)}]\nheader = ${JSON.stringify(header)}\n`
 const settled = () => new Promise<void>((resolve) => setImmediate(resolve))
 
 const passed: GithubReading = { kind: "commit", pullRequest: null, checks: { state: "passed", count: 1, total: 1 } }
@@ -29,7 +31,7 @@ const status = (activity: StatusView["activity"]): StatusView => ({
  *  shows chat `one` in /repo on branch feature. */
 async function harness(options: { readonly header?: readonly string[]; readonly refreshMs?: number; readonly attached?: boolean } = {}) {
   const configPath = join(temporaryDirectory("github-status-"), "flywheel.toml")
-  await Bun.write(configPath, `header = ${JSON.stringify(options.header ?? ["ci"])}\n`)
+  await Bun.write(configPath, headerOf(PROJECT, options.header ?? ["ci"]))
   const config = await createRuntimeConfigOwner({ configPath, watch: false })
   const placeListeners = new Set<() => void>()
   const frontendListeners = new Set<(event: FrontendEvent) => void>()
@@ -49,7 +51,7 @@ async function harness(options: { readonly header?: readonly string[]; readonly 
   const answers: ((answer: BranchAnswer) => void)[] = []
   const published: RuntimeUiPatchInput[] = []
   const service = createGithubStatusService({
-    config, clientPlaces: () => places, enabled: () => live.enabled, onSelectionChanged: () => () => {},
+    config, directories: { projectRoot: PROJECT, userDataRoot: "/scratch/data", accountHome: "/scratch/home", executionCwd: PROJECT }, clientPlaces: () => places, enabled: () => live.enabled, onSelectionChanged: () => () => {},
     launcher: refusingLauncher,
     onFrontendEvent: (listener) => { frontendListeners.add(listener); return () => { frontendListeners.delete(listener) } },
     publish: (input) => { published.push(input); return undefined },
@@ -67,7 +69,8 @@ async function harness(options: { readonly header?: readonly string[]; readonly 
   return {
     service, live, asked, signals, published, config, patch,
     async change(edit: () => void) { edit(); for (const listener of placeListeners) listener(); await settled() },
-    async choose(header: readonly string[]) { await Bun.write(configPath, `header = ${JSON.stringify(header)}\n`); await config.refresh(); await settled() },
+    /** Saves the header of a project, this service's own by default, in place of what the file held. */
+    async choose(header: readonly string[], projectRoot = PROJECT) { await Bun.write(configPath, headerOf(projectRoot, header)); await config.refresh(); await settled() },
     /** Answers the oldest request that still waits. */
     async answer(reading: GithubReading) { answers.shift()?.({ reading }); await settled() },
     async endTurn(sessionId: string) {
@@ -87,13 +90,18 @@ async function harness(options: { readonly header?: readonly string[]; readonly 
 const shown = (reading: GithubReading, branch = "feature") => ({ directories: { "/repo": { branch, reading } } })
 
 describe("the GitHub status service", () => {
-  test("asks nothing until a reading that needs GitHub is chosen, and stops when none is", async () => {
+  test("asks nothing until a reading that needs GitHub is chosen in its own project, and stops when none is", async () => {
     await using h = await harness({ header: ["context", "time"] })
     await h.endTurn("one")
     await h.change(() => { h.live.present.add("one") })
     expect(h.asked).toEqual([])
     expect(h.service.view()).toBeNull()
     expect(h.published).toEqual([])
+
+    await h.choose(["ci", "pull-request"], "/work/other")
+    await h.endTurn("one")
+    expect(h.asked, "a choice in another project").toEqual([])
+    expect(h.service.view()).toBeNull()
 
     await h.choose(["time", "pull-request"])
     expect(h.asked).toEqual(["/repo feature"])

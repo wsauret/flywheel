@@ -19,6 +19,14 @@ test("the editor lists what shows and what does not, each with its reading or th
   } finally { ui.dispose() }
 })
 
+test("the editor names the project that it changes beside its title", () => {
+  const ui = mountHeaderEditor()
+  try {
+    assert.equal(ui.title(), "Headertidewater")
+    assert.deepEqual(ui.titleMark(), ["tidewater"])
+  } finally { ui.dispose() }
+})
+
 test("a switch saves at once, shows the saved value, and keeps its row and focus between the groups", () => {
   const ui = mountHeaderEditor(["money-spent", "context"])
   try {

@@ -94,6 +94,7 @@
   font-weight: 600;
   letter-spacing: -0.01em;
 }
+.sheet-title .sheet-row-mark { display: inline-block; margin-left: var(--fw-s2); }
 .sheet-tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--fw-s1); max-width: 50%; }
 .sheet-tools > * { min-width: 0; overflow-wrap: anywhere; }
 

@@ -34,8 +34,9 @@ function isLocalSettingsKey(key: string): key is LocalSettingsKey {
   return key in MODAL_SETTINGS_DEFAULTS
 }
 
-/** A setting whose edits depend on the value that the edit before them left. */
-type OrderedSetting = Extract<Extract<RuntimeConfigMutation, { readonly target?: { readonly kind: "workspace" } }>["setting"], { readonly id: "header" | "headerTabs" | "disabledPromptSections" }>
+/** The project settings that one write replaces whole. An edit of the header
+ *  depends on the edit before it, so it goes through `changeHeader` or `updateHeaderTabs`. */
+type WholeProjectSettingId = Exclude<ProjectSettingId, "header" | "headerTabs">
 
 type SettingsPublication =
   | { readonly kind: "pending" }
@@ -59,7 +60,7 @@ export interface SettingsStore {
   /** The attached project's value of a project setting (ARCH-RUNTIME-086), or undefined before the view is published. */
   projectSetting<Id extends ProjectSettingId>(id: Id): RuntimeConfigValues[Id] | undefined
   /** Writes a setting of the attached project only; the runtime names the project. */
-  updateProjectSetting(id: ProjectSettingId, value: RuntimeConfigValues[ProjectSettingId]): Promise<SettingsMutationResult>
+  updateProjectSetting(id: WholeProjectSettingId, value: RuntimeConfigValues[WholeProjectSettingId]): Promise<SettingsMutationResult>
   updateProfileProviderSetting(profileId: string, setting: ModuleProviderSetting, value: number): Promise<SettingsMutationResult>
   update(key: LocalSettingsKey, value: SettingsValues[LocalSettingsKey]): Promise<SettingsMutationResult>
   /** Read the declared scope. A profile control waits for the profile and the configuration. */
@@ -68,7 +69,7 @@ export interface SettingsStore {
   updateConfigNumberList(setting: ModuleConfigNumberListControl, value: readonly number[], profileId?: string, expected?: readonly number[]): Promise<SettingsMutationResult>
   configBoolean(setting: BooleanControl): boolean | undefined
   updateConfigBoolean(setting: BooleanControl, value: boolean): Promise<SettingsMutationResult>
-  /** The chosen header readings and the count of tabs that always show, or undefined before the view is published. */
+  /** The attached project's chosen header readings and its count of tabs that always show, or undefined before the view is published. */
   readonly header: Accessor<{ readonly choice: readonly string[]; readonly tabs: number } | undefined>
   /** Applies one edit to the readings in force when it runs. Edits run in order, so quick ones all land. */
   changeHeader(change: HeaderChange): Promise<SettingsMutationResult>
@@ -234,22 +235,22 @@ export function createSettingsStore(config: RuntimeConfigCache, appService: Pick
       : { ok: false, error: new Error("Configuration updates are unavailable.") }
   }
   const orderedWrites = createOrderedLane()
-  /** One write against the values in force once the earlier ones settled. `setting` answers undefined for no change. */
-  const writeInOrder = (setting: (values: RuntimeConfigValues) => OrderedSetting | undefined): Promise<SettingsMutationResult> => orderedWrites.run(async () => {
+  /** One write against the values in force once the earlier ones settled. `mutation` answers undefined for no change. */
+  const writeInOrder = (mutation: (values: RuntimeConfigValues) => RuntimeConfigMutation | undefined): Promise<SettingsMutationResult> => orderedWrites.run(async () => {
     const state = publication()
     if (state.kind !== "ready") return { ok: false, error: new Error(state.kind === "pending" ? "Configuration is still loading" : state.message) }
-    const next = setting(state.view.values)
-    return next === undefined ? { ok: true } : resultOf(await mutateRuntimeConfig(config, appService, { type: "config.mutate", setting: next }))
+    const next = mutation(state.view.values)
+    return next === undefined ? { ok: true } : resultOf(await mutateRuntimeConfig(config, appService, next))
   })
   const changeHeader = (change: HeaderChange) => writeInOrder(({ header }) => {
     const desired = changeHeaderChoice(header, change)
-    return desired === header ? undefined : { id: "header", expected: { kind: "value", value: header }, desired }
+    return desired === header ? undefined : { type: "config.mutate", target: { kind: "project" }, setting: { id: "header", expected: { kind: "value", value: header }, desired } }
   })
   const updateHeaderTabs = (count: number) => writeInOrder(({ headerTabs }) =>
-    count === headerTabs ? undefined : { id: "headerTabs", expected: { kind: "value", value: headerTabs }, desired: count })
+    count === headerTabs ? undefined : { type: "config.mutate", target: { kind: "project" }, setting: { id: "headerTabs", expected: { kind: "value", value: headerTabs }, desired: count } })
   const changeSections = (change: PromptSectionChange) => writeInOrder(({ disabledPromptSections }) => {
     const desired = changePromptSections(disabledPromptSections, change)
-    return desired === disabledPromptSections ? undefined : { id: "disabledPromptSections", expected: { kind: "value", value: disabledPromptSections }, desired }
+    return desired === disabledPromptSections ? undefined : { type: "config.mutate", setting: { id: "disabledPromptSections", expected: { kind: "value", value: disabledPromptSections }, desired } }
   })
   const projectSetting = <Id extends ProjectSettingId>(id: Id): RuntimeConfigValues[Id] | undefined => readyValues()?.[id]
   const updateProjectSetting: SettingsStore["updateProjectSetting"] = async (id, value) => {

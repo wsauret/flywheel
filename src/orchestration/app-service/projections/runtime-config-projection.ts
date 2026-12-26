@@ -1,5 +1,5 @@
 import { CONFIG_VALUE_ABSENT, type ConfigMutationResult, type RuntimeConfigOwner, type RuntimeConfigSnapshot } from "../../config/runtime-config-owner.js"
-import { isPresentedSettingId, profileBooleanSettingDefinition, projectSettingDefinition } from "../../config/schema/setting-definitions.js"
+import { isPresentedSettingId, profileBooleanSettingDefinition, projectSettingDefinition, projectSettings } from "../../config/schema/setting-definitions.js"
 import { installedProviderSettings } from "../../module-contract/module-catalog.js"
 import { installedModuleConfigSettings } from "../../config/schema/config-section.js"
 import { Schema } from "effect"
@@ -79,13 +79,14 @@ function projectModuleSettings(config: FlywheelConfig) {
 
 function projectRuntimeConfig(snapshot: RuntimeConfigSnapshot, projectRoot: string): RuntimeConfigView {
   const config = snapshot.config
+  const project = projectSettings(config, projectRoot)
   const declaredProviderSettings = installedProviderSettings()
   const modules = projectModuleSettings(config)
   const profileIds = new Set([...Object.keys(config.profiles), ...modules.profiles.keys()])
   const values: RuntimeConfigValues = {
     ...(config.theme === undefined ? {} : { theme: config.theme }),
-    header: config.header,
-    headerTabs: config.header_tabs,
+    header: project.header,
+    headerTabs: project.header_tabs,
     moduleSelection: config.modules,
     disabledPromptSections: config.disabled_prompt_sections,
     allowPersistentProcesses: config.allow_persistent_processes,
@@ -103,7 +104,7 @@ function projectRuntimeConfig(snapshot: RuntimeConfigSnapshot, projectRoot: stri
     ...(config.acknowledged_release_version === undefined ? {} : { acknowledgedReleaseVersion: config.acknowledged_release_version }),
     proactiveCompactionThreshold: config.proactive_compaction_threshold,
     showBuild: config.show_build,
-    autoDeleteSessionDays: config.projects[projectRoot]?.auto_delete_session_days ?? projectSettingDefinition("autoDeleteSessionDays").defaultValue,
+    autoDeleteSessionDays: project.auto_delete_session_days,
     moduleSections: modules.sections,
     autoInstall: config.updates.auto_install,
     notificationsDesktop: config.notifications.desktop,

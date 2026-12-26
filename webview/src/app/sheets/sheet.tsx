@@ -35,6 +35,8 @@ export interface SheetBackdrop {
  *  inside it, and the body scrolls on its own so the header never leaves. */
 export function Sheet(props: {
   readonly title: string
+  /** What the sheet's settings apply to, after the title, when that is not every project. */
+  readonly mark?: string | undefined
   readonly onClose: () => void
   /** A local page returns before the sheet returns to its origin. */
   readonly onBack?: (() => void) | undefined
@@ -102,7 +104,7 @@ export function Sheet(props: {
         onKeyDown={(event) => { if (event.key === "Escape") { event.preventDefault(); props.onClose() } }}
       >
         <header class="sheet-header">
-          <h2 class="sheet-title" id={titleId}>{props.title}</h2>
+          <h2 class="sheet-title" id={titleId}>{props.title}<ScopeMark mark={props.mark} /></h2>
           <Show when={origin || props.onBack || props.tools}>
             <div class="sheet-tools">
               <Show when={props.onBack || origin}>
@@ -209,8 +211,9 @@ export function SheetLoading() {
   return <div class="sheet-empty" aria-busy="true">Reading…</div>
 }
 
-/** What a settings row applies to, after its name (PI-INTERACTION-199): This
- *  project, or a profile's name. A row that applies to every project has none. */
+/** What a settings row or a sheet of settings applies to, after its name
+ *  (PI-INTERACTION-199): the project's name, or a profile's. One that applies
+ *  to every project has none. */
 export function ScopeMark(props: { readonly mark: string | undefined }) {
   const topic = useContext(ResultTopic)
   return <>

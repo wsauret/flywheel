@@ -16,14 +16,14 @@ import { headerReadingIds } from "../../protocol/client/session/header/header-co
 import { isPromptSectionSwitch, PROMPT_SECTION_SWITCHES } from "../../protocol/settings/prompt-sections.js";
 import { convertRetiredConfig, hasRetiredConfig, readUnconverted, withCurrentValues } from "./retired-config-tables.js";
 import { type FlywheelConfig, installedConfigSchema } from "./schema/schema.js";
-import { isPersistedSettingId, PERSISTED_SETTING_DEFINITIONS, projectSettingIdOfKey, type PersistedSettingId, type ProjectSettingId } from "./schema/setting-definitions.js";
+import { isPersistedSettingId, PERSISTED_SETTING_DEFINITIONS, projectSettingRowOfKey, type PersistedSettingId, type ProjectSettingRowId } from "./schema/setting-definitions.js";
 
 type ConfigErrorCode = "FILE_NOT_FOUND" | "FILE_READ_ERROR" | "PARSE_ERROR" | "VALIDATION";
 
 export type ConfigDiagnostic =
   | { readonly kind: "setting"; readonly settingId: PersistedSettingId; readonly path: readonly string[]; readonly reason: "invalid-value" | "normalized-value" | "unknown-entry" }
   /** A project setting's problem belongs to that project's Settings only (ARCH-RUNTIME-086). */
-  | { readonly kind: "project-setting"; readonly settingId: ProjectSettingId; readonly projectRoot: string; readonly reason: "invalid-value" }
+  | { readonly kind: "project-setting"; readonly settingId: ProjectSettingRowId; readonly projectRoot: string; readonly reason: "invalid-value" | "unknown-entry" }
   | { readonly kind: "document"; readonly reason: "toml-syntax" | "unreadable" | "unmapped-setting"; readonly line?: number };
 
 type Environment = { [K in string]: string | undefined };
@@ -153,7 +153,7 @@ export function decodeConfigObject(raw: UnknownObject, warnings: string[], guide
     throw new ConfigLoadError(formatValidationIssues(ownerIssues, guide), "VALIDATION", mergeDiagnostics(diagnostics, diagnosticsForIssues(ownerIssues)));
   }
   warnings.push(...buildCustomProvidersFromConfig(result.success).warnings);
-  warnUnknownHeaderReadings(result.success.header, warnings, diagnostics);
+  warnUnknownHeaderReadings(result.success.projects, warnings, diagnostics);
   warnUnknownPromptSections(result.success.disabled_prompt_sections, warnings, diagnostics);
   for (const { path, message } of installedConfigSections().flatMap((section) => section.ownerWarnings?.(raw[section.key]) ?? [])) {
     warnings.push(`WARNING: Config key "${displayPath(path)}": ${message}`);
@@ -194,12 +194,14 @@ export function normalizePersistentProcessPermission(raw: UnknownObject, warning
 
 /** A reading that a newer Flywheel or an absent module names stays in the
  *  file, so its place is there when the reading returns. */
-function warnUnknownHeaderReadings(header: readonly string[], warnings: string[], diagnostics: ConfigDiagnostic[]): void {
+function warnUnknownHeaderReadings(projects: FlywheelConfig["projects"], warnings: string[], diagnostics: ConfigDiagnostic[]): void {
   const known = headerReadingIds();
-  const unknown = header.filter((id) => !known.includes(id));
-  if (unknown.length === 0) return;
-  warnings.push(`WARNING: Unknown header reading: ${unknown.join(", ")}. The header skips it and flywheel.toml keeps it. Recognized readings: ${known.join(", ")}.`);
-  diagnostics.push({ kind: "setting", settingId: "header", path: ["header"], reason: "unknown-entry" });
+  for (const [projectRoot, { header }] of Object.entries(projects)) {
+    const unknown = header.filter((id) => !known.includes(id));
+    if (unknown.length === 0) continue;
+    warnings.push(`WARNING: Unknown header reading in "${displayPath(["projects", projectRoot, "header"])}": ${unknown.join(", ")}. The header skips it and flywheel.toml keeps it. Recognized readings: ${known.join(", ")}.`);
+    diagnostics.push({ kind: "project-setting", settingId: "header", projectRoot, reason: "unknown-entry" });
+  }
 }
 
 /** A section that a newer Flywheel names stays in the file, so it is off again when that release runs. */
@@ -296,20 +298,19 @@ function diagnosticsForIssues(issues: readonly ConfigIssue[]): ConfigDiagnostic[
   for (const issue of issues) {
     // An issue can sit inside a setting's value, such as one entry of a list.
     const definition = PERSISTED_SETTING_DEFINITIONS.find((candidate) => candidate.path.every((segment, index) => segment === issue.path[index]));
-    const rowId = definition?.presentation.kind === "none" ? definition.presentation.sharedRow : definition?.id;
-    const diagnostic: ConfigDiagnostic = definition !== undefined && rowId !== undefined && isPersistedSettingId(rowId)
-      ? { kind: "setting", settingId: rowId, path: definition.path, reason: "invalid-value" }
+    const diagnostic: ConfigDiagnostic = definition !== undefined && isPersistedSettingId(definition.id)
+      ? { kind: "setting", settingId: definition.id, path: definition.path, reason: "invalid-value" }
       : projectSettingDiagnostic(issue.path) ?? { kind: "document", reason: "unmapped-setting" };
     diagnostics.set(diagnosticKey(diagnostic), diagnostic);
   }
   return [...diagnostics.values()];
 }
 
-/** The diagnostic of an issue at `projects.<root>.<key>`, when the key is a project setting. */
+/** The diagnostic of an issue at or inside `projects.<root>.<key>`, when the key is a project setting. */
 function projectSettingDiagnostic(path: readonly string[]): ConfigDiagnostic | undefined {
-  const [section, projectRoot, key, ...rest] = path;
-  if (section !== "projects" || projectRoot === undefined || key === undefined || rest.length > 0) return undefined;
-  const settingId = projectSettingIdOfKey(key);
+  const [section, projectRoot, key] = path;
+  if (section !== "projects" || projectRoot === undefined || key === undefined) return undefined;
+  const settingId = projectSettingRowOfKey(key);
   return settingId === undefined ? undefined : { kind: "project-setting", settingId, projectRoot, reason: "invalid-value" };
 }
 
