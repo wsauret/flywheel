@@ -1,0 +1,20 @@
+src/orchestration/modules/cloud-agents/agents/files/machine-work.ts
+  h_4b47e9e4a8b456 277-285
+src/orchestration/modules/cloud-agents/landing/conflict-turns.ts
+  h_4b47e9e4a8b456 44,65
+tests/unit/orchestration/modules/cloud-agents/agents/files/machine-work.test.ts
+  h_4b47e9e4a8b456 144-166
+tests/unit/orchestration/modules/cloud-agents/landing/conflict-turns.test.ts
+  h_4b47e9e4a8b456 35-47
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "c83fc1551dc7a9f068c7a1dfc8490c4595f34fd5",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
