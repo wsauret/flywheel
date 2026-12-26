@@ -4,14 +4,17 @@ import { isNestedToolCall } from "../../../../../infra/substrate/runtime-facts/r
 import type { ConversationMessage } from "../../../../../infra/providers/llm/conversation/conversation-message.js"
 import { grantCovers, NO_CAPABILITY_ACCESS, refuseDisabledToolCall, withCapabilityGrant, type CapabilityAccess } from "../../../../agent-runtime/tools/types.js"
 import { buildSubagentTask, forkAssignment, validateDispatchInput } from "../prompts.js"
-import { publicationBrief } from "../publication.js"
+import { publicationBrief, publishes } from "../publication.js"
 import { resolveDispatchModel, resolveChildRole, type ResolvedDispatchModel } from "./dispatch-configuration.js"
 import type { ContinuationTarget, SubagentContext, SubagentInput, SubagentResult } from "./control-actions.js"
 import type { SubagentDispatchDeps } from "./dispatch-deps.js"
 import type { AgentDefinition } from "../../../../../infra/definitions/agent-definition.js"
 import type { ProviderRequestOptions } from "../../../../../infra/providers/llm/access/provider-options.js"
 import type { AgentOptions } from "../../../../agent-runtime/types.js"
-import { executionEnvironmentOf } from "../../../../agent-runtime/tools/environment/local-environment.js"
+import type { ExecutionEnvironment } from "../../../../agent-runtime/tools/environment/execution-environment.js"
+import { executionEnvironmentOf, LOCAL_ENVIRONMENT } from "../../../../agent-runtime/tools/environment/local-environment.js"
+import { landWork } from "../../../../agent-runtime/loop/closure/work-landing.js"
+import { unlandedText } from "../../../../../infra/substrate/file-mutations/unlanded-work.js"
 import { cloneInheritedToolNames, toolRegistryFromComposition, toolModuleRequirements } from "../../../../agent-runtime/tools/dispatch/tool-registry.js"
 import { dispatchableAgents, grantedSubagentTypes, personaToolNames } from "../../../../../workflows/agents/subagent-reachability.js"
 import { personaInstructions } from "../../../../../workflows/agents/persona-instructions.js"
@@ -26,6 +29,10 @@ import { resolveForwardedImages } from "../../../../agent-runtime/tools/environm
 interface PreparedDispatch {
   readonly ok: true
   readonly executionCwd: string
+  /** The child works in its parent's work copy (ARCH-SESSIONS-058). */
+  readonly sharesWorkCopy: boolean
+  /** The caller stated that the task needs the project's computer. */
+  readonly needsThisComputer: boolean
   readonly agentType: string
   readonly prompt: string
   readonly agent: AgentDefinition
@@ -145,29 +152,39 @@ export async function prepareSubagentDispatch(
 ): Promise<DispatchPreparation> {
   const validation = validateDispatchInput(input, deps.agentRegistry, [...dispatchableAgents(deps.agentRegistry, deps.definitionAvailability.availablePersonas).keys()])
   if (!validation.ok) return { ok: false, error: validation.error }
-  let executionCwd = context.executionCwd
+  const { agentType, agent, fork, maxTurns } = validation.dispatch
+  let { prompt } = validation.dispatch
+  const publication = publishes(agentType, agent)
+  const needsThisComputer = continuation ? continuation.needsThisComputer === true : input.needs_this_computer === true
+  const { cwd } = input
   // The child's cwd is a per-agent value that never joins the tree's shared
   // agent host key: it travels in the agent file (`.meta.json` cwd), so
   // children in different directories share one Claude engine process. A new
   // per-agent launch value starts another process, so it belongs in
   // HOST_SPLIT_EXCEPTIONS (provider-claude-agent-sdk/agent-host/host-registry.ts)
   // with its reason.
-  if (input.cwd !== undefined) {
-    if (typeof input.cwd !== "string" || input.cwd.length === 0) {
-      return { ok: false, error: { content: "cwd must be a non-empty string", outcome: "error" } }
-    }
-    try {
-      executionCwd = await executionEnvironmentOf(deps.inheritableRuntimeSurfaces).directory(context.executionCwd, input.cwd, "subagent execution directory")
-    } catch (cause) {
-      return { ok: false, error: { content: errorMessage(cause), outcome: "error" } }
-    }
+  if (cwd !== undefined && (typeof cwd !== "string" || cwd.length === 0)) {
+    return { ok: false, error: { content: "cwd must be a non-empty string", outcome: "error" } }
   }
+  const directoryIn = async (environment: ExecutionEnvironment): Promise<string> =>
+    cwd === undefined ? context.executionCwd : environment.directory(context.executionCwd, cwd, "subagent execution directory")
+  const parentEnvironment = executionEnvironmentOf(deps.inheritableRuntimeSurfaces)
+  const parentCopy = parentEnvironment.workCopy
+  const inParentCopy = (directory: string): boolean => parentCopy !== undefined && !publication && !needsThisComputer && parentCopy.holds(directory)
+  let executionCwd: string
+  try {
+    executionCwd = await directoryIn(parentEnvironment)
+  } catch (cause) {
+    // The parent's copy holds only its work tree, so another directory can exist on the project's computer alone.
+    const home = parentCopy && await directoryIn(LOCAL_ENVIRONMENT).catch(() => undefined)
+    if (home === undefined || inParentCopy(home)) return { ok: false, error: { content: errorMessage(cause), outcome: "error" } }
+    executionCwd = home
+  }
+  const sharesWorkCopy = inParentCopy(executionCwd)
 
   const images = await resolveForwardedImages(input.images, context)
   if (!images.ok) return { ok: false, error: { content: images.error, outcome: "error" } }
 
-  const { agentType, agent, fork, maxTurns } = validation.dispatch
-  let { prompt } = validation.dispatch
   const availability = deps.definitionAvailability.personas.get(agentType)
   // A continuation keeps the modules its first dispatch was admitted with, but an agent type turned off since then
   // keeps it from resuming (PI-CAP-022).
@@ -222,15 +239,32 @@ export async function prepareSubagentDispatch(
   const resolvedModel: ResolvedDispatchModel = continuation
     ? childRole ?? {}
     : await resolveDispatchModel(agent, deps)
-  if (!continuation && agentType === "ship" && agent.kind === "persona" && agent.role === "ship") {
-    if (isNestedToolCall(context)) return { ok: false, error: { outcome: "error", content: "Publication works only as a direct subagent call, so a script cannot start the ship agent." } }
-    const publication = await publicationBrief(input.publication, prompt, { ...context, executionCwd })
-    if ("refusal" in publication) return { ok: false, error: { outcome: "error", content: publication.refusal } }
-    prompt = publication.brief
+  if (!continuation && publication && isNestedToolCall(context)) return { ok: false, error: { outcome: "error", content: "Publication works only as a direct subagent call, not as a call from a script." } }
+  if (parentCopy && !sharesWorkCopy) {
+    // A child that works elsewhere sees only what landed. This comes before the publication brief, which reads the
+    // changed files of the project.
+    const landing = await landWork(parentCopy, "child", deps.sessionId, context.signal)
+    if (landing.kind !== "landed") {
+      const reason = landing.kind === "refused" ? `your changes conflict with newer changes in your directory.\n${landing.text}\nResolve this, then start the subagent again.` : unlandedText(landing.work)
+      return { ok: false, error: { outcome: "error", content: `The subagent did not start, because it would work without your changes: ${reason}` } }
+    }
+    // The landing can have made the directory, and one that only the copy has is none that the child can work in.
+    try {
+      executionCwd = await directoryIn(LOCAL_ENVIRONMENT)
+    } catch (cause) {
+      return { ok: false, error: { content: errorMessage(cause), outcome: "error" } }
+    }
+  }
+  if (!continuation && publication) {
+    const shipBrief = await publicationBrief(input.publication, prompt, { ...context, executionCwd })
+    if ("refusal" in shipBrief) return { ok: false, error: { outcome: "error", content: shipBrief.refusal } }
+    prompt = shipBrief.brief
   }
   return {
     ok: true,
     executionCwd,
+    sharesWorkCopy,
+    needsThisComputer,
     agentType,
     prompt,
     agent,

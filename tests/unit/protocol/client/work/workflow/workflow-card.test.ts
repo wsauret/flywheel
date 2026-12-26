@@ -106,6 +106,17 @@ describe("the workflow card", () => {
     expect(inlineWithSeats.find((line) => line.kind === "phase" && line.title === "probe")).toMatchObject({ count: "2/3", agentNames: ["api", "cli", "web"] })
   })
 
+  it("shows what a running agent's environment waits for in place of its last call, on an agent and on a phase of one agent", () => {
+    const waiting: WorkflowAgentLive = { attemptId: "lanes:1:probe-1", sessionId: "probe-session", duration: 0, revision: 1, activity: { name: "Read", detail: "parser.ts" }, environmentWait: "Starting machine" }
+    const lanes = (status: Status) => workflowCardLines(fanout(FANOUT.lanes), { status, live: [waiting] }).find((line) => line.kind === "agent" && line.agentNodeId === "lanes:1:probe")
+    expect(lanes("active")).toMatchObject({ state: "running", detail: { kind: "state", text: "Starting machine" } })
+    expect(lanes("interrupted")).toMatchObject({ state: "parked", detail: { kind: "state", text: "interrupted" } })
+    const single = workflowCardLines(fanout(FANOUT.scout), { status: "active", live: [{ ...waiting, attemptId: "scout-1" }] }).find((line) => line.kind === "phase")
+    expect(single).toMatchObject({ detail: { text: "Starting machine", tone: "muted" } })
+    // A client draws the call in place of the detail, so the line carries none.
+    expect(single).not.toHaveProperty("activity")
+  })
+
   it("keeps the full-size parallel phase's settled count instead of its join", () => {
     const outline = workflowOutline(fanoutView(FANOUT_COMPLETED))
     const phases = outline.phases.map((phase) => phase.phaseId === "gates" ? { ...phase, join: { text: "Collected 2 results", tone: "muted" as const } } : phase)

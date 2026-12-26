@@ -7,7 +7,7 @@ import { CONFIG_PROVIDER_APIS } from "../../../infra/providers/llm/custom-provid
 import { FIXED_EFFORTS } from "../../../infra/providers/llm/models/reasoning-effort.js";
 import { DEFAULT_BUDGET } from "../../../workflows/run/budget.js";
 import { DEFAULT_MODULE_IDS } from "../../../protocol/runtime/module-ids.js";
-import { changeHeaderChoice, DEFAULT_HEADER, DEFAULT_HEADER_TABS } from "../../../protocol/client/session/header/header-choice.js";
+import { DEFAULT_HEADER, DEFAULT_HEADER_TABS } from "../../../protocol/client/session/header/header-choice.js";
 import { type FirstPartyModule, installedModules } from "../../module-contract/module-catalog.js";
 import { installedConfigSections } from "./config-section.js";
 import { COMPATIBLE_RENDERING_MODES, settingCatalogRowFor, type SettingCatalogRow } from "../../../protocol/settings/setting-catalog.js";
@@ -49,8 +49,7 @@ interface SettingValueLabels {
 /** How a settings row edits the setting. Its name, description, and place
  *  come from the setting catalog (ARCH-PROTOCOL-066), keyed by setting id. */
 type SettingPresentation =
-  /** `sharedRow` is the id of the setting whose row also edits this one, and so shows its problems. */
-  | { readonly kind: "none"; readonly sharedRow?: string }
+  | { readonly kind: "none" }
   | { readonly kind: "simple-boolean"; readonly valueFormat: "yes-no" }
   | {
       readonly kind: "simple-enum";
@@ -72,7 +71,7 @@ type PersistedSettingBase = {
   readonly protocolExposure: ProtocolExposure;
   readonly seed?: true;
   /** What a settings reset writes: a value, or a rule that reads the configuration before the reset. */
-  readonly reset?: SettingValue | ((config: { readonly header: readonly string[]; readonly disabled_prompt_sections: readonly string[] }) => SettingValue);
+  readonly reset?: SettingValue | ((config: { readonly disabled_prompt_sections: readonly string[] }) => SettingValue);
 };
 
 export type PersistedSettingDefinition =
@@ -83,10 +82,7 @@ export type PersistedSettingDefinition =
 
 
 const theme = { kind: "root-scalar", ownership: "generated-writer", id: "theme", path: ["theme"], applications: [{ mode: "live", path: [] }], protocolExposure: "ui-safe", schema: Schema.optionalKey(Schema.String), presentation: { kind: "custom-row" }, reset: DEFAULT_THEME_SELECTION } as const satisfies PersistedSettingDefinition;
-// The ids are open strings: a closed list would reject the whole value for one id that a newer Flywheel wrote.
-const header = { kind: "root-scalar", ownership: "generated-writer", id: "header", path: ["header"], applications: [{ mode: "live", path: [] }], protocolExposure: "ui-safe", schema: Schema.Array(Schema.String).pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(DEFAULT_HEADER))), presentation: { kind: "custom-row" }, reset: (config) => changeHeaderChoice(config.header, { kind: "reset" }) } as const satisfies PersistedSettingDefinition;
-const headerTabs = { kind: "root-scalar", ownership: "generated-writer", id: "headerTabs", path: ["header_tabs"], applications: [{ mode: "live", path: [] }], protocolExposure: "ui-safe", schema: NonNegativeInt.pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(DEFAULT_HEADER_TABS)), Schema.annotate({ description: "How many whole tabs the terminal header always shows. The header readings use the room that is left." })), presentation: { kind: "none", sharedRow: "header" }, reset: DEFAULT_HEADER_TABS } as const satisfies PersistedSettingDefinition;
-// Open strings, as in `header`: a section that a newer Flywheel names stays in the file.
+// The ids are open strings, so a section that a newer Flywheel names stays in the file.
 const disabledPromptSections = { kind: "root-scalar", ownership: "generated-writer", id: "disabledPromptSections", path: ["disabled_prompt_sections"], applications: [{ mode: "next-request", path: [] }], protocolExposure: "ui-safe", schema: Schema.Array(Schema.String).pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed([]))), presentation: { kind: "custom-row" }, reset: (config) => changePromptSections(config.disabled_prompt_sections, { kind: "all-on" }) } as const satisfies PersistedSettingDefinition;
 const moduleSelection = { kind: "custom-writer", ownership: "custom-writer", id: "moduleSelection", path: ["disabled_modules"], applications: [{ mode: "next-request", path: [] }, { mode: "use-time-revalidate", path: [] }], protocolExposure: "ui-safe", schema: Schema.Array(Schema.String).pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(DEFAULT_MODULE_IDS)), Schema.annotate({ description: "Turn off Flywheel modules that are on by default, by canonical module id. Every such module is on unless this list names it." })), presentation: { kind: "none" } } as const satisfies PersistedSettingDefinition;
 const enabledModuleSelection = { kind: "custom-writer", ownership: "custom-writer", id: "enabledModuleSelection", path: ["enabled_modules"], applications: moduleSelection.applications, protocolExposure: "ui-safe", schema: Schema.Array(Schema.String).pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(DEFAULT_MODULE_IDS)), Schema.annotate({ description: "Turn on Flywheel modules that are off by default, by canonical module id. Every such module, such as provider-google-antigravity, is off unless this list names it." })), presentation: { kind: "none" } } as const satisfies PersistedSettingDefinition;
@@ -108,7 +104,7 @@ const proactiveCompactionThreshold = { kind: "root-scalar", ownership: "generate
 const notificationsDesktop = { kind: "nested-scalar", ownership: "generated-writer", id: "notificationsDesktop", path: ["notifications", "desktop"], applications: [{ mode: "live", path: [] }], protocolExposure: "ui-safe", schema: Schema.Boolean.pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(true)), Schema.annotate({ description: "Notify on the desktop when a session asks a question or stops." })), presentation: { kind: "none" }, reset: true } as const satisfies PersistedSettingDefinition;
 const autoInstall = { kind: "nested-scalar", ownership: "generated-writer", id: "autoInstall", path: ["updates", "auto_install"], applications: [{ mode: "live", path: [] }, { mode: "use-time-revalidate", path: [] }], protocolExposure: "ui-safe", schema: Schema.Boolean.pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(true))), presentation: { kind: "custom-row" }, seed: true } as const satisfies PersistedSettingDefinition;
 
-const persistedSettingDefinitions = [theme, header, headerTabs, moduleSelection, enabledModuleSelection, disabledPromptSections, allowPersistentProcesses, shellWriteGuard, foregroundBashHoldSeconds, showThinking, showBuild, idleCompaction, writeSyntaxTheme, requireWorkflowConfirmation, diffColors, compatibleRendering, webSearchProvider, fontTipDismissed, tabsHintDismissed, acknowledgedReleaseVersion, proactiveCompactionThreshold, autoInstall, notificationsDesktop] as const satisfies readonly PersistedSettingDefinition[];
+const persistedSettingDefinitions = [theme, moduleSelection, enabledModuleSelection, disabledPromptSections, allowPersistentProcesses, shellWriteGuard, foregroundBashHoldSeconds, showThinking, showBuild, idleCompaction, writeSyntaxTheme, requireWorkflowConfirmation, diffColors, compatibleRendering, webSearchProvider, fontTipDismissed, tabsHintDismissed, acknowledgedReleaseVersion, proactiveCompactionThreshold, autoInstall, notificationsDesktop] as const satisfies readonly PersistedSettingDefinition[];
 export const PERSISTED_SETTING_DEFINITIONS: readonly PersistedSettingDefinition[] = persistedSettingDefinitions;
 export type PersistedSettingId = (typeof persistedSettingDefinitions)[number]["id"];
 
@@ -149,8 +145,6 @@ const webSearchProviderPath = ["web_search", "provider"] as const satisfies type
 
 export const DEFINITION_OWNED_SCHEMA_FIELDS = {
   theme: theme.schema,
-  header: header.schema,
-  header_tabs: headerTabs.schema,
   modules: moduleSelection.schema,
   disabled_prompt_sections: disabledPromptSections.schema,
   allow_persistent_processes: allowPersistentProcesses.schema,
@@ -179,9 +173,12 @@ const PROFILE_BOOLEAN_SETTING_DEFINITIONS = {
 } as const;
 /** The settings of one project (ARCH-RUNTIME-086), stored in the account
  *  config under `projects.<canonical project root>`. A project that states no
- *  value has the default; no account-wide value sits under it. */
+ *  value has the default; no account-wide value sits under it. `row` is the
+ *  setting whose row edits this one, and so shows its problems. */
 const PROJECT_SETTING_DEFINITIONS = {
-  autoDeleteSessionDays: { key: "auto_delete_session_days", defaultValue: 0 },
+  autoDeleteSessionDays: { key: "auto_delete_session_days", row: "autoDeleteSessionDays", defaultValue: 0 },
+  header: { key: "header", row: "header", defaultValue: DEFAULT_HEADER },
+  headerTabs: { key: "header_tabs", row: "header", defaultValue: DEFAULT_HEADER_TABS },
 } as const;
 export type ProjectSettingId = keyof typeof PROJECT_SETTING_DEFINITIONS;
 type ProjectSettingKey = (typeof PROJECT_SETTING_DEFINITIONS)[ProjectSettingId]["key"];
@@ -190,14 +187,28 @@ export function projectSettingDefinition<Id extends ProjectSettingId>(id: Id): (
   return PROJECT_SETTING_DEFINITIONS[id];
 }
 
-/** The project setting stored under `key` in a project's table, if any. */
-export function projectSettingIdOfKey(key: string): ProjectSettingId | undefined {
-  return Object.keys(PROJECT_SETTING_DEFINITIONS).filter(isProjectSettingId).find((id) => PROJECT_SETTING_DEFINITIONS[id].key === key);
+export type ProjectSettingRowId = (typeof PROJECT_SETTING_DEFINITIONS)[ProjectSettingId]["row"];
+
+/** The setting whose row edits what a project's table holds under `key`, if any. */
+export function projectSettingRowOfKey(key: string): ProjectSettingRowId | undefined {
+  return Object.values(PROJECT_SETTING_DEFINITIONS).find((definition) => definition.key === key)?.row;
 }
 
-function isProjectSettingId(id: string): id is ProjectSettingId {
-  return Object.hasOwn(PROJECT_SETTING_DEFINITIONS, id);
+const ProjectSettingsSchema = Schema.Struct({
+  auto_delete_session_days: described(NonNegativeInt.pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(PROJECT_SETTING_DEFINITIONS.autoDeleteSessionDays.defaultValue))), "Permanently delete this project's chats that no one has used for this many days. 0 turns it off."),
+  // The ids are open strings: a closed list would reject the whole value for one id that a newer Flywheel wrote.
+  header: described(Schema.Array(Schema.String).pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(PROJECT_SETTING_DEFINITIONS.header.defaultValue)), Schema.annotate({ exampleValue: PROJECT_SETTING_DEFINITIONS.header.defaultValue })), "The readings that the header shows in this project, in order."),
+  header_tabs: described(NonNegativeInt.pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(PROJECT_SETTING_DEFINITIONS.headerTabs.defaultValue))), "How many whole tabs the terminal header always shows in this project. The header readings use the room that is left."),
+} satisfies { readonly [K in ProjectSettingKey]: SettingSchema });
+type ProjectSettings = typeof ProjectSettingsSchema.Type;
+const PROJECT_SETTINGS_DEFAULTS: ProjectSettings = Schema.decodeUnknownSync(ProjectSettingsSchema)({});
+
+/** The settings in force in the project at `projectRoot`, its canonical root.
+ *  No other project's value applies there (ARCH-RUNTIME-086). */
+export function projectSettings(config: { readonly projects: { readonly [projectRoot: string]: ProjectSettings } }, projectRoot: string): ProjectSettings {
+  return config.projects[projectRoot] ?? PROJECT_SETTINGS_DEFAULTS;
 }
+
 export type ProfileBooleanSettingId = keyof typeof PROFILE_BOOLEAN_SETTING_DEFINITIONS;
 export type ProfileBooleanSettingDefinition = (typeof PROFILE_BOOLEAN_SETTING_DEFINITIONS)[ProfileBooleanSettingId];
 
@@ -229,7 +240,7 @@ const RETAINED_CONFIG_SECTIONS = {
   budget: retained("budget", BudgetConfigSchema, "workflow budget", [{ mode: "next-request", path: [] }], "ui-safe"),
   workflow: retained("workflow", Schema.Struct({ max_attempts: described(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 1000 })).pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(50))), "The most attempts that one workflow run can make, when its file declares no guardrails.max_attempts.") }).pipe(Schema.withDecodingDefaultType(Effect.succeed({ max_attempts: 50 }))), "workflow", [{ mode: "next-request", path: [] }], "ui-safe"),
   auth: retained("auth", Schema.Struct({ project_profiles: described(Schema.Record(Schema.String, AuthProfileNameSchema).pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed({})), Schema.annotate({ exampleKey: "/workspace/project" })), "Auth profiles keyed by canonical project root.") }).pipe(Schema.withDecodingDefaultType(Effect.succeed({ project_profiles: {} }))), "auth project bindings", [{ mode: "replace-resource", path: [] }], "secret"),
-  projects: retained("projects", described(Schema.Record(Schema.String, Schema.Struct({ auto_delete_session_days: described(NonNegativeInt.pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(PROJECT_SETTING_DEFINITIONS.autoDeleteSessionDays.defaultValue))), "Permanently delete this project's chats that no one has used for this many days. 0 turns it off.") } satisfies { readonly [K in ProjectSettingKey]: SettingSchema })).pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed({})), Schema.annotate({ exampleKey: "/workspace/project" })), "Project settings keyed by canonical project root."), "project settings", [{ mode: "live", path: [] }], "ui-safe"),
+  projects: retained("projects", described(Schema.Record(Schema.String, ProjectSettingsSchema).pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed({})), Schema.annotate({ exampleKey: "/workspace/project" })), "Project settings keyed by canonical project root."), "project settings", [{ mode: "live", path: [] }], "ui-safe"),
   custom_providers: retained("custom_providers", described(Schema.Record(Schema.String, configProviderEntrySchema("custom provider")).pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed({})), Schema.annotate({ exampleKey: "acme" })), "Custom providers keyed by user-defined provider id."), "custom model providers", [{ mode: "replace-resource", path: [] }], "secret"),
   local_providers: retained("local_providers", described(Schema.Record(Schema.String, configProviderEntrySchema("local provider")).pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed({})), Schema.annotate({ exampleKey: "ollama" })), "Self-hosted OpenAI-compatible servers that take no API key, keyed by user-defined provider id."), "local model providers", [{ mode: "replace-resource", path: [] }], "secret"),
 } as const;

@@ -56,7 +56,7 @@ import type { FirstPartyModuleComposition, FirstPartyModuleSnapshot } from "../m
 import type { WorkflowsMode } from "../../protocol/runtime/module-protocol-types.js";
 import type { GitAiAttributionService } from "./git-ai-attribution-service.js";
 import type { StreamingEditValidationService } from "./tools/edit/streaming-edit-validation.js";
-import type { ExecutionEnvironment } from "./tools/environment/execution-environment.js";
+import type { ExecutionEnvironment, WorkCopy } from "./tools/environment/execution-environment.js";
 import type { ChildSessionAuthority } from "../module-contract/module-seams.js";
 import type { ConversationCapture, SessionContext } from "../session/conversation/tree/conversation-tree-context.js";
 import type { ShellRuntimeClient } from "./tools/bash/execution/shell-runtime-types.js";
@@ -188,7 +188,10 @@ export interface ChildConversation {
 export type CreateChildConversation = (childRunId: string) => ChildConversation;
 
 export interface AgentLifecycleCallbacks {
+  /** The agent's handoff was admitted and its changes landed, so it reads no more input. */
   readonly onHandoffStarted?: () => void;
+  /** The changes of a corrected handoff were refused, so the agent reads input again (ARCH-SESSIONS-024). */
+  readonly onHandoffReopened?: () => void;
   /** A runtime-cut background wait, rebuilt from its committed tool batch. */
   readonly restoredWait?: RestoredAgentWait;
   /** The open wait of a running turn that a planned replacement cut
@@ -232,6 +235,9 @@ type AgentLifecycle = AgentLifecycleCallbacks & (
 export interface RunnerToolSurfaces {
   handoff?: {
     onContent: (content: AgentToolInput) => void;
+    /** The work copy that the agent's own launch opened, whose changes land before a handoff counts. An agent that shares
+     *  its parent's copy has none, because only the parent's landing brings that work back (ARCH-SESSIONS-058). */
+    workCopy?: WorkCopy;
     /** Receives each handoff that the tool refused. */
     onRejected?: (rejection: HandoffRejection) => void;
     readCommandEvidence?: ReadCommandEvidence;
@@ -264,8 +270,8 @@ export interface RuntimeToolSurfaces extends RunnerToolSurfaces {
   shell?: ShellRuntimeClient;
   persistentProcesses?: PersistentProcessClient | BridgedPersistentProcessClient;
   allowPersistentProcesses?: () => boolean | Promise<boolean>;
-  /** What the agent works in (ARCH-RUNTIME-097), which its launch opened. A child inherits it. Absent means the project's
-   *  computer, where the person's chat and headless runs always work. A side call uses no part of it. */
+  /** What the agent works in (ARCH-RUNTIME-097), which its launch opened. A child has it only when it works in the same
+   *  copy of the work tree (`WorkCopy.holds`). Absent means the project's computer, where the person's chat and headless runs always work. A side call uses no part of it. */
   executionEnvironment?: ExecutionEnvironment;
   /** Reads the person's `shell_write_guard` when the shell checks a command (`shellWriteGuardObserver`). */
   enforcedShellWriteGuard?: () => Promise<boolean>;

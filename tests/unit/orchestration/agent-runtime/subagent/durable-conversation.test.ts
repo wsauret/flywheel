@@ -17,7 +17,7 @@ import { childTask, makeContext, makeDeps, TEST_RATIONALE } from "./_fixtures.js
 import { createDurableHarness, notificationRegistry, completed, childId } from "./_durable-harness.js"
 import { temporaryDirectories } from "../../../../helpers/directories.js"
 import { noAccountRequests } from "../../../../helpers/account-requests.js"
-import { LOCAL_ENVIRONMENT } from "../../../../../src/orchestration/agent-runtime/tools/environment/local-environment.js"
+import { workCopyEnvironment } from "../../../../helpers/work-copy.js"
 
 const temporaryDirectory = temporaryDirectories()
 
@@ -202,7 +202,7 @@ describe("subagent durable conversation", () => {
     await manager.createChat({ id: "root", conversationId: "root-conversation", name: "Root" })
     const authority = createSubagentSessionAuthority({ manager, reader, projectionReader: reader, writer, projectRoot: harness.projectRoot })
     const machineOnly = join(harness.projectRoot, "machine-only")
-    const executionEnvironment = { ...LOCAL_ENVIRONMENT, directory: async (from: string, requested: string) => resolve(from, requested) }
+    const executionEnvironment = { ...workCopyEnvironment({ holds: (directory) => directory === machineOnly }).environment, directory: async (from: string, requested: string) => resolve(from, requested) }
     const attempts: AgentOptions[] = []
     const dispatchFrom = (surfaces: { executionEnvironment?: typeof executionEnvironment }) => createSubagentDispatch(makeDeps({
       sessionId: "root", sessionDir: harness.projectRoot, sessionEventStore: reader, subagentSessions: authority,

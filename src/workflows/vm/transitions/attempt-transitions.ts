@@ -297,7 +297,7 @@ function continueOverflowedAttempt(
   return {
     committed: prepared.control,
     nextLifecycle: lifecycleFor(prepared.control),
-    facts: [buildAttemptFailedFact(current.id, failure.kind, failure.reason, encoding, failure.toolUses), ...prepared.facts],
+    facts: [buildAttemptFailedFact(failure, encoding), ...prepared.facts],
     eventKey: `attempt-failed:${current.id}:${failure.kind}`,
   };
 }
@@ -331,7 +331,7 @@ function failStep(
   return {
     committed: prepared.control,
     nextLifecycle: lifecycleFor(prepared.control),
-    facts: [buildAttemptFailedFact(current.id, failure.kind, reason, encoding, failure.toolUses, failure.budgetEnded), ...prepared.facts],
+    facts: [buildAttemptFailedFact({ ...failure, reason }, encoding), ...prepared.facts],
     eventKey: `attempt-failed:${current.id}:${failure.kind}`,
   };
 }

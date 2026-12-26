@@ -591,7 +591,7 @@ Whatever the caller, a loaded body is ordinary durable history rather than harne
 Important hooks and components:
 
 - `shell-state` derives foreground chat data, output, pending questions, lifecycle, and held per-session domains for child viewers.
-- `create-header-display` owns the terminal header: the person's choice with the edits that are still being saved, what each reading says, and what fits. The header draws it, the header editor edits it, and a subagent viewer reads the same choice for its session.
+- `create-header-display` owns the terminal header: the person's choice for the attached project with the edits that are still being saved, what each reading says, and what fits. The header draws it, the header editor edits it, and a subagent viewer reads the same choice for its session.
 - `use-commands` routes slash commands and chat messages. Workflow launch is an agent tool call, not a client command.
 - `use-chat-mode` dispatches chat interrupt, close, compaction, and question answers over `RuntimeClient`.
 - Controls derive from held detail through `src/protocol/client/work/session-controls.ts`. Root chat Resume remains a key hint. A workflow card's header places its admitted Interrupt, Resume, or Restart and its Cancel. Beside an Interrupt it also places Resume while an interrupt holds agents that have not started, or while an agent failed. A final card offers no execution action, and every client confirms before the x control cancels a child.

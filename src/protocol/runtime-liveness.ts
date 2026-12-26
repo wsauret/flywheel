@@ -420,8 +420,11 @@
  *  older client shows the refusal without its remedy.
  *  Version 123: the card of a subagent or a workflow that a forked chat copied
  *  carries `copied`. An older client rejects the field.
+ *  Version 124: `header` and `headerTabs` are settings of the attached
+ *  project, so `config.mutate` writes each with the `project` target only. An
+ *  older client names no target, and the runtime rejects its write.
  */
-export const RUNTIME_PROTOCOL_VERSION = 123
+export const RUNTIME_PROTOCOL_VERSION = 124
 
 const RUNTIME_EVENT_HEARTBEAT_INTERVAL_MS = 5_000
 

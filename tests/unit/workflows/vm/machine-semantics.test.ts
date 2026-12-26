@@ -52,7 +52,7 @@ describe("workflow machine transitions", () => {
         type: "ATTEMPT_FAILED",
         failure: { attemptId: "attempt", kind, reason: "unauthorized", conversationId: "conversation" },
       });
-      expect(proposed.state.context.pending?.facts.map(({ type, version }) => `${type}@${version}`)).toContain("attempt.failed@4");
+      expect(proposed.state.context.pending?.facts.map(({ type, version }) => `${type}@${version}`)).toContain("attempt.failed@5");
       const failed = acknowledge(proposed);
       expect(failed.state.lifecycle).toBe("failed");
       expect(failed.state.context.committed.attempts).toHaveLength(1);

@@ -108,6 +108,7 @@ async function prepareLaunch(
     description: descriptionText,
     ...(fork ? { fork: true as const } : {}),
     ...(schema === undefined ? {} : { answerSchema: schema }),
+    ...(preparation.needsThisComputer ? { needsThisComputer: true as const } : {}),
   });
   const { roleAssignmentEntryFromSelection } = await import("../../../config/models/session-role-resolver.js")
   let initialRoles: RoleSettings = agent.kind === "general" && modelString !== undefined
@@ -173,7 +174,7 @@ async function launchPrepared(prepared: PreparedLaunch, acquireSlot: SubagentDis
         })
       : await deps.subagentSessions.publish({
           ...publication,
-          ...(deps.inheritableRuntimeSurfaces.executionEnvironment ? { parentEnvironment: deps.inheritableRuntimeSurfaces.executionEnvironment } : {}),
+          ...(preparation.sharesWorkCopy && deps.inheritableRuntimeSurfaces.executionEnvironment ? { parentEnvironment: deps.inheritableRuntimeSurfaces.executionEnvironment } : {}),
           ...(deps.inheritedIntent === undefined ? {} : { inheritedIntent: deps.inheritedIntent }),
           // Read now, not at preparation: a script's launch can wait for a slot while the person says more.
           ...(personWords === undefined ? {} : { personWords }),

@@ -1,6 +1,7 @@
 import { Option, Schema } from "effect"
 import { lstat, realpath } from "node:fs/promises"
 import { dirname, isAbsolute, join, posix, relative, resolve, sep } from "node:path"
+import type { AgentDefinition } from "../../../../infra/definitions/agent-definition.js"
 import { ownedCommandRunner } from "../../../../infra/owned-command.js"
 import type { ToolContext } from "../../../agent-runtime/tools/types.js"
 import type { HandoffToolSchema } from "../../../agent-runtime/tools/sessions/handoff-tool-schema.js"
@@ -119,6 +120,9 @@ async function recordSelection(scope: typeof selection.Type, context: Context): 
     return scope
   }
 }
+
+/** Whether a launch of `agentType` names publication. Only the Ship persona publishes. */
+export const publishes = (agentType: string, agent: AgentDefinition): boolean => agentType === "ship" && agent.kind === "persona" && agent.role === "ship"
 
 const invalid = { refusal: "Delegated publication requires publication: one entry per repository with repository and nonempty repository-relative files. For a PR also set pull_request and branch." }
 

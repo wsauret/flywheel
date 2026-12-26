@@ -410,7 +410,7 @@ return [stopped.reason.message, unknown.reason.message]`)
   })
 
   it.each([
-    [`agent("x", { model: "opus" })`, "has no option model. Its options are persona, label, schema, cwd, max_llm_calls."],
+    [`agent("x", { model: "opus" })`, "has no option model. Its options are persona, label, schema, cwd, max_llm_calls, needs_this_computer."],
     [`agent("  ")`, "needs a prompt string"],
     [`agent("x", { schema: { $ref: "#/$defs/none" } })`, "schema is not a JSON Schema"],
     [`agent("x", { max_llm_calls: 0 })`, "max_llm_calls must be an integer of at least 1"],

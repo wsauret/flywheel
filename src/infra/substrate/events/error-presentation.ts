@@ -36,6 +36,8 @@ export const ERROR_PRESENTATIONS = {
   // A parent whose finished children cannot report back. It stands in place
   // of the wait on them until a completion sweep succeeds.
   "session.child_results_blocked": "status",
+  // An agent that waits for its execution environment, such as one that starts.
+  "session.environment_wait": "status",
   // The writer cannot durably record its own failure. Show that emergency and
   // transcript availability failures once, without adding notification history.
   "runtime.fact_persistence_drop": "toast",

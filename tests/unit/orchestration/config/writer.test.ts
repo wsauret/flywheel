@@ -94,5 +94,8 @@ describe("project setting writes", () => {
     expect(Bun.TOML.parse(patchProjectSetting(text, "/scratch/a", "auto_delete_session_days", 1))).toEqual({
       projects: { "/scratch/a": { auto_delete_session_days: 1 }, "/scratch/b": { auto_delete_session_days: 90 } },
     });
+    expect(Bun.TOML.parse(patchProjectSetting(text, "/scratch/a", "header", ["time", "ci"]))).toEqual({
+      projects: { "/scratch/a": { auto_delete_session_days: 30, header: ["time", "ci"] }, "/scratch/b": { auto_delete_session_days: 90 } },
+    });
   });
 });

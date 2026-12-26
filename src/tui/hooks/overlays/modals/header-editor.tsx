@@ -2,23 +2,27 @@
 
 import type { ScrollBoxRenderable } from "@opentui/core"
 import { batch, createMemo, createSignal, For, onCleanup, onMount, Show, type Accessor } from "solid-js"
+import { projectNameOf, settingScopeMark } from "../../../../protocol/client/format.js"
 import { DEFAULT_HEADER_TABS } from "../../../../protocol/client/session/header/header-choice.js"
 import { headerRowWords, type HeaderRow } from "../../../../protocol/client/session/header/header-composition.js"
 import { KERNEL_COMMAND_NAMES } from "../../../../protocol/commands/command-names.js"
+import { settingCatalogRow } from "../../../../protocol/settings/setting-catalog.js"
 import type { SurfaceRequest } from "../../../commands/command-surfaces.js"
 import { HEADER_ROWS } from "../../../components/chrome/header-layout.js"
 import { useHoverHighlight } from "../../../components/controls/use-hover-highlight.js"
 import type { ModalContext, ModalHandle } from "../../../components/modal-stack.js"
 import { MODAL_CONTROL_COPY, MODAL_FRAME_WIDTHS } from "../../../components/modal/modal-copy.js"
 import { ModalFooter } from "../../../components/modal/modal-footer.js"
-import { MODAL_FRAME_CHROME_ROWS, MODAL_FRAME_HORIZONTAL_INSET, ModalFrame, useModalContentWidth } from "../../../components/modal/modal-frame.js"
+import { MODAL_FRAME_CHROME_ROWS, MODAL_FRAME_CLOSE_WIDTH, MODAL_FRAME_HORIZONTAL_INSET, ModalFrame, useModalContentWidth } from "../../../components/modal/modal-frame.js"
 import { useKeyedListScroll } from "../../../components/modal/scroll/use-keyed-list-scroll.js"
 import { createListModalKeys } from "../../../components/modal/select/modal-list-keys.js"
 import { firstSelectableRow } from "../../../components/modal/select/modal-select-helpers.js"
 import { useTerminalSize } from "../../../context/terminal-size.js"
 import { useTheme } from "../../../context/theme.js"
+import { fittedScopeMark } from "../../../modals/settings/scope-mark.js"
 import type { HeaderDisplay } from "../../state/create-header-display.js"
 import { wrapHintRows } from "../../../terminal/hint-lines.js"
+import { BOLD } from "../../../terminal/text-attributes.js"
 import { displayWidth, truncateToWidth } from "../../../terminal/text.js"
 
 type EditedHeader = Pick<HeaderDisplay, "chosen" | "others" | "drawn" | "keptTabs" | "move" | "save" | "saving" | "setEditing">
@@ -31,6 +35,8 @@ type ControlLine = Exclude<EditorLine, { readonly kind: "blank" | "heading" }>
 
 /** The marker, the checkbox, and their spaces before a reading's name. */
 const NAME_INDENT = 6
+
+const SAVING = "Saving..."
 
 function editorLines(header: EditedHeader): readonly EditorLine[] {
   const readings = (rows: readonly HeaderRow[], shown: boolean): EditorLine[] => rows.map((row) => ({ kind: "reading", key: `reading:${row.id}`, row, shown }))
@@ -49,11 +55,11 @@ function editorLines(header: EditedHeader): readonly EditorLine[] {
 
 const isControl = (line: EditorLine): line is ControlLine => line.kind !== "blank" && line.kind !== "heading"
 
-/** Opens the header editor under the header, which stays visible and open to
- *  the mouse, previews every chosen reading, and follows each change: over
- *  Settings from its Header row, which passes `push`, and alone from the
- *  header command (PI-INTERACTION-232). */
-export function createHeaderEditor(deps: { readonly modal: Pick<ModalContext, "replace">; readonly header: EditedHeader }): (request: SurfaceRequest) => void {
+/** Opens the header editor of the project at `projectRoot` under the header,
+ *  which stays visible and open to the mouse, previews every chosen reading,
+ *  and follows each change: over Settings from its Header row, which passes
+ *  `push`, and alone from the header command (PI-INTERACTION-232). */
+export function createHeaderEditor(deps: { readonly modal: Pick<ModalContext, "replace">; readonly header: EditedHeader; readonly projectRoot: Accessor<string> }): (request: SurfaceRequest) => void {
   const { header } = deps
   const dimensions = useTerminalSize()
   const width = () => Math.min(MODAL_FRAME_WIDTHS.header, dimensions().width - 2)
@@ -93,7 +99,7 @@ export function createHeaderEditor(deps: { readonly modal: Pick<ModalContext, "r
     }
 
     const handle: ModalHandle = push(() => (
-      <HeaderEditor header={header} lines={lines} cursor={cursor()} width={width()} onActivate={activate} onStep={step} onClose={() => handle.close()} />
+      <HeaderEditor header={header} project={projectNameOf(deps.projectRoot())} lines={lines} cursor={cursor()} width={width()} onActivate={activate} onStep={step} onClose={() => handle.close()} />
     ), {
       anchor: () => ({ left: Math.max(0, dimensions().width - width() - 1), top: HEADER_ROWS }),
       uncoveredRows: HEADER_ROWS,
@@ -114,6 +120,7 @@ export function createHeaderEditor(deps: { readonly modal: Pick<ModalContext, "r
 
 function HeaderEditor(props: {
   readonly header: EditedHeader
+  readonly project: string
   readonly lines: Accessor<readonly EditorLine[]>
   readonly cursor: number
   readonly width: number
@@ -139,9 +146,15 @@ function HeaderEditor(props: {
   // The rest of the screen under the header, less the frame, a blank row, and the footer.
   const height = () => Math.max(1, Math.min(lines().length, dimensions().height - HEADER_ROWS - MODAL_FRAME_CHROME_ROWS - 1 - footerLines()))
   useKeyedListScroll({ scrollbox, keys, cursor: () => props.cursor, anchor: () => props.cursor, height })
+  // The room of the saving note stays free, so the mark does not come and go with each save.
+  const mark = () => fittedScopeMark(
+    settingScopeMark(settingCatalogRow("header").scope, { project: props.project, profile: undefined }),
+    props.width - MODAL_FRAME_HORIZONTAL_INSET - displayWidth(KERNEL_COMMAND_NAMES.header) - displayWidth(SAVING) - 1 - MODAL_FRAME_CLOSE_WIDTH,
+  )
   return (
     <ModalFrame title={KERNEL_COMMAND_NAMES.header} width={props.width} onClose={() => props.onClose()}
-      titleAccessory={<Show when={props.header.saving()}><text fg={theme.textMuted}>Saving...</text></Show>}>
+      titleContent={<text wrapMode="none"><span style={{ fg: theme.primary, attributes: BOLD }}>{KERNEL_COMMAND_NAMES.header}</span><span style={{ fg: theme.textMuted }}>{mark()}</span></text>}
+      titleAccessory={<Show when={props.header.saving()}><text fg={theme.textMuted}>{SAVING}</text></Show>}>
       <scrollbox ref={(element: ScrollBoxRenderable) => { setScrollbox(element) }} height={height()} scrollbarOptions={{ visible: false }}>
         <For each={keys()}>{(key) => (
           <Line header={props.header} entry={() => byKey().get(key)} selected={() => keys()[props.cursor] === key} onActivate={props.onActivate} onStep={props.onStep} />

@@ -3,6 +3,7 @@ import type { CapturedFrame } from "@opentui/core"
 import { testRender } from "@opentui/solid"
 import { createComponent } from "solid-js/web"
 import type { AgentGroupBlock as AgentGroupBlockType } from "../../../../../../src/infra/substrate/events/output-blocks.js"
+import { unlandedFailureDisplay } from "../../../../../../src/infra/substrate/file-mutations/unlanded-work.js"
 import flywheelThemeJson from "../../../../../../src/protocol/settings/themes/flywheel.json" with { type: "json" }
 import { resolveTheme } from "../../../../../../src/tui/context/theme/resolve.js"
 
@@ -71,6 +72,13 @@ describe("AgentGroupBlock error detail", () => {
     expect(text).not.toContain("Authentication failed")
     expect(text).not.toContain("Run /auth")
     expect(text).not.toMatch(/⎿[\s\S]*⎿/)
+  })
+
+  it("names the kept copy of work that did not land, also beside long file names", async () => {
+    const files = ["src/orchestration/agent-runtime/runner/agent-environment.ts", "src/orchestration/workflow-host/execution/agent-callback.ts"]
+    const { detail } = unlandedFailureDisplay({ reason: "3 landings in a row met new conflicts with newer changes in the directory", files, kept: "refs/flywheel/kept/0c91c020cace" })
+    const { text } = await renderErrorBlock(80, detail)
+    expect(text).toMatch(/3 landings in a row met new conflicts[^\n]*\n[^\n]*refs\/flywheel\/kept\/0c91c020cace\.\s*\n\s+Files: src/)
   })
 
   it("cuts the failure sentence to one agent line within the available width", async () => {

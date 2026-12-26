@@ -34,6 +34,7 @@ import { reassessmentIssues, reassessmentProposal, type ReassessmentControl } fr
 import type { AgentOutput } from "./agent-outcome.js";
 import type { TurnBudget } from "../../../infra/definitions/turn-budget.js";
 import type { ChatAttachment } from "../../../infra/substrate/events/chat-input.js";
+import { unlandedText, type UnlandedWork } from "../../../infra/substrate/file-mutations/unlanded-work.js";
 
 const log = Log.create({ service: "workflow-attempt" });
 
@@ -67,6 +68,14 @@ interface AttemptBrief {
  *  attempt's work, as an output that requires command evidence without a usable `bash`. */
 export type ComposeAttemptBrief = (capabilities: CapabilityCheck, contextFiles: ContextFilesLocation) => Promise<AttemptBrief>;
 
+/** What a worker reports beside its result, so that it also counts for a worker that throws. */
+export interface AttemptReport {
+  /** The operations that the agent's conversation measured so far. */
+  toolUses(count: number): void;
+  /** The agent's file changes that did not land, for which the attempt fails (ARCH-SESSIONS-059). */
+  unlanded(work: UnlandedWork): void;
+}
+
 export interface AttemptExecutorDeps {
   /** Resolved agent records of this workflow, keyed by definition id. The
    *  record owns the execution policy of its graph position: its output
@@ -81,8 +90,7 @@ export interface AttemptExecutorDeps {
     brief: ComposeAttemptBrief,
     signal: AbortSignal,
     conversationId: string,
-    /** Reports measured operations even when the worker throws before returning. */
-    onToolUses?: (count: number) => void,
+    report?: AttemptReport,
     /** The request that the brief renders. Its approved intent goes in the workflow-shared system tier, and the agents
      *  that this agent launches inherit that intent and the person's words. */
     request?: WorkflowRequest,
@@ -183,6 +191,28 @@ function failure(
   };
 }
 
+/** The outcome of an attempt whose file changes did not land. It never succeeds, and it takes no authored retry, because
+ *  its handoff is not what failed: a Resume continues from the kept changes, as the continuation of an overflow does. */
+function unlandedOutcome(outcome: AttemptRunOutcome, unlanded: UnlandedWork): AttemptRunFailure {
+  const lost = unlandedText(unlanded);
+  switch (outcome.kind) {
+    case "success":
+    case "handoff":
+    case "missing_handoff":
+    case "invalid_handoff":
+      return {
+        kind: "work_not_landed",
+        attemptId: outcome.attemptId,
+        conversationId: outcome.conversationId,
+        reason: lost,
+        unlanded,
+        ...(outcome.toolUses === undefined ? {} : { toolUses: outcome.toolUses }),
+        ...("budgetEnded" in outcome && outcome.budgetEnded ? { budgetEnded: true as const } : {}),
+      };
+    default: return { ...outcome, reason: `${outcome.reason.replace(/\.$/, "")}. ${lost}`, unlanded };
+  }
+}
+
 /** The context recipient of one attempt: the attempt, its logical node, its
  *  scope, and the outputs that its record reads. A resumed attempt resolves
  *  its record from the same recorded definition, so it reads the same
@@ -274,147 +304,153 @@ export function createAttemptExecutor(deps: AttemptExecutorDeps): AttemptExecuto
     return { checkpoint, fileEvidence: fileEvidence.length === 0 ? null : fileEvidence.join("\n\n") };
   }
 
-  return {
-    async run(input, host): Promise<AttemptRunOutcome> {
-      host.signal.throwIfAborted();
-      const resolvedAgent = deps.resolvedAgents.get(input.definitionId);
-      // Compilation resolves every graph position to a resolved record, so an
-      // attempt that names none is a corrupted control record, not a record
-      // to improvise.
-      if (!resolvedAgent) return failure(input, host.conversationId, "fatal", `fatal error - attempt names unknown agent record "${input.definitionId}"`);
-      const attempt = attemptRowFor(input, host.conversationId, resolvedAgent);
-      let toolUses: number | undefined;
-      try {
-        const context = await deps.context.getContext(attemptContextRecipient(input, resolvedAgent));
-        if (context.request === null) throw new Error("Workflow context has no seeded user request");
-        const contextBundle = await buildAttemptContextBundle(attempt, context, {
-          signal: host.signal,
-          resolvedAgents: deps.resolvedAgents,
-          buildArtifactContext: deps.buildArtifactContext,
-          conversationsOf: host.conversationsOf,
-        });
+  async function runWorker(input: AttemptExecutionInput, host: AttemptRunHost, onUnlanded: AttemptReport["unlanded"]): Promise<AttemptRunOutcome> {
+    host.signal.throwIfAborted();
+    const resolvedAgent = deps.resolvedAgents.get(input.definitionId);
+    // Compilation resolves every graph position to a resolved record, so an
+    // attempt that names none is a corrupted control record, not a record
+    // to improvise.
+    if (!resolvedAgent) return failure(input, host.conversationId, "fatal", `fatal error - attempt names unknown agent record "${input.definitionId}"`);
+    const attempt = attemptRowFor(input, host.conversationId, resolvedAgent);
+    let toolUses: number | undefined;
+    try {
+      const context = await deps.context.getContext(attemptContextRecipient(input, resolvedAgent));
+      if (context.request === null) throw new Error("Workflow context has no seeded user request");
+      const contextBundle = await buildAttemptContextBundle(attempt, context, {
+        signal: host.signal,
+        resolvedAgents: deps.resolvedAgents,
+        buildArtifactContext: deps.buildArtifactContext,
+        conversationsOf: host.conversationsOf,
+      });
 
-        const reopenedFailure = input.provenance._tag === "continuation" && input.provenance.reason === "reopen"
-          ? failureOfReopened(host.committedControl(), input.attemptId)
+      const reopenedFailure = input.provenance._tag === "continuation" && input.provenance.reason === "reopen"
+        ? failureOfReopened(host.committedControl(), input.attemptId)
+        : undefined;
+      // The refusal that the brief raised, which the attempt reports as its failure.
+      let refusal: string | undefined;
+      const brief: ComposeAttemptBrief = async (capabilities, contextFiles) => {
+        if (resolvedAgent.output.requiresCommandEvidence && !capabilities("bash")) {
+          refusal = commandEvidenceRefusal(`Workflow "${input.workflowDefinitionId}" agent "${resolvedAgent.definitionId}"`, deps.unavailableToolReason("bash"));
+          throw new Error(refusal);
+        }
+        const sections = contextSections(contextFiles, capabilities);
+        const earlierAttempt = input.provenance._tag === "continuation" && input.provenance.reason === "overflow"
+          ? await readEarlierAttempt(input.attemptId, resolvedAgent.name, capabilities, sections.show, host)
           : undefined;
-        // The refusal that the brief raised, which the attempt reports as its failure.
-        let refusal: string | undefined;
-        const brief: ComposeAttemptBrief = async (capabilities, contextFiles) => {
-          if (resolvedAgent.output.requiresCommandEvidence && !capabilities("bash")) {
-            refusal = commandEvidenceRefusal(`Workflow "${input.workflowDefinitionId}" agent "${resolvedAgent.definitionId}"`, deps.unavailableToolReason("bash"));
-            throw new Error(refusal);
-          }
-          const sections = contextSections(contextFiles, capabilities);
-          const earlierAttempt = input.provenance._tag === "continuation" && input.provenance.reason === "overflow"
-            ? await readEarlierAttempt(input.attemptId, resolvedAgent.name, capabilities, sections.show, host)
-            : undefined;
-          const { task, userPrompt } = assembleAgentPrompt({
-            attempt,
-            agent: resolvedAgent,
-            contextBundle: contextBundle(sections.show),
-            skills: deps.skills,
-            capabilities,
-            ...(input.vote === undefined ? {} : { vote: input.vote }),
-            ...(earlierAttempt === undefined ? {} : { earlierAttempt }),
-          });
-          host.signal.throwIfAborted();
-          await deps.recordInvocation();
-          host.signal.throwIfAborted();
-          const attachments = context.request === null ? [] : workflowRequestAttachments(context.request);
-          return { task, userPrompt, contextFiles: sections.files(), ...(attachments.length === 0 ? {} : { attachments }), ...(reopenedFailure === undefined ? {} : { reopenedFailure }) };
-        };
+        const { task, userPrompt } = assembleAgentPrompt({
+          attempt,
+          agent: resolvedAgent,
+          contextBundle: contextBundle(sections.show),
+          skills: deps.skills,
+          capabilities,
+          ...(input.vote === undefined ? {} : { vote: input.vote }),
+          ...(earlierAttempt === undefined ? {} : { earlierAttempt }),
+        });
+        host.signal.throwIfAborted();
+        await deps.recordInvocation();
+        host.signal.throwIfAborted();
+        const attachments = context.request === null ? [] : workflowRequestAttachments(context.request);
+        return { task, userPrompt, contextFiles: sections.files(), ...(attachments.length === 0 ? {} : { attachments }), ...(reopenedFailure === undefined ? {} : { reopenedFailure }) };
+      };
 
-        host.signal.throwIfAborted();
-        let workerOutput: AgentOutput;
-        try {
-          workerOutput = await deps.worker(attempt, brief, host.signal, host.conversationId, (count) => { toolUses = count; }, context.request, input.turnBudget);
-        } catch (error) {
-          if (refusal === undefined) throw error;
-          return failure(input, host.conversationId, "fatal", `fatal error - ${refusal}`);
-        }
-        toolUses = workerOutput.toolUses ?? toolUses;
-        host.signal.throwIfAborted();
-        if (workerOutput.output === "context_overflow") {
-          return failure(
-            input,
-            host.conversationId,
-            "context_overflow",
-            "context overflow - the agent's conversation outgrew the model's context window",
-            toolUses,
-          );
-        }
-        if (workerOutput.output === "failed") {
-          throw new WorkerFailedError(
-            workerOutput.failureKind,
-            workerOutput.failureMessage,
-            workerOutput.failureDetail,
-          );
-        }
-        const content = workerOutput.handoffContent;
-        if (!content) {
-          const error = new HandoffNotProducedError(attempt.id);
-          return {
-            attemptId: input.attemptId,
-            conversationId: host.conversationId,
-            kind: "missing_handoff",
-            reason: failureReason("handoff", error, input),
-            ...(toolUses === undefined ? {} : { toolUses }),
-            // A Resume runs an agent whose run ended at its budget again with no budget (PI-AGENT-019).
-            ...(workerOutput.output === "completed" && workerOutput.budgetEnded ? { budgetEnded: true as const } : {}),
-          };
-        }
-        // A handoff that the tool refused until its correction ran out is
-        // delivered, with the lists that later phases and joins need salvaged
-        // and every remaining problem recorded, so its work is kept.
-        const refusedIssues = workerOutput.handoffIssues;
-        const salvaged = refusedIssues === undefined ? undefined : salvageDelivered(resolvedAgent.output, content, { counted: resolvedAgent.countedLists, admitted: resolvedAgent.admittedLists });
-        const handoff = salvaged?.payload ?? content;
-        const issues: OutputIssue[] = refusedIssues === undefined || salvaged === undefined ? [] : [...refusedIssues, ...salvaged.issues];
-        let reassessment: ReassessmentProposal | null = null;
-        if (resolvedAgent.reassesses) {
-          const read = readReassessment(resolvedAgent.output, handoff, input, host.committedControl(), refusedIssues !== undefined);
-          if (read.refused) {
-            return {
-              attemptId: input.attemptId,
-              conversationId: host.conversationId,
-              kind: "invalid_handoff",
-              reason: describeOutputIssues(read.issues).join("; "),
-              content: handoff,
-              issues: read.issues,
-              ...(toolUses === undefined ? {} : { toolUses }),
-            };
-          }
-          reassessment = read.proposal;
-          issues.push(...read.issues);
-        }
-        if (refusedIssues !== undefined) {
-          log.info("workflow agent handoff delivered after its correction ran out", {
-            attemptId: input.attemptId,
-            issues: issues.length,
-            leftOutItems: salvaged?.issues.length ?? 0,
-            reassessment: resolvedAgent.reassesses ? (reassessment === null ? "no_change" : "applied") : "none",
-          });
-        }
-        return {
-          kind: "success",
-          attemptId: input.attemptId,
-          conversationId: host.conversationId,
-          handoff,
-          reassessment,
-          ...(refusedIssues === undefined ? {} : { issues }),
-          ...(toolUses === undefined ? {} : { toolUses }),
-        };
+      host.signal.throwIfAborted();
+      let workerOutput: AgentOutput;
+      try {
+        workerOutput = await deps.worker(attempt, brief, host.signal, host.conversationId, { toolUses: (count) => { toolUses = count; }, unlanded: onUnlanded }, context.request, input.turnBudget);
       } catch (error) {
-        if (host.signal.aborted || isAbortError(error)) throw error;
-        const errorType = error instanceof HandoffError ? "handoff" : classifyError(error);
+        if (refusal === undefined) throw error;
+        return failure(input, host.conversationId, "fatal", `fatal error - ${refusal}`);
+      }
+      toolUses = workerOutput.toolUses ?? toolUses;
+      host.signal.throwIfAborted();
+      if (workerOutput.output === "context_overflow") {
         return failure(
           input,
           host.conversationId,
-          errorType === "transient" ? "transient" : error instanceof HandoffError ? "handoff" : "fatal",
-          failureReason(errorType, error, input),
+          "context_overflow",
+          "context overflow - the agent's conversation outgrew the model's context window",
           toolUses,
         );
       }
+      if (workerOutput.output === "failed") {
+        throw new WorkerFailedError(
+          workerOutput.failureKind,
+          workerOutput.failureMessage,
+          workerOutput.failureDetail,
+        );
+      }
+      const content = workerOutput.handoffContent;
+      if (!content) {
+        const error = new HandoffNotProducedError(attempt.id);
+        return {
+          attemptId: input.attemptId,
+          conversationId: host.conversationId,
+          kind: "missing_handoff",
+          reason: failureReason("handoff", error, input),
+          ...(toolUses === undefined ? {} : { toolUses }),
+          // A Resume runs an agent whose run ended at its budget again with no budget (PI-AGENT-019).
+          ...(workerOutput.output === "completed" && workerOutput.budgetEnded ? { budgetEnded: true as const } : {}),
+        };
+      }
+      // A handoff that the tool refused until its correction ran out is
+      // delivered, with the lists that later phases and joins need salvaged
+      // and every remaining problem recorded, so its work is kept.
+      const refusedIssues = workerOutput.handoffIssues;
+      const salvaged = refusedIssues === undefined ? undefined : salvageDelivered(resolvedAgent.output, content, { counted: resolvedAgent.countedLists, admitted: resolvedAgent.admittedLists });
+      const handoff = salvaged?.payload ?? content;
+      const issues: OutputIssue[] = refusedIssues === undefined || salvaged === undefined ? [] : [...refusedIssues, ...salvaged.issues];
+      let reassessment: ReassessmentProposal | null = null;
+      if (resolvedAgent.reassesses) {
+        const read = readReassessment(resolvedAgent.output, handoff, input, host.committedControl(), refusedIssues !== undefined);
+        if (read.refused) {
+          return {
+            attemptId: input.attemptId,
+            conversationId: host.conversationId,
+            kind: "invalid_handoff",
+            reason: describeOutputIssues(read.issues).join("; "),
+            content: handoff,
+            issues: read.issues,
+            ...(toolUses === undefined ? {} : { toolUses }),
+          };
+        }
+        reassessment = read.proposal;
+        issues.push(...read.issues);
+      }
+      if (refusedIssues !== undefined) {
+        log.info("workflow agent handoff delivered after its correction ran out", {
+          attemptId: input.attemptId,
+          issues: issues.length,
+          leftOutItems: salvaged?.issues.length ?? 0,
+          reassessment: resolvedAgent.reassesses ? (reassessment === null ? "no_change" : "applied") : "none",
+        });
+      }
+      return {
+        kind: "success",
+        attemptId: input.attemptId,
+        conversationId: host.conversationId,
+        handoff,
+        reassessment,
+        ...(refusedIssues === undefined ? {} : { issues }),
+        ...(toolUses === undefined ? {} : { toolUses }),
+      };
+    } catch (error) {
+      if (host.signal.aborted || isAbortError(error)) throw error;
+      const errorType = error instanceof HandoffError ? "handoff" : classifyError(error);
+      return failure(
+        input,
+        host.conversationId,
+        errorType === "transient" ? "transient" : error instanceof HandoffError ? "handoff" : "fatal",
+        failureReason(errorType, error, input),
+        toolUses,
+      );
+    }
+  }
+
+  return {
+    async run(input, host) {
+      let unlanded: UnlandedWork | undefined;
+      const outcome = await runWorker(input, host, (work) => { unlanded = work; });
+      return unlanded === undefined ? outcome : unlandedOutcome(outcome, unlanded);
     },
   };
 }

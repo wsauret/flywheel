@@ -183,7 +183,8 @@ export function cloneInheritedToolNames(parentTools: ReadonlySet<string>, regist
   return [...parentTools].filter((name) => registrationNamed(name, registry)?.cloneInheritance === "inherit");
 }
 
-/** Derives one child generation from inheritable authorities and child-local surfaces. */
+/** Derives one child generation from inheritable authorities and child-local surfaces. The execution environment is the
+ *  parent's, which the launch of a child replaces unless the child works in the same work copy. */
 export function deriveChildRuntimeSurfaces(
   parent: RuntimeToolSurfaces,
   local: RunnerToolSurfaces = {},

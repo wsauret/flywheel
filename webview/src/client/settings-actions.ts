@@ -370,15 +370,15 @@ async function toggleAutoInstall(connection: RuntimeConnection, state: UpdateAut
   return policyOutcome(result, copy.override === undefined ? undefined : copy.saved)
 }
 
-/** Writes one edit of the header against the readings and tabs in force. */
+/** Writes one edit of the project's header against the readings and tabs in force. */
 async function writeHeader(connection: RuntimeConnection, { header, headerTabs }: PanelSettings, action: Extract<InlineSettingAction, { readonly kind: "change-header" | "set-header-tabs" }>): Promise<SettingOutcome> {
   if (action.kind === "set-header-tabs") {
     if (action.count === headerTabs) return { kind: "applied" }
-    return writeSetting(connection, { id: "headerTabs", expected: { kind: "value", value: headerTabs }, desired: action.count })
+    return writeProjectSetting(connection, { id: "headerTabs", expected: { kind: "value", value: headerTabs }, desired: action.count })
   }
   const desired = changeHeaderChoice(header, action.change)
   if (desired === header) return { kind: "applied" }
-  return writeSetting(connection, { id: "header", expected: { kind: "value", value: header }, desired })
+  return writeProjectSetting(connection, { id: "header", expected: { kind: "value", value: header }, desired })
 }
 
 /** Writes one edit of the built-in instructions against the list in force. */

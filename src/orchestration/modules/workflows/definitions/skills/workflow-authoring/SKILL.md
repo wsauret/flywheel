@@ -138,15 +138,16 @@ A phase of one agent, a named agent in its long form, and a phase over a list ar
 | `writes` | Absent: one transient artifact named after the record id. Durable: `[{ id: <name>, lifetime: durable, supersedes: [] }]`. A transient write takes only absent or empty `supersedes`. One artifact id has one lifetime. Section 7 states who receives each. |
 | `reads` | Earlier outputs for this agent, by phase or agent id (section 7). |
 | `retry` | `{ max, stuck }`: `max` attempts in all, so `max: 1` never retries; `stuck: true` stops when the failure repeats word for word. |
-| `max_llm_calls` | LLM calls per run: an integer of at least 1, or `none`. A named agent's value wins. |
+| `max_llm_calls` | LLM calls per run: an integer of at least 1, or `none`. |
+| `needs_this_computer` | `true`: the task needs a program, device, network, or file of the project's computer. |
 | `model` | A model id, or a tier name `cheap`, `mid`, or `powerful`. Unchecked at launch: an agent whose model no account offers fails. |
 | `effort` | `low`, `medium`, `high`, `xhigh`, `max`, or `ultra`, that the agent's model supports. |
 
-A brief is inline only. Declare each key marked "Beside `brief`" next to it. The brief id is `<workflowId>.<name>` and names its model seat, `brief.<briefId>`.
+Declare each key marked "Beside `brief`" next to it. The brief id is `<workflowId>.<name>` and names its model seat, `brief.<briefId>`.
 
 Every agent gets the same tools and system prompt, so siblings share one prompt cache; a brief whose agent must not change project files says so.
 
-Call `models` before setting `model` or `effort`, and read its rows as its notes state. Use `id` or `tiers`; `workflowAgentDefault` gives the default.
+Call `models` before setting `model` or `effort`, and follow its notes. Use `id` or `tiers`; `workflowAgentDefault` gives the default.
 
 Trade quality against cost and speed. Authored fields are defaults a person can change. Unset fields never use the chat's model; they follow
 {{if:subagent}}
@@ -181,7 +182,7 @@ A list that a phase runs `over`, that a repeat runs `each` item of, or that a `d
 
 | Element | Status | Keys | Meaning |
 |---|---|---|---|
-| `phase` | shipped | `phase`, `if`, `over`, `label`, `votes`, `join`, `agents`, and the record keys of section 5 | One phase: one agent, each named agent of `agents` at the same time, or one agent for each item of `over`, never two of these. |
+| `phase` | shipped | `phase`, `if`, `over`, `label`, `votes`, `join`, `agents`, and the record keys of section 5 | One agent, each named agent of `agents` at the same time, or one agent for each item of `over`, never two of these. |
 | `repeat` | shipped | `repeat`, `phases` | A block that runs its own `phases` in rounds: `{ while, max, stuck }` while a field is not empty, or `{ each, reassess }` once for each item of a list. A repeat has no agent of its own and holds no repeat. |
 | `plan` | gated by Gate A | none yet | A proposed subtree that the run admits and verifies before it commits it. Strict decoding refuses it like any unknown key. |
 
@@ -210,7 +211,7 @@ An agent outside a list that fails after its `retry` fails its phase once its ot
 ### Conditions
 
 - `if: <name>` runs the phase only when that phase or agent completed. `if: <name>.<field>` runs it only when that field of its output is not empty, so it must be a `string`, `list`, `path`, `object`, `variant`, or `nullable` field, as for `repeat.while`.
-- A phase that does not run is skipped, not failed, and a phase whose `if` names a skipped phase is skipped too.
+- A phase that does not run is skipped, not failed, and so is a phase whose `if` names it.
 - `if` names an earlier phase or agent, and a phase outside a repeat cannot test a phase inside it.
 
 ### Repeats

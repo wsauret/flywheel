@@ -19,7 +19,7 @@ export function mountHeaderEditor(header: readonly string[] = DEFAULT_HEADER, op
     const [sheet, setSheet] = createSignal<Component>()
     const settings = (fields: { readonly header: readonly string[]; readonly headerTabs: number }) => fakePanelSettings({ moduleIds: ["subscription-usage"], ...fields })
     const [state, setState] = createSignal(fakeViewState({
-      sessionId: "chat", sessions: [fakeSessionSummary({ id: "chat", kind: "chat", title: "Chat" })],
+      projectRoot: "/work/tidewater", sessionId: "chat", sessions: [fakeSessionSummary({ id: "chat", kind: "chat", title: "Chat" })],
       budget: options.newChat === true
         ? { totalsLoading: false, totalTokens: 0, contextPromptTokens: 0, cost: 0, billedCost: 0, priceUnavailable: false, contextPercent: 0, compactionThreshold: 100_000 }
         : { totalsLoading: false, totalTokens: 10, contextPromptTokens: 4000, cost: 1.25, billedCost: 0.5, priceUnavailable: false, contextPercent: 25, compactionThreshold: 100_000 },
@@ -38,6 +38,7 @@ export function mountHeaderEditor(header: readonly string[] = DEFAULT_HEADER, op
     client.openSurface("header")
     const headerNodes = () => nodes(root).find((node) => node.properties.class === "toolbar-reading-list")?.children
     const list = () => nodes(root).find((node) => node.properties.class === "header-rows")
+    const title = () => nodes(root).find((node) => node.properties.class === "sheet-title")
     const labelled = (label: string) => nodes(root).find((node) => String(node.properties["aria-label"]).startsWith(label))
     const fire = (node: FixtureNode | undefined, handler: string, event: FixtureEvent = {}) => {
       const listener = node?.properties[handler]
@@ -46,6 +47,8 @@ export function mountHeaderEditor(header: readonly string[] = DEFAULT_HEADER, op
     }
     return {
       dispose, writes, fire,
+      title: () => textContent(title() ?? root),
+      titleMark: () => nodes(title() ?? root).filter((node) => node.properties.class === "sheet-row-mark").map(textContent),
       handle: (label: string) => labelled(`Move ${label}`),
       toggle: (label: string) => nodes(root).find((node) => node.properties.role === "switch" && node.properties["aria-label"] === label),
       row: (label: string) => list()?.children.find((node) => textContent(node).includes(label)),

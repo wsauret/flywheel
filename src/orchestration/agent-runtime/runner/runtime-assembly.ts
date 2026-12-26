@@ -14,11 +14,13 @@ import { mergeAbortSignals } from "../../../infra/timing/abort.js";
 import type { AgentLoopOptions } from "../agent-loop-types.js";
 import type { ContentBlock as LLMContentBlock } from "../../../infra/providers/llm/conversation/conversation-message.js";
 import { createExecutionNotesHook } from "../loop/nudges/execution-notes.js";
-import type { AgentOptions } from "../types.js";
+import type { AgentOptions, RunnableAgentOptions } from "../types.js";
+import type { ToolAttributionIdentity } from "../tools/types.js";
+import type { ProviderRequestAuditHandle, ProviderRequestAuditWriter } from "../llm/provider-request-audit.js";
+import type { RequestToolSurfaceOwner } from "../request/request-tool-surface.js";
 import { emitTurnAssistant, emitUser } from "./emit.js";
 import { prepareRuntimeUsage } from "../request/usage/runtime-usage.js";
 import { createRuntimeRequestAudit } from "../request/runtime-conversation.js";
-import { composeAttributionAudit, createRequestAttribution } from "./request-attribution.js";
 import { createRuntimeStreamEvents } from "./stream-events/runtime-stream-events.js";
 import { workflowPromptPrefixHold } from "../loop/turn/prompt-prefix-hold.js";
 import { openRequestInputs, type RequestInputsSource } from "../request/request-inputs.js";
@@ -46,6 +48,42 @@ export function resolveRunnerSignal(options: AgentOptions, abortSignal: AbortSig
 
 function resolveParentToolUseId(options: AgentOptions): string | undefined {
   return options.purpose.kind === "subagent" ? options.purpose.parentToolUseId : undefined;
+}
+
+interface RequestAttributionRegistry {
+  register(input: Parameters<ProviderRequestAuditWriter["recordRequest"]>[0], handle: ProviderRequestAuditHandle): void;
+  resolve(requestId: string): ToolAttributionIdentity | undefined;
+  retire(requestId: string): void;
+}
+
+function createRequestAttribution(options: RunnableAgentOptions, conversationId: string | undefined, surface: RequestToolSurfaceOwner): RequestAttributionRegistry | undefined {
+  const service = options.runtimeSurfaces.gitAiAttribution;
+  if (!service || !conversationId) return undefined;
+  const requests = new Map<string, ToolAttributionIdentity>();
+  return {
+    register(input, handle): void {
+      if (!surface.current().runtimeConfig.gitAiAttribution) return;
+      requests.set(handle.requestId, Object.freeze({ service, model: input.attribution.model, conversationId }));
+    },
+    resolve: (requestId) => requests.get(requestId),
+    retire: (requestId) => { requests.delete(requestId); },
+  };
+}
+
+function composeAttributionAudit(audit: ProviderRequestAuditWriter, registry: RequestAttributionRegistry | undefined): ProviderRequestAuditWriter {
+  if (!registry) return audit;
+  return {
+    ...audit,
+    async recordRequest(input) {
+      const handle = await audit.recordRequest(input);
+      registry.register(input, handle);
+      return handle;
+    },
+    async recordResponse(handle, input) {
+      try { await audit.recordResponse(handle, input); }
+      finally { registry.retire(handle.requestId); }
+    },
+  };
 }
 
 /** Assembles the loop of one run: its request inputs (`openRequestInputs`) and the resources of its turns, which
@@ -119,6 +157,7 @@ export async function assembleRuntimeForTurn(input: AssembleInput): Promise<Agen
     ...(isChatFacing(options) ? { humanFacing: true } : {}),
     lifecycle: {
       onHandoffStarted: options.lifecycle.onHandoffStarted,
+      onHandoffReopened: options.lifecycle.onHandoffReopened,
       restoredWait: options.lifecycle.restoredWait,
       continuedWait: options.lifecycle.continuedWait,
       maintenance: options.lifecycle.maintenance,

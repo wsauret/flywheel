@@ -447,7 +447,7 @@ export function patchProfileBoolean(
 }
 
 /** Persist one project setting under `projects.<canonical root>`. */
-export function patchProjectSetting(source: string, projectRoot: string, key: string, value: number): string {
+export function patchProjectSetting(source: string, projectRoot: string, key: string, value: TomlValue): string {
   return upsertSemanticAssignment(source, ["projects", projectRoot, key], tomlLiteral(value));
 }
 

@@ -21,6 +21,7 @@ import type { SessionLifecycleState } from "../../session/metadata/types.js"
 import type { WorkflowHosts } from "../host-collection.js"
 import type { WorkflowCompletionAcknowledgement, WorkflowResult } from "../runner-types.js"
 import { workflowRunReader } from "../../module-contract/module-catalog.js"
+import { endRunWork } from "../attempt/kept-work.js"
 
 const log = Log.create({ service: "workflow-controller" })
 
@@ -78,6 +79,7 @@ export interface WorkflowLaunchLifecycleDeps {
   workflowHosts: WorkflowHosts
   sessionStore: SessionStore
   manager: SessionManager
+  readonly projectRoot: string
   /** Attaches a launched child's parent chat without starting a turn. */
   openChatRunner?: (sessionId: string) => Promise<ChatRunner | undefined>
   onRunnerDone?: (id: string, lifecycleState: SessionLifecycleState, result: WorkflowResult) => void
@@ -295,8 +297,11 @@ export function createWorkflowLaunchLifecycle(deps: WorkflowLaunchLifecycleDeps)
    *  report when the Stop answers the call (`forget`). A host that
    *  still prepares is torn down too, and its run also pauses before its
    *  first attempt, where the workflow host reads the Stop. The session
-   *  store owns the teardown, and its disposal awaits it. A failure of
-   *  either is logged, and the parent's next activation reconciles again. */
+   *  store owns the teardown, and its disposal awaits it. The teardown lands
+   *  the agents' work, also of a run that no host runs (`endRunWork`), and
+   *  the parent reconciles once more after it only when work did not land.
+   *  A failure of any of them is logged, and the parent's next activation
+   *  reconciles again. */
   async function stopLaunch(id: string, stoppedBy: StoppedBy): Promise<void> {
     const child = await runs.read(id)
     const binding = child?.launchedFrom
@@ -314,9 +319,7 @@ export function createWorkflowLaunchLifecycle(deps: WorkflowLaunchLifecycleDeps)
       // The call holds a current Cancel already, or the workflow completed:
       // a host that still holds the run is the teardown of that end, which
       // this Cancel joins.
-      if (hosted) void workflowHosts.abort(id, stoppedBy).catch((error: unknown) => {
-        log.warn("workflow stop teardown failed", { sessionId: id, parentSessionId, error: errorMessage(error) })
-      })
+      if (hosted) tearDown(id, parentSessionId, workflowHosts.abort(id, stoppedBy))
       return
     }
     await answerStop(id, stoppedBy)
@@ -328,7 +331,15 @@ export function createWorkflowLaunchLifecycle(deps: WorkflowLaunchLifecycleDeps)
     void deps.reconcileChildSessionCompletions?.(parentSessionId).catch((error: unknown) => {
       log.warn("workflow stop reconciliation failed", { sessionId: id, parentSessionId, error: errorMessage(error) })
     })
-    void workflowHosts.abort(id, stoppedBy).catch((error: unknown) => {
+    tearDown(id, parentSessionId, endRunWork(
+      { reader: deps.eventReader, projectionReader, writer: deps.eventWriter, projectRoot: deps.projectRoot, workflowId: id, run: child },
+      () => workflowHosts.abort(id, stoppedBy),
+    ).then(async (notices) => { if (notices.length > 0) await deps.reconcileChildSessionCompletions?.(parentSessionId) }))
+  }
+
+  /** Records a failure of a teardown that no caller waits for. */
+  function tearDown(id: string, parentSessionId: string, teardown: Promise<unknown>): void {
+    void teardown.catch((error: unknown) => {
       log.warn("workflow stop teardown failed", { sessionId: id, parentSessionId, error: errorMessage(error) })
     })
   }

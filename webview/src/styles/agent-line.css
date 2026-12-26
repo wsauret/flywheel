@@ -27,7 +27,7 @@
 .subagent-line.state-done { --workflow-card-state: var(--fw-success); }
 .subagent-line.state-failed { --workflow-card-state: var(--fw-error); }
 .subagent-failure { min-height: 0; }
-.subagent-line-detail { grid-column: 2 / -1; color: var(--fw-fg-muted); font-size: var(--fw-text-xs); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.subagent-line-detail { grid-column: 2 / -1; color: var(--fw-fg-muted); font-size: var(--fw-text-xs); white-space: pre; overflow: hidden; text-overflow: ellipsis; }
 .subagent-header-parts { display: flex; align-items: baseline; flex: 1 1 var(--subagent-identity-width, 0px); width: var(--subagent-identity-width, 0px); min-width: 0; gap: 0; white-space: pre; position: relative; }
 .subagent-header-wrap { flex-wrap: wrap; }
 .subagent-header-parts > span { flex: 0 0 auto; white-space: pre; }

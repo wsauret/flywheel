@@ -4,6 +4,7 @@ import type { PausedBy } from "../../../../infra/substrate/events/output-blocks.
 import type { HashMap } from "effect"
 import type { TurnBudget } from "../../../../infra/definitions/turn-budget.js"
 import type { PublicationReceipts } from "../facts.js"
+import type { UnlandedWork } from "../../../../infra/substrate/file-mutations/unlanded-work.js"
 
 type SubagentRunStatus = "created" | "completed" | "partial" | "failed" | "interrupted" | "paused" | "cancelled" | "stopped"
 type SubagentInterruptionReason = "runtime_restarted"
@@ -44,6 +45,7 @@ export interface DurableSubagentRunCreateInput {
   fork?: true
   /** The JSON Schema that a script gave for the run's answer. */
   answerSchema?: unknown
+  needsThisComputer?: true
 }
 
 export interface SubagentPromptInput {
@@ -59,6 +61,7 @@ export interface SubagentCompletionInput {
   status: Extract<SubagentRunStatus, "completed" | "partial" | "failed" | "cancelled" | "stopped">
   isError: boolean
   modelFailure?: true
+  unlanded?: UnlandedWork
   content: string
   durationMs: number
   totalTokens?: number
@@ -119,6 +122,7 @@ export interface SubagentRunEntry {
   fork?: true
   /** The JSON Schema that a script gave for the run's answer. */
   answerSchema?: unknown
+  needsThisComputer?: true
   /** The budget of the run's latest start: its dispatch, or the explicit Resume that continued it. */
   maxTurns: TurnBudget
   maxTokens: number
@@ -145,6 +149,7 @@ export interface SubagentRunEntry {
   continuationCount?: number
   isError?: boolean
   modelFailure?: true
+  unlanded?: UnlandedWork
   durationMs?: number
   totalTokens?: number
   inputTokens?: number

@@ -45,7 +45,7 @@ auto_install = false
     const owner = await createRuntimeConfigOwner({ configPath, watch: false, env: {} });
     try {
       expect(owner.snapshot().config.show_build).toBe(true);
-      expect(owner.snapshot().config.projects).toEqual({ "/work/b": { auto_delete_session_days: 30 } });
+      expect(owner.snapshot().config.projects).toEqual({ "/work/b": expect.objectContaining({ auto_delete_session_days: 30 }) });
       expect(owner.snapshot().warnings).toEqual([]);
     } finally {
       await owner.dispose();

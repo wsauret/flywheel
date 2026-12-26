@@ -7,11 +7,13 @@ import { awaitsContinuation } from "../../../../session/control/owed-work.js"
 import { dropCapacityWait } from "../../../../session/control/capacity-wait-cell.js"
 import { isFinalSubagentRun } from "../../../../session/control/child-continuation.js"
 import { settleUnreadMessages, wakeAfterSettlement } from "../../../../session/control/messaging/session-input-delivery.js"
-import { readSubagentRuns } from "../../history/subagent-run-projection.js"
+import { readSubagentRuns, SUBAGENT_RUN_FACT_TYPES } from "../../history/subagent-run-projection.js"
 import { buildSubagentCanceled, buildSubagentCompleted } from "../../history/subagent-run-fact-writers.js"
 import { cancelledSubagentContent, stoppedSubagentContent } from "../result/result-resolver.js"
 import { prepareSessionFactAppend } from "../../../../session/persistence/session-fact-writer.js"
 import { reconcileChildSessionCompletions } from "../../../../session/control/children/child-session-reconciliation.js"
+import { landKeptWork } from "../../../../agent-runtime/runner/agent-environment.js"
+import { unlandedText } from "../../../../../infra/substrate/file-mutations/unlanded-work.js"
 import { Log } from "../../../../../infra/diagnostics/log.js"
 import type { ChildStopAnswer, ParentNotificationDelivery } from "../../../../module-contract/module-seams.js"
 
@@ -158,6 +160,23 @@ async function endSubagentRun(input: SubagentEndInput, owner: "person" | "agent"
     log.info("subagent stop decision", { sessionId: input.childSessionId, owner, decision: "nothing-waits", status: run?.status ?? "none" })
     return "nothing-waits"
   }
+  // The landing can record facts in the child's session, so the guard moves behind them, but never past a Resume or a
+  // Cancel, each of which writes one of these. A project that opens finishes an earlier deletion without a landing: no
+  // agent can run there, which the absent delivery states, and a landing would hold the open.
+  const landing = input.deliverNotification && await landKeptWork({
+    reader: input.projectionReader, sessionId: input.childSessionId, projectRoot: input.projectRoot, executionCwd: run.executionCwd,
+    publishes: run.agentType === "ship", needsThisComputer: run.needsThisComputer === true,
+  })
+  let guard = expectedSeq
+  if (landing) {
+    guard = await input.projectionReader.aggregateSeq(`session:${input.childSessionId}`) + 1
+    const latest = await input.projectionReader.readLatestByAggregateAndTypes(`session:${input.childSessionId}`, [...SUBAGENT_RUN_FACT_TYPES, "session.lifecycle.changed"])
+    if (latest.some((fact) => fact.seq >= expectedSeq)) {
+      log.info("subagent stop decision", { sessionId: input.childSessionId, owner, decision: "contended", status: run.status })
+      return "contended"
+    }
+  }
+  const unlanded = landing?.unlanded
   // A run no process runs holds what arrived after it stopped reading. The
   // parent's messages ride the `stopped` result and retire with it, so they
   // return exactly once (ARCH-SESSIONS-031). A deletion leaves every other
@@ -168,16 +187,18 @@ async function endSubagentRun(input: SubagentEndInput, owner: "person" | "agent"
     reason: owner === "deletion" ? "deleting" : "settled",
     parent: { sessionId: input.parentSessionId, conversationId: run.parentConversationId },
     end: async (parentReturn) => {
-      const content = owner === "agent" ? cancelledSubagentContent(run.agentType, run.description) : stoppedSubagentContent(run.agentType, run.description)
+      const canceled = owner === "agent" ? cancelledSubagentContent(run.agentType, run.description) : stoppedSubagentContent(run.agentType, run.description)
+      const content = unlanded ? `${canceled} ${unlandedText(unlanded)}` : canceled
       const appended = await input.writer.appendBatchGuarded([{
         ...prepareSessionFactAppend(input.childSessionId, buildSubagentCompleted({
           childRunId: run.childRunId,
           status: owner === "agent" ? "cancelled" : "stopped",
           isError: true,
+          ...(unlanded ? { unlanded } : {}),
           content: parentReturn?.completion(content) ?? content,
           durationMs: 0,
         }), undefined, parentReturn?.retirements),
-        expectedSeq,
+        expectedSeq: guard,
       }])
       return appended.kind === "stored"
     },

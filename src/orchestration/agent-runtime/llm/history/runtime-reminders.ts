@@ -199,7 +199,7 @@ export function createModelReminders(modelId: string, contextWindow: number, cat
  * of the other framing never change what it states. The worktree and download guidance renders for the capabilities
  * of the agent that the request serves (ARCH-CONTEXT-033). A request after a tool round, or one that continues
  * another route's partial answer, gets an environment notice only when its chat moved to another working directory
- * (ARCH-DIRECTORIES-027), and a model notice and a date notice, each when the model or the local date
+ * (ARCH-DIRECTORIES-027) or its agent to another computer, and a model notice and a date notice, each when the model or the local date
  * differs from the latest one in history: a person can change the model of a running turn, a turn can move to another
  * route, and the engine of the Agent SDK announces a new model and a new date at the next request. Input is never
  * changed.
@@ -213,6 +213,7 @@ function createReminders(serving: { readonly modelId: string; readonly contextWi
     let previousCwd: string | undefined;
     let previousGit: boolean | undefined;
     let previousWorktree = false;
+    let previousRemote = false;
     let previousModel: Extract<RuntimeReminder, { kind: "model" }> | undefined;
     let previousDate: string | undefined;
     for (const message of messages) {
@@ -221,6 +222,7 @@ function createReminders(serving: { readonly modelId: string; readonly contextWi
         previousCwd = reminder.workingDirectory;
         previousGit = reminder.isGitRepo;
         previousWorktree = reminder.isWorktree;
+        previousRemote = reminder.remote === true;
       } else if (reminder?.kind === "environment-update") {
         previousCwd = reminder.workingDirectory ?? previousCwd;
         previousGit = reminder.isGitRepo ?? previousGit;
@@ -235,8 +237,11 @@ function createReminders(serving: { readonly modelId: string; readonly contextWi
     const append = (body: string, update: boolean, as: ModelFraming | "reminder" = "reminder") => appends.push(systemReminder(body, update, as));
     // A move of the chat (ARCH-DIRECTORIES-027) is stated before the request that follows it, also after a tool round.
     const moved = previousCwd !== undefined && redactSecrets(escapeEnvironment(executionCwd)) !== escapeEnvironment(previousCwd);
-    if (lastInput.kind === "user" || moved) {
-      if (previousCwd === undefined) append(environmentBody(environment, capabilities), false);
+    // An agent that works on another computer than the history states, such as a copy of its launcher's conversation,
+    // reads every fact of that computer, so a whole statement replaces the earlier one.
+    const relocated = previousCwd !== undefined && previousRemote !== (environment.remote === true);
+    if (lastInput.kind === "user" || moved || relocated) {
+      if (previousCwd === undefined || relocated) append(environmentBody(environment, capabilities), false);
       else {
         const cwd = redactSecrets(escapeEnvironment(executionCwd));
         const previous = escapeEnvironment(previousCwd);

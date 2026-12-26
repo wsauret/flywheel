@@ -262,6 +262,9 @@ export interface WorkflowAgentLive {
   readonly activity?: ToolPresentation
   /** The session owner's current activity, including before the first call. */
   readonly runtimeActivity?: FrontendActivity
+  /** What the agent's execution environment makes it wait for now, such as
+   *  `Starting machine`. A running agent's line shows it in place of a call. */
+  readonly environmentWait?: string
   readonly interruptedAt?: number
   /** The active time of the agent's session before its open episode, as the
    *  session's own clock counts it: an interrupt or a wait adds none. */

@@ -29,6 +29,8 @@ interface ResolvedAgentBrief {
   readonly persona?: string;
   /** The record's `max_llm_calls`, which replaces its persona's turn budget. */
   readonly maxLLMCalls?: TurnBudget;
+  /** The record states that the task needs the project's computer. */
+  readonly needsThisComputer: boolean;
   /** Brief text with every `{{ref:...}}` expanded. */
   readonly body: string;
   readonly writes: ArtifactContracts;
@@ -83,6 +85,7 @@ function resolveAgent(
     ...role,
     ...(keys.persona === undefined ? {} : { persona: keys.persona }),
     ...(keys.max_llm_calls === undefined ? {} : { maxLLMCalls: keys.max_llm_calls }),
+    needsThisComputer: keys.needs_this_computer === true,
     writes: keys.writes ?? defaultWrites(record.definitionId),
     reads: agentReads(workflow, keys.reads, (reducer) => latestReducer(reducer)?.cumulative === true),
     countedLists: brief.countedLists,

@@ -143,6 +143,7 @@ Each entry: the canonical term, its definition, and the synonyms it retires. Ret
 ### Cloud machines
 
 - **execution environment**: what one agent works in (ARCH-RUNTIME-097). It answers the agent's environment facts, workspace tool calls, processes, path checks, capture, and landing. The project's computer is the local one. TypeScript stem `ExecutionEnvironment`; contribution domain `executionEnvironments`. Do not confuse it with the execution directory, which is a path in it, or with the workspace, which is durable state of the project.
+- **work copy**: an agent's copy of its work tree outside the project's computer, whose changes reach the real directory only by a landing. The execution environment holds it, and the local one has none. TypeScript stem `WorkCopy`.
 - **project's computer**: the computer whose runtime serves the project, as opposed to a cloud machine.
 - **cloud machine**: one virtual machine in the person's cloud account that is the execution environment of one agent and of the children that share its directory. Module id `cloud-machines`, label Cloud machines, TypeScript stem `CloudMachine`. The bare word machine keeps its remote-access sense, a computer that runs a runtime.
 - **tool host**: the process on a cloud machine that runs Flywheel's own tools for the project's computer. TypeScript stem `ToolHost`.
@@ -208,7 +209,7 @@ Each entry: the canonical term, its definition, and the synonyms it retires. Ret
 
 - **config**: the TOML file, its schema, and everything persisted (`flywheel.toml`, the config writer). Retires: preferences, options (for this concept).
 - **setting**: one user-adjustable row as presented in the Settings modal. Each setting has one id (ARCH-NAMING-009). Retires: the parallel row id, store key, and key fields.
-- **header**: the row that names the chat in front and shows the chosen readings: beside the tabs in the terminal, and beside the chat title on the web. `Header` is also the name of its setting, its command, and the editor that both open (**header editor**).
+- **header**: the row that names the chat in front and shows the chosen readings: beside the tabs in the terminal, and beside the chat title on the web. Each project has its own choice of readings. `Header` is also the name of its setting, its command, and the editor that both open (**header editor**).
 - **header reading**: one value that the header can show, such as Context or CI. It has a stable id, a label, parts to draw, and words for the header editor. The kernel contributes the session's readings and a module contributes its own (ARCH-STRUCTURE-047). TypeScript stem `HeaderReading`. The copy of the header editor also calls it a widget.
 - **CLI grammar**: space-separated `noun verb` subcommands (`flywheel events search`, `flywheel skills list`, `flywheel mcp add`, `flywheel auth login`, `flywheel events maintain`). The directory flag is `--project-root` everywhere. Retires: colon-delimited subcommands, bare `maintain`, `--base-dir`.
 - **modal**: any overlay the TUI stacks (modal stack, open-modal verbs). Retires: dialog.

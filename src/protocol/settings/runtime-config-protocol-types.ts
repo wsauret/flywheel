@@ -50,10 +50,10 @@ export interface RuntimeConfigValues {
   /** Only declared account keys from UI-safe module sections. */
   readonly moduleSections: RuntimeConfigDictionary<RuntimeConfigDictionary<boolean | readonly number[]>>
   readonly autoInstall: boolean
-  /** The ids of the chosen header readings, in order. An id that no reading
+  /** The ids of the attached project's chosen header readings, in order. An id that no reading
    *  has stays in the list, so a write keeps it (PI-INTERACTION-232). */
   readonly header: readonly string[]
-  /** How many whole tabs the terminal header always shows (PI-INTERACTION-235). */
+  /** How many whole tabs the terminal header always shows in the attached project (PI-INTERACTION-235). */
   readonly headerTabs: number
   /** Whether the terminal and the browser page the desktop when a session asks the person a question. */
   readonly notificationsDesktop: boolean
@@ -118,8 +118,6 @@ type RuntimeConfigModuleSetting = RuntimeConfigSettingMutation<"module", boolean
 
 type RuntimeConfigWorkspaceSetting =
   | RuntimeConfigSettingMutation<"theme", string>
-  | RuntimeConfigSettingMutation<"header", readonly string[]>
-  | RuntimeConfigSettingMutation<"headerTabs", number>
   | RuntimeConfigSettingMutation<"moduleSelection", readonly string[]>
   | RuntimeConfigSettingMutation<"disabledPromptSections", readonly string[]>
   | RuntimeConfigSettingMutation<"allowPersistentProcesses", boolean>
@@ -151,7 +149,10 @@ type RuntimeConfigProfileSetting =
   | RuntimeConfigSettingMutation<"allowTrainingRoutes", boolean>
   | RuntimeConfigProviderSetting
 
-type RuntimeConfigProjectSetting = RuntimeConfigSettingMutation<"autoDeleteSessionDays", number>
+type RuntimeConfigProjectSetting =
+  | RuntimeConfigSettingMutation<"autoDeleteSessionDays", number>
+  | RuntimeConfigSettingMutation<"header", readonly string[]>
+  | RuntimeConfigSettingMutation<"headerTabs", number>
 
 export type RuntimeConfigMutation =
   | { readonly type: "config.mutate"; readonly target?: { readonly kind: "workspace" }; readonly setting: RuntimeConfigWorkspaceSetting }

@@ -336,6 +336,18 @@ describe("createBackgroundWorkRegistry (chat)", () => {
     expect(notes).toEqual([]);
   });
 
+  it("ends a task that arrives while admission is held, and keeps one that arrives after the hold", () => {
+    const registry = createBackgroundWorkRegistry({ kind: "workflow", enqueueNotification: () => {} });
+    const killed: string[] = [];
+    const track = (id: string) => { registry.track({ done: new Promise(() => {}), meta: { id, type: "background_command", description: id, toolUseId: id, notificationKey: `command:${id}` }, kill: { run: () => { killed.push(id); } } }); };
+    const hold = new AbortController();
+    registry.stopAdmission(hold.signal);
+    track("held");
+    hold.abort();
+    track("after");
+    expect(killed).toEqual(["held"]);
+  });
+
   it("detach drops a live command so terminateAll neither kills it nor notifies", async () => {
     const notes: string[] = [];
     const done = Promise.withResolvers<BackgroundWorkResult>();

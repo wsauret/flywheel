@@ -6,6 +6,7 @@ import type { ControlInterruption, WorkflowInterruption } from "../session/conve
 import type { ChildCut } from "../session/control/child-continuation.js"
 import type { BackgroundWorkTracking } from "../session/control/background-work/background-work.js"
 import type { WorkflowDeliveryAddress } from "../session/conversation/addressed-workflow-messages.js"
+import { unlandedText, type UnlandedWork } from "../../infra/substrate/file-mutations/unlanded-work.js"
 
 /** Explicit controls wake their address; only a successor supplies planned
  *  wake. A capacity continuation wakes only the agents of the conversations
@@ -38,6 +39,26 @@ export interface WorkflowResult {
 /** A terminal run can release its live owner only after parent result and notice admission are durable. */
 export interface WorkflowCompletionAcknowledgement {
   readonly durable: boolean
+}
+
+/** The Cancel of one run, also the one that a deletion makes. No Resume follows it, so the work of each agent ends for
+ *  good. */
+export interface WorkflowCancel {
+  readonly requested: boolean
+  request(): void
+  /** The file changes that the canceled agents could not land. The run's own records name each attempt as interrupted
+   *  before its landing ends, so the runner tells the parent after the teardown. */
+  readonly unlanded: { readonly agent: string; readonly work: UnlandedWork }[]
+}
+
+export function workflowCancel(): WorkflowCancel {
+  let requested = false
+  return { get requested() { return requested }, request() { requested = true }, unlanded: [] }
+}
+
+/** What the parent reads after the teardown of a canceled run whose agents left work. The Cancel itself is told before. */
+export function canceledWorkText(workflowId: string, unlanded: WorkflowCancel["unlanded"]): string {
+  return `Agents of the canceled workflow ${workflowId} left work that is not in the project. A kept copy stays until the workflow is deleted.\n${unlanded.map(({ agent, work }) => `- "${agent}": ${unlandedText(work)}`).join("\n")}`
 }
 
 export class WorkflowPreflightError extends Error {

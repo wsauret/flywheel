@@ -1,5 +1,7 @@
 import type { TurnParkState } from "../../../../infra/substrate/events/agent-loop-events.js";
 import type { ChatInput } from "../../../../infra/substrate/events/chat-input.js";
+import type { ConversationTreeWriterController } from "../../../chat/tree-writer.js";
+import type { HeldBackgroundNotification } from "../../../session/conversation/queued-background-notifications.js";
 import { createHeldCellClaims, type QueuedUserInputCell } from "../../../session/conversation/queued-user-inputs.js";
 import type { LiveSessionControl } from "../../../session/control/live-session-control.js";
 import { heldAtWakeLimit, type DeliveryOutcome } from "../../../session/message-disposition.js";
@@ -25,6 +27,7 @@ export interface SubagentRunInputs {
   /** The run's loop left its park. */
   resumed(): void;
   handoffStarted(): boolean;
+  handoffReopened(): void;
   state: LiveSessionControl["state"];
   recallQueuedMessage(): Promise<ChatInput | null>;
   withInputAdmission: NonNullable<LiveSessionControl["withInputAdmission"]>;
@@ -34,6 +37,16 @@ export interface SubagentRunInputs {
   notify: LiveSessionControl["notify"];
   /** Called once, when the loop returns. */
   close(): Promise<void>;
+}
+
+/** Commits held messages, then held `notices`, into the child conversation, so a resumed or retried run reads them. A
+ *  pause commits every message and leaves the notices to the resumed run; a settle commits the person's messages and every
+ *  notice, and returns the sessions' messages (ARCH-SESSIONS-031). */
+export async function commitHeldInput(conversation: Pick<ConversationTreeWriterController, "commitQueuedUserInput" | "commitBackgroundNotification">, conversationId: string, cells: readonly QueuedUserInputCell[], notices: readonly HeldBackgroundNotification[] = []): Promise<void> {
+  for (const queued of cells) {
+    if (queued.target === "conversation" && queued.conversationId === conversationId) await conversation.commitQueuedUserInput(queued);
+  }
+  for (const notice of notices) await conversation.commitBackgroundNotification(notice);
 }
 
 export function createSubagentRunInputs(onDelivered: (message: ChatInput) => void, recall?: () => Promise<ChatInput | null>): SubagentRunInputs {
@@ -65,6 +78,7 @@ export function createSubagentRunInputs(onDelivered: (message: ChatInput) => voi
     parked(state) { park = state; },
     resumed() { park = undefined; },
     handoffStarted: () => queue.handoffStarted(),
+    handoffReopened: () => { queue.handoffReopened(); },
     state: async () => queue.isHandingOff ? "handing_off" : park ?? "running",
     recallQueuedMessage() {
       if (!reading || queue.isHandingOff || !recall) return Promise.resolve(null);

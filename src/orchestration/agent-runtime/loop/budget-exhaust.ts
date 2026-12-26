@@ -57,6 +57,10 @@ const MAX_SUMMARY_ATTEMPTS = 3;
  *  as a workflow agent's do, ends the run before this bound. */
 export const BUDGET_STOP_LIMIT = 3;
 
+/** The model requests that a run keeps at least, with all its tools, after a conflict refused the landing of its handoff
+ *  (ARCH-TOOLS-098). The work copy ends repeated refusals, so they bound the run. */
+export const CONFLICT_CALLS = 10;
+
 /** The effort of an exhaustion step, which only writes the agent's last words. */
 const EXHAUSTION_EFFORT: ReasoningEffort = "low";
 
@@ -272,7 +276,10 @@ async function attemptExhaustionTurn(input: ExhaustionStreamInput & BudgetReques
       try {
       const observedCalls: ToolCall[] = [];
       const handoffAdmission = handoffToolName === undefined ? undefined : input.handoffTracker.request();
-      if (handoffAdmission) input.toolContext.refuseAfterHandoff = handoffAdmission.refuse;
+      if (handoffAdmission) {
+        input.toolContext.refuseAfterHandoff = handoffAdmission.refuse;
+        input.toolContext.landHandoff = handoffAdmission.land;
+      }
       const registrationIds = new Map(outgoing.prepared.auditTools.map(({ executableId, registrationId }) => [executableId, registrationId]));
       const dispatcher = createTurnDispatcher({
         tools: input.tools,
@@ -367,6 +374,8 @@ interface LoopTurnBudget {
   /** Adopts the budget that a Resume gave the parked run, if it is new: the
    *  run may make that many more calls from now (PI-AGENT-139). */
   adopt(): void;
+  /** Raises the cap where fewer than `calls` more model calls are left. */
+  keep(calls: number): void;
 }
 
 export function createLoopTurnBudget(modelCalls: TurnModelCalls, maxLLMCalls: number | undefined, handoffConfigured: boolean, override?: () => TurnBudgetOverride | undefined): LoopTurnBudget {
@@ -383,6 +392,13 @@ export function createLoopTurnBudget(modelCalls: TurnModelCalls, maxLLMCalls: nu
       const max = next.calls === undefined ? undefined : from + next.calls;
       modelCalls.budget = { max, from, revision: next.revision };
       log.info("turn budget replaced", { llmCallCount: from, maxLLMCalls: max ?? "none" });
+    },
+    keep(calls) {
+      const { max, revision } = budget();
+      const from = modelCalls.started;
+      if (max === undefined || max - from >= calls) return;
+      modelCalls.budget = { max: from + calls, from, revision };
+      log.info("turn budget raised for a refused landing", { llmCallCount: from, maxLLMCalls: from + calls });
     },
   };
 }

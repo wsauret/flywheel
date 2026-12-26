@@ -4,7 +4,7 @@ import type { EmitFn } from "../../../../src/infra/substrate/events/event-bus.js
 import { createBackgroundWorkRegistry } from "../../../../src/orchestration/session/control/background-work/background-work.js";
 import { WorkflowInjectionQueue } from "../../../../src/orchestration/workflow-host/execution/injection-queue.js";
 import { createWorkflowLoopObservers } from "../../../../src/orchestration/workflow-host/execution/loop-observers.js";
-import { HandoffCorrectionExhausted } from "../../../../src/orchestration/agent-runtime/handoff-correction-exhausted.js";
+import { HandoffCorrectionExhausted } from "../../../../src/orchestration/agent-runtime/handoff-failures.js";
 import { handoffNudge } from "../../../../src/workflows/shared/handoff-observer.js";
 
 const emit: EmitFn = () => {};

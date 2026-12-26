@@ -8,6 +8,7 @@ import { compileWorkflowControl } from "../../../../src/workflows/vm/compile/com
 import { resolveWorkflowAgents } from "../../../../src/workflows/definitions/agent-resolution.js";
 import { buildWorkflowControlInitializedFact } from "../../../../src/workflows/control-facts/family.js";
 import type { WorkflowSessionFact } from "../../../../src/workflows/vm/facts/session-facts.js";
+import { unlandedText } from "../../../../src/infra/substrate/file-mutations/unlanded-work.js";
 import { CURRENT_PROPOSAL_ENCODING } from "../../../../src/workflows/control-facts/events.js";
 import type { WorkflowTransitionResult } from "../../../../src/workflows/vm/control/commands.js";
 import type { WorkflowDefinition } from "../../../../src/workflows/schema/workflow-schema.js";
@@ -188,6 +189,23 @@ describe("a Resume of a run that a failed step ended", () => {
     expect(content).toContain("Agent results, in the order of the workflow:\n\n## work: completed\n\n### Summary\nwork\n\n## review: failed (fatal error - unauthorized)")
     expect(content).toContain(`A Resume runs the failed agents and the agents that wait on them again, and every finished agent that does not read a failed agent's output keeps its result: use process action "resume" with process_id "session".`)
   })
+})
+
+it("runs no later phase after work that did not land, and tells the parent the files and the kept copy", async () => {
+  const store = createMemoryStore(initialFacts(sequentialWorkflow))
+  const ran: string[] = []
+  const unlanded = { reason: "src/a.ts still conflicts", files: ["src/a.ts"], kept: "refs/kept/1" }
+  const result = await testHost(store, {
+    workflow: sequentialWorkflow,
+    attemptRunner: { run: async (input, active) => {
+      ran.push(input.definitionId)
+      return { kind: "work_not_landed", attemptId: input.attemptId, conversationId: active.conversationId, reason: unlandedText(unlanded), unlanded }
+    } },
+  }).run()
+  expect([result.kind, ran]).toEqual(["failed", ["work"]])
+  expect(store.events.findLast(({ type }) => type === "attempt.failed")).toMatchObject({ version: 5, payload: { kind: "work_not_landed", unlanded } })
+  const content = workflowCompletionContent({ ...await readWorkflowCompletionEvidence(asAsyncEventReadSurface(store), "session"), status: "failed", label: "Host sequential", sessionId: "session" })
+  expect(content).toContain(`failed (${unlandedText(unlanded)})`)
 })
 
 // A refused expansion fails the run at once. A Resume runs the failed agents

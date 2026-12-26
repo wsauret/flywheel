@@ -463,8 +463,8 @@ test("a header edit writes the list that it makes of the readings in force, and 
     { kind: "set-header-tabs", count: 1 },
   ] as const) assert.deepEqual(await applyInlineSetting(connection, action, nordSettings, undefined), { kind: "applied" })
   assert.deepEqual(mutations, [
-    { type: "config.mutate", setting: { id: "header", expected, desired: ["time", "context", "from-a-newer-build"] } },
-    { type: "config.mutate", setting: { id: "headerTabs", expected: { kind: "value", value: 1 }, desired: 2 } },
+    { type: "config.mutate", target: { kind: "project" }, setting: { id: "header", expected, desired: ["time", "context", "from-a-newer-build"] } },
+    { type: "config.mutate", target: { kind: "project" }, setting: { id: "headerTabs", expected: { kind: "value", value: 1 }, desired: 2 } },
   ])
 })
 

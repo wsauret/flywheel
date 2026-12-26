@@ -2,9 +2,10 @@ import { describe, expect, test } from "bun:test";
 
 import { createHandoffTracker } from "../../../../../../src/orchestration/agent-runtime/loop/closure/agent-loop-handoff.js";
 import type { ToolResultEntry } from "../../../../../../src/orchestration/agent-runtime/loop/turn/agent-state.js";
-import { HandoffCorrectionExhausted } from "../../../../../../src/orchestration/agent-runtime/handoff-correction-exhausted.js";
+import { HandoffCorrectionExhausted } from "../../../../../../src/orchestration/agent-runtime/handoff-failures.js";
 import type { ToolCall } from "../../../../../../src/orchestration/agent-runtime/llm/types.js";
 import { toTextParts } from "../../../../../../src/infra/providers/llm/tool-output-part-schema.js";
+import { LANDED, REFUSED, workCopyEnvironment } from "../../../../../helpers/work-copy.js";
 
 let nextId = 0;
 
@@ -63,6 +64,27 @@ describe("createHandoffTracker", () => {
     expect([tracker.isHandingOff, admissions]).toEqual([false, 0]);
     expect(tracker.request().refuse(handoffCall())).toBeUndefined();
     expect([tracker.isHandingOff, admissions]).toEqual([true, 1]);
+  });
+
+  test("opens the agent again for a reminder of what a landing leaves behind and for a conflict, and tells only of the conflict", async () => {
+    const left = ["The branch fix-1 stays on the machine."];
+    const landings = [REFUSED, LANDED];
+    const copy = workCopyEnvironment({ leftBehind: () => left.shift(), land: () => landings.shift()! });
+    const refused: boolean[] = [];
+    const tracker = createHandoffTracker({
+      landing: { copy: copy.environment.workCopy!, sessionId: "agent", onRefused: (reopened) => { refused.push(reopened); } },
+    });
+    const handOff = async () => {
+      const request = tracker.request();
+      expect(request.refuse(handoffCall())).toBeUndefined();
+      return request.land!();
+    };
+    expect(await handOff()).toMatchObject({ outcome: "blocked", content: expect.stringContaining("fix-1") });
+    expect([tracker.isHandingOff, refused, copy.log]).toEqual([false, [], []]);
+    expect(await handOff()).toMatchObject({ outcome: "blocked", content: expect.stringContaining("Both versions wait") });
+    expect([tracker.isHandingOff, refused, copy.log]).toEqual([false, [false], ["land handoff"]]);
+    expect(await handOff()).toBeUndefined();
+    expect([tracker.isHandingOff, refused]).toEqual([true, [false]]);
   });
 
   test("ignores pre-admission blocks, provider failures and interruptions before the third handoff error", () => {

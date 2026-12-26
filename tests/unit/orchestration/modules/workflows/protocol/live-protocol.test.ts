@@ -194,7 +194,7 @@ describe("workflow live protocol projection", () => {
     // Each member's session entry outlives its attempt and still counts the
     // operations it ran, which only a started agent publishes.
     const projection = createWorkflowLiveProtocolProjection({
-      reader, agents: owner, onStored: store.onStored, sessionStore: { get: () => ({ outputBlocks: () => [], runnerState: "streaming", streamPhase: "waiting", accumulatedActiveMs: 0, streamingStartedAt: null, operations: 7 }), onChange: () => () => {} },
+      reader, agents: owner, onStored: store.onStored, sessionStore: { get: () => ({ notices: [], outputBlocks: () => [], runnerState: "streaming", streamPhase: "waiting", accumulatedActiveMs: 0, streamingStartedAt: null, operations: 7 }), onChange: () => () => {} },
       publish: (patch) => { published.push(patch); return undefined },
     })
     try {
@@ -351,7 +351,7 @@ describe("workflow live protocol projection", () => {
         { kind: "assistant", content: [{ type: "tool_use", id, name: "bash", input: {} }] },
         { kind: "toolResult", toolUseId: id, content: [{ type: "text", text: "ok" }] },
       ]
-      const entries = new Map<string, Pick<SessionEntry, "outputBlocks" | "runnerState" | "streamPhase" | "accumulatedActiveMs" | "streamingStartedAt">>()
+      const entries = new Map<string, Pick<SessionEntry, "outputBlocks" | "notices" | "runnerState" | "streamPhase" | "accumulatedActiveMs" | "streamingStartedAt">>()
       let storeChanged: (changed: ReadonlySet<string> | undefined) => void = () => {}
       const published: RuntimeUiPatchInput[] = []
       const projection = liveProjection({
@@ -393,7 +393,7 @@ describe("workflow live protocol projection", () => {
         await treeB.appendMessages(toolUse("b-1"))
         expect(agents(await latest()).b).toEqual({ operations: 1, revision: 0 })
         let readsOfA = 0
-        entries.set(sessionA, { accumulatedActiveMs: 0, streamingStartedAt: 1, runnerState: "streaming", streamPhase: "waiting", outputBlocks: () => { readsOfA++; return [] } })
+        entries.set(sessionA, { accumulatedActiveMs: 0, streamingStartedAt: 1, runnerState: "streaming", streamPhase: "waiting", notices: [], outputBlocks: () => { readsOfA++; return [] } })
         storeChanged(new Set([sessionA]))
         await projection.settled()
         // A member that a runner holds reads its session's clock from its entry.
@@ -403,8 +403,16 @@ describe("workflow live protocol projection", () => {
         storeChanged(new Set([sessionA]))
         expect((await latest())?.agents.find(({ sessionId }) => sessionId === sessionA)).toMatchObject({ runtimeActivity: "thinking" })
         expect(published).toHaveLength(beforeFirstCall + 1)
+        // The wait that the session's notice states travels with the agent only while it lasts. Another notice is no wait.
+        const alert = { id: "alert", scope: "provider", presentation: "provider.status_alert", severity: "info", title: "Provider degraded", message: "", startedAt: 1, updatedAt: 1 } as const
+        entries.get(sessionA)!.notices = [alert, { ...alert, id: "wait", scope: "environment-wait", presentation: "session.environment_wait", title: "Starting machine" }]
+        storeChanged(new Set([sessionA]))
+        expect((await latest())?.agents.find(({ sessionId }) => sessionId === sessionA)).toMatchObject({ environmentWait: "Starting machine", runtimeActivity: "thinking" })
+        entries.get(sessionA)!.notices = [alert]
+        storeChanged(new Set([sessionA]))
+        expect((await latest())?.agents.find(({ sessionId }) => sessionId === sessionA)).not.toHaveProperty("environmentWait")
         const composedA = readsOfA
-        entries.set(sessionB, { accumulatedActiveMs: 0, streamingStartedAt: 1, runnerState: "streaming", streamPhase: "tool_executing", outputBlocks: () => [{ kind: "tool", id: "b-1", name: "bash", action: "shell_exec", presentation: { name: "Bash", detail: "echo" }, timestamp: 1, status: "pending" }] })
+        entries.set(sessionB, { accumulatedActiveMs: 0, streamingStartedAt: 1, runnerState: "streaming", streamPhase: "tool_executing", notices: [], outputBlocks: () => [{ kind: "tool", id: "b-1", name: "bash", action: "shell_exec", presentation: { name: "Bash", detail: "echo" }, timestamp: 1, status: "pending" }] })
         storeChanged(new Set([sessionB]))
         const afterCall = await latest()
         expect(afterCall?.agents.find(({ sessionId }) => sessionId === sessionB)).toMatchObject({ activity: { name: "Bash", detail: "echo" } })
@@ -416,7 +424,7 @@ describe("workflow live protocol projection", () => {
         storeChanged(new Set([sessionB]))
         await projection.settled()
         expect(published).toHaveLength(afterFirstCall)
-        entries.set(sessionB, { accumulatedActiveMs: 0, streamingStartedAt: 1, runnerState: "streaming", streamPhase: "generating", outputBlocks: () => [{ kind: "tool", id: "b-1", name: "bash", action: "shell_exec", presentation: { name: "Bash", detail: "echo" }, timestamp: 1, status: "completed" }] })
+        entries.set(sessionB, { accumulatedActiveMs: 0, streamingStartedAt: 1, runnerState: "streaming", streamPhase: "generating", notices: [], outputBlocks: () => [{ kind: "tool", id: "b-1", name: "bash", action: "shell_exec", presentation: { name: "Bash", detail: "echo" }, timestamp: 1, status: "completed" }] })
         storeChanged(new Set([sessionB]))
         expect(agents(await latest()).b?.revision).toBe(live!.revision + 1)
         expect(published).toHaveLength(afterFirstCall + 1)
@@ -491,7 +499,7 @@ describe("workflow live protocol projection", () => {
     let storeChanged: (changed: ReadonlySet<string> | undefined) => void = () => {}
     const published: RuntimeUiPatchInput[] = []
     let transcriptReads = 0
-    const entry: Pick<SessionEntry, "outputBlocks" | "runnerState" | "streamPhase" | "accumulatedActiveMs" | "streamingStartedAt"> & { operations: number } = { outputBlocks: () => { transcriptReads++; return [] }, runnerState: "streaming", streamPhase: "waiting", accumulatedActiveMs: 0, streamingStartedAt: 1, operations: 1 }
+    const entry: Pick<SessionEntry, "outputBlocks" | "notices" | "runnerState" | "streamPhase" | "accumulatedActiveMs" | "streamingStartedAt"> & { operations: number } = { notices: [], outputBlocks: () => { transcriptReads++; return [] }, runnerState: "streaming", streamPhase: "waiting", accumulatedActiveMs: 0, streamingStartedAt: 1, operations: 1 }
     const projection = liveProjection({
       reader, onStored: store.onStored,
       sessionStore: { get: () => entry, onChange: (listener) => { storeChanged = listener; return () => {} } },
@@ -560,7 +568,7 @@ describe("workflow live protocol projection", () => {
         }))
         // Every agent runs, and its attempt counts its operations on its entry.
         let composed = 0
-        const entries = new Map<string, Pick<SessionEntry, "runnerState" | "streamPhase" | "outputBlocks" | "accumulatedActiveMs" | "streamingStartedAt"> & { operations: number }>(agents.map(({ sessionId }) => [sessionId, { runnerState: "streaming", streamPhase: "waiting", accumulatedActiveMs: 0, streamingStartedAt: 1, outputBlocks: () => { composed++; return [] }, operations: HISTORY }]))
+        const entries = new Map<string, Pick<SessionEntry, "runnerState" | "streamPhase" | "outputBlocks" | "notices" | "accumulatedActiveMs" | "streamingStartedAt"> & { operations: number }>(agents.map(({ sessionId }) => [sessionId, { runnerState: "streaming", streamPhase: "waiting", accumulatedActiveMs: 0, streamingStartedAt: 1, notices: [], outputBlocks: () => { composed++; return [] }, operations: HISTORY }]))
         const { counted, reader: factReader } = factCountingReader(base)
         const requests = countStateRequests(factReader)
         let entryReads = 0

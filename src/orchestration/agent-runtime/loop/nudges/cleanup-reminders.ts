@@ -13,6 +13,7 @@ import { loggedOperation } from "../../../../infra/diagnostics/operation-log.js"
 import { ownedCommandRunner } from "../../../../infra/owned-command.js";
 import { backgroundLauncher } from "../../../../infra/process-supervisor.js";
 import { liveExecutionCwd } from "../../types.js";
+import { executionEnvironmentOf } from "../../tools/environment/local-environment.js";
 import type { AgentLoopOptions } from "../../agent-loop-types.js";
 import { createScratchReminder } from "./scratch-reminder.js";
 import { worktreeReminder } from "./worktree-reminder.js";
@@ -36,9 +37,14 @@ interface CleanupReminders {
   close(): Promise<void>;
 }
 
-type CleanupReminderOptions = Pick<AgentLoopOptions, "background" | "scratchDir" | "launcher" | "providerSessionKey" | "executionCwd" | "currentExecutionCwd">;
+type CleanupReminderOptions = Pick<AgentLoopOptions, "background" | "scratchDir" | "launcher" | "providerSessionKey" | "executionCwd" | "currentExecutionCwd" | "executionEnvironment">;
+
+/** An agent that works in a copy of its work tree made nothing on the project's computer. Its landing names what it
+ *  leaves behind (`WorkCopy.leftBehind`). */
+const NOTHING_HERE: CleanupReminders = { beforeRequest() {}, atHandoff: () => undefined, atTurnEnd: async () => undefined, close: async () => {} };
 
 export function createCleanupReminders(options: CleanupReminderOptions, handsOff: boolean): CleanupReminders {
+  if (executionEnvironmentOf(options).workCopy) return NOTHING_HERE;
   const worktrees = options.background?.shell.worktrees;
   const scratch = createScratchReminder(options.scratchDir, options.providerSessionKey);
   // A loop with no launcher runs no command, so it created no worktree that a published check could judge.

@@ -149,6 +149,21 @@ test("the facts of another computer say that they count for the agent's commands
   expect(reminders([...history, ...moved], elsewhere("/other"), SHELL_CAPABILITIES)).toEqual([]);
 });
 
+test("an agent that continues on another computer reads all of its facts, also after a tool round and in the same directory", () => {
+  const reminders = createClaudeReminders("claude-haiku-4-5", 200_000);
+  const here = environmentFacts("/scratch");
+  const elsewhere = { ...here, platform: "plan9", shell: "rc", osVersion: "Plan 9 4", remote: true } as const;
+  const start: ConversationMessage[] = [{ kind: "user", origin: "human", content: "Start." }];
+  const toolRound: ConversationMessage[] = [{ kind: "assistant", content: [{ type: "tool_use", id: "call", name: "read", input: {} }] }, { kind: "toolResult", toolUseId: "call", content: [{ type: "text", text: "Read." }] }];
+  const history = [...start, ...reminders(start, here, SHELL_CAPABILITIES), ...toolRound];
+  expect(reminders(history, here, SHELL_CAPABILITIES)).toEqual([]);
+  const there = reminders(history, elsewhere, SHELL_CAPABILITIES);
+  expect(there.map(parsed)).toStrictEqual([elsewhere]);
+  history.push(...there);
+  expect(reminders(history, elsewhere, SHELL_CAPABILITIES)).toEqual([]);
+  expect(reminders(history, here, SHELL_CAPABILITIES).map(parsed)).toStrictEqual([here]);
+});
+
 test("parsing reads back the facts of every reminder the producer writes", () => {
   setSystemTime(new Date(2026, 9, 7, 12));
   const cwd = "/scratch/a<b>&\n";

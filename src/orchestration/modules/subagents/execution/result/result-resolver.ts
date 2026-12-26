@@ -10,6 +10,7 @@
 
 import { errorMessage } from "../../../../../infra/diagnostics/error-message.js";
 import { Log } from "../../../../../infra/diagnostics/log.js";
+import { unlandedText, type UnlandedWork } from "../../../../../infra/substrate/file-mutations/unlanded-work.js";
 import { formatAgentFailure } from "../../../../agent-runtime/runner/failure-message.js";
 import { failureTerminal, type AgentFailureReason, type AgentRunResult } from "../../../../agent-runtime/types.js";
 import type { BackgroundWorkResult, EndedWorkResult } from "../../../../session/control/background-work/background-work-types.js";
@@ -238,6 +239,15 @@ export async function failedRunResult(err: unknown, phase: "run" | "settlement",
     ? `${label} failed mid-run: ${errorMessage(err)}. The subagent did not produce a final result. ${FAILED_ATTEMPT_TEXT}`
     : `${label} ended, but its result could not be settled: ${errorMessage(err)}. ${FAILED_ATTEMPT_TEXT}`;
   return { status: "failed", content: await boundText(ctx.turnLog.appendTo(baseMessage), ctx.budget), usage: usageFromStats(stats, 0) };
+}
+
+/** The parent-facing result of a run whose file changes did not land. It failed, whatever its agent reported, unless a
+ *  Cancel had made it final (ARCH-SESSIONS-059). */
+export async function unlandedRunResult(result: EndedWorkResult, unlanded: UnlandedWork, ctx: SubagentResultContext): Promise<EndedWorkResult> {
+  const lost = unlandedText(unlanded);
+  if (result.status === "cancelled" || result.status === "stopped") return { ...result, unlanded, content: `${result.content} ${lost}` };
+  const lead = `${subagentLabel(ctx.agentType, ctx.descriptionText)} failed, because its work is not in the project. ${lost} ${FAILED_ATTEMPT_TEXT}`;
+  return { status: "failed", unlanded, content: await boundText(`${lead}\n\nWhat the run reported:\n${result.content}`, ctx.budget), usage: result.usage };
 }
 
 function subagentLabel(agentType: string, descriptionText: string): string {

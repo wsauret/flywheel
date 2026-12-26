@@ -20,6 +20,7 @@ import type {
 import type { BackgroundWorkTracking } from "../../session/control/background-work/background-work.js"
 import { createObserverChain, type ObservedAgent } from "../../agent-runtime/loop/batch-observers.js"
 import type { RoleResolver } from "../../config/roles.js"
+import type { WorkflowCancel } from "../runner-types.js"
 import type { WorkflowAgentInputs } from "./agent-inputs.js"
 import type { AdmittedWorkflowDeps } from "../../agent-runtime/runner/workflow-deps.js"
 import { wireSessionSubscribers } from "../../session/persistence/create-session-infra.js"
@@ -36,7 +37,6 @@ import { resolveSessionRoles } from "../../agent-runtime/request/roles/session-r
 import { disabledAgentTypes, workflowRunReader } from "../../module-contract/module-catalog.js"
 import { definitionAvailabilityOf } from "../../config/policy/definition-availability.js"
 import { createConversationTreeWriterController } from "../../chat/tree-writer.js"
-import { executionEnvironmentsFromComposition } from "../../module-contract/module-execution-environments.js"
 import type { AttachChildSessionProjection } from "../../module-contract/module-seams.js"
 import type { WorkflowDefinition } from "../../../workflows/schema/workflow-schema.js"
 import { readWorkflowUsage } from "../member-totals.js"
@@ -62,6 +62,7 @@ interface CreateWorkflowHostInput {
   attachChildProjection?: AttachChildSessionProjection
   initializeInfra: () => SessionResources
   agentInputs: WorkflowAgentInputs
+  cancel: WorkflowCancel
   /** Whether an Interrupt of the whole run holds its new agents, and what
    *  hears that the host can start nothing meanwhile (`WorkflowVmHostDeps`). */
   admissionHeld: () => boolean
@@ -191,6 +192,7 @@ export function createWorkflowHost(input: CreateWorkflowHostInput): CreateWorkfl
       accountHome: deps.accountHome,
       executionCwd,
       agentInputs: input.agentInputs,
+      cancel: input.cancel,
       attachChildProjection: input.attachChildProjection,
       createObserverChain: createAgentObserverChain,
       sessionEventWriter: infra.sessionEventWriter,
@@ -206,8 +208,7 @@ export function createWorkflowHost(input: CreateWorkflowHostInput): CreateWorkfl
       ...(sessionMessaging ? { sessionMessaging } : {}),
       ...(deps.capabilityAccess ? { capabilityAccess: deps.capabilityAccess } : {}),
       moduleSelection,
-      // A headless run works on the project's computer only.
-      ...(deps.headless ? {} : { executionEnvironments: executionEnvironmentsFromComposition(moduleSelection) }),
+      ...(deps.headless ? { headless: true } : {}),
       ...(deps.commandHandover ? { commandHandover: deps.commandHandover } : {}),
       awaitModelAccessSettled: deps.awaitModelAccessSettled,
     })

@@ -34,13 +34,13 @@ export const STEP: AttemptRow = { id: "step-1", definitionId: "work", workflowDe
 export async function publishStep(dir: string) {
   const store = createSqliteEventStore(resolveEventStoreDbFile(dir))
   const published = await publishWorkerAttempt({ projectRoot: dir, reader: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store), workflowId: WORKFLOW, attemptId: STEP.id, conversationId: CONVERSATION })
-  return { store, sessionId: published.member.sessionId, manager: published.manager }
+  return { store, sessionId: published.member.sessionId, manager: published.manager, workflow: published.workflow }
 }
 
 /** A member worker built with the executor's command handover. */
 export function handoverWorker(dir: string, createAgent: AgentFactory, commandHandover: CommandHandoverAuthority, emit: EmitFn = createEmit(new EventBus()), inputs = workflowAgentInputs(commandHandover.projectionReader, WORKFLOW), resolvedAgents: ReadonlyMap<string, ResolvedAgent> = resolveWorkflowAgents(loadedWorkflow({
   id: "wf", name: "Workflow", phases: [{ phase: "work", brief: "Do the work.", name: "Work" }],
-})), personas: ReadonlyMap<string, AgentDefinition> = new Map(), onBackgroundCommandsChanged?: (commands: readonly ActiveBackgroundCommandDescriptor[]) => void, workflowId = WORKFLOW, overrides: Partial<Pick<Parameters<typeof createWorkerCallback>[0], "agentInputs" | "executionEnvironments" | "attachChildProjection" | "planCapabilities" | "capabilityAccess" | "commandEvidenceSource" | "resolvedAgents">> = {}) {
+})), personas: ReadonlyMap<string, AgentDefinition> = new Map(), onBackgroundCommandsChanged?: (commands: readonly ActiveBackgroundCommandDescriptor[]) => void, workflowId = WORKFLOW, overrides: Partial<Pick<Parameters<typeof createWorkerCallback>[0], "agentInputs" | "moduleSelection" | "headless" | "attachChildProjection" | "planCapabilities" | "capabilityAccess" | "commandEvidenceSource" | "resolvedAgents">> = {}) {
   const { accountHome, userDataRoot } = testDirectories(dir)
   const manager = createSessionManager({ projectRoot: dir, executionCwd: dir, projectionReader: commandHandover.projectionReader, writer: commandHandover.writer })
   return createWorkerCallback({

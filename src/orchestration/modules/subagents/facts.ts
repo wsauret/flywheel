@@ -1,5 +1,6 @@
 import { Schema } from "effect"
 import { defineFact } from "../../../infra/substrate/facts/event-registry.js"
+import { UnlandedWorkSchema } from "../../../infra/substrate/file-mutations/unlanded-work.js"
 import { ModuleIdSchema } from "../../../protocol/runtime/module-ids.js"
 import { TurnBudgetSchema } from "../../../infra/definitions/turn-budget.js"
 
@@ -49,6 +50,8 @@ export const ChildRunCreatedV4Schema = defineFact({
     fork: Schema.optionalKey(Schema.Literal(true)),
     /** The JSON Schema that a script gave for the run's answer, as the script wrote it. */
     answerSchema: Schema.optionalKey(Schema.JsonObject),
+    /** The launching agent stated that the task needs the project's computer, which a run that starts after a restart reads. */
+    needsThisComputer: Schema.optionalKey(Schema.Literal(true)),
   }),
 })
 
@@ -86,6 +89,8 @@ const SubagentCompletedV6Schema = defineFact({
     status: Schema.Union([Schema.Literal("completed"), Schema.Literal("partial"), Schema.Literal("failed"), Schema.Literal("cancelled"), Schema.Literal("stopped")]),
     isError: Schema.Boolean,
     modelFailure: Schema.optionalKey(Schema.Literal(true)),
+    /** The file changes that did not land, for which the run failed (ARCH-SESSIONS-059). */
+    unlanded: Schema.optionalKey(UnlandedWorkSchema),
     durationMs: NonNegativeNumber,
     totalTokens: Schema.optionalKey(NonNegativeInt),
     inputTokens: Schema.optionalKey(NonNegativeInt),

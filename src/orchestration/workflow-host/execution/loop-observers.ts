@@ -19,7 +19,7 @@ import type {
 import type { EmitFn } from "../../../infra/substrate/events/event-bus.js";
 import { Log } from "../../../infra/diagnostics/log.js";
 import type { BackgroundWorkRegistry } from "../../session/control/background-work/background-work.js";
-import { HandoffCorrectionExhausted } from "../../agent-runtime/handoff-correction-exhausted.js";
+import { HandoffCorrectionExhausted } from "../../agent-runtime/handoff-failures.js";
 import type { WorkflowInjectionQueue } from "./injection-queue.js";
 
 const log = Log.create({ service: "workflow-loop-observers" });
@@ -39,9 +39,24 @@ function fromOutside(input: AgentLoopInput | null): boolean {
   return input?.kind === "resume" || (input?.kind === "message" && (input.origin === "human" || input.origin === "session"));
 }
 
+/** The batch observers of one agent. */
+export interface AgentObserverChain {
+  onBatchSettled(): Promise<string[]>;
+  reset(): void;
+}
+
+/** `chain` over the usage that the agent's requests recorded as facts of its session, which its writer stores after the
+ *  request ends: a notice that reads before they are durable reports stale usage. */
+export function afterDurableFacts(chain: AgentObserverChain, awaitDurableFacts: () => Promise<void>): AgentObserverChain {
+  return {
+    onBatchSettled: async () => { await awaitDurableFacts(); return chain.onBatchSettled(); },
+    reset: () => { chain.reset(); },
+  };
+}
+
 interface WorkflowLoopObserversDeps {
   injectionQueue: WorkflowInjectionQueue;
-  observerChain?: { onBatchSettled(): Promise<string[]>; reset(): void };
+  observerChain?: AgentObserverChain;
   /** Workflow subagent registry. Required to suppress the handoff watchdog
    *  while subagents are active or pending and to clear the pending bucket on
    *  injection drain. The handoff tool itself blocks premature handoffs. */

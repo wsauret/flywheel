@@ -6,7 +6,7 @@ import type { AgentTurnOptions } from "./agent-turn-types.js"
 import { AgentTurnAborted } from "./agent-turn-types.js"
 import { runWithResilience } from "../agent-resilience.js"
 import { createAgentRunTally, type TurnModelCalls } from "../../loop/agent-loop-state.js"
-import { HandoffCorrectionExhausted } from "../../handoff-correction-exhausted.js"
+import { HandoffCorrectionExhausted, WorkNotLanded } from "../../handoff-failures.js"
 import { failureTerminal, type Agent, type AgentRunResult } from "../../types.js"
 
 /** Runs one logical turn: its first run and every run that recovery starts.
@@ -43,10 +43,10 @@ export async function runAgentTurn(opts: AgentTurnOptions): Promise<AgentRunResu
       if (err instanceof AgentTurnAborted) {
         return { durationMs: 0, servedRequests: 0, terminal: { kind: "aborted" } }
       }
-      // An exhausted handoff correction is a broken handoff contract, not a
-      // failed request: as api_error it would read as the provider rejecting
-      // the request.
-      if (err instanceof HandoffCorrectionExhausted) throw err
+      // An exhausted handoff correction is a broken handoff contract, and work
+      // that cannot land is a local end. Neither is a failed request: as
+      // api_error it would read as the provider rejecting the request.
+      if (err instanceof HandoffCorrectionExhausted || err instanceof WorkNotLanded) throw err
       // A local fault, such as a store error, can clear, so a later run may
       // try again. The tally keeps the progress of a run that rejected.
       return { durationMs: 0, servedRequests: tally.served, terminal: { kind: "api_error", message: errorMessage(err), recovery: { kind: "retry" } } }

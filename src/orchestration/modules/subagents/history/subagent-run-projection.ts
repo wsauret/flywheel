@@ -183,6 +183,7 @@ function createdRunEntry(
     ...(payload.effort ? { effort: payload.effort } : {}),
     ...(payload.fork ? { fork: true } : {}),
     ...(payload.answerSchema === undefined ? {} : { answerSchema: payload.answerSchema }),
+    ...(payload.needsThisComputer ? { needsThisComputer: true } : {}),
   }
 }
 
@@ -218,6 +219,7 @@ function completedRunEntry(
     pauseEventId: undefined,
     isError: payload.isError,
     ...(payload.modelFailure ? { modelFailure: true as const } : {}),
+    ...(payload.unlanded ? { unlanded: payload.unlanded } : {}),
     durationMs: payload.durationMs,
     ...(payload.totalTokens !== undefined ? { totalTokens: payload.totalTokens } : {}),
     ...(payload.inputTokens !== undefined ? { inputTokens: payload.inputTokens } : {}),

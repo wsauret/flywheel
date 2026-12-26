@@ -228,7 +228,7 @@ Terminal header statistics, including context usage, stay neutral colored regard
 
 ## PI-INTERACTION-232: The person chooses what the header shows
 
-The person chooses which readings the header shows and in what order. One choice applies to all projects and clients and takes effect at once. With a mouse, dragging a reading in the header moves it, also while the header editor is open. The open editor previews every chosen reading in the header, with a dimmed placeholder for one with nothing to say, and a press on a reading neither runs its action nor closes the editor. By default, the header shows the project, context, money spent, subscription value, time, and token speed. An empty choice shows no readings.
+The person chooses which readings the header shows and in what order. Each project has its own choice, which every client shows at once. With a mouse, dragging a reading in the header moves it, also while the header editor is open. The open editor previews every chosen reading, with a dimmed placeholder for one with nothing to say, and a press on a reading neither runs its action nor closes the editor. By default, the header shows the project, context, money spent, subscription value, time, and token speed. An empty choice shows no readings.
 
 ## PI-INTERACTION-233: Header readings give way from the end
 
@@ -236,11 +236,11 @@ In a narrow header, readings show in the person's order and stop at the first th
 
 ## PI-INTERACTION-234: The header can show the branch's pull request and checks
 
-The pull request reading shows the number and review decision. The CI reading shows whether checks passed, failed, or still run, and needs no pull request. Both describe the last pushed commit of the chat's branch, and choosing one opens its GitHub page. A green check marks approval and passing checks, and a red cross marks requested changes and failed checks. A merged pull request says so until newer commits are pushed, and a closed one does not show. The last reading stays through a failed refresh. Flywheel asks GitHub only while the person has chosen one of them.
+The pull request reading shows the number and review decision. The CI reading shows whether checks passed, failed, or still run, and needs no pull request. Both describe the last pushed commit of the chat's branch, and choosing one opens its GitHub page. A green check marks approval and passing checks, and a red cross marks requested changes and failed checks. A merged pull request says so until newer commits are pushed, and a closed one does not show. The last reading stays through a failed refresh. Flywheel asks GitHub only in projects that show one of them.
 
 ## PI-INTERACTION-235: The person chooses how many tabs the terminal header always shows
 
-The person sets in the header editor how many whole tabs the terminal header always shows, from none up. No line separates the tabs from the readings. Readings use the remaining room. Room that the readings do not need shows more whole tabs, never part of one. With no tab shown, a small switcher names the place of the chat in front and moves to the next or previous chat. The header's clock keeps its width while seconds pass, so tabs do not come and go.
+The person sets in the header editor how many whole tabs the terminal header always shows in each project, from none up. No line separates the tabs from the readings. Readings use the remaining room. Room that the readings do not need shows more whole tabs, never part of one. With no tab shown, a small switcher names the place of the chat in front and moves to the next or previous chat. The header's clock keeps its width while seconds pass, so tabs do not come and go.
 
 ## PI-INTERACTION-007: The transcript stays on screen through recovery
 

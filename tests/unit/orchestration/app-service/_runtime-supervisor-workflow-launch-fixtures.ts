@@ -19,6 +19,9 @@ import type { WorkflowHosts } from "../../../../src/orchestration/workflow-host/
 import type { WorkflowRunner } from "../../../../src/orchestration/workflow-host/runner-types.js"
 import { createSessionAuthAdmission } from "../../../../src/orchestration/auth/session-auth-profile.js"
 import type { AgentFactory } from "../../../../src/orchestration/agent-runtime/types.js"
+import type { FirstPartyModuleComposition } from "../../../../src/orchestration/module-contract/module-catalog.js"
+import { newTestRunner } from "../../../helpers/agent-runner.js"
+import { asModelClient } from "../agent-runtime/_model-client.js"
 import { reconcileChildSessionCompletions } from "../../../../src/orchestration/session/control/children/child-session-reconciliation.js"
 import { EventBus } from "../../../../src/infra/substrate/events/event-bus.js"
 import { createStoredChatSession } from "../chat/_chat-session-agent-runtime-fixtures.js"
@@ -83,11 +86,11 @@ export function compose(ctx: SupervisorTestContext, options: {
    *  production composes it, so the reconciliation waits for the parent's
    *  running turn. */
   readonly reconcilesThroughParentActor?: boolean
-  /** When the parent's running turn ends; at once by default. */
-  readonly parentTurnEnds?: () => Promise<void>
+  /** When the parent's running turn ends; at once by default. `aborted` resolves once the parent's runner is aborted. */
+  readonly parentTurnEnds?: (aborted: Promise<void>) => Promise<void>
   readonly beforeParentReconciliation?: () => Promise<void>
   /** Sees each notification a chat's attached runner takes. */
-  readonly onBackgroundNotification?: (sessionId: string, key: string | undefined) => void
+  readonly onBackgroundNotification?: (sessionId: string, key: string | undefined, text: string) => void
   /** Sees each session read that a Stop's routing makes. */
   readonly onStopRead?: (sessionId: string) => void
   /** Runs each child in a real workflow runner in the supervisor's session
@@ -97,6 +100,8 @@ export function compose(ctx: SupervisorTestContext, options: {
    *  the child's runtime waits for it. */
   readonly runtimePreflight?: () => Promise<void>
   readonly realChat?: boolean
+  /** The modules of each launched workflow, in place of the installed ones. */
+  readonly moduleSelection?: FirstPartyModuleComposition
 } = {}) {
   const reader = ctx.runtime.runSync(EventReaderService)
   const writer = ctx.runtime.runSync(EventStoreWriterService)
@@ -106,7 +111,7 @@ export function compose(ctx: SupervisorTestContext, options: {
   events.subscribeToType("agent.run.started", () => { modelTurns += 1 })
   const modelTurn = (): boolean => { modelTurns += 1; return false }
   const workflows = launchHosts(ctx)
-  const { runtimePreflight } = options
+  const { runtimePreflight, moduleSelection } = options
   // The host awaits the accepted definition inside its post-preflight step,
   // so a failure or wait added after it fails or holds the runtime's start.
   const realHosts: WorkflowHosts = runtimePreflight ? {
@@ -127,6 +132,8 @@ export function compose(ctx: SupervisorTestContext, options: {
       createRunner: async ({ sessionId }) => {
         const session = await ctx.manager.read(sessionId)
         if (session?.kind !== "chat") throw new Error(`Session ${sessionId} is not a chat`)
+        const aborted = Promise.withResolvers<void>()
+        const { parentTurnEnds } = options
         const treeWriter = createConversationTreeWriterController({ conversationId: session.conversationId, sessionId, projectRoot: ctx.baseDir, store: reader, projectionReader: reader, writer })
         writers.set(sessionId, treeWriter)
         if (options.realChat) {
@@ -135,9 +142,9 @@ export function compose(ctx: SupervisorTestContext, options: {
             seed: async () => {},
             overrides: { eventBus: events, updateEntry: (patch) => ctx.sessionStore.updateChatEntry(sessionId, patch), treeWriter },
           })
-          if (options.parentTurnEnds) {
+          if (parentTurnEnds) {
             const durable = stored.chat.awaitLogicalTurnDurability
-            stored.chat.awaitLogicalTurnDurability = async () => { await durable(); await options.parentTurnEnds?.() }
+            stored.chat.awaitLogicalTurnDurability = async () => { await durable(); await parentTurnEnds(aborted.promise) }
           }
           return stored.chat
         }
@@ -145,8 +152,8 @@ export function compose(ctx: SupervisorTestContext, options: {
           resume: modelTurn,
           resumeCommitted: modelTurn,
           deliverCommitted: modelTurn,
-          ...(options.parentTurnEnds ? { awaitLogicalTurnDurability: options.parentTurnEnds } : {}),
-          deliverBackgroundNotification: async (notification) => { options.onBackgroundNotification?.(sessionId, notification.key); return true },
+          ...(parentTurnEnds ? { abort: aborted.resolve, awaitLogicalTurnDurability: () => parentTurnEnds(aborted.promise) } : {}),
+          deliverBackgroundNotification: async (notification) => { options.onBackgroundNotification?.(sessionId, notification.key, notification.text); return true },
           dispose: async () => { await treeWriter.dispose() },
         })
       },
@@ -185,6 +192,7 @@ export function compose(ctx: SupervisorTestContext, options: {
       authAdmission,
       ...(createAgent ? { prepareWorkflowDeps: async () => ({ ...makeWorkflowDeps(), createAgent }) } : {}),
       ...(options.capabilities ? { capabilities: options.capabilities } : {}),
+      ...(moduleSelection ? { composeModules: () => moduleSelection } : {}),
       ...(options.onRunnerError ? { onRunnerError: options.onRunnerError } : {}),
       ...(options.reconcilesThroughParentActor ? { reconcileChildSessionCompletions: async (parentSessionId: string) => { await options.beforeParentReconciliation?.(); return supervisor.reconcileChildSessionCompletions(parentSessionId) } } : {}),
     }),
@@ -247,3 +255,19 @@ export const quietAgent: AgentFactory = () => ({
   send() {}, abort() {},
   done: Promise.resolve({ servedRequests: 0, durationMs: 0, terminal: { kind: "api_error", message: "no model request", recovery: { kind: "none" } } }),
 })
+
+/** An agent whose model request streams, after it calls `onRequest`, until its runner aborts it. */
+export function streamingAgent(options: Parameters<AgentFactory>[0], onRequest: () => void): ReturnType<AgentFactory> {
+  return newTestRunner({ ...options, agentRegistry: new Map(), agentsMd: "" }, async () => asModelClient({
+    accessProvider: "openai_api", modelFamily: "openai", model: "gpt-5.4", contextLimit: 100_000, outputLimit: 8_000, supportsReasoning: false,
+    priceFor: () => ({ status: "unavailable", reason: "missing-rate-card" }),
+    async *streamWithTools(request) {
+      onRequest()
+      yield { kind: "text_delta", text: "working", blockKey: "text" }
+      await new Promise<void>((resolve) => {
+        if (request.signal?.aborted) resolve()
+        request.signal?.addEventListener("abort", () => resolve(), { once: true })
+      })
+    },
+  }))
+}

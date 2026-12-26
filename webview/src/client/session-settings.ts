@@ -75,9 +75,9 @@ export interface WorkspaceSettings {
   readonly showBuild: boolean
   readonly writeSyntaxTheme: WriteSyntaxThemeId
   readonly theme?: string
-  /** The ids of the chosen header readings, in order. */
+  /** The ids of the project's chosen header readings, in order. */
   readonly header: readonly string[]
-  /** How many whole tabs the terminal header always shows. */
+  /** How many whole tabs the terminal header always shows in the project. */
   readonly headerTabs: number
   /** The account's list of the built-in instruction sections that are off, as its file names them. */
   readonly disabledPromptSections: readonly string[]

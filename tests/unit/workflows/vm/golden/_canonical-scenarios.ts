@@ -8,7 +8,7 @@ interface CanonicalContent {
 }
 export type CanonicalOutcome =
   | { readonly kind: "success"; readonly handoff: CanonicalContent; readonly reassessment?: ReassessmentProposal }
-  | { readonly kind: Exclude<AttemptRunOutcome["kind"], "success">; readonly reason: string; readonly content?: CanonicalContent }
+  | { readonly kind: Exclude<AttemptRunOutcome["kind"], "success" | "work_not_landed">; readonly reason: string; readonly content?: CanonicalContent }
 
 export type CanonicalAction = "run" | "pause-before" | "abort-resume" | "abort" | "crash-recover" | "poison"
 
@@ -62,7 +62,7 @@ function scenario(input: Omit<CanonicalScenario, "workflow"> & {
 }
 
 const success = (handoff: CanonicalContent = { summary: "done" }): CanonicalOutcome => ({ kind: "success", handoff })
-const failed = (kind: Exclude<AttemptRunOutcome["kind"], "success">, reason: string, content?: CanonicalContent): CanonicalOutcome => ({ kind, reason, ...(content ? { content } : {}) })
+const failed = (kind: Exclude<AttemptRunOutcome["kind"], "success" | "work_not_landed">, reason: string, content?: CanonicalContent): CanonicalOutcome => ({ kind, reason, ...(content ? { content } : {}) })
 const defaultEnvelope = ["event ids and timestamps", "queue cursor and mutation-log shape", "retired stage result envelope"] as const
 const reason = { type: "string", nullable: true } as const
 const findings = { type: "list", optional: true, of: { type: "string" } } as const

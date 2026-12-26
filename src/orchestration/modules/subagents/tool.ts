@@ -7,6 +7,10 @@ import type { SubagentDispatchDeps } from "./execution/dispatch/dispatch-deps.js
 import type { AdvertisedTool, RuntimeTool } from "../../agent-runtime/tools/types.js";
 import { forwardImagesGuideline, forwardedImagesSchema } from "../../agent-runtime/tools/environment/forwarded-images.js";
 
+/** Shown in every project, because a chat tree sends the same tool bytes (ARCH-CONTEXT-018). It changes nothing where
+ *  every agent works on the project's computer. */
+const needsThisComputerSchema = { type: "boolean", description: "Set true when the task needs a program, device, network, or file that only the project's computer has." } as const;
+
 // The tool only dispatches: `process` controls a child after its launch.
 // The dispatcher's central validator reports missing fields and types from
 // this schema; validateDispatchInput enforces what a schema cannot state.
@@ -49,6 +53,7 @@ function subagentInputSchema(has: CapabilityCheck) {
       images: forwardedImagesSchema("the child"),
       ...has("persona:ship") ? { publication: publicationInput } : {},
       max_llm_calls: turnBudgetInputSchema("The child's LLM-call budget, or 'none' for no limit. Default: its persona's."),
+      needs_this_computer: needsThisComputerSchema,
     },
     required: ["persona", "rationale", "prompt"],
   }
@@ -88,7 +93,7 @@ export function createSubagentTool(deps: SubagentDispatchDeps, has: CapabilityCh
 
 // The guide is adapted from the guide text of opencode `packages/core/src/codemode/agents.ts` at
 // 29036a10c1ef18dee729fa3b8f4ff54dedc5908e (MIT, THIRD-PARTY-NOTICES.md).
-const scriptAgentGuide = (has: CapabilityCheck): string => `\`await agent(prompt, { persona?, label?, schema?, cwd?, max_llm_calls? })\` in a script runs one subagent and waits for it. It has tools and its own session, but of this conversation it reads only your approved Design intent and the user's messages and answers, so its prompt covers the five points that the \`subagent\` tool states. It resolves to the subagent's handoff object, whose \`summary\` is its report, or with \`schema\` (a JSON Schema) to the checked value. \`persona\` ${has("type:general") ? "is an agent type, `general` by default" : "names an agent type and is required"}, and \`label\` names the subagent on its card. The call rejects when the subagent did not finish. The result of a subagent that completed reaches only the script, so return what you need. One that did not complete, or that still runs when the script ends, also reports to the conversation in a notice.
+const scriptAgentGuide = (has: CapabilityCheck): string => `\`await agent(prompt, { persona?, label?, schema?, cwd?, max_llm_calls?, needs_this_computer? })\` in a script runs one subagent and waits for it. It has tools and its own session, but of this conversation it reads only your approved Design intent and the user's messages and answers, so its prompt covers the five points that the \`subagent\` tool states. It resolves to the subagent's handoff object, whose \`summary\` is its report, or with \`schema\` (a JSON Schema) to the checked value. \`persona\` ${has("type:general") ? "is an agent type, `general` by default" : "names an agent type and is required"}, and \`label\` names the subagent on its card. The call rejects when the subagent did not finish. The result of a subagent that completed reaches only the script, so return what you need. One that did not complete, or that still runs when the script ends, also reports to the conversation in a notice.
 
 Calls that start before you await one run together, and the rest wait for a free slot. Use \`Promise.allSettled\`, so that one failure does not lose the other results:
 \`\`\`js
@@ -111,6 +116,7 @@ const SCRIPT_AGENT_DEFINITION: Omit<AdvertisedTool, "description"> = {
       schema: { type: "object", additionalProperties: true },
       cwd: { type: "string" },
       max_llm_calls: turnBudgetInputSchema("The child's LLM-call budget, or 'none' for no limit."),
+      needs_this_computer: needsThisComputerSchema,
     },
     required: ["persona", "prompt"],
     additionalProperties: false,

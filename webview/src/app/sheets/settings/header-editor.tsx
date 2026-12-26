@@ -1,8 +1,11 @@
 import { createMemo, onCleanup, onMount, Show, untrack, type Accessor } from "solid-js"
 
+import { settingScopeMark } from "../../../../../src/protocol/client/format.js"
 import { KERNEL_COMMAND_NAMES } from "../../../../../src/protocol/commands/command-names.js"
 import { DEFAULT_HEADER_TABS, type HeaderChange } from "../../../../../src/protocol/client/session/header/header-choice.js"
 import { headerRowWords, type HeaderRow } from "../../../../../src/protocol/client/session/header/header-composition.js"
+import { settingCatalogRow } from "../../../../../src/protocol/settings/setting-catalog.js"
+import { sessionLocationOf } from "../../../client/session/view-state.js"
 import { parseSettingNumber } from "../../../client/settings-actions.js"
 import type { ClientContextValue } from "../../client-context.js"
 import { keyedRows } from "../../controls/keyed-rows.js"
@@ -31,6 +34,7 @@ export function openHeaderEditor(client: ClientContextValue): void {
     const { rows, move, hidden, setEditing, backdrop } = client.header
     onMount(() => setEditing(true))
     onCleanup(() => setEditing(false))
+    const project = createMemo(() => sessionLocationOf(client.state(), client.stack?.placement()?.project).project)
     const settings = createSettingRowState(client)
     const change = (next: HeaderChange) => settings.apply({ kind: "change-header", change: next })
     const chosen = createMemo(() => rows().chosen.map(({ id }) => id))
@@ -81,7 +85,7 @@ export function openHeaderEditor(client: ClientContextValue): void {
     }
 
     return (
-      <Sheet title={KERNEL_COMMAND_NAMES.header} onClose={client.closeSheet} backdrop={backdrop[0]()} footer={
+      <Sheet title={KERNEL_COMMAND_NAMES.header} mark={settingScopeMark(settingCatalogRow("header").scope, { project: project(), profile: undefined })} onClose={client.closeSheet} backdrop={backdrop[0]()} footer={
         <button class="ghost-text" onClick={() => {
           void change({ kind: "reset" })
           void settings.apply({ kind: "set-header-tabs", count: DEFAULT_HEADER_TABS })
