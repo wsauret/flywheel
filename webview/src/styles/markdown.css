@@ -54,7 +54,8 @@ pre.code {
   line-height: 1.5;
   color: var(--fw-fg);
 }
-pre.code code { background: none; padding: 0; font-size: inherit; }
+/* The first selector outranks the ground of an answer's inline code. */
+.block.assistant pre.code code, pre.code code { background: none; padding: 0; font-size: inherit; }
 /* The block's header row: its language, and a copy that appears when the
    pointer is over the block. The row sits in flow above the code, so a
    narrow panel never draws the label over the first line. It stays at the
