@@ -1,0 +1,140 @@
+docs/architecture-intent/runtime.md
+  h_4b47e9e4a8b456 524-532
+docs/guide.md
+  h_4b47e9e4a8b456 111-112
+docs/privacy.md
+  h_4b47e9e4a8b456 61
+docs/product-intent/cloud-machines.md
+  h_4b47e9e4a8b456 7,11,87,96-103
+docs/terminology.md
+  h_4b47e9e4a8b456 152-153
+src/orchestration/app-service/account/account-service-runtime.ts
+  h_4b47e9e4a8b456 50,515
+src/orchestration/app-service/account/account-service.ts
+  h_4b47e9e4a8b456 21
+src/orchestration/app-service/account/projects/account-module-services.ts
+  h_4b47e9e4a8b456 6,12-13,16,38-39,94-99,102-132
+src/orchestration/app-service/account/projects/project-control-runtime.ts
+  h_4b47e9e4a8b456 8,64,415,589-617
+src/orchestration/app-service/auth/auth-runtime.ts
+  h_4b47e9e4a8b456 32,132-134,360,373,376-377,630
+src/orchestration/app-service/executor/execution/executor-command-handover.ts
+  h_4b47e9e4a8b456 29,190-204
+src/orchestration/app-service/executor/execution/project-execution-runtime.ts
+  h_4b47e9e4a8b456 23,28,70,139,686,691-693,697,702,715,731
+src/orchestration/app-service/executor/execution/saved-work-continuation.ts
+  h_4b47e9e4a8b456 32-33,44-46
+src/orchestration/app-service/executor/project-execution-channel.ts
+  h_4b47e9e4a8b456 27,87-100,106,122,130-131,184-186,196,201-204,247,251-253,328,331-337,348-352,397,403-404,407,417-421,427-428,455,512-514,518-520,529-537,564,614,618-637,655-656,667,698-701,712
+src/orchestration/app-service/executor/project-executor-client.ts
+  h_4b47e9e4a8b456 121
+src/orchestration/app-service/executor/project-tasks.ts
+  h_4b47e9e4a8b456 1-59
+src/orchestration/app-service/executor/replacement-blockers.ts
+  h_4b47e9e4a8b456 267-268
+src/orchestration/module-contract/module-catalog.ts
+  h_4b47e9e4a8b456 38,387-388
+src/orchestration/module-contract/module-project-task.ts
+  h_4b47e9e4a8b456 1-25
+src/orchestration/modules/cloud-agents/cli/verbs.ts
+  h_4b47e9e4a8b456 6,90-93,166-167
+src/orchestration/modules/cloud-agents/control/account-service.ts
+  h_4b47e9e4a8b456 89-96,115-120,126-129,274-278,326-327,340,364,366,369,380,384
+src/orchestration/modules/cloud-agents/control/cloud-agents-control.ts
+  h_4b47e9e4a8b456 12-13,50-53,86-88,99,105-107,114,183,196-207,216-226,230-231,233,249-262,264,266,268,271,275-280,332,337-339,405-428,432,434-435,442,451,472
+src/orchestration/modules/cloud-agents/control/setup-jobs.ts
+  h_4b47e9e4a8b456 1-274
+src/orchestration/modules/cloud-agents/control/setup-store.ts
+  h_4b47e9e4a8b456 1-61
+src/orchestration/modules/cloud-agents/image/image-build.ts
+  h_4b47e9e4a8b456 71-73,80,134,194,206-207,210-212,214
+src/orchestration/modules/cloud-agents/image/image-store.ts
+  h_4b47e9e4a8b456 21-22,30,33-37
+src/orchestration/modules/cloud-agents/image/prepare-image.ts
+  h_4b47e9e4a8b456 8,10,40,43-47
+src/orchestration/modules/cloud-agents/image/refresh-rule.ts
+  h_4b47e9e4a8b456 15-18
+src/orchestration/modules/cloud-agents/landing/private-repository.ts
+  h_4b47e9e4a8b456 329,333-336
+src/orchestration/modules/cloud-agents/landing/work-landings.ts
+  h_4b47e9e4a8b456 129-135,146,202-203
+src/orchestration/modules/cloud-agents/module.ts
+  h_4b47e9e4a8b456 4,19-20,58-62,68,82
+src/orchestration/modules/cloud-agents/protocol.ts
+  h_4b47e9e4a8b456 33-37,41
+src/orchestration/modules/cloud-agents/service.ts
+  h_4b47e9e4a8b456 20-21,36-40,44,48,79-81,113-116
+src/orchestration/modules/cloud-agents/setup/script-author.ts
+  h_4b47e9e4a8b456 1-115
+src/orchestration/modules/cloud-agents/setup/script-file.ts
+  h_4b47e9e4a8b456 1-12,14-24,26-54,56-61,63-71
+src/orchestration/modules/cloud-agents/setup/script-prompt.ts
+  h_4b47e9e4a8b456 1-2,4,6,8-13,17,19-21,26-41
+src/orchestration/modules/cloud-agents/setup/script-request.ts
+  h_4b47e9e4a8b456 1-36
+src/orchestration/modules/cloud-agents/setup/script-tools.ts
+  h_4b47e9e4a8b456 1-353
+src/protocol/modules/cloud-agents.ts
+  h_4b47e9e4a8b456 15-16,26,85-98,164-165,216-222
+src/protocol/modules/cloud-agents/surface-driver.ts
+  h_4b47e9e4a8b456 3,7-8,31,75-79,81-84
+src/protocol/modules/cloud-agents/surface.ts
+  h_4b47e9e4a8b456 3,9,21-23,37-40,42,52-53,60-61,82-84,117-120,128,136-142,158-159,165-171,192,279-281,286,306,310-311,321-348,356-364,373,380,383-385,388-391,393-395,399-409,411-414,416-418,422-425,427,430,458,464,474-475,479,481
+src/protocol/runtime-liveness.ts
+  h_4b47e9e4a8b456 429-431,433
+src/tui/hooks/overlays/create-module-slots.tsx
+  h_4b47e9e4a8b456 115
+src/tui/modules/cloud-agents/surface.tsx
+  h_4b47e9e4a8b456 4,9-10,26,32,34,41,212,215,218
+tests/fixtures/cloud-agents.ts
+  h_4b47e9e4a8b456 45-49,61
+tests/release/scenarios/scenario-context.ts
+  h_4b47e9e4a8b456 32-33
+tests/unit/orchestration/agent-runtime/request/unattended-chat-prompt.test.ts
+  h_4b47e9e4a8b456 290
+tests/unit/orchestration/app-service/account/projects/project-task-runner.test.ts
+  h_4b47e9e4a8b456 2-4,6,8-20,23-29,32-54
+tests/unit/orchestration/app-service/executor/project-tasks.test.ts
+  h_4b47e9e4a8b456 1-121
+tests/unit/orchestration/app-service/project-execution-channel-calls.test.ts
+  h_4b47e9e4a8b456 2-3,29-140,172-214
+tests/unit/orchestration/modules/cloud-agents/_cloud-computer.ts
+  h_4b47e9e4a8b456 1-96
+tests/unit/orchestration/modules/cloud-agents/cloud-agents.test.ts
+  h_4b47e9e4a8b456 7,11-12,16,18-19,21-22,132,137,263,266,410,471-478
+tests/unit/orchestration/modules/cloud-agents/script-author.test.ts
+  h_4b47e9e4a8b456 1-319
+tests/unit/orchestration/modules/cloud-agents/setup-jobs.test.ts
+  h_4b47e9e4a8b456 1-384
+tests/unit/orchestration/modules/module-service.test.ts
+  h_4b47e9e4a8b456 78
+tests/unit/orchestration/modules/remote/service.test.ts
+  h_4b47e9e4a8b456 81
+tests/unit/tui/hooks/overlays/create-module-slots.test.tsx
+  h_4b47e9e4a8b456 52
+tests/unit/tui/modules/cloud-agents/surface.test.tsx
+  h_4b47e9e4a8b456 9,26,40,49,53,63,83,94-104,107-108,110,113-198,244,247-253,256-259,263,265-266
+tests/unit/tui/modules/mcp/modal.test.tsx
+  h_4b47e9e4a8b456 394
+tests/unit/tui/modules/side-question/modal.test.tsx
+  h_4b47e9e4a8b456 160
+tests/unit/tui/modules/subscription-usage/stats-surface.test.tsx
+  h_4b47e9e4a8b456 18
+webview/src/modules/cloud-agents/sheet-fixture.ts
+  h_4b47e9e4a8b456 14,34,39
+webview/src/modules/cloud-agents/sheet.test.ts
+  h_4b47e9e4a8b456 4,29-31,34,41-49,63,69-77,143
+webview/src/modules/cloud-agents/sheet.tsx
+  h_4b47e9e4a8b456 2,4-5,16-17,22-23,27
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "ebb9e0b90511dac311956a1901b85a5cd4e67744",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
