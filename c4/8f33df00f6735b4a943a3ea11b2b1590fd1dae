@@ -1,0 +1,16 @@
+src/orchestration/modules/cloud-agents/agents/files/machine-work.ts
+  h_4b47e9e4a8b456 271
+tests/unit/orchestration/modules/cloud-agents/agents/files/machine-work.test.ts
+  h_4b47e9e4a8b456 127-143
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "c48f33df00f6735b4a943a3ea11b2b1590fd1dae",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
