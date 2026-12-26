@@ -1,0 +1,14 @@
+src/cli/account-service/trial.ts
+  h_4b47e9e4a8b456 8
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "31ee5f01240b91bc0a6cf6d3fb6c1bd80478e12d",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
