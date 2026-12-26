@@ -1,0 +1,16 @@
+docs/architecture-intent/tools.md
+  h_4b47e9e4a8b456 456
+docs/product-intent/cloud-machines.md
+  h_4b47e9e4a8b456 79
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "096ccc7a4d3c0eacf38268a26d9afd356a38b7e7",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
