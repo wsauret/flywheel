@@ -125,17 +125,34 @@ button:is(.workflow-card-phase, .workflow-card-agent):focus-visible { outline: 1
 .workflow-card.full [role="treeitem"]:focus-visible { outline: 1px solid var(--fw-focus); outline-offset: -1px; }
 .workflow-card.full .workflow-card-bar { position: sticky; bottom: 0; padding-block: var(--fw-s2); background: var(--fw-bg); }
 
-/* The full-size card's screen: the header line with the workflow's state,
-   time, and controls, then the card, which scrolls in the
+/* The full-size card's screen: the header with the workflow's name, state,
+   time, cost, and controls, then the card, which scrolls in the
    workflow's column under the header. */
 .workflow-card-screen { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
 .workflow-card-screen-head { display: flex; align-items: center; gap: var(--fw-s2); padding: var(--fw-s2) var(--fw-workflow-inset); min-width: 0; }
-.workflow-card-screen-stats { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fw-fg-muted); font-size: var(--fw-text-sm); font-variant-numeric: tabular-nums; }
+.workflow-card-screen-title { display: flex; flex: 0 1 auto; align-items: center; gap: var(--fw-s2); min-width: 0; }
+.workflow-card-screen-title > strong { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.workflow-card-screen-title > .workflow-agent-back { flex: none; }
+.workflow-card-screen-arrow, .workflow-card-screen-menu { display: none; }
+/* The run's half shrinks to its state, time, and controls before the name
+   gives up any width, so a header that is short of room drops the cost first. */
+.workflow-card-screen-run { display: flex; flex: 1 100 auto; align-items: center; gap: var(--fw-s2); min-width: min-content; }
+/* A cost that has no room wraps to a second row, which stays hidden. */
+.workflow-card-screen-stats { display: flex; flex: 1 1 auto; flex-wrap: wrap; align-content: flex-start; column-gap: var(--fw-s2); min-width: 0; height: 1lh; overflow: hidden; white-space: nowrap; color: var(--fw-fg-muted); font-size: var(--fw-text-sm); font-variant-numeric: tabular-nums; }
+.workflow-card-screen-state { display: flex; gap: var(--fw-s2); min-width: 0; max-width: 100%; }
+.workflow-card-screen-state > * { flex: none; }
+.workflow-card-screen-state > .workflow-card-screen-word { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.workflow-card-screen-word:empty { display: none; }
 .workflow-card-screen-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding-inline: var(--fw-workflow-inset); }
-.workflow-card-screen-head > .workflow-action { min-height: 24px; }
+.workflow-card-screen-run > .workflow-action { min-height: 24px; }
+@media (hover: hover) {
+  /* The controls stand against the right edge, so their tooltips grow
+     leftward to stay inside the pane. */
+  .workflow-card-screen-run [title]:hover:not(:has([title]:hover))::after { left: auto; right: 0; }
+}
 
-/* The controls of a workflow and of an agent: a small text button with an
-   icon, as the card's header and the agent view's line draw them. */
+/* The controls of a workflow and of an agent: a small text button, as the
+   card's header and the agent view's line draw them. */
 .workflow-action {
   flex: 0 0 auto;
   display: inline-flex;
@@ -166,7 +183,7 @@ button:is(.workflow-card-phase, .workflow-card-agent):focus-visible { outline: 1
 .agent-group-head > .disclosure { flex: 1 1 var(--agent-disclosure-basis, auto); min-width: 0; }
 /* The block owns the trigger's size, because its activity line keeps clear
    of the trigger too. */
-.agent-group-block { --card-action-size: 32px; }
+.agent-group-block, .workflow-card-screen-head { --card-action-size: 32px; }
 .card-action-header { position: relative; min-width: 0; }
 .card-inline-actions { display: flex; flex: 0 0 auto; align-items: center; gap: var(--fw-s2); }
 .card-inline-actions:empty { display: none; }
@@ -195,7 +212,7 @@ button:is(.workflow-card-phase, .workflow-card-agent):focus-visible { outline: 1
 @container pane (max-width: 40rem) {
   .control-word { display: none; }
   .card-action-header > .agent-group-head { position: relative; flex-wrap: nowrap; overflow: hidden; white-space: nowrap; }
-  .card-action-header .card-inline-actions { display: none; }
+  :is(.card-action-header, .workflow-card-screen-head) .card-inline-actions { display: none; }
   .card-actions-overlay { position: absolute; top: 0; right: 0; bottom: 0; display: flex; align-items: center; padding-left: var(--fw-s5); background: linear-gradient(to right, transparent, var(--fw-bg) var(--fw-s5)); }
   .subagent-head > .disclosure { flex-basis: auto; overflow: hidden; }
   .subagent-head .subagent-header-wrap { flex-wrap: nowrap; }
@@ -205,7 +222,16 @@ button:is(.workflow-card-phase, .workflow-card-agent):focus-visible { outline: 1
   .workflow-head .workflow-header-parts { display: flex; min-width: 0; white-space: nowrap; }
   .workflow-header-parts > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .workflow-header-parts > span:last-child:not(:first-child) { flex-shrink: 0; }
-  .workflow-card-screen-head > .workflow-action { min-width: 32px; min-height: 32px; }
+  /* A narrow full-size header takes two lines: the way back, the name, and
+     the menu, then the state, the time, and the main action. */
+  .workflow-card-screen-head { flex-direction: column; align-items: stretch; gap: var(--fw-s1); }
+  .workflow-card-screen-title, .workflow-card-screen-run { flex: none; min-width: 0; min-height: var(--card-action-size); }
+  .workflow-card-screen-title > strong { flex-grow: 1; }
+  .workflow-card-screen-title > .workflow-agent-back { display: grid; place-items: center; width: var(--card-action-size); height: var(--card-action-size); padding: 0; }
+  .workflow-card-screen-arrow { display: grid; }
+  .workflow-card-screen-menu { display: block; position: relative; flex: none; }
+  .workflow-card-screen-menu > .card-action-menu { max-width: calc(100cqw - 2 * var(--fw-pane-inset)); }
+  .workflow-card-screen-run > .workflow-action { min-height: var(--card-action-size); }
   :is(.workflow-card, .workflow-agent-band) .wide-only { display: none; }
   :is(.workflow-card, .workflow-agent-band) .phone-only { display: inline-flex; }
   /* A phone's full-size card drops the brief, the persona, and the
@@ -231,9 +257,9 @@ button:is(.workflow-card-phase, .workflow-card-agent):focus-visible { outline: 1
   .workflow-card .workflow-card-bar-part.active { order: 1; }
 }
 @media (pointer: coarse) {
-  .agent-group-block { --card-action-size: 44px; }
+  .agent-group-block, .workflow-card-screen-head { --card-action-size: 44px; }
   :is(.workflow-card-phase, .workflow-card-agent, .workflow-card-fold) { min-height: 44px; }
-  .workflow-card-screen-head > .workflow-action, .card-inline-actions > .workflow-action, .card-action-menu .panel-row { min-width: 44px; min-height: 44px; }
+  .workflow-card-screen-run > .workflow-action, .card-inline-actions > .workflow-action, .card-action-menu .panel-row { min-width: 44px; min-height: 44px; }
   @container pane (max-width: 40rem) {
     .agent-group-head:has(> .card-actions-overlay) { min-height: var(--card-action-size); }
   }

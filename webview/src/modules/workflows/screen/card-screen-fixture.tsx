@@ -11,7 +11,7 @@ import { createElement, insert, nodes, textContent } from "../../../test-support
 import { workflowDetail } from "../../../../../tests/helpers/runtime-views.js"
 
 /** Mounts the model settings opened from the card, without provider discovery. */
-export function mountRunModels(script: FakeConnectionScript) {
+export function mountRunModels(script: FakeConnectionScript, initial?: WorkflowDetail) {
   return createRoot(dispose => {
     const confirmations: { title: string; answer: (confirmed: boolean) => void }[] = []
     const reports: { severity: string; message: string }[] = []
@@ -21,9 +21,16 @@ export function mountRunModels(script: FakeConnectionScript) {
       report(severity, message) { reports.push({ severity, message }) },
     })
     const root = createElement("root")
-    insert(root, <WorkflowModelsSheet host={host} workflowId="run-42" inspect={() => () => {}} onClose={() => {}} />)
+    let publish: (detail: WorkflowDetail | undefined) => void = () => {}
+    insert(root, <WorkflowModelsSheet host={host} workflowId="run-42" inspect={(_id, listener) => {
+      publish = detail => listener({ detail, view: undefined, live: [] })
+      publish(initial)
+      return () => {}
+    }} onClose={() => {}} />)
     return {
       confirmations, reports, dispose, text: () => textContent(root),
+      publish: (detail: WorkflowDetail) => publish(detail),
+      profile: () => nodes(root).find(node => String(node.properties["aria-label"]).startsWith("Profile: ")),
       flipFast() { const flip = nodes(root).find(node => node.properties.role === "switch")?.properties.onClick; if (typeof flip !== "function") throw new TypeError("No Fast switch"); flip() },
       button: (label: string) => nodes(root).find(node => node.tag === "button" && textContent(node).includes(label)),
     }
@@ -54,6 +61,14 @@ export function mountCardScreen(view: LoadedWorkflowView | undefined, overrides:
       opened, controls, configured, confirmations, dispose, text: () => textContent(root),
       selected: () => nodes(root).filter(node => node.properties["aria-selected"] === true).map(textContent),
       key(key: string) { const handler = tree()?.properties.onKeyDown; if (typeof handler !== "function") throw new TypeError("No tree"); handler({ key, preventDefault() {} }) },
+      /** Opens the header's menu and names its rows. */
+      openMenu() {
+        const trigger = nodes(root).find(node => node.properties["aria-label"] === "Actions")
+        trigger?.click()
+        return nodes(root).filter(node => node.properties.role === "menuitem").map(node => node.properties["aria-label"])
+      },
+      chooseRow: (label: string) => nodes(root).find(node => node.properties.role === "menuitem" && node.properties["aria-label"] === label)?.click(),
+      focused: () => root.ownerDocument.activeElement?.properties["aria-label"],
       labels: () => nodes(root).filter(node => node.properties.class === "workflow-action").map(node => node.properties["aria-label"]),
       title: (label: string) => nodes(root).find(node => node.properties.class === "workflow-action" && node.properties["aria-label"] === label)?.properties.title,
       click(label: string) { const handler = nodes(root).find(node => node.properties.class === "workflow-action" && node.properties["aria-label"] === label)?.properties.onClick; if (typeof handler !== "function") throw new TypeError(`No ${label} control`); handler() },

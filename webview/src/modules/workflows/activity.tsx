@@ -9,7 +9,7 @@ import type { BlockProps } from "../../app/transcript/blocks/blocks.js"
 import { WORKFLOW_TEXT_GLYPH } from "../../app/controls/icons.js"
 import { RowTime } from "../../app/transcript/reading/row-time.js"
 import { actionKey, controlActionKey } from "../../client/action-key.js"
-import { WORKFLOW_CONTROLS, WorkflowCard } from "./card.js"
+import { WORKFLOW_CONTROL_TITLES, WorkflowCard } from "./card.js"
 import { useWorkflows } from "./context.js"
 import type { WorkflowReading } from "./inspection.js"
 import { workflowSurfaceReads } from "../../../../src/protocol/client/work/workflow/workflow-surface.js"
@@ -72,12 +72,12 @@ export function WorkflowActivity(props: BlockProps) {
     const result: CardAction[] = []
     if (admitted.primary) {
       const kind = admitted.primary
-      result.push({ kind, ...CARD_ACTION_COPY[kind], title: WORKFLOW_CONTROLS[kind].title,
+      result.push({ kind, ...CARD_ACTION_COPY[kind], title: WORKFLOW_CONTROL_TITLES[kind],
         busyKey: controlActionKey(kind, workflowId() ?? ""), run: () => { const id = workflowId(); if (id) client.control(id, kind) } })
     }
     if (admitted.resumeBeside) result.push({ kind: "resume", ...CARD_ACTION_COPY.resume, title: workflowResumeBesideTitle(admitted.resumeBeside),
       busyKey: controlActionKey("resume", workflowId() ?? ""), run: () => { const id = workflowId(); if (id) client.control(id, "resume") } })
-    if (admitted.stop) result.push({ kind: "stop", ...CARD_ACTION_COPY.stop, title: "Cancel this workflow for good. It cannot resume.",
+    if (admitted.stop) result.push({ kind: "stop", ...CARD_ACTION_COPY.stop, title: WORKFLOW_CONTROL_TITLES.stop,
       busyKey: actionKey("stop-tool", block()?.toolUseId ?? ""), run: () => {
         // Another chat can open before the person answers.
         const current = block()

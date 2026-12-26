@@ -31,19 +31,13 @@ function textClass(line: TextLine): string {
   }
 }
 
-interface ControlFace {
-  readonly icon: string
-  readonly word: string
-  readonly title: string
-}
-
-/** The icon, word, and title of a whole workflow's control, at both sizes
- *  of its card. */
-export const WORKFLOW_CONTROLS = {
-  interrupt: { icon: "\u2016", word: "Interrupt", title: "Interrupt every agent of this workflow. Resume continues them." },
-  resume: { icon: "\u25b6", word: "Resume", title: "Continue this workflow with no new message." },
-  restart: { icon: "\u21bb", word: "Restart", title: "Run this workflow again from its recorded request." },
-} satisfies { readonly [Control in WorkflowControl]: ControlFace }
+/** What each control of a whole workflow does, at both sizes of its card. */
+export const WORKFLOW_CONTROL_TITLES = {
+  interrupt: "Interrupt every agent of this workflow. Resume continues them.",
+  resume: "Continue this workflow with no new message.",
+  restart: "Run this workflow again from its recorded request.",
+  stop: "Cancel this workflow for good. It cannot resume.",
+} satisfies { readonly [Control in WorkflowControl | "stop"]: string }
 
 /** What a selection of a card line does: open an agent's view, expand or
  *  fold a phase, or list every agent of a phase in place. */
