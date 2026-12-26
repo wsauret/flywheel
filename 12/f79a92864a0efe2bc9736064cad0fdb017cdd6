@@ -1,0 +1,212 @@
+src/infra/substrate/events/error-presentation.ts
+  h_4b47e9e4a8b456 1-2,4,42-43
+src/infra/substrate/events/notification-episode.ts
+  h_4b47e9e4a8b456 17-18,61
+src/infra/substrate/events/session-notice.ts
+  h_4b47e9e4a8b456 72-76
+src/orchestration/agent-runtime/runner/agent-environment.ts
+  h_4b47e9e4a8b456 47-55,76-77,99,131
+src/orchestration/agent-runtime/tools/environment/execution-environment.ts
+  h_4b47e9e4a8b456 22-23
+src/orchestration/app-service/account/account-service-runtime.ts
+  h_4b47e9e4a8b456 50,195,202-204,234,291,332,461,518
+src/orchestration/app-service/account/projects/account-module-services.ts
+  h_4b47e9e4a8b456 9,40,42,91-92,96-106,108,112-132,168
+src/orchestration/app-service/account/projects/project-control-client.ts
+  h_4b47e9e4a8b456 689,746,748
+src/orchestration/app-service/account/projects/project-control-runtime.ts
+  h_4b47e9e4a8b456 35,115-117,410
+src/orchestration/app-service/module-protocol-host.ts
+  h_4b47e9e4a8b456 1,82-84,86,151,168,180-181,206-212,224,229,237
+src/orchestration/app-service/projections/catalog/status-projection.ts
+  h_4b47e9e4a8b456 8,322,350-351
+src/orchestration/app-service/projections/frontend-projection.ts
+  h_4b47e9e4a8b456 1,505
+src/orchestration/app-service/projections/session-view.ts
+  h_4b47e9e4a8b456 3,87
+src/orchestration/modules/cloud-machines/account-removal.ts
+  h_4b47e9e4a8b456 30-64
+src/orchestration/modules/cloud-machines/account-service.ts
+  h_4b47e9e4a8b456 12,16-17,22,24,30-31,36,55-57,60-62,76-84,92-93,95-98,103-105,108-109,122,135-142,147-151,163-168,170,179,183,205,208-211,215-226,234,240-251,255,278,286,289,293-298,300-301,303-304,318-322,328-335,337,340,342,351-355
+src/orchestration/modules/cloud-machines/account/machine-price.ts
+  h_4b47e9e4a8b456 18-31
+src/orchestration/modules/cloud-machines/aws/aws-cli-credentials.ts
+  h_4b47e9e4a8b456 2,19-20,23,39
+src/orchestration/modules/cloud-machines/aws/aws-cli.ts
+  h_4b47e9e4a8b456 1-77
+src/orchestration/modules/cloud-machines/aws/aws-client.ts
+  h_4b47e9e4a8b456 17-18,49-50,156-161,165-172,180
+src/orchestration/modules/cloud-machines/aws/aws-error.ts
+  h_4b47e9e4a8b456 2-3,11-12,42-44
+src/orchestration/modules/cloud-machines/cli/noun.ts
+  h_4b47e9e4a8b456 1-18
+src/orchestration/modules/cloud-machines/cli/usage.ts
+  h_4b47e9e4a8b456 1-31
+src/orchestration/modules/cloud-machines/cli/verbs.ts
+  h_4b47e9e4a8b456 1-170
+src/orchestration/modules/cloud-machines/config.ts
+  h_4b47e9e4a8b456 13,23,27,39-42,44-49
+src/orchestration/modules/cloud-machines/control/account-server.ts
+  h_4b47e9e4a8b456 1-78
+src/orchestration/modules/cloud-machines/control/cloud-agents-control.ts
+  h_4b47e9e4a8b456 1-318
+src/orchestration/modules/cloud-machines/control/ports.ts
+  h_4b47e9e4a8b456 1-39
+src/orchestration/modules/cloud-machines/control/problems.ts
+  h_4b47e9e4a8b456 1-42
+src/orchestration/modules/cloud-machines/control/setup-agent.ts
+  h_4b47e9e4a8b456 1-34
+src/orchestration/modules/cloud-machines/control/wiring.ts
+  h_4b47e9e4a8b456 1-9
+src/orchestration/modules/cloud-machines/definitions/skills/cloud-agents-setup/SKILL.md
+  h_4b47e9e4a8b456 1-42
+src/orchestration/modules/cloud-machines/identity/identity-store.ts
+  h_4b47e9e4a8b456 55
+src/orchestration/modules/cloud-machines/module.ts
+  h_4b47e9e4a8b456 1,3-4,7-8,10-28,35-36,42-47,51-52
+src/orchestration/modules/cloud-machines/protocol.ts
+  h_4b47e9e4a8b456 1-44
+src/orchestration/modules/cloud-machines/service.ts
+  h_4b47e9e4a8b456 1-128
+src/orchestration/modules/remote/remote-access.ts
+  h_4b47e9e4a8b456 28,73,188,674
+src/orchestration/modules/remote/service.ts
+  h_4b47e9e4a8b456 48
+src/orchestration/modules/subagents/execution/child-execution.ts
+  h_4b47e9e4a8b456 122-123,205-206,495
+src/orchestration/modules/workflows/protocol/live-protocol.ts
+  h_4b47e9e4a8b456 6,61
+src/protocol/client/host/host-contract.ts
+  h_4b47e9e4a8b456 140-141
+src/protocol/client/work/session-controls.ts
+  h_4b47e9e4a8b456 10,364-365,370,374-375
+src/protocol/client/work/subagent-line.ts
+  h_4b47e9e4a8b456 7,20-25,40-43
+src/protocol/client/work/workflow/workflow-card.ts
+  h_4b47e9e4a8b456 70,75-81,88,90-93,498-499,590,638
+src/protocol/modules.ts
+  h_4b47e9e4a8b456 4,60
+src/protocol/modules/cloud-machines.ts
+  h_4b47e9e4a8b456 1-212
+src/protocol/modules/cloud-machines/account-requests.ts
+  h_4b47e9e4a8b456 1-36
+src/protocol/modules/cloud-machines/surface-driver.ts
+  h_4b47e9e4a8b456 1-105
+src/protocol/modules/cloud-machines/surface.ts
+  h_4b47e9e4a8b456 1-442
+src/protocol/modules/workflows.ts
+  h_4b47e9e4a8b456 72
+src/protocol/rpc/runtime-protocol-schemas.ts
+  h_4b47e9e4a8b456 168-169
+src/protocol/session/status-protocol-types.ts
+  h_4b47e9e4a8b456 1,25-41
+src/protocol/session/workflow-view-protocol-types.ts
+  h_4b47e9e4a8b456 3,255
+src/tui/hooks/overlays/create-module-slots.tsx
+  h_4b47e9e4a8b456 6,28,39-40,116
+src/tui/modules.ts
+  h_4b47e9e4a8b456 2,25
+src/tui/modules/cloud-machines/index.ts
+  h_4b47e9e4a8b456 1-7
+src/tui/modules/cloud-machines/surface.tsx
+  h_4b47e9e4a8b456 1-224
+src/tui/modules/project-notifications/list.ts
+  h_4b47e9e4a8b456 45-47
+src/tui/modules/project-notifications/modal.tsx
+  h_4b47e9e4a8b456 24-25,79
+src/tui/shell/shell-overlays.ts
+  h_4b47e9e4a8b456 81-82
+src/tui/transcript/output-blocks/agents/agent-group-block.tsx
+  h_4b47e9e4a8b456 128
+src/tui/transcript/output-blocks/agents/agent-line.ts
+  h_4b47e9e4a8b456 33-37,40-43,62
+src/tui/transcript/output-blocks/agents/workflow-card.tsx
+  h_4b47e9e4a8b456 19,128,130
+src/tui/tui-module.ts
+  h_4b47e9e4a8b456 2,98-99,107-110
+src/workflows/docs/configuration.md
+  h_4b47e9e4a8b456 130,132,141,145,149,159,163,167-185,195,199,203,213,217
+tests/fixtures/cloud-agents.ts
+  h_4b47e9e4a8b456 1-63
+tests/helpers/work-copy.ts
+  h_4b47e9e4a8b456 25-26,45
+tests/unit/orchestration/app-service/projections/catalog/status-projection.test.ts
+  h_4b47e9e4a8b456 215-233
+tests/unit/orchestration/config/config-application-modes.test.ts
+  h_4b47e9e4a8b456 38
+tests/unit/orchestration/module-contract/module-complete-off.test.ts
+  h_4b47e9e4a8b456 81
+tests/unit/orchestration/modules/cloud-machines/_fake-aws.ts
+  h_4b47e9e4a8b456 42-44,207,232-234,240
+tests/unit/orchestration/modules/cloud-machines/account-service.test.ts
+  h_4b47e9e4a8b456 27-28,78-84,92,146,220,222,233,240-261,265,281,293-294,296,314,354,395-396,440,451,462,478
+tests/unit/orchestration/modules/cloud-machines/aws-client.test.ts
+  h_4b47e9e4a8b456 4,93-103,130-131
+tests/unit/orchestration/modules/cloud-machines/cloud-agents.test.ts
+  h_4b47e9e4a8b456 1-367
+tests/unit/orchestration/modules/cloud-machines/setup-agent.test.ts
+  h_4b47e9e4a8b456 1-31
+tests/unit/orchestration/modules/remote/remote-access.test.ts
+  h_4b47e9e4a8b456 89-90
+tests/unit/orchestration/modules/remote/service.test.ts
+  h_4b47e9e4a8b456 5,30,81,188
+tests/unit/orchestration/modules/subagents/subagent-execution-environment.test.ts
+  h_4b47e9e4a8b456 51,59-66,68
+tests/unit/orchestration/modules/workflows/protocol/live-protocol.test.ts
+  h_4b47e9e4a8b456 408,410,413
+tests/unit/orchestration/workflow-host/worker-execution-environment.test.ts
+  h_4b47e9e4a8b456 138-146
+tests/unit/protocol/client/work/subagent-line.test.ts
+  h_4b47e9e4a8b456 61-71
+tests/unit/protocol/client/work/workflow/workflow-card.test.ts
+  h_4b47e9e4a8b456 120-130
+tests/unit/protocol/runtime-ui-patch-fixtures.ts
+  h_4b47e9e4a8b456 1,52,103
+tests/unit/tui/hooks/overlays/create-module-slots.test.tsx
+  h_4b47e9e4a8b456 6,52-53
+tests/unit/tui/modules/cloud-machines/surface.test.tsx
+  h_4b47e9e4a8b456 1-289
+tests/unit/tui/modules/mcp/modal.test.tsx
+  h_4b47e9e4a8b456 14,394
+tests/unit/tui/modules/side-question/modal.test.tsx
+  h_4b47e9e4a8b456 7,160
+tests/unit/tui/modules/subscription-usage/stats-surface.test.tsx
+  h_4b47e9e4a8b456 5,17-18
+tests/unit/tui/transcript/output-blocks/agents/subagent-line.test.tsx
+  h_4b47e9e4a8b456 11,30,33,77-92
+webview/src/app/dialogs/focus-trap.ts
+  h_4b47e9e4a8b456 91
+webview/src/app/transcript/blocks/agents/agent-line.tsx
+  h_4b47e9e4a8b456 27
+webview/src/app/transcript/blocks/blocks-render.test.ts
+  h_4b47e9e4a8b456 328-329
+webview/src/client/session/workspace/session-lanes.test.ts
+  h_4b47e9e4a8b456 239
+webview/src/modules.ts
+  h_4b47e9e4a8b456 2,18
+webview/src/modules/cloud-machines/index.ts
+  h_4b47e9e4a8b456 1-8
+webview/src/modules/cloud-machines/sheet-fixture.ts
+  h_4b47e9e4a8b456 1-68
+webview/src/modules/cloud-machines/sheet.css
+  h_4b47e9e4a8b456 1-25
+webview/src/modules/cloud-machines/sheet.test.ts
+  h_4b47e9e4a8b456 1-127
+webview/src/modules/cloud-machines/sheet.tsx
+  h_4b47e9e4a8b456 1-105
+webview/src/modules/workflows/card.tsx
+  h_4b47e9e4a8b456 174
+webview/src/test-support/module-rows.test.tsx
+  h_4b47e9e4a8b456 36
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "12f79a92864a0efe2bc9736064cad0fdb017cdd6",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
