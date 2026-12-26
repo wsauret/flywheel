@@ -1,0 +1,146 @@
+docs/product-intent/interaction.md
+  h_4b47e9e4a8b456 661-664
+docs/product-intent/model-access.md
+  h_4b47e9e4a8b456 445
+src/orchestration/agent-runtime/runner/agent-resilience.ts
+  h_4b47e9e4a8b456 22-26,69
+src/orchestration/agent-runtime/runner/failure-message.ts
+  h_4b47e9e4a8b456 8-11
+src/orchestration/agent-runtime/runner/unattended-recovery.ts
+  h_4b47e9e4a8b456 192-193,305,345
+src/orchestration/app-service/projections/session-detail-projection.ts
+  h_4b47e9e4a8b456 286
+src/orchestration/session/control/capacity-wait.ts
+  h_4b47e9e4a8b456 31-33,64-69,71,78-79
+src/orchestration/workflow-host/attempt/worker-outcome.ts
+  h_4b47e9e4a8b456 2-3,15-16,18-21,24,28-41
+src/orchestration/workflow-host/execution/agent-callback.ts
+  h_4b47e9e4a8b456 675,681
+src/protocol/client/format.ts
+  h_4b47e9e4a8b456 177-188
+src/protocol/client/session/capacity-wait-text.ts
+  h_4b47e9e4a8b456 1-13
+src/protocol/client/work/workflow/workflow-addresses.ts
+  h_4b47e9e4a8b456 15,64
+src/protocol/client/work/workflow/workflow-agent.ts
+  h_4b47e9e4a8b456 59-65,88-90,165
+src/protocol/client/work/workflow/workflow-card.ts
+  h_4b47e9e4a8b456 17,151-152,181
+src/protocol/client/work/workflow/workflow-outline.ts
+  h_4b47e9e4a8b456 251-252,377
+src/protocol/client/work/workflow/workflow-progress.ts
+  h_4b47e9e4a8b456 5-11
+src/protocol/modules/workflows.ts
+  h_4b47e9e4a8b456 43
+src/protocol/session/workflow-view-protocol-types.ts
+  h_4b47e9e4a8b456 206-209
+src/tui/child-viewer/child-session-body.tsx
+  h_4b47e9e4a8b456 97-98,179,183
+src/tui/components/activity/spinner-status-notice.ts
+  h_4b47e9e4a8b456 27-28,32-33
+src/tui/components/notices/capacity-wait-notice.tsx
+  h_4b47e9e4a8b456 5-7,9-12,15-20,23-24,26-32
+src/tui/modules/workflows/agent-viewer.tsx
+  h_4b47e9e4a8b456 5,12,76-85,90-91,268-269,280,285
+src/tui/shell/shell-composer.tsx
+  h_4b47e9e4a8b456 150
+src/tui/transcript/output-window/create-output-scroll-controller.ts
+  h_4b47e9e4a8b456 55-56
+src/tui/transcript/output-window/output-window.tsx
+  h_4b47e9e4a8b456 90-92,163-167,190,464-478
+src/workflows/context-bundle/error-classifier.ts
+  h_4b47e9e4a8b456 17,19
+src/workflows/control-facts/events.ts
+  h_4b47e9e4a8b456 28-31
+src/workflows/control-facts/family.ts
+  h_4b47e9e4a8b456 140-141,147
+src/workflows/control-facts/graph-types.ts
+  h_4b47e9e4a8b456 88-91
+src/workflows/view/schemas.ts
+  h_4b47e9e4a8b456 82
+src/workflows/vm/host/agent-outcome.ts
+  h_4b47e9e4a8b456 24,26,28-30
+src/workflows/vm/host/attempt-runner.ts
+  h_4b47e9e4a8b456 11,149,154,157-158,162-164,179,186,310,359,369,377,442-445
+src/workflows/vm/host/host-publication.ts
+  h_4b47e9e4a8b456 9,70,73,76,98,120
+src/workflows/vm/host/host.ts
+  h_4b47e9e4a8b456 37,338
+src/workflows/vm/recovery/workflow-completion.ts
+  h_4b47e9e4a8b456 14,77,260
+src/workflows/vm/transitions/attempt-transitions.ts
+  h_4b47e9e4a8b456 324
+src/workflows/vm/transitions/fact-drafts.ts
+  h_4b47e9e4a8b456 37-38,40,45
+src/workflows/vm/view/view-tree.ts
+  h_4b47e9e4a8b456 180
+tests/unit/orchestration/agent-resilience.test.ts
+  h_4b47e9e4a8b456 7,26,35,37,40,209-218
+tests/unit/orchestration/agent-runtime/runner/unattended-recovery.test.ts
+  h_4b47e9e4a8b456 118,126,252,463,467,475
+tests/unit/orchestration/app-service/projections/session-detail-projection.test.ts
+  h_4b47e9e4a8b456 24,473,486,493,501
+tests/unit/protocol/client/format.test.ts
+  h_4b47e9e4a8b456 3,59-63
+tests/unit/protocol/client/work/workflow/workflow-agent.test.ts
+  h_4b47e9e4a8b456 43-53
+tests/unit/protocol/client/work/workflow/workflow-card.test.ts
+  h_4b47e9e4a8b456 271
+tests/unit/protocol/protocol-closure-purity.test.ts
+  h_4b47e9e4a8b456 143-145
+tests/unit/tui/child-viewer/child-session-viewer.test.tsx
+  h_4b47e9e4a8b456 107,111,115
+tests/unit/tui/components/composer/frame/prompt-border-layout.test.ts
+  h_4b47e9e4a8b456 300,311-312,326,331,341
+tests/unit/tui/components/notices/capacity-wait-notice.test.tsx
+  h_4b47e9e4a8b456 15-16,24-26,30-38,43-44
+tests/unit/tui/components/workflow-agent-viewer.test.tsx
+  h_4b47e9e4a8b456 19,60-61,144-193
+tests/unit/workflows/vm/_tree-fixtures.ts
+  h_4b47e9e4a8b456 81,94
+tests/unit/workflows/vm/host/attempt-runner-prompt-parity.test.ts
+  h_4b47e9e4a8b456 172,187
+tests/unit/workflows/vm/host/attempt-runner.test.ts
+  h_4b47e9e4a8b456 73-75,88,92-99,105
+tests/unit/workflows/vm/step-failure.test.ts
+  h_4b47e9e4a8b456 138,187,189
+webview/src/app/transcript/blocks/agents/agent-group-controls.test.ts
+  h_4b47e9e4a8b456 36
+webview/src/app/transcript/render-ownership-fixture.ts
+  h_4b47e9e4a8b456 39,142-145
+webview/src/app/transcript/transcript-window-ownership.test.ts
+  h_4b47e9e4a8b456 565-579
+webview/src/app/transcript/transcript.tsx
+  h_4b47e9e4a8b456 2,704-707
+webview/src/client/format/format-time.test.ts
+  h_4b47e9e4a8b456 3,15-22
+webview/src/client/format/format-time.ts
+  h_4b47e9e4a8b456 25-30
+webview/src/client/session/session.test.ts
+  h_4b47e9e4a8b456 375-403
+webview/src/client/session/session.ts
+  h_4b47e9e4a8b456 31-32,630-631
+webview/src/modules/workflows/activity-fixture.tsx
+  h_4b47e9e4a8b456 7,15,84,89-105
+webview/src/modules/workflows/index.tsx
+  h_4b47e9e4a8b456 9,46-58,89-90,92-98
+webview/src/modules/workflows/inspection.test.ts
+  h_4b47e9e4a8b456 220-250
+webview/src/modules/workflows/screen/agent-header.tsx
+  h_4b47e9e4a8b456 3,45-53,66-67
+webview/src/styles/workflow-agent-header.css
+  h_4b47e9e4a8b456 147-155
+webview/src/web-module-client.ts
+  h_4b47e9e4a8b456 55-57
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "800f2ec443a5ed041061764ed217116e956a398e",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
