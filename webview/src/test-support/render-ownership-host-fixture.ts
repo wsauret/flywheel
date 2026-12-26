@@ -49,7 +49,7 @@ interface Node {
   /** The layout offset that a test states, which no animation moves. */
   readonly offsetTop: number
   style: { height: string; setProperty(name: string, value: string): void; removeProperty(name: string): string }
-  /** Moves focus here and calls `onFocus` when focus was elsewhere, as a browser fires `focus` once; records the options under `properties.focusOptions`. */
+  /** Moves focus here, calls `onFocus`, and sends the document `focusin` when focus was elsewhere, as a browser fires each once; records the options under `properties.focusOptions`. */
   focus(options?: FocusOptions): void
   /** Leaves focus with nothing, as a browser does; counts each call under `properties.blurs`. */
   blur(): void
@@ -115,6 +115,7 @@ const document = {
   createRange: () => new MemoryRange(),
   get activeElement() { return activeElement },
   set activeElement(value: Node | null) { activeElement = value },
+  get body() { return body },
   addEventListener(type: string, listener: (event: FixtureEvent) => void) {
     const listeners = documentListeners.get(type) ?? new Set()
     listeners.add(listener)
@@ -195,7 +196,11 @@ function createNode(tag: string | undefined, text?: string): Node {
     get content() { return created },
     get attributes() { return [...attributes].map(([name, value]) => ({ name, value })) },
     getAttributeNames: () => [...attributes.keys()],
-    getAttribute: (name) => attributes.get(name) ?? null,
+    getAttribute(name) {
+      // The renderer keeps a component's attributes as properties.
+      const rendered = created.properties[name]
+      return attributes.get(name) ?? (typeof rendered === "string" || typeof rendered === "boolean" ? String(rendered) : null)
+    },
     hasAttribute: (name) => attributes.has(name),
     setAttribute(name, value) { attributes.set(name, value) },
     removeAttribute(name) { attributes.delete(name) },
@@ -266,6 +271,7 @@ function createNode(tag: string | undefined, text?: string): Node {
       document.activeElement = created
       const handler = created.properties.onFocus
       if (typeof handler === "function") handler({ target: created, currentTarget: created })
+      document.dispatch("focusin", { target: created })
     },
     blur() {
       created.properties.blurs = Number(created.properties.blurs ?? 0) + 1
@@ -345,6 +351,9 @@ function createNode(tag: string | undefined, text?: string): Node {
   if (tag !== undefined) Object.setPrototypeOf(created, MemoryElement.prototype)
   return created
 }
+
+/** Holds what a component adds to the page itself, outside its mount. */
+const body = createNode("body")
 
 /** An in-memory host for real Solid component updates, without a browser. The
  *  JSX that `solid-transform.ts` compiles imports these names from this file.

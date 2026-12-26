@@ -792,7 +792,7 @@ The web header always shows the open session's title, shortened when space is sh
 
 ## PI-INTERACTION-058: The phone prompt and long messages stay compact
 
-The web prompt is one rounded card with text above a persistent row of controls, including on a phone before the keyboard opens. The row keeps separate commands and attachment controls, the model picker, and the send or run controls. Context usage lives in the header, not the prompt. On every web pane a message from the person longer than eight lines shows those eight lines and a control that shows the rest.
+The web prompt is one rounded card with text above a persistent row of controls, including on a phone before the keyboard opens. The row keeps separate commands and attachment controls, the model picker, and the send or run controls. On a phone, Return adds a line to a message and the Send button sends it. Context usage lives in the header, not the prompt. On every web pane a message from the person longer than eight lines shows those eight lines and a control that shows the rest.
 
 ## PI-INTERACTION-220: Autocorrect in the touch prompt
 

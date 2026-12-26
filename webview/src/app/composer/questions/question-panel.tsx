@@ -87,6 +87,17 @@ export function createQuestionAttention(client: ClientContextValue, draft: Acces
   return { request, panelHidden: () => draft() === hiddenDraft() }
 }
 
+/** The check of one choice: a ring for one pick, a box for many. It is a
+ *  component because a helper called in the row's JSX with the current pick
+ *  builds a new mark on every update of the question. */
+function QuestionMark(props: { readonly multiSelect: boolean; readonly picked: boolean }) {
+  return (
+    <span class="question-mark" classList={{ "question-mark-box": props.multiSelect, "question-mark-on": props.picked }} aria-hidden="true">
+      <Show when={props.picked}><Icon path={ICONS.check} size={12} /></Show>
+    </span>
+  )
+}
+
 /** A question the agent is waiting on, docked at the composer.
  *
  *  Mirrors the TUI, where a pending question takes over the prompt area rather
@@ -221,11 +232,6 @@ export function QuestionPanel(props: {
     isOtherOpen(question) && (Boolean(freeform()[question]?.trim()) || (chosen()[question]?.ids.length ?? 0) === 0)
   /** Enter answers and Shift+Enter breaks the line, as in the composer. */
   const onEnter = (event: KeyboardEvent) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); submit() } }
-  const markIcon = (entry: FrontendQuestionEntry, picked: boolean) => (
-    <span class="question-mark" classList={{ "question-mark-box": entry.multiSelect, "question-mark-on": picked }} aria-hidden="true">
-      <Show when={picked}><Icon path={ICONS.check} size={12} /></Show>
-    </span>
-  )
 
   /** Minimized, the panel is one strip that names the question and keeps every
    *  pick and draft; a person reads the transcript above, then taps to return.
@@ -287,7 +293,7 @@ export function QuestionPanel(props: {
                                 aria-checked={picked()}
                                 onClick={() => pick(question(), option().choiceId)}
                               >
-                                {markIcon(question(), picked())}
+                                <QuestionMark multiSelect={question().multiSelect} picked={picked()} />
                                 <span class="question-choice-body">
                                   <span class="question-choice-title">
                                     {option().label}
@@ -327,7 +333,7 @@ export function QuestionPanel(props: {
                               aria-checked={isOtherPicked(question().question)}
                               onClick={() => openOther(question())}
                             >
-                              {markIcon(question(), isOtherPicked(question().question))}
+                              <QuestionMark multiSelect={question().multiSelect} picked={isOtherPicked(question().question)} />
                               <span class="question-choice-body">
                                 <span class="question-choice-title">{entry().label}</span>
                                 <span class="question-choice-description">{entry().placeholder ?? "Answer in your own words"}</span>

@@ -110,7 +110,10 @@
    the last row of a four-choice list on a phone with no sign that more exists.
    The frame takes most of the pane and scrolls only past that. */
 .question-panel { flex: 0 1 auto; min-height: 0; max-height: 72cqh; }
-.question-panel .panel-scroll { flex: 1 1 auto; min-height: 0; max-height: none; }
+/* Only the reader moves the options, and a field that a pick opens scrolls
+   itself into view. After a swipe, the anchoring of iOS Safari shifts this list
+   on updates that change no size. */
+.question-panel .panel-scroll { flex: 1 1 auto; min-height: 0; max-height: none; overflow-anchor: none; }
 /* The head carries the section label and the minimize control; the strip the
    panel collapses to names the question and keeps every pick until the tap
    that brings the panel back. */

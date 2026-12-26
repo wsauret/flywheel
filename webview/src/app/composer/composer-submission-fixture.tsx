@@ -181,6 +181,7 @@ export function mountComposerSubmission(options: { readonly inputScope?: string;
       return answered().then(() => answer)
     },
     recordCommandUse: async () => {},
+    projectFiles: async () => ({ entries: [{ path: "src/app.ts", directory: false }], total: 1 }),
     answer: async (toolUseId, answers) => { questionAnswers.push({ toolUseId, answers }) },
     cancelQuestion: async (toolUseId) => { questionSkips.push(toolUseId) },
     commands: roster,
@@ -308,11 +309,15 @@ export function mountComposerSubmission(options: { readonly inputScope?: string;
       }
       return node
     }
-    const key = (pressed: string, isComposing = false) => {
+    /** Presses a key in the textarea. True when the page took it, false when
+     *  the browser's own edit follows, such as the line that Return adds. */
+    const key = (pressed: string, isComposing = false): boolean => {
       let stopped = false
-      const event = { key: pressed, isComposing, shiftKey: false, preventDefault() {}, stopPropagation() { stopped = true } }
+      let taken = false
+      const event = { key: pressed, isComposing, shiftKey: false, preventDefault() { taken = true }, stopPropagation() { stopped = true } }
       for (const capture of captures) capture(event)
       if (!stopped) dispatch(textarea(), "onKeyDown", event)
+      return taken
     }
     let filePicks = 0
     const file = nodes(root).find((node) => node.tag === "input" && node.properties.type === "file")

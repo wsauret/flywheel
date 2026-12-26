@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
+import { jest } from "bun:test"
 import { UNKNOWN_COMMAND_NOTICE } from "../../../../src/protocol/client/commands/slash-route.js"
 import { mountComposerSubmission } from "./composer-submission-loader-fixture.js"
 import { fakeSessionSummary } from "../client-context-fixture.js"
@@ -211,6 +212,50 @@ test("Enter in the attachment menu opens the chooser without sending the focused
     assert.deepEqual(mounted.sent, [])
     assert.equal(mounted.text(), "keep these words")
   } finally { mounted.dispose() }
+})
+
+test("on a phone, Return adds a line to a message, and still runs commands and takes suggestions (PI-INTERACTION-058)", async () => {
+  const mounted = mountComposerSubmission({ touch: true })
+  const returnLabel = () => mounted.field().properties.enterkeyhint
+  try {
+    mounted.type("first line")
+    assert.equal(returnLabel(), "enter")
+    assert.equal(mounted.enter(), false, "the browser adds the line")
+    assert.equal(mounted.text(), "first line")
+    mounted.type("first line\nsecond line")
+    mounted.send()
+    assert.deepEqual(mounted.sent.map(entry => entry.text), ["first line\nsecond line"])
+
+    mounted.type("/compact now")
+    assert.equal(returnLabel(), "send")
+    assert.equal(mounted.enter(), true)
+    assert.deepEqual(mounted.commands, [{ name: "compact", args: "now" }])
+    mounted.type("/stat")
+    assert.equal(mounted.enter(), true)
+    assert.equal(mounted.opened.at(-1), "status")
+    mounted.type("! pwd")
+    assert.equal(returnLabel(), "go")
+    assert.equal(mounted.enter(), true)
+    await mounted.settle()
+    assert.deepEqual(mounted.shells, [{ type: "bash.run", sessionId: "chat", command: "pwd" }])
+
+    await mounted.attach("note.txt")
+    mounted.type("/tmp holds the note")
+    assert.equal(returnLabel(), "enter", "words with a file are a message, also after a slash")
+    assert.equal(mounted.enter(), false)
+    mounted.remove("note.txt")
+
+    jest.useFakeTimers()
+    mounted.type("read @app")
+    jest.runOnlyPendingTimers()
+    await mounted.settle()
+    assert.equal(mounted.enter(), true)
+    assert.equal(String(mounted.text()).trimEnd(), "read @src/app.ts")
+    assert.equal(mounted.sent.length, 1)
+  } finally {
+    mounted.dispose()
+    jest.useRealTimers()
+  }
 })
 
 test("a send into an open session clears the composer at once, and Up takes a failed one back with its files", async () => {

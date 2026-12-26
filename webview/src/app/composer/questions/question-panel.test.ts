@@ -56,6 +56,37 @@ test("opening Other keeps the pick until the person types there", async () => {
   }
 })
 
+for (const multiSelect of [false, true]) {
+  test(`a ${multiSelect ? "multi-select" : "single-select"} question keeps its rows and marks through equal updates and new picks`, async () => {
+    const questions = [{ ...COLOR_AND_FRUIT[0]!, multiSelect }]
+    const mounted = fixture.mountQuestionPanel(questions)
+    try {
+      const labels = ["Red", "Blue", "Other"]
+      const original = labels.map((label) => ({ label, row: mounted.row(label), mark: mounted.mark(label).node }))
+      const expectChecked = async (step: string, expected: readonly string[]) => {
+        mounted.publish(structuredClone(questions))
+        await mounted.settle()
+        for (const { label, row, mark } of original) {
+          assert.ok(mounted.row(label) === row, `${step} must keep the ${label} row`)
+          assert.ok(mounted.mark(label).node === mark, `${step} must keep the ${label} mark`)
+        }
+        assert.deepEqual(labels.filter((label) => mounted.mark(label).checked), expected, `${step} must show its checks`)
+        assert.deepEqual(labels.filter(mounted.checked), expected, `${step} must announce its checks`)
+      }
+      await expectChecked("an equal update", [])
+      mounted.pick("Red")
+      await expectChecked("a pick", ["Red"])
+      mounted.pick("Blue")
+      await expectChecked("a second pick", multiSelect ? ["Red", "Blue"] : ["Blue"])
+      mounted.pick("Other")
+      mounted.type("Other", "teal")
+      await expectChecked("an Other answer", ["Other"])
+    } finally {
+      mounted.dispose()
+    }
+  })
+}
+
 test("a multi-select question opens with its recommended choices picked", () => {
   const mounted = fixture.mountQuestionPanel([{
     question: "Which sections do you want to review?", header: "Review", multiSelect: true,

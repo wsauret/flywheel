@@ -20,7 +20,7 @@ const settle = async (): Promise<void> => {
 export function mountQuestionPanel(questions: FrontendQuestionBlock["questions"], questionImage?: (query: QuestionImageQuery) => Promise<QuestionImageResult>) {
   return createRoot((disposeRoot) => {
     const root = createElement("root")
-    const [block] = createSignal<FrontendQuestionBlock>({ kind: "question", toolUseId: "question", timestamp: 1, questions })
+    const [block, setBlock] = createSignal<FrontendQuestionBlock>({ kind: "question", toolUseId: "question", timestamp: 1, questions })
     const [expand, setExpand] = createSignal<number>()
     const answers: unknown[] = []
     const cancels: string[] = []
@@ -76,9 +76,18 @@ export function mountQuestionPanel(questions: FrontendQuestionBlock["questions"]
       },
       press,
       settle,
+      /** Sends the pending question again, as an unrelated update of the client does. */
+      publish: (next: FrontendQuestionBlock["questions"]) => setBlock((current) => ({ ...current, questions: next })),
       attend: () => setExpand((previous) => (previous ?? 0) + 1),
       pick: (label: string) => press(row(label)),
+      row,
       checked: (label: string) => row(label).properties["aria-checked"] === true,
+      /** The mark a row draws, and whether it shows a check. */
+      mark(label: string) {
+        const node = nodes(row(label)).find((candidate) => candidate.properties.class === "question-mark")
+        if (!node) throw new Error(`No ${label} mark`)
+        return { node, checked: nodes(node).some((candidate) => candidate.tag === "svg") }
+      },
       field,
       type(label: string, value: string) {
         const target = field(label)

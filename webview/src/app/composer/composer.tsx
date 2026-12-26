@@ -67,7 +67,9 @@ function composerModel(kind: SessionRow["kind"] | undefined, childRoles: RoleAss
 /** The composer: the primary affordance, and the one place the keyboard lives.
  *
  *  Enter sends and Shift+Enter breaks a line, because this is a chat input
- *  first and a text editor second. Arrow keys at the edges of the text walk
+ *  first and a text editor second. A touch keyboard has no practical
+ *  Shift+Enter, so there Return breaks a line in a message and the Send
+ *  button sends it (PI-INTERACTION-058). Arrow keys at the edges of the text walk
  *  history the way a shell does; a leading slash opens the command panel and
  *  the panel owns its keys while it is open. Escape skips a docked question,
  *  and with none it interrupts a running turn, the way it does in the terminal. */
@@ -282,11 +284,14 @@ export function Composer(props: {
     files: holdsFiles,
     otherInput: () => props.input?.() !== undefined,
   })
-  // A message with files is a message even when its words start with a slash, as submit routes it.
-  const autocorrect = createAutocorrect({
-    field: () => composer, focusKey,
-    command: () => shell.active() || (!holdsFiles() && draft().trimStart().startsWith("/")),
+  const touch = matchMedia("(pointer: coarse)").matches
+  const returnKey = createMemo(() => {
+    if (shell.active()) return "go"
+    // A draft with files is a message even when its words start with a slash.
+    if (touch && (holdsFiles() || !draft().trimStart().startsWith("/"))) return "enter"
+    return "send"
   })
+  const autocorrect = createAutocorrect({ field: () => composer, focusKey, touch, returnKey })
   const mention = createMentionPanel({
     client,
     token: () => shell.active() ? undefined : mentionAt(draft(), caret()),
@@ -443,7 +448,7 @@ export function Composer(props: {
     }
     if (mention.onKeyDown(event)) return
     if (panel.onKeyDown(event)) return
-    if (event.key === "Enter" && !event.shiftKey) {
+    if (event.key === "Enter" && !event.shiftKey && returnKey() !== "enter") {
       event.preventDefault()
       submit()
       return
@@ -607,7 +612,7 @@ export function Composer(props: {
           autocapitalize="off"
           autocorrect={autocorrect.corrects() ? "on" : "off"}
           spellcheck={false}
-          enterkeyhint={shell.active() ? "go" : "send"}
+          enterkeyhint={returnKey()}
           disabled={!editable()}
           onInput={(event) => {
             setDraft(event.currentTarget.value)
