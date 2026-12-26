@@ -3,6 +3,8 @@ import { DebugLog } from "../../../../../src/infra/diagnostics/debug-log.js"
 import { isRecord } from "../../../../../src/infra/guards/record.js"
 import { OutputProjector } from "../../../../../src/infra/substrate/output/projector/output-projector.js"
 import { createToolResultDisplayMetaCursorReader } from "../../../../../src/orchestration/session/conversation/transcript/tool-result-meta.js"
+import type { ExecutionEnvironment } from "../../../../../src/orchestration/agent-runtime/tools/environment/execution-environment.js"
+import { LOCAL_ENVIRONMENT } from "../../../../../src/orchestration/agent-runtime/tools/environment/local-environment.js"
 import { modelCallWith } from "../../../../../src/orchestration/modules/code-mode/model-call.js"
 import { codeModeServices } from "../../../../helpers/code-mode-worker.js"
 import { CALL_MODEL, modelCallHarnesses, ROOT, SESSION } from "./_model-call-fixtures.js"
@@ -218,6 +220,26 @@ return messages`)
       expect(records.filter((entry) => JSON.stringify(entry).includes("MARKER"))).toEqual([])
       expect(records.filter(({ type, notable }) => type === "log.warn" || type === "log.error" || notable === true).map(({ type }) => type)).toEqual([...Array.from({ length: requests }, () => "model.stream.completed"), ...walk])
     } finally { await fixture.close() }
+  })
+
+  it("uses no part of the environment that the calling agent works in", async () => {
+    const usesDuring = async (script: string): Promise<string[]> => {
+      const uses: string[] = []
+      const executionEnvironment = new Proxy(LOCAL_ENVIRONMENT, {
+        get(target, member: keyof ExecutionEnvironment) {
+          uses.push(member)
+          return target[member]
+        },
+      })
+      const fixture = open(() => "answer", { executionEnvironment })
+      try {
+        expect(await fixture.script(script)).toBe("answer")
+        return uses
+      } finally { await fixture.close() }
+    }
+    const agentAlone = await usesDuring(`return "answer"`)
+    expect(agentAlone).toContain("tool")
+    expect(await usesDuring(`return await llm("A")`)).toEqual(agentAlone)
   })
 
   it("records a call that fails before a request once, without its text", async () => {

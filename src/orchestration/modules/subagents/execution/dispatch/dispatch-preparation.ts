@@ -1,4 +1,3 @@
-import { canonicalDirectory, resolveExecutionDirectoryInput } from "../../../../../infra/platform/files/directory-authorities.js"
 import { errorMessage } from "../../../../../infra/diagnostics/error-message.js"
 import type { AnswerSchema } from "../../../../../infra/definitions/answer-schema.js"
 import { isNestedToolCall } from "../../../../../infra/substrate/runtime-facts/runtime-tool-records.js"
@@ -12,6 +11,7 @@ import type { SubagentDispatchDeps } from "./dispatch-deps.js"
 import type { AgentDefinition } from "../../../../../infra/definitions/agent-definition.js"
 import type { ProviderRequestOptions } from "../../../../../infra/providers/llm/access/provider-options.js"
 import type { AgentOptions } from "../../../../agent-runtime/types.js"
+import { executionEnvironmentOf } from "../../../../agent-runtime/tools/environment/local-environment.js"
 import { cloneInheritedToolNames, toolRegistryFromComposition, toolModuleRequirements } from "../../../../agent-runtime/tools/dispatch/tool-registry.js"
 import { dispatchableAgents, grantedSubagentTypes, personaToolNames } from "../../../../../workflows/agents/subagent-reachability.js"
 import { personaInstructions } from "../../../../../workflows/agents/persona-instructions.js"
@@ -21,7 +21,7 @@ import { CHECKPOINT_TOOL_NAMES } from "../../../../../infra/definitions/agent-as
 import { availableToolNames, isReadOnlyPersona } from "../../../../agent-runtime/request/prompt/persona-tool-rules.js"
 import type { TurnBudget } from "../../../../../infra/definitions/turn-budget.js"
 import type { ChatInput } from "../../../../../infra/substrate/events/chat-input.js"
-import { resolveForwardedImages } from "../../../../agent-runtime/tools/read/forwarded-images.js"
+import { resolveForwardedImages } from "../../../../agent-runtime/tools/environment/forwarded-images.js"
 
 interface PreparedDispatch {
   readonly ok: true
@@ -157,7 +157,7 @@ export async function prepareSubagentDispatch(
       return { ok: false, error: { content: "cwd must be a non-empty string", outcome: "error" } }
     }
     try {
-      executionCwd = canonicalDirectory(resolveExecutionDirectoryInput(context.executionCwd, input.cwd), "subagent execution directory")
+      executionCwd = await executionEnvironmentOf(deps.inheritableRuntimeSurfaces).directory(context.executionCwd, input.cwd, "subagent execution directory")
     } catch (cause) {
       return { ok: false, error: { content: errorMessage(cause), outcome: "error" } }
     }

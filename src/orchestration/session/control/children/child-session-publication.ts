@@ -119,6 +119,8 @@ export interface SubagentSessionPublication {
   id: string
   conversationId: string
   description: string
+  /** The child's canonical directory, which its launch checked in the parent's execution environment, so it can be
+   *  absent from the project's computer. Without it, the child takes the parent's recorded directory. */
   executionCwd?: string
   launchedFrom: SessionLaunchedFrom & { toolUseId: string }
   initialRoles: RoleAssignments
@@ -272,7 +274,7 @@ export function createChildSessionPublication(ports: ChildSessionPublicationPort
       createdAt: now,
       activatedAt: now,
       lifecycleState: "active",
-      executionCwd: canonicalDirectory(input.executionCwd ?? recordedExecutionCwd(parent, ports.executionCwd), "session execution directory"),
+      executionCwd: input.executionCwd ?? canonicalDirectory(recordedExecutionCwd(parent, ports.executionCwd), "session execution directory"),
       launchedFrom: {
         parentSessionId: input.launchedFrom.parentSessionId,
         toolUseId: input.launchedFrom.toolUseId,

@@ -108,8 +108,9 @@ export function createScriptModelCall(services: ModuleRuntimeServices): RuntimeT
         executionCwd,
         ...(services.usageProfile ? { usageProfile: services.usageProfile } : {}),
         ...(services.usageObserver ? { usageObserver: services.usageObserver } : {}),
-        // Its session surface names the tree's root, whose shared host serves the request.
-        runtimeSurfaces: services.inheritableRuntimeSurfaces,
+        // Its session surface names the tree's root, whose shared host serves the request. The request runs no tool, so it
+        // does not depend on the environment that the agent works in.
+        runtimeSurfaces: { ...services.inheritableRuntimeSurfaces, executionEnvironment: undefined },
         memorySnapshot: null,
         maxLLMCalls: 1,
         // The provider walk can send the attempt again after a fault, and every request that it sends counts.

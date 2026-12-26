@@ -173,6 +173,7 @@ async function launchPrepared(prepared: PreparedLaunch, acquireSlot: SubagentDis
         })
       : await deps.subagentSessions.publish({
           ...publication,
+          ...(deps.inheritableRuntimeSurfaces.executionEnvironment ? { parentEnvironment: deps.inheritableRuntimeSurfaces.executionEnvironment } : {}),
           ...(deps.inheritedIntent === undefined ? {} : { inheritedIntent: deps.inheritedIntent }),
           // Read now, not at preparation: a script's launch can wait for a slot while the person says more.
           ...(personWords === undefined ? {} : { personWords }),

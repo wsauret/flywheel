@@ -23,6 +23,7 @@ import { exposedToolName, toolRegistryFromComposition, type ToolRegistry } from 
 import type { CodeNamespace, DeferredToolFactory, RegisteredTool, ToolFactoryResult } from "../../../module-contract/module-seams.js";
 import type { AdvertisedTool, RuntimeTool, ScriptFunction, ToolProfile } from "../types.js";
 import { shortFormTool } from "./short-form.js";
+import { executionEnvironmentOf } from "../environment/local-environment.js";
 import { canonicalModuleIds, moduleDisabledReason, type ModuleId } from "../../../../protocol/runtime/module-ids.js";
 
 const CONTRACT_MISMATCH_REASON = "not selected by the request file edit contract";
@@ -178,7 +179,7 @@ export async function planToolExposure(input: ToolExposureInput): Promise<ToolEx
     }
     const turnedOffReason = admission.turnedOff && moduleDisabledReason(admission.turnedOff);
     const form = toolForm(kernel, registration);
-    const built = formed(registration.create({ kernel, modules }), form);
+    const built = formed(createIn(input, registrationId, registration), form);
     const advertisedUnusable = kernel.treeHosted
       ? turnedOffReason !== undefined ? advertisedOf(built, turnedOffReason) : built.unusable
       : undefined;
@@ -268,7 +269,7 @@ export async function planToolExposure(input: ToolExposureInput): Promise<ToolEx
       if (!sibling || sibling.tool !== registrationIdentities.get(direct)) throw new Error(`Script registration '${registrationId}' must serve the same tool as '${direct}'`);
       const admission = moduleAdmission(kernel, liveRegistry, registrationId, sibling);
       if ("omitted" in admission) continue;
-      const alternate = sibling.create({ kernel, modules }).tool;
+      const alternate = createIn(input, registrationId, sibling).tool;
       if (alternate === undefined) continue;
       const reason = refusal ?? (admission.turnedOff && moduleDisabledReason(admission.turnedOff));
       for (const id of admission.turnedOff ?? []) turnedOff.add(id);
@@ -304,7 +305,7 @@ export async function planToolExposure(input: ToolExposureInput): Promise<ToolEx
     for (const { name, registrationId, registration } of scriptFunctions) {
       const admission = admissionOf(registrationId, registration);
       if ("omitted" in admission) continue;
-      const built = registration.create({ kernel, modules });
+      const built = createIn(input, registrationId, registration);
       const missing = kernel.treeHosted ? built.unusable : undefined;
       const tool = built.tool ?? missing?.tool;
       if (!tool) continue;
@@ -315,6 +316,21 @@ export async function planToolExposure(input: ToolExposureInput): Promise<ToolEx
     }
     return functions;
   }
+}
+
+/** What a registration's factory builds, with its tool as the agent's execution environment runs it. The code-only tools
+ *  of a module do not pass here: they always run on the project's computer. */
+function createIn({ kernel, modules }: ToolExposureInput, registrationId: string, registration: RegisteredTool): ToolFactoryResult {
+  const { tool, refine, ...built } = registration.create({ kernel, modules });
+  const environment = executionEnvironmentOf(kernel);
+  return {
+    ...built,
+    ...tool ? { tool: environment.tool(registrationId, tool, kernel) } : {},
+    ...refine ? { refine: (planned) => {
+      const settled = refine(planned);
+      return settled.tool ? { ...settled, tool: environment.tool(registrationId, settled.tool, kernel) } : settled;
+    } } : {},
+  };
 }
 
 type ModuleAdmission = { readonly omitted: string } | { readonly turnedOff?: readonly string[] };

@@ -38,6 +38,7 @@ function exampleOutput(workflow: ReturnType<typeof loadedWorkflow>, phase: strin
   if (!brief) throw new Error(`No ${phase} brief in ${workflow.id}`)
   return (submission: UnknownRecord) => acceptAgentOutput(brief.output, submission, {
     executionCwd: SKILL_DIR,
+    canonicalPath: async (path) => realpathSync(path),
     pathExists: (path) => Bun.file(path).exists(),
     fileExists: (path) => Bun.file(path).exists(),
     readText: (path) => Bun.file(path).text(),

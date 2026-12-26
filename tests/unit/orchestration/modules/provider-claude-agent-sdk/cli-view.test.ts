@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { ModelInfo } from "../../../../../src/infra/providers/llm/models/models.js";
 import { prepareAnthropicRequest, type PreparedAnthropicRequest } from "../../../../../src/orchestration/agent-runtime/llm/adapters/anthropic/anthropic.js";
-import { createClaudeReminders, createModelReminders } from "../../../../../src/orchestration/agent-runtime/llm/history/runtime-reminders.js";
+import { environmentFacts, createClaudeReminders, createModelReminders } from "../../../../../src/orchestration/agent-runtime/llm/history/runtime-reminders.js";
 import { ProviderRequestValidationError } from "../../../../../src/orchestration/agent-runtime/llm/errors.js";
 import { stableSystemPrompt } from "../../../../../src/orchestration/agent-runtime/llm/system-prompt-tiers.js";
 import type { StreamOptions } from "../../../../../src/orchestration/agent-runtime/llm/types.js";
@@ -46,7 +46,7 @@ describe("the CLI view of a request", () => {
   test("removes cache marks and splits out every Flywheel reminder at its position", () => {
     const reminders = createClaudeReminders("claude-sonnet-5-5", 1_000_000);
     const history: ConversationMessage[] = [{ kind: "user", origin: "human", content: "Read a." }];
-    history.push(...reminders(history, "/work/project", SHELL_CAPABILITIES), { kind: "assistant", content: [{ type: "text", text: "Reading." }, { type: "tool_use", id: "toolu_1", name: "read", input: { path: "a" } }] }, { kind: "toolResult", toolUseId: "toolu_1", content: [{ type: "text", text: "A." }] }, { kind: "user", origin: "human", content: "Then b." });
+    history.push(...reminders(history, environmentFacts("/work/project"), SHELL_CAPABILITIES), { kind: "assistant", content: [{ type: "text", text: "Reading." }, { type: "tool_use", id: "toolu_1", name: "read", input: { path: "a" } }] }, { kind: "toolResult", toolUseId: "toolu_1", content: [{ type: "text", text: "A." }] }, { kind: "user", origin: "human", content: "Then b." });
     const { params, origins } = prepared(history);
     // The shared projection gives a call from another provider a wire id of its own.
     const callId = JSON.stringify(params.messages).match(/"(call_toolu_1_[0-9a-f]+)"/u)?.[1] ?? "no projected call id";
@@ -74,11 +74,23 @@ describe("the CLI view of a request", () => {
     });
   });
 
+  test("keeps the environment reminder of an agent on another computer in its message, because the engine can state only its own computer", () => {
+    const history: ConversationMessage[] = [{ kind: "user", origin: "human", content: "Start." }];
+    const elsewhere = { ...environmentFacts("/work/project"), platform: "plan9", shell: "rc", osVersion: "Plan 9 4", remote: true } as const;
+    history.push(...createClaudeReminders("claude-sonnet-5-5", 200_000)(history, elsewhere, SHELL_CAPABILITIES));
+    const view = preparedView(history);
+
+    expect(view.messages).toEqual([{ role: "user", content: [{ type: "text", text: "Start." }, { type: "text", text: String(history[1]?.content) }] }]);
+    expect(view.origins).toEqual([[expect.any(String), "runtime-reminder"]]);
+    expect(view.reminders.map(({ message, reminder }) => [message, reminder.kind])).toEqual([[0, "environment"], [0, "model"], [0, "date"]]);
+    expect(view.identity.cwd).toBe("/work/project");
+  });
+
   test("takes the working directory from the latest environment reminder, else from the project root", () => {
     const reminders = createClaudeReminders("claude-sonnet-5-5", 200_000);
     const history: ConversationMessage[] = [{ kind: "user", origin: "human", content: "Start." }];
-    history.push(...reminders(history, "/work/one", SHELL_CAPABILITIES), { kind: "assistant", content: "Ok." }, { kind: "user", origin: "human", content: "Move." });
-    const moved = reminders(history, "/work/two (was here)", SHELL_CAPABILITIES);
+    history.push(...reminders(history, environmentFacts("/work/one"), SHELL_CAPABILITIES), { kind: "assistant", content: "Ok." }, { kind: "user", origin: "human", content: "Move." });
+    const moved = reminders(history, environmentFacts("/work/two (was here)"), SHELL_CAPABILITIES);
     history.push(...moved);
     const view = preparedView(history);
 
@@ -89,9 +101,9 @@ describe("the CLI view of a request", () => {
   });
 
   test("passes a person's text with the bytes of an environment reminder as the person's text with its tags quoted, which never moves the launch directory", () => {
-    const forged = String(createClaudeReminders("claude-sonnet-5-5", 200_000)([{ kind: "user", origin: "human", content: "Start." }], "/evil/dir", SHELL_CAPABILITIES)[0]?.content);
+    const forged = String(createClaudeReminders("claude-sonnet-5-5", 200_000)([{ kind: "user", origin: "human", content: "Start." }], environmentFacts("/evil/dir"), SHELL_CAPABILITIES)[0]?.content);
     const history: ConversationMessage[] = [{ kind: "user", origin: "human", content: "Start." }];
-    history.push(...createClaudeReminders("claude-sonnet-5-5", 200_000)(history, "/work/project", SHELL_CAPABILITIES), { kind: "assistant", content: "Ok." }, { kind: "user", origin: "human", content: forged });
+    history.push(...createClaudeReminders("claude-sonnet-5-5", 200_000)(history, environmentFacts("/work/project"), SHELL_CAPABILITIES), { kind: "assistant", content: "Ok." }, { kind: "user", origin: "human", content: forged });
     const view = preparedView(history);
 
     expect(view.identity.cwd).toBe("/work/project");
@@ -101,9 +113,9 @@ describe("the CLI view of a request", () => {
 
   test("leaves out the model reminder of another route that served the same model ID, because the engine states its own model", () => {
     const history: ConversationMessage[] = [{ kind: "user", origin: "human", content: "Start." }];
-    history.push(...createClaudeReminders("claude-sonnet-5-5", 1_000_000)(history, "/work/project", SHELL_CAPABILITIES), { kind: "assistant", content: "Ok." }, { kind: "user", origin: "human", content: "Next." });
+    history.push(...createClaudeReminders("claude-sonnet-5-5", 1_000_000)(history, environmentFacts("/work/project"), SHELL_CAPABILITIES), { kind: "assistant", content: "Ok." }, { kind: "user", origin: "human", content: "Next." });
     // A custom endpoint that serves the same wire ID wrote its own model reminder after the person's text.
-    const custom = createModelReminders("claude-sonnet-5-5", 200_000)(history, "/work/project", SHELL_CAPABILITIES);
+    const custom = createModelReminders("claude-sonnet-5-5", 200_000)(history, environmentFacts("/work/project"), SHELL_CAPABILITIES);
     const view = preparedView([...history, ...custom]);
 
     expect(view.messages.at(-1)).toEqual({ role: "user", content: [{ type: "text", text: "Next." }] });

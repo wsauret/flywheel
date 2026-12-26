@@ -13,6 +13,7 @@ import type { SystemPromptTiers } from "../../../../../src/orchestration/agent-r
 import { assistantMessage, withSdkClient, type StagedSdkClient, type StreamResult } from "./_claude-sdk-client.js";
 import { declaredTools, FAKE_ACCOUNT, type FakeReply, type RecordedRequest } from "./_fake-host.js";
 import { SHELL_CAPABILITIES } from "../../../../helpers/prompt-capabilities.js";
+import { environmentFacts, type HostEnvironment } from "../../../../../src/orchestration/agent-runtime/llm/history/runtime-reminders.js";
 
 export const LOOKUP = { name: "lookup", description: "Looks a key up.", input_schema: { type: "object", properties: { key: { type: "string" } }, required: ["key"] } };
 export const SYSTEM = { stable: "You are a careful worker.", session: "Session tail.", conversation: "" };
@@ -78,8 +79,8 @@ function projected(messages: readonly ConversationMessage[], tools: readonly Too
 
 /** One agent loop over a staged client: history, the client's appends and request entries before each request, and
  *  the stored answers.
- *  `tools` are the tools of its next request. */
-export function agentLoop(client: StagedSdkClient, projectRoot: string, brief: string, systemPrompt: SystemPromptTiers = SYSTEM) {
+ *  `tools` are the tools of its next request. `facts` reads the facts of the agent's environment for each request. */
+export function agentLoop(client: StagedSdkClient, projectRoot: string, brief: string, systemPrompt: SystemPromptTiers = SYSTEM, facts: () => HostEnvironment = () => environmentFacts(projectRoot)) {
   const history: ConversationMessage[] = [{ kind: "user", origin: "human", content: brief }];
   let connected: Awaited<ReturnType<StagedSdkClient["connect"]>> | undefined;
   const firstTools: readonly ToolDef[] = [LOOKUP];
@@ -99,7 +100,7 @@ export function agentLoop(client: StagedSdkClient, projectRoot: string, brief: s
     async request(signal?: AbortSignal, onEvent?: Parameters<Awaited<ReturnType<StagedSdkClient["connect"]>>["stream"]>[1]): Promise<StreamResult> {
       const { tools, effort, providerOptions } = loop;
       const { attempt } = client.staged;
-      history.push(...attempt.messagesToAppend?.(history, projectRoot, SHELL_CAPABILITIES) ?? []);
+      history.push(...attempt.messagesToAppend?.(history, facts(), SHELL_CAPABILITIES) ?? []);
       connected ??= await client.connect();
       const prepared = (): StreamOptions => ({
         messages: projected(history, tools),

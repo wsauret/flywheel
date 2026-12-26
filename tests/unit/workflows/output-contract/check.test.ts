@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { realpath } from "node:fs/promises";
 import { join } from "node:path";
 import { acceptAgentOutput, type OutputAcceptance, type OutputAcceptContext } from "../../../../src/workflows/output-contract/accept.js";
 import { compileOutput } from "../../../../src/workflows/output-contract/compile.js";
@@ -22,7 +23,7 @@ const ledger: readonly CommandEvidence[] = [
 const readLedger = async () => ledger;
 
 function context(executionCwd: string): OutputAcceptContext {
-  return { executionCwd, pathExists: async (file) => existsSync(file), readCommandEvidence: readLedger, fileExists: async (file) => existsSync(file), readText: (file) => Bun.file(file).text() };
+  return { executionCwd, canonicalPath: (file) => realpath(file), pathExists: async (file) => existsSync(file), readCommandEvidence: readLedger, fileExists: async (file) => existsSync(file), readText: (file) => Bun.file(file).text() };
 }
 
 /** The issues that refused an inline handoff, or none for an accepted one. */

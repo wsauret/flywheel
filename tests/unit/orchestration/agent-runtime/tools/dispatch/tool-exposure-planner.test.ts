@@ -27,7 +27,7 @@ import { createRecordingFileMutationStore, makeContext, testExperimentOperation 
 import { createInitExperimentTool } from "../../../../../../src/orchestration/modules/experiments/tools/init-experiment.js";
 import { createLogExperimentTool } from "../../../../../../src/orchestration/modules/experiments/tools/log-experiment.js";
 import { createRunExperimentTool } from "../../../../../../src/orchestration/modules/experiments/tools/run-experiment.js";
-import { runExperimentSchema } from "../../../../../../src/orchestration/agent-runtime/tools/experiment-schemas.js";
+import { runExperimentSchema } from "../../../../../../src/orchestration/modules/experiments/tools/experiment-schemas.js";
 import { ALL_CAPABILITIES, askUserController, plan, skillRevision, subagentsRuntime, userDataRoot } from "./_planner-fixtures.js";
 import { composeFirstPartyModules } from "../../../../../../src/orchestration/module-contract/module-composition.js";
 import { SHIPPED_MODULES } from "../../../../../../scripts/shipped-modules.js";

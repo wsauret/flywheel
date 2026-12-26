@@ -29,7 +29,7 @@ export interface CliMessage {
   readonly content: readonly CliBlock[];
 }
 
-/** A Flywheel reminder that the view removed, with the index of the view message that held it. */
+/** A Flywheel reminder that the engine writes its own copy of, with the index of the view message that held it. */
 export interface PlacedReminder {
   readonly message: number;
   readonly reminder: RuntimeReminder;
@@ -87,8 +87,8 @@ export interface CliView {
   readonly origins: BlockOrigins;
 }
 
-/** Whether a block of this origin is a Flywheel reminder, which the view removes because the engine writes its own
- *  copy: an environment or date reminder, or the model reminder. */
+/** Whether a block of this origin is a Flywheel reminder, of which the engine writes its own copy: an environment or
+ *  date reminder, or the model reminder. */
 export function isReminder(origin: BlockOrigin): boolean {
   return origin === "runtime-reminder" || origin === "claude-framing";
 }
@@ -97,8 +97,9 @@ export function isReminder(origin: BlockOrigin): boolean {
  * Reduces a prepared request to the conversation and the query identity that the CLI holds. Cache marks are
  * removed, because the CLI places its own, and the identity keeps only whether the request carries one. Every
  * Flywheel reminder block is split out with its position, because the CLI writes its own copy
- * of each reminder. `origins` (`PreparedAnthropicRequest.origins`) decides which blocks are reminders, and only an
- * environment reminder sets the working directory, so a person's text with a reminder's bytes stays the person's text
+ * of each reminder. The engine can state only the computer that it runs on, so the environment reminder of an agent on
+ * another computer (`remote`) also stays in its message, where it says that its facts count. `origins`
+ * (`PreparedAnthropicRequest.origins`) decides which blocks are reminders, and only an environment reminder sets the working directory, so a person's text with a reminder's bytes stays the person's text
  * (ARCH-PROVIDERS-067). `directory` is the working directory of a request without such a reminder, as a script's
  * model call is. `loginGeneration` is the identity's; a hosted agent gives none, because its host's place names it
  * (`HostPlace.loginGeneration`). The shared projection already sends each run of user messages as one message. The function
@@ -132,6 +133,10 @@ export function cliView(request: BridgeRequest, origins: BlockOrigins, directory
         continue;
       }
       reminders.push({ message: messages.length, reminder });
+      if (reminder.kind === "environment" && reminder.remote) {
+        content.push(cliBlock(block));
+        contentOrigins.push(origin);
+      }
       if (reminder.kind === "environment" || reminder.kind === "environment-update") cwd = reminder.workingDirectory ?? cwd;
     }
     messages.push({ role: message.role, content });

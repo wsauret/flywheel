@@ -7,7 +7,7 @@ import type { ExperimentRunRecordedFact } from "../state/facts.js"
 import type { ExperimentSnapshot } from "../state/projection.js"
 import { experimentStopReason } from "../state/stop-rule.js"
 import { outsideWorktree } from "./run-experiment.js"
-import { EXPERIMENT_THEME_MAX_LENGTH, logExperimentSchema } from "../../../agent-runtime/tools/experiment-schemas.js"
+import { EXPERIMENT_THEME_MAX_LENGTH, logExperimentSchema } from "./experiment-schemas.js"
 import type { RuntimeTool, RuntimeToolInput, ToolResult } from "../../../agent-runtime/tools/types.js"
 
 interface LogExperimentDependencies {

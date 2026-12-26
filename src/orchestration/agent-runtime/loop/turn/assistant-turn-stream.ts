@@ -98,7 +98,7 @@ function requestRevision<Revision extends { input: AssistantAttemptInput }>(inpu
     const sent = ephemeral ?? input;
     // An ephemeral request is its own agent: it can use exactly the tools that it sends.
     const capabilities = (term: string): boolean => sent.tools?.some((tool) => tool.name === term) === true;
-    ephemeral = await withEntries(attempt, sent, await routeMessages(attempt, sent.messages, input.executionCwd, capabilities));
+    ephemeral = await withEntries(attempt, sent, await routeMessages(attempt, sent.messages, { executionCwd: input.executionCwd }, capabilities));
     revision = { input: ephemeral };
   }
 

@@ -35,9 +35,9 @@ describe("streamAssistantTurn request identity forwarding", () => {
     const messages: import("../../../../../../src/infra/providers/llm/conversation/conversation-message.js").ConversationMessage[] = [{ kind: "user", content: "hello" }]
     const client = asModelClient({
       ...fakeAttempt("anthropic_api", "test-model"),
-      messagesToAppend(history, cwd) {
+      messagesToAppend(history, environment) {
         expect(history).toEqual(messages)
-        expect(cwd).toBe("/scratch/child")
+        expect(environment.workingDirectory).toBe("/scratch/child")
         return [reminder]
       },
       async *streamWithTools(options) {

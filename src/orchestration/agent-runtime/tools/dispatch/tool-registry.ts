@@ -194,6 +194,7 @@ export function deriveChildRuntimeSurfaces(
     accountRequests: parent.accountRequests,
     ...(parent.launcher ? { launcher: parent.launcher } : {}),
     ...(parent.commandHandover ? { commandHandover: parent.commandHandover } : {}),
+    ...(parent.executionEnvironment ? { executionEnvironment: parent.executionEnvironment } : {}),
     ...(parent.persistentProcesses ? { persistentProcesses: parent.persistentProcesses } : {}),
     ...(parent.allowPersistentProcesses ? { allowPersistentProcesses: parent.allowPersistentProcesses } : {}),
     ...(parent.enforcedShellWriteGuard ? { enforcedShellWriteGuard: parent.enforcedShellWriteGuard } : {}),

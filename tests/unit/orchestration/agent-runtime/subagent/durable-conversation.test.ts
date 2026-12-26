@@ -1,6 +1,6 @@
 import { describe, expect, it, spyOn } from "bun:test"
 import * as abort from "../../../../../src/infra/timing/abort.js"
-import { join } from "node:path"
+import { join, resolve } from "node:path"
 import { asAsyncEventReadSurface, asAsyncEventWriter } from "../../../../../src/infra/substrate/store/event-store-types.js"
 import type { ConversationMessage } from "../../../../../src/infra/providers/llm/conversation/conversation-message.js"
 import { createSubagentDispatch } from "../../../../../src/orchestration/modules/subagents/execution/tool.js"
@@ -16,6 +16,8 @@ import { createConversationTreeWriterController } from "../../../../../src/orche
 import { childTask, makeContext, makeDeps, TEST_RATIONALE } from "./_fixtures.js"
 import { createDurableHarness, notificationRegistry, completed, childId } from "./_durable-harness.js"
 import { temporaryDirectories } from "../../../../helpers/directories.js"
+import { noAccountRequests } from "../../../../helpers/account-requests.js"
+import { LOCAL_ENVIRONMENT } from "../../../../../src/orchestration/agent-runtime/tools/environment/local-environment.js"
 
 const temporaryDirectory = temporaryDirectories()
 
@@ -186,6 +188,40 @@ describe("subagent durable conversation", () => {
       if (resumed.conversation.kind !== "durable-tree") throw new Error("expected durable context")
       const tasks = resumed.conversation.priorMessages.filter((message) => message.kind === "user" && message.origin === "system" && typeof message.content === "string" && message.content.includes("# Delegated Subtask"))
       expect(tasks).toHaveLength(1)
+      await liveChildRun(reader, launched.session_id)!.child.interrupt("person")
+    } finally {
+      await authority.settleReconciliation()
+      await harness.close()
+    }
+  })
+  it("starts a child in a directory that only its parent's execution environment holds, in that environment", async () => {
+    const harness = createDurableHarness(temporaryDirectory("flywheel-subagent-durable-"))
+    const reader = asAsyncEventReadSurface(harness.store)
+    const writer = asAsyncEventWriter(harness.store)
+    const manager = createSessionManager({ projectRoot: harness.projectRoot, executionCwd: harness.projectRoot, projectionReader: reader, writer })
+    await manager.createChat({ id: "root", conversationId: "root-conversation", name: "Root" })
+    const authority = createSubagentSessionAuthority({ manager, reader, projectionReader: reader, writer, projectRoot: harness.projectRoot })
+    const machineOnly = join(harness.projectRoot, "machine-only")
+    const executionEnvironment = { ...LOCAL_ENVIRONMENT, directory: async (from: string, requested: string) => resolve(from, requested) }
+    const attempts: AgentOptions[] = []
+    const dispatchFrom = (surfaces: { executionEnvironment?: typeof executionEnvironment }) => createSubagentDispatch(makeDeps({
+      sessionId: "root", sessionDir: harness.projectRoot, sessionEventStore: reader, subagentSessions: authority,
+      backgroundTasks: notificationRegistry().backgroundTasks, inheritableRuntimeSurfaces: { accountRequests: noAccountRequests, ...surfaces },
+      createRunner: (options) => {
+        attempts.push(options)
+        const done = Promise.withResolvers<AgentRunResult>()
+        return { send() {}, abort() { done.resolve({ servedRequests: 0, durationMs: 1, terminal: { kind: "aborted" } }) }, done: done.promise }
+      },
+    }))
+    const input = { persona: "explorer", rationale: TEST_RATIONALE, prompt: "inspect" }
+    const context = makeContext({ projectRoot: harness.projectRoot, executionCwd: harness.projectRoot, conversationId: "root-conversation" })
+    try {
+      const launched = JSON.parse((await dispatchFrom({ executionEnvironment }).execute({ ...input, cwd: "machine-only" }, context)).content)
+      expect(await manager.read(launched.session_id)).toMatchObject({ executionCwd: machineOnly })
+      expect(attempts[0]).toMatchObject({ executionCwd: machineOnly, runtimeSurfaces: { executionEnvironment } })
+      // The same directory of a parent that works on the project's computer is missing there.
+      await expect(dispatchFrom({}).execute(input, { ...context, executionCwd: machineOnly })).rejects.toThrow("does not exist")
+      expect(attempts).toHaveLength(1)
       await liveChildRun(reader, launched.session_id)!.child.interrupt("person")
     } finally {
       await authority.settleReconciliation()

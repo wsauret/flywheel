@@ -29,7 +29,7 @@ import { createToolRegistry, shellCommandOf } from "./tool-catalog.js";
 import { TOOL_RESULT_MAX_BYTES } from "../results/truncation.js";
 import { publishFileMutationAttribution } from "../edit/file-mutation-artifact.js";
 import { createToolPathReader } from "../files/tool-paths.js";
-import { resolveCanonicalMutationPath } from "../../../../infra/process/locks/file-mutation-queue.js";
+import { executionEnvironmentOf } from "../environment/local-environment.js";
 
 const log = Log.create({ service: "tool-dispatch" });
 
@@ -120,9 +120,10 @@ function immutable<Value>(value: Value): Readonly<Value> {
   return value;
 }
 
-/** Where the reserved paths lead now. */
-function canonicalTargets(reservedPaths: readonly string[] = []): Promise<readonly string[]> {
-  return Promise.all(reservedPaths.map(resolveCanonicalMutationPath));
+/** Where the reserved paths lead now, in the environment of the agent that makes the call. */
+function canonicalTargets(context: Pick<ToolAdmissionContext, "executionEnvironment">, reservedPaths: readonly string[] = []): Promise<readonly string[]> {
+  const environment = executionEnvironmentOf(context);
+  return Promise.all(reservedPaths.map((path) => environment.mutationPath(path)));
 }
 
 function immutableGateInput(prepared: PreparedToolCall, context: ToolContext, preparedReservedPaths: readonly string[]): ToolExecutionGateInput {
@@ -340,7 +341,7 @@ export async function ensureAdmissionPrepared(prepared: PreparedToolCall, contex
     }
     if (result.reservedPaths) {
       prepared.reservedPaths = result.reservedPaths;
-      prepared.preparedReservedPaths = await canonicalTargets(result.reservedPaths);
+      prepared.preparedReservedPaths = await canonicalTargets(context, result.reservedPaths);
     }
     validatePreparedInput(prepared);
     // Name and JSON-envelope repairs that a caller noted earlier remain true
@@ -450,7 +451,7 @@ export async function executePreparedTool(
   try {
     // The call can have waited for its permit while an earlier call moved a link on its path, so the gate judges where
     // the path leads now.
-    const decision = options.gate ? await gateDecision(options.gate, immutableGateInput(prepared, context, await canonicalTargets(prepared.reservedPaths))) : undefined;
+    const decision = options.gate ? await gateDecision(options.gate, immutableGateInput(prepared, context, await canonicalTargets(context, prepared.reservedPaths))) : undefined;
     if (decision?.kind === "veto") {
       log.info("tool vetoed by capability gate", { tool: call.name, toolUseId: call.id });
       return withInputRepairNotice(prepared, { content: decision.reason, outcome: "error" });

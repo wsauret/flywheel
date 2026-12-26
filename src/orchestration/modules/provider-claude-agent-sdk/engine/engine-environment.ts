@@ -21,9 +21,9 @@ const FIXED_GIT_BASH_PATHS = ["C:\\Program Files\\Git\\bin\\bash.exe", "C:\\Prog
  * The shell that the engine on `host` names in its environment snapshot, or undefined where it names the shell of the
  * canonical environment reminder (`environmentFacts`), which is every host but Windows. The engine compares its live
  * snapshot with the newest one in its conversation and states a whole new environment block when the shells differ,
- * so every environment row that Flywheel writes for the engine states this shell, and each request states the
- * environment once. Canonical history keeps PowerShell on Windows, which names the shell that Flywheel's shell tool
- * runs.
+ * so every environment row that Flywheel writes for the engine states this shell, and the engine states its
+ * environment once in each request. Canonical history keeps PowerShell on Windows, which names the shell that
+ * Flywheel's shell tool runs.
  *
  * On Windows the engine names "bash" when it finds Git Bash and "PowerShell" when it does not. This is a copy of the
  * engine's own rule (CLI 2.1.306): the two fixed install paths, then `..\..\bin\bash.exe` beside the `git` that the

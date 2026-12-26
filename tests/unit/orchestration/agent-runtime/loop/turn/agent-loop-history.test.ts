@@ -29,6 +29,7 @@ import { notRunToolResult } from "../../../../../../src/orchestration/session/co
 
 import { createModelReminders } from "../../../../../../src/orchestration/agent-runtime/llm/history/runtime-reminders.js"
 import { parseRuntimeReminder } from "../../../../../../src/infra/providers/llm/runtime-reminder-format.js"
+import { LOCAL_ENVIRONMENT } from "../../../../../../src/orchestration/agent-runtime/tools/environment/local-environment.js"
 import { SHELL_CAPABILITIES } from "../../../../../helpers/prompt-capabilities.js"
 import { temporaryDirectories } from "../../../../../helpers/directories.js"
 
@@ -66,6 +67,19 @@ describe("the environment of a model step", () => {
     expect(await step("Go on.")).toEqual([])
     rmSync(join(executionCwd, ".git"), { recursive: true })
     expect(await step("I removed it.")).toEqual([{ kind: "environment-update", isGitRepo: false }])
+  })
+
+  it("states the facts of the agent's execution environment", async () => {
+    const facts = { workingDirectory: "/machine/project", isWorktree: false, isGitRepo: true, platform: "linux", shell: "bash", osVersion: "Linux 6.12.0" }
+    const appended: ConversationMessage[] = []
+    await appendProviderHistory({
+      attempt: { ...attempt, messagesToAppend: createModelReminders("test-model", 100_000) },
+      messages: [{ kind: "user", origin: "human", content: "Start." }], executionCwd: "/machine/project", capabilities: SHELL_CAPABILITIES,
+      executionEnvironment: { ...LOCAL_ENVIRONMENT, facts: async (cwd) => ({ ...facts, kind: "environment", workingDirectory: cwd }) },
+      append: async (message) => { appended.push(message); return message },
+    })
+    const reminders = appended.flatMap((message) => message.kind === "user" && typeof message.content === "string" ? [parseRuntimeReminder(message.content)] : [])
+    expect(reminders).toContainEqual(expect.objectContaining({ kind: "environment", ...facts }))
   })
 })
 

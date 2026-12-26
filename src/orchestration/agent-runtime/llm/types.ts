@@ -19,6 +19,7 @@ import type { SystemPromptTiers } from "./system-prompt-tiers.js";
 import type { ProviderTransportContext } from "../../session/runtime-facts/provider-request-audit-types.js";
 import type { SharedTree } from "../request/shared-tree.js";
 import type { HistoryRepair, ProviderHistoryTarget } from "./history/provider-history.js";
+import type { HostEnvironment } from "./history/runtime-reminders.js";
 
 /**
  * Provider-agnostic LLM types: the client, request, and stream contract over
@@ -540,10 +541,10 @@ export interface ServingAttempt {
    *  `undefined` means "no constraint" (e.g. Anthropic API key). */
   readonly availableModels?: ReadonlySet<string>;
 
-  /** Returns ordinary system-origin user messages required by this provider, worded for `capabilities`, the agent
-   * check of the request (ARCH-CONTEXT-033). The history owner appends them before counting and preparing the request.
+  /** Returns ordinary system-origin user messages required by this provider, worded for `environment`, the facts of the
+   * agent's execution environment now, and for `capabilities`, the agent check of the request (ARCH-CONTEXT-033). The history owner appends them before counting and preparing the request.
    * This callback does not mutate history; existing entries determine omissions. */
-  messagesToAppend?(messages: readonly ConversationMessage[], executionCwd: string, capabilities: CapabilityCheck): readonly SystemOriginMessage[];
+  messagesToAppend?(messages: readonly ConversationMessage[], environment: HostEnvironment, capabilities: CapabilityCheck): readonly SystemOriginMessage[];
 
   /** Returns the system-origin user messages that this route adds for `request`, the exact request that its client
    *  receives (`attemptRequest`), read after outbound preparation. The request's owner appends them to canonical

@@ -5,6 +5,10 @@ import type { ConversationMessage } from "./conversation/conversation-message.js
 
 export const ENVIRONMENT_HEADER = "# Runtime environment";
 export const ENVIRONMENT_CHANGE_HEADER = "# Runtime environment change";
+/** The line under the header when the facts are those of another computer than the one that runs the model client. A
+ *  model client can state its own computer beside them, so the line says which facts count. Stored reminders hold this
+ *  text, and their readers find the mark by it (`remote`), so a new wording must keep reading this one. */
+export const REMOTE_ENVIRONMENT_INTRO = "Flywheel read these facts from the computer that runs your commands when this context started. They count for every command that you run. Another environment block can state a different platform, shell, or OS version: it describes the computer of the model client, where none of your commands run. A later change notice replaces each fact that it names.";
 
 export const label = {
   platform: "Platform", osVersion: "OS release", shell: "Shell", workingDirectory: "Working directory",
@@ -45,6 +49,8 @@ export type RuntimeReminder =
     readonly platform: string; readonly osVersion: string;
     /** Absent when the reminder was written for an agent without the shell. */
     readonly shell?: string;
+    /** The facts are those of another computer than the one that runs the model client. */
+    readonly remote?: true;
   }
   /** Holds only the facts that changed. */
   | { readonly kind: "environment-update"; readonly workingDirectory?: string; readonly isWorktree?: boolean; readonly isGitRepo?: boolean }
@@ -93,6 +99,7 @@ function parseEnvironment(lines: readonly string[]): RuntimeReminder | undefined
   return {
     kind: "environment", workingDirectory: decodeEnvironment(workingDirectory), isWorktree: worktree === true, isGitRepo: git,
     platform: decodeEnvironment(platform), ...(shell === undefined ? {} : { shell: decodeEnvironment(shell) }), osVersion: decodeEnvironment(osVersion),
+    ...(lines[1] === REMOTE_ENVIRONMENT_INTRO ? { remote: true } : {}),
   };
 }
 

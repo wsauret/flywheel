@@ -5,7 +5,7 @@ import { DebugLog } from "../../../../infra/diagnostics/debug-log.js";
 import { errnoCode } from "../../../../infra/platform/files/system-error.js";
 import { acquireLockSync, releaseLockSync, tryAcquireLockSync } from "../../../../infra/process/locks/ownership-file-lock.js";
 import { RouteUnavailableError } from "../../../agent-runtime/llm/errors.js";
-import { canonicalShell } from "../../../agent-runtime/llm/history/runtime-reminders.js";
+import { canonicalShell, hostSystem } from "../../../agent-runtime/llm/history/runtime-reminders.js";
 import type { RuntimeReminder } from "../../../../infra/providers/llm/runtime-reminder-format.js";
 import type { CliBlock, CliMessage, PlacedReminder } from "../cli-view.js";
 import { isBridgeSessionId } from "./session-id.js";
@@ -98,7 +98,8 @@ export interface TranscriptInput {
   readonly history: readonly CliMessage[];
   readonly reminders: readonly PlacedReminder[];
   /** The shell that the engine names (`engineShell`), which every environment row states in place of the reminder's.
-   *  Absent where the engine names the canonical shell: the reminder's, or this host's when the reminder states none. */
+   *  Absent where the engine names the canonical shell: the reminder's, or this host's when the reminder states none or
+   *  states another computer. */
   readonly shell?: string;
   /** The login's account email. The CLI adds its account context only on a Claude login. */
   readonly accountEmail?: string;
@@ -211,11 +212,15 @@ export function cliKeyOrder(block: CliBlock): CliBlock {
 
 function attachmentFor(reminder: RuntimeReminder, previous: EnvironmentSnapshot | undefined, shell: string | undefined): Attachment {
   switch (reminder.kind) {
-    case "environment":
+    case "environment": {
+      // The engine adds a whole environment block when the newest row names another platform, shell, or OS version than
+      // its own process, so the row for another computer's facts names this host's. The message keeps the facts (`cliView`).
+      const system = reminder.remote ? hostSystem() : reminder;
       return { type: "environment", snapshot: {
         workingDirectory: reminder.workingDirectory, isWorktree: reminder.isWorktree, isGitRepo: reminder.isGitRepo,
-        additionalWorkingDirectories: [], platform: reminder.platform, shell: shell ?? reminder.shell ?? canonicalShell(), osVersion: reminder.osVersion,
+        additionalWorkingDirectories: [], platform: system.platform, shell: shell ?? system.shell ?? canonicalShell(), osVersion: system.osVersion,
       } };
+    }
     case "environment-update": {
       // Not verified by a run: the change row's shape follows the CLI's attachment schema, which no run exercised.
       if (previous === undefined) throw new Error("an environment update reminder precedes the environment reminder");

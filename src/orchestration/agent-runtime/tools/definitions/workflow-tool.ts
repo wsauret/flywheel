@@ -14,7 +14,7 @@ import type { VerificationUncertaintyKind, WorkflowVerificationResult } from "..
 
 import type { CapabilityAccess, RuntimeToolInput, ToolContext } from "../types.js";
 import { launchPersonWords } from "../../../session/history/person-words.js";
-import { resolveForwardedImages } from "../read/forwarded-images.js";
+import { resolveForwardedImages } from "../environment/forwarded-images.js";
 /** Result of an atomic workflow aggregate publication. The parent is the
  * invocation-owning chat, not a workflow/session alias. */
 export interface PublishedWorkflowLaunch {

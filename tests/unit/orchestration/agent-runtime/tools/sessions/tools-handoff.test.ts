@@ -1,6 +1,6 @@
 import { Buffer } from "node:buffer";
 import { mkdir, symlink, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { join, resolve as absolute } from "node:path";
 import { describe, expect, it } from "bun:test";
 import { Result } from "effect";
 
@@ -17,6 +17,7 @@ import { decodeOutputObject, type OutputObject } from "../../../../../../src/wor
 import implementationPlanContract from "../../../../../../src/orchestration/modules/development/benchmark/implement-task/implementation-plan.json" with { type: "json" };
 import { temporaryDirectories } from "../../../../../helpers/directories.js";
 import { ChatTurnMailbox } from "../../../../../../src/orchestration/chat/turn-mailbox.js";
+import { LOCAL_ENVIRONMENT } from "../../../../../../src/orchestration/agent-runtime/tools/environment/local-environment.js";
 import { createHandoffTracker } from "../../../../../../src/orchestration/agent-runtime/loop/closure/agent-loop-handoff.js";
 
 function toolFor(output: OutputObject) {
@@ -267,6 +268,27 @@ describe("handoff tool", () => {
     // A path field can name an existing directory.
     const directory = await tool.execute({ summary: "Probed.", report: "probe" }, ctx);
     expect(directory.outcome).toBe("ok");
+  });
+
+  it("checks a path field and reads an output file in the agent's execution environment", async () => {
+    const files = new Map([[absolute("/machine/project/report.md"), "# Report"], [absolute("/machine/scratch/plan.json"), JSON.stringify(validPlan)]]);
+    const executionEnvironment = {
+      ...LOCAL_ENVIRONMENT,
+      files: {
+        canonicalPath: async (file: string) => file,
+        pathExists: async (file: string) => files.has(file),
+        fileExists: async (file: string) => files.has(file),
+        readText: async (file: string) => files.get(file) ?? "",
+      },
+    };
+    const captured: { [key: string]: unknown }[] = [];
+    const ctx = makeContext({ executionCwd: absolute("/machine/project"), scratchDir: absolute("/machine/scratch"), executionEnvironment, handoff: { onContent: (content) => { captured.push(content); } } });
+
+    const report = createHandoffTool({ schema: toolFor({ fields: { report: { type: "path", description: "The report." } } }) });
+    expect((await report.execute({ summary: "Wrote the report.", report: "report.md" }, ctx)).outcome).toBe("ok");
+    expect((await report.execute({ summary: "Wrote the report.", report: "missing.md" }, ctx)).content).toContain("- report: ");
+    expect((await createHandoffTool({ schema: toolFor(implementationPlan) }).execute({ path: absolute("/machine/scratch/plan.json") }, ctx)).outcome).toBe("ok");
+    expect(captured).toEqual([{ summary: "Wrote the report.", report: "report.md" }, validPlan]);
   });
 
   it("captures nothing and asks for another call when the call was cut off before acceptance finished", async () => {

@@ -9,6 +9,7 @@
 
 import { accountAuthDir } from "../../../infra/platform/files/paths.js";
 import { canonicalPathWithMissingTail } from "../../../infra/platform/files/canonical-path.js";
+import { executionEnvironmentOf } from "../tools/environment/local-environment.js";
 import { mergeAbortSignals } from "../../../infra/timing/abort.js";
 import type { AgentLoopOptions } from "../agent-loop-types.js";
 import type { ContentBlock as LLMContentBlock } from "../../../infra/providers/llm/conversation/conversation-message.js";
@@ -97,7 +98,7 @@ export async function assembleRuntimeForTurn(input: AssembleInput): Promise<Agen
     ...(options.purpose.kind === "workflow-agent" ? { promptPrefixHold: workflowPromptPrefixHold } : {}),
     afterToolCall: createExecutionNotesHook(),
     instruction: input.instruction,
-    ...(runtimeSurfaces.streamingEditValidation ? { streamingEditValidation: runtimeSurfaces.streamingEditValidation } : {}),
+    ...(runtimeSurfaces.streamingEditValidation ? { streamingEditValidation: executionEnvironmentOf(runtimeSurfaces).streamingEditValidation(runtimeSurfaces.streamingEditValidation) } : {}),
     projectRoot: options.projectRoot,
     userDataRoot: options.userDataRoot,
     protectedTraversalRoots,

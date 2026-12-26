@@ -13,6 +13,7 @@ import type { AskUserController } from "./sessions/ask-user-controller.js";
 import type { HandoffToolSchema } from "./sessions/handoff-tool-schema.js";
 import type { RecallPort } from "../../../protocol/transcript/conversation-recall.js"
 import type { BackgroundWorkRegistry } from "../../session/control/background-work/background-work.js";
+import type { ExecutionEnvironment } from "./environment/execution-environment.js";
 import type { ForegroundBashHoldController } from "../../session/control/background-work/foreground-bash-hold.js";
 import type { ShellRuntimeClient } from "./bash/execution/shell-runtime-types.js";
 import type { ExternalSkillChildGrant } from "./definitions/skill.js";
@@ -56,6 +57,8 @@ export interface KernelToolDeps {
   readonly backgroundTasks?: BackgroundWorkRegistry;
   /** The session's shell runtime, which runs every shell tool command as managed work of `backgroundTasks`. */
   readonly shell?: ShellRuntimeClient;
+  /** What the agent works in, which runs its workspace tools. Absent means the project's computer. */
+  readonly executionEnvironment?: ExecutionEnvironment;
   /** Session-scoped authority for foreground commands transferred to managed work. */
   readonly foregroundBashHold?: ForegroundBashHoldController;
   /** Captured cap for a foreground Bash call before managed transfer. */

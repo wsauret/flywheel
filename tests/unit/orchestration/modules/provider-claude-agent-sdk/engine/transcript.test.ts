@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync,
 import { basename, dirname, join } from "node:path";
 import { temporaryDirectories } from "../../../../../helpers/directories.js";
 import type { CliMessage, PlacedReminder } from "../../../../../../src/orchestration/modules/provider-claude-agent-sdk/cli-view.js";
-import { canonicalShell } from "../../../../../../src/orchestration/agent-runtime/llm/history/runtime-reminders.js";
+import { canonicalShell, environmentFacts } from "../../../../../../src/orchestration/agent-runtime/llm/history/runtime-reminders.js";
 import { acquireLockSync } from "../../../../../../src/infra/process/locks/ownership-file-lock.js";
 import { classifyProviderFailure, isFailoverFailure } from "../../../../../../src/orchestration/agent-runtime/llm/stream/provider-failure.js";
 import { processHolders } from "../../../../../../src/infra/process/process-holder.js";
@@ -102,6 +102,19 @@ describe("the rotation transcript", () => {
     const shells = transcriptRows({ sessionId: SESSION, model: "claude-sonnet-5-5", history: [HISTORY[0]!], reminders: [{ message: 0, reminder: unshelled }] }, clock())
       .flatMap((written) => (written.type === "attachment" && written.attachment.type === "environment" ? [written.attachment.snapshot.shell] : []));
     expect(shells).toEqual([canonicalShell()]);
+  });
+
+  test("states the engine's own computer for the facts of another one, which the engine would otherwise state again, with the agent's directory", () => {
+    const elsewhere: PlacedReminder["reminder"] = { kind: "environment", workingDirectory: "/work/a", isWorktree: false, isGitRepo: true, platform: "plan9", shell: "rc", osVersion: "Plan 9 4", remote: true };
+    const { platform, osVersion } = environmentFacts("/work/a");
+    const snapshots = (shell?: string) => transcriptRows({
+      sessionId: SESSION, model: "claude-sonnet-5-5", history: [HISTORY[0]!, HISTORY[3]!, { role: "user", content: [{ type: "text", text: "U3" }] }],
+      reminders: [{ message: 0, reminder: elsewhere }, { message: 2, reminder: { kind: "environment-update", workingDirectory: "/work/b" } }],
+      ...(shell === undefined ? {} : { shell }),
+    }, clock()).flatMap((written) => (written.type === "attachment" && written.attachment.type === "environment" ? [written.attachment.snapshot] : []));
+    const home = (workingDirectory: string, shell: string) => ({ workingDirectory, isWorktree: false, isGitRepo: true, additionalWorkingDirectories: [], platform, shell, osVersion });
+    expect(snapshots()).toEqual([home("/work/a", canonicalShell()), home("/work/b", canonicalShell())]);
+    expect(snapshots("PowerShell")).toEqual([home("/work/a", "PowerShell"), home("/work/b", "PowerShell")]);
   });
 
   test("writes a thinking-only answer with one orphan carrier block that the CLI keeps at load and removes before the wire", () => {

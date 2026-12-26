@@ -34,6 +34,7 @@ import type { AuthProviderStatus } from "../../protocol/auth/auth-status-protoco
 import type { CodeNamespace, DefinitionContribution, DefinitionReconciliationInput, ToolDeclaration, ModuleChildSessionHistory, ModuleDefinitionReconciliation, ModuleMaintenanceInput, ManagedPackageWrites, MemoryContribution, ModuleChatObserver, ModuleChatObserverContext, ModuleSessionHistory, ModuleSessionAdmission, ModuleSessionDeletion, ModuleChildSession, QuestionDecisionContribution, SessionHistoryRecoveryInput, SkillChildGrantContribution, WorkspaceMigration, ModuleRuntimeInvocationTool } from "./module-seams.js"
 import type { ModuleRetainedDiagnostics } from "./module-diagnostics.js"
 import type { ModuleAgentTasks } from "./module-agent-tasks.js"
+import type { ModuleExecutionEnvironments } from "./module-execution-environments.js"
 import type { ToolExecutionGate } from "../agent-runtime/tools/dispatch/tool-dispatch.js"
 import type { CapabilityCheck } from "../../infra/definitions/capability-text.js"
 import { KERNEL_PROMPT_SECTIONS, type PromptSection } from "../../protocol/settings/prompt-sections.js"
@@ -380,6 +381,7 @@ interface FirstPartyContributionMap {
   readonly workflowRuns: import("./module-seams.js").ModuleWorkflowRuns
   readonly accountServices: AccountModuleServiceContribution
   readonly agentTasks: ModuleAgentTasks
+  readonly executionEnvironments: ModuleExecutionEnvironments
   readonly providers:
     { readonly definition: AccessProviderDefinition; readonly createClient: import("../agent-runtime/llm/routing/client-factory.js").AccessProviderFactory; readonly imageRoute?: import("../agent-runtime/llm/routing/image-route.js").ImageRoute; readonly usageReader?: SubscriptionUsageReader; readonly resetConsumer?: import("../../infra/providers/llm/usage/subscription-usage.js").SubscriptionUsageResetConsumer; readonly affordability?: import("../agent-runtime/llm/routing/provider-affordability.js").ProviderAffordabilityFactory; readonly allowance?: import("../agent-runtime/llm/routing/provider-availability-types.js").ProviderAllowanceFactory }
   readonly tools: { readonly kind: "tool"; readonly name: string; readonly declaration: ToolDeclaration<string>; readonly associatedPromptRosterIds?: readonly PromptRosterContribution["definition"][] }

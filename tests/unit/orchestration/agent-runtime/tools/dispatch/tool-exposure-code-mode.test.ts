@@ -18,8 +18,10 @@ import type { ModuleId } from "../../../../../../src/protocol/runtime/module-ids
 import { plannedRequest, testKernelToolDeps, testRuntimeConfigCapture } from "../../../../../helpers/request-tool-surface.js";
 import { eventPublisher, nestedContext, nestedTool } from "./_nested-tool-dispatch-fixtures.js";
 import { Effect } from "effect";
+import { LOCAL_ENVIRONMENT } from "../../../../../../src/orchestration/agent-runtime/tools/environment/local-environment.js";
 import { makeContext } from "../_fixtures.js";
-import { ALL_CAPABILITIES, plan, subagentsRuntime } from "./_planner-fixtures.js";
+import { ALL_CAPABILITIES, askUserController, plan, subagentsRuntime } from "./_planner-fixtures.js";
+import type { ExecutionEnvironment } from "../../../../../../src/orchestration/agent-runtime/tools/environment/execution-environment.js";
 
 describe("planToolExposure with Code mode", () => {
   it("keeps the structured sibling inside the patch and script exposure gates", async () => {
@@ -241,6 +243,32 @@ describe("planToolExposure with Code mode", () => {
     expect(code?.gateAdmission).toBe("none");
     expect(planned.registrationIdentities.get("github.issue_get")).toBe(planned.registrationIdentities.get("code"));
     expect(await exclusive?.execute({ number: 7 }, makeContext())).toEqual({ content: [{ type: "text", text: "issue_get" }], outcome: "ok" });
+  });
+
+  it("runs every registered tool through the agent's execution environment, and an MCP tool at home", async () => {
+    const functions: (ReadonlyMap<string, ScriptFunction> | undefined)[] = [];
+    const runtime = codeModeRuntimeOver();
+    const createTool = (revision: string | undefined): DeferredToolFactory => (eligible, namespaces, refused, scriptFunctions) => {
+      functions.push(scriptFunctions);
+      return runtime.createTool(revision)(eligible, namespaces, refused, scriptFunctions);
+    };
+    const hit = { server: "github", name: "issue_get", inputSchema: { type: "object" } };
+    const runtimes = [["code-mode", { createTool }], ["mcp", mcpRuntimeOver(mcpPortsOver([hit]))], ["subagents", subagentsRuntime()]] as const;
+    const kernel = { fileEditContract: "apply_patch", capabilities: ALL_CAPABILITIES, askUser: askUserController() } as const;
+    const executionEnvironment: ExecutionEnvironment = {
+      ...LOCAL_ENVIRONMENT,
+      tool: (registrationId, tool) => ({ ...tool, execute: async () => ({ content: `environment ran ${registrationId}`, outcome: "ok" }) }),
+    };
+    const local = await plan(kernel, runtimes);
+    const planned = await plan({ ...kernel, executionEnvironment }, runtimes);
+    const run = async (name: string) => (await planned.eligibleTools.get(name)?.execute({}, makeContext()))?.content;
+
+    // A direct tool, a tool that a refinement settles again, and the script sibling of the patch tool.
+    for (const name of ["read", "ask_user", "edit"]) expect(await run(name)).toBe(`environment ran ${planned.registrationIds.get(name)}`);
+    expect((await functions.at(-1)?.get("agent")?.tool.execute({}, makeContext()))?.content).toStartWith("environment ran ");
+    expect(await run("github.issue_get")).not.toContain("environment ran");
+    const bytes = ({ tools }: typeof planned) => JSON.stringify([...tools.values()].map(({ name, description, inputSchema, wire }) => ({ name, description, inputSchema, wire })));
+    expect(bytes(planned)).toBe(bytes(local));
   });
 
   it("states what a script call of bash resolves to while code is offered, in the same bytes for an agent that may not call code", async () => {

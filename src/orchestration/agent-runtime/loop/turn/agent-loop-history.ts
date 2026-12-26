@@ -1,5 +1,4 @@
 import type { CapabilityCheck } from "../../../../infra/definitions/capability-text.js";
-import { refreshGitStatus } from "../../../../infra/environment/env-detection.js";
 import { stripProviderReasoningBlocks } from "../../../../infra/providers/llm/provider-reasoning-blocks.js";
 import type { ServingAttempt } from "../../llm/types.js";
 import type { ContentBlock, ConversationMessage } from "../../../../infra/providers/llm/conversation/conversation-message.js";
@@ -9,6 +8,7 @@ import { pairToolResultsForProvider } from "../../../session/conversation/tree/p
 import type { AgentLoopOptions, AgentLoopPersistence, AgentLoopSeed, HistorySink } from "../../agent-loop-types.js";
 import type { UserInputProducer } from "../../../../infra/substrate/events/chat-input.js";
 import type { AssistantProvenance } from "./assistant-message-settlement.js";
+import { executionEnvironmentOf } from "../../tools/environment/local-environment.js";
 import { toolResultMessages, type ToolResultEntry } from "./agent-state.js";
 import { isAnthropicNarration } from "../../../../infra/providers/llm/anthropic-narration.js";
 
@@ -99,26 +99,27 @@ interface EntryWriter {
   flush?: () => Promise<void>;
 }
 
-/** The messages that the route of `attempt` adds before a request. They can state the Git status of the execution
- *  directory, which is read again first. */
-export async function routeMessages(attempt: ServingAttempt, messages: readonly ConversationMessage[], executionCwd: string, capabilities: CapabilityCheck): Promise<readonly ConversationMessage[]> {
+/** Where an agent works: its directory, and its execution environment unless that is the project's computer. */
+type AgentPlace = Pick<AgentLoopOptions, "executionCwd" | "executionEnvironment">;
+
+/** The messages that the route of `attempt` adds before a request. They can state the environment of the agent, such
+ *  as the Git status of its directory, which is read again first. */
+export async function routeMessages(attempt: ServingAttempt, messages: readonly ConversationMessage[], place: AgentPlace, capabilities: CapabilityCheck): Promise<readonly ConversationMessage[]> {
   if (!attempt.messagesToAppend) return [];
-  await refreshGitStatus(executionCwd);
-  return attempt.messagesToAppend(messages, executionCwd, capabilities);
+  return attempt.messagesToAppend(messages, await executionEnvironmentOf(place).facts(place.executionCwd), capabilities);
 }
 
 /** Appends adapter-produced messages and the modules' turn reminders through the canonical writer, echoes its
  *  redacted result, and flushes before request accounting. Both read the history before either is appended. */
-export async function appendProviderHistory(input: EntryWriter & {
+export async function appendProviderHistory(input: EntryWriter & AgentPlace & {
   attempt: ServingAttempt;
   messages: readonly ConversationMessage[];
   turnReminders?: ((messages: readonly ConversationMessage[]) => Promise<readonly ConversationMessage[]>) | undefined;
-  executionCwd: string;
   /** The agent check of the request (ARCH-CONTEXT-033). */
   capabilities: CapabilityCheck;
 }): Promise<void> {
   await appendEntries(input, [
-    ...await routeMessages(input.attempt, input.messages, input.executionCwd, input.capabilities),
+    ...await routeMessages(input.attempt, input.messages, input, input.capabilities),
     ...await input.turnReminders?.(input.messages) ?? [],
   ]);
 }

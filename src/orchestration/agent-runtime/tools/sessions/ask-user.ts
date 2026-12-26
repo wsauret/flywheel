@@ -4,7 +4,7 @@ import { isRecord } from "../../../../infra/guards/record.js";
 import { stageSessionContentBatches } from "../../../../infra/substrate/session-content.js";
 import { planStoredAttachment } from "../../../../infra/substrate/stored-images.js";
 import type { SessionFactWriter } from "../../../session/persistence/session-fact-writer.js";
-import { resolveForwardedImages, shownImageSchema } from "../read/forwarded-images.js";
+import { resolveForwardedImages, shownImageSchema } from "../environment/forwarded-images.js";
 import { imageDimensions } from "../read/image-resize.js";
 import type { AskUserController, AskUserResult } from "./ask-user-controller.js";
 import type { AgentInputDecision, AgentInputQuestion, QuestionImageReference } from "../../../session/agent-input/agent-input-facts.js";

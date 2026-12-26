@@ -6,6 +6,7 @@ import type { SubscriptionUsageReader } from "../../infra/providers/llm/usage/su
 import { composeModules } from "../../infra/definitions/module-descriptor.js"
 import type { AuthProviderStatus } from "../../protocol/auth/auth-status-protocol-types.js"
 import { EMPTY_MODULE_IDS, MODULE_IDS } from "../../protocol/runtime/module-ids.js"
+import { executionEnvironmentsFromComposition } from "./module-execution-environments.js"
 import { credentialSlotClassifier, installedCredentialProviderModules, installedCustomProviderModules, installedModules, validateModuleFactPrefixes, type FirstPartyModule, type FirstPartyModuleComposition, type ModuleId } from "./module-catalog.js"
 
 // The compositions of the installed catalog and the credential vocabulary
@@ -78,6 +79,7 @@ function composeFirstPartyModulesUncached(
   // config section's presence is their enablement.
   const composition = composeModules([...modules, ...installedCustomProviderModules()], { disabledModuleIds, warnWhenEmpty: ["providers"] })
   credentialSlotClassifier(composition)
+  executionEnvironmentsFromComposition(composition)
   return composition.contributions.some((contribution) => contribution.domain === "tools")
     ? composition
     : { ...composition, warnings: [...composition.warnings, "No tools contributions are enabled"].sort() }

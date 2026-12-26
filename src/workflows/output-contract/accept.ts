@@ -1,4 +1,3 @@
-import { realpath } from "node:fs/promises";
 import path from "node:path";
 import { Result, Schema, SchemaIssue } from "effect";
 import { errorMessage } from "../../infra/diagnostics/error-message.js";
@@ -17,15 +16,21 @@ import type { OutputIssue } from "./paths.js";
 /** The largest output file the host reads in `submit: file` mode. */
 const MAX_OUTPUT_FILE_BYTES = 1_000_000;
 
-export interface OutputAcceptContext extends OutputCheckContext {
-  /** The submitting agent's own scratchpad directory, which its system prompt
-   *  names. A `submit: file` output must be a file inside it. */
-  readonly scratchDir?: string;
+/** The reads of the submitting agent's files that acceptance makes. */
+export interface OutputFiles extends Pick<OutputCheckContext, "pathExists"> {
+  /** The path with every symlink resolved. Rejects a path that does not resolve. */
+  readonly canonicalPath: (absolutePath: string) => Promise<string>;
   /** Whether a regular file exists at the path, through symlinks. */
   readonly fileExists: (absolutePath: string) => Promise<boolean>;
   /** Read a regular file as text. Rejects a file larger than `maxBytes` when
    *  the caller gives a bound. */
   readonly readText: (absolutePath: string, maxBytes?: number) => Promise<string>;
+}
+
+export interface OutputAcceptContext extends OutputCheckContext, OutputFiles {
+  /** The submitting agent's own scratchpad directory, which its system prompt
+   *  names. A `submit: file` output must be a file inside it. */
+  readonly scratchDir?: string;
 }
 
 /** `repairs` are the changes that citation resolution made to the
@@ -120,13 +125,13 @@ async function readOutputFile(submission: UnknownRecord, context: OutputAcceptCo
   if (!context.scratchDir) throw new SubmissionError("path: this agent has no scratchpad directory, so it cannot submit an output file");
   let canonical: string;
   try {
-    canonical = await realpath(candidate);
+    canonical = await context.canonicalPath(candidate);
   } catch (error) {
     throw new SubmissionError(`path: the output file cannot be resolved: ${errorMessage(error)}`);
   }
   // A file inside the scratchpad proves that the scratchpad exists, so a
   // scratchpad that does not resolve can only mean the file is outside it.
-  const root = await realpath(context.scratchDir).catch(() => undefined);
+  const root = await context.canonicalPath(context.scratchDir).catch(() => undefined);
   if (root === undefined || !canonical.startsWith(`${root}${path.sep}`)) throw new SubmissionError(`path: the output file must be inside your scratchpad directory ${context.scratchDir}`);
   if (!await context.fileExists(canonical)) throw new SubmissionError("path: the output file must be a regular file");
   let text: string;

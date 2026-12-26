@@ -154,6 +154,7 @@ export function requestKernel(run: KernelRunFacts, request: KernelRequestFacts):
     ...(run.background ? { backgroundTasks: run.background.tasks, shell: run.background.shell } : {}),
     ...(surfaces.foregroundBashHold ? { foregroundBashHold: surfaces.foregroundBashHold } : {}),
     ...(request.runtimeConfig.foregroundBashHoldSeconds !== undefined ? { foregroundBashHoldSeconds: request.runtimeConfig.foregroundBashHoldSeconds } : {}),
+    ...(surfaces.executionEnvironment ? { executionEnvironment: surfaces.executionEnvironment } : {}),
     persistentProcesses: request.runtimeConfig.allowPersistentProcesses,
     shellWriteGuard: request.shellWriteGuard,
     ...(surfaces.enforcedShellWriteGuard ? { enforcedShellWriteGuard: surfaces.enforcedShellWriteGuard } : {}),

@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
 import { startsAgents, type CapabilityCheck } from "../../../../infra/definitions/capability-text.js";
-import { canonicalDirectory, resolveExecutionDirectoryInput } from "../../../../infra/platform/files/directory-authorities.js";
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js";
 import { Log } from "../../../../infra/diagnostics/log.js";
+import { executionEnvironmentOf } from "../environment/local-environment.js";
 import type { AdvertisedTool, RuntimeTool, ToolResult } from "../types.js";
 
 const CHANGE_DIRECTORY_TOOL_NAME = "change_directory";
@@ -56,7 +56,7 @@ export const createChangeDirectoryTool = (has: CapabilityCheck): RuntimeTool => 
     if (requested.length === 0) return refuse("invalid-target", context.sessionId, "Give the directory to move to in `path`.");
     let target: string;
     try {
-      target = canonicalDirectory(resolveExecutionDirectoryInput(context.executionCwd, requested), "target directory");
+      target = await executionEnvironmentOf(context).directory(context.executionCwd, requested, "target directory");
     } catch (error) {
       return refuse("invalid-target", context.sessionId, `${errorMessage(error)}. The directory stays ${context.executionCwd}.`);
     }

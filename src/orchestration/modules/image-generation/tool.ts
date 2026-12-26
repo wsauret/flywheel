@@ -16,7 +16,7 @@ import { publishToolFileEdits } from "../../agent-runtime/tools/edit/file-edit-t
 import { FileEditRefusal } from "../../agent-runtime/tools/file-edits/file-edit-operation.js"
 import { RetainedFileEditAuthority } from "../../agent-runtime/tools/file-edits/retained-file-edit-host.js"
 import { inputPath, prepareTargetPathInput, toolPathOf } from "../../agent-runtime/tools/files/tool-paths.js"
-import { resolveForwardedImages } from "../../agent-runtime/tools/read/forwarded-images.js"
+import { resolveForwardedImages } from "../../agent-runtime/tools/environment/forwarded-images.js"
 import { resizeImageWithin } from "../../agent-runtime/tools/read/image-resize.js"
 import { MAX_FINALIZED_IMAGE_BYTES } from "../../agent-runtime/tools/results/truncation.js"
 import type { AdvertisedTool, RuntimeTool, ToolContext, ToolResult } from "../../agent-runtime/tools/types.js"

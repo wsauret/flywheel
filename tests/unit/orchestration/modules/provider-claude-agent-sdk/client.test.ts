@@ -6,7 +6,7 @@ import { answers, init, launchFakeQuery, rateLimitReport, settle, turnDone, unti
 import { localDateZone } from "../../../../../src/infra/environment/env-detection.js";
 import type { LauncherScope } from "../../../../../src/infra/process-supervisor.js";
 import { providerModelInfo } from "../../../../../src/infra/providers/llm/catalog/provider-model-info.js";
-import { createClaudeReminders } from "../../../../../src/orchestration/agent-runtime/llm/history/runtime-reminders.js";
+import { environmentFacts, createClaudeReminders } from "../../../../../src/orchestration/agent-runtime/llm/history/runtime-reminders.js";
 import type { AccessProviderBuild } from "../../../../../src/orchestration/agent-runtime/llm/routing/client-factory.js";
 import type { ConversationMessage } from "../../../../../src/infra/providers/llm/conversation/conversation-message.js";
 import { processUsageReadings } from "../../../../../src/orchestration/modules/provider-claude-agent-sdk/account-usage.js";
@@ -145,7 +145,7 @@ describe("the Agent SDK bridge client", () => {
     // Both sides read the local date, so a fixed clock keeps them on one day.
     setSystemTime(new Date("2026-10-07T12:00:00"));
     try {
-      expect(staged.attempt.messagesToAppend?.(history, "/scratch/project", SHELL_CAPABILITIES)).toEqual(createClaudeReminders(MODEL, 1_000_000)(history, "/scratch/project", SHELL_CAPABILITIES));
+      expect(staged.attempt.messagesToAppend?.(history, environmentFacts("/scratch/project"), SHELL_CAPABILITIES)).toEqual(createClaudeReminders(MODEL, 1_000_000)(history, environmentFacts("/scratch/project"), SHELL_CAPABILITIES));
     } finally {
       setSystemTime();
     }

@@ -26,6 +26,7 @@ import type { SkillDefinition } from "../../../workflows/skills/skill-schema.js"
 import { type FirstPartyModule, type FirstPartyModuleComposition, disabledAgentTypes, installedModules } from "../../module-contract/module-catalog.js";
 import { createToolRegistry } from "../tools/dispatch/tool-catalog.js";
 import { skillLoadedFact } from "../../../workflows/skills/skill-facts.js";
+import { executionEnvironmentOf } from "../tools/environment/local-environment.js";
 import { selectedToolNames } from "../tools/dispatch/tool-dispatch.js";
 import { callerToolGrant, planToolExposure, type ToolGrant } from "../tools/dispatch/tool-exposure-planner.js";
 import { deriveChildRuntimeSurfaces, learningReviewToolNames, toolRegistryFromComposition } from "../tools/dispatch/tool-registry.js";
@@ -103,7 +104,7 @@ export type RequestInputsUse =
  *  A send's loop reads them (`AgentLoopOptions`), and so does a pre-start (`prepareRequest`). */
 export type RequestInputs = Pick<AgentLoopOptions,
   | "client" | "initialPlannedAttempt" | "initialInteractionProfile" | "tools" | "systemPrompt" | "turnReminders" | "hostMessages" | "onContextReset"
-  | "initialRequestContext" | "executionCwd" | "currentExecutionCwd" | "seed" | "persistence" | "reasoningEffort"
+  | "initialRequestContext" | "executionCwd" | "currentExecutionCwd" | "executionEnvironment" | "seed" | "persistence" | "reasoningEffort"
   | "providerOptions" | "speed" | "cacheRetention" | "providerSessionKey" | "promptCacheKey" | "sessionId" | "conversationId"
   | "sessionEventStore" | "sessionEventReader" | "artifactScopeId">;
 
@@ -544,7 +545,8 @@ export async function openRequestInputs(input: RequestInputsSource, use: Request
   // Resolve independent prompt inputs before capturing the first request's
   // immutable auth, quota, and consent evidence. A pre-start reads the
   // environment only once it builds the rest of its request.
-  const readEnvSnapshot = () => options.resolveEnvSnapshot?.({ projectRoot: options.projectRoot, executionCwd: liveExecutionCwd(options) });
+  const { resolveEnvSnapshot } = options;
+  const readEnvSnapshot = () => resolveEnvSnapshot && executionEnvironmentOf(runtimeSurfaces).snapshot({ projectRoot: options.projectRoot, executionCwd: liveExecutionCwd(options) }, resolveEnvSnapshot);
   const [sendEnvSnapshot, runtimeIdentity] = await Promise.all([
     use.kind === "send" ? readEnvSnapshot() : undefined,
     runtimeIdentityOf(options, sessionId),
@@ -754,6 +756,7 @@ export async function openRequestInputs(input: RequestInputsSource, use: Request
           ...(initialRequestContext !== undefined ? { initialRequestContext } : {}),
           executionCwd: options.executionCwd,
           ...(options.currentExecutionCwd ? { currentExecutionCwd: options.currentExecutionCwd } : {}),
+          ...(runtimeSurfaces.executionEnvironment ? { executionEnvironment: runtimeSurfaces.executionEnvironment } : {}),
           seed,
           persistence,
           reasoningEffort: async () => mapEffort(typeof options.effort === "function" ? await options.effort() : options.effort),

@@ -12,7 +12,7 @@ interface HandoffContent {
   [key: string]: unknown;
 }
 
-interface EngineHandoffContext extends Pick<ToolContext, "spawnOwned" | "openToolState"> {
+interface EngineHandoffContext extends Pick<ToolContext, "spawnOwned" | "openToolState" | "executionEnvironment"> {
   executionCwd: string;
   /** The agent's scratchpad, the only place a `submit: file` output may be. */
   scratchDir?: string;
@@ -247,6 +247,7 @@ export function createHandoffToolCore<Context extends EngineHandoffContext>(
         const readCommandEvidence = handoff.readCommandEvidence ? readOnce(handoff.readCommandEvidence) : undefined;
         const accepted = await schema.accept(input, {
           executionCwd: context.executionCwd,
+          ...(context.executionEnvironment ? { executionEnvironment: context.executionEnvironment } : {}),
           ...(context.spawnOwned ? { spawnOwned: context.spawnOwned } : {}),
           ...(context.signal ? { signal: context.signal } : {}),
           ...(context.scratchDir ? { scratchDir: context.scratchDir } : {}),

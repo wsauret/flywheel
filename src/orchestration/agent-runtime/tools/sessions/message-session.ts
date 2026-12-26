@@ -7,7 +7,7 @@ import { currentBranchNewestFirst, type CommittedTree } from "../../../session/c
 import { personWordsSince } from "../../../session/history/person-words.js";
 import type { AdvertisedTool, RuntimeTool, ToolResult } from "../types.js";
 import { parseWorkflowTargets } from "./workflow-targets.js";
-import { forwardImagesGuideline, forwardedImagesSchema, resolveForwardedImages } from "../read/forwarded-images.js";
+import { forwardImagesGuideline, forwardedImagesSchema, resolveForwardedImages } from "../environment/forwarded-images.js";
 
 /** The sending call of the last message that the sender read from
  *  `recipient`, which marks the current exchange between the two. */

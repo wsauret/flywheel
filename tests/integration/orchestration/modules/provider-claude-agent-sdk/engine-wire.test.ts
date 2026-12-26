@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { Effect } from "effect";
 import { providerModelInfo } from "../../../../../src/infra/providers/llm/catalog/provider-model-info.js";
 import { prepareAnthropicRequest } from "../../../../../src/orchestration/agent-runtime/llm/adapters/anthropic/anthropic.js";
-import { createClaudeReminders } from "../../../../../src/orchestration/agent-runtime/llm/history/runtime-reminders.js";
+import { environmentFacts, createClaudeReminders } from "../../../../../src/orchestration/agent-runtime/llm/history/runtime-reminders.js";
 import type { StreamOptions } from "../../../../../src/orchestration/agent-runtime/llm/types.js";
 import type { ConversationMessage } from "../../../../../src/infra/providers/llm/conversation/conversation-message.js";
 import { createLauncherScope, createProcessSupervisor, guardianCommand } from "../../../../../src/infra/process-supervisor.js";
@@ -196,7 +196,7 @@ describe("the bundled Claude engine on a fake host", () => {
         ? { blocks: [{ text: "done" }] } : { blocks: [{ tool: "read", input: { path: "note.txt" } }] }, async ({ host, open, projectRoot }) => {
         const chat = await open();
         const base = { tools: [READ_TOOL], systemPrompt: SYSTEM, reasoningEffort: "medium" } as const;
-        let history: ConversationMessage[] = [U1, ...reminders([U1], projectRoot, SHELL_CAPABILITIES)];
+        let history: ConversationMessage[] = [U1, ...reminders([U1], environmentFacts(projectRoot), SHELL_CAPABILITIES)];
         const first = await chat.stream({ ...base, messages: history });
         // An error result cannot pass through the parked handler, and a result with text beside it cannot either.
         history = [...history, assistantMessage(first), { kind: "toolResult", toolUseId: streamedToolCalls(first)[0]?.id ?? "", content: [{ type: "text", text: "no such file" }], isError: true }];

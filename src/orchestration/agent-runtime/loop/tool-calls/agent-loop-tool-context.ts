@@ -51,6 +51,7 @@ export function createAgentLoopToolContext(input: AgentLoopToolContextInput): Ag
       : undefined,
     // Read at each call, so a move of the chat reaches the calls of its next message (ARCH-DIRECTORIES-027).
     get executionCwd() { return liveExecutionCwd(options) },
+    executionEnvironment: options.executionEnvironment,
     readLedger: new FileReadLedger(),
     projectRoot: options.projectRoot,
     userDataRoot: options.userDataRoot,

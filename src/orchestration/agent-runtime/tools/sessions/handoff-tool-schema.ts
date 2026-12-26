@@ -6,11 +6,11 @@ import { resolveQuotes, type ReadCommandEvidence, type ReadToolResults } from ".
 import { withoutEmptyOptionals } from "../../../../workflows/output-contract/leniency.js";
 import type { OutputIssue } from "../../../../workflows/output-contract/paths.js";
 import { coerceToolInput } from "../input/coerce-input.js";
-import { createOutputAcceptContext } from "./output-accept-context.js";
+import { executionEnvironmentOf } from "../environment/local-environment.js";
 import type { ToolContext } from "../types.js";
 
 /** What one handoff call can reach when it accepts a submission. */
-interface HandoffAcceptContext extends Pick<ToolContext, "spawnOwned" | "signal"> {
+interface HandoffAcceptContext extends Pick<ToolContext, "spawnOwned" | "signal" | "executionEnvironment"> {
   readonly executionCwd: string;
   readonly readCommandEvidence?: ReadCommandEvidence;
   readonly readToolResults?: ReadToolResults;
@@ -100,8 +100,9 @@ export function handoffToolSchemaFromOutput(output: CompiledOutput): HandoffTool
   return {
     input: output.toolInput,
     async accept(submission, context) {
-      const accepted = await acceptAgentOutput(output, submission, createOutputAcceptContext(context.executionCwd, context.scratchDir, context.readCommandEvidence, context.readToolResults));
-      return accepted.ok || accepted.payload === undefined ? accepted : { ...accepted, payload: await deliverablePayload(output, accepted.payload, context.readToolResults) };
+      const { executionCwd, scratchDir, readCommandEvidence, readToolResults } = context;
+      const accepted = await acceptAgentOutput(output, submission, { ...executionEnvironmentOf(context).files, executionCwd, scratchDir, readCommandEvidence, readToolResults });
+      return accepted.ok || accepted.payload === undefined ? accepted : { ...accepted, payload: await deliverablePayload(output, accepted.payload, readToolResults) };
     },
   };
 }

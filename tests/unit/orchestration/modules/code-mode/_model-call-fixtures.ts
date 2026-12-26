@@ -13,6 +13,7 @@ import { FUNCTION_TOOL_PRESENTATION, type LLMClient, type ProviderStreamEvent, t
 import { renderSystemPrompt } from "../../../../../src/orchestration/agent-runtime/llm/system-prompt-tiers.js"
 import { reconstructProviderRequestPrompt } from "../../../../../src/orchestration/agent-runtime/loop/provider-request-audit-reconstruction.js"
 import { runAgentTurn } from "../../../../../src/orchestration/agent-runtime/runner/turn-host/agent-turn.js"
+import type { ExecutionEnvironment } from "../../../../../src/orchestration/agent-runtime/tools/environment/execution-environment.js"
 import { failureTerminal, type AgentOptions } from "../../../../../src/orchestration/agent-runtime/types.js"
 import type { CodeModeService } from "../../../../../src/orchestration/modules/code-mode/service.js"
 import type { ResolvedRoles } from "../../../../../src/orchestration/config/roles.js"
@@ -55,8 +56,8 @@ interface SentRequest {
  *  its backoff, usage settlement and store, over a fake model. `reply` answers each request that an `llm()` call sends. */
 export function modelCallHarnesses(service: () => CodeModeService) {
   const temporaryDirectory = temporaryDirectories()
-  /** Without `offersCallModel`, no provider offers the model of the calls. */
-  return (reply: (request: SentRequest, signal: AbortSignal | undefined) => Reply | Promise<Reply>, { offersCallModel = true } = {}) => {
+  /** Without `offersCallModel`, no provider offers the model of the calls. `executionEnvironment` is what the calling agent works in. */
+  return (reply: (request: SentRequest, signal: AbortSignal | undefined) => Reply | Promise<Reply>, { offersCallModel = true, executionEnvironment }: { readonly offersCallModel?: boolean; readonly executionEnvironment?: ExecutionEnvironment } = {}) => {
     const store = createSqliteEventStore(join(temporaryDirectory("flywheel-model-call-"), "flywheel.sqlite"))
     const reader = asAsyncEventReadSurface(store)
     const writer = createSessionFactWriter({ sessionId: SESSION, writer: asAsyncEventWriter(store) })
@@ -118,6 +119,7 @@ export function modelCallHarnesses(service: () => CodeModeService) {
       captureProviderConnection: capture,
       ...(budget === undefined ? {} : { maxLLMCalls: budget }),
       runtimeSurfaces: {
+        ...(executionEnvironment ? { executionEnvironment } : {}),
         moduleServices: composeModuleServices([["code-mode", service()]]),
         sessions: { ...unusedSessionMessaging(), identity: async () => ({ sessionId: SESSION, conversationId: SESSION, kind: budget === undefined ? "chat" : "subagent", rootSessionId: ROOT }), observeRun: async () => ({ yielded: async () => {}, changed: async () => {}, resumed() {} }) },
         ...(budget === undefined ? {} : { handoff: { onContent: () => {}, schema: { input: { type: "object", properties: { summary: { type: "string" } }, required: ["summary"] } } } }),

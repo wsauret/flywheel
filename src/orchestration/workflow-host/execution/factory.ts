@@ -36,6 +36,7 @@ import { resolveSessionRoles } from "../../agent-runtime/request/roles/session-r
 import { disabledAgentTypes, workflowRunReader } from "../../module-contract/module-catalog.js"
 import { definitionAvailabilityOf } from "../../config/policy/definition-availability.js"
 import { createConversationTreeWriterController } from "../../chat/tree-writer.js"
+import { executionEnvironmentsFromComposition } from "../../module-contract/module-execution-environments.js"
 import type { AttachChildSessionProjection } from "../../module-contract/module-seams.js"
 import type { WorkflowDefinition } from "../../../workflows/schema/workflow-schema.js"
 import { readWorkflowUsage } from "../member-totals.js"
@@ -205,6 +206,8 @@ export function createWorkflowHost(input: CreateWorkflowHostInput): CreateWorkfl
       ...(sessionMessaging ? { sessionMessaging } : {}),
       ...(deps.capabilityAccess ? { capabilityAccess: deps.capabilityAccess } : {}),
       moduleSelection,
+      // A headless run works on the project's computer only.
+      ...(deps.headless ? {} : { executionEnvironments: executionEnvironmentsFromComposition(moduleSelection) }),
       ...(deps.commandHandover ? { commandHandover: deps.commandHandover } : {}),
       awaitModelAccessSettled: deps.awaitModelAccessSettled,
     })

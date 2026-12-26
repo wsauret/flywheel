@@ -2,7 +2,7 @@ import { afterEach, expect, setSystemTime, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { localDate } from "../../../../../../src/infra/environment/env-detection.js";
-import { createClaudeReminders, createModelReminders } from "../../../../../../src/orchestration/agent-runtime/llm/history/runtime-reminders.js";
+import { environmentFacts, createClaudeReminders, createModelReminders } from "../../../../../../src/orchestration/agent-runtime/llm/history/runtime-reminders.js";
 import { parseRuntimeReminder } from "../../../../../../src/infra/providers/llm/runtime-reminder-format.js";
 import type { CapabilityCheck } from "../../../../../../src/infra/definitions/capability-text.js";
 import { promptCapabilities, SHELL_CAPABILITIES } from "../../../../../helpers/prompt-capabilities.js";
@@ -15,7 +15,7 @@ const temporaryDirectory = temporaryDirectories();
 /** The reminders of `model` for an agent with the capabilities that each call names, the shell by default. */
 function shellReminders(model: string, contextLimit: number) {
   const reminders = createClaudeReminders(model, contextLimit);
-  return (messages: readonly ConversationMessage[], cwd: string, has: CapabilityCheck = SHELL_CAPABILITIES) => reminders(messages, cwd, has);
+  return (messages: readonly ConversationMessage[], cwd: string, has: CapabilityCheck = SHELL_CAPABILITIES) => reminders(messages, environmentFacts(cwd), has);
 }
 const NO_SHELL = promptCapabilities([{ name: "read" }]);
 
@@ -131,6 +131,24 @@ test("a new local date, a new model, and a move of the chat reach the next reque
   expect(sonnet(history, "/other")).toEqual([]);
 });
 
+test("the facts of another computer say that they count for the agent's commands, also after a move, and local facts keep their text", () => {
+  const reminders = createClaudeReminders("claude-haiku-4-5", 200_000);
+  const start: ConversationMessage[] = [{ kind: "user", origin: "human", content: "Start." }];
+  const elsewhere = (cwd: string) => ({ ...environmentFacts(cwd), platform: "plan9", shell: "rc", osVersion: "Plan 9 4", remote: true } as const);
+  const [remote, ...rest] = reminders(start, elsewhere("/scratch"), SHELL_CAPABILITIES);
+  expect(parsed(remote)).toStrictEqual(elsewhere("/scratch"));
+  expect(remote?.content).toContain("\nFlywheel read these facts from the computer that runs your commands when this context started. They count for every command that you run.");
+
+  const [local] = reminders(start, environmentFacts("/scratch"), SHELL_CAPABILITIES);
+  expect(local?.content).toStartWith("<system-reminder>\n# Runtime environment\nFlywheel read these facts from the host when this context started. A later change notice replaces each fact that it names.\n - Platform: ");
+  expect(parsed(local)).toStrictEqual(environmentFacts("/scratch"));
+
+  const history: ConversationMessage[] = [...start, remote!, ...rest, { kind: "assistant", content: "Done." }, { kind: "user", origin: "human", content: "Next." }];
+  const moved = reminders(history, elsewhere("/other"), SHELL_CAPABILITIES);
+  expect(moved.map(({ content }) => content)).toEqual(["<system-reminder>\n# Runtime environment change\n - Working directory: /other\n - Previous working directory: /scratch\n</system-reminder>\n"]);
+  expect(reminders([...history, ...moved], elsewhere("/other"), SHELL_CAPABILITIES)).toEqual([]);
+});
+
 test("parsing reads back the facts of every reminder the producer writes", () => {
   setSystemTime(new Date(2026, 9, 7, 12));
   const cwd = "/scratch/a<b>&\n";
@@ -150,7 +168,7 @@ test("parsing reads back the facts of every reminder the producer writes", () =>
 
 test("a model the display table does not know is named by its own catalog facts, and a table entry wins over them", () => {
   const hi: ConversationMessage[] = [{ kind: "user", origin: "human", content: "Hi." }];
-  const modelOf = (reminders: ReturnType<typeof createClaudeReminders>) => parsed(reminders(hi, "/scratch", SHELL_CAPABILITIES)[1]);
+  const modelOf = (reminders: ReturnType<typeof createClaudeReminders>) => parsed(reminders(hi, environmentFacts("/scratch"), SHELL_CAPABILITIES)[1]);
   expect(modelOf(createClaudeReminders("claude-fable-5-3", 1_000_000, { name: "Claude Fable 5.3", knowledgeCutoff: "2026-06" }))).toEqual({
     kind: "model", modelId: "claude-fable-5-3[1m]", displayName: "Fable 5.3", knowledgeCutoff: "June 2026", contextWindow: 1_000_000,
     text: "The model that answers is Fable 5.3, with the model ID claude-fable-5-3[1m]. Its training data ends in June 2026. Its context window holds 1,000,000 tokens.",
@@ -166,7 +184,7 @@ test("a model the display table does not know is named by its own catalog facts,
 test("every other route states its own model with its catalog facts and window, a switch states the new model, and a Claude route keeps its own", () => {
   const history: ConversationMessage[] = [{ kind: "user", origin: "human", content: "Hi." }];
   const gpt = createModelReminders("gpt-6.1-sol", 400_000, { name: "GPT-6.1 Sol", knowledgeCutoff: "2025-09-30" });
-  const opening = gpt(history, "/scratch", SHELL_CAPABILITIES);
+  const opening = gpt(history, environmentFacts("/scratch"), SHELL_CAPABILITIES);
   expect(opening.map((message) => message.kind === "user" ? [parsed(message)?.kind, message.framing] : undefined))
     .toEqual([["environment", "reminder"], ["model", "model"], ["date", "reminder"]]);
   expect(parsed(opening[1])).toEqual({
@@ -174,13 +192,13 @@ test("every other route states its own model with its catalog facts and window, 
     text: "The model that answers is GPT-6.1 Sol, with the model ID gpt-6.1-sol. Its training data ends in September 2025. Its context window holds 400,000 tokens.",
   });
   history.push(...opening, { kind: "assistant", content: "Hello." }, { kind: "user", origin: "human", content: "Go on." });
-  expect(gpt(history, "/scratch", SHELL_CAPABILITIES)).toEqual([]);
+  expect(gpt(history, environmentFacts("/scratch"), SHELL_CAPABILITIES)).toEqual([]);
 
   // A catalog without a cutoff states none, and a model without a catalog name states its ID.
   const gemini = createModelReminders("gemini-3-pro", 1_048_576, { name: "Gemini 3 Pro" });
-  const switched = gemini(history, "/scratch", SHELL_CAPABILITIES);
+  const switched = gemini(history, environmentFacts("/scratch"), SHELL_CAPABILITIES);
   expect(switched).toEqual([{ kind: "user", origin: "system", framing: "model", content: "<system-reminder>\nThe model that answers is Gemini 3 Pro, with the model ID gemini-3-pro. Its context window holds 1,048,576 tokens.\n</system-reminder>\n" }]);
-  expect(parsed(createModelReminders("local-model", 32_000)([history[0]!], "/scratch", SHELL_CAPABILITIES)[1]))
+  expect(parsed(createModelReminders("local-model", 32_000)([history[0]!], environmentFacts("/scratch"), SHELL_CAPABILITIES)[1]))
     .toEqual({ kind: "model", modelId: "local-model", contextWindow: 32_000, text: "The model that answers has the model ID local-model. Its context window holds 32,000 tokens." });
   history.push(...switched);
 
@@ -189,21 +207,21 @@ test("every other route states its own model with its catalog facts and window, 
   const claude = haiku(history, "/scratch");
   expect(claude.map((message) => message.kind === "user" ? message.framing : undefined)).toEqual(["claude"]);
   history.push(...claude, { kind: "assistant", content: "Hi." }, { kind: "user", origin: "human", content: "Back." });
-  const gptAgain = gpt(history, "/scratch", SHELL_CAPABILITIES);
+  const gptAgain = gpt(history, environmentFacts("/scratch"), SHELL_CAPABILITIES);
   expect(gptAgain.map((message) => parsed(message)?.kind)).toEqual(["model"]);
   history.push(...gptAgain, { kind: "assistant", content: "Hi." }, { kind: "user", origin: "human", content: "Back again." });
   expect(haiku(history, "/scratch")).toEqual([]);
 
   // Another route that serves the same model ID with another window states the window that serves the request.
-  const narrow = createModelReminders("gpt-6.1-sol", 128_000, { name: "GPT-6.1 Sol", knowledgeCutoff: "2025-09-30" })(history, "/scratch", SHELL_CAPABILITIES);
+  const narrow = createModelReminders("gpt-6.1-sol", 128_000, { name: "GPT-6.1 Sol", knowledgeCutoff: "2025-09-30" })(history, environmentFacts("/scratch"), SHELL_CAPABILITIES);
   expect(narrow.map((message) => parsed(message))).toEqual([expect.objectContaining({ kind: "model", modelId: "gpt-6.1-sol", contextWindow: 128_000 })]);
   history.push(...narrow);
-  expect(gpt(history, "/scratch", SHELL_CAPABILITIES).map((message) => parsed(message))).toEqual([expect.objectContaining({ kind: "model", contextWindow: 400_000 })]);
+  expect(gpt(history, environmentFacts("/scratch"), SHELL_CAPABILITIES).map((message) => parsed(message))).toEqual([expect.objectContaining({ kind: "model", contextWindow: 400_000 })]);
 });
 
 test("a route that takes over a turn after another route's partial output states its own model, and only once", () => {
   const history: ConversationMessage[] = [{ kind: "user", origin: "human", content: "Work." }];
-  history.push(...createModelReminders("gpt-6.1-sol", 400_000)(history, "/scratch", SHELL_CAPABILITIES), { kind: "assistant", content: "Half of the", incomplete: true });
+  history.push(...createModelReminders("gpt-6.1-sol", 400_000)(history, environmentFacts("/scratch"), SHELL_CAPABILITIES), { kind: "assistant", content: "Half of the", incomplete: true });
   const haiku = shellReminders("claude-haiku-4-5", 200_000);
   const takeover = haiku(history, "/scratch");
   expect(takeover.map((message) => message.kind === "user" ? [parsed(message)?.kind, message.framing] : undefined)).toEqual([["model", "claude"]]);

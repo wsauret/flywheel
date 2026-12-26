@@ -6,7 +6,7 @@ import { toOpenAIResponsesRequestInput } from "../../../../../../src/orchestrati
 import { toAnthropicMessagesRequest } from "../../../../../../src/orchestration/agent-runtime/llm/conversions/anthropic-messages.js";
 import { toGoogleGenerativeAiRequest } from "../../../../../../src/orchestration/agent-runtime/llm/conversions/google-generative-ai.js";
 import { chatCompletionsTarget, toChatCompletionsMessages } from "../../../../../../src/orchestration/agent-runtime/llm/adapters/chat-completions/chat-completions-messages.js";
-import { createClaudeReminders, createModelReminders } from "../../../../../../src/orchestration/agent-runtime/llm/history/runtime-reminders.js";
+import { environmentFacts, createClaudeReminders, createModelReminders } from "../../../../../../src/orchestration/agent-runtime/llm/history/runtime-reminders.js";
 import { parseRuntimeReminder } from "../../../../../../src/infra/providers/llm/runtime-reminder-format.js";
 import { captureForkMessages } from "../../../../../../src/orchestration/agent-runtime/loop/turn/agent-loop-history.js";
 import { createHostedAgentEntries, DISPATCH_TEXT } from "../../../../../../src/orchestration/modules/provider-claude-agent-sdk/agent-host/engine-text.js";
@@ -30,7 +30,7 @@ function textResult(toolUseId: string, text: string, isError = false): Conversat
 describe("Claude framing", () => {
   const tier = "# Session identity\n\nYou are session one.";
   const brief: ConversationMessage = { kind: "user", origin: "human", content: "Do the work." };
-  const reminders = createClaudeReminders("claude-sonnet-5-5", 200_000)([brief], "/scratch", SHELL_CAPABILITIES);
+  const reminders = createClaudeReminders("claude-sonnet-5-5", 200_000)([brief], environmentFacts("/scratch"), SHELL_CAPABILITIES);
   const engine = createHostedAgentEntries(() => true)({ messages: [brief, ...reminders], systemPrompt: { stable: "Stable.", session: "", conversation: tier }, tools: [], reasoningEffort: "medium" });
   const notice: ConversationMessage = { kind: "user", origin: "system", runtimeNotice: true, content: "<subagent_notifications>child done</subagent_notifications>" };
   const toolNotice: ConversationMessage = { kind: "user", origin: "system", framing: "tool-notice", content: "## Tools\n\nThe tool `read` is available again." };
@@ -93,10 +93,10 @@ describe("Claude framing", () => {
     const gemini = { ...google, model: "gemini-3-pro" };
     const ownModel = (appended: readonly ConversationMessage[]) => text(appended.find((message) => reminderKind(message) === "model"));
     const conversation: ConversationMessage[] = [...history, { kind: "assistant", content: "Done.", ...anthropic, timestamp: 2 }, { kind: "user", origin: "human", content: "Switch." }];
-    const solReminders = staged.attempt.messagesToAppend?.(conversation, "/scratch", SHELL_CAPABILITIES) ?? [];
+    const solReminders = staged.attempt.messagesToAppend?.(conversation, environmentFacts("/scratch"), SHELL_CAPABILITIES) ?? [];
     conversation.push(...solReminders, { kind: "assistant", content: "Switched.", ...sol, timestamp: 3 }, { kind: "user", origin: "human", content: "Again." });
     // A failover to another provider states its own model in the same request.
-    const geminiReminders = createModelReminders(gemini.model, 1_048_576)(conversation, "/scratch", SHELL_CAPABILITIES);
+    const geminiReminders = createModelReminders(gemini.model, 1_048_576)(conversation, environmentFacts("/scratch"), SHELL_CAPABILITIES);
     conversation.push(...geminiReminders);
     const [solText, geminiText, claudeText] = [ownModel(solReminders), ownModel(geminiReminders), text(model)].map(wire);
     expect([solText, geminiText, claudeText].every((value) => value !== "")).toBe(true);
@@ -113,7 +113,7 @@ describe("Claude framing", () => {
   });
 
   test("a Claude model reminder reaches only a request to the model that it names, which reads it unchanged", () => {
-    const extended = createClaudeReminders("claude-sonnet-5-5", 1_000_000)([brief], "/scratch", SHELL_CAPABILITIES);
+    const extended = createClaudeReminders("claude-sonnet-5-5", 1_000_000)([brief], environmentFacts("/scratch"), SHELL_CAPABILITIES);
     const conversation: ConversationMessage[] = [brief, ...extended, { kind: "assistant", content: "Done.", ...anthropic, timestamp: 2 }, { kind: "user", origin: "human", content: "Next." }];
     const claudeText = wire(text(extended.find((message) => reminderKind(message) === "model")));
     // The engine names the extended window in its model ID, and the request to that model reads its reminder as written.
@@ -131,7 +131,7 @@ describe("Claude framing", () => {
   test("a request that continues a partial answer after a route's reminders still asks to continue", () => {
     const partial: ConversationMessage = { kind: "assistant", content: "Half of the", ...anthropic, timestamp: 2, incomplete: true };
     const conversation: ConversationMessage[] = [brief, ...reminders, partial];
-    const takeover = createClaudeReminders("claude-opus-5-5", 200_000)(conversation, "/scratch", SHELL_CAPABILITIES);
+    const takeover = createClaudeReminders("claude-opus-5-5", 200_000)(conversation, environmentFacts("/scratch"), SHELL_CAPABILITIES);
     const lowered = lowerProviderHistory([...conversation, ...takeover], { ...anthropic, model: "claude-opus-5-5" });
     expect(lowered.slice(-3).map((message) => message.kind === "user" ? message.content : message.kind)).toEqual([
       "assistant", text(takeover[0]), "Continue the original request from the retained assistant output without repeating completed work.",

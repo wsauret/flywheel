@@ -11,7 +11,7 @@ import type { ExperimentProxyMeasuredFact } from "../state/facts.js"
 import type { ExperimentSnapshot } from "../state/projection.js"
 import { FAILED_RESULT_STATUS, judgeResult, referenceProxyValue, withProxyReference } from "../state/result-analysis.js"
 import type { ExperimentProxyValue, ExperimentSegmentAnalysis } from "../state/types.js"
-import { runExperimentSchema } from "../../../agent-runtime/tools/experiment-schemas.js"
+import { runExperimentSchema } from "./experiment-schemas.js"
 import type { RuntimeTool, RuntimeToolInput, ShellCommand } from "../../../agent-runtime/tools/types.js"
 
 interface RunExperimentDependencies {

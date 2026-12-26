@@ -1,6 +1,7 @@
 import { readCapturedFacts } from "../../../../infra/substrate/store/event-store-types.js"
 import type { SessionManager } from "../../../session/manager.js"
 import { prepareSessionFactAppend } from "../../../session/persistence/session-fact-writer.js"
+import { executionEnvironmentOf } from "../../../agent-runtime/tools/environment/local-environment.js"
 import { acquireChildExecutionResources } from "../../../chat/children/child-execution-resources.js"
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
 import { Log } from "../../../../infra/diagnostics/log.js"
@@ -238,13 +239,14 @@ export function createSubagentSessionAuthority(input: SessionStorePorts & {
       return openPublishedExecution(publication, run.childRunId, expectedSeq + facts.length + 1)
     },
     async publish(publication) {
+      const environment = executionEnvironmentOf({ executionEnvironment: publication.parentEnvironment })
       await input.manager.publishSubagent({
         id: publication.childSessionId,
         conversationId: publication.childConversationId,
         description: publication.description,
         authProfileId: publication.authProfileId,
         initialRoles: publication.initialRoles,
-        executionCwd: publication.executionCwd,
+        executionCwd: await environment.directory(publication.executionCwd, publication.executionCwd, "session execution directory"),
         launchedFrom: {
           parentSessionId: publication.parentSessionId,
           conversationId: publication.parentConversationId,

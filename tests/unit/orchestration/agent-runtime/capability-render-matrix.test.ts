@@ -38,7 +38,7 @@ import { compileOutput } from "../../../../src/workflows/output-contract/compile
 import { offeredSkillResources, readSkillResource } from "../../../../src/workflows/skills/skill-context.js";
 import { renderSkillContext, renderSkillResourceWindow } from "../../../../src/workflows/skills/skill-render.js";
 import type { SkillDefinition } from "../../../../src/workflows/skills/skill-schema.js";
-import { createModelReminders } from "../../../../src/orchestration/agent-runtime/llm/history/runtime-reminders.js";
+import { environmentFacts, createModelReminders } from "../../../../src/orchestration/agent-runtime/llm/history/runtime-reminders.js";
 import type { SessionIdentity } from "../../../../src/orchestration/session/control/messaging/session-messaging.js";
 import { unusedSessionMessaging } from "../../../helpers/child-session-control.js";
 import { makeContext } from "./tools/_fixtures.js";
@@ -222,7 +222,7 @@ async function render(capture: FirstPartyModuleComposition, live: FirstPartyModu
   const reviewHalves = (["memory", "skill"] as const).filter((half) => has(half === "memory" ? "memory" : "skill_manage"));
   if (reviewHalves.length > 0) own("learning review", reviewInstruction(reviewHalves, has));
 
-  own("opening reminder", createModelReminders("matrix", 1_000)([{ kind: "user", content: "Start.", origin: "human" }], linkedWorktree, has).map(({ content }) => content).join("\n"));
+  own("opening reminder", createModelReminders("matrix", 1_000)([{ kind: "user", content: "Start.", origin: "human" }], environmentFacts(linkedWorktree), has).map(({ content }) => content).join("\n"));
   own("save-round notice", renderSessionNotesAutoCompactFallback({ has, role: purpose === CHAT || purpose === UNATTENDED_CHAT ? "root" : "child" }));
   if (!chat) own("budget trailer", JSON.stringify(createBudgetNudge(10, true).applyTrailer([{ toolUseId: "matrix", content: [], outcome: "ok" }], 9)));
 

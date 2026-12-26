@@ -29,6 +29,7 @@ import type { PersistentProcessClient } from "../../infra/supervision/persistent
 import type { BridgedPersistentProcessClient } from "../../infra/supervision/persistent/persistent-process-bridge.js";
 import type { ReadCommandEvidence, ReadToolResults } from "../../workflows/output-contract/evidence.js";
 import type { StreamingEditValidationService } from "./tools/edit/streaming-edit-validation.js";
+import type { ExecutionEnvironment } from "./tools/environment/execution-environment.js";
 import type { RestoredAgentWait } from "../session/conversation/turn-end-record.js";
 import type { FinalizedCheckpointSwap } from "../session/conversation/tree/conversation-tree-writer.js";
 import type { AgentRunTally, PersonWait, TurnModelCalls } from "./loop/agent-loop-state.js";
@@ -217,6 +218,8 @@ export interface AgentLoopOptions {
   executionCwd: string;
   /** `AgentOptions.currentExecutionCwd`: read at each use through `liveExecutionCwd`. */
   currentExecutionCwd?: () => string;
+  /** What the agent works in (`RuntimeToolSurfaces.executionEnvironment`). */
+  executionEnvironment?: ExecutionEnvironment;
   /** Runtime-owned advisory validator shared by every runner in this generation. */
   streamingEditValidation?: StreamingEditValidationService;
   /** Canonical directory that owns the project's durable state: memory, skill

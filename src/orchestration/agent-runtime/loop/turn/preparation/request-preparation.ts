@@ -122,7 +122,7 @@ export async function openRequestPreparation(inputs: RequestInputs, sinks: Reque
    *  prepared: the walk's first candidate needs no second append, and a later failover candidate gets its own. */
   let appendedAttempt: ServingAttempt | undefined;
   const appendProviderMessages = async (attempt: ServingAttempt): Promise<void> => {
-    if (admits()) await appendProviderHistory({ ...entryWriter, attempt, messages: preparation.messages, executionCwd: liveExecutionCwd(inputs), capabilities: inputs.tools.current().capabilities, turnReminders: inputs.turnReminders });
+    if (admits()) await appendProviderHistory({ ...entryWriter, attempt, messages: preparation.messages, executionCwd: liveExecutionCwd(inputs), executionEnvironment: inputs.executionEnvironment, capabilities: inputs.tools.current().capabilities, turnReminders: inputs.turnReminders });
   };
   /** Plans the provider variant of a request on `surface`; its planned attempt becomes `planned`. */
   const prepareVariant = (surface: ResolvedSurface, signal: AbortSignal | undefined) => prepareActiveRequestVariant({

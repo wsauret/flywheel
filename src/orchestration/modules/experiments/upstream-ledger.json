@@ -289,7 +289,7 @@
     },
     {
       "source": "inspiration/pi-autoresearch/extensions/pi-autoresearch/index.ts",
-      "target": "src/orchestration/agent-runtime/tools/experiment-schemas.ts",
+      "target": "src/orchestration/modules/experiments/tools/experiment-schemas.ts",
       "startMarker": "const RunParams = Type.Object({",
       "endMarker": "        'Actionable Side Information — structured diagnostics for this run. Free-form key/value pairs. Parsed ASI from run_experiment output is merged automatically; use this to add or override fields.',",
       "sha256": "4422634a550b7c4d4a434a1cc3e494a486348e658a345476693bd790f6f00ea6",

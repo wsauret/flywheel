@@ -6,7 +6,7 @@ import type { ExperimentOperation } from "../operation-owner.js"
 import type { InFlightWrite } from "../../../../infra/substrate/store/event-store-types.js"
 import { measuredNoiseFloor } from "../state/result-analysis.js"
 import { MANDATORY_PROTECTED_PATHS, parseExperimentCharter, type ExperimentCharter } from "../charter.js"
-import { initExperimentSchema } from "../../../agent-runtime/tools/experiment-schemas.js"
+import { initExperimentSchema } from "./experiment-schemas.js"
 import type { RuntimeTool, RuntimeToolInput } from "../../../agent-runtime/tools/types.js"
 import { outsideWorktree } from "./run-experiment.js"
 

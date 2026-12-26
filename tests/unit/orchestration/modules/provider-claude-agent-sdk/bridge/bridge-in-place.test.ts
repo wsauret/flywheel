@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { MessageParam, TextBlockParam } from "@anthropic-ai/sdk/resources/messages.js";
-import { createClaudeReminders, type HostEnvironment } from "../../../../../../src/orchestration/agent-runtime/llm/history/runtime-reminders.js";
+import { environmentFacts, createClaudeReminders, type HostEnvironment } from "../../../../../../src/orchestration/agent-runtime/llm/history/runtime-reminders.js";
 import { SHELL_CAPABILITIES } from "../../../../../helpers/prompt-capabilities.js";
 import {
   A1, A2, answers, forwardDiagnostics, init, MACOS_ENVIRONMENT, openingEnvironmentReminder, parked, payloads, R1, readsFile, request, REQUEST_STEP, send, settle, turnDone, U1, U2, until, withBridge, type Harness, originsOf,
@@ -14,7 +14,7 @@ const FAILED_R1: MessageParam = { role: "user", content: [{ type: "tool_result",
 
 /** A step's opening reminders as canonical history holds them: `environment`, the model, and today's date. */
 function openingReminders(environment: HostEnvironment): TextBlockParam[] {
-  const [, model, date] = createClaudeReminders("claude-sonnet-5-5", 200_000)([{ kind: "user", origin: "human", content: "Read a." }], environment.workingDirectory, SHELL_CAPABILITIES);
+  const [, model, date] = createClaudeReminders("claude-sonnet-5-5", 200_000)([{ kind: "user", origin: "human", content: "Read a." }], environmentFacts(environment.workingDirectory), SHELL_CAPABILITIES);
   return [openingEnvironmentReminder(environment), model?.content, date?.content].map((text) => ({ type: "text", text: typeof text === "string" ? text : "" }));
 }
 

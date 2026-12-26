@@ -5,7 +5,7 @@ import type { CapabilityCheck } from "../../../infra/definitions/capability-text
 import { turnBudgetInputSchema } from "../../../infra/definitions/turn-budget.js";
 import type { SubagentDispatchDeps } from "./execution/dispatch/dispatch-deps.js";
 import type { AdvertisedTool, RuntimeTool } from "../../agent-runtime/tools/types.js";
-import { forwardImagesGuideline, forwardedImagesSchema } from "../../agent-runtime/tools/read/forwarded-images.js";
+import { forwardImagesGuideline, forwardedImagesSchema } from "../../agent-runtime/tools/environment/forwarded-images.js";
 
 // The tool only dispatches: `process` controls a child after its launch.
 // The dispatcher's central validator reports missing fields and types from

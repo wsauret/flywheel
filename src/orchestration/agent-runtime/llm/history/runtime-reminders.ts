@@ -7,7 +7,7 @@ import { redactSecrets } from "../../../../infra/redact-secrets.js";
 import { ANTHROPIC_STANDARD_CONTEXT_WINDOW } from "../errors.js";
 import type { ServingAttempt } from "../types.js";
 import type { ConversationMessage } from "../../../../infra/providers/llm/conversation/conversation-message.js";
-import { dateText, ENVIRONMENT_CHANGE_HEADER, ENVIRONMENT_HEADER, escapeEnvironment, fact, label, MODEL_OPENING, reminderIn, withoutExtendedWindow, worktreeLine, yesNo, type RuntimeReminder } from "../../../../infra/providers/llm/runtime-reminder-format.js";
+import { dateText, ENVIRONMENT_CHANGE_HEADER, ENVIRONMENT_HEADER, escapeEnvironment, fact, label, MODEL_OPENING, REMOTE_ENVIRONMENT_INTRO, reminderIn, withoutExtendedWindow, worktreeLine, yesNo, type RuntimeReminder } from "../../../../infra/providers/llm/runtime-reminder-format.js";
 
 // The display name and knowledge cutoff that the model reminder states for each Claude model. This does not admit models.
 const modelDisplay = new Map<string, readonly [string, string?]>(Object.entries({
@@ -109,10 +109,12 @@ export function claudeKnowledgeCutoff(modelId: string): string | undefined {
  */
 export function environmentFacts(cwd: string): HostEnvironment {
   const git = heldGitStatus(cwd);
-  return {
-    kind: "environment", workingDirectory: cwd, isWorktree: git.worktree, isGitRepo: git.repository, platform: process.platform,
-    shell: canonicalShell(), osVersion: `${process.platform === "win32" ? version() : type()} ${release()}`,
-  };
+  return { kind: "environment", workingDirectory: cwd, isWorktree: git.worktree, isGitRepo: git.repository, ...hostSystem() };
+}
+
+/** The platform, shell, and OS version of this host, as `environmentFacts` states them. */
+export function hostSystem(): Pick<HostEnvironment, "platform" | "shell" | "osVersion"> {
+  return { platform: process.platform, shell: canonicalShell(), osVersion: `${process.platform === "win32" ? version() : type()} ${release()}` };
 }
 
 /** The shell of this host by the engine's rules for a macOS or Linux host, as `environmentFacts` names it. */
@@ -121,7 +123,8 @@ export function canonicalShell(): string {
   return shell.includes("zsh") ? "zsh" : shell.includes("bash") ? "bash" : process.platform === "win32" ? "PowerShell" : shell;
 }
 
-/** The environment facts that Flywheel reads from the host. Each of them is known, the shell included. */
+/** The environment facts of the computer that runs an agent's commands. Each of them is known, the shell included.
+ *  Facts of another computer than this host carry `remote`. */
 export type HostEnvironment = Extract<RuntimeReminder, { kind: "environment" }> & { readonly shell: string };
 
 
@@ -134,7 +137,7 @@ function worktreeGuidance(has: CapabilityCheck): readonly string[] {
  *  working directory is redacted, as history stores it. */
 function environmentBody(facts: HostEnvironment, has: CapabilityCheck): string {
   return [
-    ENVIRONMENT_HEADER, ENVIRONMENT_INTRO,
+    ENVIRONMENT_HEADER, facts.remote ? REMOTE_ENVIRONMENT_INTRO : ENVIRONMENT_INTRO,
     fact(label.platform, escapeEnvironment(facts.platform)), fact(label.osVersion, escapeEnvironment(facts.osVersion)),
     // The shell is a fact only for an agent that can call it.
     ...(has("bash") ? [fact(label.shell, escapeEnvironment(facts.shell))] : []), fact(label.workingDirectory, redactSecrets(escapeEnvironment(facts.workingDirectory))),
@@ -202,7 +205,8 @@ export function createModelReminders(modelId: string, contextWindow: number, cat
  * changed.
  */
 function createReminders(serving: { readonly modelId: string; readonly contextWindow: number }, model: string, framing: ModelFraming): NonNullable<ServingAttempt["messagesToAppend"]> {
-  return (messages, executionCwd, capabilities) => {
+  return (messages, environment, capabilities) => {
+    const executionCwd = environment.workingDirectory;
     const lastInput = messages.findLast((message) => reminderIn(message) === undefined);
     const continuesPartial = lastInput?.kind === "assistant" && lastInput.incomplete === true;
     if (lastInput?.kind !== "user" && lastInput?.kind !== "toolResult" && !continuesPartial) return [];
@@ -232,7 +236,6 @@ function createReminders(serving: { readonly modelId: string; readonly contextWi
     // A move of the chat (ARCH-DIRECTORIES-027) is stated before the request that follows it, also after a tool round.
     const moved = previousCwd !== undefined && redactSecrets(escapeEnvironment(executionCwd)) !== escapeEnvironment(previousCwd);
     if (lastInput.kind === "user" || moved) {
-      const environment = environmentFacts(executionCwd);
       if (previousCwd === undefined) append(environmentBody(environment, capabilities), false);
       else {
         const cwd = redactSecrets(escapeEnvironment(executionCwd));

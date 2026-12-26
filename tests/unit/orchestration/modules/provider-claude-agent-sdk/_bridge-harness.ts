@@ -12,7 +12,7 @@ import { Effect } from "effect";
 import { TestClock } from "effect/testing";
 import { DebugLog, type DebugLogRecordInput } from "../../../../../src/infra/diagnostics/debug-log.js";
 import { Log } from "../../../../../src/infra/diagnostics/log.js";
-import { createModelReminders, type HostEnvironment } from "../../../../../src/orchestration/agent-runtime/llm/history/runtime-reminders.js";
+import { environmentFacts, createModelReminders, type HostEnvironment } from "../../../../../src/orchestration/agent-runtime/llm/history/runtime-reminders.js";
 import { parseRuntimeReminder } from "../../../../../src/infra/providers/llm/runtime-reminder-format.js";
 import type { BlockOrigin } from "../../../../../src/orchestration/agent-runtime/llm/history/block-origin.js";
 import type { BlockOrigins } from "../../../../../src/orchestration/agent-runtime/llm/conversions/anthropic-messages.js";
@@ -186,7 +186,7 @@ export const MACOS_ENVIRONMENT = { kind: "environment", workingDirectory: "/work
  *  the facts that `environment` states in place of this host's. It throws when the text does not read back as
  *  `environment`, so a change of the reminder's wording fails here and not as a silent mismatch in the bridge. */
 export function openingEnvironmentReminder(environment: HostEnvironment): string {
-  const [opening] = createModelReminders("fixture-model", 200_000)([{ kind: "user", origin: "human", content: "Start." }], parse(process.cwd()).root, SHELL_CAPABILITIES);
+  const [opening] = createModelReminders("fixture-model", 200_000)([{ kind: "user", origin: "human", content: "Start." }], environmentFacts(parse(process.cwd()).root), SHELL_CAPABILITIES);
   if (typeof opening?.content !== "string") throw new TypeError("The producer wrote no opening environment reminder");
   const facts = new Map([
     ["Platform", environment.platform], ["OS release", environment.osVersion], ["Shell", environment.shell],

@@ -75,7 +75,7 @@ export const CAPABILITY_PHRASES: CapabilityPhraseTable = {
   "definition-overrides": { phrases: [], sources: [`${TOOLS}/definitions/definition-overrides.ts`] },
   development: { phrases: [], harnesses: ["src/orchestration/modules/development/benchmark", "src/orchestration/modules/development/claude-sdk"] },
   discovery: { phrases: [], sources: [`${TOOLS}/search/list.ts`, `${TOOLS}/search/search.ts`] },
-  experiments: { phrases: [/(?:^|[\s`(])\/experiment\b/], sources: [`${TOOLS}/experiment-schemas.ts`] },
+  experiments: { phrases: [/(?:^|[\s`(])\/experiment\b/] },
   "file-tools": {
     phrases: [/\bfile-edit\b/i],
     sources: [`${TOOLS}/edit/apply-patch.ts`, `${TOOLS}/edit/edit.ts`, `${TOOLS}/read/read.ts`, `${TOOLS}/edit/write.ts`, `${TOOLS}/edit/streaming-edit-validator.ts`],

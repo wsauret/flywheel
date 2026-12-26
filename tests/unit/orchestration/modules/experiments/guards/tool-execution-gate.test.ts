@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test"
-import { runExperimentSchema } from "../../../../../../src/orchestration/agent-runtime/tools/experiment-schemas.js"
+import { runExperimentSchema } from "../../../../../../src/orchestration/modules/experiments/tools/experiment-schemas.js"
 import * as fs from "node:fs"
 import * as os from "node:os"
 import * as path from "node:path"

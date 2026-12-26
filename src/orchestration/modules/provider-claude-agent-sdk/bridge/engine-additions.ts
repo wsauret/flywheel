@@ -2,7 +2,7 @@ import { DebugLog } from "../../../../infra/diagnostics/debug-log.js";
 import type { BlockOrigins } from "../../../agent-runtime/llm/conversions/anthropic-messages.js";
 import type { TransportContextFrame } from "../../../agent-runtime/llm/types.js";
 import type { ProviderTransportAddition, ProviderTransportContext, ProviderTransportHiddenRequest } from "../../../session/runtime-facts/provider-request-audit-types.js";
-import { isReminder, type BridgeRequest, type CliView } from "../cli-view.js";
+import { isReminder, type BridgeRequest, type CliView, type PlacedReminder } from "../cli-view.js";
 import type { SdkInput } from "../query/sdk-events.js";
 import { stopReasonOrder, type DebugLine, type SentRequest } from "../engine/stderr-signals.js";
 
@@ -152,7 +152,7 @@ function engineAdditions(request: EngineRequest, hidden: readonly ProviderTransp
     { part: "system", kind: "billing", at: 0 },
     { part: "system", kind: "identity", at: 1 },
     ...(request.loginEmail ? [{ part: "message", kind: "reminder:session-context", at: 0 } as const] : []),
-    ...view.reminders.map(({ message, reminder }) => ({ part: "message", kind: `reminder:${reminder.kind}`, at: message } as const)),
+    ...view.reminders.map(reminderAddition),
     ...ENGINE_SECTIONS.filter((kind) => !opening.has(kind)).map((kind) => ({ part: "message", kind, at: 0 } as const)),
     ...(view.identity.effort !== undefined && request.perTurnEffort === true ? [{ part: "message", kind: "output_config.effort", at: 0, value: view.identity.effort } as const] : []),
     ...(view.identity.promptCaching ? [{ part: "body", kind: "cache_control", value: "engine-placed" } as const] : []),
@@ -165,6 +165,13 @@ function engineAdditions(request: EngineRequest, hidden: readonly ProviderTransp
     ...(sent === undefined ? ["body fields", "anthropic-beta"] : sent.betas === undefined ? ["anthropic-beta"] : []),
   ];
   return { identity: ENGINE_IDENTITY, additions, hiddenRequests: [...hidden], notRecorded };
+}
+
+/** The engine's copy of a Flywheel reminder. For the facts of another computer the engine writes no copy: it adds a
+ *  section of its own, which states the computer that it runs on. */
+export function reminderAddition({ message, reminder }: PlacedReminder): ProviderTransportAddition {
+  const own = reminder.kind === "environment" && reminder.remote;
+  return { part: "message", kind: own ? "environment" : `reminder:${reminder.kind}`, at: message };
 }
 
 /** The body fields that the engine sent beyond the prepared request's, a model other than the prepared one, and the

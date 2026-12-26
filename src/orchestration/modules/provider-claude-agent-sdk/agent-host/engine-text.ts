@@ -2,6 +2,7 @@ import type { ServingAttempt, StreamOptions, SystemOriginMessage } from "../../.
 import type { ConversationMessage } from "../../../../infra/providers/llm/conversation/conversation-message.js";
 import { SYSTEM_PROMPT_SEPARATOR, type SystemPromptTiers } from "../../../agent-runtime/llm/system-prompt-tiers.js";
 import type { ProviderTransportAddition, ProviderTransportContext, ProviderTransportHiddenRequest } from "../../../session/runtime-facts/provider-request-audit-types.js";
+import { reminderAddition } from "../bridge/engine-additions.js";
 import type { CliMessage, CliView } from "../cli-view.js";
 import type { ResultRewrite } from "../query/request-plan.js";
 
@@ -191,7 +192,7 @@ export function hostedTransportContext(view: HostedView, dispatched: boolean, lo
     { part: "system", kind: "agent-appendix", at: 2 },
     ...view.movedTiers.map(({ block, at }) => ({ part: "message", kind: "system-tier:conversation", at, value: String(block) } as const)),
     ...(loginEmail ? [{ part: "message", kind: "reminder:session-context", at: 0 } as const] : []),
-    ...view.reminders.map(({ message, reminder }) => ({ part: "message", kind: `reminder:${reminder.kind}`, at: message } as const)),
+    ...view.reminders.map(reminderAddition),
     ...(dispatched && view.dispatches.length > 0 ? [{
       part: "message", kind: "coordinator", at: view.dispatches.at(-1) ?? 0,
     } as const] : []),

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { lowerProviderHistory } from "../../../../../../src/orchestration/agent-runtime/llm/history/provider-history.js";
-import { createModelReminders } from "../../../../../../src/orchestration/agent-runtime/llm/history/runtime-reminders.js";
+import { environmentFacts, createModelReminders } from "../../../../../../src/orchestration/agent-runtime/llm/history/runtime-reminders.js";
 import type { ConversationMessage } from "../../../../../../src/infra/providers/llm/conversation/conversation-message.js";
 import { textHistoryTarget } from "../../../../../../src/orchestration/modules/provider-google-antigravity/request/history-text.js";
 import { CONTINUATION_PROMPT, planRequest, REPLY_PROMPT, type PlannedRequest, type RequestPlan } from "../../../../../../src/orchestration/modules/provider-google-antigravity/request/request-plan.js";
@@ -86,10 +86,10 @@ describe("planRequest", () => {
   test("changing models while a call is parked rotates with the new reminder and continues unless steered", () => {
     const target = (model: string) => textHistoryTarget({ accessProvider: "google_api", provider: "google", api: "google-generative-ai", model });
     const history: ConversationMessage[] = [u1];
-    history.push(...createModelReminders("gemini-3.1-pro", 1_048_576)(history, "/scratch", SHELL_CAPABILITIES));
+    history.push(...createModelReminders("gemini-3.1-pro", 1_048_576)(history, environmentFacts("/scratch"), SHELL_CAPABILITIES));
     const view = settledView(lowerProviderHistory(history, target("gemini-3.1-pro")), revealed("c1"));
     history.push(call("c1"), result("c1"));
-    const reminders = createModelReminders("gemini-4-neon", 1_048_576)(history, "/scratch", SHELL_CAPABILITIES);
+    const reminders = createModelReminders("gemini-4-neon", 1_048_576)(history, environmentFacts("/scratch"), SHELL_CAPABILITIES);
     history.push(...reminders);
     const lowered = lowerProviderHistory(history, target("gemini-4-neon"));
     expect(lowered.at(-1)).toMatchObject({ kind: "user", framing: "model" });

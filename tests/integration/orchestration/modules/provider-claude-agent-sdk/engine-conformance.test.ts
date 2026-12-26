@@ -18,7 +18,7 @@ import { formatSubagentNotificationBatch } from "../../../../../src/orchestratio
 import { CONTINUATION_MESSAGES } from "../../../../../src/orchestration/session/conversation/turn-end-record.js";
 import { createAnthropicAdapter, prepareAnthropicRequest } from "../../../../../src/orchestration/agent-runtime/llm/adapters/anthropic/anthropic.js";
 import { turnReminders } from "../../../../../src/orchestration/agent-runtime/request/prompt/turn-reminders.js";
-import { createClaudeReminders } from "../../../../../src/orchestration/agent-runtime/llm/history/runtime-reminders.js";
+import { environmentFacts, createClaudeReminders } from "../../../../../src/orchestration/agent-runtime/llm/history/runtime-reminders.js";
 import { interruptedToolText } from "../../../../../src/orchestration/session/conversation/tree/provider-tool-pairing.js";
 import type { ProviderStreamEvent, StreamOptions } from "../../../../../src/orchestration/agent-runtime/llm/types.js";
 import type { ConversationMessage } from "../../../../../src/infra/providers/llm/conversation/conversation-message.js";
@@ -79,7 +79,7 @@ function request(messages: ConversationMessage[], extra: Partial<StreamOptions> 
 const REMINDERS = createClaudeReminders(MODEL, CONTEXT_LIMIT);
 /** The history with the reminders that the agent loop appends to it before a request, on both Anthropic routes. */
 function reminded(history: readonly ConversationMessage[], projectRoot: string): ConversationMessage[] {
-  return [...history, ...REMINDERS(history, projectRoot, SHELL_CAPABILITIES)];
+  return [...history, ...REMINDERS(history, environmentFacts(projectRoot), SHELL_CAPABILITIES)];
 }
 
 /** The request that the native Anthropic API route prepares for the same conversation. On that route the native

@@ -12,6 +12,7 @@ import type { RunningScript } from "./bash/execution/running-work-check.js";
 import type { LlmToolOutputPart } from "../../../infra/providers/llm/tool-output-part-schema.js";
 import type { ToolCall, ToolWirePresentation } from "../llm/types.js";
 import type { ConversationMessage } from "../../../infra/providers/llm/conversation/conversation-message.js";
+import type { ExecutionEnvironment } from "./environment/execution-environment.js";
 import type { FileReadLedger } from "./files/file-read-ledger.js";
 import type { ContextAdmission } from "../compaction/compaction-policy.js";
 import type { GitAiAttributionService, GitAiCredit } from "../git-ai-attribution-service.js";
@@ -272,8 +273,9 @@ export interface RuntimeTool {
    *  paths may run alongside calls whose reserved paths do not overlap. A tool
    *  without a declarable target (bash) omits them and stays fully exclusive,
    *  as does an input that carries no usable path. The dispatcher alone
-   *  canonicalizes them, with `resolveCanonicalMutationPath`, so the gates and
-   *  the file-mutation queue agree on what "same file" means. */
+   *  canonicalizes them, with `ExecutionEnvironment.mutationPath` of the agent's
+   *  environment, so the gates and the file-mutation queue there agree on what
+   *  "same file" means. */
   prepareAdmission?: (input: Readonly<RuntimeToolInput>, context: ToolAdmissionContext, signal?: AbortSignal) => Promise<{
     readonly reservedPaths?: readonly string[];
     readonly repair?: { readonly input: RuntimeToolInput; readonly notice: string };
@@ -484,7 +486,7 @@ export interface ToolNameMap {
 }
 
 /** The part of a tool context known before a call is admitted. */
-export type ToolAdmissionContext = Pick<ToolContext, "executionCwd" | "protectedTraversalRoots" | "scratchDir" | "readToolPath"> & Partial<Pick<ToolContext, "projectRoot">>;
+export type ToolAdmissionContext = Pick<ToolContext, "executionCwd" | "executionEnvironment" | "protectedTraversalRoots" | "scratchDir" | "readToolPath"> & Partial<Pick<ToolContext, "projectRoot">>;
 
 /** Reads a path as a tool input spells it, relative to `root`, into the absolute path that it names. */
 export type ToolPathReader = (root: string, rawPath: string) => Promise<string>;
@@ -503,6 +505,9 @@ export interface ToolContext {
   /** Directory this tool call executes in: the session's recorded execution
    *  directory, or a subdirectory a caller named. */
   executionCwd: string;
+  /** What the calling agent works in, for a tool that reads the agent's files or directories itself. Read it through
+   *  `executionEnvironmentOf`: absent means the project's computer. */
+  executionEnvironment?: ExecutionEnvironment;
   /** The path readings of this call, which its admission and its handler share (`toolPathOf`). The dispatch seam sets
    *  it for each call. Absent outside dispatch, where every use reads the path again. */
   readToolPath?: ToolPathReader;

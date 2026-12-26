@@ -43,6 +43,8 @@ import type { CommandHandoverAuthority } from "../../agent-runtime/background-ex
 import { createBackgroundWorkRegistry, type BackgroundWorkTracking } from "../../session/control/background-work/background-work.js"
 import { createForegroundBashHoldController } from "../../session/control/background-work/foreground-bash-hold.js"
 import type { FirstPartyModuleComposition } from "../../module-contract/module-catalog.js"
+import type { ModuleExecutionEnvironments } from "../../module-contract/module-execution-environments.js"
+import type { ExecutionEnvironment } from "../../agent-runtime/tools/environment/execution-environment.js"
 import type { RetryState } from "../../agent-runtime/llm/retry-budget.js"
 import type { Agent, AgentFactory, CreateChildConversation, RoleHold } from "../../agent-runtime/types.js"
 import type { CaptureProviderConnection, LLMClientFactory } from "../../agent-runtime/request/model-runtime-capture.js"
@@ -71,6 +73,7 @@ import { createConversationTreeWriterController, type ConversationTreeWriterCont
 import { registerLiveSessionControl } from "../../session/control/live-session-control.js"
 import { createWorkflowMemberInputs } from "./member-inputs.js"
 import { workflowMemberDelivery } from "./member-delivery.js"
+import { settleMember, settlementFailures } from "./member-settlement.js"
 import { buildPriorAgentContext } from "./agent-prior-context.js"
 import { maxLLMCallsOf, type TurnBudget } from "../../../infra/definitions/turn-budget.js"
 
@@ -128,6 +131,9 @@ export interface WorkerCallbackDeps {
   eventWriter: AsyncEventWriter
   createChildConversation?: CreateChildConversation
   subagentSessions?: ChildSessionAuthority
+  /** Opens the execution environment of each attempt at its launch. Absent, every agent works on the project's
+   *  computer. */
+  executionEnvironments?: ModuleExecutionEnvironments
   /** The project's session messaging authority, which the agent's tools and
    *  every child it launches use. */
   sessionMessaging?: SessionMessaging
@@ -184,15 +190,6 @@ interface WorkerCallbackControls {
   workerModules(conversationId: string, signal: AbortSignal): Promise<ModuleRuntimes | undefined>
   workerBackgroundTasks(conversationId: string): BackgroundWorkTracking | undefined
   terminateBackgroundWork(toolUseId: string): void
-}
-
-async function settleMember(resources: ChildExecutionResources, foreground: ReturnType<typeof createForegroundBashHoldController>, deactivate: () => Promise<void>): Promise<void> {
-  const failures: unknown[] = []
-  try { await foreground.awaitSettlement() } catch (error) { failures.push(error) }
-  foreground.dispose()
-  try { await resources.settle() } catch (error) { failures.push(error) }
-  try { await deactivate() } catch (error) { failures.push(error) }
-  if (failures.length > 0) throw new AggregateError(failures, "Workflow member settlement failed")
 }
 
 export function createWorkerCallback(
@@ -384,6 +381,8 @@ export function createWorkerCallback(
     let userPrompt: string
     let task: string
     let reopenedFailure: string | undefined
+    // One environment for every run of this attempt, so a recovery continues with the files of the run before it.
+    let executionEnvironment: ExecutionEnvironment | undefined
     // Writes again each file that the committed brief names, so a reset that
     // restates the brief finds them (ARCH-CONTEXT-047).
     let restoreContextFiles = (): void => {}
@@ -515,6 +514,7 @@ export function createWorkerCallback(
           },
           background,
           foregroundBashHold,
+          ...(executionEnvironment ? { executionEnvironment } : {}),
           ...(opts.sessionMessaging ? { sessions: opts.sessionMessaging } : {}),
         },
         ...busBridge,
@@ -568,22 +568,23 @@ export function createWorkerCallback(
       return runOptions({ selectedModel, ...(providerSessionKey === undefined ? {} : { providerSessionKey }), priorMessages: priorContext.messages, waits })
     }
     const finalizeResources = async (): Promise<void> => {
-      const failures: unknown[] = []
-      try { await background.close() } catch (error) { failures.push(error) }
-      try { await notifications.settle() } catch (error) { failures.push(error) }
-      try { await tail } catch (error) { failures.push(error) }
-      try { await foregroundBashHold.awaitSettlement() } catch (error) { failures.push(error) }
-      foregroundBashHold.dispose()
-      if (settlePrivateInput) {
-        try { await privateInputs.settle() } catch (error) { failures.push(error) }
-      }
-      try { await resources.settle() } catch (error) { failures.push(error) }
+      const failures = await settlementFailures([
+        () => background.close(),
+        () => notifications.settle(),
+        () => tail,
+        () => foregroundBashHold.awaitSettlement(),
+        () => foregroundBashHold.dispose(),
+        ...(settlePrivateInput ? [() => privateInputs.settle()] : []),
+        () => resources.settle(),
+      ])
       if (failures.length === 1) throw failures[0]
       if (failures.length > 1) throw new AggregateError(failures, "worker tree finalization failed")
     }
 
     const slot: WorkerSlot = { resources, foreground: foregroundBashHold, input: agentInput, conversationId, interruptions: createWorkflowTurnInterruptions(agentInput, () => { emitAgent("agent.turn.interrupted", { sessionId, data: {}, timestamp: agentInput.cut?.timestamp }) }, (saved) => { resources.eventWriter.openInterruptWindow(saved) }), background, recovery, runner: null, modules: undefined, continueHeldInput: privateInputs.continueHeld }
     try {
+    executionEnvironment = await opts.executionEnvironments?.open({ sessionId, projectRoot, executionCwd: opts.executionCwd, signal })
+    signal?.throwIfAborted()
     // The brief renders for the check of the agent's first request, which its
     // run's own tool plan answers. A fresh brief commits before the live view
     // attaches, because the view's seed is the only way a committed turn

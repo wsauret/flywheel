@@ -5,7 +5,7 @@ import type { RuntimeTool, RuntimeToolInput } from "../types.js";
 import { deslugify } from "../../../../infra/providers/canonical-name.js";
 import type { CapabilityCheck } from "../../../../infra/definitions/capability-text.js";
 import type { ModuleRuntimeInvocationTool } from "../../../module-contract/module-seams.js";
-import { forwardImagesGuideline, forwardedImagesSchema } from "../read/forwarded-images.js";
+import { forwardImagesGuideline, forwardedImagesSchema } from "../environment/forwarded-images.js";
 
 const LAUNCH_DESCRIPTION = "Launch a workflow as a background child of this chat. It keeps running when this chat is interrupted, and its completion or Cancel delivers one hidden runtime notification. When a launch of an edited file replaces a workflow that you started, cancel the replaced workflow with process action stop, because nothing resumes it.";
 

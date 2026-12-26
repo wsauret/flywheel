@@ -8,6 +8,7 @@ import { anthropicApiModule } from "../../../../../src/orchestration/modules/pro
 import { fakeAvailability } from "../../agent-runtime/llm/_provider-chain-harness.js";
 import { testProviderSessionLifetime } from "../../../../helpers/provider-authority.js";
 import { SHELL_CAPABILITIES } from "../../../../helpers/prompt-capabilities.js";
+import { environmentFacts } from "../../../../../src/orchestration/agent-runtime/llm/history/runtime-reminders.js";
 
 function build(id: string, contextLimit: number, outputLimit: number): AccessProviderBuild {
   const candidate = { kind: "singleton", providerId: "anthropic_api", spendMode: "direct_api" } as const;
@@ -45,7 +46,7 @@ test("one connection updates Claude reminders, output cap and beta headers when 
     const adapter = await provider.value.createClient(opened);
     for (const [attribution, modelId, contextWindow] of [[opened.attribution, "claude-opus-4-6[1m]", 1_000_000], [narrowed, "claude-opus-4-6", 200_000]] as const) {
       const staged = await adapter.stage({ attribution, accountOfferings: [] });
-      const reminders = staged.attempt.messagesToAppend?.(options.messages, "/scratch", SHELL_CAPABILITIES);
+      const reminders = staged.attempt.messagesToAppend?.(options.messages, environmentFacts("/scratch"), SHELL_CAPABILITIES);
       expect(reminders?.map((message) => reminderIn(message))).toMatchObject([
         { kind: "environment", workingDirectory: "/scratch" }, { kind: "model", modelId, contextWindow }, { kind: "date" },
       ]);

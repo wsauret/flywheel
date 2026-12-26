@@ -4,7 +4,7 @@ import { tmpdir } from "node:os"
 import { describe, expect, it } from "bun:test"
 
 import { runAgentLoop } from "../../../../../src/orchestration/agent-runtime/loop/agent-loop.js"
-import { resolveForwardedImages } from "../../../../../src/orchestration/agent-runtime/tools/read/forwarded-images.js"
+import { resolveForwardedImages } from "../../../../../src/orchestration/agent-runtime/tools/environment/forwarded-images.js"
 import type { ConversationEntry } from "../../../../../src/orchestration/session/conversation/conversation-entry-types.js"
 import { buildSessionContext } from "../../../../../src/orchestration/session/conversation/tree/conversation-tree-context.js"
 import { nextTimestamp } from "../../session/_conversation-tree-entries.js"
@@ -29,6 +29,7 @@ import { StreamIdleTimeoutError } from "../../../../../src/orchestration/agent-r
 import { CONTINUATION_MESSAGES } from "../../../../../src/orchestration/session/conversation/turn-end-record.js"
 import { stableSystemPrompt } from "../../../../../src/orchestration/agent-runtime/llm/system-prompt-tiers.js"
 import { messageInput, type AgentLoopMessageInput } from "../../../../../src/infra/substrate/events/agent-loop-events.js"
+import type { HostEnvironment } from "../../../../../src/orchestration/agent-runtime/llm/history/runtime-reminders.js"
 
 describe("logical tool authorization", () => {
   it.each([
@@ -47,8 +48,8 @@ describe("logical tool authorization", () => {
     let admissions = 0
     const attempt = {
       ...fakeClient("openai_api", textStream("unused")),
-      ...(appendRequired ? { messagesToAppend(messages: readonly ConversationMessage[], cwd: string) {
-        expect(cwd).toBe(tmpdir())
+      ...(appendRequired ? { messagesToAppend(messages: readonly ConversationMessage[], environment: HostEnvironment) {
+        expect(environment.workingDirectory).toBe(tmpdir())
         if (budget && !messages.some((message) => message.kind === "user" && typeof message.content === "string" && message.content.startsWith("Budget exhausted"))) return []
         return messages.some((message) => message.kind === "user" && message.content === reminder.content) ? [] : [reminder]
       } } : {}),

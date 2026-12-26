@@ -15,6 +15,7 @@ import type { AgentLifecycleCallbacks, ChildConversation } from "../agent-runtim
 import type { ToolCallEventData } from "../../infra/substrate/runtime-facts/runtime-event-payload-types.js"
 import type { AskUserToolDeps } from "../agent-runtime/tools/sessions/ask-user.js"
 import type { KernelToolDeps } from "../agent-runtime/tools/kernel-tool-deps.js"
+import type { ExecutionEnvironment } from "../agent-runtime/tools/environment/execution-environment.js"
 import type { ExternalSkillChildGrant } from "../agent-runtime/tools/definitions/skill.js"
 import type { SessionFactWriter } from "../session/persistence/session-fact-writer.js"
 import type { ChatInput, ChatInputLike } from "../../infra/substrate/events/chat-input.js"
@@ -480,6 +481,9 @@ interface PublishChildSessionExecution {
   readonly parentToolUseId: string
   readonly description: string
   readonly executionCwd: string
+  /** What the parent works in, where `executionCwd` must exist (ARCH-DIRECTORIES-008). Absent means the project's
+   *  computer. */
+  readonly parentEnvironment?: ExecutionEnvironment
   readonly authProfileId: string
   readonly initialRoles: RoleSettings
   readonly runBinding: GuardedEventStoreAppend

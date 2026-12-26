@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import type { ConversationMessage } from "../../../../../src/infra/providers/llm/conversation/conversation-message.js";
 import { chatCompletionsTarget, toChatCompletionsMessages } from "../../../../../src/orchestration/agent-runtime/llm/adapters/chat-completions/chat-completions-messages.js";
 import { createImageIds, createServedImages, type ServedImages } from "../../../../../src/orchestration/agent-runtime/llm/image-ids.js";
-import { resolveForwardedImages } from "../../../../../src/orchestration/agent-runtime/tools/read/forwarded-images.js";
+import { resolveForwardedImages } from "../../../../../src/orchestration/agent-runtime/tools/environment/forwarded-images.js";
 
 const TARGET = chatCompletionsTarget("openrouter", "vision-model");
 const IMAGE = { type: "image" as const, mediaType: "image/png", data: "AAAA" };

@@ -3,7 +3,7 @@ import { installCustomProviders } from "../../../helpers/custom-providers.js"
 import { toolRegistryFromComposition } from "../../../../src/orchestration/agent-runtime/tools/dispatch/tool-registry.js"
 import { SHIPPED_MODULES } from "../../../../scripts/shipped-modules.js"
 import { composeFirstPartyModules, composeRealmModuleSnapshot } from "../../../../src/orchestration/module-contract/module-composition.js"
-import { callsShellTool, installedModules, toolIdentity } from "../../../../src/orchestration/module-contract/module-catalog.js"
+import { callsShellTool, installedModules, toolIdentity, type FirstPartyModule } from "../../../../src/orchestration/module-contract/module-catalog.js"
 import { createToolRegistry } from "../../../../src/orchestration/agent-runtime/tools/dispatch/tool-catalog.js"
 import { EMPTY_MODULE_IDS, MODULE_IDS } from "../../../../src/protocol/runtime/module-ids.js"
 
@@ -59,6 +59,13 @@ describe("module composition identity", () => {
     const complete = createToolRegistry(SHIPPED_MODULES)
     expect(createToolRegistry(SHIPPED_MODULES)).toBe(complete)
     expect([...complete.keys()]).toEqual([...toolRegistryFromComposition(composition).keys()])
+  })
+
+  test("at most one enabled module gives agents another execution environment", () => {
+    const two = SHIPPED_MODULES.map((module): FirstPartyModule => module.id !== "context-view" && module.id !== "github-status" ? module
+      : { ...module, contributions: [...module.contributions ?? [], { domain: "executionEnvironments", id: module.id, value: { open: async () => undefined } }] })
+    expect(() => composeFirstPartyModules(two)).toThrow(/Several modules contribute execution environments: (context-view, github-status|github-status, context-view)/)
+    expect(composeFirstPartyModules(two, ["context-view"]).contributions.filter(({ domain }) => domain === "executionEnvironments")).toHaveLength(1)
   })
 
   test("captures an immutable realm snapshot from one policy state", () => {
