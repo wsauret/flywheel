@@ -1,0 +1,16 @@
+tests/unit/orchestration/modules/cloud-agents/agents/life/_agent-project.ts
+  h_4b47e9e4a8b456 117-119,139
+tests/unit/orchestration/modules/cloud-agents/agents/life/agent-machine.test.ts
+  h_4b47e9e4a8b456 23-24,143
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "c3963faf81fc5f41d69ac6a3a7cf5d272b83634b",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
