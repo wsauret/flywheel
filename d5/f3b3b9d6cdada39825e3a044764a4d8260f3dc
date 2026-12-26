@@ -1,0 +1,34 @@
+docs/product-intent/cloud-machines.md
+  h_4b47e9e4a8b456 23
+scripts/prompt-assembly.ts
+  h_4b47e9e4a8b456 12,223
+src/orchestration/modules/cloud-agents/agents/contribution.ts
+  h_4b47e9e4a8b456 28-34,43-54
+src/orchestration/modules/cloud-agents/agents/placement-guidance.ts
+  h_4b47e9e4a8b456 1-21
+src/orchestration/modules/cloud-agents/module.ts
+  h_4b47e9e4a8b456 2,14,25-31,39-46,64-69
+src/orchestration/modules/subagents/tool.ts
+  h_4b47e9e4a8b456 10-13,97
+tests/fixtures/modules/baseline.json
+  h_4b47e9e4a8b456 887
+tests/unit/orchestration/agent-runtime/runner/runtime-assembly-cloud-agents.test.ts
+  h_4b47e9e4a8b456 1-165
+tests/unit/orchestration/module-contract/module-complete-off.test.ts
+  h_4b47e9e4a8b456 81
+tests/unit/orchestration/workflow-host/workflow-mixed-placement.test.ts
+  h_4b47e9e4a8b456 1-54
+tests/unit/workflows/workflow-authoring-skill.test.ts
+  h_4b47e9e4a8b456 144-147
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "d5f3b3b9d6cdada39825e3a044764a4d8260f3dc",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
