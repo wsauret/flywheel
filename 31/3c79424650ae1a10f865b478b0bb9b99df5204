@@ -1,0 +1,408 @@
+docs/architecture.md
+  h_4b47e9e4a8b456 105-106,282,614,624
+docs/product-intent/interaction.md
+  h_4b47e9e4a8b456 1011,1019
+scripts/architecture-allowlist.ts
+  h_4b47e9e4a8b456 29
+scripts/render-reference-docs.ts
+  h_4b47e9e4a8b456 97
+src/cli/account-service/account-feed-connection.ts
+  h_4b47e9e4a8b456 1
+src/cli/account-service/attached-acp-chat.ts
+  h_4b47e9e4a8b456 2-3,8,10,23-33,67-68
+src/cli/account-service/runtime-attach.ts
+  h_4b47e9e4a8b456 13,109-110,235-245
+src/cli/account-service/runtime-launch.ts
+  h_4b47e9e4a8b456 13,102-104,147
+src/cli/main.ts
+  h_4b47e9e4a8b456 150-155,285
+src/infra/definitions/agent-assets/system-prompt.ts
+  h_4b47e9e4a8b456 61-63
+src/infra/platform/files/paths.ts
+  h_4b47e9e4a8b456 19-20,24,252-253,261-263
+src/infra/projects/project-place.ts
+  h_4b47e9e4a8b456 43-49,120,122
+src/infra/projects/project-records.ts
+  h_4b47e9e4a8b456 15-16,36,98-101,284-285,304-399,553-554,559,659-663,665,689-690,703-704
+src/infra/projects/project-stay.ts
+  h_4b47e9e4a8b456 1-58
+src/orchestration/app-service/account/account-project-registry.ts
+  h_4b47e9e4a8b456 10,12,49,57-61,74-78,89-91,110-118,281-282,305-310,316-318,343-346
+src/orchestration/app-service/account/account-service-runtime.ts
+  h_4b47e9e4a8b456 20,28,30,34,43,50,257-259,271-276,293,402,426-432,573-582,595,601-602,605-606,625,691-692
+src/orchestration/app-service/account/account-service.ts
+  h_4b47e9e4a8b456 23,27,31,71-73,145-149,157,255,259,302
+src/orchestration/app-service/account/connections/account-feed.ts
+  h_4b47e9e4a8b456 7-8,158,170
+src/orchestration/app-service/account/connections/account-socket-router.ts
+  h_4b47e9e4a8b456 13,36,59-61,88-91,211,219-226
+src/orchestration/app-service/account/connections/project-of-client.ts
+  h_4b47e9e4a8b456 2,9-24,28-29,32-33,36-39,44-55
+src/orchestration/app-service/account/known/project-states.ts
+  h_4b47e9e4a8b456 2,5-6,21-22,39-40,68,70-71,79
+src/orchestration/app-service/account/project-management/account-project-clone.ts
+  h_4b47e9e4a8b456 5-10
+src/orchestration/app-service/account/project-management/account-project-rows.ts
+  h_4b47e9e4a8b456 1-268
+src/orchestration/app-service/account/project-management/project-acts.ts
+  h_4b47e9e4a8b456 1-279
+src/orchestration/app-service/account/project-management/project-management.ts
+  h_4b47e9e4a8b456 1-47
+src/orchestration/app-service/account/project-management/project-numbers.ts
+  h_4b47e9e4a8b456 1-135
+src/orchestration/app-service/account/projects/account-module-services.ts
+  h_4b47e9e4a8b456 14
+src/orchestration/app-service/background/closed-project-chats.ts
+  h_4b47e9e4a8b456 15
+src/orchestration/app-service/background/project-measure.ts
+  h_4b47e9e4a8b456 1-84
+src/orchestration/app-service/background/runtime-background-projects.ts
+  h_4b47e9e4a8b456 2,6,10,40-44,48-49,51-52,55-56,58,63,65,68,72-73,75,79
+src/orchestration/app-service/background/runtime-background-worker.ts
+  h_4b47e9e4a8b456 185
+src/orchestration/app-service/background/runtime-maintenance-owner.ts
+  h_4b47e9e4a8b456 13,15-17,67-75,93-107,156-166,170-171,176-193,198-204,207-221,242-244,264-265,276,294,297-305,314-318
+src/orchestration/app-service/background/runtime-maintenance-worker.ts
+  h_4b47e9e4a8b456 3,22,24-26,41-46,68-70,75-76,82-84,106,110-111,113-124,128-129,134,144
+src/orchestration/app-service/background/worker-background-client.ts
+  h_4b47e9e4a8b456 130-131,162,196,198,201,203
+src/orchestration/app-service/definitions/commands/kernel-commands.ts
+  h_4b47e9e4a8b456 79
+src/orchestration/app-service/executor/execution/project-execution-runtime.ts
+  h_4b47e9e4a8b456 108-109,358
+src/orchestration/app-service/executor/execution/project-executor-main.ts
+  h_4b47e9e4a8b456 231
+src/orchestration/app-service/place/join-project-data.ts
+  h_4b47e9e4a8b456 15,59
+src/orchestration/app-service/place/leave-project.ts
+  h_4b47e9e4a8b456 1-274
+src/orchestration/app-service/place/project-data-work.ts
+  h_4b47e9e4a8b456 16,24-25,29,34,77-81,120-121,123-130,132,146-159,163-165,170-171,175,182,195-196,206,214,216,221,230,242,249,265,272,279,282,292,296,300,306,312,317,327,333,354,369,378,388,419-422
+src/orchestration/app-service/place/project-settings-conversion.ts
+  h_4b47e9e4a8b456 61-80
+src/orchestration/app-service/place/settle-project-place.ts
+  h_4b47e9e4a8b456 7,13,24-26,35-36,39-42,58-60,70-74
+src/orchestration/app-service/projections/runtime-config-projection.ts
+  h_4b47e9e4a8b456 8,81,108,165,168-169,173,188,225-232
+src/orchestration/app-service/runtime/project-serving-lane.ts
+  h_4b47e9e4a8b456 11-12
+src/orchestration/config/schema/setting-definitions.ts
+  h_4b47e9e4a8b456 115
+src/orchestration/modules/remote/account-relay-service.ts
+  h_4b47e9e4a8b456 6
+src/orchestration/session/persistence/storage/event-store-rebuild.ts
+  h_4b47e9e4a8b456 18
+src/orchestration/workspace-state/data-folder-names.ts
+  h_4b47e9e4a8b456 1-52
+src/orchestration/workspace-state/fact-folders.ts
+  h_4b47e9e4a8b456 10,70-72,74-78,80,84-90,92
+src/orchestration/workspace-state/moved-store.ts
+  h_4b47e9e4a8b456 8,13,71-94
+src/protocol/client/projects/account-projects-reader.ts
+  h_4b47e9e4a8b456 1-91
+src/protocol/client/projects/project-data-copy.ts
+  h_4b47e9e4a8b456 1-157
+src/protocol/client/runtime/connection.ts
+  h_4b47e9e4a8b456 33,786
+src/protocol/client/runtime/copy/runtime-fault-copy.ts
+  h_4b47e9e4a8b456 5,150-153,190,198-209,295-299
+src/protocol/client/runtime/runtime-health.ts
+  h_4b47e9e4a8b456 22-31
+src/protocol/client/runtime/wake.ts
+  h_4b47e9e4a8b456 8,10-11
+src/protocol/client/session/account-feed-reader.ts
+  h_4b47e9e4a8b456 220-221
+src/protocol/commands/command-catalog-protocol-types.ts
+  h_4b47e9e4a8b456 27,39-43
+src/protocol/commands/command-names.ts
+  h_4b47e9e4a8b456 22
+src/protocol/rpc/account-feed.ts
+  h_4b47e9e4a8b456 1,3-4,12,30-33,46,129-131
+src/protocol/rpc/account-lines.ts
+  h_4b47e9e4a8b456 1-71
+src/protocol/rpc/account-projects.ts
+  h_4b47e9e4a8b456 1-80
+src/protocol/rpc/closed-chats-schemas.ts
+  h_4b47e9e4a8b456 2-3
+src/protocol/rpc/runtime-protocol-schemas.ts
+  h_4b47e9e4a8b456 636
+src/protocol/runtime-liveness.ts
+  h_4b47e9e4a8b456 426-430
+src/protocol/runtime/account-attach.ts
+  h_4b47e9e4a8b456 4,33-35,60-65,88-89,116-117,130,194,210-213,253-254,356-360,436,442-445
+src/protocol/runtime/project-acts.ts
+  h_4b47e9e4a8b456 1-84
+src/protocol/runtime/project-holder.ts
+  h_4b47e9e4a8b456 1-20
+src/protocol/runtime/serve-handshake.ts
+  h_4b47e9e4a8b456 36-41,52-53,227-228
+src/protocol/runtime/startup-steps.ts
+  h_4b47e9e4a8b456 19-20
+src/protocol/settings/runtime-config-protocol-schemas.ts
+  h_4b47e9e4a8b456 37,41,54,76
+src/protocol/settings/runtime-config-protocol-types.ts
+  h_4b47e9e4a8b456 50-52,89,146
+src/protocol/settings/setting-catalog.ts
+  h_4b47e9e4a8b456 9-10,71,91-92,126,134,144-148,176-178,182,186,211,274,287
+src/tui/components/composer/composer-types.ts
+  h_4b47e9e4a8b456 32-33
+src/tui/components/composer/composer.tsx
+  h_4b47e9e4a8b456 241
+src/tui/components/modal/help/modal-help-shortcuts.ts
+  h_4b47e9e4a8b456 3-4,7,116-118,120,125,131-132
+src/tui/components/modal/modal-copy.ts
+  h_4b47e9e4a8b456 12,56-60
+src/tui/components/modal/modal-layout.ts
+  h_4b47e9e4a8b456 27-29,48
+src/tui/components/modal/project-question-dialog.tsx
+  h_4b47e9e4a8b456 1-70
+src/tui/hooks/overlays/create-modals.tsx
+  h_4b47e9e4a8b456 31,33,107-108,132,370-374,474,490
+src/tui/hooks/overlays/modals/projects/use-projects-modal-types.ts
+  h_4b47e9e4a8b456 1-23
+src/tui/hooks/overlays/modals/projects/use-projects-modal.ts
+  h_4b47e9e4a8b456 1-318
+src/tui/hooks/overlays/modals/session/use-session-modal-types.ts
+  h_4b47e9e4a8b456 41-42
+src/tui/hooks/overlays/modals/session/use-session-modal.ts
+  h_4b47e9e4a8b456 272,451
+src/tui/hooks/overlays/modals/settings/settings-project-data-row.ts
+  h_4b47e9e4a8b456 1-37
+src/tui/hooks/overlays/modals/settings/use-settings-modal.ts
+  h_4b47e9e4a8b456 16,34,58-59,187-188,199,370,513,544,569
+src/tui/hooks/overlays/questions/use-folder-question.ts
+  h_4b47e9e4a8b456 1-90
+src/tui/hooks/state/create-settings-store.ts
+  h_4b47e9e4a8b456 81-83,263-267,298-299
+src/tui/hooks/state/runtime/create-confirm-ended.ts
+  h_4b47e9e4a8b456 3,42
+src/tui/hooks/state/session-empty-state.ts
+  h_4b47e9e4a8b456 1,12-24
+src/tui/modals/lazy-modal-registry.ts
+  h_4b47e9e4a8b456 11,27
+src/tui/modals/projects/project-pane.tsx
+  h_4b47e9e4a8b456 1-94
+src/tui/modals/projects/project-row.tsx
+  h_4b47e9e4a8b456 1-69
+src/tui/modals/projects/project-words.ts
+  h_4b47e9e4a8b456 1-109
+src/tui/modals/projects/projects-modal-types.ts
+  h_4b47e9e4a8b456 1-56
+src/tui/modals/projects/projects-modal.tsx
+  h_4b47e9e4a8b456 1-119
+src/tui/modals/session-picker/picker-helpers.ts
+  h_4b47e9e4a8b456 1,54
+src/tui/modals/session-picker/picker-rows.ts
+  h_4b47e9e4a8b456 5-7,96-97,104-108,125
+src/tui/modals/session-picker/picker-types.ts
+  h_4b47e9e4a8b456 79
+src/tui/modals/session-picker/project-facts-pane.tsx
+  h_4b47e9e4a8b456 8,51,69
+src/tui/modals/session-picker/session-picker-list.tsx
+  h_4b47e9e4a8b456 13,281
+src/tui/modals/session-picker/session-picker-row.tsx
+  h_4b47e9e4a8b456 53
+src/tui/modals/session-picker/waiting-chats.ts
+  h_4b47e9e4a8b456 1-41
+src/tui/modals/settings/settings-modal.tsx
+  h_4b47e9e4a8b456 8,96-102,105,107,128,199,313,324-327
+src/tui/shell/app.tsx
+  h_4b47e9e4a8b456 33,48-50,148
+src/tui/shell/shell-composer-core.ts
+  h_4b47e9e4a8b456 42
+src/tui/shell/shell-overlays.ts
+  h_4b47e9e4a8b456 24,58-59,102,152
+src/tui/shell/terminal/project-shell.tsx
+  h_4b47e9e4a8b456 20,28,30,37,73-76,187-193,339,341
+src/tui/shell/terminal/terminal-projects-view.tsx
+  h_4b47e9e4a8b456 1-34
+src/tui/shell/terminal/terminal-projects.ts
+  h_4b47e9e4a8b456 1,145-158,272-296,342
+src/tui/shell/terminal/terminal-session-list.tsx
+  h_4b47e9e4a8b456 11-12,30-31,79
+src/tui/shell/terminal/terminal-shell.tsx
+  h_4b47e9e4a8b456 13,33,47-48,90-107,193
+src/tui/terminal/keymap/projects-view-keys.ts
+  h_4b47e9e4a8b456 1-13
+src/tui/terminal/keymap/session-list-keys.ts
+  h_4b47e9e4a8b456 30
+src/tui/terminal/terminal-places.ts
+  h_4b47e9e4a8b456 123-132,151
+src/tui/transcript/welcome-notice.tsx
+  h_4b47e9e4a8b456 15,56,59-60,70-72,87,94,112,125,131,133,135
+src/workflows/definitions/definition-registry.ts
+  h_4b47e9e4a8b456 13,122
+src/workflows/docs/commands.md
+  h_4b47e9e4a8b456 38
+src/workflows/docs/configuration.md
+  h_4b47e9e4a8b456 2687
+src/workflows/docs/keys.md
+  h_4b47e9e4a8b456 93-102,107
+tests/helpers/account-projects.ts
+  h_4b47e9e4a8b456 1-50
+tests/helpers/directories.ts
+  h_4b47e9e4a8b456 2,74-88
+tests/helpers/module-kernel.ts
+  h_4b47e9e4a8b456 25-26
+tests/helpers/runtime-config-view.ts
+  h_4b47e9e4a8b456 7-9,29
+tests/helpers/runtime-views.ts
+  h_4b47e9e4a8b456 45
+tests/helpers/setting-catalog-rows.ts
+  h_4b47e9e4a8b456 1,3-5
+tests/unit/cli/account-service/runtime-launch.test.ts
+  h_4b47e9e4a8b456 19
+tests/unit/cli/commands/web.test.ts
+  h_4b47e9e4a8b456 27
+tests/unit/cli/startup/startup.test.ts
+  h_4b47e9e4a8b456 47
+tests/unit/infra/projects/project-records.test.ts
+  h_4b47e9e4a8b456 8,315,333
+tests/unit/infra/projects/startup-selection.test.ts
+  h_4b47e9e4a8b456 10,131
+tests/unit/orchestration/app-service/account-service-hub-state.test.ts
+  h_4b47e9e4a8b456 9
+tests/unit/orchestration/app-service/account-service-lifecycle.test.ts
+  h_4b47e9e4a8b456 249-250
+tests/unit/orchestration/app-service/account/account-service.test.ts
+  h_4b47e9e4a8b456 192-193,197,205-212
+tests/unit/orchestration/app-service/account/connections/account-feed.test.ts
+  h_4b47e9e4a8b456 14-15,445-455
+tests/unit/orchestration/app-service/account/connections/account-socket-router.test.ts
+  h_4b47e9e4a8b456 6,12-15,17-20,25-26,123,126,517,523,542-549,562-568,576-578,581
+tests/unit/orchestration/app-service/account/connections/bun-socket-rpc.test.ts
+  h_4b47e9e4a8b456 150-151
+tests/unit/orchestration/app-service/account/connections/project-of-client.test.ts
+  h_4b47e9e4a8b456 1-63
+tests/unit/orchestration/app-service/account/known/project-states.test.ts
+  h_4b47e9e4a8b456 6
+tests/unit/orchestration/app-service/account/project-management/account-project-clone.test.ts
+  h_4b47e9e4a8b456 5-9
+tests/unit/orchestration/app-service/account/project-management/account-project-rows.test.ts
+  h_4b47e9e4a8b456 1-462
+tests/unit/orchestration/app-service/account/project-management/project-acts.test.ts
+  h_4b47e9e4a8b456 1-358
+tests/unit/orchestration/app-service/app-service-doubles.ts
+  h_4b47e9e4a8b456 29
+tests/unit/orchestration/app-service/background/runtime-maintenance-owner.test.ts
+  h_4b47e9e4a8b456 10,39-40,140-198
+tests/unit/orchestration/app-service/background/worker-background-client.test.ts
+  h_4b47e9e4a8b456 18-20,25,64-67,114,138-153
+tests/unit/orchestration/app-service/definitions/commands/command-catalog-projection.test.ts
+  h_4b47e9e4a8b456 36
+tests/unit/orchestration/app-service/place/_place-fixture.ts
+  h_4b47e9e4a8b456 1,9,12,57,97-123
+tests/unit/orchestration/app-service/place/leave-project.test.ts
+  h_4b47e9e4a8b456 1-368
+tests/unit/orchestration/app-service/place/project-data-join.test.ts
+  h_4b47e9e4a8b456 12,102-113
+tests/unit/orchestration/app-service/place/project-data-move.test.ts
+  h_4b47e9e4a8b456 12,19,262-303
+tests/unit/orchestration/app-service/projections/runtime-config-projection.test.ts
+  h_4b47e9e4a8b456 1,5-6,20,174,211,242,267,283-284,303,337,368,385,416,448-449,460,485-535,548,570,605
+tests/unit/orchestration/app-service/runtime-background-worker-lifecycle.test.ts
+  h_4b47e9e4a8b456 10,14,18-20,23,26-28,30-33,35-37,39-44,48,64,71,76-77,85-90,99,104-132
+tests/unit/orchestration/app-service/runtime-worker-imports.test.ts
+  h_4b47e9e4a8b456 24
+tests/unit/orchestration/module-contract/module-complete-off.test.ts
+  h_4b47e9e4a8b456 271,281-282
+tests/unit/orchestration/modules/reclaim-storage/service.test.ts
+  h_4b47e9e4a8b456 54
+tests/unit/orchestration/modules/remote/account-relay-service.test.ts
+  h_4b47e9e4a8b456 17
+tests/unit/orchestration/modules/subscription-usage/config.test.ts
+  h_4b47e9e4a8b456 81,103
+tests/unit/orchestration/update/release-notice.test.ts
+  h_4b47e9e4a8b456 69
+tests/unit/orchestration/workspace-state/moved-store.test.ts
+  h_4b47e9e4a8b456 1-58
+tests/unit/protocol/client/runtime/connection-reattach.test.ts
+  h_4b47e9e4a8b456 509-510,517-518,524-525
+tests/unit/protocol/client/runtime/copy/runtime-fault-copy.test.ts
+  h_4b47e9e4a8b456 106-113
+tests/unit/protocol/protocol-closure-purity.test.ts
+  h_4b47e9e4a8b456 130-131
+tests/unit/protocol/runtime-ui-patch-fixtures.ts
+  h_4b47e9e4a8b456 18
+tests/unit/protocol/runtime/account-attach.test.ts
+  h_4b47e9e4a8b456 228-240
+tests/unit/protocol/runtime/serve-handshake.test.ts
+  h_4b47e9e4a8b456 29-31
+tests/unit/protocol/runtime/startup-steps.test.ts
+  h_4b47e9e4a8b456 13
+tests/unit/tui/components/composer/prompt-area-draft.test.ts
+  h_4b47e9e4a8b456 302,360
+tests/unit/tui/components/modal/help/modal-help.test.ts
+  h_4b47e9e4a8b456 90-96
+tests/unit/tui/components/startup/startup-viewport.test.tsx
+  h_4b47e9e4a8b456 41,55,57-58
+tests/unit/tui/hooks/_session-modal-fixtures.ts
+  h_4b47e9e4a8b456 139
+tests/unit/tui/hooks/overlays/create-modals-startup-consent.test.ts
+  h_4b47e9e4a8b456 117,125,132,139,145,199-208
+tests/unit/tui/hooks/overlays/modal-source-coherence.test.ts
+  h_4b47e9e4a8b456 16
+tests/unit/tui/hooks/overlays/modals/projects/use-projects-modal.test.ts
+  h_4b47e9e4a8b456 1-374
+tests/unit/tui/hooks/overlays/modals/session/use-session-modal-projects.test.ts
+  h_4b47e9e4a8b456 77,96,140-150
+tests/unit/tui/modals/modal-copy-budgets.test.ts
+  h_4b47e9e4a8b456 52
+tests/unit/tui/modals/projects/projects-modal.test.tsx
+  h_4b47e9e4a8b456 1-287
+tests/unit/tui/modals/session-picker/picker-rows.test.ts
+  h_4b47e9e4a8b456 93-104
+tests/unit/tui/modals/session-picker/waiting-chats.test.tsx
+  h_4b47e9e4a8b456 1-88
+tests/unit/tui/modals/settings/_settings-modal-fixtures.ts
+  h_4b47e9e4a8b456 178,207-208,215,333,346
+tests/unit/tui/modals/settings/settings-modal-controls.test.ts
+  h_4b47e9e4a8b456 14,62-98,342,366-380
+tests/unit/tui/modals/settings/settings-modal-render.test.tsx
+  h_4b47e9e4a8b456 10-12,500-518
+tests/unit/tui/shell/terminal/_terminal-shell-fixtures.tsx
+  h_4b47e9e4a8b456 1-162
+tests/unit/tui/shell/terminal/folder-question.test.tsx
+  h_4b47e9e4a8b456 1-191
+tests/unit/tui/shell/terminal/terminal-projects-view.test.tsx
+  h_4b47e9e4a8b456 1-27
+tests/unit/tui/shell/terminal/terminal-projects.test.ts
+  h_4b47e9e4a8b456 134-147
+tests/unit/tui/shell/terminal/terminal-shell.test.tsx
+  h_4b47e9e4a8b456 2,11,23,25,29,32,60
+tests/unit/tui/transcript/welcome-notice.test.tsx
+  h_4b47e9e4a8b456 21,25,48,57,102,131-138,183,225,255
+webview/src/app/app-readiness.test.ts
+  h_4b47e9e4a8b456 7,15-18,23-24,35-50
+webview/src/app/client-context-fixture.ts
+  h_4b47e9e4a8b456 64
+webview/src/app/composer/menus/command-panel-controls.test.ts
+  h_4b47e9e4a8b456 122,181-197
+webview/src/app/sheets/commands/surfaces.ts
+  h_4b47e9e4a8b456 1,31-33,157
+webview/src/app/sheets/settings/capability-preset-interaction-fixture.ts
+  h_4b47e9e4a8b456 55
+webview/src/app/sheets/settings/capability-preset-interaction.test.ts
+  h_4b47e9e4a8b456 10,48,61,147-177
+webview/src/app/sheets/settings/setting-rows.tsx
+  h_4b47e9e4a8b456 7,227,395-406,436,458
+webview/src/app/sheets/settings/settings-sheet.test.ts
+  h_4b47e9e4a8b456 71,78,94
+webview/src/client/session-settings.ts
+  h_4b47e9e4a8b456 70,206
+webview/src/client/settings-actions.test.ts
+  h_4b47e9e4a8b456 8,64,240-252
+webview/src/client/settings-actions.ts
+  h_4b47e9e4a8b456 13,38,70,108,180,232-233,345-349,356-357,381-387
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "313c79424650ae1a10f865b478b0bb9b99df5204",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
