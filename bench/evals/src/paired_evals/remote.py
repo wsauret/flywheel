@@ -65,6 +65,8 @@ class RemoteRunner:
             billed_usd=cast(float | None, result["billed_usd"]),
             equivalent_usd=cast(float | None, result["equivalent_usd"]),
             wall_s=cast(float | None, result["wall_s"]),
+            # A result that an older worker image saved has no counts.
+            requests_by_provider=cast(dict[str, int] | None, result.get("requests_by_provider")),
         ), attempts[0] if attempts else None
 
 

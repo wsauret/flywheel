@@ -15,6 +15,7 @@ import { validateGuidanceSnapshot } from "./guidance-auth.js";
 import type { GuidanceThrottle } from "./guidance-capacity.js";
 import { REPO_ROOT } from "./harness-paths.js";
 import { openWorkerPromptSource, workerPromptCapture } from "./worker-prompt.js";
+import { requestsByProvider, servedByUnlistedProvider } from "./worker-providers.js";
 import {
   prepareWorkerOutput, publishWorkerArtifacts, workerCapacity, WorkerCommit, workerProgress, WorkerRequest,
   workerStagedAuth, workerStrict, workerSubjectContext, workerSubjectScope,
@@ -156,6 +157,7 @@ async function executeTrial(
       billedUsd: totals.billedUsd.kind === "observed" ? totals.billedUsd.value : null,
       estimatedUsd: totals.estimatedUsd.kind === "observed" ? totals.estimatedUsd.value : null,
       childSessions: result.evidence.kind === "observed" ? result.evidence.childSessionCount : null,
+      requestsByProvider: requestsByProvider(result.evidence),
     };
     const artifacts = Object.fromEntries(Object.entries(result.artifacts).map(([kind, artifact]) =>
       [kind, { ...artifact, path: campaignArtifactReference(directory, artifact.path) }]));
@@ -175,7 +177,7 @@ async function executeTrial(
       await createJsonFile(join(directory, "throttle.json"), JSON.stringify(refusal));
       return 75;
     }
-    if (status === null) return failureCodes.subject;
+    if (status === null || servedByUnlistedProvider(result.evidence, request.provider)) return failureCodes.subject;
     progress.enter("capture");
     const audit = workerPromptCapture(request, selection, capture.executions, directory, subject.projectRoot,
       invocation.searchEvents.bind(undefined, subject));
@@ -217,7 +219,7 @@ async function runCodingTrial(requestPath: string, output: string, progress: Pro
   const instruction = await readFile(join("/opt/cases", request.case, "instruction.md"), "utf8");
   progress.enter("snapshot");
   const snapshot = Redacted.make(await Bun.stdin.text());
-  const secret = validateGuidanceSnapshot(Redacted.value(snapshot), request.provider);
+  const secrets = validateGuidanceSnapshot(Redacted.value(snapshot), request.provider);
   progress.enter("setup");
   await prepareWorkerOutput(output);
   const workspace = await mkdtemp(join(tmpdir(), "coding-"));
@@ -227,7 +229,7 @@ async function runCodingTrial(requestPath: string, output: string, progress: Pro
     await mkdir(directory, { mode: 0o700 });
     const code = await executeTrial(request, instruction, snapshot, workspace, directory, progress);
     progress.enter("capture", code ? "failed" : "finished");
-    await publishWorkerArtifacts(directory, output, [secret], "Unsafe coding evidence");
+    await publishWorkerArtifacts(directory, output, secrets, "Unsafe coding evidence");
     return code;
   } finally {
     await rm(workspace, { recursive: true, force: true });

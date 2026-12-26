@@ -1,5 +1,6 @@
 """Compares the two sides of a run from its saved trials and grade, without running or grading anything."""
 
+from collections import Counter
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from statistics import fmean
@@ -13,6 +14,9 @@ from paired_evals.planning import Plan, SuiteEntry, TreatmentEntry, plan_id, pla
 MeasureName = Literal["billed_usd", "equivalent_usd", "wall_s", "runner_s"]
 MEASURES: tuple[MeasureName, ...] = ("billed_usd", "equivalent_usd", "wall_s", "runner_s")
 Verdict = Literal["improved", "regressed", "unchanged", "no verdict"]
+MIXED_SERVING = (
+    "Different provider mixes served the two arms. Speed, cache use, and price can differ for that reason alone."
+)
 
 
 class Coverage(TypedDict):
@@ -74,6 +78,14 @@ class Measure(TypedDict):
     pairs: int
 
 
+class Serving(TypedDict):
+    """The requests that each provider served, by measured trial and by side. None marks a trial without counts."""
+
+    trials: dict[str, dict[str, int] | None]
+    arms: dict[Arm, dict[str, int]]
+    note: NotRequired[str]
+
+
 class Report(TypedDict):
     """The comparison of a run."""
 
@@ -90,6 +102,7 @@ class Report(TypedDict):
     primary: Primary | None
     cost: dict[MeasureName, Measure]
     measured_cost: NotRequired[dict[MeasureName, Measure]]
+    serving: NotRequired[Serving]
     verdict: Verdict
     reasons: list[str]
     eligibility: NotRequired[dict[str, str]]
@@ -174,6 +187,22 @@ def measured_cost(planned: dict[str, str], rows: Mapping[str, TrialRow]) -> dict
     """Use only the selected clean observations, regardless of earlier attempt losses."""
     records = {key: row.record for key, row in rows.items() if row.record is not None}
     return _cost(planned, lambda key, measure: records[key][measure] if key in records else None)
+
+
+def _serving(records: Mapping[str, Record]) -> Serving | None:
+    """Count the served requests of each side, or return None when no trial recorded them."""
+    trials = {key: record.get("requests_by_provider") for key, record in sorted(records.items())}
+    if all(counts is None for counts in trials.values()):
+        return None
+    totals: dict[Arm, Counter[str]] = {arm: Counter() for arm in ARMS}
+    for key, counts in trials.items():
+        totals["baseline" if ":baseline:" in key else "candidate"].update(counts or {})
+    serving: Serving = {"trials": trials, "arms": {arm: dict(sorted(total.items())) for arm, total in totals.items()}}
+    a, b = (totals[arm] for arm in ARMS)
+    # Two shares are equal when their cross products are. A side without any count has no mix to compare.
+    if any(a[name] * b.total() != b[name] * a.total() for name in a | b):
+        serving["note"] = MIXED_SERVING
+    return serving
 
 
 def compare_run(
@@ -314,6 +343,8 @@ def compare_results(
     }
     if plan["suite"].get("separate_measured_cost"):
         report["measured_cost"] = _cost(planned, measured)
+    if (serving := _serving(records)) is not None:
+        report["serving"] = serving
     if eligibility is not None:
         report["eligibility"] = dict(eligibility)
     return report

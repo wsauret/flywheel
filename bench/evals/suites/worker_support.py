@@ -15,7 +15,7 @@ from uuid import uuid4
 
 import anyio
 
-from paired_evals import EvalsError, Observation, Throttled, Treatment, TrialFailure
+from paired_evals import JSON, EvalsError, Observation, Throttled, Treatment, TrialFailure
 from paired_evals.planning import share_resolution
 
 BUN = ["bun", "--conditions=browser", "run"]
@@ -32,6 +32,14 @@ STAGES = {
     69: "capture",
     70: "patch_collection_timeout",
 }
+
+
+def provider_list(setting: str) -> str:
+    """Return one spelling for each set of providers, because Flywheel orders the routes itself."""
+    names = setting.split(",")
+    if len(set(names)) != len(names) or not set(names) <= set(PROVIDERS):
+        raise EvalsError(f"provider takes one or more of {', '.join(PROVIDERS)}, separated by commas, each once")
+    return ",".join(name for name in PROVIDERS if name in names)
 
 
 def prompt_pin(
@@ -151,7 +159,9 @@ def verified_prompt_proof(proof: dict, request: dict) -> bool:
         return False
     roots = [item for item in requests if item["root"]]
     return bool(roots) and all(
-        all(item.get(key) == request.get(key) for key in ("model", "effort", "provider")) for item in roots
+        all(item.get(key) == request.get(key) for key in ("model", "effort"))
+        and item.get("provider") in request["provider"].split(",")
+        for item in roots
     )
 
 
@@ -231,26 +241,38 @@ def image(repo: Path, label: str, revisions: set[str], *options: str) -> str:
     return tag
 
 
+def _one_account(provider: str, value: JSON) -> bool:
+    match provider, value:
+        case "claude_agent_sdk", [{"access": str() as secret}]:
+            return bool(secret)
+        case "chatgpt", [{"credential": {"type": "oauth", "access": str() as secret}}]:
+            return bool(secret)
+        case (("opencode_go" | "omp_pass"), [{"credential": {"type": "api_key", "key": str() as secret}}]):
+            return bool(secret)
+        case (("openai_api" | "anthropic_api"), {"type": "api_key", "key": str() as secret}):
+            return bool(secret)
+    return False
+
+
 def snapshot(data: bytes, provider: str) -> bytes:
-    """Check selection here. The native reader owns strict credential decoding."""
+    """Require one account for each listed provider and nothing else. The native reader owns strict decoding."""
     try:
         snapshot = json.loads(data)
     except ValueError:
         snapshot = None
     if isinstance(snapshot, dict) and snapshot.get("profile") == "benchmark":
         credentials, logins = snapshot.get("credentials"), snapshot.get("externalLogins", {})
-        selected, other = (logins, credentials) if provider == "claude_agent_sdk" else (credentials, logins)
-        if other == {} and isinstance(selected, dict) and list(selected) == [provider]:
-            match provider, selected[provider]:
-                case "claude_agent_sdk", [{"access": str() as token}] if token:
-                    return data
-                case "chatgpt", [{"credential": {"type": "oauth", "access": str() as token}}] if token:
-                    return data
-                case (("opencode_go" | "omp_pass"), [{"credential": {"type": "api_key", "key": str() as key}}]) if key:
-                    return data
-                case (("openai_api" | "anthropic_api"), {"type": "api_key", "key": str() as key}) if key:
-                    return data
-    raise EvalsError("expected one benchmark snapshot for the selected provider")
+        if (
+            isinstance(credentials, dict)
+            and isinstance(logins, dict)
+            and sorted([*credentials, *logins]) == sorted(provider.split(","))
+            and all(
+                _one_account(name, (logins if name == "claude_agent_sdk" else credentials).get(name))
+                for name in provider.split(",")
+            )
+        ):
+            return data
+    raise EvalsError("expected one benchmark snapshot with one account for each selected provider")
 
 
 def auth(repo: Path, *args: str) -> bytes:

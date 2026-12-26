@@ -11,6 +11,7 @@ import pytest
 from inspect_ai.log import EvalConfig, EvalDataset, EvalLog, EvalSample, EvalSpec, write_eval_log
 
 from paired_evals import JSON
+from paired_evals.cli import main
 from paired_evals.compare import Report, compare_run
 from paired_evals.execute import RECORD, TrialRow, artifact_digest, read_trials
 from paired_evals.grading import Grade, MetricSpec, observations_digest
@@ -100,6 +101,8 @@ def panel(
     other_admission: str | None = None,
     receipt_version: int = 2,
     failed_tests: Mapping[str, dict[str, list[str]]] | None = None,
+    provider: str = ROUTE["provider"],
+    served: Mapping[str, dict[str, int]] | None = None,
 ) -> tuple[Report, dict[str, TrialRow], Grade]:
     """Save a real Inspect log and matching grade without starting subjects or graders."""
     prompt = PROMPT | {"mode": "unchanged" if unchanged else "paired", "direction": direction}
@@ -108,6 +111,7 @@ def panel(
         "controller": "e" * 64,
         "auth_profile": "fixture",
         **ROUTE,
+        "provider": provider,
         "prompt": prompt,
     }
     treatment: TreatmentEntry = {"ref": "main", "settings": {}, "identity": pin}
@@ -139,6 +143,7 @@ def panel(
             "repeat": int(repeat),
             "prompt": prompt,
             **ROUTE,
+            "provider": provider,
             "revision": pin["revision"],
             "controller": pin["controller"],
         }
@@ -226,6 +231,8 @@ def panel(
             "artifacts": folder.relative_to(root).as_posix(),
             "artifact_digest": artifact_digest(folder),
         }
+        if served and key in served:
+            record["requests_by_provider"] = served[key]
         if admission_cap is not None:
             policy = {
                 "cap": 1 if key == other_admission else admission_cap,
@@ -303,6 +310,40 @@ def test_addition_reports_patch_losses_behavior_independently_and_redacts_histor
     assert trial["retained_attempts"][0]["accounting"]["billed_usd"] == 0.4
     assert trial["prompt_evidence"]["child_request_count"] == 1
     assert all(PRIVATE not in path.read_text() for path in (run / "report").rglob("*.json"))
+
+
+def test_mixed_routes_keep_the_verdict_and_note_only_a_different_mix(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Each trial and arm shows who served it. A mix that differs between the arms is a note, not a gap."""
+    keys = [f"task:{arm}:{repeat}" for arm in ("baseline", "candidate") for repeat in (1, 2)]
+    go, half, more = {"opencode_go": 4}, {"opencode_go": 2, "omp_pass": 2}, {"opencode_go": 1, "omp_pass": 1}
+    listed = "opencode_go,omp_pass"
+
+    def compare(name: str, counts: list[dict[str, int]]) -> tuple[Path, Report, dict]:
+        run = tmp_path / name
+        served = dict(zip(keys, counts, strict=False))
+        comparison, rows, grade = panel(run, ["task"], direction="add", provider=listed, served=served)
+        return run, comparison, generate(run, comparison, rows, grade)
+
+    run, comparison, index = compare("different", [go, go, go, half])
+    assert comparison["verdict"] == "unchanged" and comparison["eligibility"] == {}
+    serving = comparison["serving"]
+    assert serving["trials"] == dict(zip(keys, [go, go, go, half], strict=True))
+    assert serving["arms"] == {"baseline": {"opencode_go": 8}, "candidate": {"omp_pass": 2, "opencode_go": 6}}
+    assert "Different provider mixes" in serving["note"]
+    assert index["serving"] == {"arms": serving["arms"], "note": serving["note"]}
+    detail = json.loads((run / "report" / index["cases"][0]["detail"]).read_text())
+    assert {trial["key"]: trial["requests_by_provider"] for trial in detail["trials"]} == serving["trials"]
+    assert main(["compare", str(run)], legacy_gate=_REPORT["comparison_gate"]) == 0
+    printed = capsys.readouterr().out
+    assert "requests served, candidate: omp_pass 2, opencode_go 6" in printed and serving["note"] in printed
+
+    # The same shares with other totals are one mix, and one arm without counts has none.
+    assert "note" not in compare("equal", [half, half, more, more])[1]["serving"]
+    partial = compare("partial", [half, go])[1]["serving"]
+    assert "note" not in partial and partial["trials"][keys[2]] is None and partial["arms"]["candidate"] == {}
+    assert "serving" not in compare("unrecorded", [])[1]
 
 
 def test_disputed_tests_excuse_only_the_count_that_they_explain(tmp_path: Path) -> None:

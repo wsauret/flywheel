@@ -123,8 +123,9 @@ interface HeadlessBenchmarkOptions {
   /** Narrows that export and adds variables to the export process only; absent exports the whole profile. */
   readonly authExport?: HeadlessAuthExport;
   /** A disposable worker supplies its one-use snapshot instead of exporting a host profile.
-   *  The writer gets a fresh private path per launch and sets its ownership for the subject. */
-  readonly stagedAuth?: { readonly provider: string; readonly directory: string; write(path: string): Promise<void> };
+   *  The writer gets a fresh private path per launch and sets its ownership for the subject. Only `providers` may
+   *  serve the root chat, so a public plan with a candidate of another provider is refused. */
+  readonly stagedAuth?: { readonly providers: readonly string[]; readonly directory: string; write(path: string): Promise<void> };
   /** Watch only the open prompt. A requested cancellation ends the owned launch,
    *  not just the ACP turn, and fails this attempt without measuring it. */
   readonly observePrompt?: (sessionId: string, signal: AbortSignal) => Promise<"cancel" | void>;
@@ -301,11 +302,11 @@ export async function executeHeadlessBenchmark(input: HeadlessBenchmarkInput): P
     artifacts.plan = await writeArtifact(join(input.artifactDir, "plan.json"), JSON.stringify(plan));
     const assignment = plan.assignments.find((row) => row.slot.kind === "role" && row.slot.roleId === "chat");
     const route = plan.plans.find((row) => row.model === model);
-    const provider = input.stagedAuth?.provider;
+    const providers = input.stagedAuth?.providers;
     if (plan.sessionId !== sessionId || plan.profile.effectiveId !== authProfileId(input.profile) ||
         assignment?.model !== model || assignment.effort !== input.effort ||
         route?.kind !== "available" || route.candidates.length === 0 ||
-        (provider !== undefined && route.candidates.some(candidate => candidate.providerId !== provider))) {
+        (providers !== undefined && route.candidates.some(candidate => !providers.includes(candidate.providerId)))) {
       throw new Error("subject public model plan refused the requested profile, model, effort, or route");
     }
     if (input.inspectRoles) {

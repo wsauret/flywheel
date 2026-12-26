@@ -16,6 +16,7 @@ import { decodeHeadlessAuthSnapshot, HeadlessAuthAccountSelectionError, writeHea
 import { AuthProfileManager } from "../../src/orchestration/auth/auth-profile-manager.js";
 import { installedAccessProviderDefinitions } from "../../src/orchestration/module-contract/module-composition.js";
 import { CLAUDE_TOKEN_KEYCHAIN_ITEMS, snapshotEnvironment } from "../shared/claude-setup-token.js";
+import { listedProviders } from "./worker-providers.js";
 
 interface AuthHost {
   readonly directories: StartupDirectories;
@@ -26,9 +27,9 @@ interface AuthHost {
 }
 
 const PROVIDERS = new Set(["chatgpt", "claude_agent_sdk", "openai_api", "anthropic_api", "opencode_go", "omp_pass"]);
-const USAGE = "Usage: guidance-auth.ts PROFILE PROVIDER MIN_VALID_SECONDS\n       guidance-auth.ts --resolve-profile NAME";
+const USAGE = "Usage: guidance-auth.ts PROFILE PROVIDER[,PROVIDER]... MIN_VALID_SECONDS\n       guidance-auth.ts --resolve-profile NAME";
 const PROFILE_REFUSAL = "Guidance auth profile resolution failed. Select an existing profile by ID or unique display name.";
-const SNAPSHOT_REFUSAL = "Expected one access-only benchmark auth snapshot for the selected provider.";
+const SNAPSHOT_REFUSAL = "Expected one access-only benchmark auth snapshot with exactly one account for each selected provider.";
 const CLAUDE_TOKEN_REFUSAL = `Claude setup token unavailable or ambiguous. Set CLAUDE_CODE_OAUTH_TOKEN or select one of ${CLAUDE_TOKEN_KEYCHAIN_ITEMS.join(" and ")} with GUIDANCE_CLAUDE_KEYCHAIN_ITEM.`;
 const CHATGPT_ACCOUNT_REFUSAL = "Select a profile with one ChatGPT account.";
 const CLAUDE_TOKEN_EXIT = 64;
@@ -40,8 +41,9 @@ class AuthRefusal extends Error {
   }
 }
 
-/** Returns the selected access credential as a redacted value. Throws a refusal without credential content. */
-export function validateGuidanceSnapshot(data: string, provider: string): Redacted.Redacted<string> {
+/** Returns the access credential of each provider that the `provider` setting lists. Throws a refusal without
+ *  credential content unless the snapshot holds exactly one account for each of them and nothing else. */
+export function validateGuidanceSnapshot(data: string, provider: string): readonly Redacted.Redacted<string>[] {
   try {
     const snapshot = decodeHeadlessAuthSnapshot(data, installedAccessProviderDefinitions());
     // The treatment receives the original bytes. JSON.parse drops earlier values for duplicate member names.
@@ -55,25 +57,27 @@ export function validateGuidanceSnapshot(data: string, provider: string): Redact
       },
       onObjectEnd() { objectKeys.pop(); },
     });
-    return requireSelectedAccount(snapshot, provider);
+    return requireSelectedAccounts(snapshot, listedProviders(provider));
   } catch {
     throw new AuthRefusal(SNAPSHOT_REFUSAL);
   }
 }
 
-function requireSelectedAccount(snapshot: HeadlessAuthSnapshot, provider: string): Redacted.Redacted<string> {
-  if (snapshot.profile !== "benchmark" || !PROVIDERS.has(provider)) throw new AuthRefusal(SNAPSHOT_REFUSAL);
-  const credentialIds = Object.keys(snapshot.credentials);
-  const loginProviders = snapshot.externalLogins?.size ?? 0;
+function requireSelectedAccounts(snapshot: HeadlessAuthSnapshot, providers: readonly string[]): readonly Redacted.Redacted<string>[] {
+  const held = [...Object.keys(snapshot.credentials), ...snapshot.externalLogins?.keys() ?? []];
+  if (snapshot.profile !== "benchmark" || held.sort().join(",") !== providers.toSorted().join(",")) throw new AuthRefusal(SNAPSHOT_REFUSAL);
+  return providers.map(provider => selectedAccess(snapshot, provider));
+}
+
+function selectedAccess(snapshot: HeadlessAuthSnapshot, provider: string): Redacted.Redacted<string> {
   if (provider === "claude_agent_sdk") {
     const tokens = snapshot.externalLogins?.get(provider);
     const token = tokens?.[0];
-    if (credentialIds.length !== 0 || loginProviders !== 1 || tokens?.length !== 1 || !token || /\s/u.test(Redacted.value(token))) {
+    if (tokens?.length !== 1 || !token || /\s/u.test(Redacted.value(token))) {
       throw new AuthRefusal(CLAUDE_TOKEN_REFUSAL, CLAUDE_TOKEN_EXIT);
     }
     return token;
   }
-  if (credentialIds.length !== 1 || credentialIds[0] !== provider || loginProviders !== 0) throw new AuthRefusal(SNAPSHOT_REFUSAL);
   const credential = snapshot.credentials[provider];
   const account = isCredentialCollection(credential) && credential.length === 1 ? credential[0]?.credential : undefined;
   if (provider === "chatgpt") {
@@ -97,27 +101,28 @@ async function claudeEnvironment(host: AuthHost) {
   return { CLAUDE_CODE_OAUTH_TOKEN: token };
 }
 
-/** Export PROFILE PROVIDER MIN_VALID_SECONDS for a trusted guidance worker.
+/** Export PROFILE PROVIDER[,PROVIDER]... MIN_VALID_SECONDS for a trusted worker: one account for each listed provider.
  * Refresh a short-lived ChatGPT credential on the host. Refuse ambiguous or insufficient access.
  * Remove the private stage before returning the snapshot. */
 export async function guidanceAuth(args: readonly string[], host: AuthHost): Promise<Redacted.Redacted<string>> {
   const [selector, provider, seconds] = args;
   const minimum = Number(seconds);
-  if (args.length !== 3 || !selector?.trim() || !provider || !PROVIDERS.has(provider) || !Number.isSafeInteger(minimum) || minimum <= 0) {
+  const providers = listedProviders(provider ?? "");
+  if (args.length !== 3 || !selector?.trim() || !providers.every(name => PROVIDERS.has(name)) || new Set(providers).size !== providers.length || !Number.isSafeInteger(minimum) || minimum <= 0) {
     throw new AuthRefusal(USAGE);
   }
-  const environment = provider === "claude_agent_sdk" ? await claudeEnvironment(host) : {};
+  const environment = providers.includes("claude_agent_sdk") ? await claudeEnvironment(host) : {};
   const stage = mkdtempSync(join(tmpdir(), "flywheel-auth-bundle-"));
   try {
     applyWindowsPrivateDirectoryAcl(stage);
     const output = join(stage, "auth.json");
     await writeHeadlessAuthSnapshot({
-      ...host.directories, selector, providerIds: [provider], environment, output, asProfile: "benchmark",
-      ...(provider === "chatgpt" ? { minValidSeconds: minimum } : {}),
-      providers: host.providers, resolveKey: provider === "claude_agent_sdk" ? async () => undefined : host.resolveKey,
+      ...host.directories, selector, providerIds: providers, environment, output, asProfile: "benchmark",
+      ...(providers.includes("chatgpt") ? { minValidSeconds: minimum } : {}),
+      providers: host.providers, resolveKey: host.resolveKey,
     });
     const bytes = Redacted.make(readFileSync(output, "utf8"));
-    requireSelectedAccount(decodeHeadlessAuthSnapshot(Redacted.value(bytes), host.providers), provider);
+    requireSelectedAccounts(decodeHeadlessAuthSnapshot(Redacted.value(bytes), host.providers), providers);
     return bytes;
   } catch (error) {
     if (provider === "chatgpt" && error instanceof HeadlessAuthAccountSelectionError) {
@@ -156,7 +161,7 @@ if (import.meta.main) {
       await Bun.write(Bun.stdout, Redacted.value(snapshot));
     }
   } catch (error) {
-    const fallback = resolveProfile ? PROFILE_REFUSAL : "Guidance auth export failed. Check the profile and select one account for the requested provider.";
+    const fallback = resolveProfile ? PROFILE_REFUSAL : "Guidance auth export failed. Check the profile and select one account for each requested provider.";
     console.error(error instanceof AuthRefusal ? error.message : fallback);
     process.exitCode = error instanceof AuthRefusal ? error.exitCode : 1;
   }

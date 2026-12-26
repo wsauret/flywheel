@@ -369,7 +369,7 @@ Replace `PROFILE` with a signed-in profile. Add `--execute` for a live run. Remo
 
 To add, edit, or remove one rule without changing either revision, use a [private prompt treatment](../README.md#test-one-prompt-change). Read the [agent report](../README.md#read-the-private-agent-report) to check which behavioral failures separate the arms from patch acceptance.
 
-For a source comparison, use the same provider for both revisions. Local runs can use different profiles and providers with `--baseline-set` and `--candidate-set`. Fargate requires one profile and provider for both revisions. The default provider is `claude_agent_sdk` for model IDs that start with `claude-` and `chatgpt` otherwise. Select an API provider explicitly to use a key. Never put credentials in settings or the image.
+For a source comparison, use the same provider for both revisions. Local runs can use different profiles and providers with `--baseline-set` and `--candidate-set`. Fargate requires the same profile and provider setting for both revisions. To let a trial continue on another provider at a limit, [list several providers](../README.md#fallback-between-providers); a list must be the same for both revisions. The default provider is `claude_agent_sdk` for model IDs that start with `claude-` and `chatgpt` otherwise. Select an API provider explicitly to use a key. Never put credentials in settings or the image.
 
 | Provider | Credential |
 |---|---|

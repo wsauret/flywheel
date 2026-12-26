@@ -94,9 +94,21 @@ Replace the examples with your resources. Use a private S3 prefix with restricte
 
 For the coding and guidance suites, add `"auth_parameter_prefix": "/evals/trials"` to the cloud configuration. Use a dedicated path in AWS Systems Manager Parameter Store in the cluster region. Restrict the controller to `ssm:PutParameter` and `ssm:DeleteParameter` on that path. Give the worker task role `ssm:GetParameter` and `ssm:DeleteParameter` on the same path. The task execution role needs no model access. Remove the old `FLYWHEEL_AUTH_SNAPSHOT` mapping from the task definition.
 
-Select a provider and profile in the plan. On each new launch, including on resume, the controller exports one account from that profile. It puts the snapshot in an encrypted advanced parameter with an expiration policy. Only the parameter name goes to ECS. The worker reads and deletes the parameter before it starts the subject. Expiration covers an interrupted handoff. Deleting a parameter does not revoke the provider key. Use only trusted workers and an AWS account authorized to handle it.
+Select a provider and profile in the plan. On each new launch, including on resume, the controller exports one account of each selected provider from that profile, and nothing else. It puts the snapshot in an encrypted advanced parameter with an expiration policy. Only the parameter name goes to ECS. The worker reads and deletes the parameter before it starts the subject. Expiration covers an interrupted handoff. Deleting a parameter does not revoke the provider key. Use only trusted workers and an AWS account authorized to handle it.
 
 Plans, saved results and comparison reports contain no credentials. Existing configurations without the prefix still use the snapshot supplied by the task definition.
+
+##### Fallback between providers
+
+`--set provider=` takes one provider, or several separated by commas, such as `--set provider=opencode_go,omp_pass`. With several, a trial continues on another listed provider when one is at its limit. Flywheel's own routing makes the change inside the turn, and the model and effort stay the same. Each listed provider needs exactly one account, from the source that the [provider table](chat-ab/README.md#compare-revisions-with-paired-evaluations) names.
+
+- The list is a set. Its order has no effect, because Flywheel orders the routes itself: subscriptions first, then paid API keys, each by a fixed provider rank. For the example, OpenCode Go serves until its limit, then OMP Pass.
+- Only listed providers can serve the root chat. A paid API key is used only when you list `openai_api` or `anthropic_api`.
+- Both arms must have the same list. The list is part of the treatment, so a run with a list and a run with one provider are different conditions.
+- With `omp_pass` in the list, Flywheel also ranks the lines of long command output with Stencil Spotlight, even while another provider serves the model. Do not compare such a run with a run that does not list `omp_pass`.
+- When every listed provider is at its limit, the trial stays a gap that `resume` runs again.
+
+`serving` in `compare --json` and in the agent report counts the requests that each provider served, by arm. `compare --json` also counts them by trial, and a case file of the agent report has them in `requests_by_provider`. A request that a provider refused is not counted. The counts include child sessions. When the shares of the providers differ between the arms, `serving.note` says so, because speed, cache use, and price can then differ for that reason alone. Such a trial still counts, and the verdict does not change. The `evidence` artifact of a trial names the provider of each request.
 
 #### Check a running worker
 
@@ -172,7 +184,7 @@ uv run --locked --project bench/evals python bench/evals/coding_image.py \
 
 Add `--print-tag` to validate the files and compute the tag without Docker. Use the [preconfigured Fargate path](#portable-suites-on-fargate) for a live panel. Pin the image digest of each case in its own task definition, and map every planned case in `case_task_definitions`. The controller must run as root with writable checkout, temporary, and evidence paths. The original subject and verifier of a DeepSWE task each specify 2 CPUs, 8,192 MB of memory, and 20,480 MB of storage. Those of a SWE-rebench task specify 1 CPU, 4,096 MB, and 10,240 MB. Measure storage headroom for the image, writable staging, and retained evidence before launching the panel. The Kombu verifier has tests with a 1 ms expiry that fail more often on a busy machine. A Fargate task runs one trial, which satisfies this. For local runs of that case, use `--concurrency 1`.
 
-Configure [automatic model access](#automatic-model-access) once. For example, to use a subscription key, set `--set provider=opencode_go` and select a model and effort that account serves. Add `--execute` only to start the live run.
+Configure [automatic model access](#automatic-model-access) once. For example, to use a subscription key, set `--set provider=opencode_go` and select a model and effort that account serves. To continue on another subscription at a limit, [list several providers](#fallback-between-providers). Add `--execute` only to start the live run.
 
 For local Docker, omit `--cloud` and set `CODING_TASK_DIR` to the task input root. Each admitted subject gets a fresh access-only snapshot. Local execution verifies in a second container with `--network none`. Fargate verifies in the same worker after the subject settles. Its verifier runs as a separate user and blocks non-Unix socket creation, including TCP loopback. No check requires TCP loopback. One original test does, `Example_vmHttp` of the Anko case, and it is in `disputed_tests`. Hidden tests and checks are not available to the subject. The check becomes readable to the verifier user only after the original verifier has settled. The original binary reward, aggregate counts, ids of failed tests, results of named check assertions, supported integrity flags, and process status leave the verifier. Test output and messages do not. The submitted code and the original verifier share a verifier user during grading, so the reports do not establish adversarial tamper resistance.
 

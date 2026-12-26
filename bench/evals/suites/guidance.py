@@ -4,7 +4,7 @@ A live plan pins both source revisions. Each trial measures one arm, case and on
 execution builds the image. Cloud workers use a per-attempt snapshot or the task definition's secret.
 
     evals run bench/evals/suites/guidance.py --baseline REF --candidate REF --set model=ID [--set effort=LEVEL]
-        [--set auth_profile=ID] [--set provider=ID] --repeats N --run-dir RUN_DIR --execute
+        [--set auth_profile=ID] [--set provider=ID[,ID]...] --repeats N --run-dir RUN_DIR --execute
 
 A replay reads and grades an existing native campaign and starts nothing. Each side's commit and any setting that it
 names must match a treatment of that campaign::
@@ -45,7 +45,6 @@ _REPORT = run_path(str(Path(__file__).with_name("flywheel_report.py")))
 BUN = _WORKER["BUN"]
 _snapshot = _WORKER["snapshot"]
 DRIVER = "bench/chat-ab/guidance-trial.ts"
-PROVIDERS = _WORKER["PROVIDERS"]
 NATIVE_IDS: dict[Arm, str] = {"baseline": "control", "candidate": "candidate"}
 SHARED = (("model", "model"), ("effort", "effort"), ("auth_profile", "authProfile"))
 SETTINGS = frozenset({"model", "effort", "auth_profile", "provider", "replay", "rubric", *_WORKER["PROMPT_SETTINGS"]})
@@ -132,6 +131,7 @@ def _controller() -> str:
         NATIVE / "guidance-capacity.ts",
         NATIVE / "guidance-cases.ts",
         NATIVE / "tasks.ts",
+        NATIVE / "worker-providers.ts",
         NATIVE / "worker-trial.ts",
         REPO / "bench/shared/claude-setup-token.ts",
         REPO / "bench/evals/Dockerfile.guidance",
@@ -161,9 +161,9 @@ def _live(revision: str, settings: Mapping[str, str], profile: str | None, *, wo
         raise EvalsError(
             "a live guidance run requires --set model=ID and --set auth_profile=ID or FLYWHEEL_AUTH_PROFILE"
         )
-    provider = settings.get("provider", "claude_agent_sdk" if model.startswith("claude-") else "chatgpt")
-    if provider not in PROVIDERS:
-        raise EvalsError(f"choose a guidance provider: {', '.join(PROVIDERS)}")
+    provider = _WORKER["provider_list"](
+        settings.get("provider", "claude_agent_sdk" if model.startswith("claude-") else "chatgpt")
+    )
     effort = settings.get("effort", "high")
     if effort not in _IDENTITIES["efforts"]:
         raise EvalsError(f"choose a guidance effort: {', '.join(_IDENTITIES['efforts'])}")
@@ -258,6 +258,9 @@ def _validate_plan(treatments: Mapping[Arm, Treatment], cloud: bool) -> None:
     replays = {_fields(treatment.identity).get("replay") for treatment in treatments.values()}
     if len(replays) != 1:
         raise EvalsError("both sides must replay the same native campaign, or both must run live")
+    providers = {_fields(treatment.identity).get("provider", "") for treatment in treatments.values()}
+    if len(providers) != 1 and any("," in provider for provider in providers):
+        raise EvalsError("a list of providers must be the same in both arms")
     if cloud:
         if None not in replays:
             raise EvalsError("a native replay must run locally")
@@ -337,7 +340,7 @@ def _portable(directory: Path, request: dict) -> tuple[dict, dict]:
     )
     if result.returncode:
         raise EvalsError("native guidance evidence is missing or invalid")
-    return json.loads(result.stdout), prompt
+    return json.loads(result.stdout) | {"requestsByProvider": trial.get("requestsByProvider")}, prompt
 
 
 class _Guidance:
@@ -456,6 +459,7 @@ class _Guidance:
             billed_usd=record["billedUsd"],
             equivalent_usd=record["estimatedUsd"],
             wall_s=record["wallSeconds"],
+            requests_by_provider=record.get("requestsByProvider"),
         )
 
 

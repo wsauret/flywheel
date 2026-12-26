@@ -172,6 +172,12 @@ def _render(report: "Report") -> None:
             _render_cost("Measured trials", report["measured_cost"])
     else:
         _render_cost("trial totals", report["cost"])
+    if serving := report.get("serving"):
+        for arm in ARMS:
+            counts = ", ".join(f"{name} {count}" for name, count in serving["arms"][arm].items())
+            _write(f"  requests served, {arm}: {counts or 'unknown'}")
+        if note := serving.get("note"):
+            _write(note)
     if any(a["failed"] for a in report["attempts"]):
         _write("Totals cover measured trials only. Failed attempts may have incurred additional cost.")
     reasons = f": {'; '.join(report['reasons'])}" if report["reasons"] else ""

@@ -14,6 +14,7 @@ import { joinSystemPromptParts } from "../../src/orchestration/agent-runtime/req
 import { CampaignHash } from "./campaign-store.js";
 import type { captureCampaignEventSearch } from "./campaign-subject.js";
 import { collectPromptSkillEvidence, occurrences } from "./prompt-skill-evidence.js";
+import { listedProviders } from "./worker-providers.js";
 
 const Target = Schema.Literals(["chat-body", "core-system", "engineering-doctrine", "project-instructions"]);
 const Pin = Schema.Struct({
@@ -140,7 +141,7 @@ function collectWorkerPrompt(request: PinnedRequest, selection: Selection) {
         const root = session.sessionId === evidence.rootSessionId;
         if (root) {
           if ((row.model !== undefined && canonicalModelId(row.model) !== canonicalModelId(request.model))
-            || (row.accessProvider !== undefined && row.accessProvider !== request.provider)
+            || (row.accessProvider !== undefined && !listedProviders(request.provider).includes(row.accessProvider))
             || (row.reasoningEffort !== undefined && row.reasoningEffort !== request.effort)) {
             throw new Error("Serving identity changed during prompt trial");
           }

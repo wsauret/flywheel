@@ -522,6 +522,7 @@ def _trial(
         **({"guidance_checks": guidance_checks} if not coding else {}),
         **({"failures": failures, "undisputed_failures": undisputed} if failures else {}),
         "measured_accounting": {name: record[name] if record else None for name in MEASURES},
+        "requests_by_provider": record.get("requests_by_provider") if record else None,
         "admission": record.get("admission") if record else None,
         "remote_attempt": record.get("remote_attempt") if record else None,
         "retained_attempts": attempts,
@@ -1047,6 +1048,7 @@ def write_report(run_dir: Path, comparison: Report, rows: Mapping[str, TrialRow]
             "metrics": dict(metric_groups),
             "cases": cases,
             "recovered_trials": recovered,
+            "serving": {key: value for key, value in comparison.get("serving", {}).items() if key != "trials"} or None,
             "savings": {
                 "measured": comparison.get("measured_cost") or measured_cost(planned_trials(plan), rows),
                 "all_attempts": comparison["cost"],

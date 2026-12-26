@@ -16,7 +16,7 @@ import pytest
 from inspect_ai.log import read_eval_log, write_eval_log
 from test_fargate import CONFIG, FakeAws
 
-from paired_evals import Arm, EvalsError, Treatment, Trial
+from paired_evals import JSON, Arm, EvalsError, Treatment, Trial
 from paired_evals.cli import main
 from paired_evals.execute import RECORD, read_trials
 from paired_evals.planning import build_plan, create_run, load_suite
@@ -91,6 +91,50 @@ def test_plan_pins_every_coding_case_without_credentials(monkeypatch: pytest.Mon
     assert isinstance(identity["revision"], str) and len(identity["revision"]) == 40
     assert identity["provider"] == provider
     assert plan["repeats"] == 3
+
+
+@pytest.mark.parametrize("lane", ["coding", "guidance"])
+def test_provider_list_is_one_set_and_refuses_unknown_or_repeated_names(lane: str) -> None:
+    """Flywheel orders the routes itself, so two orders of one list resolve to one identity."""
+    suite = load_suite(SUITE.with_name(f"{lane}.py").resolve())
+
+    def provider(setting: str) -> JSON:
+        identity = suite.resolve("HEAD", {"model": "m", "auth_profile": "test", "provider": setting})
+        assert isinstance(identity, dict)
+        return identity["provider"]
+
+    assert provider("opencode_go,omp_pass") == provider("omp_pass,opencode_go") == "opencode_go,omp_pass"
+    assert provider("omp_pass") == "omp_pass"
+    for invalid in ("opencode_go,opencode_go", "opencode_go,", "opencode_go,auto", "opencode_go, omp_pass", ""):
+        with pytest.raises(EvalsError, match="provider takes one or more of"):
+            provider(invalid)
+
+
+def test_snapshot_holds_exactly_the_listed_accounts() -> None:
+    """A worker refuses a missing, extra, doubled, or misplaced account, whatever the other listed accounts hold."""
+    check = run_path(str(SUITE.with_name("worker_support.py")))["snapshot"]
+    go, omp = ([{"credential": {"type": "api_key", "key": key}}] for key in ("go", "omp"))
+    paid = {"type": "api_key", "key": "paid"}
+    logins = {"claude_agent_sdk": [{"access": "token"}]}
+
+    def data(credentials: dict, **fields: object) -> bytes:
+        return json.dumps({"profile": "benchmark", "credentials": credentials, **fields}).encode()
+
+    both = {"omp_pass": omp, "opencode_go": go}
+    assert check(data(both), "opencode_go,omp_pass") == data(both)
+    mixed = data({"opencode_go": go, "openai_api": paid}, externalLogins=logins)
+    assert check(mixed, "claude_agent_sdk,openai_api,opencode_go") == mixed
+    for refused in (
+        data({"opencode_go": go}),
+        data({**both, "openai_api": paid}),
+        data(both, externalLogins=logins),
+        data({**both, "omp_pass": omp * 2}),
+        data({**both, "omp_pass": []}),
+        data({**both, "omp_pass": omp[0]["credential"]}),
+        data({"opencode_go": go}, externalLogins={"omp_pass": omp}),
+    ):
+        with pytest.raises(EvalsError, match="one account for each selected provider"):
+            check(refused, "opencode_go,omp_pass")
 
 
 @pytest.mark.parametrize("lane", ["coding", "guidance"])
@@ -600,6 +644,7 @@ def _record_subject(request: dict, output: Path, *, status: str = "completed", p
                 "billedUsd": None,
                 "estimatedUsd": 0.5,
                 "childSessions": 1,
+                "requestsByProvider": {request["provider"]: 3},
                 "patch": patch_ref,
                 "lookupEvidence": lookup,
             }
@@ -737,6 +782,7 @@ def test_local_trial_grades_or_withholds_original_verdict(
     else:
         observation = anyio.run(suite.run, trial)
         assert observation.wall_s == 10 and observation.billed_usd is None and observation.equivalent_usd == 0.5
+        assert observation.requests_by_provider == {"chatgpt": 3}
         metrics = suite.grader.grade(trial.case, observation.data, output)
         assert metrics["passed"] == expected
         assert metrics["original_reward"] == (1 if exit_code == 0 else None)
@@ -1156,6 +1202,9 @@ def test_coding_resume_retries_only_measurement_gaps(
     assert result["cost"]["equivalent_usd"]["candidate"] == {"total": None, "known": 1, "of": 2, "subtotal": 0.5}
     assert result["measured_cost"]["equivalent_usd"]["candidate"] == {"total": 1.0, "known": 2, "of": 2}
     assert result["measured_cost"]["wall_s"]["candidate"]["total"] == 20.0
+    assert result["serving"]["trials"][f"{case}:candidate:1"] == {"chatgpt": 3}
+    assert result["serving"]["arms"] == {"baseline": {"chatgpt": 6}, "candidate": {"chatgpt": 6}}
+    assert "note" not in result["serving"]
 
 
 def test_coding_resume_settles_a_check_gap_and_keeps_its_evidence(

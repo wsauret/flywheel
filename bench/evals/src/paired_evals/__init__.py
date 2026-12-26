@@ -156,23 +156,30 @@ class Observation:
         equivalent_usd: The price of the same usage at list rates, or None when unknown.
         wall_s: Seconds that the measured work took by the suite's own clock, such as a replayed earlier
             execution, or None. The runner's own duration is recorded separately in any case.
+        requests_by_provider: How many requests each provider served, or None when unknown.
     """
 
     data: JSON
     billed_usd: float | None = None
     equivalent_usd: float | None = None
     wall_s: float | None = None
+    requests_by_provider: Mapping[str, int] | None = None
 
     def __post_init__(self) -> None:
-        """Refuse a cost or a duration that is negative or not finite.
+        """Refuse a cost or a duration that is negative or not finite, and a request count that is not positive.
 
         Raises:
-            ValueError: A cost or the duration is negative, infinite, or not a number.
+            ValueError: A cost or the duration is negative, infinite, or not a number, or a request count is invalid.
         """
         for name in ("billed_usd", "equivalent_usd", "wall_s"):
             value = getattr(self, name)
             if value is not None and (isinstance(value, bool) or not isfinite(value) or value < 0):
                 raise ValueError(f"{name} must be a finite non-negative number or None, not {value!r}")
+        counts = self.requests_by_provider
+        if counts is not None and not (
+            isinstance(counts, Mapping) and all(type(count) is int and count > 0 for count in counts.values())
+        ):
+            raise ValueError("requests_by_provider must map each provider to a positive count, or be None")
 
 
 @dataclass(frozen=True)

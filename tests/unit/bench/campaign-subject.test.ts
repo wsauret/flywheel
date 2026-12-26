@@ -31,7 +31,7 @@ test("a staged credential bypasses profile export and is removed even if the sub
   const input = {
     launcher: scope, commandPrefix: ["subject"], projectRoot: root, env: { TMPDIR: root },
     profile: "benchmark", model: "model", effort: "medium" as const, artifactDir: root,
-    stagedAuth: { provider: "chatgpt", directory: root, write: async (path: string) => writeFile(path, "synthetic", { mode: 0o600 }) },
+    stagedAuth: { providers: ["chatgpt"], directory: root, write: async (path: string) => writeFile(path, "synthetic", { mode: 0o600 }) },
   };
   await executeHeadlessBenchmark(input);
   await executeHeadlessBenchmark({ ...input, message: "Continue", sessionId: "root" });

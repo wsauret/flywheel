@@ -255,9 +255,9 @@ function subject(options: PromptScript & {
   };
 }
 
-test.each(["on", "ask", "off"] as const)("checks Workflows %s before submitting a pinned cell and records the descriptor", async (workflowsMode) => {
+test.each(["on", "ask", "off"] as const)("checks Workflows %s before submitting a pinned cell on its listed providers and records the descriptor", async (workflowsMode) => {
   const fixture = subject({ workflowsMode });
-  const result = await executeHeadlessBenchmark({ ...fixture.input, requireWorkflowsOn: true });
+  const result = await executeHeadlessBenchmark({ ...fixture.input, requireWorkflowsOn: true, stagedAuth: { providers: ["first", "second"], directory: fixture.artifactDir, write: path => writeFile(path, "{}") } });
   expect(result.workflowsMode).toBe(workflowsMode);
   expect(JSON.parse(await readFile(result.artifacts.modules!.path, "utf8"))).toEqual({ workflowsMode });
   if (workflowsMode === "on") expect(result.outcome).toBe("complete");
@@ -558,9 +558,10 @@ test.each([
   { assignments: [{ ...plan.assignments[0], model: "other" }] },
   { assignments: [{ ...plan.assignments[0], effort: "high" }] },
   { plans: [{ kind: "unavailable", model: "claude-sonnet-5.5", reason: "offering absent", missing: "offering" }] },
+  { plans: [{ kind: "available", model: "claude-sonnet-5.5", candidates: ["first", "unlisted"].map(providerId => ({ kind: "singleton", providerId, spendMode: "direct_api", wireModelId: "wire" })) }] },
 ])("refused public plan prevents candidate work", async (patch) => {
   const fixture = subject({ plan: { ...plan, ...patch } });
-  const result = await executeHeadlessBenchmark(fixture.input);
+  const result = await executeHeadlessBenchmark({ ...fixture.input, stagedAuth: { providers: ["first", "second"], directory: fixture.artifactDir, write: path => writeFile(path, "{}") } });
   expect(result.outcome).toBe("failed");
   expect(fixture.methods()).not.toContain("session/prompt");
   expect(result.plan).toMatchObject(patch);

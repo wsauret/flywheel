@@ -94,10 +94,12 @@ def _identity(
     model = settings.get("model")
     if not model or not profile:
         raise EvalsError("coding trials require --set model=ID and --set auth_profile=ID or FLYWHEEL_AUTH_PROFILE")
-    provider = settings.get("provider", "claude_agent_sdk" if model.startswith("claude-") else "chatgpt")
+    provider = _WORKER["provider_list"](
+        settings.get("provider", "claude_agent_sdk" if model.startswith("claude-") else "chatgpt")
+    )
     effort = settings.get("effort", "high")
-    if provider not in _WORKER["PROVIDERS"] or effort not in _efforts():
-        raise EvalsError("unsupported coding provider or effort")
+    if effort not in _efforts():
+        raise EvalsError("unsupported coding effort")
     return {
         "revision": revision,
         "auth_profile": profile,
@@ -235,6 +237,7 @@ def _observe(output: Path, request: dict) -> Observation:
         billed_usd=trial["billedUsd"],
         equivalent_usd=trial["estimatedUsd"],
         wall_s=trial["wallSeconds"],
+        requests_by_provider=trial.get("requestsByProvider"),
     )
 
 

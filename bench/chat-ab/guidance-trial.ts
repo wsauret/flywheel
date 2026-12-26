@@ -21,6 +21,7 @@ import { guidanceRecord, type GuidanceRecord } from "./guidance-report.js";
 import { stageGuidanceVerification } from "./guidance-verification.js";
 import { REPO_ROOT } from "./harness-paths.js";
 import { openWorkerPromptSource, workerPromptCapture } from "./worker-prompt.js";
+import { requestsByProvider, servedByUnlistedProvider } from "./worker-providers.js";
 import {
   prepareWorkerOutput, publishWorkerArtifacts, workerCapacity, workerProgress, WorkerRequest as Request,
   workerStagedAuth, workerStrict as strict, workerSubjectContext, workerSubjectDirectory, workerSubjectScope, workerSubjectUid,
@@ -30,6 +31,7 @@ type TrialRequest = typeof Request.Type;
 const Trial = Schema.Struct({
   ...Request.fields, record: Schema.Unknown, evidence: CampaignArtifactSchema,
   promptEvidence: Schema.optionalKey(CampaignArtifactSchema),
+  requestsByProvider: Schema.optionalKey(Schema.NullOr(Schema.Record(Schema.String, Schema.Int))),
 });
 const Evidence = Schema.Struct({ requestIdentity: CampaignHash, outcome: ChatOutcomeSchema });
 
@@ -47,7 +49,7 @@ async function taskOf(request: TrialRequest, historical = false): Promise<Guidan
 
 /** Regrade the retained native outcome, not the cached score. All references travel with the directory. */
 export async function gradeGuidanceTrial(directory: string): Promise<GuidanceRecord> {
-  const { evidence, record: _cached, promptEvidence, ...request } = Schema.decodeUnknownSync(Trial, strict)(JSON.parse(await readJsonFile(join(directory, "trial.json")) ?? "null"));
+  const { evidence, record: _cached, promptEvidence, requestsByProvider: _served, ...request } = Schema.decodeUnknownSync(Trial, strict)(JSON.parse(await readJsonFile(join(directory, "trial.json")) ?? "null"));
   if (Boolean(promptEvidence) !== Boolean(request.prompt)) throw new Error("Guidance prompt evidence is missing");
   if (promptEvidence) await readCampaignArtifact(directory, promptEvidence);
   const { requestIdentity, outcome } = Schema.decodeUnknownSync(Evidence, strict)(JSON.parse(await readCampaignArtifact(directory, evidence)));
@@ -99,6 +101,7 @@ async function executeTrial(request: TrialRequest, task: GuidanceTask, snapshot:
       if (refusal) return refusal;
       throw new Error("Guidance subject failed");
     }
+    if (servedByUnlistedProvider(result.evidence, request.provider)) throw new Error("An unlisted provider served the guidance subject");
     progress.enter("capture");
     const audit = workerPromptCapture(request, selection, capture.executions, directory, subject.projectRoot,
       invocation.searchEvents.bind(undefined, subject));
@@ -117,7 +120,9 @@ async function executeTrial(request: TrialRequest, task: GuidanceTask, snapshot:
     await createJsonFile(join(directory, evidence.path), bytes);
     const record = await guidanceRecord(directory, outcome, task.guidance);
     const promptEvidence = await audit.write();
-    await createJsonFile(join(directory, "trial.json"), JSON.stringify({ ...request, record, evidence, promptEvidence }));
+    await createJsonFile(join(directory, "trial.json"), JSON.stringify({
+      ...request, record, evidence, promptEvidence, requestsByProvider: requestsByProvider(result.evidence),
+    }));
   } finally {
     await launcher.dispose();
   }
@@ -132,7 +137,7 @@ async function runGuidanceTrial(requestPath: string, output: string, progress: P
   const task = await taskOf(request);
   progress.enter("snapshot");
   const snapshot = Redacted.make(await Bun.stdin.text());
-  const secret = validateGuidanceSnapshot(Redacted.value(snapshot), request.provider);
+  const secrets = validateGuidanceSnapshot(Redacted.value(snapshot), request.provider);
   progress.enter("setup");
   await prepareWorkerOutput(output);
   const workspace = await mkdtemp(join(tmpdir(), "guidance-"));
@@ -150,7 +155,7 @@ async function runGuidanceTrial(requestPath: string, output: string, progress: P
       process.exitCode = 75;
       return;
     }
-    await publishGuidanceArtifacts(directory, output, [secret]);
+    await publishGuidanceArtifacts(directory, output, secrets);
   } finally {
     await rm(workspace, { recursive: true, force: true });
   }

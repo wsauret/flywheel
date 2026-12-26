@@ -486,7 +486,8 @@ def portable(directory: Path, request: dict, *, complete: bool = True) -> None:
     evidence = campaign.artifact(
         "capture", "outcome.json", json.dumps({"requestIdentity": digest(request), "outcome": outcome})
     )
-    cell = {**request, "evidence": evidence, "record": {"tokens": 0}}
+    served = dict.fromkeys(request["provider"].split(","), 2)
+    cell = {**request, "evidence": evidence, "record": {"tokens": 0}, "requestsByProvider": served}
     if "prompt" in request:
         receipt = json.dumps(
             {
@@ -499,8 +500,10 @@ def portable(directory: Path, request: dict, *, complete: bool = True) -> None:
                     {
                         "root": True,
                         "toolSurfaceSha256": "a" * 64,
-                        **{key: request[key] for key in ("model", "effort", "provider")},
+                        **{key: request[key] for key in ("model", "effort")},
+                        "provider": name,
                     }
+                    for name in request["provider"].split(",")
                 ],
             }
         ).encode()
@@ -720,6 +723,21 @@ def test_local_accounts_and_cancellation(suite: Suite, tmp_path: Path, monkeypat
     assert name and removed == [name]
 
 
+def test_a_provider_list_is_the_same_in_both_arms(suite: Suite) -> None:
+    """A local run may compare two single providers, but a list belongs to the matched conditions."""
+
+    def validate(baseline: str, candidate: str) -> None:
+        settings = [{"model": "m", "auth_profile": "P", "provider": provider} for provider in (baseline, candidate)]
+        arms = [Treatment("HEAD", setting, suite.resolve("HEAD", setting)) for setting in settings]
+        assert suite.validate_plan
+        suite.validate_plan({"baseline": arms[0], "candidate": arms[1]}, False)
+
+    validate("opencode_go", "omp_pass")
+    validate("opencode_go,omp_pass", "omp_pass,opencode_go")
+    with pytest.raises(EvalsError, match="same in both arms"):
+        validate("opencode_go,omp_pass", "opencode_go")
+
+
 def test_auth_refusal_explains_token_selection_without_forwarding_stderr(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -745,7 +763,8 @@ def test_auth_refusal_explains_token_selection_without_forwarding_stderr(
 
 @pytest.mark.integration
 @pytest.mark.parametrize(
-    ("provider", "prompted"), [("anthropic_api", False), ("opencode_go", True), ("omp_pass", False)]
+    ("provider", "prompted"),
+    [("anthropic_api", False), ("opencode_go", True), ("omp_pass", False), ("opencode_go,omp_pass", True)],
 )
 def test_worker_requires_matching_pin_and_secret(
     suite: Suite,
@@ -804,7 +823,8 @@ def test_worker_requires_matching_pin_and_secret(
         "lineageId": "fc616368-73b1-43b7-924d-b97a39d0cb75",
         "credential": api_key,
     }
-    credentials = {provider: api_key if provider == "anthropic_api" else [account]}
+    names = provider.split(",")
+    credentials = {name: api_key if name == "anthropic_api" else [account] for name in names}
     snapshot = {"profile": "benchmark", "credentials": credentials}
 
     async def worker(args: list[str], **kwargs) -> subprocess.CompletedProcess:
@@ -828,7 +848,8 @@ def test_worker_requires_matching_pin_and_secret(
         snapshot | {"credentials": {"openai_api": api_key}},
         snapshot | {"credentials": credentials | {"openai_api": api_key}},
         snapshot | {"externalLogins": {"claude_agent_sdk": [{"access": "synthetic-secret"}]}},
-        snapshot | {"credentials": {provider: {"type": "api_key"}}},
+        snapshot | {"credentials": credentials | {names[-1]: {"type": "api_key"}}},
+        snapshot | {"credentials": {name: credentials[name] for name in names[1:]}},
     ]
     if provider != "anthropic_api":
         second = account | {
@@ -838,10 +859,10 @@ def test_worker_requires_matching_pin_and_secret(
             "credential": api_key | {"key": "another-synthetic-key"},
         }
         invalid_snapshots += [
-            snapshot | {"credentials": {provider: []}},
-            snapshot | {"credentials": {provider: [account, second]}},
-            snapshot | {"credentials": {provider: api_key}},
-            snapshot | {"credentials": {provider: [account | {"credential": {"type": "api_key"}}]}},
+            snapshot | {"credentials": credentials | {names[-1]: []}},
+            snapshot | {"credentials": credentials | {names[-1]: [account, second]}},
+            snapshot | {"credentials": credentials | {names[-1]: api_key}},
+            snapshot | {"credentials": credentials | {names[-1]: [account | {"credential": {"type": "api_key"}}]}},
         ]
     for other in invalid_snapshots:
         monkeypatch.setenv("FLYWHEEL_AUTH_SNAPSHOT", json.dumps(other))
@@ -854,6 +875,7 @@ def test_worker_requires_matching_pin_and_secret(
     fcntl.fcntl(1, fcntl.F_SETFL, fcntl.fcntl(1, fcntl.F_GETFL) | os.O_APPEND)
     result = execute_request(suite, selector, trial.artifacts)
     assert result["billed_usd"] == 0 and result["equivalent_usd"] == 0.25
+    assert result["requests_by_provider"] == dict.fromkeys(names, 2)
     assert "synthetic-secret" not in str(result) + str(selector)
     if prompted:
         observation = result["data"]

@@ -72,6 +72,7 @@ class Record(TypedDict):
     runner_s: float
     artifacts: str
     artifact_digest: str
+    requests_by_provider: NotRequired[dict[str, int]]
     unsettled: NotRequired[str]
     admission: NotRequired[dict[str, JSON]]
     remote_attempt: NotRequired[int]
@@ -183,8 +184,8 @@ async def run_trial(suite: Suite, treatment: Treatment, case: Case, arm: Arm, re
 
     Returns:
         The record that a grade reads: ``observation``, ``billed_usd``, ``equivalent_usd``, ``wall_s`` from the
-        observation, ``runner_s`` that this call measured, and ``artifacts``, the attempt's directory relative to
-        ``run_dir``.
+        observation, ``runner_s`` that this call measured, ``artifacts``, the attempt's directory relative to
+        ``run_dir``, and ``requests_by_provider`` when the observation has it.
 
     Raises:
         Exception: What the runner raised, or TypeError when it returned no JSON-serializable `Observation`.
@@ -262,6 +263,8 @@ async def _measure_trial(
             "artifacts": str(artifacts.relative_to(run_dir)),
             "artifact_digest": artifact_digest(artifacts),
         }
+        if observation.requests_by_provider is not None:
+            record["requests_by_provider"] = dict(observation.requests_by_provider)
         if policy is not None:
             record["admission"] = policy
         if remote_attempt is not None:

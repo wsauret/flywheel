@@ -35,7 +35,7 @@ const audit = [
   fact("prompt.assembled", { requestId: "request-1", systemPromptHash: sha(after), toolSurfaceHash: sha("tools") }),
 ];
 
-test("accepts a canonical model alias but refuses a different served model", () => {
+test("accepts a canonical model alias and a listed provider but refuses another served model or provider", () => {
   const evidence = summarizeWorkerPrompt(request, selection, [execution("claude-sonnet-5.5")], audit.join("\n"));
   expect(evidence).toMatchObject({ verified: true, gaps: [], requests: [{
     root: true, model: "claude-sonnet-5-5", servedModel: "claude-sonnet-5.5",
@@ -43,6 +43,9 @@ test("accepts a canonical model alias but refuses a different served model", () 
   }] });
   expect(() => summarizeWorkerPrompt(request, selection, [execution("claude-opus-5.5")], audit.join("\n")))
     .toThrow("Serving identity changed");
+  const served = (provider: string) => summarizeWorkerPrompt({ ...request, provider }, selection, [execution("claude-sonnet-5.5")], audit.join("\n"));
+  expect(served("chatgpt,claude_agent_sdk")).toMatchObject({ verified: true, requests: [{ provider: "claude_agent_sdk" }] });
+  expect(() => served("chatgpt,opencode_go")).toThrow("Serving identity changed");
 });
 
 test("distinguishes a readable original project file from a second observed copy", () => {

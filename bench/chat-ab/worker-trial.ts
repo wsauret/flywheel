@@ -13,6 +13,7 @@ import { CampaignHash, CampaignId } from "./campaign-store.js";
 import type { CampaignSubjectContext } from "./campaign-subject.js";
 import { terminalProviderLimit, watchGuidanceCapacity, type GuidanceThrottle } from "./guidance-capacity.js";
 import { WorkerPrompt } from "./worker-prompt.js";
+import { listedProviders } from "./worker-providers.js";
 
 export const WorkerCommit = Schema.String.check(Schema.isPattern(/^[0-9a-f]{40}$/));
 export const WorkerRequest = Schema.Struct({
@@ -102,7 +103,7 @@ export async function workerSubjectDirectory(path: string): Promise<string> {
 
 export function workerStagedAuth(directory: string, provider: string, snapshot: Redacted.Redacted<string>): NonNullable<HeadlessBenchmarkInput["stagedAuth"]> {
   return {
-    directory, provider,
+    directory, providers: listedProviders(provider),
     async write(path) {
       await writeFile(path, Redacted.value(snapshot), { flag: "wx", mode: 0o600 });
       await chown(path, workerSubjectUid, workerSubjectUid);
