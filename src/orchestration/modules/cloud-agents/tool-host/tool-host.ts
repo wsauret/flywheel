@@ -109,7 +109,8 @@ export function createToolHost({ build, spawnOwned, directories, shellReady, wor
 
   const sendTails = (): void => {
     tailTimer = undefined
-    if (!home || tails.size === 0) return
+    // Without a connection nothing can go. The next one sends what waits.
+    if (!home || !socket || tails.size === 0) return
     if (home.stream.idle) {
       for (const tail of tails.values()) home.stream.send(tail)
       tails.clear()
@@ -297,6 +298,7 @@ export function createToolHost({ build, spawnOwned, directories, shellReady, wor
       home = runtime
       // A runtime that this tool host meets first can still count the messages of an earlier one. The answer said `new`.
       runtime.stream.attach(from, runtime === earlier ? opening.received : 0)
+      if (tails.size > 0) tailTimer ??= setTimeout(sendTails, TAIL_MS)
       if (runtime === earlier) return
       if (earlier) {
         replacedRuntimes.add(earlier.name)

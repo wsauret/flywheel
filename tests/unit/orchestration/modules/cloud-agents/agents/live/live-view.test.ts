@@ -1,11 +1,10 @@
 import { afterEach, describe, expect, test } from "bun:test"
-import { watch } from "node:fs"
 import { createAccountFileHints } from "../../../../../../../src/orchestration/app-service/account/projects/account-module-services.js"
 import { createRuntimeConfigOwner } from "../../../../../../../src/orchestration/config/runtime-config-owner.js"
 import { createCloudMachinesAccountService } from "../../../../../../../src/orchestration/modules/cloud-agents/control/account-service.js"
 import { createLiveAccount } from "../../../../../../../src/orchestration/modules/cloud-agents/agents/live/live-account.js"
 import { createLiveRecorder } from "../../../../../../../src/orchestration/modules/cloud-agents/agents/live/live-recorder.js"
-import { createLiveStore } from "../../../../../../../src/orchestration/modules/cloud-agents/agents/live/live-store.js"
+import { createLiveStore, liveFile } from "../../../../../../../src/orchestration/modules/cloud-agents/agents/live/live-store.js"
 import { createLiveView } from "../../../../../../../src/orchestration/modules/cloud-agents/agents/live/live-view.js"
 import { changeCloudAgentsProject } from "../../../../../../../src/orchestration/modules/cloud-agents/config.js"
 import { temporaryDirectories } from "../../../../../../helpers/directories.js"
@@ -25,17 +24,18 @@ function computer() {
   const userDataRoot = directory("cloud-live-")
   const clock = { now: NOON }
   const now = (): number => clock.now
+  const { read, write } = createLiveStore(userDataRoot, "installed")
+  /** The account's watch of its data root, which hears of each write at once here. */
+  const { onAccountFile, heard } = createAccountFileHints()
   return {
     clock,
-    runtime: (projectRoot = "/project") => createLiveRecorder({ store: createLiveStore(userDataRoot, "installed"), projectRoot, now }),
+    runtime: (projectRoot = "/project") => createLiveRecorder({ store: { read, async write(...entry) {
+      await write(...entry)
+      heard(liveFile("installed"))
+    } }, projectRoot, now }),
     view() {
-      const { onAccountFile, heard } = createAccountFileHints()
-      const watcher = watch(userDataRoot, (_event, file) => { heard(file) })
       const view = createLiveView({ userDataRoot, lane: "installed", onAccountFile, now })
-      closers.push(() => {
-        view[Symbol.dispose]()
-        watcher.close()
-      })
+      closers.push(() => { view[Symbol.dispose]() })
       return view
     },
   }

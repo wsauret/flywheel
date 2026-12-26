@@ -8,7 +8,7 @@ import { composeModules } from "../../../../src/infra/definitions/module-descrip
 import { moduleServiceHandle } from "../../../../src/infra/definitions/modules/module-service.js"
 import type { NotificationEpisodeInput } from "../../../../src/infra/substrate/events/notification-episode.js"
 import { composeModuleProcessServices, composePortableModuleServices, createNotifySeam, type ModuleProcessServices, type PortableModuleServices } from "../../../../src/orchestration/app-service/executor/execution/module-service-host.js"
-import { createAccountModuleServiceOwner } from "../../../../src/orchestration/app-service/account/projects/account-module-services.js"
+import { createAccountFileHints, createAccountModuleServiceOwner } from "../../../../src/orchestration/app-service/account/projects/account-module-services.js"
 import { composeRealmModuleSnapshot } from "../../../../src/orchestration/module-contract/module-composition.js"
 import type { FirstPartyModule } from "../../../../src/orchestration/module-contract/module-catalog.js"
 import { errorMessage } from "../../../../src/infra/diagnostics/error-message.js"
@@ -277,4 +277,20 @@ it("keeps account service instances through notice writes and reconciles actual 
     await owner.dispose()
     await config.dispose()
   }
+})
+
+describe("the files of the account's data root", () => {
+  it("tell a module service of its own file, and of a write that the system did not name", () => {
+    const { onAccountFile, heard } = createAccountFileHints()
+    let calls = 0
+    const stop = onAccountFile("own.json", () => { calls += 1 })
+    heard("other.json")
+    expect(calls).toBe(0)
+    heard("own.json")
+    heard(null)
+    expect(calls).toBe(2)
+    stop()
+    heard("own.json")
+    expect(calls).toBe(2)
+  })
 })

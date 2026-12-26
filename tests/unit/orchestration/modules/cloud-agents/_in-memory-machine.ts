@@ -64,7 +64,10 @@ export function toolHost(overrides: Partial<ToolHostDependencies> = {}): ToolHos
   return createToolHost({
     build: "0123456789abcdef", spawnOwned: ownedSpawnProbe().spawnOwned, shellReady: async () => {}, replace: unused,
     work: { ready: async () => {}, start: unused, capture: unused, merge: unused, leftovers: unused },
-    directories: { directory: unused, canonicalPath: unused }, ...overrides,
+    directories: { directory: unused, canonicalPath: unused },
+    // No test ends a tool host, so its clock would tick on in the tests of other files. No machine is suspended here.
+    suspended: { observe: () => {}, stop: () => {}, ofCommand: () => ({ heldMs: () => 0, hold: () => undefined, wait: () => undefined, others: () => 0 }) },
+    ...overrides,
   })
 }
 
@@ -208,7 +211,7 @@ type HomeInput = Parameters<typeof homeRuntime>[0]
 export const onSharedDisk = it.skipIf(process.platform === "win32")
 
 /** One machine and the runtimes that reach it. Both computers have the disk of `root` here, so a test that needs a file on
- *  one of them alone names a place of its own. `close` ends what the runtimes left open. */
+ *  one of them alone names a place of its own. `close` ends the runtimes and the commands. */
 export function oneMachine(root: string) {
   writeFileSync(join(root, "a.txt"), "one\ntwo\nthree\n")
   const ends: PromiseWithResolvers<OwnedExit>[] = []
@@ -230,7 +233,11 @@ export function oneMachine(root: string) {
     root, probe, sockets, home, exit,
     launched: () => probe.launches.length,
     useHost: (overrides: Partial<ToolHostDependencies> = {}) => { host = toolHost({ spawnOwned: probe.spawnOwned, ...overrides }) },
-    close: () => { for (const { machine } of runtimes) machine.close() },
+    close: () => {
+      for (const { machine } of runtimes) machine.close()
+      // A command that runs on is followed by timers, which reach the tests of other files.
+      for (const index of ends.keys()) exit(index)
+    },
   }
 }
 

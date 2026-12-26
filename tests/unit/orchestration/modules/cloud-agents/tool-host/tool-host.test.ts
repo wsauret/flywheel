@@ -1,8 +1,8 @@
-import { afterEach, describe, expect, it } from "bun:test"
-import { realpathSync } from "node:fs"
+import { afterEach, describe, expect, it, jest, spyOn } from "bun:test"
+import { appendFileSync, realpathSync } from "node:fs"
 import { temporaryDirectories } from "../../../../../helpers/directories.js"
 import { makeMockOwnedProcess, ownedSpawnProbe, streamOf, type OwnedExit } from "../../../agent-runtime/tools/bash/_bash-fixtures.js"
-import { eventually, homeRuntime, inMemorySockets, toolHost } from "../_in-memory-machine.js"
+import { eventually, homeRuntime, inMemorySockets, onSharedDisk, toolHost } from "../_in-memory-machine.js"
 
 const directory = temporaryDirectories()
 const closing: (() => void)[] = []
@@ -75,5 +75,45 @@ describe("a bash call whose command has not started", () => {
     ready()
     expect((await call).content).toContain("managed process")
     expect(registry.activeBackgroundCommands().map(({ toolUseId }) => toolUseId)).toEqual(["call-1"])
+  })
+})
+
+describe("the output of a command while no connection is open", () => {
+  onSharedDisk("waits without a timer, and is shown once a connection is back", async () => {
+    const root = realpathSync(directory("tool-host-"))
+    const probe = ownedSpawnProbe(() => makeMockOwnedProcess({ stdout: streamOf(""), exited: new Promise<OwnedExit>(() => {}) }))
+    const host = toolHost({ spawnOwned: probe.spawnOwned })
+    const sockets = inMemorySockets(() => host)
+    jest.useFakeTimers()
+    try {
+      const { machine, bash, registry } = homeRuntime({ root, openSocket: sockets.openSocket })
+      const shown = spyOn(registry, "streamExecutionOutput")
+      closing.push(() => { machine.close() })
+      const passes = async (what: string, holds: () => boolean): Promise<void> => {
+        for (let turn = 0; turn < 500; turn += 1) {
+          if (holds()) return
+          jest.advanceTimersByTime(50)
+          await Bun.file(import.meta.path).text()
+        }
+        throw new Error(`never: ${what}`)
+      }
+      void bash({ command: "make" }).catch(() => {})
+      await passes("the command", () => probe.launches.length === 1)
+      sockets.reach(false)
+      sockets.cut()
+      // A command writes into the log beside its script.
+      appendFileSync((probe.launches[0]?.cmd.at(-1) ?? "").replace(/\.sh$/, ".log"), "compiling\n")
+      using armed = spyOn(globalThis, "setTimeout")
+      const sends = (): number => armed.mock.calls.filter(([, delay]) => delay === 250).length
+      await passes("the wait to send the output", () => sends() > 0)
+      for (let turn = 0; turn < 100; turn += 1) {
+        jest.advanceTimersByTime(20)
+        await Bun.file(import.meta.path).text()
+      }
+      expect(sends()).toBe(1)
+      expect(shown).not.toHaveBeenCalled()
+      sockets.reach(true)
+      await passes("the output", () => shown.mock.calls.some(([, text]) => text.includes("compiling")))
+    } finally { jest.useRealTimers() }
   })
 })
