@@ -1,0 +1,26 @@
+src/orchestration/app-service/projections/catalog/listed-chats.ts
+  h_4b47e9e4a8b456 63-66,89-90
+src/orchestration/app-service/projections/unread-chats-projection.ts
+  h_4b47e9e4a8b456 66-68,186,219,553
+src/tui/hooks/overlays/modals/session/use-session-modal.ts
+  h_4b47e9e4a8b456 8,342,345-346
+src/tui/modals/session-picker/session-reading-pane.tsx
+  h_4b47e9e4a8b456 13,116
+tests/integration/local/terminal-session-list.test.ts
+  h_4b47e9e4a8b456 1,19,99-107,124-125,127
+tests/unit/orchestration/app-service/project-control-listed-chats.test.ts
+  h_4b47e9e4a8b456 103-125
+tests/unit/tui/hooks/overlays/modals/session/use-session-modal-projects.test.ts
+  h_4b47e9e4a8b456 46,61,205,207-208,210-211,215,217-220,222-224,226-227,232-233,237-238,241
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "757d933a73f4e19bcb881ec5f409baa8d3b4041b",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
