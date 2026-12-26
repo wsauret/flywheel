@@ -1,0 +1,28 @@
+webview/src/app/client-context.ts
+  h_4b47e9e4a8b456 26,28
+webview/src/app/composer/menus/command-panel.tsx
+  h_4b47e9e4a8b456 16,226
+webview/src/app/controls/child-cancel.ts
+  h_4b47e9e4a8b456 5,8
+webview/src/app/dialogs/dialogs.tsx
+  h_4b47e9e4a8b456 43-44,59-60
+webview/src/app/sessions/session-actions.ts
+  h_4b47e9e4a8b456 7,34-45,47,75
+webview/src/app/sheets/settings/capability-preset-interaction.test.ts
+  h_4b47e9e4a8b456 260
+webview/src/app/sheets/settings/setting-rows.tsx
+  h_4b47e9e4a8b456 215
+webview/src/modules/mcp/mutation.ts
+  h_4b47e9e4a8b456 70
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "0d6d07cf76438beeee29cbc769370008518011dc",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
