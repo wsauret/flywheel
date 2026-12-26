@@ -1,0 +1,28 @@
+webview/src/app/transcript/blocks/agents/card-action-header.tsx
+  h_4b47e9e4a8b456 12-13,17-18,22,25-39,44-103,130,143,168-169,171
+webview/src/modules/workflows/activity.tsx
+  h_4b47e9e4a8b456 12,75,80
+webview/src/modules/workflows/card.tsx
+  h_4b47e9e4a8b456 34-40
+webview/src/modules/workflows/screen/card-screen-fixture.tsx
+  h_4b47e9e4a8b456 14,24-29,32-33,64-71
+webview/src/modules/workflows/screen/card-screen.tsx
+  h_4b47e9e4a8b456 1-2,5,14,16-17,20-29,32-36,90-91,96,98-99,102-125,130-146
+webview/src/modules/workflows/screen/models-sheet.tsx
+  h_4b47e9e4a8b456 7-8,13,29-30,45-50,55,57,60-61,69-77,164-170,174
+webview/src/modules/workflows/screen/workflow-card-screen.test.ts
+  h_4b47e9e4a8b456 7-8,155,212-292,304,338-339,345,352
+webview/src/styles/workflow-card.css
+  h_4b47e9e4a8b456 128-129,133-145,147-152,154-155,186,215,225-234,260,262
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "8fcf8c111374773f9dca66a26d6a3fb847a2e15c",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
