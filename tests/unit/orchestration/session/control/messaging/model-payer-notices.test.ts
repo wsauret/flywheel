@@ -113,14 +113,12 @@ describe("a paid key takes over a model from a subscription (PI-MODEL-114)", () 
 
   test.each([
     ["a spent limit without a stated reset", key(), [{ candidate: claude(), reason: "spent" }], "your Anthropic API key", "Anthropic Subscription: its usage limit is spent."],
-    ["a rate limit that ends on another day", key(), [{ candidate: claude(), reason: "rate_limited", untilMs: THREE_PM + 24 * 60 * MINUTE }], "your Anthropic API key", `Anthropic Subscription: it is rate limited until Dec 26 at ${clockText}.`],
-    ["an outage", key("openrouter"), [{ candidate: claude(), reason: "unavailable" }], "your OpenRouter key", "Anthropic Subscription: its providers cannot serve it."],
-    ["a refused model", key(), [{ candidate: claude(), reason: "not_offered" }], "your Anthropic API key", "Anthropic Subscription: no signed-in account or enabled provider offers it."],
+    ["a spent limit that resets on another day", key("openrouter"), [{ ...spent, untilMs: THREE_PM + 24 * 60 * MINUTE }], "your OpenRouter key", `Anthropic Subscription: its usage limit is spent until Dec 26 at ${clockText}.`],
     ["a time that passed while the answer ran", key(), [{ candidate: claude(), reason: "spent", untilMs: TWO_PM }], "your Anthropic API key", "Anthropic Subscription: its usage limit is spent."],
     [
       "several accounts and providers, each named once with the account that serves again first", key(),
-      [{ candidate: claude(), reason: "spent", untilMs: THREE_PM + MINUTE }, { candidate: claude("automatic"), reason: "unavailable" }, { candidate: claude("included", "account-2"), reason: "spent", untilMs: THREE_PM }, { candidate: { kind: "subscription", providerId: "chatgpt", instanceId: "account-3", spendMode: "included" }, reason: "unavailable" }, { candidate: key("openai_api"), reason: "spent" }],
-      "your Anthropic API key", `Anthropic Subscription: its usage limit is spent until ${clockText}. ChatGPT Subscription: its providers cannot serve it.`,
+      [{ candidate: claude(), reason: "spent", untilMs: THREE_PM + MINUTE }, { candidate: claude("automatic"), reason: "unavailable" }, { candidate: claude("included", "account-2"), reason: "spent", untilMs: THREE_PM }, { candidate: { kind: "subscription", providerId: "chatgpt", instanceId: "account-3", spendMode: "included" }, reason: "spent" }, { candidate: key("openai_api"), reason: "spent" }],
+      "your Anthropic API key", `Anthropic Subscription: its usage limit is spent until ${clockText}. ChatGPT Subscription: its usage limit is spent.`,
     ],
     ["an account of a subscription provider that is billed for each request", claude("direct_api", "account-9"), [{ candidate: claude(), reason: "spent" }], "Anthropic Subscription (work@example.com)", "Anthropic Subscription: its usage limit is spent."],
   ] satisfies [string, AccessProviderCandidate, PassedRoute[], string, string][])("in a new chat, says why for %s", async (_name, candidate, passed, payer, reason) => {
@@ -131,14 +129,35 @@ describe("a paid key takes over a model from a subscription (PI-MODEL-114)", () 
     expect(await p.lines(p.chat)).toEqual([`${MODEL} now runs on ${payer} and costs money. ${reason}`])
   })
 
-  test("a chain that lost its subscription says that none offers the model", async () => {
+  test.each([
+    ["no passed route", []],
+    ["a rate limit", [{ candidate: claude(), reason: "rate_limited", untilMs: THREE_PM }]],
+    ["an outage", [{ candidate: claude(), reason: "unavailable" }]],
+    ["a refused model", [{ candidate: claude(), reason: "not_offered" }]],
+    ["only paid usage spent", [{ candidate: claude("automatic"), reason: "spent" }]],
+    ["one spent account and another unavailable at the same provider", [spent, { candidate: claude("included", "account-2"), reason: "unavailable" }]],
+  ] satisfies [string, PassedRoute[]][])("no switch or return line for %s", async (_name, passed) => {
     const p = await project()
     const notices = p.service()
     notices.observe(agent(p.chat), p.served(claude("automatic")))
     p.clock.ms += MINUTE
-    notices.observe(agent(p.chat), p.served(key()))
+    notices.observe(agent(p.chat), p.served(key(), { passed }))
+    p.clock.ms += 10 * MINUTE
+    notices.observe(agent(p.chat), p.served(claude()))
     await notices.settled()
-    expect(await p.lines(p.chat)).toEqual([`${MODEL} now runs on your Anthropic API key and costs money. No signed-in subscription offers it now.`])
+    expect(await p.lines(p.chat)).toEqual([])
+    expect(p.payers(p.chat)).toEqual([{ model: MODEL, payer: "subscription", since: TWO_PM }])
+  })
+
+  test("a silent paid request does not suppress a later spent limit", async () => {
+    const p = await project()
+    const notices = p.service()
+    notices.observe(agent(p.chat), p.served(key(), { passed: [{ candidate: claude(), reason: "unavailable" }] }))
+    p.clock.ms += MINUTE
+    notices.observe(agent(p.chat), p.served(key(), { passed: [spent] }))
+    await notices.settled()
+    expect(await p.lines(p.chat)).toEqual([SPENT_LINE])
+    expect(p.payers(p.chat)).toEqual([{ model: MODEL, payer: "key", since: TWO_PM + MINUTE }])
   })
 
   test("a model that no subscription offers, a free route, and a server without a key cause no line and no record", async () => {
@@ -173,19 +192,19 @@ describe("the subscription serves the model again", () => {
   test("says so once, only after ten minutes without a paid request", async () => {
     const p = await project()
     const notices = p.service()
-    const at = async (minutes: number, candidate: AccessProviderCandidate) => {
+    const at = async (minutes: number, candidate: AccessProviderCandidate, passed: PassedRoute[] = []) => {
       p.clock.ms = TWO_PM + minutes * MINUTE
-      notices.observe(agent(p.chat), p.served(candidate, candidate.kind === "singleton" ? { passed: [spent] } : {}))
+      notices.observe(agent(p.chat), p.served(candidate, { passed }))
       await notices.settled()
       return (await p.lines(p.chat)).length
     }
-    expect(await at(0, key())).toBe(1)
-    expect(await at(8, key())).toBe(1)
+    expect(await at(0, key(), [spent])).toBe(1)
+    expect(await at(8, key(), [{ candidate: claude(), reason: "rate_limited" }])).toBe(1)
     expect(await at(17.9, claude())).toBe(1)
     expect(await at(18, claude())).toBe(2)
     expect(await at(40, claude())).toBe(2)
     expect(await p.lines(p.chat)).toEqual([SPENT_LINE, RETURN_LINE])
-    expect(await at(41, key())).toBe(3)
+    expect(await at(41, key(), [spent])).toBe(3)
   })
 
   test("a slow answer from before a change turns nothing back", async () => {

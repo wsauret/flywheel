@@ -1,6 +1,6 @@
 /**
- * Says in a chat when a paid key starts to serve a model that a subscription served there or was passed over for, and
- * when a subscription serves it again (PI-MODEL-114).
+ * Announces a paid key only when all passed included subscriptions have spent their quota, then announces the
+ * subscription's return (PI-MODEL-114).
  *
  * The state is one fact for each model of a chat, on the chat's session aggregate, for the chat and every agent that
  * it started. A line and its fact land in one commit. This process is the only producer, so it folds the facts of a
@@ -76,11 +76,12 @@ function clockTime(atMs: number, now: number): string {
   return at.toDateString() === new Date(now).toDateString() ? time : `${at.toLocaleDateString(undefined, { month: "short", day: "numeric" })} at ${time}`
 }
 
-/** The passed subscription routes, one for each provider: the one that serves again first, else the first passed. */
-function passedSubscriptions(passed: readonly PassedRoute[], now: number): readonly PassedRoute[] {
+/** One spent limit per provider, with the earliest future reset. A single other reason rules out the whole notice. */
+function spentSubscriptions(passed: readonly PassedRoute[], now: number): readonly PassedRoute[] {
   const providers = new Map<string, PassedRoute>()
   for (const route of passed) {
-    if (!subscriptionPays(route.candidate)) continue
+    if (route.candidate.spendMode !== "included") continue
+    if (route.reason !== "spent") return []
     const known = providers.get(route.candidate.providerId)
     const sooner = route.untilMs !== undefined && route.untilMs > now && (known?.untilMs === undefined || known.untilMs <= now || route.untilMs < known.untilMs)
     if (known === undefined || sooner) providers.set(route.candidate.providerId, route)
@@ -147,7 +148,6 @@ export function createModelPayerNotices({ reader, writer, providers, now = Date.
     const definition = (providerId: string) => providers().definitions.find(({ id }) => id === providerId)
     if (routeKind === "free" || definition(candidate.providerId)?.auth.kind === "none") return
     const payer: ModelPayer = subscriptionPays(candidate) ? "subscription" : "key"
-    const passedOver = passedSubscriptions(passed, observedAtMs)
     const chatId = await chatOf(owner)
     if (chatId === undefined) return
     const models = await payersOf(chatId)
@@ -158,16 +158,16 @@ export function createModelPayerNotices({ reader, writer, providers, now = Date.
     }
     // A slow answer from before the last change says nothing about who pays now.
     if (state !== undefined && chosenAtMs < state.since) return
-    if (state === undefined && payer === "key" && passedOver.length === 0) return
     if (state?.payer === "key" && observedAtMs - state.paidAtMs < RETURN_AFTER_MS) return
+    const passedOver = spentSubscriptions(passed, observedAtMs)
+    if (payer === "key" && passedOver.length === 0) return
 
     const name = (providerId: string): string => definition(providerId)?.displayName ?? providerId
     const keyName = (): string => candidate.kind === "subscription"
       ? `${name(candidate.providerId)}${served.accountLabel === undefined ? "" : ` (${served.accountLabel})`}`
       : `your ${definition(candidate.providerId)?.shortName ?? candidate.providerId} ${candidate.spendMode === "aggregator" ? "key" : "API key"}`
-    const reasons = (): string => passedOver.length === 0 ? "No signed-in subscription offers it now."
-      : passedOver.map(({ candidate: { providerId }, reason, untilMs }) =>
-        `${name(providerId)}: ${capacityWaitReasonText(reason)}${untilMs === undefined || untilMs <= observedAtMs ? "" : ` until ${clockTime(untilMs, observedAtMs)}`}.`).join(" ")
+    const reasons = (): string => passedOver.map(({ candidate: { providerId }, reason, untilMs }) =>
+      `${name(providerId)}: ${capacityWaitReasonText(reason)}${untilMs === undefined || untilMs <= observedAtMs ? "" : ` until ${clockTime(untilMs, observedAtMs)}`}.`).join(" ")
     const message = payer === "key" ? `${model} now runs on ${keyName()} and costs money. ${reasons()}`
       : state === undefined ? undefined
       : `${model} runs on ${name(candidate.providerId)} again.`

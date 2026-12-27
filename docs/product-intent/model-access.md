@@ -24,7 +24,7 @@ When a provider rate limits one request, or answers it with an outage, other req
 
 ## PI-MODEL-114: A session says when a paid key takes over a model
 
-When a paid key starts to serve a model that a subscription served in the session, or was passed over for, the session shows one line. The line names the model, the key's provider, and why no subscription serves it. Another line says when a subscription serves the model again, once no paid request ran for ten minutes. Each change gives one line, also when many agents of the session move together. The allowed paid use of a subscription counts as the subscription. The line asks nothing, delays no request, and reaches no model.
+The session announces paid key use for a model only when at least one included subscription was passed over and every such subscription reported spent quota. The line names the model, the key's provider, and the spent limits. Only an announced switch gets a return line when a subscription serves the model again and no paid request ran for ten minutes. Each change gives one line, also when many agents of the session move together. The allowed paid use of a subscription counts as the subscription. The line asks nothing, delays no request, and reaches no model.
 
 ## PI-MODEL-083: A response whose reasoning repeats itself is resampled
 
