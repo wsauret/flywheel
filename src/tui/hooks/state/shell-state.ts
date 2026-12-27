@@ -1,7 +1,7 @@
 import { isUntitledSession } from "../../../protocol/runtime/untitled-session.js"
 import { createBackgroundIndexFollower, type BackgroundIndexView } from "./create-background-index.js"
 import type { Accessor } from "solid-js"
-import { batch, createContext, createEffect, createMemo, createSignal, onCleanup, untrack, useContext } from "solid-js"
+import { batch, createContext, createEffect, createMemo, createSignal, on, onCleanup, untrack, useContext } from "solid-js"
 import type { BackoffOptions } from "../../../infra/timing/backoff.js"
 import { errorMessage as extractErrorMessage } from "../../../infra/diagnostics/error-message.js"
 import type { ToolStreamingText } from "../../../infra/substrate/events/output-blocks.js"
@@ -38,6 +38,7 @@ import { createBudgetCache } from "./sessions/create-budget-cache.js"
 import { createModuleDomainIntakes, ensureModuleSessionDomains, type ModuleDomainIntakes } from "./domains/create-module-domain-intakes.js"
 import { createQuestionCache } from "./sessions/create-question-cache.js"
 import { createUpdateStatusCache } from "./runtime/create-update-status-cache.js"
+import { PROJECT_OPEN_MUTATIONS } from "../../../protocol/modules.js"
 import { createModuleCache } from "./domains/create-module-cache.js"
 import { createCommandCatalog } from "./create-command-catalog.js"
 import { createSessionCatalog, type SessionCatalog } from "./create-session-catalog.js"
@@ -578,6 +579,15 @@ export function createShellState(deps: {
     if (fgId) roleCache.ensure(fgId)
   })
 
+  const [deferredStarted, setDeferredStarted] = createSignal(false)
+  for (const { id, projectOpen } of PROJECT_OPEN_MUTATIONS) {
+    const active = createMemo(() => deferredStarted() && moduleCache.current()
+      && moduleCache.view()?.modules.some(row => row.id === id && row.effective) === true)
+    createEffect(on(active, enabled => {
+      if (enabled) void deps.appService.dispatch(projectOpen).catch(() => undefined)
+    }))
+  }
+
   // The desktop switch exists only while the module that claims it is in
   // force, so paging follows the module as well as the setting, as the web
   // client's `desktopNotificationsOn` does.
@@ -757,7 +767,7 @@ export function createShellState(deps: {
     pageForegroundOutput: foregroundSurface.pageOutput,
     refreshCommandCatalog: commandCatalog.refresh,
     commandCatalogReadiness: commandCatalog,
-    startDeferredReadings: () => intake.background.start(),
+    startDeferredReadings: () => { intake.background.start(); setDeferredStarted(true) },
     appService: deps.appService,
     hydration,
     transcripts: transcriptCache,

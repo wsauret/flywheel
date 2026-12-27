@@ -28,6 +28,11 @@ export function createCloudAgentsProtocol(services: AccountModuleProtocolService
         if (connection !== undefined) service()?.watch(open, connection)
         return { ok: true }
       },
+      "cloud_agents.open_project": () => ask<CloudAgentsDone>((control, projectRoot) => {
+        control.openProject(projectRoot)
+        return { ok: true }
+      }, refused),
+      "cloud_agents.automatic": (choice) => ask<CloudAgentsDone>((control, projectRoot) => control.setAutomatic(projectRoot, choice), refused),
       "cloud_agents.profiles": () => ask<CloudAgentsProfiles>((control, projectRoot) => control.profiles(projectRoot), problem),
       "cloud_agents.account_plan": (choice) => ask<CloudAgentsAccountPlan>((control) => control.accountPlan(choice), problem),
       "cloud_agents.project_files": () => ask<CloudAgentsProjectFiles>(async (control, projectRoot) => {

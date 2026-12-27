@@ -29,6 +29,10 @@ export type CloudAgentsState = Omit<CloudAgentsView, "machines">
  *  account, so its work goes on when a client leaves or a project closes, and the command line and every client share it.
  *  A call that starts work answers at once, and the view then tells how it goes. */
 export interface CloudAgentsControl {
+  /** An interactive client opened this project. Start eligible setup in the background, without waiting for AWS. */
+  openProject(projectRoot: string): void
+  /** Change the default only in the account and region that the person confirmed. */
+  setAutomatic(projectRoot: string, choice: Parameters<CloudMachinesAccountService["setAutomatic"]>[1]): Promise<CloudAgentsDone>
   /** Reads what this computer knows, and asks AWS nothing. */
   view(projectRoot: string): CloudAgentsState
   /** The machines of the project from memory, cheap enough for each change of one. */
@@ -50,7 +54,7 @@ export interface CloudAgentsControl {
   /** Starts the unattended setup of the project, or joins the one that runs (PI-CLOUD-024). With `profile` it first sets up
    *  the AWS account. Without it, it goes on in the account that the project uses, and refuses a confirmation that no longer
    *  fits the project. Nothing goes to another account or region, and no untracked environment file that is not confirmed. */
-  startSetup(projectRoot: string, confirmed: { readonly confirmedAccount: string; readonly region: string; readonly environmentFiles: readonly string[]; readonly profile?: string | undefined }): CloudAgentsDone
+  startSetup(projectRoot: string, confirmed: { readonly confirmedAccount: string; readonly region: string; readonly environmentFiles: readonly string[]; readonly profile?: string | undefined; readonly automatic?: true | undefined }): CloudAgentsDone
   /** Asks for a new image in the background, because the one that serves is outdated or gone (PI-CLOUD-003). It answers at
    *  once and never throws. It builds once for all asks that come while a build runs, with the environment files that the
    *  person allowed, and only for a project whose image the person built before. After a failure it waits (`mayRetry`),
@@ -61,7 +65,7 @@ export interface CloudAgentsControl {
    *  stay "building" after that, when AWS builds it and Flywheel cannot follow it. */
   builds(projectRoot: string): boolean
   remove(projectRoot: string, confirmed: { readonly confirmedAccount: string; readonly everyone?: true | undefined }, typed?: Partial<AccountChoice>): CloudAgentsDone
-  place(projectRoot: string, agents: CloudAgentsPlacement): Promise<CloudAgentsDone>
+  place(projectRoot: string, agents: CloudAgentsPlacement | "default"): Promise<CloudAgentsDone>
   allowFile(projectRoot: string, path: string, allowed: boolean): Promise<CloudAgentsDone>
   /** Settles when no build of this control has files in the temporary folder any more. The account service ends the
    *  builds that wait for AWS. */
@@ -110,6 +114,7 @@ export function createCloudAgentsControl({ account, prepareImage, machines, buil
   const listeners = new Set<(change: "state" | "machines") => void>()
   const changed = (change: "state" | "machines" = "state"): void => { for (const listener of listeners) listener(change) }
   const stop = new AbortController()
+  const removing = new Set<string>()
   const working = new Map<string, Work>()
   /** How work ended. `jobs` tells it for a setup that could not set up the AWS account, also after a restart. */
   const ended = new Map<string, Ended>()
@@ -228,6 +233,7 @@ export function createCloudAgentsControl({ account, prepareImage, machines, buil
     const place = `${confirmed.account}/${confirmed.region}`
     try {
       await using archive = await packed()
+      signal.throwIfAborted()
       await account.build(projectRoot, archive, confirmed, { attempt, signal })
     } catch (error) {
       if (signal.aborted) return
@@ -250,7 +256,10 @@ export function createCloudAgentsControl({ account, prepareImage, machines, buil
     store: setups, account, prepareImage, image, writeScript, now, signal: stop.signal, changed: () => changed(),
     async setUpAccount(projectRoot, choice) {
       const { problem } = await setUpAccount(projectRoot, choice)
-      if (problem === undefined) ended.set(projectRoot, { kind: "setup", at: now() })
+      if (problem === undefined) {
+        ended.set(projectRoot, { kind: "setup", at: now() })
+        if (choice.automatic) await jobs.withdrawInactive()
+      }
       return problem
     },
     async build(projectRoot, { confirmed, pack: packed, attempt, signal }) {
@@ -263,6 +272,16 @@ export function createCloudAgentsControl({ account, prepareImage, machines, buil
   /** Whether work or a build runs that a new build would meet. */
   const isBusy = (projectRoot: string): boolean => jobs.running(projectRoot) || working.has(projectRoot) || building.has(projectRoot) || account.image(projectRoot)?.state === "building"
 
+  function openProject(projectRoot: string): void {
+    const destination = account.automatic()
+    if (!destination || stop.signal.aborted || removing.has(destination.account) || isBusy(projectRoot)) return
+    const last = endedOf(projectRoot)
+    if (last?.kind === "setup" && last.problem !== undefined) return
+    const status = image(projectRoot)
+    if (status !== null && status.state !== "none") return
+    jobs.openProject(projectRoot, destination)
+  }
+
   function track(run: Promise<void>): Promise<void> {
     runs.add(run)
     return run.finally(() => { runs.delete(run) })
@@ -274,10 +293,12 @@ export function createCloudAgentsControl({ account, prepareImage, machines, buil
     changed()
   }
 
-  function startBuild(projectRoot: string, project: CloudAgentsProject): void {
+  function startBuild(projectRoot: string, project: CloudAgentsProject, reason: "refresh" | "manual"): void {
     jobs.forgetFailure(projectRoot)
     beginBuild(projectRoot)
-    void track(runBuild(projectRoot, project, () => pack(projectRoot, project)))
+    const { account: number, region, environment_files } = project
+    const confirmed = reason === "refresh" ? project : { account: number, region, environment_files }
+    void track(runBuild(projectRoot, confirmed, () => pack(projectRoot, project)))
   }
 
   /** What an image of the project would be made from now, or undefined for a project that cannot have one. */
@@ -304,8 +325,9 @@ export function createCloudAgentsControl({ account, prepareImage, machines, buil
     // built an image yet.
     const current = account.project(projectRoot)
     if (stop.signal.aborted || current === undefined || placeOf(projectRoot) !== place || isBusy(projectRoot)) return
+    if (project.inherited && (!current.inherited || current.agents !== "cloud-machines")) return
     log.info("machine image refresh started", { reasons })
-    startBuild(projectRoot, current)
+    startBuild(projectRoot, current, "refresh")
   }
 
   /** The region that the AWS CLI has for a profile. */
@@ -326,12 +348,21 @@ export function createCloudAgentsControl({ account, prepareImage, machines, buil
   }
 
   return {
+    openProject,
+    async setAutomatic(projectRoot, choice) {
+      try { await account.setAutomatic(projectRoot, choice) } catch (error) { return refused(problemOf(error).message) }
+      await jobs.withdrawInactive()
+      if (choice.enabled) openProject(projectRoot)
+      return DONE
+    },
     view(projectRoot) {
       const project = account.project(projectRoot)
+      const automatic = account.automatic()
       const refusal = account.identityRefusal(projectRoot)
       const setup = jobs.view(projectRoot)
       return {
-        project: project === undefined ? null : { profile: project.profile, region: project.region, account: project.account, agents: project.agents, environmentFiles: project.environment_files },
+        ...(automatic === undefined ? {} : { automatic }),
+        project: project === undefined ? null : { profile: project.profile, region: project.region, account: project.account, agents: project.agents, environmentFiles: project.environment_files, ...(project.inherited ? { inherited: true } : {}) },
         usdPerMachineHour: prices.get(project?.region ?? COMMON_REGION) ?? null,
         image: image(projectRoot),
         ...(setup === undefined ? {} : { setup }),
@@ -409,7 +440,7 @@ export function createCloudAgentsControl({ account, prepareImage, machines, buil
       if (started.ok && jobs.accountWork(projectRoot) !== undefined) jobs.forgetFailure(projectRoot)
       return started
     },
-    startSetup(projectRoot, { confirmedAccount, region, environmentFiles, profile }) {
+    startSetup(projectRoot, { confirmedAccount, region, environmentFiles, profile, automatic }) {
       if (jobs.running(projectRoot)) return DONE
       if (working.has(projectRoot)) return refused("Work in the AWS account runs for this project. Wait until it ends.")
       const confirmed: ConfirmedSetup = { account: confirmedAccount, region, environmentFiles }
@@ -423,7 +454,7 @@ export function createCloudAgentsControl({ account, prepareImage, machines, buil
         if (isBusy(projectRoot)) return refused(BUILD_RUNS)
       } else if (building.has(projectRoot)) return refused(BUILD_RUNS)
       ended.delete(projectRoot)
-      jobs.start(projectRoot, profile === undefined ? confirmed : { ...confirmed, profile })
+      jobs.start(projectRoot, profile === undefined ? confirmed : { ...confirmed, profile, ...(automatic ? { automatic } : {}) })
       return DONE
     },
     build(projectRoot, confirmedAccount) {
@@ -433,7 +464,7 @@ export function createCloudAgentsControl({ account, prepareImage, machines, buil
       if (working.has(projectRoot)) return refused("Work in the AWS account runs for this project. Wait until it ends.")
       if (jobs.running(projectRoot)) return refused(SETUP_RUNS)
       if (isBusy(projectRoot)) return refused(BUILD_RUNS)
-      startBuild(projectRoot, project)
+      startBuild(projectRoot, project, "manual")
       return DONE
     },
     refresh(projectRoot, reasons) {
@@ -448,7 +479,13 @@ export function createCloudAgentsControl({ account, prepareImage, machines, buil
       return start(projectRoot, "removal", async () => {
         const choice = await removalChoice(projectRoot, typed)
         if ("problem" in choice) return choice
-        const result = await account.remove({ ...choice, confirmedAccount, interrupt: jobs.withdraw, ...(everyone === true ? { everyone } : {}) })
+        // Another project can open while the account is being emptied.
+        const interrupt = (number: string) => {
+          removing.add(number)
+          return jobs.withdraw(number)
+        }
+        const result = await account.remove({ ...choice, confirmedAccount, interrupt, ...(everyone === true ? { everyone } : {}) })
+          .finally(() => { removing.delete(confirmedAccount) })
         if (result.kind === "account-changed") return { problem: accountChanged(choice.profile, result.account) }
         for (const root of buildProblems.keys()) if (account.project(root) === undefined) buildProblems.delete(root)
         return { remaining: result.remaining }
@@ -456,6 +493,8 @@ export function createCloudAgentsControl({ account, prepareImage, machines, buil
     },
     async place(projectRoot, agents) {
       try { await account.placeAgents(projectRoot, agents) } catch (error) { return refused(problemOf(error).message) }
+      await jobs.withdrawInactive()
+      if (agents === "default") openProject(projectRoot)
       log.info("place of a project's agents changed", { agents })
       return DONE
     },

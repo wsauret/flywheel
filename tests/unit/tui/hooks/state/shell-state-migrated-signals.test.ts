@@ -16,8 +16,9 @@ import { createShellState } from "../../../../../src/tui/hooks/state/shell-state
 import { attachChat, buildShellState, createSessionMetadata, runtime, waitForAssertion } from "./shell-state-harness"
 import { temporaryDirectories, canonicalTestDirectory } from "../../../../helpers/directories.js"
 import { fakeLanes, LANE_BREAK } from "../../../../helpers/fake-lanes.js"
-import { runtimeQuery } from "../../../../helpers/runtime-dispatch.js"
-import { configView } from "../../../../helpers/runtime-views.js"
+import { capabilitiesCursor } from "../../../../../src/protocol/runtime/module-protocol-types.js"
+import { runtimeDispatch, runtimeQuery } from "../../../../helpers/runtime-dispatch.js"
+import { configView, modulesView } from "../../../../helpers/runtime-views.js"
 import { countStateRequests, type StateRequestCounter } from "../../../../helpers/state-requests.js"
 import { tmpdir } from "node:os"
 
@@ -199,6 +200,47 @@ describe("whole-view workspace domains are held views", () => {
         jest.useRealTimers()
         dispose()
       }
+    })
+  })
+
+  it("opens the project only after deferred startup, on fresh enabled lanes and on re-enable", async () => {
+    const h = workspaceClient()
+    const selection = (effective: boolean) => ({
+      ...modulesView(), modules: [{ id: "cloud-agents" as const, installed: true, effective, dependencies: [] }],
+    })
+    const publish = (effective: boolean) => h.publish({ cursor: capabilitiesCursor(), payload: { kind: "modules.changed", capabilities: selection(effective) } })
+    const counter = countStateRequests({
+      ...h.appService,
+      query: runtimeQuery({ moduleSnapshot: () => ({ snapshotPosition: 0, capabilities: selection(true) }) }, h.appService.query),
+      dispatch: runtimeDispatch({ "cloud_agents.open_project": () => ({ ok: true }) }),
+    })
+    const writes = () => counter.take().filter(call => call.method === "dispatch").map(call => call.args[0])
+    const opened = [{ type: "cloud_agents.open_project" }]
+    await createRoot(async dispose => {
+      try {
+        const runtimeConfig = createRuntimeConfigCache({ appService: counter.reader })
+        const { services } = createShellState({
+          appService: counter.reader, runtimeConfig, now: () => 0, projectRoot: "/scratch/project",
+          setTerminalTitle() {}, showToast() {},
+        })
+        await settle()
+        expect(writes()).toEqual([])
+        services.startDeferredReadings()
+        await settle()
+        expect(writes()).toEqual(opened)
+        h.lanes.end()
+        h.emit(LANE_BREAK)
+        h.lanes.open()
+        expect(writes()).toEqual([])
+        await settle()
+        expect(writes()).toEqual(opened)
+        publish(true)
+        publish(false)
+        expect(writes()).toEqual([])
+        publish(true)
+        await settle()
+        expect(writes()).toEqual(opened)
+      } finally { dispose() }
     })
   })
 

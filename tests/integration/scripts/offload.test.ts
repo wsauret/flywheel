@@ -57,14 +57,15 @@ echo "$*" | head -n 1 >> "$root/docker.log"
 verb=$1; shift
 input=/dev/null
 case $verb in
-  image) echo '{"flywheel.prepare":"cat > prepared","flywheel.run":"--network host"}'; exit ;;
-  run) mkdir "$root/cache" "$root/work"; input=/dev/stdin; while [ "$1" != sh ]; do shift; done ;;
+  image) cat "$root/labels"; exit ;;
+  run) rm -rf "$root/work"; mkdir -p "$root/cache" "$root/work"; input=/dev/stdin; while [ "$1" != sh ]; do shift; done ;;
   exec) while :; do case $1 in -i|--interactive) input=/dev/stdin; shift ;; --env) shift 2 ;; *) shift; break ;; esac; done ;;
 esac
 for arg; do
   shift
   set -- "$@" "$(printf %s "$arg" | sed "s#/cache#$root/cache#g; s#/work/#$root/work/#g; s#/tmp/prepare#$root/prepare#g")"
 done
+unset $(git rev-parse --local-env-vars)
 if [ $input = /dev/stdin ]; then exec "$@"; else exec "$@" </dev/null; fi
 `;
 
@@ -72,12 +73,12 @@ if [ $input = /dev/stdin ]; then exec "$@"; else exec "$@" </dev/null; fi
 describe.skipIf(process.platform === "win32")("a run on the host", () => {
   const script = fileURLToPath(new URL("../../../scripts/offload.ts", import.meta.url));
 
-  /** Runs `git offload <args>` with `input` in a linked worktree of a clone that has the settings. */
-  function gitOffload(args: readonly string[], input: Buffer | "ignore") {
+  function host(labels: { "flywheel.prepare": string; "flywheel.inputs"?: string; "flywheel.run"?: string }) {
     const machine = temporary("offload-host-");
     mkdirSync(join(machine, "bin"));
     writeFileSync(join(machine, "bin/docker"), DOCKER, { mode: 0o755 });
-    writeFileSync(join(machine, "bin/ssh"), "#!/bin/sh\nexec cat\n", { mode: 0o755 });
+    writeFileSync(join(machine, "labels"), JSON.stringify(labels));
+    writeFileSync(join(machine, "bin/ssh"), '#!/bin/sh\nwhile [ "$1" != docker ]; do shift; done\nshift\nexec docker --host stub "$@"\n', { mode: 0o755 });
     writeFileSync(join(machine, "Dockerfile"), "FROM scratch\n");
     const clone = repository();
     git(clone, "commit", "--quiet", "--allow-empty", "-m", "base");
@@ -88,8 +89,40 @@ describe.skipIf(process.platform === "win32")("a run on the host", () => {
     git(clone, "worktree", "add", "--quiet", "--detach", worktree);
     mkdirSync(join(worktree, "folder"));
     writeFileSync(join(worktree, "folder/new"), "from the worktree\n");
-    const result = Bun.spawnSync(["git", "offload", ...args], { cwd: join(worktree, "folder"), stdin: input, stdout: "pipe", stderr: "pipe", windowsHide: true, env: { ...process.env, TMPDIR: machine, PATH: `${join(machine, "bin")}${delimiter}${process.env.PATH}` } });
-    return { exitCode: result.exitCode, stdout: result.stdout.toString(), stderr: result.stderr.toString(), docker: readFileSync(join(machine, "docker.log"), "utf8").trimEnd().split("\n") };
+    function run(args: readonly string[], input: Buffer | "ignore" = "ignore") {
+      const result = Bun.spawnSync(["git", "offload", ...args], { cwd: join(worktree, "folder"), stdin: input, stdout: "pipe", stderr: "pipe", windowsHide: true, env: { ...process.env, TMPDIR: machine, PATH: `${join(machine, "bin")}${delimiter}${process.env.PATH}` } });
+      return { exitCode: result.exitCode, stdout: result.stdout.toString(), stderr: result.stderr.toString(), docker: readFileSync(join(machine, "docker.log"), "utf8").trimEnd().split("\n") };
+    }
+    return { worktree, run };
+  }
+
+  test.skipIf(process.platform !== "linux")("reuses a clean install but not a changed or failed one, and restores the snapshot after a dirty command", () => {
+    const { worktree, run } = host({
+      "flywheel.inputs": "package.json scripts/patch-deps.ts",
+      "flywheel.prepare": "mkdir node_modules; echo prepared >> /cache/count; cp scripts/patch-deps.ts node_modules/output; ! grep -q fail node_modules/output",
+    });
+    mkdirSync(join(worktree, "scripts"));
+    const patch = join(worktree, "scripts/patch-deps.ts");
+    writeFileSync(patch, "first\n");
+    const check = "cat node_modules/output; wc -l < /cache/count";
+    writeFileSync(join(worktree, "removed"), "not in the next snapshot");
+    const dirty = "echo bad > folder/new; touch stray; git config local.bad true; git add -A; mkdir node_modules/.cache; touch node_modules/.cache/build";
+    expect(run(["sh", "-ec", `${check}; ${dirty}`])).toMatchObject({ exitCode: 0, stdout: "first\n1\n" });
+    rmSync(join(worktree, "removed"));
+    writeFileSync(join(worktree, "other"), "staged");
+    git(worktree, "add", "other");
+    writeFileSync(join(worktree, "other"), "unstaged");
+    const snapshot = "test ! -e removed; test ! -e stray; test ! -e node_modules/.cache/build; ! git config local.bad; cat folder/new; git show :other; cat other";
+    expect(run(["sh", "-ec", `${snapshot}; ${check}; echo bad > node_modules/output`])).toMatchObject({ exitCode: 0, stdout: "from the worktree\nstagedunstagedfirst\n1\n" });
+    expect(run(["sh", "-ec", check])).toMatchObject({ exitCode: 0, stdout: "first\n2\n" });
+    writeFileSync(patch, "fail\n");
+    expect(run(["echo", "not run"])).toMatchObject({ exitCode: 1, stdout: "" });
+    writeFileSync(patch, "first\n");
+    expect(run(["sh", "-ec", check])).toMatchObject({ exitCode: 0, stdout: "first\n4\n" });
+  });
+
+  function gitOffload(args: readonly string[], input: Buffer | "ignore") {
+    return host({ "flywheel.prepare": "cat > prepared", "flywheel.run": "--network host" }).run(args, input);
   }
 
   test("gives the command the whole input, its exact arguments, and the files of the calling worktree, and writes only its output", () => {

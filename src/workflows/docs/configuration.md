@@ -129,6 +129,74 @@ openai_api = "provider"
 
 ## `cloud_agents`
 
+### `cloud_agents.automatic.account`
+
+- Type: `string`
+- Default: unset
+- Application: `next-use`. Applies the next time Flywheel reads this setting.
+
+Automatically set up opened projects in this AWS account. Setup can edit the setup script, upload files and history, and incur AWS charges.
+
+```toml
+[cloud_agents.projects."/workspace/project"]
+profile = "example"
+region = "example"
+account = "123456789012"
+agents = "cloud-machines"
+environment_files = []
+
+[cloud_agents.automatic]
+profile = "example"
+region = "example"
+account = "123456789012"
+```
+
+### `cloud_agents.automatic.profile`
+
+- Type: `string`
+- Constraints: non-empty string
+- Default: unset
+- Application: `next-use`. Applies the next time Flywheel reads this setting.
+
+AWS CLI profile that set up the AWS account. Removal uses it again.
+
+```toml
+[cloud_agents.projects."/workspace/project"]
+profile = "example"
+region = "example"
+account = "123456789012"
+agents = "cloud-machines"
+environment_files = []
+
+[cloud_agents.automatic]
+region = "example"
+account = "123456789012"
+profile = "example"
+```
+
+### `cloud_agents.automatic.region`
+
+- Type: `string`
+- Constraints: non-empty string
+- Default: unset
+- Application: `next-use`. Applies the next time Flywheel reads this setting.
+
+AWS region of the project's cloud machines.
+
+```toml
+[cloud_agents.projects."/workspace/project"]
+profile = "example"
+region = "example"
+account = "123456789012"
+agents = "cloud-machines"
+environment_files = []
+
+[cloud_agents.automatic]
+profile = "example"
+account = "123456789012"
+region = "example"
+```
+
 ### `cloud_agents.projects."*".account`
 
 - Type: `string`
@@ -149,11 +217,11 @@ account = "123456789012"
 ### `cloud_agents.projects."*".agents`
 
 - Type: `string`
-- Allowed values: `"cloud-machines"`, `"this-computer"`
+- Allowed values: `"cloud-machines"`, `"this-computer"`, `"default"`
 - Default: unset
 - Application: `next-use`. Applies the next time Flywheel reads this setting.
 
-Where the project's subagents and workflow agents run.
+Where agents run. Use default to follow automatic setup for this destination, or run locally when it is off.
 
 ```toml
 [cloud_agents.projects."/workspace/project"]

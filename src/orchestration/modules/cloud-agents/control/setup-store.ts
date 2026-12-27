@@ -11,6 +11,10 @@ const SetupSchema = Schema.Struct({
   environmentFiles: Schema.Array(Schema.String),
   /** The AWS CLI profile that sets up the account. Absent once the account is ready. */
   profile: Schema.optionalKey(Schema.String),
+  /** The person confirmed a global default in the account setup. Consumed with the profile. */
+  automatic: Schema.optionalKey(Schema.Literal(true)),
+  /** This setup started on project open and requires the same active default until it ends. */
+  inherited: Schema.optionalKey(Schema.Literal(true)),
   startedAt: Schema.Number,
   /** How many builds it started, counted before each one starts, so that no restart gives it more. */
   builds: Schema.Number,

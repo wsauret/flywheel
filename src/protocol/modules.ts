@@ -94,6 +94,10 @@ export const PROTOCOL_MODULE_WORKFLOW_DOMAINS = protocolDomainNames(PROTOCOL_MOD
 /** Every read the registry answers, keyed by discriminant in every read table. */
 export const PROTOCOL_MODULE_READS = protocolReads(PROTOCOL_MODULES)
 export const PROTOCOL_MODULE_MUTATIONS = protocolMutations(PROTOCOL_MODULES)
+/** Each module's project-open request, sent by interactive clients only. */
+export const PROJECT_OPEN_MUTATIONS = PROTOCOL_MODULES.flatMap(module =>
+  "projectOpen" in module ? [{ id: module.id, projectOpen: module.projectOpen }] : [],
+)
 const BACKGROUND_DOMAINS = protocolBackgroundDomains(PROTOCOL_MODULE_DOMAINS)
 export const PROTOCOL_BACKGROUND_DOMAINS: readonly ProtocolBackgroundDomain[] = BACKGROUND_DOMAINS.map((domain) => domain.domain)
 

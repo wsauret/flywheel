@@ -3,6 +3,7 @@ import { createEffect, createMemo, createSignal, ErrorBoundary, For, on, onClean
 import { Dynamic } from "solid-js/web"
 import { webModuleEnabled, type WebModule } from "../web-module.js"
 
+import { PROJECT_OPEN_MUTATIONS } from "../../../src/protocol/modules.js"
 import type { RuntimeConnection } from "../../../src/protocol/client/runtime/connection.js"
 import { createSurfaceOpener, type CaptureSurfaceOpener, type SurfaceOpening } from "../../../src/protocol/client/commands/surface-presentation.js"
 import type { ClientActions } from "../client/actions.js"
@@ -502,6 +503,22 @@ export function App(props: AppProps) {
   }))
 
   const hasProject = () => state().projectRoot !== undefined
+  // On reattach, neither the displayed settings nor a pending paint belongs
+  // to the new lane. Wait for its workspace read before acting on either.
+  const [staleSettings, setStaleSettings] = createSignal<readonly RuntimeSession["settings"][]>()
+  onCleanup(props.connection.onLane(() => {
+    setStaleSettings(previous => previous ? [state().settings, props.session.settings] : [])
+  }))
+  for (const { id, projectOpen } of PROJECT_OPEN_MUTATIONS) {
+    const active = createMemo(() => {
+      const settings = state().settings
+      return hasProject() && staleSettings()?.includes(settings) === false && settings?.moduleIds.includes(id) === true
+    })
+    createEffect(on(active, enabled => {
+      if (enabled) void props.connection.dispatch(projectOpen).catch(() => undefined)
+    }))
+  }
+
   /** The host's stage, when the pane shows it. With a known project it is
    *  advice for a runtime that does not answer, so it comes with the
    *  connection's fault notice: a presence report alone, such as during a

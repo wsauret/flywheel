@@ -92,7 +92,7 @@ function ItemView(props: { readonly item: Exclude<CloudAgentsItem, CloudAgentsAc
     <Show when={as("block")}>{(item) => <pre class="cloud-agents-block" tabIndex={0}>{item().text}</pre>}</Show>
     <Show when={as("fact")}>{(item) => <SheetRow label={item().label} value={item().value} detail={item().detail} tone={item().tone === "error" ? "error" : undefined} />}</Show>
     <Show when={as("choice")}>{(item) => <SettingRow label={item().label}>
-      <SheetSegment picker label={item().label} value={item().value ?? item().placeholder} options={item().options.map((value) => ({ value, label: value }))} onChange={(value) => { props.driver.choose(item().id, value) }} />
+      <SheetSegment picker={item().id !== "scope"} label={item().label} value={item().value ?? item().placeholder} options={item().options.map((value) => ({ value, label: value }))} onChange={(value) => { props.driver.choose(item().id, value) }} />
     </SettingRow>}</Show>
     <Show when={as("switch")}>{(item) => <SettingRow label={item().label} detail={item().detail}>
       <SheetSwitch label={item().label} on={item().on} working={item().working} onChange={() => { props.driver.act(item().id, item().act) }} />

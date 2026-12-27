@@ -25,13 +25,15 @@ test("the setup asks once, with the account that the plan shows, and the work ca
     assert.match(sheet.text(), /so many can run at once without slowing this computer/)
     await sheet.click("Set up")
     assert.match(sheet.text(), /AWS account111122223333/)
+    assert.equal(sheet.named("Global")?.properties["aria-checked"], true)
+    assert.match(sheet.text(), /files and Git history/)
     assert.match(sheet.text(), /This computer must stay on and connected while agents work/)
     assert.equal(sheet.named(".env")?.properties["aria-checked"], false)
     await sheet.click(".env")
     assert.equal(sheet.named(".env")?.properties["aria-checked"], true)
     assert.deepEqual(sheet.sent(), [])
-    await sheet.click(`Set up account ${CLOUD_AGENTS_ACCOUNT}`)
-    assert.deepEqual(sheet.sent(), [{ type: "cloud_agents.start_setup", confirmedAccount: CLOUD_AGENTS_ACCOUNT, profile: "default", region: "us-west-2", environmentFiles: [".env"] }])
+    await sheet.click(`Set up account ${CLOUD_AGENTS_ACCOUNT} globally`)
+    assert.deepEqual(sheet.sent(), [{ type: "cloud_agents.start_setup", confirmedAccount: CLOUD_AGENTS_ACCOUNT, profile: "default", region: "us-west-2", environmentFiles: [".env"], automatic: true }])
     sheet.publish({ ...newProjectView, work: { kind: "setup", startedAt: Date.now() } })
     await sheet.settle()
     assert.match(sheet.text(), /Setting up the AWS account.*You can close this\. The work goes on\./)
@@ -42,8 +44,70 @@ test("the setup argument of the command opens the confirmation and starts nothin
   const sheet = mountCloudAgents(newProjectView, { argument: "setup" })
   try {
     await sheet.settle()
-    assert.ok(sheet.named(`Set up account ${CLOUD_AGENTS_ACCOUNT}`))
+    assert.ok(sheet.named(`Set up account ${CLOUD_AGENTS_ACCOUNT} globally`))
     assert.deepEqual(sheet.sent(), [])
+  } finally { sheet.dispose() }
+})
+
+test("Project scope survives a new snapshot and sends no global grant", async () => {
+  const sheet = mountCloudAgents(newProjectView)
+  try {
+    await sheet.click("Set up")
+    const project = sheet.named("Project")
+    await sheet.click("Project")
+    sheet.publish({ ...newProjectView })
+    await sheet.settle()
+    assert.equal(sheet.named("Project"), project)
+    assert.equal(project?.properties["aria-checked"], true)
+    await sheet.click(`Set up account ${CLOUD_AGENTS_ACCOUNT}`)
+    assert.deepEqual(sheet.sent(), [{ type: "cloud_agents.start_setup", confirmedAccount: CLOUD_AGENTS_ACCOUNT, profile: "default", region: "us-west-2", environmentFiles: [] }])
+  } finally { sheet.dispose() }
+})
+
+test("automatic setup shows progress and a failure before the project has a saved choice", async () => {
+  const automatic = { profile: "sandbox", account: CLOUD_AGENTS_ACCOUNT, region: "us-west-2" }
+  const view = { ...newProjectView, automatic }
+  const setup = { startedAt: 1, builds: 0 }
+  const sheet = mountCloudAgents({ ...view, setup: { ...setup, state: "preparing" } })
+  try {
+    await sheet.settle()
+    assert.match(sheet.text(), /Checking this project/)
+    assert.equal(sheet.named("Set up"), undefined)
+    sheet.publish({ ...view, setup: { ...setup, state: "failed", problem: { message: "Cannot read this repository." } } })
+    await sheet.settle()
+    assert.match(sheet.text(), /Cannot read this repository/)
+    await sheet.click("Try again")
+    assert.ok(sheet.named("AWS profile"))
+    assert.deepEqual(sheet.sent(), [])
+  } finally { sheet.dispose() }
+})
+
+test("a project can opt out and follow the global default again only at the same destination", async () => {
+  const { project } = failedBuildView
+  assert.ok(project)
+  const automatic = { account: project.account, region: project.region, profile: project.profile }
+  const view = { ...failedBuildView, automatic }
+  const sheet = mountCloudAgents({ ...view, project: { ...project, inherited: true } })
+  try {
+    await sheet.settle()
+    const placement = sheet.named("Run this project's agents")
+    assert.match(sheet.text(), /Follows the global default/)
+    await sheet.click("Run this project's agents")
+    const local = { ...view, project: { ...project, agents: "this-computer" as const } }
+    sheet.publish(local)
+    await sheet.settle()
+    assert.equal(sheet.named("Run this project's agents"), placement)
+    assert.match(sheet.text(), /Project override/)
+    await sheet.click("Follow global default")
+    sheet.publish({ ...local, automatic: { ...automatic, region: "us-east-1" } })
+    await sheet.settle()
+    assert.equal(sheet.named("Follow global default"), undefined)
+    await sheet.click("Disable global setup")
+    assert.deepEqual(sheet.sent(), [
+      { type: "cloud_agents.place", agents: "this-computer" },
+      { type: "cloud_agents.place", agents: "default" },
+      { type: "cloud_agents.automatic", enabled: false, confirmedAccount: project.account, region: "us-east-1" },
+    ])
   } finally { sheet.dispose() }
 })
 
