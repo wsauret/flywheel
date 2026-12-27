@@ -3,7 +3,7 @@ import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
 import { formatClock, formatDateTime } from "../../../../protocol/client/format.js"
 import type { CloudAgentsProblem, CloudAgentsView } from "../../../../protocol/modules/cloud-agents.js"
 import { decodeCloudAgentsAnswer, type CloudAgentsAccountAnswer, type CloudAgentsAccountRequest } from "../../../../protocol/modules/cloud-agents/account-requests.js"
-import { cloudAgentsAccessDisclosure, cloudAgentsGaps, cloudAgentsPlanItems, cloudAgentsProblemItems, cloudAgentsRead, cloudAgentsScreen, type CloudAgentsItem, type CloudAgentsSurfaceState } from "../../../../protocol/modules/cloud-agents/surface.js"
+import { cloudAgentsAccessDisclosure, cloudAgentsPlanItems, cloudAgentsProblemItems, cloudAgentsRead, cloudAgentsScreen, type CloudAgentsItem, type CloudAgentsSurfaceState } from "../../../../protocol/modules/cloud-agents/surface.js"
 import type { CliCommandContext } from "../../../module-contract/cli-contribution.js"
 import { CLOUD_AGENTS_USAGE } from "./usage.js"
 
@@ -115,8 +115,7 @@ export async function runCloudAgentsVerb(verb: Verb, args: readonly string[], co
       const { image, identityProblem, setup } = view
       if (setup?.problem !== undefined) problem(identityProblem ?? setup.problem)
       else if (image?.state === "ready") {
-        print("The machine image is ready. Agents that start from now on use it.")
-        return printItems(print, cloudAgentsGaps(view))
+        return print("The machine image is ready. Agents that start from now on use it.")
       } else problem(image?.failure ?? identityProblem ?? { message: "Flywheel does not follow this build any more.", advice: "The status verb shows the machine image." })
       if ((setup?.hasLog ?? image?.failure?.hasLog) !== true) return
       const { log } = await ask({ type: "log", projectRoot }, "log")

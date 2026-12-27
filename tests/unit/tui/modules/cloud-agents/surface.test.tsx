@@ -299,18 +299,18 @@ test("the set-up view shows each machine with its time and estimate, and saves t
   expect(surface.sent()).toEqual([{ type: "cloud_agents.place", agents: "this-computer" }])
 })
 
-test("the overview shows unmet needs and credential sources are read-only", async () => {
+test("Setup details show neutral agent notes and read-only credential sources", async () => {
   const source = { kind: "env", name: "KAFKA_TOKEN", file: "api/.env.local" } as const
   const access = {
     digest: "guidance", gaps: ["Browser login required"],
     proposals: [{ source, purpose: "Read Kafka topics" }, { source: { kind: "aws" as const, profile: "sandbox" }, purpose: "Inspect tables" }],
   }
   using surface = await open({ ...runningView, access })
-  expect(surface.text()).toContain("Unmet need: Browser login required")
-  expect(surface.spans().find(({ text }) => text.includes("Unmet need:"))?.fg.equals(theme.warning)).toBe(true)
-  expect(surface.text()).not.toMatch(/KAFKA_TOKEN|of 2 allowed|Review credentials/)
-  await surface.goTo("Credential sources")
+  expect(surface.text()).not.toMatch(/Browser login required|KAFKA_TOKEN|of 2 allowed|Review credentials/)
+  await surface.goTo("Setup details")
   await surface.press("return")
+  expect(surface.spans().find(({ text }) => text.includes("Browser login required"))?.fg.equals(theme.text)).toBe(true)
+  expect(surface.text()).not.toContain("Unmet need:")
   for (const shown of ["KAFKA_TOKEN", "api/.env.local", "Read Kafka topics", "AWS profile sandbox", CLOUD_AGENTS_ACCOUNT, "us-west-2"]) expect(surface.text()).toContain(shown)
   expect(surface.text()).not.toMatch(/KAFKA_TOKEN (on|off)|Select all|Save selection|Decline all/)
   expect(surface.sent()).toEqual([])
@@ -424,7 +424,7 @@ test("loading credentials and changing machines move no AWS action", async () =>
   expect(first).not.toContain(-1)
   const access = { digest: "setup", proposals: [], gaps: ["Browser login required"] }
   await surface.publish({ ...runningView, access })
-  expect(surface.text()).toContain("Browser login required")
+  expect(surface.text()).toContain("Setup details")
   expect(lines()).toEqual(first)
   const rows = runningView.machines?.rows ?? []
   for (const count of [2, 0, 1, 40]) {

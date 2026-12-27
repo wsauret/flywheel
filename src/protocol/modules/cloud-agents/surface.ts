@@ -559,8 +559,7 @@ function overviewItems(view: CloudAgentsView, state: CloudAgentsSurfaceState, re
     action("remove", "Remove from AWS", { type: "page", page: "removal" }),
     ...globalItems(view),
     // The assessment and machines arrive with the first watch. Keep them below the account controls.
-    ...cloudAgentsGaps(view),
-    ...(view.access?.proposals.length ? [action("sources", "Credential sources", { type: "page", page: "access" })] : []),
+    ...(view.access?.proposals.length || view.access?.gaps.length ? [action("details", "Setup details", { type: "page", page: "access" })] : []),
     ...(hasMachines ? machineItems(view, reader) : []),
   ]
 }
@@ -591,11 +590,6 @@ function removalItems(view: CloudAgentsView, state: CloudAgentsSurfaceState, rea
   ]
 }
 
-/** The same unmet needs appear on the overview and at the end of a command-line build. */
-export function cloudAgentsGaps({ access }: CloudAgentsView): readonly CloudAgentsItem[] {
-  return access?.gaps.map((gap, index) => text(`gap-${index}`, `Unmet need: ${gap}`, "warning")) ?? []
-}
-
 function credentialItem({ source, purpose }: AccessProposal): CloudAgentsItem {
   const fact = { kind: "fact", id: accessDestination(source), detail: purpose } as const
   switch (source.kind) {
@@ -606,12 +600,18 @@ function credentialItem({ source, purpose }: AccessProposal): CloudAgentsItem {
 }
 
 function accessItems({ access, project }: CloudAgentsView): readonly CloudAgentsItem[] {
-  if (!project || !access?.proposals.length) return [text("empty", "No credential sources for this project.")]
-  return [
-    heading("sources", `New machines in AWS account ${project.account}, ${project.region}`),
-    text("delivery", "Each new machine receives current values after setup. Existing machines keep what they received until they stop."),
-    ...access.proposals.map(credentialItem),
-  ]
+  const items: CloudAgentsItem[] = []
+  if (project && access?.proposals.length) {
+    items.push(
+      heading("sources", `Credential sources for AWS account ${project.account}, ${project.region}`),
+      text("delivery", "Each new machine receives current values after setup. Existing machines keep what they received until they stop."),
+      ...access.proposals.map(credentialItem),
+    )
+  }
+  if (access?.gaps.length) {
+    items.push(heading("notes", "Notes for agents"), ...access.gaps.map((note, index) => text(`note-${index}`, note)))
+  }
+  return items.length ? items : [text("empty", "No setup details for this project.")]
 }
 
 const PAGES = { access: accessItems, intro: introItems, overview: overviewItems, automatic: automaticItems, account: accountItems, files: filesItems, removal: removalItems } satisfies {

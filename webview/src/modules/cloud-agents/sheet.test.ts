@@ -125,9 +125,12 @@ test("only a page beside the runtime offers to run the sign-in, and every page c
 })
 
 test("a failed build starts the setup again and patches its progress in place, without a chat turn", async () => {
-  const sheet = mountCloudAgents(failedBuildView)
+  const sheet = mountCloudAgents({ ...failedBuildView, access: { digest: "setup", proposals: [], gaps: ["Browser login required"] } })
   try {
     await sheet.settle()
+    assert.match(sheet.text(), /could not find libfoo/)
+    assert.doesNotMatch(sheet.text(), /Browser login required/)
+    assert.ok(sheet.named("Setup details"))
     await sheet.click("Show the log")
     assert.match(sheet.text(), /E: Unable to locate package libfoo/)
     const image = sheet.row("Machine image")
@@ -192,15 +195,16 @@ test("a build that starts keeps the other actions, and machines that arrive, sta
   } finally { sheet.dispose() }
 })
 
-test("credential sources stay read-only and current as setup changes", async () => {
+test("Setup details stay read-only and current as notes and credential sources change", async () => {
   const source = { kind: "file", path: ".config/service/token" } as const
   const access = { digest: "context", proposals: [{ source, purpose: "Read reports" }], gaps: ["Browser login required"] }
   const sheet = mountCloudAgents({ ...runningView, access })
   try {
     await sheet.settle()
-    assert.match(sheet.text(), /Browser login required/)
-    assert.doesNotMatch(sheet.text(), /Read reports|of 1 allowed|Review credentials/)
-    await sheet.click("Credential sources")
+    assert.doesNotMatch(sheet.text(), /Browser login required|Read reports|of 1 allowed|Review credentials/)
+    await sheet.click("Setup details")
+    const note = sheet.paragraph("Browser login required")
+    assert.ok(note)
     const row = sheet.row("~/.config/service/token")
     assert.ok(row)
     assert.equal(sheet.named("~/.config/service/token"), undefined)
@@ -212,8 +216,22 @@ test("credential sources stay read-only and current as setup changes", async () 
     sheet.publish({ ...runningView, access: { ...access, proposals: [] } })
     await sheet.settle()
     assert.doesNotMatch(sheet.text(), /List reports|Revoke all|Save selection/)
+    assert.equal(sheet.paragraph("Browser login required"), note)
+    assert.doesNotMatch(sheet.text(), /Each new machine receives/)
     await sheet.click("Back")
-    assert.equal(sheet.named("Credential sources"), undefined)
+    await sheet.click("Setup details")
+    assert.match(sheet.text(), /Browser login required/)
+    await sheet.click("Back")
+    sheet.publish({ ...runningView, access: { ...access, gaps: [] } })
+    await sheet.settle()
+    await sheet.click("Setup details")
+    assert.match(sheet.text(), /Read reports/)
+    assert.doesNotMatch(sheet.text(), /Browser login required|Notes for agents/)
+    sheet.publish({ ...runningView, access: { ...access, gaps: [], proposals: [] } })
+    await sheet.settle()
+    assert.match(sheet.text(), /No setup details/)
+    await sheet.click("Back")
+    assert.equal(sheet.named("Setup details"), undefined)
     assert.deepEqual(sheet.sent(), [])
   } finally { sheet.dispose() }
 })

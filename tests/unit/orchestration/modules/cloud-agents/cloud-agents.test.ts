@@ -82,8 +82,7 @@ describe("flywheel cloud-agents", () => {
     expect(built.exitCode).toBe(0)
     expect(built.text).toContain("The machine image is ready.")
     for (const result of [built, await run("status")]) {
-      expect(result.text).toContain("Browser login required")
-      expect(result.text).not.toMatch(/unapproved|Review credentials|KAFKA_TOKEN/)
+      expect(result.text).not.toMatch(/Browser login required|unapproved|Review credentials|KAFKA_TOKEN/)
     }
 
     const removal = await run("remove")
