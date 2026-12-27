@@ -1,0 +1,162 @@
+docs/product-intent/interaction.md
+  h_4b47e9e4a8b456 83,87,341,441,465,953-956
+src/protocol/client/chat/markdown-preview.ts
+  h_4b47e9e4a8b456 1-32
+src/protocol/client/chat/transcript/file-change-body.ts
+  h_4b47e9e4a8b456 8,50-71
+src/protocol/client/work/subagent-line.ts
+  h_4b47e9e4a8b456 4,58,95
+src/protocol/client/work/workflow/workflow-card.ts
+  h_4b47e9e4a8b456 15,92,559-564,575
+src/tui/components/composer/frame/composer-border-labels.tsx
+  h_4b47e9e4a8b456 7,107,117-125,132-133,135,144,147,149-151,156-157
+src/tui/components/composer/frame/composer-border-layout.ts
+  h_4b47e9e4a8b456 3,63-64,75,77-79,82-83,91,114-126
+src/tui/components/composer/frame/key-hint-row-state.ts
+  h_4b47e9e4a8b456 6,8-9,13
+src/tui/components/modal/modal-copy.ts
+  h_4b47e9e4a8b456 25
+src/tui/hooks/composer/create-composer-border-layout.ts
+  h_4b47e9e4a8b456 107
+src/tui/modals/auth/auth-modal.tsx
+  h_4b47e9e4a8b456 348-350
+src/tui/modules/subscription-usage/modal.tsx
+  h_4b47e9e4a8b456 217,232,328,336,374-375
+src/tui/modules/workflows/activity-block.tsx
+  h_4b47e9e4a8b456 6,17,23,125,128,155,159-160,164,172,193
+src/tui/transcript/output-blocks/agents/agent-group-block.tsx
+  h_4b47e9e4a8b456 3,19,23,62,67,72,81,84,90,111,116
+src/tui/transcript/output-blocks/markdown/line-model.ts
+  h_4b47e9e4a8b456 129-130
+src/tui/transcript/output-blocks/markdown/markdown-body.tsx
+  h_4b47e9e4a8b456 29-30,41-44
+src/tui/transcript/output-blocks/markdown/markdown-styles.ts
+  h_4b47e9e4a8b456 26,28,35
+src/tui/transcript/output-blocks/messages/thinking-block.tsx
+  h_4b47e9e4a8b456 34,37,45,58-59,67,73,87-91
+src/tui/transcript/output-blocks/messages/user-message-block.tsx
+  h_4b47e9e4a8b456 17,34-35
+src/tui/transcript/output-blocks/stop-affordance.ts
+  h_4b47e9e4a8b456 1-4,6-8,17-24,41,45-49,76-122
+src/tui/transcript/output-blocks/tools/diff-preview.tsx
+  h_4b47e9e4a8b456 8,46,199,212,224-227,229-241,256,286,361,394,397,456
+src/tui/transcript/output-blocks/tools/tool-entry.tsx
+  h_4b47e9e4a8b456 16,36,311-312,382
+src/tui/transcript/output-blocks/tools/tool-row.tsx
+  h_4b47e9e4a8b456 19,21,27,200,295
+tests/e2e/tui-usage.sh
+  h_4b47e9e4a8b456 70,78,120-121
+tests/unit/protocol/client/work/subagent-line.test.ts
+  h_4b47e9e4a8b456 8,22,26-32
+tests/unit/protocol/client/work/workflow/workflow-card.test.ts
+  h_4b47e9e4a8b456 142
+tests/unit/tui/components/composer/frame/key-hint-row-state.test.ts
+  h_4b47e9e4a8b456 16,19,24
+tests/unit/tui/components/composer/frame/prompt-border-fixtures.ts
+  h_4b47e9e4a8b456 17
+tests/unit/tui/components/composer/frame/prompt-border-layout.test.ts
+  h_4b47e9e4a8b456 28,48,69,105,143,192,212,249-251,393-395,397-398,401,407,421,425,467
+tests/unit/tui/hooks/composer/create-composer-border-layout.test.ts
+  h_4b47e9e4a8b456 52,59,71-72
+tests/unit/tui/hooks/sessions/create-session-process-controls.test.ts
+  h_4b47e9e4a8b456 48-49,141,143
+tests/unit/tui/modals/auth/auth-modal-capability-render.test.tsx
+  h_4b47e9e4a8b456 71,134,153
+tests/unit/tui/modals/auth/auth-modal-render.test.tsx
+  h_4b47e9e4a8b456 227,234,268
+tests/unit/tui/modals/session-picker/session-preview-pane.test.tsx
+  h_4b47e9e4a8b456 246,250
+tests/unit/tui/modules/subscription-usage/modal.test.tsx
+  h_4b47e9e4a8b456 86-88,95,120,134,142,180,199
+tests/unit/tui/modules/workflows.test.tsx
+  h_4b47e9e4a8b456 161,184
+tests/unit/tui/transcript/output-blocks/agents/agent-group-launch.test.tsx
+  h_4b47e9e4a8b456 48,57
+tests/unit/tui/transcript/output-blocks/agents/agent-group-read-runs.test.ts
+  h_4b47e9e4a8b456 303,312,318,326,358
+tests/unit/tui/transcript/output-blocks/agents/agent-group-stop.test.ts
+  h_4b47e9e4a8b456 75-77,79-80,86,149-150,210-212
+tests/unit/tui/transcript/output-blocks/agents/subagent-line.test.tsx
+  h_4b47e9e4a8b456 104,130-140,173-181,184,193-194,199,213
+tests/unit/tui/transcript/output-blocks/markdown-body.test.tsx
+  h_4b47e9e4a8b456 24,42-46,194,198
+tests/unit/tui/transcript/output-blocks/markdown-streaming-line-model.test.ts
+  h_4b47e9e4a8b456 127-132
+tests/unit/tui/transcript/output-blocks/messages/thinking-block.test.tsx
+  h_4b47e9e4a8b456 55,66,73,77,86,92,97,101,107,114,117,121-122,125-126
+tests/unit/tui/transcript/output-blocks/messages/user-message-block.test.tsx
+  h_4b47e9e4a8b456 121,133
+tests/unit/tui/transcript/output-blocks/system-block.test.ts
+  h_4b47e9e4a8b456 288
+tests/unit/tui/transcript/output-blocks/tools/bash-output-row.test.ts
+  h_4b47e9e4a8b456 437,448,462,480-481,484-485,506,516
+tests/unit/tui/transcript/output-blocks/tools/call-line.test.ts
+  h_4b47e9e4a8b456 233-234,239,255,262,267,271
+tests/unit/tui/transcript/output-blocks/tools/diff-preview-reactivity.test.ts
+  h_4b47e9e4a8b456 76,112
+tests/unit/tui/transcript/output-blocks/tools/diff-preview.test.ts
+  h_4b47e9e4a8b456 201,216,245,451,455,457
+tests/unit/tui/transcript/output-blocks/tools/tool-entry-evidence-publications.test.ts
+  h_4b47e9e4a8b456 206,222,241,243
+tests/unit/tui/transcript/output-blocks/tools/tool-entry-execution-output.test.ts
+  h_4b47e9e4a8b456 38,50,52,63,327,362,364-365,375-376,379-380,395,403,424,426,436,461,464,466,492
+tests/unit/tui/transcript/output-blocks/tools/tool-entry-multi-file-disclosure.test.ts
+  h_4b47e9e4a8b456 52,69-70,81,106-107
+tests/unit/tui/transcript/output-blocks/tools/tool-entry-mutation-rendering.test.ts
+  h_4b47e9e4a8b456 115,128-129,299-300,306,316,375,384,387,401,447,470-471,588
+tests/unit/tui/transcript/output-blocks/tools/tool-entry-proposed-diff.test.ts
+  h_4b47e9e4a8b456 59,72,96,103
+tests/unit/tui/transcript/output-blocks/tools/tool-entry-shell-mutations.test.ts
+  h_4b47e9e4a8b456 114-115
+tests/unit/tui/transcript/output-blocks/tools/tool-preview-displayed-rows.test.ts
+  h_4b47e9e4a8b456 107,124,154,156
+tests/unit/tui/transcript/output-blocks/tools/tool-row-stop.test.ts
+  h_4b47e9e4a8b456 55,58,60,62,68,72,124,126-127,154
+tests/unit/tui/transcript/output-blocks/tools/tool-run-block.test.ts
+  h_4b47e9e4a8b456 119,135,358,372,518
+tests/unit/tui/transcript/output-window/output-window-budgeted-mount.test.tsx
+  h_4b47e9e4a8b456 387
+tests/unit/tui/transcript/output-window/output-window-virtualization.test.tsx
+  h_4b47e9e4a8b456 87,94-95,97
+tests/unit/tui/transcript/output-window/output-window.test.tsx
+  h_4b47e9e4a8b456 555,557-558
+webview/src/app/sessions/preview/session-preview.test.ts
+  h_4b47e9e4a8b456 47-53
+webview/src/app/sessions/preview/session-preview.tsx
+  h_4b47e9e4a8b456 3,14,33,165,174-178
+webview/src/app/transcript/blocks/blocks.tsx
+  h_4b47e9e4a8b456 6,247,249,591-592
+webview/src/app/transcript/blocks/text/file-diff.test.ts
+  h_4b47e9e4a8b456 144-145,198-204,417-419,445,466-468
+webview/src/app/transcript/blocks/text/file-diff.tsx
+  h_4b47e9e4a8b456 3,29-32,52-54,198,217,241,246,264,281,291-292,295-296
+webview/src/app/transcript/blocks/tools/write-evidence-render.test.ts
+  h_4b47e9e4a8b456 110-111
+webview/src/app/transcript/transcript-window-ownership.test.ts
+  h_4b47e9e4a8b456 376,394
+webview/src/modules/subscription-usage/sheet.css
+  h_4b47e9e4a8b456 22
+webview/src/styles/app.css
+  h_4b47e9e4a8b456 487-504
+webview/src/styles/blocks.css
+  h_4b47e9e4a8b456 323-337,347,350,393-396,438-442,576,597,617,625
+webview/src/styles/built-in-instructions.css
+  h_4b47e9e4a8b456 56
+webview/src/styles/dialogs.css
+  h_4b47e9e4a8b456 109
+webview/src/styles/workflow-card.css
+  h_4b47e9e4a8b456 107-108,123-124
+webview/src/styles/write-syntax.css
+  h_4b47e9e4a8b456 6,10-11
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "60c612afec4bd630cddbdc10876fff701e0d66fc",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
