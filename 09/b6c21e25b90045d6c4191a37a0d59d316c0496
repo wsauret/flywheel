@@ -1,0 +1,222 @@
+docs/product-intent/interaction.md
+  h_4b47e9e4a8b456 163,167,175,187,305,417,739
+docs/product-intent/remote-access.md
+  h_4b47e9e4a8b456 35
+scripts/uat/harness.ts
+  h_4b47e9e4a8b456 15,382,386
+scripts/uat/tmux-driver.ts
+  h_4b47e9e4a8b456 6-9
+scripts/website/client.ts
+  h_4b47e9e4a8b456 2,24,29
+src/infra/substrate/output/projector/structured-event-tool-results.ts
+  h_4b47e9e4a8b456 141,144-145,297,367,379-384
+src/orchestration/agent-runtime/loop/tool-calls/finalized-result-bounds.ts
+  h_4b47e9e4a8b456 44-45,57-71
+src/orchestration/agent-runtime/tools/files/tool-paths.ts
+  h_4b47e9e4a8b456 8-9,510-521,524,535
+src/orchestration/agent-runtime/tools/read/read.ts
+  h_4b47e9e4a8b456 421,439,713
+src/orchestration/agent-runtime/tools/search/search.ts
+  h_4b47e9e4a8b456 162,525-530,556-557,619,622,626
+src/orchestration/agent-runtime/tools/web.ts
+  h_4b47e9e4a8b456 10,118-122,124,128,131,140-145,163,168-170,177-178,180-181
+src/orchestration/agent-runtime/web-search/chatgpt.ts
+  h_4b47e9e4a8b456 148-155,157
+src/orchestration/agent-runtime/web-search/exa.ts
+  h_4b47e9e4a8b456 147,150-154,166,174,176,189,232,242-243
+src/orchestration/agent-runtime/web-search/types.ts
+  h_4b47e9e4a8b456 75-76
+src/orchestration/modules/development/definitions/skills/flywheel-uat/SKILL.md
+  h_4b47e9e4a8b456 23
+src/orchestration/session/conversation/transcript/tool-child-presentation.ts
+  h_4b47e9e4a8b456 57-59
+src/orchestration/session/conversation/transcript/tool-result-display-meta.ts
+  h_4b47e9e4a8b456 130,141
+src/orchestration/session/conversation/transcript/tool-result-meta.ts
+  h_4b47e9e4a8b456 660
+src/protocol/client/chat/transcript/tool-run-category.ts
+  h_4b47e9e4a8b456 267-323,326,328-329
+src/protocol/client/chat/transcript/transcript-model.ts
+  h_4b47e9e4a8b456 4-6,27-43,50,54-55,89,97-101,103-107,109-110,112,114-122
+src/tui/child-viewer/child-session-body.tsx
+  h_4b47e9e4a8b456 156
+src/tui/components/composer/composer.tsx
+  h_4b47e9e4a8b456 463-464
+src/tui/components/composer/frame/composer-border-labels.tsx
+  h_4b47e9e4a8b456 66,135,166
+src/tui/components/composer/frame/composer-border-layout.ts
+  h_4b47e9e4a8b456 3,103
+src/tui/hooks/composer/create-composer-border-layout.ts
+  h_4b47e9e4a8b456 107
+src/tui/shell/shell-navigation.ts
+  h_4b47e9e4a8b456 24
+src/tui/shell/shell-places.ts
+  h_4b47e9e4a8b456 82,88
+src/tui/shell/shell.tsx
+  h_4b47e9e4a8b456 173
+src/tui/transcript/output-blocks/tools/tool-row.tsx
+  h_4b47e9e4a8b456 132-133
+src/tui/transcript/output-blocks/tools/tool-run-block.tsx
+  h_4b47e9e4a8b456 4,20,73,86,107-125,253,265-270
+src/tui/transcript/welcome-notice.tsx
+  h_4b47e9e4a8b456 17,46,92-98
+tests/e2e/lib/e2e-framework.sh
+  h_4b47e9e4a8b456 246,253
+tests/e2e/tui-provider-fallback.ts
+  h_4b47e9e4a8b456 4,123
+tests/e2e/tui-session-recovery.sh
+  h_4b47e9e4a8b456 104,111
+tests/integration/local/terminal-reexecution.test.ts
+  h_4b47e9e4a8b456 7,265,269
+tests/integration/scripts/uat/lifecycle.test.ts
+  h_4b47e9e4a8b456 44,49-57,67-68,100,104-106,134,158,251,257,276
+tests/release/scenarios/scenario-context.ts
+  h_4b47e9e4a8b456 32
+tests/unit/infra/substrate/output/projector/structured-event-tool-results.test.ts
+  h_4b47e9e4a8b456 343-354
+tests/unit/orchestration/agent-runtime/tools/read/tools-read.test.ts
+  h_4b47e9e4a8b456 292-297
+tests/unit/orchestration/agent-runtime/tools/search/tools-search.test.ts
+  h_4b47e9e4a8b456 375,408,560-561,563
+tests/unit/orchestration/agent-runtime/tools/web.test.ts
+  h_4b47e9e4a8b456 9-11,20,101-104,123-147,160,167,174,244,385-388,398
+tests/unit/orchestration/agent-runtime/web-search/exa.test.ts
+  h_4b47e9e4a8b456 103-104
+tests/unit/orchestration/app-service/transcript-group-children.test.ts
+  h_4b47e9e4a8b456 383,408,530
+tests/unit/orchestration/session/transcript-projection-restore.test.ts
+  h_4b47e9e4a8b456 321,347,389-390
+tests/unit/protocol/client/chat/transcript/transcript-model.test.ts
+  h_4b47e9e4a8b456 12,111-113,181,449-468,473,488-496,498
+tests/unit/tui/child-viewer/_child-session-viewer-fixtures.ts
+  h_4b47e9e4a8b456 48
+tests/unit/tui/child-viewer/child-session-viewer-background.test.tsx
+  h_4b47e9e4a8b456 38
+tests/unit/tui/child-viewer/child-session-viewer-input.test.tsx
+  h_4b47e9e4a8b456 41
+tests/unit/tui/child-viewer/child-session-viewer.test.tsx
+  h_4b47e9e4a8b456 63,465-466
+tests/unit/tui/components/composer/frame/key-hint-row-state.test.ts
+  h_4b47e9e4a8b456 3,20,24
+tests/unit/tui/components/composer/frame/prompt-border-fixtures.ts
+  h_4b47e9e4a8b456 17
+tests/unit/tui/components/composer/frame/prompt-border-layout.test.ts
+  h_4b47e9e4a8b456 8,154,159-161,170-171,192,227,276,301,315,363,376-377,380-381,389,392-412,449,463-464,469-470,478
+tests/unit/tui/components/composer/prompt-bar-cursor.test.ts
+  h_4b47e9e4a8b456 20,23
+tests/unit/tui/components/workflow-agent-viewer.test.tsx
+  h_4b47e9e4a8b456 224
+tests/unit/tui/modals/session-picker/session-preview-pane.test.tsx
+  h_4b47e9e4a8b456 181,213
+tests/unit/tui/transcript/output-blocks/merge-explore-reads.test.ts
+  h_4b47e9e4a8b456 93,142
+tests/unit/tui/transcript/output-blocks/system-block.test.ts
+  h_4b47e9e4a8b456 120
+tests/unit/tui/transcript/output-blocks/tools/call-line.test.ts
+  h_4b47e9e4a8b456 1,50,55,70,82,130,154,178,204,278,280
+tests/unit/tui/transcript/output-blocks/tools/failed-call-rows.test.ts
+  h_4b47e9e4a8b456 1,65-86,92,116
+tests/unit/tui/transcript/output-blocks/tools/tool-entry-execution-output.test.ts
+  h_4b47e9e4a8b456 110,120
+tests/unit/tui/transcript/output-blocks/tools/tool-row-stop.test.ts
+  h_4b47e9e4a8b456 74
+tests/unit/tui/transcript/output-blocks/tools/tool-run-block.test.ts
+  h_4b47e9e4a8b456 1,137,195,197-198,203,205-206,223,231,248,256,312,314-318,322,346,366,370,375,381,387,391,393,405,419,430,442,456,471,493,498-499,512,515,520,533,542,624-629,631
+tests/unit/tui/transcript/output-window/_output-window-transcript.ts
+  h_4b47e9e4a8b456 104
+tests/unit/tui/transcript/output-window/output-window-bottom-follow.test.tsx
+  h_4b47e9e4a8b456 95
+tests/unit/tui/transcript/output-window/output-window-budgeted-mount.test.tsx
+  h_4b47e9e4a8b456 134
+tests/unit/tui/transcript/output-window/output-window-duplicate-identity.test.tsx
+  h_4b47e9e4a8b456 78
+tests/unit/tui/transcript/output-window/output-window-find.test.ts
+  h_4b47e9e4a8b456 43,86
+tests/unit/tui/transcript/output-window/output-window-large-window-virtualization.test.tsx
+  h_4b47e9e4a8b456 61
+tests/unit/tui/transcript/output-window/output-window-near-edge.test.tsx
+  h_4b47e9e4a8b456 64,184
+tests/unit/tui/transcript/output-window/output-window-selection-auto-scroll.test.tsx
+  h_4b47e9e4a8b456 44,148
+tests/unit/tui/transcript/output-window/output-window.test.tsx
+  h_4b47e9e4a8b456 60,192,224
+tests/unit/tui/transcript/welcome-notice.test.tsx
+  h_4b47e9e4a8b456 21,43,76,98,113,184-187,189-192,195-196,198-200,202-203
+tests/unit/workflows/built-in-skills.test.ts
+  h_4b47e9e4a8b456 280
+webview/src/app/composer/composer-submission.test.ts
+  h_4b47e9e4a8b456 399,404
+webview/src/app/composer/composer.tsx
+  h_4b47e9e4a8b456 190
+webview/src/app/sessions/preview/session-preview-fixture.tsx
+  h_4b47e9e4a8b456 43
+webview/src/app/sessions/preview/session-preview.test.ts
+  h_4b47e9e4a8b456 28-29,144,150
+webview/src/app/sessions/session-actions.ts
+  h_4b47e9e4a8b456 15
+webview/src/app/sessions/session-list-budget.test.tsx
+  h_4b47e9e4a8b456 98,103-105,240,255,286,290
+webview/src/app/sessions/session-list.tsx
+  h_4b47e9e4a8b456 23,106,322-330,336
+webview/src/app/toolbar/toolbar-update.test.tsx
+  h_4b47e9e4a8b456 117
+webview/src/app/transcript/blocks/blocks-render.test.ts
+  h_4b47e9e4a8b456 445,447,451-454
+webview/src/app/transcript/blocks/blocks.tsx
+  h_4b47e9e4a8b456 232-235,237,241,432-433,599,602-605
+webview/src/app/transcript/blocks/tools/call-line-ownership.test.ts
+  h_4b47e9e4a8b456 130-131,134-147
+webview/src/app/transcript/blocks/tools/tool-group-render.test.ts
+  h_4b47e9e4a8b456 40,46,50-51,118-120,201,203-212,219-220,295,300,315-318,335
+webview/src/app/transcript/blocks/tools/tool-group.tsx
+  h_4b47e9e4a8b456 2,43-50,102-122,135
+webview/src/app/transcript/blocks/tools/tool-stretch-ownership.test.ts
+  h_4b47e9e4a8b456 13,177,221-223,340,424,433-434,443-447,453,459-462,483,493,583,597
+webview/src/app/transcript/intro-card.tsx
+  h_4b47e9e4a8b456 1,93-95,97,103-117
+webview/src/app/transcript/render-ownership-fixture.ts
+  h_4b47e9e4a8b456 226,237
+webview/src/app/transcript/transcript-window-ownership.test.ts
+  h_4b47e9e4a8b456 192,215-217,222
+webview/src/client/session/residents/tool-runs.test.ts
+  h_4b47e9e4a8b456 8,169-171,181,188
+webview/src/client/session/residents/turn-folds.test.ts
+  h_4b47e9e4a8b456 32,60,93
+webview/src/client/session/residents/turn-folds.ts
+  h_4b47e9e4a8b456 1,4,78-82,85,87-88
+webview/src/client/session/view-state.test.ts
+  h_4b47e9e4a8b456 168-171,173,178,184,187,189-192
+webview/src/client/session/view-state.ts
+  h_4b47e9e4a8b456 8,194,541
+webview/src/modules/workflows/screen/agent-header-fixture.tsx
+  h_4b47e9e4a8b456 18
+webview/src/modules/workflows/screen/workflow-agent-view.test.ts
+  h_4b47e9e4a8b456 141,161
+webview/src/styles/app.css
+  h_4b47e9e4a8b456 145,161-162,201,348,359-360,377,438-440
+webview/src/styles/blocks.css
+  h_4b47e9e4a8b456 562-576
+webview/src/styles/intro-card.css
+  h_4b47e9e4a8b456 34
+webview/src/styles/session-list.css
+  h_4b47e9e4a8b456 70
+webview/src/test-support/module-rows.test.tsx
+  h_4b47e9e4a8b456 54-59
+webview/src/test-support/render-ownership-host-fixture.ts
+  h_4b47e9e4a8b456 298
+webview/src/test-support/stability.test.ts
+  h_4b47e9e4a8b456 68-76
+webview/test-support/web-blocks-render.ts
+  h_4b47e9e4a8b456 172-173
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "09b6c21e25b90045d6c4191a37a0d59d316c0496",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
