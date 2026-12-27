@@ -219,23 +219,50 @@ button:is(.workflow-card-phase, .workflow-card-agent):focus-visible { outline: 1
   .workflow-card-screen-run > .workflow-action { min-height: var(--card-action-size); }
   :is(.workflow-card, .workflow-agent-band) .wide-only { display: none; }
   :is(.workflow-card, .workflow-agent-band) .phone-only { display: inline-flex; }
-  /* A narrow phase keeps its name, chits and figures together. Put its
-     summary below, and stack agent metadata above the current activity. */
-  .workflow-card { --workflow-head: 38%; --workflow-time: 7ch; column-gap: var(--fw-s1); }
+  /* Each row sizes its own name. Only the model takes spare width; a long
+     detail spans the whole row without bidding for space on the first. */
+  .workflow-card { grid-template-columns: minmax(0, 1fr); margin-inline-start: 0; }
   .workflow-chit { width: 6px; height: 6px; }
-  .workflow-card-phase > .workflow-card-head { grid-column: 1 / 3; gap: var(--fw-s1); }
-  .workflow-card-phase > .workflow-card-count { grid-area: 1 / 3; }
-  .workflow-card-phase > .workflow-card-time { grid-area: 1 / 4; }
-  .workflow-card-phase:has(.workflow-card-model:empty + .workflow-card-placement:empty + .workflow-card-detail:empty) .workflow-card-summary { display: none; }
-  .workflow-card-phase > .workflow-card-summary { grid-area: 2 / 1 / 3 / -1; padding-inline-start: var(--fw-s4); }
-  .workflow-card-tree { grid-template-columns: fit-content(55%) minmax(0, 1fr) max-content max-content; }
-  .workflow-card-tree .workflow-card-head { grid-row: 1 / 3; gap: var(--fw-s1); padding-right: var(--fw-s1); }
-  .workflow-card-tree .workflow-card-role { display: none; }
-  .workflow-card-tree .workflow-card-model { grid-area: 1 / 2; }
-  .workflow-card-tree .workflow-card-placement { grid-area: 1 / 3; }
-  .workflow-card-tree .workflow-card-detail { grid-area: 2 / 2 / 3 / 4; white-space: normal; overflow-wrap: anywhere; }
-  .workflow-card-tree .workflow-card-time { grid-area: 1 / 4 / 3 / 5; }
-  .workflow-card-tree .workflow-card-agent:has(> .workflow-card-model:empty):has(> .workflow-card-placement:empty) .workflow-card-detail { grid-row: 1 / 3; }
+  .workflow-card-tree { grid-template-columns: minmax(0, 1fr); padding-inline-start: var(--fw-s4); }
+  .workflow-card :is(.workflow-card-phase, .workflow-card-agent, .workflow-card-next) {
+    min-height: calc(var(--fw-s6) + var(--fw-s1));
+    grid-template-columns: minmax(0, max-content) minmax(0, 1fr) auto auto auto;
+    align-content: center;
+  }
+  .workflow-card :is(.workflow-card-branch, .workflow-card-chits, .workflow-card-role) { display: none; }
+  .workflow-card .workflow-card-glyph { width: var(--fw-s3); text-align: center; }
+  .workflow-card .workflow-card-head { gap: var(--fw-s2); padding: 0; }
+  .workflow-card-summary { display: contents; }
+  .workflow-card .workflow-card-model { grid-area: 1 / 2; font-size: var(--fw-text-xs); }
+  .workflow-card .workflow-card-agent > :is(.workflow-card-model, .workflow-card-placement):not(:empty) { padding-right: 0; }
+  .workflow-card .workflow-card-placement { grid-area: 1 / 3; font-size: var(--fw-text-xs); }
+  .workflow-card-model:empty + .workflow-card-placement { grid-column: 2; }
+  .workflow-card .workflow-card-count { grid-area: 1 / 4; }
+  .workflow-card .workflow-card-time { grid-area: 1 / 5; }
+  .workflow-card :is(.workflow-card-model, .workflow-card-placement, .workflow-card-count, .workflow-card-time):not(:empty) {
+    margin-inline-start: var(--fw-s2);
+  }
+  .workflow-card .workflow-card-detail {
+    min-width: 0;
+    grid-area: 2 / 1 / 3 / -1;
+    padding: 0 0 0 calc(var(--fw-s3) + var(--fw-s2));
+  }
+  .workflow-card .workflow-card-counted { grid-template-columns: minmax(0, 1fr); padding-left: calc(var(--fw-s3) + var(--fw-s2)); }
+  .workflow-card-counted .workflow-card-more.phone-only { display: block; grid-column: 1; }
+  .workflow-card .workflow-card-next {
+    display: grid;
+    grid-template-columns: var(--fw-s3) minmax(0, 1fr);
+    align-items: center;
+    gap: var(--fw-s2);
+    background: transparent;
+    color: var(--fw-fg-muted);
+    text-align: start;
+    font: inherit;
+    padding: 0;
+  }
+  .workflow-card-next .workflow-card-more { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .workflow-card .workflow-card-next:hover:not(:disabled) { background: var(--fw-list-hover); }
+  .workflow-card .workflow-card-next:active:not(:disabled) { background: var(--fw-press); }
   .workflow-card .workflow-card-bar-part.active { order: 1; }
 }
 @media (pointer: coarse) {
@@ -243,6 +270,7 @@ button:is(.workflow-card-phase, .workflow-card-agent):focus-visible { outline: 1
   :is(.workflow-card-phase, .workflow-card-agent, .workflow-card-fold) { min-height: 44px; }
   .workflow-card-screen-run > .workflow-action, .card-inline-actions > .workflow-action, .card-action-menu .panel-row { min-width: 44px; min-height: 44px; }
   @container pane (max-width: 40rem) {
+    .workflow-card :is(.workflow-card-phase, .workflow-card-agent, .workflow-card-next) { min-height: 44px; }
     .agent-group-head:has(> .card-actions-overlay) { min-height: var(--card-action-size); }
   }
   @container pane (width < 40rem) {

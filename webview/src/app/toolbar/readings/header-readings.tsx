@@ -22,11 +22,11 @@ const holds = (element: HTMLElement | undefined, { clientX, clientY }: PointerEv
 /** The part of the chat header that shares its room: the chat's name in
  *  `children`, then the readings that the person chose.
  *
- *  The readings leave the name the width that its `flex-basis` in the
- *  stylesheet states. They take the rest in order, and the first that does not fit goes behind
+ *  The readings leave the name (the location on a phone) the width that
+ *  its `flex-basis` in the stylesheet states. They take the rest in order, and the first that does not fit goes behind
  *  one control with every reading after it (PI-INTERACTION-233). A reading left
  *  out stays mounted and hidden, so it keeps its node and can be measured. */
-export function HeaderReadings(props: { readonly children: JSX.Element }) {
+export function HeaderReadings(props: { readonly children: JSX.Element; readonly hasLocation?: boolean }) {
   const client = useClient()
   const { rows, statistics, move } = client.header
   const drawn = createMemo(() => rows().chosen.filter(({ parts }) => parts.length > 0))
@@ -58,7 +58,7 @@ export function HeaderReadings(props: { readonly children: JSX.Element }) {
   }
   onMount(() => { if (fit) observe(fit) })
   onCleanup(() => observer?.disconnect())
-  createEffect(on(() => drawn().map(({ id }) => id).join(" "), measure))
+  createEffect(on([() => drawn().map(({ id }) => id).join(" "), () => props.hasLocation], measure))
   createEffect(on(hidden, (left) => client.header.hidden[1](left.map(({ id }) => id))))
 
   const [open, setOpen] = createSignal<Popover>()
@@ -163,7 +163,7 @@ export function HeaderReadings(props: { readonly children: JSX.Element }) {
 
   return (
     <div class="toolbar-fit" ref={(element) => { fit = element }}>
-      <div class="toolbar-name" ref={(element) => { name = element }}>{props.children}</div>
+      <div class="toolbar-name" classList={{ "no-location": props.hasLocation === false }} ref={(element) => { name = element }}>{props.children}</div>
       <div class="toolbar-readings" ref={(element) => { popoverOwner = element }} onKeyDown={(event) => {
         const shown = open()
         if (event.key !== "Escape" || shown === undefined) return

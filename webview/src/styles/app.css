@@ -334,22 +334,38 @@
 }
 /* A narrow pane has no room beside the title, so the location goes under it. */
 @container pane (max-width: 40rem) {
-  /* On the narrowest pane, New session goes out of sight before it covers a control. */
-  .toolbar-name { overflow-x: clip; overflow-clip-margin: var(--fw-s1); }
-  .toolbar-name > .toolbar-sessions {
+  /* The first row spans the readings. The second gives the location the
+     space left by the readings and keeps New session beside both rows. */
+  .toolbar-fit {
     display: grid;
-    grid-template-columns: auto minmax(0, 1fr) auto;
-    gap: 0 var(--fw-s1);
+    grid-template-columns: auto minmax(0, 1fr) auto auto auto;
+    grid-template-rows: auto var(--toolbar-control-height);
+  }
+  .toolbar-name.no-location { --name-title: 0px; }
+  .toolbar-name, .toolbar-name > .toolbar-heading { display: contents; }
+  .toolbar-name > .toolbar-title { display: contents; }
+  .toolbar-name > .toolbar-title > .toolbar-title-text { grid-area: 1 / 2 / 2 / 5; padding-left: var(--fw-s2); }
+  .toolbar-name > .toolbar-title > .toolbar-location { grid-area: 2 / 1 / 3 / 3; }
+  .toolbar-heading > .toolbar-title { grid-area: 1 / 1 / 2 / 5; }
+  .toolbar-heading > .toolbar-subtitle { grid-area: 2 / 1 / 3 / 3; gap: var(--fw-s1); }
+  .toolbar-readings { grid-area: 2 / 3 / 3 / 5; }
+  .toolbar-name > .ghost { grid-area: 1 / 5 / 3; }
+  .toolbar-name > .toolbar-sessions {
+    grid-area: 1 / 1 / 3 / 5;
+    display: grid;
+    grid-template-columns: subgrid;
+    grid-template-rows: subgrid;
     height: auto;
+    align-self: stretch;
+    gap: 0 var(--fw-s1);
     padding: 0 var(--fw-s1);
     line-height: var(--fw-leading-tight);
     overflow: hidden;
   }
-  .toolbar-name > .toolbar-sessions > .toolbar-location { grid-area: 2 / 1 / auto / span 2; min-height: 1lh; }
-  .toolbar-name > .toolbar-sessions > .icon { grid-area: 1 / 3 / span 2; }
-  /* The project's name gives way first, and keeps enough to know it by. */
-  .toolbar-location-name { flex-shrink: 999; min-width: 2.5em; }
-  .toolbar-location-branch { flex-shrink: 1; min-width: 0; }
+  .toolbar-sessions > .toolbar-title { grid-area: 1 / 2 / 2 / 4; }
+  .toolbar-sessions > .toolbar-location { grid-area: 2 / 1 / 3 / 3; }
+  .toolbar-sessions > .icon { grid-area: 1 / 4; }
+  .toolbar-location-branch { flex-shrink: 999; min-width: min(35%, var(--fw-s6)); }
 }
 
 /* The phone's chat header: the chevron back to the list, then the chat's

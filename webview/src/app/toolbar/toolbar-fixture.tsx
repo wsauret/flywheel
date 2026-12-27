@@ -152,6 +152,7 @@ export function mountToolbarBudget(layout: "wide" | "folded" | "phone" | "narrow
       },
       needs: () => withClass(root, "toolbar-needs"),
       setLocation(executionCwd: string | undefined, git: ClientViewState["git"]) { setCurrent((value) => ({ ...value, executionCwd, git })) },
+      titleText: () => withClass(root, "toolbar-title-text"),
       location: () => withClass(root, layout === "phone" ? "toolbar-subtitle" : "toolbar-location"),
       locationText: () => {
         const location = withClass(root, layout === "phone" ? "toolbar-subtitle" : "toolbar-location")

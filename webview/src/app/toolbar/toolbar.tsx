@@ -33,7 +33,7 @@ export function Toolbar(props: { readonly wide: boolean; readonly nested?: boole
     <>
       <Show when={location().project}>{(project) => <span class="toolbar-location-name">{project()}</span>}</Show>
       <Show when={location().worktree}>{(worktree) => <><Show when={location().project}><span aria-hidden="true"> · </span></Show><span class="toolbar-location-name">{worktree()}</span></>}</Show>
-      <Show when={location().branch}>{(branch) => <><Show when={location().project || location().worktree}><span aria-hidden="true"> · </span></Show><span class="toolbar-location-branch"><Icon path={ICONS.branch} /><span class="visually-hidden">branch </span> {branch()}</span></>}</Show>
+      <Show when={location().branch}>{(branch) => <><Show when={location().project || location().worktree}><span aria-hidden="true"> · </span></Show><span class="toolbar-location-branch" title={branch()}><Icon path={ICONS.branch} /><span class="visually-hidden">branch </span> {branch()}</span></>}</Show>
     </>
   )
   // A child still opening knows its parent from the tap, so Back shows at once.
@@ -53,7 +53,7 @@ export function Toolbar(props: { readonly wide: boolean; readonly nested?: boole
   // The same three states the session rows show, for the chat in view.
   const dot = () => <span class="session-dot" classList={{ open: current()?.active === true, live: current()?.working === true, waiting: current()?.awaitingAnswer === true }} />
   const heading = () => (
-    <span class="toolbar-title-text">
+    <span class="toolbar-title-text" title={title()}>
       {title()}
     </span>
   )
@@ -104,7 +104,7 @@ export function Toolbar(props: { readonly wide: boolean; readonly nested?: boole
           </button>
         )}
       </Show>
-      <HeaderReadings><Show
+      <HeaderReadings hasLocation={!!(location().project || location().worktree || location().branch)}><Show
         when={!props.wide}
         fallback={
           <span class="toolbar-title" aria-busy={acting()}>

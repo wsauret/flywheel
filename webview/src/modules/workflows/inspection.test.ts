@@ -55,9 +55,9 @@ test("a workflow card draws its phases with their chits, the agents of a running
   assert.match(html, /class="workflow-card +opens *"/)
   assert.match(html, /class="workflow-card-id">reviews</)
   // One chit for each unit up to the slots, then the slots in proportion:
-  // the plan bar holds 21 of 40 on a desktop and 20 on a phone, reviews 12
-  // and 8, and gates 2 and 2. The one failed reviewer keeps a red chit.
-  assert.equal(html.match(/class="workflow-chit /g)?.length, 21 + 20 + 12 + 8 + 2 + 2)
+  // the plan bar holds 21 of 40 on a desktop and 20 on a phone. Only the
+  // desktop repeats chits for reviews and gates. The failed reviewer keeps a red chit.
+  assert.equal(html.match(/class="workflow-chit /g)?.length, 21 + 20 + 12 + 2)
   assert.match(html, /workflow-chit tone-failed/)
   // A running phase shows its agents as a tree: the failed one first, then
   // the running one, then one counted line for the rest by state.
@@ -65,6 +65,7 @@ test("a workflow card draws its phases with their chits, the agents of a running
   const mounted = mountWorkflowTree(workflowCard)
   try {
     assert.match(mounted.text(), /db\.ts.*Type check failed: db\.ts:42 expects a Pool.*config\.ts.*\+12 more · 2 done · 10 running/)
+    assert.match(mounted.text(), /12 more: 2 done, 10 running/)
     assert.ok(mounted.elements().some(node => String(node.properties.class).startsWith("workflow-card-agent state-failed")))
     assert.ok(mounted.elements().some(node => String(node.properties.class).startsWith("workflow-card-agent state-running")))
   } finally { mounted.dispose() }

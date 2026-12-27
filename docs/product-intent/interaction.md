@@ -592,7 +592,7 @@ In the terminal, Escape in a workflow's views goes back one level and never inte
 
 ## PI-INTERACTION-051: A workflow shows its whole plan on its card
 
-In the terminal and on the web client, the parent session shows every workflow it launched as a card in its transcript. A workflow has no transcript of its own, so its card alone shows its plan and progress. Each agent opens in an agent view. Opening the card from its header, the background list, or a link shows it full-size, with no composer. On a phone, the full-size card is the workflow's screen. The card's height is final from its first frame. Only run progress and the person's choices change it; width does not.
+In the terminal and on the web client, the parent session shows every workflow it launched as a card in its transcript. A workflow has no transcript of its own, so its card alone shows its plan and progress. Each agent opens in an agent view. Opening the card from its header, the background list, or a link shows it full-size, with no composer. On a phone, the full-size card is the workflow's screen. The card's height is final from its first frame. Only run progress, the person's choices, and a change of the pane's width change it.
 
 ## PI-INTERACTION-161: A workflow card names each phase and round of its plan
 
@@ -617,6 +617,10 @@ A workflow or subagent line shows the newest visible call with the same tool lab
 ## PI-INTERACTION-166: The inline workflow card stays compact
 
 The inline card opens with the plan bar and caps how many phase and agent lines it shows, folding finished and later phases into counting lines. It shows failed agents first, then interrupted ones, then the longest running, and counts the rest by state on one line. Selecting a phase expands or folds its agents until the person changes that choice, and selecting a counting line lists every agent of that phase in place.
+
+## PI-INTERACTION-266: A workflow card keeps its names whole on a phone
+
+On a phone, a workflow card gives each phase and agent name its own row with the time, and the model in the space between. When space is short, the model is cut first and the name last. One line below says what the agent or phase does or did, and is cut when it does not fit. Phases of the inline card that have not started share one line that names them in order. Indentation, not rails, shows which agents belong to a phase.
 
 ## PI-INTERACTION-167: The full-size workflow card shows every agent
 

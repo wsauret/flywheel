@@ -488,6 +488,9 @@ test("a live workflow card keeps its plan bar, phase rows, and cells while the r
     assert.ok(bar)
     const rows = withClass("workflow-card-phase")
     assert.equal(rows.length, 6)
+    const [next] = withClass("workflow-card-next")
+    assert.ok(next)
+    assert.equal(textContent(next), "○Next: scout, probe, check, review, gates, report")
     const cells = rows.map(row => [...row.children])
     const steady = (step: string) => {
       assert.deepEqual(withClass("workflow-card-bar"), [bar], `${step}: the plan bar stays one mounted line`)
@@ -496,6 +499,8 @@ test("a live workflow card keeps its plan bar, phase rows, and cells while the r
     }
     publish?.({ detail: undefined, view: fanoutView(run.scout), live: [] })
     steady("the first agent starts")
+    assert.equal(withClass("workflow-card-next")[0], next)
+    assert.equal(textContent(next), "○Next: probe, check, review, gates, report")
     publish?.(scoutCall(1, "Read", "a.ts"))
     steady("its first call appears")
     const [tool] = withClass("workflow-card-tool")
@@ -510,7 +515,19 @@ test("a live workflow card keeps its plan bar, phase rows, and cells while the r
     assert.ok(agents.length > 0)
     publish?.({ detail: undefined, view: fanoutView(run.reviews), live: [] })
     steady("the next list runs")
+    assert.equal(textContent(next), "○Next: gates, report")
+    const result = withClass("workflow-card-detail").find(node => textContent(node) === "3 results")
+    assert.ok(result)
+    assert.ok(withClass("wide-only").includes(result), "the phone does not repeat the completed count")
     publish?.({ detail: undefined, view: fanoutView(run.reviewsFailing), live: [] })
     steady("an agent fails")
+    publish?.({ detail: undefined, view: fanoutView({ ...run.scout, lanes: [], report: { disposition: "skipped" } }), live: [] })
+    assert.equal(textContent(next), "○Next: review, gates", "empty lists and skipped phases have their own result")
+    const long = fanoutView(run.scout)
+    const later = ["build", "publish", "verify", "cleanup"].map((id) => ({
+      id, kind: "phase" as const, form: "single" as const, phaseId: id, label: id, parentId: null, disposition: id === "cleanup" ? "conditional" as const : "pending" as const,
+    }))
+    publish?.({ detail: undefined, view: { ...long, tree: { nodes: [...long.tree.nodes, ...later] } }, live: [] })
+    assert.equal(textContent(next), "○Next: probe, check, review, gates, report, build, publish, verify, cleanup")
   } finally { mounted.dispose() }
 })

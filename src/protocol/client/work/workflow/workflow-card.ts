@@ -528,7 +528,7 @@ export type WorkflowCardLine =
     readonly seat?: WorkflowAgentSeat
     readonly model?: string
   }
-  | { readonly kind: "counted"; readonly phaseKey: string; readonly text: string; /** Whether a selection lists every agent. */ readonly expands: boolean }
+  | { readonly kind: "counted"; readonly phaseKey: string; readonly text: string; readonly short: string; /** Whether a selection lists every agent. */ readonly expands: boolean }
   | ({ readonly kind: "bar" } & WorkflowCardBar)
 
 /** The states of a counted line in the order it names them, each with its
@@ -537,7 +537,7 @@ const COUNTED_WORDS = [["done", "done"], ["running", "running"], ["parked", "int
 
 /** The counted line of a phase, such as `+24 more · 18 done · 2 running ·
  *  4 to start`, with each hidden agent in the state its line would show. */
-function countedText(more: NonNullable<CardPhase["agentsMore"]>, status: CardStatus): string {
+function countedText(more: NonNullable<CardPhase["agentsMore"]>, status: CardStatus) {
   const shown = new Map<WorkflowAgentState, number>()
   for (const [state] of COUNTED_WORDS) {
     const display = workflowCardDisplayState(state, status)
@@ -548,7 +548,10 @@ function countedText(more: NonNullable<CardPhase["agentsMore"]>, status: CardSta
     const count = shown.get(state) ?? 0
     return count > 0 ? [`${count} ${word}`] : []
   })
-  return [`+${more.count} more`, ...parts].join(" · ")
+  return {
+    text: [`+${more.count} more`, ...parts].join(" · "),
+    short: `${more.count} more: ${parts.join(", ")}`,
+  }
 }
 
 /** Stored cards and live cards keep the original handoff. Only the compact line needs plain text. */
@@ -675,7 +678,7 @@ export function workflowCardLines(card: WorkflowCard, input: {
         ...(ownModel === undefined ? {} : { model: ownModel }),
       })
     }
-    if (phase.agentsMore !== undefined) lines.push({ kind: "counted", phaseKey: phase.key, text: countedText(phase.agentsMore, input.status), expands: copy === undefined })
+    if (phase.agentsMore !== undefined) lines.push({ kind: "counted", phaseKey: phase.key, ...countedText(phase.agentsMore, input.status), expands: copy === undefined })
   }
   if (card.after > 0) lines.push({ kind: "fold", text: `○ ${card.after} more`, tone: "muted" })
   lines.push({ kind: "bar", ...workflowCardBar(card, input.status) })
