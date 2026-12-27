@@ -12,7 +12,7 @@ import type { AgentOptions } from "../../../../../src/orchestration/agent-runtim
 import { createRuntimeConfigOwner } from "../../../../../src/orchestration/config/runtime-config-owner.js"
 import { composeFirstPartyModules } from "../../../../../src/orchestration/module-contract/module-composition.js"
 import { executionEnvironmentsFromComposition } from "../../../../../src/orchestration/module-contract/module-execution-environments.js"
-import { changeCloudAgentsProject, type CloudAgentsProject } from "../../../../../src/orchestration/modules/cloud-agents/config.js"
+import { changeCloudAgentsProject, editCloudAgents, type CloudAgentsProject } from "../../../../../src/orchestration/modules/cloud-agents/config.js"
 import { createImageStore } from "../../../../../src/orchestration/modules/cloud-agents/image/image-store.js"
 import { createBackgroundWorkRegistry } from "../../../../../src/orchestration/session/control/background-work/background-work.js"
 import { checkpointTestPersistences } from "../../../../helpers/checkpoint-store.js"
@@ -64,6 +64,11 @@ async function servedProject(cleanup: AsyncDisposableStack) {
     accountFile: join(userDataRoot, "cloud-agents", `${serveLaneFor(process.execPath)}.json`),
     enable: (on: boolean) => { modules = composeFirstPartyModules(undefined, on ? [] : ["cloud-agents"]) },
     choose: (agents: CloudAgentsProject["agents"]) => changeCloudAgentsProject(config, projectRoot, () => ({ ...PLACE, profile: "work", agents, environment_files: [] })),
+    enroll: () => editCloudAgents(config, projectRoot, () => ({
+      automatic: { ...PLACE, profile: "work" },
+      project: { ...PLACE, profile: "work", agents: "default", environment_files: [] },
+    })),
+    disableGlobal: () => editCloudAgents(config, undefined, () => ({ automatic: null })),
     build: () => images.update(IMAGE, () => ({ projectRoot, active: { version: "1.0", builtAt: 1, inputs: { setupScript: "", dependencyFiles: "", recipe: "1", commit: "a", head: "a" } } })),
     chat: () => runner({ kind: "interactive-chat" }),
     subagent: () => runner({ kind: "subagent", renderAs: "subagent", parentToolUseId: "call" }),
@@ -99,7 +104,7 @@ describe("cloud agent guidance in a chat's requests", () => {
     }
 
     // Set up, but no machine can start before the first image is there.
-    await project.choose("cloud-machines")
+    await project.enroll()
     expect(await nextStatements()).toEqual([])
     await project.build()
     const [stated, ...others] = await nextStatements()
@@ -107,7 +112,7 @@ describe("cloud agent guidance in a chat's requests", () => {
     for (const form of ["`subagent` tool", "`agent()` in a script", "workflow file"]) expect(stated).toContain(form)
     expect(await nextStatements()).toEqual([])
 
-    await project.choose("this-computer")
+    await project.disableGlobal()
     expect(await nextStatements()).toEqual([expect.stringContaining(WITHDRAWN)])
     expect(await nextStatements()).toEqual([])
     await project.choose("cloud-machines")

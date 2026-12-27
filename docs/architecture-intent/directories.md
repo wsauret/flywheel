@@ -174,5 +174,5 @@ Flywheel never pushes a commit, branch, or ref that it made to move an agent's w
 
 ## ARCH-DIRECTORIES-031: The choice of a cloud account is account authority
 
-The cloud account, its region, and the place where a project's agents run live in the person's account configuration, keyed by the project root. Project content never sets them, and a copied project does not carry them.
+The account configuration on this computer holds the confirmed global AWS destination and the choices for each canonical project root. Only the person chooses a destination. A project that follows the global setting uses its original account and region while they match the active default. Project content never sets these choices, and copying a project never copies an exception or permission to send an environment file.
 Because: A cloned repository must not choose the account that pays for its agents or receives its files.

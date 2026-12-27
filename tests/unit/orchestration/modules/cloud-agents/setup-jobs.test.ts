@@ -45,6 +45,100 @@ async function project({ script, write }: { readonly script?: string; readonly w
   return { ...made, files, asked, watch, ended, builds }
 }
 
+const DEFAULT = { confirmedAccount: ACCOUNT, region: CHOICE.region, enabled: true }
+const OTHER = "/work/other"
+
+describe("setup when an interactive client opens a project", () => {
+  test("an unsupported project is not enrolled or packed", async () => {
+    const { control, packed } = await computer({ prepareImage: async () => ({ kind: "refused", reason: "No Git history." }) })
+    await setUp(control)
+    await control.setAutomatic(PROJECT, DEFAULT)
+    control.openProject(OTHER)
+    while (control.view(OTHER).setup?.state === "preparing") await Bun.sleep(0)
+    expect(control.view(OTHER).project).toBeNull()
+    expect(control.view(OTHER).setup).toBeUndefined()
+    expect(packed).toEqual([])
+  })
+
+  test.each(["local", "off"] as const)("%s cancels the model, and restoring the default starts the current project", async (choice) => {
+    const signals: AbortSignal[] = []
+    const { control, files, aws, packed } = await project({ write: async (_root, _request, signal) => {
+      signals.push(signal)
+      await new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }))
+      return { kind: "written" }
+    } })
+    await setUp(control)
+    await control.setAutomatic(PROJECT, DEFAULT)
+    control.openProject(OTHER)
+    while (!signals.length) await Bun.sleep(0)
+    if (choice === "local") await control.place(OTHER, "this-computer")
+    else await control.setAutomatic(PROJECT, { ...DEFAULT, enabled: false })
+    expect(signals[0]?.aborted).toBe(true)
+    control.openProject(OTHER)
+    expect(control.view(OTHER).setup).toBeUndefined()
+    expect(packed).toEqual([])
+    files.script = "saved by hand"
+    if (choice === "local") await control.place(OTHER, "default")
+    else await control.setAutomatic(OTHER, DEFAULT)
+    await endBuild(aws, "SUCCESSFUL")
+    while (control.view(OTHER).setup !== undefined) await Bun.sleep(0)
+    expect(control.view(OTHER).image?.state).toBe("ready")
+    expect(packed).toEqual([[]])
+  })
+
+  test("turning off the default while packing prevents the upload but still allows a manual build", async () => {
+    const release = Promise.withResolvers<void>()
+    const { control, aws, packed } = await computer({ prepareImage: async (...args) => {
+      const files = await prepared(...args)
+      if (files.kind === "refused") return files
+      return { ...files, async archive() { await release.promise; return await files.archive() } }
+    } })
+    await setUp(control)
+    await control.setAutomatic(PROJECT, DEFAULT)
+    control.openProject(OTHER)
+    try {
+      while (!packed.length) await Bun.sleep(0)
+      expect(await control.setAutomatic(PROJECT, { ...DEFAULT, enabled: false })).toEqual({ ok: true })
+    } finally { release.resolve() }
+    while (control.builds(OTHER)) await Bun.sleep(0)
+    expect(aws.calls.some(({ action }) => action === "s3:PutObject")).toBe(false)
+    expect(control.build(OTHER, ACCOUNT)).toEqual({ ok: true })
+    await endBuild(aws, "SUCCESSFUL")
+    while (control.builds(OTHER)) await Bun.sleep(0)
+    expect(control.view(OTHER).image?.state).toBe("ready")
+  })
+
+  test("a restart checks consent again before it asks for a script", async () => {
+    const { control, service, account, start, asked, packed } = await project({ write: (_root, _request, signal) => new Promise((_resolve, reject) => {
+      signal.addEventListener("abort", () => reject(signal.reason), { once: true })
+    }) })
+    await setUp(control)
+    await control.setAutomatic(PROJECT, DEFAULT)
+    control.openProject(OTHER)
+    while (!asked.length) await Bun.sleep(0)
+    await control.dispose()
+    await service.placeAgents(OTHER, "this-computer")
+    await account.dispose()
+    const next = start().control
+    while (next.view(OTHER).setup?.state === "preparing") await Bun.sleep(0)
+    expect(next.view(OTHER).setup).toBeUndefined()
+    expect([asked.length, packed]).toEqual([1, []])
+  })
+
+  test("opening after a failed model request never retries it, including after restart", async () => {
+    const { control, account, start, asked } = await project({ write: async () => ({ kind: "blocked", reason: "No model." }) })
+    await setUp(control)
+    await control.setAutomatic(PROJECT, DEFAULT)
+    control.openProject(OTHER)
+    while (control.view(OTHER).setup?.state === "preparing") await Bun.sleep(0)
+    await account.dispose()
+    const next = start().control
+    next.openProject(OTHER)
+    expect(next.view(OTHER).setup).toMatchObject({ state: "failed", problem: { message: "No model." } })
+    expect(asked).toHaveLength(1)
+  })
+})
+
 describe("the unattended setup", () => {
   test("builds the script that is there at once, with only the files that the person chose, and asks no model", async () => {
     const { aws, control, service, packed, asked, watch, ended } = await project({ script: "own" })
@@ -272,7 +366,7 @@ describe("the unattended setup", () => {
   test("an exit of Flywheel while it sets up the AWS account leaves the confirmed setup, which goes on", async () => {
     const { aws, account, control, packed, start, ended } = await project({ script: "own" })
     aws.sessions.refusals = Number.POSITIVE_INFINITY
-    control.startSetup(PROJECT, { ...CONFIRMED, environmentFiles: [".env"] })
+    control.startSetup(PROJECT, { ...CONFIRMED, automatic: true, environmentFiles: [".env"] })
     while (aws.roles.size === 0) await Bun.sleep(0)
     await account.dispose()
     expect(control.view(PROJECT).project).toBeNull()
@@ -281,7 +375,7 @@ describe("the unattended setup", () => {
     expect(next.view(PROJECT).work?.kind).toBe("setup")
     await endBuild(aws, "SUCCESSFUL")
     await ended(next)
-    expect(next.view(PROJECT)).toMatchObject({ project: { environmentFiles: [".env"] }, image: { state: "ready" } })
+    expect(next.view(PROJECT)).toMatchObject({ automatic: { ...CHOICE, account: ACCOUNT }, project: { environmentFiles: [".env"] }, image: { state: "ready" } })
     expect(packed).toEqual([[".env"]])
   })
 
@@ -292,7 +386,13 @@ describe("the unattended setup", () => {
     const before = control.view(PROJECT).ended
     await account.dispose()
     expect(before?.problem).toBeDefined()
-    expect(start().control.view(PROJECT)).toMatchObject({ project: null, work: null, ended: before })
+    const next = start().control
+    next.setUp(OTHER, { ...CHOICE, confirmedAccount: ACCOUNT })
+    while (next.view(OTHER).work !== null) await Bun.sleep(0)
+    expect(await next.setAutomatic(OTHER, DEFAULT)).toEqual({ ok: true })
+    next.openProject(PROJECT)
+    expect(next.view(PROJECT)).toMatchObject({ project: null, work: null, ended: before })
+    expect(next.view(PROJECT).setup).toBeUndefined()
   })
 
   test.each([

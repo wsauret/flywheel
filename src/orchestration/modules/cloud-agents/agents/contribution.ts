@@ -8,7 +8,7 @@ import { Log } from "../../../../infra/diagnostics/log.js"
 import { ownedCommandRunner } from "../../../../infra/owned-command.js"
 import type { ServeLane } from "../../../../infra/platform/cli-subprocess.js"
 import type { ModuleExecutionEnvironments, ServedProject } from "../../../module-contract/module-execution-environments.js"
-import { cloudAgentsProjects } from "../config.js"
+import { cloudAgentsProject } from "../config.js"
 import { createImageStore } from "../image/image-store.js"
 import { AGENT_IN_FLIGHT_KIND } from "./life/agent-state.js"
 import { HOLD_IN_FLIGHT_KIND } from "./life/machine-holds.js"
@@ -43,7 +43,7 @@ export function createCloudEnvironments(lane: ServeLane, ports: ProjectAgentsPor
     placesOnMachines(projectRoot) {
       const project = projects.get(projectRoot)
       if (!project) return false
-      const choice = cloudAgentsProjects(project.served.config).get(projectRoot)
+      const choice = cloudAgentsProject(project.served.config, projectRoot)
       try {
         return choice?.agents === "cloud-machines" && project.hasImage(choice)
       } catch (error) {
@@ -56,7 +56,7 @@ export function createCloudEnvironments(lane: ServeLane, ports: ProjectAgentsPor
       const project = projects.get(launch.projectRoot)
       if (!project) return undefined
       const { config, projectionReader: reader, eventWriter: writer } = project.served
-      const place = await placeAgent({ launch, project: cloudAgentsProjects(config).get(launch.projectRoot), hasImage: project.hasImage, workTreeOf: project.workTreeOf, reader, writer })
+      const place = await placeAgent({ launch, project: cloudAgentsProject(config, launch.projectRoot), hasImage: project.hasImage, workTreeOf: project.workTreeOf, reader, writer })
       return place && await (await agentsOf(project)).open(launch, place)
     },
     serve(served) {
@@ -73,7 +73,7 @@ export function createCloudEnvironments(lane: ServeLane, ports: ProjectAgentsPor
         },
       }
       projects.set(projectRoot, project)
-      const isUsed = async (): Promise<boolean> => cloudAgentsProjects(config).has(projectRoot)
+      const isUsed = async (): Promise<boolean> => cloudAgentsProject(config, projectRoot) !== undefined
         || (await Promise.all([HOLD_IN_FLIGHT_KIND, AGENT_IN_FLIGHT_KIND].map((kind) => projectionReader.sessionsWithInFlight(kind)))).some((sessions) => sessions.length > 0)
       void isUsed().then(async (used) => { if (used) await agentsOf(project) }).catch((error: unknown) => { log.warn("the cloud machines of the project could not be looked up", { error: errorMessage(error) }) })
       return {

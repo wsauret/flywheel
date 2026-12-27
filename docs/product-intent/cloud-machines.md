@@ -4,11 +4,11 @@ This document states the current intended experience for the setup, placement, f
 
 ## PI-CLOUD-001: One question sets up an AWS account
 
-A person sets up cloud machines once for each AWS account and region by choosing an AWS profile and a region. Before Flywheel creates anything, it shows the account number, the objects that it will create, and the price of a machine hour, and asks once. The same question covers the image of the project (PI-CLOUD-024). When the profile lacks the rights to create them, Flywheel creates nothing and shows the policy that an administrator can grant. The person needs an AWS sign-in only for this setup and for removal.
+Choose an AWS profile and region once. Flywheel shows the account number, resources, hourly price, and scope before creating anything. Global is selected initially. Project covers only this project. One confirmation covers account and image setup. Until the person confirms Global, no other project is enrolled. If permissions are missing, Flywheel creates nothing and shows the required policy. Only account setup and removal need AWS sign-in.
 
 ## PI-CLOUD-002: Each project gets one machine image
 
-A person sets up each project once. Unrelated projects share a prebuilt public Flywheel base that contains no project files. Flywheel builds a private image from the project's current files without a login to its Git host. A setup script installs what the project needs during the build, even when the script is untracked. When a project has none, a model writes one, and the person sees it as an ordinary uncommitted change. Setup refuses a project without Git history or with submodules and says why.
+Global prepares new and existing projects as the person opens them, never by scanning history. Explicit project choices take precedence. Projects share a public Flywheel base with no project files. Flywheel builds a private image from current files without a Git host login. The build runs the project's setup script, tracked or not. A model writes a missing script as an uncommitted change. Setup refuses projects without Git history or with submodules and explains why.
 
 ## PI-CLOUD-003: An outdated image is rebuilt in the background
 
@@ -16,7 +16,7 @@ Flywheel rebuilds the image automatically only when the project's setup script, 
 
 ## PI-CLOUD-004: One project setting says where agents run
 
-One setting of each project says whether its subagents and workflow agents run on cloud machines or on the project's computer. Cloud machines are the choice once the project's setup is done, until the person changes it. A change applies to agents that start later. The person's own session, and every agent of a headless run, always runs on the project's computer.
+Agents start on this computer without waiting for the first image. Once it is ready, eligible new agents run in the cloud. A project can follow the global setting or use an explicit choice of cloud machines or this computer. Turning off Global leaves explicit choices in place and returns projects that follow it to this computer. It does not delete their images. A change applies to agents that start later. The person's own session, and every agent of a headless run, always runs on the project's computer.
 
 ## PI-CLOUD-005: Some agents always run on the project's computer
 
@@ -96,7 +96,7 @@ A cloud machine holds no model login, no AWS credential, and no login to the pro
 
 ## PI-CLOUD-024: One confirmation runs the whole setup in the background
 
-Before the one confirmation, a person sees the AWS account, the price, what goes there, and that a model can write or correct the setup script. Untracked environment files stay here unless the person chooses them. Setup then finishes without a session, even after every client closes or Flywheel restarts. A script that is there is built directly. After a failed build, a model corrects the script from the log, with four builds at most. Every client shows the same progress in the Cloud agents surface alone. A setup that stops shows its cause, the log, and a retry.
+Confirmation shows the AWS account, cost, uploads, and model edits to the setup script. Global extends these permissions to other projects the person opens. Untracked environment files need separate permission per project. Setup runs without a chat and continues after clients close or Flywheel restarts. It builds an existing script directly. A model corrects build failures from the log, with four builds at most. Only the Cloud agents panel shows progress, failure details, logs, and retry.
 
 ## PI-CLOUD-025: The model of a setup changes only the setup script
 

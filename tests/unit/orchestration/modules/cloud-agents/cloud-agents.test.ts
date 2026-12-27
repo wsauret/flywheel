@@ -416,6 +416,41 @@ describe("the project's service", () => {
     return { made, published, notices, reads, change(next: CloudAgentsView, kind: "state" | "machines" = "state") { view = next; for (const listener of listeners) listener(kind) } }
   }
 
+  test("two clients opening one project share one setup, without a sign-in or another project's environment files", async () => {
+    const other = "/work/other"
+    const reads: string[] = []
+    const { aws, control, packed } = await computer({ prepareImage: async (...args) => {
+      reads.push(args[0])
+      return await prepared(...args)
+    } })
+    const routes = (projectRoot: string) => {
+      const modules = composeModuleServices([["cloud-agents", { projectRoot, control: () => control }]])
+      const made = composeAccountModuleProtocolRuntimes([cloudAgentsModule], { modules, publish: () => undefined, snapshotPosition: () => 0 }, () => ["cloud-agents"])
+      running.push(made)
+      return made
+    }
+    await setUp(control)
+    await control.allowFile(PROJECT, ".env", true)
+    const opened = routes(other)
+    await opened.mutate({ type: "cloud_agents.open_project" })
+    expect(control.view(other).setup).toBeUndefined()
+    expect(await routes(PROJECT).mutate({ type: "cloud_agents.automatic", enabled: true, confirmedAccount: ACCOUNT, region: REGION })).toEqual({ ok: true })
+    const before = aws.calls.length
+    for (const id of [1, 2]) expect(await opened.mutate({ type: "cloud_agents.open_project" }, new Rpc.ServerClient(id))).toEqual({ ok: true })
+    await endBuild(aws, "SUCCESSFUL")
+    while (control.view(other).setup !== undefined) await Bun.sleep(0)
+    expect(control.view(other)).toMatchObject({
+      automatic: { ...CHOICE, account: ACCOUNT },
+      project: { ...CHOICE, agents: "cloud-machines", inherited: true, environmentFiles: [] },
+      image: { state: "ready" },
+    })
+    expect(control.view(PROJECT).project?.environmentFiles).toEqual([".env"])
+    await opened.mutate({ type: "cloud_agents.open_project" })
+    expect(control.view(other).setup).toBeUndefined()
+    expect(aws.calls.slice(before).some(({ keyId }) => keyId === "AKIDPERSON")).toBe(false)
+    expect([reads, packed]).toEqual([[other], [[]]])
+  })
+
   test("sends the machines only while a client watches, also when its connection ends without a word", async () => {
     const { made, published, change } = service(runningView)
     const routes = composeAccountModuleProtocolRuntimes([cloudAgentsModule], { modules: composeModuleServices([["cloud-agents", made]]), publish: () => undefined, snapshotPosition: () => 0 }, () => ["cloud-agents"])

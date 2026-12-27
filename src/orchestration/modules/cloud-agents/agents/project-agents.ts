@@ -21,7 +21,7 @@ import { createCloudIdentityCredentials } from "../aws/identity/identity-credent
 import { createCloudIdentityStore, type CloudPlace } from "../aws/identity/identity-store.js"
 import { sweepMachines } from "../aws/machines.js"
 import { shareFile } from "../aws/shared-file.js"
-import { cloudAgentsProjects } from "../config.js"
+import { cloudAgentsProject } from "../config.js"
 import { toolHostBundle, type ToolHostBundle } from "../connection/tool-host-bundle.js"
 import { recipeOf } from "../image/image-archive.js"
 import { createImageStore } from "../image/image-store.js"
@@ -114,7 +114,7 @@ export function createProjectAgents(served: ServedProject, lane: ServeLane, { aw
     },
   }
   const states = createAgentStates({ owner, reader, writer: eventWriter })
-  const environmentFiles = (): readonly string[] => cloudAgentsProjects(served.config).get(projectRoot)?.environment_files ?? []
+  const environmentFiles = (): readonly string[] => cloudAgentsProject(served.config, projectRoot)?.environment_files ?? []
   const landings = createWorkLandings({ stateRoot: join(agentWorkRoot(projectRoot), "git"), run, allowsEnvironmentFile: (path) => environmentFiles().includes(path) })
   const ends = createMachineEnds({ awsOf: ({ imageArn }) => awsOf(placeOf(imageArn)), holds, signal, sleep })
   const share: MachineProject["share"] = async ({ arn }, file) => {

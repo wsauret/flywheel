@@ -59,7 +59,8 @@ export function cloudComputers() {
   /** One computer with a project that has a setup script and one environment file. */
   async function computer(options: ComputerOptions = {}) {
     const aws = fakeAws()
-    const config = await createRuntimeConfigOwner({ userDataRoot: temporary("cloud-agents-"), watch: false })
+    const root = temporary("cloud-agents-")
+    const config = await createRuntimeConfigOwner({ userDataRoot: root, watch: false })
     running.push(config)
     const cli: AwsCli = options.cli ?? {
       run: async () => { throw new Error("the AWS CLI does not run") },
@@ -70,8 +71,8 @@ export function cloudComputers() {
     }
     const userDataRoot = temporary("cloud-agents-data-")
     const packed: (readonly string[])[] = []
-    const prepareImage: PrepareImage = async (root, allowed, signal) => {
-      const read = await (options.prepareImage ?? prepared)(root, allowed, signal)
+    const prepareImage: PrepareImage = async (projectRoot, allowed, signal) => {
+      const read = await (options.prepareImage ?? prepared)(projectRoot, allowed, signal)
       return read.kind === "refused" ? read : { ...read, [Symbol.asyncDispose]: () => read[Symbol.asyncDispose](), archive: async () => { packed.push(allowed); return await read.archive() } }
     }
     /** What a control needs beside the account service. */
@@ -90,7 +91,7 @@ export function cloudComputers() {
       running.push(account)
       return { service, control, account }
     }
-    return { aws, packed, ports, start, ...start() }
+    return { aws, root, config, packed, ports, start, ...start() }
   }
   return { computer, running }
 }
