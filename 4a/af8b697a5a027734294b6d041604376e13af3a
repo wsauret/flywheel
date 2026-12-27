@@ -1,0 +1,42 @@
+docs/architecture-intent/protocol.md
+  h_4b47e9e4a8b456 416,418
+docs/product-intent/interaction.md
+  h_4b47e9e4a8b456 919
+src/infra/platform/files/paths.ts
+  h_4b47e9e4a8b456 38-39,167
+src/infra/substrate/projection/projection-fold-cache.ts
+  h_4b47e9e4a8b456 77-78,320,334-341
+src/orchestration/app-service/account/connections/account-feed.ts
+  h_4b47e9e4a8b456 340,437
+src/orchestration/app-service/background/closed-chat-rows.ts
+  h_4b47e9e4a8b456 1-116
+src/orchestration/app-service/background/closed-project-chats.ts
+  h_4b47e9e4a8b456 9,11,13,20,22,24,28-29,40-44,60-68,75-77,103,105,127-131,133,139-141,145-150,162-163,165,167,175-187,192-195,208,213-214,216,219-220,228,230-231,239,242-252,254-262,265-294,301,307-318,387-392,395-397,399-400,402,422,429,491,495
+src/orchestration/app-service/background/runtime-background-worker.ts
+  h_4b47e9e4a8b456 23-26,149-152,159
+src/orchestration/app-service/projections/unread-chats-projection.ts
+  h_4b47e9e4a8b456 103-107,147-152,179-180,191-193,228-229,340-341,344,420-427,440,503,563-566,580
+src/orchestration/app-service/projections/waiting-sessions-projection.ts
+  h_4b47e9e4a8b456 4,28,50-51,77-80,104-107
+src/orchestration/session/agent-input/agent-input-projection.ts
+  h_4b47e9e4a8b456 46-97,135-137,141,153-156,181-197,204,217-218,220,230-245,255,264,274,278,296-297
+src/orchestration/session/metadata/session-metadata-projection.ts
+  h_4b47e9e4a8b456 272-294,337
+tests/unit/orchestration/app-service/background/_closed-project-fixture.ts
+  h_4b47e9e4a8b456 1-91
+tests/unit/orchestration/app-service/background/closed-project-chats-index.test.ts
+  h_4b47e9e4a8b456 1-152
+tests/unit/orchestration/app-service/background/closed-project-chats.test.ts
+  h_4b47e9e4a8b456 16-17,19,109,115-121,358,385,402
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "4aaf8b697a5a027734294b6d041604376e13af3a",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
