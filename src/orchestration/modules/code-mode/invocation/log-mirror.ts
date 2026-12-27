@@ -16,7 +16,7 @@ export interface LatestOutput {
  *  input previews the host's batch reports, on one trailing timer. It also
  *  keeps the guest's retained `text()` items, which it never publishes. It
  *  is the one holder of a script's output, on whatever Workers the script ran. */
-export function createLogMirror(emit: (text: string) => void, limits: CodeModeLimits, restored?: OutputState) {
+export function createLogMirror(emit: ((text: string) => void) | undefined, limits: CodeModeLimits, restored?: OutputState) {
   const consoleLines: string[] = [...restored?.lines ?? []]
   let dropped = restored?.dropped
   const texts: string[] = [...restored?.texts ?? []]
@@ -42,6 +42,7 @@ export function createLogMirror(emit: (text: string) => void, limits: CodeModeLi
     const redacted = redactSecretEntries(current.logs ?? [], current.truncated ? "prefix" : "complete")
     const newest = droppedTail === undefined ? redacted.at(-1) : redactSecretEntries([...consoleLines, droppedTail], "prefix").at(-1)?.split("\n").at(-1)
     if (newest !== undefined) latest = { text: newest.slice(-LATEST_LINE_CHARS), atMs: loggedAtMs }
+    if (!emit) return
     const lines: string[] = []
     let position = 0
     for (const row of nestedRows) {

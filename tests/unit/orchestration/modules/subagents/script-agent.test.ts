@@ -190,11 +190,12 @@ return all.map(({ summary }) => summary)`)
     } finally { await fixture.close() }
   })
 
-  it("shows the start of a call after the console lines before it", async () => {
+  it("keeps the console lines for the agent without streaming the script's call log", async () => {
     const fixture = await open({ answer: () => handoff({ summary: "done" }) })
     try {
-      await fixture.script(`console.log("before"); await agent("look"); console.log("after")`)
-      expect(fixture.outputs.at(-1)).toMatch(/^before\n-> agent \{.*\}\nafter$/)
+      const result = await fixture.script(`console.log("before"); await agent("look"); console.log("after")`)
+      expect(result.content).toContain("before\nafter")
+      expect(fixture.outputs).toEqual([])
     } finally { await fixture.close() }
   })
 
@@ -465,8 +466,6 @@ return [stopped.reason.message, unknown.reason.message]`)
       await fixture.script(`await agent(${JSON.stringify(`${credential} is the key`)}); return 1`)
       const [call] = fixture.harness.store.read({ aggregateId: `session:${fixture.root.sessionId}`, types: ["tool.input.completed"] })
       expect(call?.payload.input).toMatchObject({ description: "[redacted secret] is the key" })
-      expect(fixture.outputs.join("\n")).toContain("[redacted secret] is the key")
-      expect(fixture.outputs.join("\n")).not.toContain("eyJ")
     } finally { await fixture.close() }
   })
 

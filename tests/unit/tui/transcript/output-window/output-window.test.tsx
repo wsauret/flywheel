@@ -278,7 +278,7 @@ describe("OutputWindow", () => {
       status: "completed",
     })
     const { result, setCommand } = await renderWindow(transcriptOf([
-      ranBash("first-process", "bun run first"),
+      ranBash("first-process", "bun run targot"),
       ranBash("target-process", "bun run target"),
     ]), 20, 60)
     const theme = resolveTheme(flywheelTheme, "dark")
@@ -323,20 +323,20 @@ describe("OutputWindow", () => {
       expect(result.captureCharFrame()).toContain("Ran 2 commands ▸")
       expect(result.captureCharFrame()).not.toContain("bun run target")
       await land(1, "target-process")
-      expect(result.captureCharFrame()).toMatch(/Ran[^]*bun run ×2 ▾[^]*bun run first[^]*bun run target/)
+      expect(result.captureCharFrame()).toMatch(/Ran[^]*bun run ×2 ▾[^]*bun run targot[^]*bun run target/)
       expect(background("target")?.equals(theme.backgroundElement)).toBe(true)
-      expect(background("first")?.equals(theme.backgroundElement)).toBe(false)
+      expect(background("targot")?.equals(theme.backgroundElement)).toBe(false)
       expect(heldTimers.size).toBe(1)
 
       // The replacement cancels the first deadline, so passing it keeps the
       // new highlight; only the replacement's own deadline clears it.
       await land(2, "first-process")
-      expect(background("first")?.equals(theme.backgroundElement)).toBe(true)
+      expect(background("targot")?.equals(theme.backgroundElement)).toBe(true)
       expect(background("target")?.equals(theme.backgroundElement)).toBe(false)
       expect(heldTimers.size).toBe(1)
       expireHeldTimers()
       await result.renderOnce()
-      expect(background("first")?.equals(theme.backgroundElement)).toBe(false)
+      expect(background("targot")?.equals(theme.backgroundElement)).toBe(false)
 
       await land(3, "target-process")
       expect(heldTimers.size).toBe(1)

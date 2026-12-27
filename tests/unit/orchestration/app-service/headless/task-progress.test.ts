@@ -20,6 +20,7 @@ describe("createTaskProgressWriter", () => {
       emit("agent.provider_response.started", { sessionId: "session", data: {} })
       emit("tool.input.delta", { sessionId: "session", data: { tool_use_id: "tool-1", partial_json: "secret" } })
       emit("model.content.delta", { sessionId: "session", data: { delta: { type: "text_delta", text: "secret" } } })
+      emit("tool.input.completed", { sessionId: "session", data: { content: [], tool_use: { id: "script", name: "code", input: { input: "throw Error()" } } } })
       emit("tool.input.completed", {
         sessionId: "session",
         data: { content: [], tool_use: { id: "tool-1", name: "bash", input: { secret: "must-not-appear" } } },
@@ -28,6 +29,7 @@ describe("createTaskProgressWriter", () => {
         sessionId: "session",
         data: { tool_use_id: "tool-1", content: [{ type: "text", text: "failed" }], is_error: true },
       })
+      emit("tool.result.recorded", { sessionId: "session", data: { tool_use_id: "script", content: [{ type: "text", text: "failed" }], is_error: true } })
       emit("model.usage.measured", {
         sessionId: "session",
         data: { usage_entry: { attemptId: "00000000-0000-4000-8000-000000000001", occurredAt: "2026-09-02T00:00:00.000Z", profileId: "test", attribution: { kind: "candidate", providerId: "provider" }, spendMode: "direct_api", credentialLineage: "10000000-0000-4000-8000-000000000001", model: "test", tokens: { input: 10, output: 20, cacheRead: 5, cacheWrite: 0, reasoning: 0 }, classification: "real_spend", price: { kind: "priced", estimatedUsd: 0.1, rateCard: {}, provenance: "test" }, currency: "USD", coverage: "complete" }, budget_stream_id: "session" },

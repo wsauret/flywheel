@@ -297,13 +297,13 @@ const BackgroundCommandFields = {
    *  conversion. */
   watch: Schema.optionalKey(Schema.Literal(true)),
   /** Set while a script that crossed a planned replacement waits for the
-   *  command. The command is then a part of the script, and the background
-   *  index lists the script alone (ARCH-TOOLS-080). A record written before
+   *  command. The background list then shows neither the command nor the
+   *  script (ARCH-TOOLS-080). A record written before
    *  scripts crossed one has no key and is listed, so it needs no conversion. */
   awaited: Schema.optionalKey(Schema.Literal(true)),
 };
 
-/** One background command of a session, as the background index lists it:
+/** One background execution of a session, as the registry records it:
  *  `running` from when its registry tracks it, and `settled` with its
  *  outcome once it ends. `stopped` is a person's Stop and `cancelled` an
  *  agent's. A `settledAtMs` equal to `startedAtMs` states that no one saw the

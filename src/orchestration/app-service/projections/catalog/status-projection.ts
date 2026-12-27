@@ -3,6 +3,7 @@ import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
 import { Log } from "../../../../infra/diagnostics/log.js"
 import { recordBackgroundFailure } from "../../../../infra/diagnostics/operation-log.js"
 import type { SessionEntry, SessionStoreReader } from "../../../session-store/types.js"
+import { isBackgroundScript } from "../../../session/control/background-work/background-scripts.js"
 import { entryActivity } from "../../../session-store/activity.js"
 import { createSessionViewProjection } from "./session-view-projection.js"
 import { agentEnvironmentReading, statusCursor, type StatusView } from "../../../../protocol/session/status-protocol-types.js"
@@ -308,12 +309,20 @@ function statusView(sessionId: string, entry: SessionEntry, outputPosition: Stat
   }
 }
 
-/** The status fields that a session's store entry holds as they are. */
+// The store keeps all work for settlement and replacement. Reuse the client list
+// across token updates: statusInputs compares the array by identity.
+const clientCommands = new WeakMap<SessionEntry["activeBackgroundCommands"], StatusView["activeBackgroundCommands"]>()
+
 function entryStatus(entry: SessionEntry): Omit<StatusView, "activity" | "waitingOnBackgroundWork" | "activityStartedAt" | "settledOutputPosition" | "replyWaits" | "processorHeldToolCallIds"> {
+  let commands = clientCommands.get(entry.activeBackgroundCommands)
+  if (!commands) {
+    commands = entry.activeBackgroundCommands.filter(command => !isBackgroundScript(command.id))
+    clientCommands.set(entry.activeBackgroundCommands, commands)
+  }
   return {
     connectionState: entry.connectionState,
     activeSubagentCount: entry.activeSubagents.size,
-    activeBackgroundCommands: entry.activeBackgroundCommands,
+    activeBackgroundCommands: commands,
     activeForegroundBashToolCallIds: entry.activeForegroundBashToolCallIds,
     startedAt: entry.startedAt,
     streamingStartedAt: entry.streamingStartedAt,

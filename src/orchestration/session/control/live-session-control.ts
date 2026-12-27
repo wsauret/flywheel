@@ -25,7 +25,7 @@ interface LiveChildRun {
   /** Waits for this live run's host, or returns nothing if the run ends before assembly. */
   modules(): Promise<ModuleRuntimes | undefined>
   readonly backgroundTasks: BackgroundWorkTracking
-  /** A person's Stop of one background command or script of this run. False
+  /** A person's Stop of one background command of this run. False
    *  when the run holds nothing that it can stop under that call. */
   terminateBackgroundWork(toolUseId: string): boolean
   /** Ends the run as a Stop: a person's Stop settles it as `stopped`, and
@@ -76,7 +76,7 @@ export interface LiveSessionControl {
     readonly interruptedAt?: number | undefined
     releaseForegroundBash(toolUseId: string): boolean
     transferForegroundForReplacement(): Promise<void>
-    /** A person's Stop of one background command or script of this agent.
+    /** A person's Stop of one background command of this agent.
      *  False when the agent holds nothing that it can stop under that call. */
     terminateBackgroundWork(toolUseId: string): boolean
   }

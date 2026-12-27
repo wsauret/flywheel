@@ -394,11 +394,11 @@ describe("resolveTrackedToolResult", () => {
     expect(tool.content).toBe("settled execution tail");
   });
 
-  it("settles a blocked (wait-state) result as a blocked row plus an injected system message with the full text", () => {
+  it("keeps the names of unfinished scripts out of the blocked handoff notice", () => {
     const builder = new StructuredOutputBuilder();
     builder.pushStandaloneToolEntry({ kind: "tool", id: "toolu_handoff", name: "handoff", action: "handoff_write", presentation: { name: "Handoff", detail: "" }, timestamp: Date.now(), status: "pending" });
 
-    const message = "handoff blocked: owned background work is still running or its result has not been incorporated.\nStill running: verifier. End your turn and wait for it or stop it before handoff.";
+    const message = "handoff blocked: owned background work is still running or its result has not been incorporated.\nStill running: const rows = await load(). End your turn and wait for it or stop it before handoff.";
     resolveTrackedToolResult(
       builder,
       { kind: "standalone", toolName: "handoff", streamsInput: false },
@@ -415,10 +415,11 @@ describe("resolveTrackedToolResult", () => {
     const notice = blocks[1];
     if (notice?.kind !== "userMessage") throw new Error("expected injected user message");
     expect(notice.injected).toBe(true);
-    expect(notice.content).toBe(message);
+    expect(notice.content).toBe(tool.statusMessage);
   });
 
-  it.each(["code", "recall"])("preserves %s result content before settling every ordinary terminal outcome", (toolName) => {
+  it("preserves recall result content before settling every ordinary terminal outcome", () => {
+    const toolName = "recall";
     for (const outcome of ["error", "blocked", "interrupted", "cancelled"] as const) {
       const builder = new StructuredOutputBuilder();
       const toolUseId = `toolu_${toolName}_${outcome}`;

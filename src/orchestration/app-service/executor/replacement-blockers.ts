@@ -13,7 +13,7 @@ import type { CommandAdmission } from "../mutations/mutation-admission.js"
 
 /** What a unit of work in a project is doing, which keeps the project open
  *  and may delay a replacement:
- *  - `shell`: a foreground or background shell command is running.
+ *  - `shell`: a shell command or background script is running.
  *  - `turn`: a chat turn is between its start and its next safe point.
  *  - `question`: a question the agent asked has no answer yet.
  *  - `subagent`: a subagent child is running.
@@ -201,7 +201,13 @@ async function storedSessions(deps: ExecutorBlockerDeps, running: readonly { rea
   const statuses = await deps.statuses(chats.map((session) => session.id))
   return {
     labels: new Map(rows.map((session) => [session.id, session.label])),
-    chats: chats.map((session) => ({ sessionId: session.id, sessionTitle: session.label, status: statuses.get(session.id) })),
+    chats: chats.map((session) => {
+      // The published list omits scripts. A resident execution still holds
+      // the project open, including while its turn is interrupted.
+      const resident = residents.get(session.id)
+      const status = sessionReason(resident) === "shell" ? resident : statuses.get(session.id)
+      return { sessionId: session.id, sessionTitle: session.label, status }
+    }),
   }
 }
 

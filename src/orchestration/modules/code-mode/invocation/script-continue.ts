@@ -1,7 +1,7 @@
 import { Option, Schema } from "effect"
 import { Log } from "../../../../infra/diagnostics/log.js"
 import { FileReadLedger } from "../../../agent-runtime/tools/files/file-read-ledger.js"
-import { toolCallIdentity, type ContinuedWork, type DispatchedToolContext, type SavedWork } from "../../../agent-runtime/tools/types.js"
+import type { ContinuedWork, DispatchedToolContext, SavedWork } from "../../../agent-runtime/tools/types.js"
 import { permittedTools, type CodeModeToolSet } from "../descriptors.js"
 import { backgroundEnd } from "./script-call.js"
 import { startScript, type ScriptHost } from "./script-run.js"
@@ -45,7 +45,6 @@ export async function continueScript(work: SavedWork, context: DispatchedToolCon
       createBatch: (options) => context.createNestedToolDispatchBatch({ ...options, own }),
       context: scriptContext,
       confirmStart: true,
-      emitOutput: (text) => context.backgroundTasks?.streamExecutionOutput(toolUseId, text, toolCallIdentity(context)),
       crosses: true,
     }, host)
     void run.started.then(() => {

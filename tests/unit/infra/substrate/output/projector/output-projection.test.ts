@@ -518,8 +518,8 @@ describe("code tool projection", () => {
   it.each([
     ["only a hidden call", ["process"], ["code-1"], []],
     ["a hidden and a visible call", ["process", "bash"], ["code-1", "bash"], ["bash"]],
-    ["no call", [], ["code-1"], ["code-1"]],
-  ] as const)("shows a script that ended after %s, whose inputs streamed, by its visible calls or by its own row", (_calls, calls, blocks, shown) => {
+    ["no call", [], ["code-1"], []],
+  ] as const)("shows a script that ended after %s, whose inputs streamed, by its visible calls only", (_calls, calls, blocks, shown) => {
     const inputs = { process: { action: "list" }, bash: { command: "ls" } };
     const projector = new OutputProjector({ executionCwd: "/workspace" });
     projector.apply({ type: "tool-use", toolUseId: "code-1", name: "code", input: { input: "return 1" }, timestamp: 1 });
@@ -552,7 +552,7 @@ describe("code tool projection", () => {
     const rows = () => projector.getBlocks().map((block) => block.kind === "tool" ? `${block.id} ${block.status}` : block.kind);
 
     projector.apply({ type: "tool-use", toolUseId: "code-1", name: "code", input: { input: '// @options: {"background": true}\n\nconst rows = 1' }, timestamp: 1 });
-    expect(projector.getBlocks()[0]).toMatchObject({ presentation: { name: "Code", detail: "const rows = 1" } });
+    expect(projector.getBlocks()[0]).toMatchObject({ presentation: { name: "Code", detail: "" } });
     nested("code-1#1", 2);
     runtime.dispatch({ type: "tool.background_command.recorded", data: { ...record, state: "running" } });
     projector.apply({ type: "tool-result", toolUseId: "code-1", outcome: "ok", content: [{ type: "text", text: "receipt" }], details: { background: true, targetName: "const rows = 1" }, source: "render", timestamp: 3 });
@@ -561,12 +561,12 @@ describe("code tool projection", () => {
     projector.apply({ type: "push-text", text: "The script runs.", timestamp: 4, blockKey: "reply" });
     projector.apply({ type: "end-turn", timestamp: 5, finalStatus: "completed" });
     expect(rows()).toEqual(["code-1 completed", "code-1#1 pending", "text"]);
-    expect(projector.getBlocks()[0]).toMatchObject({ background: true, presentation: { name: "Code", detail: "const rows = 1" } });
-    // Its row opens to its log, as it does while the script runs.
+    expect(projector.getBlocks()[0]).toMatchObject({ background: true, presentation: { name: "Code", detail: "" } });
+    // The script anchor never carries the output recorded for the agent.
     expect(projector.getBlocks()[0]).not.toHaveProperty("invocationBody");
 
     runtime.dispatch({ type: "tool.execution_output.delta", data: { tool_use_id: "code-1", output: "a log line" } });
-    expect(projector.snapshot().streamingToolText["code-1"]).toEqual({ content: "a log line" });
+    expect(projector.snapshot().streamingToolText["code-1"]).toBeUndefined();
     settle("code-1#1", 6);
     // A call that starts now lands where the stored transcript puts it: after the script's earlier calls.
     nested("code-1#2", 7);
@@ -574,8 +574,9 @@ describe("code tool projection", () => {
     settle("code-1#2", 8);
     runtime.dispatch({ type: "tool.background_command.recorded", data: { ...record, state: "settled", status: "completed", settledAtMs: 9 } });
     runtime.dispatch({ type: "tool.execution_output.recorded", data: { tool_use_id: "code-1", output: "a log line\nthe result" } });
+    expect(projector.getBlocks()[0]).not.toHaveProperty("content");
     expect(projector.getBlocks()).toMatchObject([
-      { id: "code-1", endedAt: 9, content: "a log line\nthe result" }, { id: "code-1#1", content: "code-1#1 done" }, { id: "code-1#2", content: "code-1#2 done", status: "completed" }, { kind: "text" },
+      { id: "code-1", endedAt: 9 }, { id: "code-1#1", content: "code-1#1 done" }, { id: "code-1#2", content: "code-1#2 done", status: "completed" }, { kind: "text" },
     ]);
   });
 

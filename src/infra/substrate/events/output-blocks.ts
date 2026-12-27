@@ -144,10 +144,6 @@ const ToolEntryBaseSchema = Schema.Struct({
   timestamp: Schema.Number,
   /** Display-only run category assigned once from the invocation's parent relationship. */
   runCategoryOverride: Schema.optionalKey(Schema.Literal("execute")),
-  /** Set on a script once it made a call (PI-INTERACTION-149). The rows after
-   *  it cannot say so: the transcript can hide the call, a window can end at
-   *  the script, and an agent card names no script. */
-  madeCalls: Schema.optionalKey(Schema.Literal(true)),
   invocationBody: Schema.optionalKey(ToolCallBodySchema),
   /** The directory that the call ran in, which its relative paths name
    *  (ARCH-DIRECTORIES-007). A chat that moves later never changes it. */

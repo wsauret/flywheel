@@ -45,7 +45,7 @@ function exitCodeOf(exit: CommandExit | undefined): number | undefined {
   return exit !== undefined && "code" in exit ? exit.code : undefined;
 }
 
-/** The background index record of work that the index lists as a command
+/** The durable record of work that the registry tracks as a command
  *  (a background command, a script, or a benchmark, with the tool call that
  *  started it): running, or how it `settled`. Other work has no record. A background
  *  command whose exit no one observed records nothing when it settles: its

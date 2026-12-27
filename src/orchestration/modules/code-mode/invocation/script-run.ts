@@ -52,8 +52,6 @@ export interface ScriptLaunch {
   readonly context: ToolContext
   /** Asks the guest to confirm that the program passed its checks and starts (`ScriptRun.started`). */
   readonly confirmStart: boolean
-  /** Shows the script's whole live output so far. */
-  readonly emitOutput: (text: string) => void
   /** Whether a registry can own the script after its call, so that a planned replacement can save it. */
   readonly crosses: boolean
 }
@@ -156,7 +154,7 @@ export function startScript(launch: ScriptLaunch, host: ScriptHost): ScriptRun {
   else host.closed.addEventListener("abort", onHostClosed, { once: true })
 
   const started = Promise.withResolvers<void>()
-  const logs = createLogMirror(launch.emitOutput, limits, saved?.header.output)
+  const logs = createLogMirror(launch.crosses ? undefined : context.onExecutionOutput, limits, saved?.header.output)
   let background = saved !== undefined
   const stopDeadline = Promise.withResolvers<StopDeadline>()
   const stopped = Promise.withResolvers<void>()
@@ -282,7 +280,7 @@ export function startScript(launch: ScriptLaunch, host: ScriptHost): ScriptRun {
       parentToolUseId,
       ...(context.modelRequestId ? { modelRequestId: context.modelRequestId } : {}),
       signal: over.signal,
-      onNestedStart: logs.publish,
+      ...(!launch.crosses ? { onNestedStart: logs.publish } : {}),
       ...(saved ? { firstCall: saved.header.nextCall } : {}),
     })), (acquired) => Effect.promise(() => {
       const closed = Effect.runPromise(acquired.close({ leaveChildren: save.outcome() === "saved" }))

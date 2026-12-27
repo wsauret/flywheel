@@ -120,11 +120,11 @@ A tool result that holds images previews them in its opened row on every client,
 
 ## PI-INTERACTION-149: A code-tool script reads as its tool calls
 
-A code-tool script has no row while it runs in its call. When it ends, it gets one row in its group only if it failed or made no call. If all its calls are hidden, as when made directly, it has no row. A background script has one row that shows its state and offers Stop. The first line of code names the row. On every client, its calls group as direct calls do (PI-INTERACTION-157). Their summaries show at most two displayed lines, with an ellipsis for omitted input; ordinary shell command rows have no such limit.
+A code-tool script never has a row or a name on any client, live or reopened. Only its calls show, with the same grouping, failures and controls as direct calls (PI-INTERACTION-157). Their summaries show at most two lines, with an ellipsis for omitted input; ordinary shell command rows have no such limit. A script alone leaves no heading or failure count. An interruption leaves only the Interrupted notice. A background script keeps the session working or waiting. Only the agent can stop it with the process tool.
 
 ## PI-INTERACTION-241: A script's file work and web requests show as rows
 
-On every client, a script's file read, file write, file search and web request each show as a row, or as part of one line for repeated calls (PI-INTERACTION-254), under the script. A file write shows its change or its size. A web request shows its method, address, status and size, and never shows header values.
+On every client, a script's file read, file write, file search and web request each show as a row, or as part of one line for repeated calls (PI-INTERACTION-254). A file write shows its change or its size. A web request shows its method, address, status and size, and never shows header values.
 
 ## PI-INTERACTION-150: A subagent reads as one compact row
 
@@ -176,7 +176,7 @@ On every client, a group's heading opens or closes the group while it can grow o
 
 ## PI-INTERACTION-254: Repeated calls share one line
 
-On every client, consecutive reads of the same kind share one line. Consecutive calls of one other tool share one line when two read the same or begin with the same words, or when four or more follow each other. The line states their count and what their rows share, counts up in place as calls arrive, and opens to the single calls. A failed read, command or other routine call stays in its line, and the line states how many failed.
+On every client, consecutive reads of the same kind share one line. Other calls share a line only when they repeat: one tool with the same name, or a name at most two characters different. Numbers and ids are no difference, and short names must be closer. Repeats follow each other, or are rounds of two to four different calls. Every other call has its own row. The line states what the names share and their count, counts up in place, and opens to the single calls. A failed routine call stays in its line, which states how many failed.
 
 ## PI-INTERACTION-201: Tool rows stay compact
 
@@ -498,11 +498,11 @@ When the background service cannot start for a cause that the kill command alone
 
 ## PI-INTERACTION-037: The background list shows a session's background work
 
-Each session has one background list, which shows its background commands, background scripts, subagents and workflows in the order they started. A subagent or a workflow that another child started shows under that child. Each row is one command or tool call whose work continues in the background, so a workflow is one row and its agents have no rows of their own. The list is complete, also for work whose card is outside the loaded part of the transcript and for work that finished before Flywheel restarted.
+Each session has one background list of commands, subagents and workflows in start order, including those a script started. Neither the list nor its count includes scripts. A subagent or workflow that another child started shows under that child. A workflow is one row and its agents have no rows of their own. The list includes work outside the loaded part of the transcript and work that finished before Flywheel restarted.
 
 ## PI-INTERACTION-092: The background list opens on active work
 
-The background command opens the background list, and the web command menu offers it while background work runs. In the terminal, the background count in the prompt bar also opens the list and counts only active work. The list opens on active work: commands that run, and subagents and workflows that run or wait on their parent. One control shows only those subagents and workflows, and another shows all work. Each control is a button in the list or a key. Each client remembers the last choice for the person who uses it.
+The background command opens the background list, and the web command menu offers it while listed work runs. In the terminal, the background count in the prompt bar also opens the list and counts only active rows. The list opens on active work: commands that run, and subagents and workflows that run or wait on their parent. One control shows only those subagents and workflows, and another shows all work. Each control is a button in the list or a key. Each client remembers the last choice for the person who uses it.
 
 ## PI-INTERACTION-093: Background rows show progress and outcome
 
@@ -552,7 +552,7 @@ A session open in a tab is always served. After a runtime restart it returns on 
 
 ## PI-INTERACTION-043: A session's turn is interrupted, never stopped
 
-A running turn of a session has one way to stop, which is interrupt, and a session offers no terminal stop. Every surface's control interrupts the turn, and so does Escape in the message prompt when no question waits. Interrupting cuts the turn at once, including a tool call or a wait that it is in, keeps everything already committed, and leaves the session idle. Subagents, workflows, background commands, and background scripts that the turn started keep running. Each subagent and workflow has its own Cancel, and each command and script its own Stop.
+A running turn of a session has one way to stop, which is interrupt, and a session offers no terminal stop. Every surface's control interrupts the turn, and so does Escape in the message prompt when no question waits. Interrupting cuts the turn at once, including a tool call or a wait that it is in, keeps everything already committed, and leaves the session idle. Subagents, workflows, background commands, and background scripts that the turn started keep running. Each subagent and workflow has its own Cancel, and each command has its own Stop. Only the agent stops a background script.
 
 ## PI-INTERACTION-101: Interrupted work says who interrupted it
 

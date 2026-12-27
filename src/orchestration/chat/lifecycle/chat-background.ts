@@ -2,6 +2,8 @@ import { emitToolExecutionOutput, emitBackgroundCommandRecorded, emitToolExecuti
 import type { createEmit } from "../../../infra/substrate/events/event-bus.js"
 import type { RuntimeEvent } from "../../../infra/substrate/runtime-facts/runtime-event-types.js"
 import { createBackgroundExecutionOwner } from "../../agent-runtime/background-execution/background-execution-owner.js"
+import { notifyLiveWorkChanged } from "../../session/control/live-session-control.js"
+import { isBackgroundScript } from "../../session/control/background-work/background-scripts.js"
 import { createBackgroundWorkRegistry } from "../../session/control/background-work/background-work.js"
 import type { NoticedEnd } from "../../session/control/background-work/background-work-types.js"
 import type { ConversationTreeWriterController } from "../tree-writer.js"
@@ -77,7 +79,11 @@ export function createChatBackground(input: {
       emitToolExecutionOutputRecorded(onBackgroundEvent, toolUseId, output, identity, edits)
       return input.awaitDurableFacts()
     },
-    onCommandRecorded: (record) => { emitBackgroundCommandRecorded(onBackgroundEvent, record) },
+    onCommandRecorded: (record) => {
+      emitBackgroundCommandRecorded(onBackgroundEvent, record)
+      // A script start or end has no status patch to wake settlement of an interrupted chat.
+      if (isBackgroundScript(record.processId)) notifyLiveWorkChanged(deps.infra.eventStore, `session:${sessionId}`)
+    },
     holdsWatchEvents: input.holdsWatchEvents,
   }), deps.commandHandover ? {
     authority: deps.commandHandover, sessionId, conversationId: deps.conversationId, holder: "conversation",

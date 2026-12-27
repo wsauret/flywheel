@@ -11,7 +11,7 @@ export interface ScrollPreserveChannel {
   /** Gives a laid-out `row` above the view the top of the view if the next
    *  layout takes away the row that a reader away from the tail has there,
    *  because `row` now stands for it. */
-  readonly standIn: (row: Renderable) => void
+  readonly standIn: (row: Renderable, covers: (text: Renderable) => boolean) => void
 }
 
 /** The channel of a view that keeps no place. */

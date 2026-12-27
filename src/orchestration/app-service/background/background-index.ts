@@ -31,6 +31,7 @@ import type { ActiveBackgroundCommandView, ReplyWaitView } from "../../../protoc
 import { workflowProgress } from "../../../protocol/client/work/workflow/workflow-progress.js"
 import { loadQueueSnapshotFromReader } from "../../../workflows/vm/recovery/workflow-view.js"
 import { readWorkflowStatees } from "../../../workflows/view/view-store.js"
+import { isBackgroundScript } from "../../session/control/background-work/background-scripts.js"
 import { readBackgroundCommands, readBackgroundCommandsOfEach } from "../../session/runtime-facts/background-index-projection.js"
 import { childCallOf } from "../../session/control/chat-session-run-evidence.js"
 import { awaitsContinuation } from "../../session/control/owed-work.js"
@@ -277,7 +278,7 @@ export function createBackgroundIndex(deps: BackgroundIndexDeps): BackgroundInde
       place.held = held
       for (const toolUseId of touched) {
         const record = records.get(toolUseId)
-        if (record === undefined) continue
+        if (record === undefined || isBackgroundScript(record.processId)) continue
         if (record.awaited) {
           place.commands.delete(toolUseId)
           remove(toolUseId)

@@ -49,17 +49,18 @@ export function ToolGroupBlock(props: {
     if (move) body?.querySelector<HTMLButtonElement>(".disclosure")?.focus({ preventScroll: true })
   }))
   const open = () => view().open
-  const rows = createMemo(() => view().rows)
+  const members = createMemo(() => view().rows)
+  const folded = createMemo(() => foldCallRows(members()))
+  // Members of a cycle belong under their own heading, not between other lines.
+  const rows = createMemo(() => folded().flatMap((row): ToolGroup["members"] => row.kind === "callLine" ? row.members : [row]))
   const isOpen = (id: string) => props.disclosure.state(props.sessionId, id)().open
   const close = (keys: readonly string[]) => {
     for (const key of keys) if (isOpen(key)) props.disclosure.setOpen(props.sessionId, key, false)
   }
-  // Folding changes the headings, never the keyed list. A previously opened
-  // call or a Find landing on any member opens the whole line.
+  // An opened call or a Find landing on any member opens the whole line.
   const lines = createMemo(() => {
     const byMember = new Map<string, NonNullable<ToolProps["line"]>>()
-    const folded = foldCallRows(rows())
-    for (const row of folded) {
+    for (const row of folded()) {
       if (row.kind !== "callLine") continue
       const ids = row.members.map(blockIdentity)
       const keys = ids.flatMap(id => [id, callLineKey(id)])
@@ -70,7 +71,7 @@ export function ToolGroupBlock(props: {
       })
       const line = {
         shared: row, open: lineOpen, keepOpen,
-        awaitsCall: () => props.group.status === "active" && row === folded.at(-1),
+        awaitsCall: () => props.group.status === "active" && row === folded().at(-1),
         toggle: () => batch(() => {
           if (lineOpen()) close(keys)
           else if (row.reads) props.disclosure.setOpen(props.sessionId, row.id, true)

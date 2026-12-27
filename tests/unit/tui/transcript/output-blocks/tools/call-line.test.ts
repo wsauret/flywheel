@@ -93,17 +93,17 @@ describe("a line of repeated calls", () => {
 
   // PI-INTERACTION-062
   it("keeps the mounted row and output of an opened call when a line forms around it", async () => {
-    const step = (index: number) => query(index, { presentation: { name: "Bash", detail: ["alpha", "beta", "gamma", "delta"][index]! } })
-    const [run, publish] = createSignal(toolRunOf([step(0), step(1), step(2)]))
+    const step = (index: number) => query(index, { presentation: { name: "Bash", detail: `Step ${index}` } })
+    const [run, publish] = createSignal(toolRunOf([step(0), { ...step(1), status: "blocked", statusMessage: "Held" }, step(2)]))
     const result = await renderToolRun(run)
     const node = (label: string) => textNodes(result.renderer.root).find(text => text.plainText.includes(label))
     try {
       await result.renderOnce()
-      expect(trimmed(await clickAway(result, 3)).slice(1, 5)).toEqual(["├ Bash alpha ▸", "├ Bash beta ▸", "└ Bash gamma ▾", "result 2"])
-      const mounted = [node("beta"), node("gamma"), node("result 2")]
+      expect(trimmed(await clickAway(result, 3)).slice(1, 5)).toEqual(["├ Bash Step 0 ▸", "├ Bash Step 1 Held ▸", "└ Bash Step 2 ▾", "result 2"])
+      const mounted = [node("Step 1"), node("Step 2"), node("result 2")]
       publish(toolRunOf([step(0), step(1), step(2), step(3)]))
-      expect(trimmed(await paint(result)).slice(1, 7)).toEqual(["└ Bash alpha +3 more ▾", "├ Bash alpha ▸", "├ Bash beta ▸", "├ Bash gamma ▾", "│ result 2", "│"])
-      for (const [index, label] of ["beta", "gamma", "result 2"].entries()) expect(node(label)).toBe(mounted[index])
+      expect(trimmed(await paint(result)).slice(1, 7)).toEqual(["└ Bash Step ×4 ▾", "├ Bash Step 0 ▸", "├ Bash Step 1 ▸", "├ Bash Step 2 ▾", "│ result 2", "│"])
+      for (const [index, label] of ["Step 1", "Step 2", "result 2"].entries()) expect(node(label)).toBe(mounted[index])
       expect(mounted.map(text => text?.isDestroyed)).toEqual([false, false, false])
     } finally { result.renderer.destroy() }
   })
@@ -276,7 +276,7 @@ describe("a line of repeated calls", () => {
       publish(toolRunOf([script, step(1, "completed"), step(2, "completed")]))
       expect(await rows()).toEqual({ ...line, text: line.text.map(row => row.replace("┗", "└")) })
       expect((await paint(result)).split("\n")[0]).toMatch(/^[^•]+ 2 commands ▾/)
-      publish(toolRunOf([{ ...script, status: "completed", madeCalls: true }, step(1, "completed"), step(2, "completed")]))
+      publish(toolRunOf([{ ...script, status: "completed" }, step(1, "completed"), step(2, "completed")]))
       expect(trimmed(await paint(result))).toEqual([`• Ran 2 commands ▾ ${formatMoment(0)}`, "└ Bash Step run of the nightly build ×2 ▸"])
     } finally { result.renderer.destroy() }
   })

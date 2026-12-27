@@ -18,6 +18,11 @@ const log = Log.create({ service: "background-scripts" });
 /** The start of a script's process id. The durable record of background work
  *  has no kind, so the id tells a script from a command. */
 const SCRIPT_PROCESS_PREFIX = "code-bg-";
+/** A script keeps its process record, but has no client controls (PI-INTERACTION-149). */
+export function isBackgroundScript(processId: string): boolean {
+  return processId.startsWith(SCRIPT_PROCESS_PREFIX);
+}
+
 const SCRIPT_WORK_TYPE = "code_script";
 /** The element of a script's completion notice, which its type names. */
 export const SCRIPT_NOTICE_TAG = `${SCRIPT_WORK_TYPE}_notification`;
@@ -48,7 +53,7 @@ export async function lostScripts(reader: AsyncEventStateReadSurface, sessionId:
   const records = [...(await readRunningCommands(reader, sessionId)).values()];
   if (records.length === 0) return [];
   const saved = new Set((await reader.readInFlight(sessionId, SAVED_WORK_IN_FLIGHT_KIND)).map(({ key }) => key));
-  return records.filter(({ processId }) => processId.startsWith(SCRIPT_PROCESS_PREFIX) && !owns(processId) && !saved.has(processId)).map((record) => {
+  return records.filter(({ processId }) => isBackgroundScript(processId) && !owns(processId) && !saved.has(processId)).map((record) => {
     log.info("a crash ended a background script", { sessionId, processId: record.processId, toolUseId: record.toolUseId });
     return {
       meta: backgroundScriptMeta(record),

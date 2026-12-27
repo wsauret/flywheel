@@ -84,10 +84,10 @@ describe("mounted render ownership", () => {
     } finally { mounted.dispose() }
   })
 
-  test("a script gains its row with Stop when it continues in the background, and no other row is replaced", () => {
+  test("a script moving to the background keeps its command mounted with its own Stop", () => {
     const script: FrontendToolEntry = { kind: "tool", id: "script", name: "code", action: "shell_exec", timestamp: 1, status: "pending", presentation: { name: "Code", detail: "const rows = await load()" } }
     const call = (id: string, timestamp: number): FrontendToolEntry => ({ kind: "tool", id, name: "bash", action: "shell_exec", timestamp, status: "completed", presentation: { name: "Bash", detail: id }, runCategoryOverride: "execute" })
-    const managed = { activeForegroundBashToolCallIds: [], processorHeldToolCallIds: [], activeBackgroundCommands: [{ id: "code-bg-1", toolUseId: "script", description: "const rows = await load()", startedAtMs: 1 }] }
+    const managed = { activeForegroundBashToolCallIds: [], processorHeldToolCallIds: [], activeBackgroundCommands: [{ id: "bash-bg-1", toolUseId: "script#1", description: "Build", startedAtMs: 1 }] }
     const reply: FrontendOutputBlock = { kind: "text", id: "reply", content: "The script runs.", timestamp: 4 }
     const mounted = mountToolGroup([script, call("script#1", 2)])
     const group = () => mounted.rows().find(row => row.id === "toolGroup:tool:script")?.node
@@ -98,20 +98,23 @@ describe("mounted render ownership", () => {
       assert.ok(before && nested)
       assert.doesNotMatch(mounted.text(), /const rows/)
       const moved: FrontendToolEntry = { ...script, status: "completed", background: true }
-      mounted.publish({ blocks: [moved, call("script#1", 2), reply], processStatus: managed })
+      const command = { ...call("script#1", 2), background: true }
+      mounted.publish({ blocks: [moved, command, reply], processStatus: managed })
       assert.equal(group(), before)
       assert.ok(mounted.elements().includes(nested))
-      assert.match(mounted.text(), /const rows = await load\(\)/)
-      const row = line("const rows")
+      assert.doesNotMatch(mounted.text(), /const rows/)
       const stop = mounted.elements().find(node => node.tag === "button" && node.textContent === "Stop")
-      assert.ok(row && stop)
+      assert.ok(stop)
       // A later call of the script lands between rows that stay.
       const answer = line("The script runs.")
-      mounted.publish({ blocks: [moved, call("script#1", 2), call("script#2", 5), reply] })
-      assert.ok([before, nested, row, stop, answer].every(node => node !== undefined && mounted.elements().includes(node)))
+      mounted.publish({ blocks: [moved, command, call("script#2", 5), reply] })
+      assert.ok([before, nested, stop, answer].every(node => node !== undefined && mounted.elements().includes(node)))
       assert.match(mounted.text(), /script#2/)
       stop.click()
-      assert.deepEqual(mounted.terminated(), ["script"])
+      assert.deepEqual(mounted.terminated(), ["script#1"])
+      mounted.publish({ blocks: [{ ...moved, endedAt: 6 }, command, call("script#2", 5), reply] })
+      assert.doesNotMatch(mounted.text(), /const rows/)
+      assert.ok(mounted.elements().includes(stop))
     } finally { mounted.dispose() }
   })
 

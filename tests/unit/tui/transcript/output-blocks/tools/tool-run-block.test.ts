@@ -620,7 +620,7 @@ describe("ToolRunBlock", () => {
   })
 
   it("shows the interruption of a script that made calls without a phantom command or a script body", async () => {
-    const script = row("code", { input: "return 1" }, "interrupted", { madeCalls: true, invocationBody: { content: "return 1", filetype: "javascript" } })
+    const script = row("code", { input: "return 1" }, "interrupted", { invocationBody: { content: "return 1", filetype: "javascript" } })
     expect((await renderToolRun(toolRunOf([script]))).trim()).toBe(`• Interrupted ${formatMoment(0)}`)
     const single = toolRunOf([script, read("a.ts")])
     const result = await mountToolRun(single, { tailCanGrow: false })

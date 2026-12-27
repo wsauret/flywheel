@@ -1,14 +1,13 @@
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
-import type { FrontendOutputBlock, FrontendToolEntry } from "../../../../../../src/protocol/runtime/app-service-types.js"
+import type { FrontendOutputBlock } from "../../../../../../src/protocol/runtime/app-service-types.js"
 import { rendered } from "../blocks-render-loader-fixture.js"
 import { mountToolGroup } from "../../render-ownership-loader-fixture.js"
 import { reviewNoticeId } from "../../../../../../src/protocol/transcript/review-notice.js"
 import { mutationEvidenceFixture } from "../../../../../../tests/fixtures/mutation-evidence-fixture.js"
 
 const { renderGroup, tool } = rendered
-/** Lets two tools take turns, so that no calls share a line (PI-INTERACTION-254). */
-const separate = (calls: readonly FrontendToolEntry[]) => calls.map((call, index) => index % 2 ? call : { ...call, name: "status" })
+const commands = ["inspect", "publish", "check", "format", "deploy", "clean"]
 const textOf = (html: string) => html.replace(/<!--[\s\S]*?-->|<[^>]*>/g, "")
 
 describe("tool groups", () => {
@@ -121,7 +120,7 @@ describe("tool groups", () => {
       const singleton = renderGroup([{ ...bash("one"), exitCode: 3 }, notice], { reopened: true, collapsed: true })
       assert.match(textOf(singleton), /Ran a command, used 1 tool \(1 failed\)/)
       assert.match(textOf(singleton), /Bashone --flag.*exit 3.*Update Skill/)
-      const script = tool({ id: "script", name: "code", action: "shell_exec", status: "completed", fileChangeKind: undefined, madeCalls: true })
+      const script = tool({ id: "script", name: "code", action: "shell_exec", status: "completed", fileChangeKind: undefined })
       const noChange = { kind: "system" as const, id: reviewNoticeId("empty"), message: "The learning review found nothing to save from this session.", timestamp: 2 }
       const standalone = mountToolGroup([script, noChange])
       try {
@@ -233,7 +232,7 @@ describe("tool groups", () => {
 
   for (const [name, next] of Object.entries(groupBoundaries)) {
     test(`an untouched group closes after the last command finishes at this boundary: ${name}`, () => {
-      const calls = separate(["a", "b", "c", "d", "e"].map(id => bash(id)))
+      const calls = commands.slice(0, 5).map(id => bash(id))
       const mounted = mountToolGroup(calls.slice(0, 4))
       try {
         const first = mounted.details()[0]
@@ -249,7 +248,7 @@ describe("tool groups", () => {
   }
 
   for (const choice of ["closed", "reopened"]) test(`the heading keeps the group ${choice} through settlement`, () => {
-    const calls = [bash("a"), bash("b")]
+    const calls = [bash("inspect"), bash("publish")]
     const mounted = mountToolGroup(calls)
     try {
       const header = mounted.header()
@@ -263,7 +262,7 @@ describe("tool groups", () => {
 
   test("a background command delays automatic closure until it stops", () => {
     const launch = { ...bash("build"), background: true }
-    const rest = separate(["a", "b", "c", "d", "e"].map(id => bash(id)))
+    const rest = commands.slice(0, 5).map(id => bash(id))
     const running = { activeForegroundBashToolCallIds: [], processorHeldToolCallIds: [], activeBackgroundCommands: [{ id: "process", toolUseId: launch.id, description: "Build", startedAtMs: 0 }] }
     const mounted = mountToolGroup([launch])
     try {
@@ -290,23 +289,23 @@ describe("tool groups", () => {
 })
 
 test("running stretches show every call, then hide all children once settled", () => {
-  const calls = separate(Array.from({ length: 6 }, (_, i) => tool({
+  const calls = commands.map((command, i) => tool({
     id: `call-${i}`, name: "bash", action: "shell_exec", fileChangeKind: undefined,
-    presentation: { name: "Bash", detail: `unique-call-${i}` }, timestamp: i === 0 ? 7000 : i * 1000,
+    presentation: { name: "Bash", detail: `unique-call-${command}` }, timestamp: i === 0 ? 7000 : i * 1000,
     status: i === 5 ? "pending" : "completed",
-  })))
+  }))
   const live = renderGroup(calls, { now: 8000 })
   assert.match(live, /marker-dot live/)
   assert.match(live, /row-meta live-time/)
   assert.match(live, /tool-group-head[^>]*aria-expanded="true"/)
   assert.doesNotMatch(live, /Show all|Show preview/)
-  for (let i = 0; i < calls.length; i++) assert.ok(live.includes(`unique-call-${i}`))
+  for (let i = 0; i < calls.length; i++) assert.ok(live.includes(`unique-call-${commands[i]}`))
   assert.match(textOf(live), / · 7s/)
   assert.equal((live.match(/<time/g) ?? []).length, 7)
   const settledCalls = calls.map(call => ({ ...call, status: "completed" as const }))
   const gap = renderGroup(settledCalls, { tailCanGrow: true, now: 8000 })
   assert.doesNotMatch(gap, /marker-dot live| · 7s/)
-  for (let i = 0; i < calls.length; i++) assert.ok(gap.includes(`unique-call-${i}`))
+  for (let i = 0; i < calls.length; i++) assert.ok(gap.includes(`unique-call-${commands[i]}`))
   const settled = renderGroup(settledCalls, { end: 9000 })
   assert.doesNotMatch(settled, /Show all|Show preview/)
   assert.doesNotMatch(settled, /unique-call-/)
@@ -316,8 +315,8 @@ test("running stretches show every call, then hide all children once settled", (
   assert.match(open, /row-meta live-time/)
   assert.match(textOf(open), / · 8s/)
   assert.doesNotMatch(renderGroup(settledCalls.slice(0, 1)), /live-time/)
-  assert.match(open, /unique-call-5/)
-  assert.ok(open.includes("unique-call-0"))
+  assert.match(open, /unique-call-clean/)
+  assert.ok(open.includes("unique-call-inspect"))
   assert.equal((open.match(/<time/g) ?? []).length, 7)
   const empty = renderGroup([tool({ name: "code", action: "shell_exec", status: "interrupted", fileChangeKind: undefined })], { end: 5000 })
   assert.match(textOf(empty), / · 5s/)
@@ -332,7 +331,7 @@ test("live groups fold consecutive calls of one tool and count every call", () =
     id, name: "read", action: "file_read", presentation: { name: "Read", detail: id }, fileChangeKind: undefined,
   }))
   const live = renderGroup([...batch, ...reads])
-  assert.match(textOf(live), /3 reads, 4 listings.*Listfolder-a\+3 more.*Readx\.ts, y\.ts, z\.ts/)
+  assert.match(textOf(live), /3 reads, 4 listings.*Listfolder-a×4.*Readx\.ts, y\.ts, z\.ts/)
   assert.equal(textOf(live).match(/Read/g)?.length, 1)
   assert.doesNotMatch(live, /Show individual reads|Show compact reads/)
 })

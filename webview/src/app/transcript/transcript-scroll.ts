@@ -203,12 +203,16 @@ function readerCallOffset(call: HTMLElement | undefined, viewportTop: number): (
  *  the page. */
 export function readerGroupOffset(row: HTMLElement, viewportTop: number): () => number {
   const parts = [...row.querySelectorAll<HTMLElement>(".tool-group > .tool-head, .tool-group > .group-body > *")]
-  const reader = parts.findIndex(part => part.getBoundingClientRect().bottom > viewportTop)
-  const upToReader = parts.slice(0, reader + 1)
-  const callOffset = readerCallOffset(upToReader.at(-1), viewportTop)
+  const reader = parts.find(part => part.getBoundingClientRect().bottom > viewportTop)
+  const callOffset = readerCallOffset(reader, viewportTop)
   return () => {
-    const shown = upToReader.at(-1)?.isConnected ? upToReader.findLast(part => part.offsetHeight > 0) : undefined
-    return (shown?.offsetTop ?? 0) + (shown === upToReader.at(-1) ? callOffset() : 0)
+    if (!reader?.isConnected) return 0
+    // A cycle puts the call under its own heading, not the preceding call.
+    if (reader.offsetHeight) return reader.offsetTop + callOffset()
+    for (let part = reader.previousElementSibling; part; part = part.previousElementSibling) {
+      if ("offsetHeight" in part && part.offsetHeight && "offsetTop" in part && typeof part.offsetTop === "number") return part.offsetTop
+    }
+    return 0
   }
 }
 

@@ -104,39 +104,87 @@ describe("repeated calls", () => {
     : `${row.presentation.name} ${row.presentation.summary ?? row.presentation.detail}`.trim())
   const texts = (entries: readonly FrontendToolEntry[]) => shown(foldCallRows(entries))
 
-  it("counts calls that read the same or begin with the same words from the second on", () => {
+  it("counts identical calls but not calls with only the same opening words from the second on", () => {
     expect(texts(Array.from({ length: 50 }, () => bash("Query the session's facts")))).toEqual(["Bash Query the session's facts ×50"])
-    expect(texts([bash("Run the unit tests"), bash("Run the linter")])).toEqual(["Bash Run the ×2"])
+    expect(texts([bash("Run the unit tests"), bash("Run the linter")])).toEqual(["Bash Run the unit tests", "Bash Run the linter"])
     expect(texts([bash("Run the unit tests"), bash("Runs differ")])).toEqual(["Bash Run the unit tests", "Bash Runs differ"])
     expect(texts([call("list_sessions", {}), call("list_sessions", {})])).toEqual([`${call("list_sessions", {}).presentation.name} ×2`])
   })
 
   it("keeps a shared ending after the count while later calls still run", () => {
-    const answered = Array.from({ length: 207 }, (_, index) => model(`report ${index}x`))
-    expect(texts([...answered, model("report next", "pending")])).toEqual(["Model Call report ×208 (gpt-6.2-sol)"])
+    const answered = Array.from({ length: 208 }, (_, index) => model(`report ${(index * 7919).toString(16).padStart(12, "0")}`))
+    expect(texts([...answered, model("report 234abc987def", "pending")])).toEqual(["Model Call report ×209 (gpt-6.2-sol)"])
     expect(texts([model("report", "completed"), model("report", "completed")])).toEqual(["Model Call report ×2 (gpt-6.2-sol)"])
-    expect(texts([bash("Deploy api to staging"), bash("Deploy web to staging")])).toEqual(["Bash Deploy ×2 to staging"])
+    expect(texts([bash("Deploy api to staging"), bash("Deploy app to staging")])).toEqual(["Bash Deploy … to staging ×2"])
   })
 
   it("never cuts a quoted or bracketed part in two", () => {
     expect(texts([
-      call("fetch", { url: "https://one.dev/a" }, "completed", "200, 1 KB"), call("fetch", { url: "https://two.dev/b" }, "completed", "200, 9 KB"),
+      call("fetch", { url: "https://one.dev/a" }, "completed", "200, 1 KB"), call("fetch", { url: "https://one.dev/b" }, "completed", "200, 9 KB"),
     ])).toEqual(["Fetch GET ×2"])
     expect(texts([call("search", { pattern: "read fold", path: "src" }), call("search", { pattern: "read run", path: "src" })])).toHaveLength(2)
   })
 
-  it("keeps up to three calls that share nothing apart and folds them at the fourth", () => {
-    const mixed = [bash("Run the unit tests"), bash("Check types"), bash("List files"), bash("Commit"), bash("Commit"), bash("Push")]
-    expect(texts(mixed.slice(0, 3))).toEqual(["Bash Run the unit tests", "Bash Check types", "Bash List files"])
-    expect(texts(mixed.slice(0, 4))).toEqual(["Bash Run the unit tests +3 more"])
-    expect(texts(mixed)).toEqual(["Bash Run the unit tests +5 more"])
+  it("keeps the sixteen commands of a mixed script on their own rows", () => {
+    // Four calls in the second closed batch were not visible in the capture.
+    const names = [
+      "Check changed test fixtures for mixed call counts", "Start isolated terminal for the session checks",
+      "Start isolated web client with scripted tools", "Verify synthetic account isolation and proxy refusal",
+      "Check staged launch directories for readiness", "Inspect isolated terminal output before readiness",
+      "Check both isolated clients before scripted input", "Exercise terminal sessions and grouped tool calls",
+      "Measure web titles, failures and group headings", "Diagnose why the capture harness did not attach",
+      "Inspect the service startup log", "Compare client settings", "Clear temporary state", "Restart both clients",
+      "Exercise terminal sessions and grouped tool calls", "Measure web titles, failures and group headings",
+    ]
+    const commands = names.map((name, index) => ({ ...bash(name), background: index === 1 || index === 2, exitCode: index === 3 ? 1 : 0 }))
+    expect(foldCallRows(commands)).toEqual(commands)
   })
 
-  it("leaves a line that counts shared words as it is when other calls of the tool follow", () => {
-    const loop = [bash("Query facts"), bash("Query facts")]
-    const others = [bash("Check types"), bash("List files"), bash("Commit"), bash("Push")]
-    expect(texts([...loop, ...others.slice(0, 3)])).toEqual(["Bash Query facts ×2", "Bash Check types", "Bash List files", "Bash Commit"])
-    expect(texts([...loop, ...others])).toEqual(["Bash Query facts ×2", "Bash Check types +3 more"])
+  it("counts numbers and identifiers as one changeable part of a name", () => {
+    expect(texts(Array.from({ length: 121 }, (_, index) => bash("Second coder " + index)))).toEqual(["Bash Second coder ×121"])
+    expect(texts([bash("Check 9173bebb-2832-4934-ae58-49ecf33b9971"), bash("Check aaaa0000-bbbb-cccc-dddd-123456789abc")])).toEqual(["Bash Check ×2"])
+    expect(texts([bash("Check cafe"), bash("Check beef")])).toEqual(["Bash Check cafe", "Bash Check beef"])
+  })
+
+  it.each([
+    ["abcdefgh", "abcdxfgh", ["Bash abcdefgh ×2"]],
+    ["abcdefgh", "xbcdxfgh", ["Bash abcdefgh ×2"]],
+    ["abcdefgh", "xbcdxfgy", ["Bash abcdefgh", "Bash xbcdxfgy"]],
+    ["abcde", "abcxy", ["Bash abcde", "Bash abcxy"]],
+    ["ls", "cd", ["Bash ls", "Bash cd"]],
+    ["cat", "cut", ["Bash cat", "Bash cut"]],
+    ["Inspect staging", "Inspect staggings", ["Bash Inspect ×2"]],
+    ["Check price 1 merge inputs", "Check price 200 merge inputs", ["Bash Check price … merge inputs ×2"]],
+  ] as const)("compares %s with %s", (left, right, expected) => {
+    expect(texts([bash(left), bash(right)])).toEqual([...expected])
+  })
+
+  it("compares with the first name, not the nearest neighbor", () => {
+    expect(texts([bash("abcdefgh"), bash("xbcdefgy"), bash("xxcdefgy")])).toEqual(["Bash abcdefgh ×2", "Bash xxcdefgy"])
+  })
+
+  it.each([
+    ["AABAB", ["A ×3", "B ×2"]],
+    ["ABABA", ["A ×3", "B ×2"]],
+    ["ABABAAB", ["A ×4", "B ×3"]],
+    ["ABCAB", ["A", "B", "C", "A", "B"]],
+    ["ABCABCA", ["A ×3", "B ×2", "C ×2"]],
+    ["ABCDABCD", ["A ×2", "B ×2", "C ×2", "D ×2"]],
+    ["ABABCAB", ["A ×2", "B ×2", "C", "A", "B"]],
+  ] as const)("folds only consecutive rounds of %s", (sequence, expected) => {
+    expect(texts([...sequence].map(name => bash(name)))).toEqual(expected.map(name => "Bash " + name))
+  })
+
+  it("keeps failures and the running call on their own lines across tools", () => {
+    const running = bash("Compare results", "pending")
+    const rows = foldCallRows([bash("Compare results"), model("report"), failed(bash("Compare results")), model("report"), running])
+    expect(shown(rows)).toEqual(["Bash Compare results ×3 (1 failed)", "Model Call report ×2 (gpt-6.2-sol)"])
+    expect(rows[0]).toMatchObject({ status: "active", running })
+  })
+
+  it("does not treat different reads between calls as a cycle", () => {
+    const entries = [call("read", { path: "config.toml" }), bash("Check"), call("read", { path: "parser.ts" }), bash("Check")]
+    expect(foldCallRows(entries)).toEqual(entries)
   })
 
   it("gives a waiting call its own row between two lines", () => {
@@ -168,8 +216,8 @@ describe("repeated calls", () => {
   it("joins a failed call by the text of its row, as any other call", () => {
     const unlike = [bash("Run the unit tests"), failed(bash("Check types")), bash("List files"), bash("Commit")]
     expect(texts(unlike.slice(0, 3))).toEqual(["Bash Run the unit tests", "Bash Check types", "Bash List files"])
-    expect(texts(unlike)).toEqual(["Bash Run the unit tests +3 more (1 failed)"])
-    expect(texts([bash("Run the linter"), failed(bash("Run the unit tests"))])).toEqual(["Bash Run the ×2 (1 failed)"])
+    expect(texts(unlike)).toEqual(["Bash Run the unit tests", "Bash Check types", "Bash List files", "Bash Commit"])
+    expect(texts([bash("Run the linter"), failed(bash("Run the unit tests"))])).toEqual(["Bash Run the linter", "Bash Run the unit tests"])
     // A model call that failed names no model, which leaves the ending of the others as it is.
     expect(texts([model("report a"), failed(model("report b", "pending")), model("report c")])).toEqual(["Model Call report ×3 (gpt-6.2-sol) (1 failed)"])
   })
@@ -217,7 +265,7 @@ describe("repeated calls", () => {
     const loop = Array.from({ length: 5 }, () => bash("Query facts"))
     const lines = [2, 3, 5].map(length => foldCallRows(loop.slice(0, length))[0])
     expect(lines.map(line => line?.id)).toEqual(Array.from({ length: 3 }, () => `tool:${loop[0]?.id}`))
-    const mixed = [bash("Check types"), bash("List files"), bash("Commit"), bash("Push")]
+    const mixed = [bash("Check types"), bash("List files"), bash("Check types"), bash("List files")]
     expect(foldCallRows(mixed)[0]?.id).toBe(`tool:${mixed[0]?.id}`)
   })
 
@@ -239,12 +287,12 @@ describe("repeated calls", () => {
     const typed = (command: string) => call("bash", { command }, "streaming")
     const log = [call("bash", { command: "git log --oneline" }), call("bash", { command: "git log --oneline" })]
     expect(texts([...log, typed("git lo")])).toEqual(["Bash git log --oneline ×3"])
-    expect(texts([...log, typed("git status --sho")])).toEqual(["Bash git ×3"])
+    expect(texts([...log, typed("git status --sho")])).toEqual(["Bash git log --oneline ×2", "Bash git status --sho"])
     expect(texts([...log, typed("")])).toEqual(["Bash git log --oneline ×3"])
   })
 
   it("does not change what the heading counts", () => {
-    const entries = [...Array.from({ length: 50 }, () => bash("Query facts")), model("report one"), model("report two")]
+    const entries = [...Array.from({ length: 50 }, () => bash("Query facts")), model("report 1"), model("report 2")]
     expect(texts(entries)).toHaveLength(2)
     expect(toolGroupSummaryParts(entries).commands).toBe(52)
   })

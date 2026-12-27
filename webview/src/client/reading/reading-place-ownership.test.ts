@@ -76,8 +76,8 @@ describe("a restored reading place", () => {
   })
 
   // PI-INTERACTION-149, PI-INTERACTION-098
-  test("keeps the call that the reader looks at in place when a failed script's row joins the open group above it", async () => {
-    const script = { ...tool("script"), name: "code", presentation: { name: "Code", detail: "const a = 1" }, madeCalls: true as const }
+  test("keeps the call that the reader looks at in place when its script fails", async () => {
+    const script = { ...tool("script"), name: "code", presentation: { name: "Code", detail: "const a = 1" } }
     const calls = ["first", "second", "third"].map(tool)
     const mounted = mountToolGroup([{ ...script, status: "pending" }, ...calls], { sessionId: "render-ownership", following: false, top: { index: 1, offset: 0 }, open: ["toolGroup:tool:script"] })
     try {
@@ -118,11 +118,11 @@ describe("a restored reading place", () => {
       assert.equal(mounted.elements().some(node => node.properties["data-find-block"] === "tool:script"), false)
 
       mounted.publish({ blocks: [{ ...script, status: "error", errorMessage: "Boom" }, ...calls] })
-      assert.ok(partOf("script"))
+      assert.equal(mounted.elements().some(node => node.properties["data-find-block"] === "tool:script"), false)
       assert.equal(partOf("second"), second, "the calls stay mounted")
-      place({ script: -470, first: 10, second: 40, third: 70 }, 4)
+      place({ first: -40, second: -10, third: 20 }, 4)
       mounted.mutate()
-      assert.equal(viewport.scrollTop, 530, "the call that the reader looks at keeps its place on screen")
+      assert.equal(viewport.scrollTop, 480, "the call that the reader looks at keeps its place on screen")
     } finally { mounted.dispose() }
   })
 

@@ -173,7 +173,6 @@ describe("background scripts", () => {
   });
 
   it.each([
-    { by: "a person", stop: (scripts: Scripts) => scripts.registry.terminate("outer"), status: "stopped", says: "A person stopped this work with Stop.", ending: "The script was stopped before it ended." },
     { by: "its agent", stop: (scripts: Scripts, id: string) => scripts.registry.terminateProcess(id, "agent"), status: "cancelled", says: undefined, ending: "The script was stopped before it ended." },
     { by: "an interrupt of its agent", stop: (scripts: Scripts) => scripts.registry.pause(), status: "cancelled", says: "This work stopped because your turn was interrupted.", ending: "The script was stopped before it ended." },
     { by: "the close of its session", stop: (scripts: Scripts) => { scripts.registry.stopAdmission(); void scripts.registry.terminateAll(); }, status: "failed", says: undefined, ending: "The script ended because Flywheel closed or restarted its session." },
@@ -253,10 +252,10 @@ describe("background scripts", () => {
     for (const id of ["a", "b", "c", "d"]) await scripts.run(`// @options: {"background": true}\n${WAITING}`, { toolUseId: id });
     const receipt = await scripts.run("await tools.mark({})", { toolUseId: "waiting" });
     expect(receipt.content).toContain("<worker>It has not started. It waits for a script worker, because other scripts use all of them.</worker>");
-    expect(scripts.registry.terminate("waiting")).toBe(true);
+    expect(scripts.registry.terminateProcess(processIdOf(receipt), "agent")).toBe("requested");
     while (scripts.notices.length === 0) await Bun.sleep(1);
     expect(scripts.notices[0]?.key).toBe("code-script:waiting");
-    expect(resultOf(scripts.notices[0]?.text ?? "")).toEndWith("\nThe script was stopped before it ended.\n\nThe script did not start.");
+    expect(resultOf(scripts.notices[0]?.text ?? "")).toEndWith("The script was stopped before it ended.\n\nThe script did not start.");
     expect(scripts.outputs).toEqual(["The script was stopped before it ended.\n\nThe script did not start."]);
     scripts.finishSlow();
     await scripts.settled(5);
@@ -268,10 +267,11 @@ describe("background scripts", () => {
     const scripts = backgroundScripts({ openWorker: workers.openWorker, limits: { suspendAfterMs: 5 } });
     const ids = ["a", "b", "c", "d", "e"];
     // The fifth starts too, because the others hold no slot.
-    for (const id of ids) await scripts.run(`// @options: {"background": true}\n${WAITING}`, { toolUseId: id });
+    const processes = [];
+    for (const id of ids) processes.push(processIdOf(await scripts.run(`// @options: {"background": true}\n${WAITING}`, { toolUseId: id })));
     const suspended = (): number => workers.opened.reduce((sum, { guestMessages }) => sum + guestMessages.filter(({ type }) => type === "suspended").length, 0);
     while (suspended() < ids.length) await Bun.sleep(1);
-    expect(scripts.registry.terminate("e")).toBe(true);
+    expect(scripts.registry.terminateProcess(processes[4]!, "agent")).toBe("requested");
     while (scripts.notices.length === 0) await Bun.sleep(1);
     expect(resultOf(scripts.notices[0]?.text ?? "")).toContain("The script was stopped before it ended.\n\nLogs:\nwaiting\n\nTool calls that already ran; they are not undone:\n- read({})\nCalls still running when the program ended, whose effects may have completed: slow.");
     scripts.finishSlow("finished later");
@@ -288,7 +288,7 @@ describe("background scripts", () => {
     expect(notice).toContain("<status>failed</status>");
     const refused = "Flywheel could not save this operation: the local store refused the write (SQLITE_FULL: the disk is full).";
     expect(resultOf(notice)).toBe(refused);
-    // The settled row shows it in place of the receipt and of the live output.
+    // The registry still records the settled output.
     expect(scripts.outputs).toEqual([refused]);
   });
 
@@ -377,7 +377,7 @@ describe("background scripts", () => {
     expect(await latestOf(`console.log("long enough"); console.log("-----BEGIN ${"PRIVATE KEY"}-----"); console.log("private-body")`)).not.toContain("private-body");
   });
 
-  it("show their live output after the turn, and are covered by the check of long work", async () => {
+  it("keep output for the agent's check of long work without streaming it to the transcript", async () => {
     const scripts = backgroundScripts();
     const id = processIdOf(await scripts.run('// @options: {"background": true}\nconst rows = 3;\nconsole.log("first"); console.log("latest"); await tools.slow({}); console.log("after the turn")'));
     await scripts.slowStarted;
@@ -385,10 +385,11 @@ describe("background scripts", () => {
     const work = checkedWork(scripts.registry);
     expect(work).toMatchObject([{ kind: "script", meta: { id, description: "const rows = 3;" } }]);
     expect(await runningWorkFacts(work)).toMatch(/<last_output>\d+m?s ago<\/last_output>\n<latest_output>\nlatest\n<\/latest_output>/);
+    expect(scripts.registry.terminate("outer")).toBe(false);
     scripts.turn.abort();
     scripts.finishSlow();
-    await scripts.settled();
-    expect(scripts.live.at(-1)).toContain("latest\n-> tools.slow {}\nafter the turn");
+    expect(await scripts.settled()).toContain("after the turn");
+    expect(scripts.live).toEqual([]);
     expect(checkedWork(scripts.registry)).toEqual([]);
   });
 });

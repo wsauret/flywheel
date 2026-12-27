@@ -22,6 +22,7 @@ describe("headless chat over ACP", () => {
       output({ kind: "text", id: "t1", content: "Hel", timestamp: 0 })
       await streamed("Hel")
       output({ kind: "text", id: "t1", content: "Hello", timestamp: 0 })
+      output({ kind: "tool", id: "script", name: "code", action: "shell_exec", presentation: { name: "Code", detail: "" }, status: "pending", timestamp: 0 })
       // The tool's input streams before its detail is known.
       output({ kind: "tool", id: "call-1", name: "bash", action: "shell_exec", presentation: { name: "Bash", detail: "" }, status: "streaming", timestamp: 0 })
       await streamed("pending")
@@ -29,6 +30,7 @@ describe("headless chat over ACP", () => {
       await streamed("in_progress")
       output({ kind: "tool", id: "call-1", name: "bash", action: "shell_exec", presentation: { name: "Bash", detail: "cat log" }, status: "completed", content: LARGE_RESULT, timestamp: 0 })
       publish({ cursor: { scope: "session", domain: "budget", sessionId: "root" }, payload: { kind: "budget.updated", budget: { totalsLoading: false, tokens: 1040, cost: 0.3, billedCost: 0.25, priceUnavailable: false, contextPercent: 10, contextPromptTokens: 1000 } } })
+      output({ kind: "tool", id: "script", name: "code", action: "shell_exec", presentation: { name: "Code", detail: "" }, status: "error", errorMessage: "Boom", timestamp: 0 })
       output({ kind: "text", id: "t2", content: "Done.", timestamp: 0 })
       await settle("complete")
     })

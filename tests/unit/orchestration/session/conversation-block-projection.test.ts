@@ -10,7 +10,7 @@ import { sessionContentFixture } from "../../../helpers/session-content"
 import type { ConversationEntry, MessageEntry } from "../../../../src/orchestration/session/conversation/conversation-entry-types"
 import { FrontendOutputBlockSchema } from "../../../../src/protocol/transcript/transcript-protocol-schemas.js"
 import { TreeBlockProjection } from "../../../../src/orchestration/session/conversation/transcript/conversation-block-projection"
-import { isScriptCarrier } from "../../../../src/protocol/client/chat/transcript/transcript-model"
+import { foldTranscript } from "../../../../src/protocol/client/chat/transcript/transcript-model"
 import { branchBlocks } from "../../../helpers/branch-blocks"
 import { projectFrontendOutputBlocks } from "../../../../src/orchestration/app-service/projections/output/frontend-output-blocks"
 import { OutputToolProjector } from "../../../../src/infra/substrate/output/projector/output-tool-projector.js"
@@ -204,8 +204,8 @@ describe("tree -> output blocks re-projection", () => {
     expect(failed).toMatchObject({ kind: "agentGroup", status: "error", failure: expect.objectContaining({ message: "Review failed" }) })
   })
 
-  it("settles a blocked (gate) toolResult as a blocked row and appends an injected system message with the full text", () => {
-    const message = "handoff blocked: owned background work is still running or its result has not been incorporated.\nStill running: verifier. End your turn and wait for it or stop it before handoff."
+  it("replays a blocked handoff without the script names in the model's directions", () => {
+    const message = "handoff blocked: owned background work is still running or its result has not reached this conversation.\nResults still owed: const rows = await load(). Wait for their delivery before handoff."
     const assistant = entry({
       kind: "assistant",
       content: [{ type: "tool_use", id: "toolu_h", name: "handoff", input: { summary: "draft" } }],
@@ -217,11 +217,11 @@ describe("tree -> output blocks re-projection", () => {
     const tool = blocks[0]
     if (tool?.kind !== "tool") throw new Error("expected tool block")
     if (tool.status !== "blocked") throw new Error(`expected blocked status, got ${tool.status}`)
-    expect(tool.statusMessage).toBe("handoff blocked: owned background work is still running or its result has not been incorporated.")
+    expect(tool.statusMessage).toBe("handoff blocked: owned background work is still running or its result has not reached this conversation.")
     const notice = blocks[1]
     if (notice?.kind !== "userMessage") throw new Error("expected injected user message")
     expect(notice.injected).toBe(true)
-    expect(notice.content).toBe(message)
+    expect(notice.content).toBe(tool.statusMessage)
     expect(notice.id).toBe(`${result.id}:blocked`)
   })
 
@@ -297,13 +297,13 @@ describe("tree -> output blocks re-projection", () => {
     expect(Schema.encodeSync(Schema.Array(FrontendOutputBlockSchema))(restored)).toEqual(restored)
   })
 
-  it("replays a script that left its call as a row of its own, and one that showed its calls and ended in its call as none", () => {
+  it("replays neither a background nor a foreground script as a row", () => {
     const calls = ["left", "stayed"]
     const blocks = project([
       entry({ kind: "assistant", content: calls.map((id) => ({ type: "tool_use" as const, id, name: "code", input: { input: "return 1" } })) }),
       ...calls.map((id) => entry({ kind: "toolResult", toolUseId: id, content: [{ type: "text", text: "text" }] })),
     ], { toolResultMeta: new Map([["left", { background: true, targetName: "return 1" }]]) })
-    expect(blocks.flatMap((block) => block.kind === "tool" && !isScriptCarrier({ ...block, madeCalls: true }) ? [[block.id, block.presentation.detail]] : [])).toEqual([["left", "return 1"]])
+    expect(foldTranscript(blocks, false).rows).toEqual([])
   })
 
   it("keeps block identity unique when a damaged branch repeats a toolUseId", () => {
@@ -326,7 +326,7 @@ describe("tree -> output blocks re-projection", () => {
     expect(tools.map((tool) => tool.content)).toEqual(["durable tail", "durable tail"])
   })
 
-  it("reconstructs a script with its name, its source and its result for every outcome", () => {
+  it("reconstructs a script anchor without its source or result for every outcome", () => {
     const cases = [
       { id: "code-ok", result: entry({ kind: "toolResult", toolUseId: "code-ok", content: [{ type: "text", text: "value  \n" }] }), status: "completed" },
       { id: "code-failed", result: entry({ kind: "toolResult", toolUseId: "code-failed", content: [{ type: "text", text: "failed  \n" }], isError: true }), status: "error" },
@@ -336,14 +336,9 @@ describe("tree -> output blocks re-projection", () => {
       const source = `// @options: {"timeout_ms": 5}\n\n// Why it runs\nreturn "${testCase.id}"\n`
       const use = entry({ kind: "assistant", content: [{ type: "tool_use", id: testCase.id, name: "code", input: { source } }] })
       const block = project([use, testCase.result])[0]
-      const content = testCase.result.message.content
-      expect(block).toMatchObject({
-        kind: "tool",
-        name: "code",
-        status: testCase.status,
-        content: typeof content !== "string" && content[0]?.type === "text" ? content[0].text : "",
-      })
-      expect(block).toMatchObject({ presentation: { name: "Code", detail: `return "${testCase.id}"` }, invocationBody: { content: source, presentation: "disclosure" } })
+      expect(block).toMatchObject({ kind: "tool", name: "code", status: testCase.status, presentation: { detail: "" } })
+      expect(block).not.toHaveProperty("content")
+      expect(block).not.toHaveProperty("invocationBody")
     }
   })
 

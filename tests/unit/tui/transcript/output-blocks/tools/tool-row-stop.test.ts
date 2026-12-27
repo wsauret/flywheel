@@ -136,21 +136,22 @@ it("targets stop after an active grouped row wraps", async () => {
   }
 })
 
-it("shows a background script by its title, with Stop while it runs", async () => {
+it("offers Stop only on the command started by a background script", async () => {
   const { presentation } = resolveToolRowPresentation("code", { input: "const secret = 1" }, "/workspace", { targetDescription: "const rows = await load()" })
   const script: ToolEntry = { kind: "tool", id: "script", name: "code", action: "shell_exec", presentation, status: "completed", background: true, timestamp: 0 }
-  const nested: ToolEntry = { kind: "tool", id: "script#1", name: "bash", action: "shell_exec", presentation: { name: "Bash", detail: "echo nested" }, status: "completed", timestamp: 1 }
+  const nested: ToolEntry = { kind: "tool", id: "script#1", name: "bash", action: "shell_exec", presentation: { name: "Bash", detail: "echo nested" }, status: "completed", background: true, runCategoryOverride: "execute", timestamp: 1 }
   const run = terminalTranscript([script, nested], false).timelineBlocks[0]
   if (run?.kind !== "toolRun") throw new Error("expected a tool run")
   const stopped: string[] = []
-  const result = await renderToolRun(run, { managed: () => new Set(["script"]), onStop: (id) => stopped.push(id) })
+  const result = await renderToolRun(run, { managed: () => new Set(["script#1"]), onStop: (id) => stopped.push(id) })
   try {
     await result.renderOnce()
     await result.renderOnce()
     const lines = result.captureCharFrame().split("\n")
-    const y = lines.findIndex((line) => line.includes("Code const rows = await load()"))
+    expect(lines.join("")).not.toContain("Code")
+    const y = lines.findIndex((line) => line.includes("echo nested"))
     expect(y).toBeGreaterThan(0)
     await result.mockMouse.click(lines[y]!.indexOf("stop"), y)
-    expect(stopped).toEqual(["script"])
+    expect(stopped).toEqual(["script#1"])
   } finally { result.renderer.destroy() }
 })

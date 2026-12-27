@@ -194,7 +194,6 @@ export class OutputToolProjector {
       return;
     }
 
-    if (event.parentToolUseId) this.builder.noteScriptCall(event.parentToolUseId);
     if (isHiddenFromTranscript(contract, input)) return;
 
     const isStreamingStart = input !== undefined && Object.keys(input).length === 0;
@@ -275,7 +274,7 @@ export class OutputToolProjector {
 
   handleToolExecutionOutput(toolUseId: string, output: string): void {
     const tracked = this.trackedTools.get(toolUseId);
-    if (tracked?.kind === "agent") return;
+    if (tracked?.kind === "agent" || this.builder.commandBlock(toolUseId)?.name === "code") return;
     this.builder.replaceToolText(toolUseId, output);
   }
 

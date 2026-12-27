@@ -309,5 +309,7 @@ test("An agent card lists its compact tool rows in order, with read runs folded"
     assert.ok(text.indexOf("b.ts") < text.indexOf("ls src"))
     assert.ok(text.indexOf("ls src") < text.indexOf("c.ts"))
     assert.match(text, /Overview, Next step.*Interrupted.*Waiting for the runner/)
+    mounted.setChildren({ children: [first, command, read("b", "b.ts", 4), { ...command, id: "list-again", timestamp: 5 }], total: 4 })
+    assert.match(mounted.text(), /a\.ts.*ls src.*b\.ts.*ls src/)
   } finally { mounted.dispose() }
 })

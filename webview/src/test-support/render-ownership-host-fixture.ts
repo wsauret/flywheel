@@ -14,6 +14,7 @@ interface Node {
   readonly parentElement: Node | null
   /** Whether the node's ancestors reach a mount's `root`, which stands in for the document. */
   readonly isConnected: boolean
+  readonly previousElementSibling: Node | null
   readonly nextSibling: Node | null
   contains(other: Node | null): boolean
   insertBefore(child: Node, before: Node | null): Node
@@ -174,6 +175,10 @@ function createNode(tag: string | undefined, text?: string): Node {
       let node = created
       while (node.parent) node = node.parent
       return node.tag === "root"
+    },
+    get previousElementSibling() {
+      const siblings = created.parent?.children
+      return siblings?.slice(0, siblings.indexOf(created)).findLast(node => node.nodeType === 1) ?? null
     },
     get nextSibling() { return created.parent?.children[created.parent.children.indexOf(created) + 1] ?? null },
     contains(other) { return other !== null && nodes(created).includes(other) },

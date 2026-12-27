@@ -14,7 +14,7 @@ import type { ToolExecutionEntry } from "../../runtime-facts/tool-execution-type
 import { ConversationTreeError } from "../tree/conversation-tree-storage.js"
 import { walkBranchFromLeaf } from "../tree/conversation-tree-context.js"
 import type { BlockReadOptions, IndexedTranscript } from "./branch-history-builder.js"
-import { TreeBlockProjection, type RenderScope } from "./conversation-block-projection.js"
+import { projectToolUse, TreeBlockProjection, type RenderScope } from "./conversation-block-projection.js"
 import { createChildExecutionCwdReader } from "../../metadata/catalog/session-metadata-store.js"
 import { DisplaySources, type DisplaySourceFrontier, type DisplaySourceView, type SlotSource, type ToolSource } from "./display-sources.js"
 import { DisplayRanks, type DisplayRankFrontier, type DisplayRankView } from "./display-ranks.js"
@@ -218,7 +218,7 @@ export class SessionTranscriptProjection {
     const index = await this.advance(state, auxiliary)
     this.state = state
     const scope = index.projection.scope()
-    const runningMetas = await this.replayRunningChildren(scope, auxiliary.toolSummaries.inFlight)
+    const runningMetas = await this.replayRunningChildren(scope, auxiliary.toolMeta, auxiliary.toolSummaries.inFlight)
     this.childPosition = linkedChildPosition(runningMetas)
     this.history = this.publish(index, scope, state, auxiliary, gaps, runningMetas)
     this.toolMetaPosition = auxiliary.toolMeta.position
@@ -416,7 +416,7 @@ export class SessionTranscriptProjection {
           const { slot, offset } = ranks.locate(row)
           const block = await (offset === 0
             ? this.materialize(projection, scope, slot, meta, toolSummaries, collapsed)
-            : this.readInlineChild(required(callOf(view.slot(slot))), meta, offset - 1))
+            : this.readInlineChild(required(callOf(view.slot(slot))), meta, toolSummaries, offset - 1))
           return meta.watchCommands.size ? watches.decorate(block) : block
         }))
       }),
@@ -439,10 +439,9 @@ export class SessionTranscriptProjection {
    *  A `collapsed` tool row states each text over the live cap as its line
    *  count and reads none of them. */
   private materialize(projection: TreeBlockProjection, scope: RenderScope, slot: number, meta: ToolResultDisplayMetaCatchUp, toolSummaries: SessionToolSummarySnapshot, collapsed: boolean): AnyBlock | Promise<AnyBlock> {
-    const rendered = projection.render(scope, slot, collapsed)
-    if (rendered.kind !== "tool" && rendered.kind !== "agentGroup") return rendered
+    const base = projection.render(scope, slot, collapsed)
+    if (base.kind !== "tool" && base.kind !== "agentGroup") return base
     const call = callOf(scope.view.slot(slot))
-    const base = rendered.kind === "tool" && call?.inline && inlineChildren(meta, call).totalCount > 0 ? { ...rendered, madeCalls: true as const } : rendered
     const source = meta.sources.get(rawToolUseId(base.id))
     return collapsed && base.kind === "tool"
       ? settleRead(projection.toolRowReader(base, scope, call), source && this.readRowMeta(meta, source), toolSummaries)
@@ -460,8 +459,16 @@ export class SessionTranscriptProjection {
   }
 
   /** One operation of a script. The script's result carries the images that the operation made. */
-  private async readInlineChild(script: ToolSource, meta: ToolResultDisplayMetaCatchUp, index: number): Promise<AnyBlock> {
-    const child = await inlineChildren(meta, script).readBlock(index)
+  private async readInlineChild(script: ToolSource, meta: ToolResultDisplayMetaCatchUp, toolSummaries: SessionToolSummarySnapshot, index: number): Promise<AnyBlock> {
+    const children = inlineChildren(meta, script)
+    const id = children.blockId(index).slice("tool:".length)
+    const agent = inlineAgent(script, meta, toolSummaries, id)
+    if (agent) {
+      const [{ tool }, measured] = await Promise.all([meta.readChild(agent.source), toolSummaries.measure(agent.run)])
+      const part = { type: "tool_use" as const, id: tool.toolUseId, name: tool.toolName, input: tool.input ?? {} }
+      return projectToolUse(part, id, tool.calledAt ?? 0, script.executionCwd, measured, undefined, undefined)
+    }
+    const child = await children.readBlock(index)
     const images = script.collapsedResult?.images
     return images ? withNestedImages(child, nestedCallImages(inlineCallId(script, child.id), await this.imageCalls(meta, script), images)) : child
   }
@@ -478,18 +485,21 @@ export class SessionTranscriptProjection {
   ): Promise<IndexedGroupChildren> {
     const { view } = scope
     const slot = view.ids.get(id)
-    const base = slot === undefined ? undefined : projection.render(scope, slot)
-    if (base?.kind !== "agentGroup") throw new Error(`Missing output group ${id}`)
-    const childSessionId = linkedChildSessionId(base)
+    const script = slot === undefined ? inlineScript(view, meta, id) : undefined
+    const direct = slot === undefined ? undefined : projection.render(scope, slot)
+    const blockId = id.slice("tool:".length)
+    const base = direct?.kind === "agentGroup" ? direct : script && inlineAgent(script, meta, toolSummaries, blockId)?.run
+    if (!base) throw new Error(`Missing output group ${id}`)
+    const childSessionId = sessionOfLink(base.linkUri)
     const settled = !isAgentInFlight(base.status)
     // A card's operations ran in its child's own directory, read only for a
     // card whose operations are read.
-    const callCwd = view.tool(base.id)?.executionCwd ?? view.frontier.executionCwd
+    const callCwd = script?.executionCwd ?? view.tool(blockId)?.executionCwd ?? view.frontier.executionCwd
     const context = {
       executionCwd: callCwd,
       // A continuation row lists operations that another row lists too, so
       // its child ids carry the row's own id to stay unique in the transcript.
-      idSuffix: base.id.slice(rawToolUseId(base.id).length) || (childSessionId ? `#${base.id}` : ""),
+      idSuffix: blockId.slice(base.toolUseId.length) || (childSessionId ? `#${blockId}` : ""),
       presentation: "container" as const,
     }
     if (childSessionId && settled) {
@@ -498,7 +508,7 @@ export class SessionTranscriptProjection {
       // operations, such as the interrupted result of an orphaned call that
       // its runner repairs when it attaches, so each read catches up the
       // child. A catch-up with no new fact reads no fact.
-      const run = projection.toolBlockReader(base, scope).run
+      const run = "kind" in base ? projection.toolBlockReader(base, scope).run : base
       const [childMeta, measured, executionCwd] = await Promise.all([this.readSettledChild(childSessionId), run ? toolSummaries.measure(run) : undefined, this.childDirectory(childSessionId, callCwd)])
       return childMeta.sessionChildren({ ...context, executionCwd, settledCount: measured?.totalToolCount ?? base.totalToolCount })
     }
@@ -516,12 +526,14 @@ export class SessionTranscriptProjection {
    *  runs here when the call of its in-flight run is a displayed call of this
    *  branch. Only the in-flight summaries are read, which the merged summary
    *  reader advances with its changes: a settled card costs nothing. */
-  private async replayRunningChildren({ view }: RenderScope, inFlight: ReadonlyMap<string, ToolHistorySummary>): Promise<ReadonlyMap<string, ToolResultDisplayMetaCatchUp>> {
+  private async replayRunningChildren({ view }: RenderScope, meta: ToolResultDisplayMetaCatchUp, inFlight: ReadonlyMap<string, ToolHistorySummary>): Promise<ReadonlyMap<string, ToolResultDisplayMetaCatchUp>> {
     const running = new Set<string>()
     for (const [toolUseId, summary] of inFlight) {
       const childSessionId = sessionOfLink(summary.linkUri)
+      if (childSessionId === undefined) continue
       const blockId = view.latest.get(toolUseId)
-      if (childSessionId !== undefined && blockId !== undefined && view.tool(blockId)?.slot !== undefined) running.add(childSessionId)
+      const call = blockId === undefined ? inlineScript(view, meta, `tool:${toolUseId}`) : view.tool(blockId)
+      if (call?.slot !== undefined) running.add(childSessionId)
     }
     this.runningChildIds = [...running]
     return await this.linkedChildren.replay(this.runningChildIds)
@@ -615,33 +627,44 @@ function inlineCallId(script: ToolSource, id: string): string {
   return id.slice(0, id.length - (script.blockId.length - rawToolUseId(script.blockId).length))
 }
 
-/** The row of an operation that a Code call shows. A nested call is named
+/** The nested call id includes its sequence number. Only the script's repeat suffix is not part of the run key. */
+function inlineAgent(script: ToolSource, meta: ToolResultDisplayMetaCatchUp, toolSummaries: SessionToolSummarySnapshot, id: string) {
+  const callId = inlineCallId(script, id)
+  const source = meta.sources.get(callId)
+  if (source?.toolName !== "subagent") return undefined
+  const run = toolSummaries.summaries.get(callId)
+  return run && { source, run }
+}
+
+/** The script that shows an operation. A nested call is named
  *  `<parent call>#<sequence>`, and its row adds the repeat suffix of its
  *  parent's occurrence, so an id can hold several `#` cuts. The longest cut
  *  whose source names a parent call is the call; the rest is the suffix that
  *  selects the parent's occurrence. The lookup reads only that occurrence's
  *  operations. */
-function inlineRow(view: DisplaySourceView, ranks: DisplayRankView, meta: ToolResultDisplayMetaCatchUp, identity: string): number {
-  if (!identity.startsWith("tool:")) return -1
+function inlineScript(view: DisplaySourceView, meta: ToolResultDisplayMetaCatchUp, identity: string): ToolSource | undefined {
+  if (!identity.startsWith("tool:")) return undefined
   const id = identity.slice("tool:".length)
   for (let cut = id.length; cut > 0; cut = id.lastIndexOf("#", cut - 1)) {
     const parent = meta.sources.get(id.slice(0, cut))?.parentToolUseId
     const source = parent === undefined ? undefined : view.tool(`${parent}${id.slice(cut)}`)
-    if (!source?.inline || source.slot === undefined) continue
-    const children = inlineChildren(meta, source)
-    for (let index = 0; index < children.blockCount; index += 1) {
-      if (children.blockId(index) === identity) return ranks.start(source.slot) + 1 + index
-    }
+    if (source?.inline && source.slot !== undefined) return source
+  }
+  return undefined
+}
+
+function inlineRow(view: DisplaySourceView, ranks: DisplayRankView, meta: ToolResultDisplayMetaCatchUp, identity: string): number {
+  const source = inlineScript(view, meta, identity)
+  if (source?.slot === undefined) return -1
+  const children = inlineChildren(meta, source)
+  for (let index = 0; index < children.blockCount; index += 1) {
+    if (children.blockId(index) === identity) return ranks.start(source.slot) + 1 + index
   }
   return -1
 }
 
 function linkedChildPosition(children: ReadonlyMap<string, ToolResultDisplayMetaCatchUp>): string {
   return [...children.values()].map((snapshot) => snapshot.position).join(":")
-}
-
-function linkedChildSessionId(base: AnyBlock): string | undefined {
-  return base.kind === "agentGroup" ? sessionOfLink(base.linkUri) : undefined
 }
 
 function sessionOfLink(linkUri: string | undefined): string | undefined {

@@ -18,7 +18,7 @@ interface RowHold extends Pick<ScrollPreserveChannel, "holdRow" | "standIn"> {
 export function createRowHold(mounted: MountedRowRegistry | undefined, reading: ReadingPosition, viewRows: () => number | undefined): RowHold {
   type Request = { readonly row: Renderable; readonly depth: number }
   let held: Request | undefined
-  let heading: Request | undefined
+  let heading: Renderable | undefined
 
   /** Rows from the top of the view down to `row`, which is negative above the view. */
   const depthOf = (row: Renderable): number | undefined => {
@@ -46,14 +46,14 @@ export function createRowHold(mounted: MountedRowRegistry | undefined, reading: 
       // that wrap anew above the top would move it.
       if (rows !== undefined && depth !== undefined && depth >= 0 && depth < rows) held = { row, depth }
     },
-    standIn(row) {
+    standIn(row, covers) {
       if (viewRows() === undefined) return
-      const depth = depthOf(row)
-      // Of several headings above the view, the nearest one took the reader's row.
-      if (depth !== undefined && depth < 0 && depth > (heading?.depth ?? -Infinity) && readingStands()) heading = { row, depth }
+      const text = reading.textPosition?.text?.deref()
+      // Several headings can form at once. Use the one that took this call.
+      if (text && covers(text) && readingStands()) heading = row
     },
     take(apply) {
-      const above = heading?.row
+      const above = heading
       let request = held
       clear()
       if (!apply || !mounted || !reading.anchor) return false
