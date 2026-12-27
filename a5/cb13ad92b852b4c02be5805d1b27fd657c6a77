@@ -1,0 +1,74 @@
+docs/architecture-intent/tools.md
+  h_4b47e9e4a8b456 456
+docs/guide.md
+  h_4b47e9e4a8b456 116-119
+docs/product-intent/cloud-machines.md
+  h_4b47e9e4a8b456 23,31
+src/infra/substrate/output/tools/displays/bash.ts
+  h_4b47e9e4a8b456 3,37,73-77,114,123
+src/infra/substrate/output/tools/shell-summary.ts
+  h_4b47e9e4a8b456 49-54
+src/orchestration/agent-runtime/tools/bash/bash-guidance.ts
+  h_4b47e9e4a8b456 43-45
+src/orchestration/agent-runtime/tools/bash/bash.ts
+  h_4b47e9e4a8b456 33,159,396,448,456,462-465
+src/orchestration/agent-runtime/tools/bash/execution/managed-command.ts
+  h_4b47e9e4a8b456 23,112,475-483,559
+src/orchestration/agent-runtime/tools/bash/execution/shell-execution.ts
+  h_4b47e9e4a8b456 51,125-126,129,134,139-141,144,170
+src/orchestration/agent-runtime/tools/bash/execution/shell-runtime-types.ts
+  h_4b47e9e4a8b456 108-109
+src/orchestration/agent-runtime/tools/bash/policy/bash-write-targets.ts
+  h_4b47e9e4a8b456 20-21,52
+src/orchestration/agent-runtime/tools/types.ts
+  h_4b47e9e4a8b456 511-516
+src/orchestration/modules/cloud-agents/agents/cloud-environment.ts
+  h_4b47e9e4a8b456 16,51,74-76
+src/orchestration/modules/cloud-agents/agents/placement-guidance.ts
+  h_4b47e9e4a8b456 3,5,11-21
+src/orchestration/modules/cloud-agents/agents/project-command.ts
+  h_4b47e9e4a8b456 1-143
+src/orchestration/modules/cloud-agents/connection/command-file.ts
+  h_4b47e9e4a8b456 1-22
+src/orchestration/modules/cloud-agents/connection/machine-connection.ts
+  h_4b47e9e4a8b456 107-108,152,218,322
+src/orchestration/modules/cloud-agents/connection/machine-files.ts
+  h_4b47e9e4a8b456 45-50,158-159,161-175
+src/orchestration/modules/cloud-agents/connection/machine-records.ts
+  h_4b47e9e4a8b456 91
+src/orchestration/modules/cloud-agents/connection/machine-session.ts
+  h_4b47e9e4a8b456 52-53,209-213
+src/orchestration/modules/cloud-agents/landing/project-files.ts
+  h_4b47e9e4a8b456 3,32-47
+src/orchestration/modules/cloud-agents/landing/work-landings.ts
+  h_4b47e9e4a8b456 16
+src/orchestration/modules/cloud-agents/messages/handshake.ts
+  h_4b47e9e4a8b456 35-36
+src/orchestration/modules/cloud-agents/messages/messages.ts
+  h_4b47e9e4a8b456 26-27
+src/orchestration/modules/cloud-agents/tool-host/files/host-files.ts
+  h_4b47e9e4a8b456 7-8,29,31-40,59-69
+src/orchestration/modules/cloud-agents/tool-host/tool-host.ts
+  h_4b47e9e4a8b456 307
+src/orchestration/modules/subagents/execution/result/work-log.ts
+  h_4b47e9e4a8b456 1,38
+tests/unit/infra/substrate/output/tools/shell-summary.test.ts
+  h_4b47e9e4a8b456 56-62
+tests/unit/orchestration/agent-runtime/runner/runtime-assembly-cloud-agents.test.ts
+  h_4b47e9e4a8b456 17,55-56,61,115
+tests/unit/orchestration/modules/cloud-agents/agents/cloud-environment.test.ts
+  h_4b47e9e4a8b456 2,13-19,23-218
+tests/unit/orchestration/modules/cloud-agents/connection/machine-files.test.ts
+  h_4b47e9e4a8b456 207-208
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "a5cb13ad92b852b4c02be5805d1b27fd657c6a77",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
