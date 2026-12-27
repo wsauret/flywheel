@@ -88,7 +88,7 @@ Decision checklist:
 5. Could a reader understand this in 30 seconds without context? If not, the names or shape are wrong.
 6. Does data flow in one direction? If A updates B and B updates A, pick one owner.
 
-Symptoms vs. root cause: several issues clustered in one area suggest a structural defect. Treat it as a hypothesis and test it before you redesign.
+Symptoms vs. root cause: several issues clustered in one area suggest a structural defect. Test that hypothesis before you redesign. In review, look for fixes that compensate for one limitation even when checks pass. Compare them with a simpler representation, owner, or boundary that removes it, under the same requirements and checks.
 
 Defensive code is a claim about a risk. Before adding a guard, fallback, tie-breaker, retry, lock, compatibility path, or extension point, trace the concern to ground truth: the actual producers, loaders, schemas, ownership rules, and runtime ordering that decide whether the state can occur. Theoretical possibility is not evidence.
 

@@ -550,7 +550,7 @@ describe("capability render matrix", () => {
     }
   }, 60_000);
 
-  test("with every agent type off, a new chat tree plans no dispatch tool and no roster, and still launches workflows; one type on brings both back", async () => {
+  test("chat keeps local checks with every type off, restores dispatch with one type, and offers independent investigation only with a suitable type", async () => {
     const capture = selection([]);
     const everyType = [...new Set([...definitions.personas.values()].map((agent) => agent.kind === "persona" ? agent.role : "general"))];
     const chatWith = async (disabledTypes: readonly string[]) => {
@@ -558,15 +558,28 @@ describe("capability render matrix", () => {
       const assembly: PromptAssembly = { projectRoot: root, userDataRoot: root, accountHome: root, scratchDir: join(root, "session", "scratch"), definitions, runtimeConfig: config, capture, live: capture, workflowsMode: "on", servingModel: PROFILES[0]!, hosts: true };
       const planned = await planPromptRequest(assembly, { personas: definitions.personas, purpose: CHAT, askUser: true });
       const prompt = (await promptParts(assembly, CHAT, planned, sources)).map((part) => part.text).join("\n");
-      return { tools: [...planned.tools.keys()], roster: prompt.includes("# Subagents") };
+      return {
+        tools: [...planned.tools.keys()],
+        roster: prompt.includes("# Subagents"),
+        localCheck: prompt.includes("a nearby working case"),
+        investigation: prompt.includes("a fresh subagent"),
+      };
     };
 
     const allOff = await chatWith(everyType);
     expect(allOff.tools).not.toContain("subagent");
     expect(allOff.roster).toBe(false);
     expect(allOff.tools).toContain("workflow");
+    expect(allOff.localCheck).toBe(true);
+    expect(allOff.investigation).toBe(false);
     const explorerOn = await chatWith(everyType.filter((type) => type !== "explorer"));
     expect(explorerOn.tools).toContain("subagent");
     expect(explorerOn.roster).toBe(true);
+    expect(explorerOn.investigation).toBe(true);
+    expect((await chatWith(everyType.filter((type) => type !== "general"))).investigation).toBe(true);
+    const advisorOnly = await chatWith(everyType.filter((type) => type !== "advisor"));
+    expect(advisorOnly.tools).toContain("subagent");
+    expect(advisorOnly.localCheck).toBe(true);
+    expect(advisorOnly.investigation).toBe(false);
   });
 });

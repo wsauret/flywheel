@@ -29,7 +29,7 @@ Explicit requirements and confirmed correctness, behavioral, security, data-inte
 - Reject speculative code, compatibility paths without consumers, hypothetical hardening, and elements whose deletion changes no required behavior. Concrete signals: a branch with no reachable producer, a tie-breaker for a state prevented by construction, race protection contradicted by actual ownership or serialization, validation repeated after a trusted boundary, a fallback that conceals an invariant violation, and configuration that exists only to preserve hypothetical flexibility.
 - Report any defensive element the design or code adds for a risk the user did not state and that the design does not disclose with evidence. Missing disclosure is a finding even when the defense turns out to be justified.
 - Tolerate local duplication until a real shared abstraction is evident. Extract when reuse or cohesive ownership is concrete, not to satisfy a checklist.
-- Treat clustered local symptoms as evidence of one structural defect and propose the coherent root correction.
+- When fixes cluster, test whether they share an assumption. Support a structural finding by showing which fixes a different representation, owner, or boundary eliminates and how it meets the same requirements and checks.
 
 ## Catalog
 
