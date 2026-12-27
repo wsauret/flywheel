@@ -32,6 +32,8 @@ const OpeningAnswerSchema = Schema.Union([
     /** `new`: the tool host holds nothing of an earlier connection. */
     state: Schema.Literals(["new", "kept"]),
     build: Name,
+    /** Older tool hosts reject unknown fields on file requests. */
+    commandFiles: Schema.optionalKey(Schema.Literal(true)),
     received: Count,
     /** The clock of the machine, in epoch milliseconds. */
     nowMs: Schema.Finite,

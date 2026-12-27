@@ -204,5 +204,7 @@ describe("the files that a call on a cloud machine names", () => {
     expect((await read(1000, 10)).size).toBe(1000)
     // A file can shrink while the machine reads it.
     expect((await read(8, 3)).bytes).toHaveLength(3)
+    const { files } = setup({ value: { found: "file", size: 8 }, bytes: new Uint8Array(3) })
+    await expect(files.command.input("a", 10)).rejects.toThrow("did not arrive whole")
   })
 })

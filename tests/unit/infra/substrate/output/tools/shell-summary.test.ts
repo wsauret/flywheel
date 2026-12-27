@@ -53,6 +53,13 @@ describe("a streamed shell summary", () => {
     expect(streamRows(input, Infinity).at(-1)).toEqual(settled)
   })
 
+  test("names the project computer while streaming and on replay without changing the Bash row", () => {
+    const input = { summary: "Check account", needs_this_computer: true, command: "check-account" }
+    const row = resolveToolRowPresentation("bash", input, "/workspace")
+    expect(row.presentation).toEqual({ name: "Bash", detail: "check-account", summary: "Project computer: Check account" })
+    expect(streamRows(input).at(-1)).toEqual(row)
+  })
+
   test("masks a credential and bounds a summary in units as well as in graphemes", () => {
     expect(normalizeShellSummary(`Push with ${TOKEN}`)).toBe("Push with [redacted secret]")
     const marks = normalizeShellSummary(`a${"\u0301".repeat(16_000)} b`)

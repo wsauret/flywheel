@@ -304,7 +304,7 @@ export function createToolHost({ build, spawnOwned, directories, shellReady, wor
     const earlier = home
     const runtime = earlier?.name === opening.runtime ? earlier : runtimeOf(opening.runtime)
     const version = SPOKEN_VERSIONS.find((spoken) => opening.versions.includes(spoken)) ?? 0
-    const answer = { kind: "opened" as const, version, state: isNew ? "new" as const : "kept" as const, build, received: runtime.stream.received, nowMs: Date.now() }
+    const answer = { kind: "opened" as const, version, state: isNew ? "new" as const : "kept" as const, build, commandFiles: true as const, received: runtime.stream.received, nowMs: Date.now() }
     return { answer, attach: () => {
       const before = socket
       socket = from

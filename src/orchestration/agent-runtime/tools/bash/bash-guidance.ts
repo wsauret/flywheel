@@ -40,6 +40,9 @@ const WATCH_GUIDANCE = "Run this command in the background as a watch: each line
  *  persistence rules live on their fields. */
 const commandProperties = (background: boolean, persistence: boolean, mutatingDeclaration: boolean) => ({
   command: { type: "string" },
+  needs_this_computer: { type: "boolean" },
+  input_files: { type: "array", items: { type: "string" } },
+  output_files: { type: "array", items: { type: "string" } },
   cwd: { type: "string", description: "Default: project root." },
   timeout: { type: "number", description: timeoutGuidance(background) },
   ...(background ? { background: { type: "boolean", description: "Run the command as a managed background process." } } : {}),

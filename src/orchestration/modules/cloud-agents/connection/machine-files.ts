@@ -42,6 +42,12 @@ export interface MachineFilesInput {
 type Place = "machine" | "sent" | "computer"
 
 export interface MachineFiles {
+  /** File operations relative to the agent's work tree. Neither computer follows links. */
+  readonly command: {
+    input(path: string, room: number, signal?: AbortSignal): Promise<Uint8Array>
+    checkNew(path: string, signal?: AbortSignal): Promise<void>
+    create(path: string, bytes: Uint8Array, signal?: AbortSignal): Promise<void>
+  }
   /** The path here that a tool input means, and where its file is. */
   locate(path: string, context: Pick<ToolAdmissionContext, "executionCwd" | "scratchDir" | "readToolPath">): Promise<{ readonly path: string; readonly place: Place }>
   /** Sends the files at paths of Flywheel's own, and answers what the agent must know about the ones that stay here. A
@@ -149,7 +155,24 @@ export function createMachineFiles({ ask, paths, projectRoot, workTree, skillPac
     return notices
   }
 
+  const root = paths.toMachine(workTree)
+  const collision = (path: string) => new FileNotSent(`${path} already exists on the cloud machine.`)
   return {
+    command: {
+      async input(path, room, signal) {
+        const { value: { found, size }, bytes } = await ask({ kind: "read", path, maxBytes: room, command: { root, purpose: "input" } }, undefined, { signal })
+        if (found !== "file" || size !== bytes.byteLength || size > room) throw new FileNotSent(`${path} did not arrive whole within the ${LIMIT} limit.`)
+        return bytes
+      },
+      async checkNew(path, signal) {
+        const { value: { found } } = await ask({ kind: "read", path, maxBytes: 0, command: { root, purpose: "output" } }, undefined, { signal })
+        if (found !== "absent") throw collision(path)
+      },
+      async create(path, bytes, signal) {
+        const { value: { kept } } = await ask({ kind: "put", path, sha256: createHash("sha256").update(bytes).digest("hex"), executable: false, createUnder: root }, bytes, { signal })
+        if (kept) throw collision(path)
+      },
+    },
     async locate(raw, context) {
       const { executionCwd, scratchDir } = context
       const here = paths.toHome(raw)

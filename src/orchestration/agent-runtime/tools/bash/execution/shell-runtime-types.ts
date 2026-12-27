@@ -105,6 +105,8 @@ export interface ProjectMutationSettlement {
 /** What landing one private copy did. `report` is model-facing text the runner appends to the command's result. */
 export interface ProjectMutationLanding {
   readonly report: string;
+  /** File transfer failed even if the program exited successfully. Preserve the program's exit code. */
+  readonly failed?: true;
   /** Recovery and verification failures remain visible beside retained diffs. */
   readonly retainReport?: true;
   /** The files that landed, absent when none did. */

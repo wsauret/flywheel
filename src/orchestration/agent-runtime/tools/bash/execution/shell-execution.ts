@@ -48,6 +48,7 @@ function withLanding(result: ToolResult, landing: ProjectMutationLanding | undef
   const executionOutputTail = settledLandingOutput(result.executionOutputTail ?? "", landing);
   return {
     ...result,
+    ...(landing.failed && result.outcome === "ok" ? { outcome: "error" } : {}),
     content: `${result.content}\n\n${landing.report}`,
     ...(result.commandOutput ? { commandOutput: { ...result.commandOutput, landingReport: landing.report } } : {}),
     ...(executionOutputTail ? { executionOutputTail } : {}),
@@ -121,24 +122,26 @@ export async function runManagedShell(options: ManagedShellExecutionOptions & Ex
     }
   };
   const foregroundHold = options.foreground ? options.hold : undefined;
-  let owned: Awaited<ReturnType<OwnedSpawn>>;
-  try {
+  const launch = async (): ReturnType<OwnedSpawn> => {
+    await context.commandFiles?.stage(context.signal);
     await operations.writeScript(scriptPath, buildBackgroundScript(script, logPath, platform));
     if (options.personShell) await options.personShell.record();
-    // Every managed command can cross a planned replacement without a stdin producer.
+    // The temporary command folder and its file connection belong to this runtime. Its process must end here.
     // A person's command may not leave a detached helper running after its
     // row settles, so its exit also ends every marked descendant; an agent's
     // command keeps the ordinary natural exit.
     try {
-      owned = await spawnOwned(shellInvocation(platform, scriptPath), { cwd: context.executionCwd, env, handover: true, stdin: "ignore", ...(options.personShell ? { onPayloadExit: "end-descendants" as const } : {}) });
+      return await spawnOwned(shellInvocation(platform, scriptPath), { cwd: context.executionCwd, env, handover: !context.commandFiles, stdin: "ignore", ...(options.personShell ? { onPayloadExit: "end-descendants" as const } : {}) });
     } catch (error) {
       options.personShell?.failed(processId);
       throw error;
     }
-  } catch (error) {
+  };
+  const owned = await launch().catch(async (error: unknown) => {
+    await context.commandFiles?.finish(false);
     await releaseSpool(false);
     throw error;
-  }
+  });
   const commandEnded = foregroundHold?.running();
   if (options.onExited) void owned.exited.then(options.onExited, options.onExited);
   const startedAtMs = Date.now();
@@ -164,6 +167,7 @@ export async function runManagedShell(options: ManagedShellExecutionOptions & Ex
     executionOutputThrottleMs,
     postExitDrainGraceMs: options.postExitDrainGraceMs ?? POST_EXIT_DRAIN_GRACE_MS,
     ...(privateCopy ? { privateCopy } : {}),
+    commandFiles: context.commandFiles,
     ...(options.watch ? { watch: { position: 0, events: 0 } } : {}),
     serverLaunch: options.serverLaunch,
     statusSource: options.statusSource,

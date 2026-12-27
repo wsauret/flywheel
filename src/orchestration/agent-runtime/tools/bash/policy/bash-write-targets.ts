@@ -17,6 +17,8 @@ export interface WriteScope {
   readonly projectRoot: string;
   readonly userDataRoot: string;
   readonly scratchDir?: string;
+  /** A fresh directory that the runtime created for this one command. */
+  readonly temporaryDirectory?: string;
   readonly cwd: string;
   readonly env: Readonly<ShellEnvironment>;
   readonly dialect?: ShellDialect;
@@ -47,7 +49,7 @@ export function scopeAdmission(scope: WriteScope): ShellWriteAdmission {
   const dialect = scope.dialect ?? "bash";
   let roots: string[] | undefined;
   const allowedRoots = (): readonly string[] => {
-    roots ??= (scope.readOnly ? [scope.scratchDir] : [scope.projectRoot, scope.userDataRoot, ...registeredWorktreeRoots(scope.projectRoot)])
+    roots ??= [scope.temporaryDirectory, ...(scope.readOnly ? [scope.scratchDir] : [scope.projectRoot, scope.userDataRoot, ...registeredWorktreeRoots(scope.projectRoot)])]
       .filter((path): path is string => path !== undefined)
       .map(path => placeShellPath({ value: path }, scope.cwd, dialect))
       .filter((path): path is string => path !== null);

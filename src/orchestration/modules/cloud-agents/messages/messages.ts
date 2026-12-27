@@ -23,8 +23,8 @@ const RequestSchema = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("output"), processId: IdSchema, offset: Schema.optionalKey(Count), limit: Count, query: Schema.optionalKey(Schema.String) }),
   Schema.Struct({ kind: Schema.Literal("outputAt"), processId: IdSchema }),
   /** Its bytes are the file. */
-  Schema.Struct({ kind: Schema.Literal("put"), path: Path, sha256: Sha256, executable: Schema.Boolean }),
-  Schema.Struct({ kind: Schema.Literal("read"), path: Path, maxBytes: Count }),
+  Schema.Struct({ kind: Schema.Literal("put"), path: Path, sha256: Sha256, executable: Schema.Boolean, createUnder: Schema.optionalKey(Path) }),
+  Schema.Struct({ kind: Schema.Literal("read"), path: Path, maxBytes: Count, command: Schema.optionalKey(Schema.Struct({ root: Path, purpose: Schema.Literals(["input", "output"]) })) }),
   /** The canonical path of an existing directory, named from another one. */
   Schema.Struct({ kind: Schema.Literal("directory"), from: Path, requested: Schema.String, label: Schema.String }),
   /** `missingTail`: the part of the path that does not exist yet stays as named, instead of a failure. */

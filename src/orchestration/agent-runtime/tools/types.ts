@@ -508,6 +508,12 @@ export interface ToolContext {
   /** What the calling agent works in, for a tool that reads the agent's files or directories itself. Read it through
    *  `executionEnvironmentOf`: absent means the project's computer. */
   executionEnvironment?: ExecutionEnvironment;
+  /** A temporary working folder that the execution environment supplies for one shell call. Preparation may refuse
+   *  before launch. Settlement removes the folder and reports any failure to return the files. */
+  commandFiles?: {
+    stage(signal?: AbortSignal): Promise<void>;
+    finish(success: boolean, signal?: AbortSignal): Promise<string | undefined>;
+  };
   /** The path readings of this call, which its admission and its handler share (`toolPathOf`). The dispatch seam sets
    *  it for each call. Absent outside dispatch, where every use reads the path again. */
   readToolPath?: ToolPathReader;

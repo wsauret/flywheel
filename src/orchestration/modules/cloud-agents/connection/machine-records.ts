@@ -88,7 +88,7 @@ export function createMachineRecords({ sessionId, writer, reader, evidence, reco
       return (await recordedOf(toolUseId, "tool.result.recorded")).some((fact) => fact.type === "tool.result.recorded" && fact.payload.outcome !== "interrupted")
     },
     async shellCall(toolUseId) {
-      const [call] = (await recordedOf(toolUseId, "tool.input.completed")).flatMap((fact) => fact.type === "tool.input.completed" && fact.payload.toolName === "bash" ? [fact.payload] : [])
+      const [call] = (await recordedOf(toolUseId, "tool.input.completed")).flatMap((fact) => fact.type === "tool.input.completed" && fact.payload.toolName === "bash" && fact.payload.input.needs_this_computer !== true ? [fact.payload] : [])
       return call && { modelRequestId: call.modelRequestId, ...(call.parentToolUseId === undefined ? {} : { parentToolUseId: call.parentToolUseId }) }
     },
   }

@@ -104,6 +104,8 @@ export interface MachineConnection {
   connected(): boolean
   /** What to add to a time of the machine to get the time of this computer. */
   clockOffsetMs(): number
+  /** The current host accepts contained, create-only command file requests. */
+  supportsCommandFiles(): boolean
   /** Sends a message, now or once a socket is open again. */
   send(message: HomeMessage, bytes?: Uint8Array): void
   /** Expects another tool host in place of this one, which is then no loss. Settles once it answered, or rejects as
@@ -147,6 +149,7 @@ export function connectMachine(input: MachineConnectionInput): MachineConnection
   let current: Attempt | undefined
   let ended = false
   let offsetMs = 0
+  let commandFiles = false
   let retryMs = timings.retryMs
   let retryTimer: ReturnType<typeof setTimeout> | undefined
   let asking = false
@@ -212,6 +215,7 @@ export function connectMachine(input: MachineConnectionInput): MachineConnection
     isNew = false
     own.open = true
     offsetMs = Date.now() - answer.nowMs
+    commandFiles = answer.commandFiles === true
     retryMs = timings.retryMs
     if (droppedAtMs !== undefined) log.info("cloud machine connected again", { machine, afterMs: Date.now() - droppedAtMs })
     droppedAtMs = undefined
@@ -315,6 +319,7 @@ export function connectMachine(input: MachineConnectionInput): MachineConnection
     opened: first.promise,
     connected: () => current?.open === true,
     clockOffsetMs: () => offsetMs,
+    supportsCommandFiles: () => commandFiles,
     send(message, bytes) { if (!ended) stream.send(message, bytes) },
     restarts(asked) {
       const own = Promise.withResolvers<OpenedMachine>()

@@ -20,7 +20,7 @@ Agents start on this computer without waiting for the first image. Once it is re
 
 ## PI-CLOUD-005: Some agents always run on the project's computer
 
-An agent runs on the project's computer, whatever the setting says, when its launch names publication, when its directory is outside the project's repository, or when it repeats the measurement of an experiment. The launching agent can also state that a task needs that computer, for a subagent and for an agent of a workflow. It does so only for work that no cloud machine can do, or when the person asks, and gives that work an agent of its own. Agents get guidance about this choice only while the project's new agents run on cloud machines.
+An agent runs on the project's computer, whatever the setting says, when its launch names publication, when its directory is outside the project's repository, or when it repeats the measurement of an experiment. The launching agent can also state that a task needs that computer, for a subagent and for an agent of a workflow. It does so only for work that no cloud machine can do, or when the person asks. A cloud agent can send just one command instead. Agents get guidance about this choice only while the project's new agents run on cloud machines.
 
 ## PI-CLOUD-006: An agent starts from the exact files of its directory
 
@@ -28,7 +28,7 @@ An agent on a cloud machine starts from the files of its work tree as they are a
 
 ## PI-CLOUD-007: Workspace tools work the same on a cloud machine
 
-An agent on a cloud machine has the same shell, file, and search tools as on the project's computer, and they act on its machine. The file work and web requests of its scripts run there too. Background commands, watches, Detach, Stop, and waits behave the same, and every client shows them the same way.
+An agent on a cloud machine has the same shell, file, and search tools as on the project's computer, and they act on its machine. The file work and web requests of its scripts run there too. Background commands, watches, Detach, Stop, and waits behave the same, and every client shows them the same way. A cloud agent can explicitly run one shell command on the project's computer with its usual permissions. Flywheel shows where it ran, uses only the named input and output files for transfer, and never retries it on another machine.
 
 ## PI-CLOUD-008: Tools of the project's computer stay there
 

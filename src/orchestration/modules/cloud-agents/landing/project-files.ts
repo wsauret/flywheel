@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto"
 import { posix } from "node:path"
+import { FLYWHEEL_DIR_NAME } from "../../../../infra/platform/files/directory-authorities.js"
 import type { TreeEntry } from "./git-directory.js"
 
 /** The files of a project that cloud machines treat in their own way. */
@@ -27,6 +28,22 @@ function isDependencyFile(path: string): boolean {
 /** Whether the file can hold credentials by its name, so that it goes to a cloud machine only when the project tracks it
  *  or the person allowed it. */
 export const isEnvironmentFile = (path: string): boolean => /(?:^|[\\/])\.env(?:\.[^\\/]*)?$/i.test(path)
+
+/** Whether a path belongs to Flywheel's state. Git itself refuses a pack with a name that leaves the directory or that
+ *  a file system reads as Git metadata, and applies the same rules as here to `.git`: letter case, characters that
+ *  macOS leaves out of a name, and the forms and short names of Windows. */
+export function isForeign(path: string): boolean {
+  return path.split(/[\\/]/).some(name => {
+    const plain = name.normalize("NFKD").replace(/\p{Default_Ignorable_Code_Point}/gu, "").toLowerCase().replace(/(?::.*|[. ]+)$/, "")
+    return plain === FLYWHEEL_DIR_NAME || /^flywhe~\d+$/.test(plain)
+  })
+}
+
+/** Names that cannot be copied to a Windows directory. */
+export function isUnnameableOnWindows(path: string): boolean {
+  // oxlint-disable-next-line eslint/no-control-regex -- boundary: Windows refuses the control characters by code
+  return path.split("/").some(name => /[<>:"\\|?*\u0000-\u001f]|[. ]$/.test(name) || /^(?:con|prn|aux|nul|com\d|lpt\d)(?:\.|$)/i.test(name))
+}
 
 /** What decides whether the setup script must run again. */
 export interface SetupDigests {

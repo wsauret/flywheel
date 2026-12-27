@@ -13,6 +13,7 @@ import { resolveExecutionDirectoryInput } from "../../../../infra/platform/files
 import { below } from "../connection/machine-paths.js"
 import { leadWith, workspaceTool } from "../connection/machine-tool.js"
 import type { Machine } from "../connection/machine.js"
+import { projectCommands } from "./project-command.js"
 import type { Landed } from "./files/machine-work.js"
 import { MachineChanged, type AgentMachine, type AgentMachineCall } from "./life/agent-machine.js"
 
@@ -47,7 +48,7 @@ export function createCloudEnvironment({ agent, projectRoot, userDataRoot, relea
     const { prepareAdmission, executionPolicy } = tool
     const call = <T>(options: AgentMachineCall, act: (own: RuntimeTool) => Promise<T>): Promise<T> =>
       agent.call(sessionId, registry, options, async (session) => await act(session.tool(registrationId, tool, kernel)))
-    return {
+    const remote: RuntimeTool = {
       ...tool,
       ...(prepareAdmission === undefined ? {} : { prepareAdmission: async (input: RuntimeToolInput, context: ToolAdmissionContext, signal?: AbortSignal) =>
         await call({ signal }, async (own) => await own.prepareAdmission?.(input, context, signal) ?? {}) }),
@@ -70,6 +71,9 @@ export function createCloudEnvironment({ agent, projectRoot, userDataRoot, relea
         } finally { clearInterval(waiting) }
       },
     }
+    if (registrationId !== "bash") return remote
+    return projectCommands(tool, remote, workTree, kernel.readOnly === true, (changes, signal, act) =>
+      agent.call(sessionId, registry, { writes: changes, signal }, async session => await act(await session.commandFiles())))
   }
 
   function land(purpose: "handoff" | "child", signal?: AbortSignal): Promise<Landed>

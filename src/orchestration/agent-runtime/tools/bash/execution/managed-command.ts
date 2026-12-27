@@ -20,7 +20,7 @@ import { formatWatchEnded } from "../../../../session/control/background-work/ba
 import { createWatchStream, type WatchLimiterState, type WatchOverLimit } from "./watch-stream.js";
 import { exitStatusPath, scriptExtension, type RuntimePlatform } from "../bash-script.js";
 import type { ShellStatusSource } from "../policy/bash-status-source.js";
-import type { ToolResult } from "../../types.js";
+import type { ToolContext, ToolResult } from "../../types.js";
 import { exitEvidence, type ExitEvidence } from "./exit-evidence.js";
 import { errnoCode } from "../../../../../infra/platform/files/system-error.js";
 
@@ -109,6 +109,7 @@ interface ManagedCommandInput {
   /** Present for a command that runs in a private project copy, which lands
    *  once the command exits, before its result or completion exists. */
   readonly privateCopy?: PrivateCopy;
+  readonly commandFiles?: ToolContext["commandFiles"];
   /** Cancels the landing beside this command's own interrupt and stop. The
    *  landing can outlive the turn that launched the command, so this is the
    *  background-work lifetime. */
@@ -471,7 +472,15 @@ export function startManagedCommand(input: ManagedCommandInput): ManagedCommand 
     // died, as a crash ends one, so its changes are discarded as an
     // interrupt's are.
     if (end.kind !== "exited") interruption.abort();
-    const landing = released ? undefined : await input.privateCopy?.land({ signal: mergeAbortSignals(interruption.signal, input.landingSignal), output: shellObservation(description, output.foreground, true).text });
+    let landing: ProjectMutationLanding | undefined;
+    if (input.commandFiles) {
+      const signal = mergeAbortSignals(interruption.signal, input.landingSignal);
+      const success = end.kind === "exited" && end.code === 0 && !deadlineExpired && !watchOverLimit && !signal.aborted;
+      const failure = await input.commandFiles.finish(success, signal);
+      if (failure) landing = { report: failure, failed: true };
+    } else if (!released && input.privateCopy) {
+      landing = await input.privateCopy.land({ signal: mergeAbortSignals(interruption.signal, input.landingSignal), output: shellObservation(description, output.foreground, true).text });
+    }
     const displayOutput = settledLandingOutput(output.executionOutputTail, landing);
     if (!released && displayOutput !== output.executionOutputTail) emitTail?.(displayOutput);
     return { end, output, durationMs: ranMs(startedAtMs, heldTime, endedAtMs), evidence, ...(landing ? { landing } : {}) };
@@ -547,7 +556,7 @@ export function startManagedCommand(input: ManagedCommandInput): ManagedCommand 
       const { notificationTail } = output;
       const executionOutputTail = settledLandingOutput(output.executionOutputTail, landing);
       const exit = end.kind === "exited" ? commandExit(end) : undefined;
-      const status = exit !== undefined && "code" in exit && exit.code === 0 ? "completed" : "failed";
+      const status = exit !== undefined && "code" in exit && exit.code === 0 && !landing?.failed ? "completed" : "failed";
       // No agent message. Even an empty tail tells the keeper's clients to
       // replace the live row with its durable outcome.
       if (isPersonShellId(meta.toolUseId)) return { status, content: "", executionOutputTail, ...(exit ? { exit } : {}) };

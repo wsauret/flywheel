@@ -46,6 +46,12 @@ export function normalizeShellSummary(value: unknown): string | undefined {
   return typeof value === "string" ? boundedHeadline(value) : undefined;
 }
 
+/** Keep the location in the headline, also when the agent supplied no usable summary. */
+export function locatedShellSummary(summary: string | undefined, projectComputer: boolean): string | undefined {
+  if (!projectComputer) return summary;
+  return summary ? boundedHeadline(`Project computer: ${summary}`) : "Project computer";
+}
+
 /** The summary of one shell call while its input streams. Each piece is
  *  sanitized once, the kept text stops growing at a bound, and the shown
  *  value is computed again only when the summary changed, so a delta of the

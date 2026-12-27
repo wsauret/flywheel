@@ -1,6 +1,6 @@
 import { createPresentationTextSanitizer, sanitizePresentationBody, sanitizePresentationText } from "../../control-characters.js";
 import { shellDetail, ShellDetailStream, type ShellDetailStep } from "../detail-helpers.js";
-import { normalizeShellSummary, streamingShellSummary } from "../shell-summary.js";
+import { locatedShellSummary, normalizeShellSummary, streamingShellSummary } from "../shell-summary.js";
 import type { StreamingRowDerivation, ToolDisplay } from "../types.js";
 
 const SCRIPT_RUNNER = "bash ";
@@ -34,6 +34,7 @@ function streamingShellRow(executionCwd: string): StreamingRowDerivation {
   /** Whether the detail keeps its layout, which a summary decides. */
   let form = false;
   let ended = false;
+  let located: { summary: string | undefined; headline: string | undefined } | undefined;
 
   /** Sanitizes the shortened command between two offsets, with the runner
    *  before each script that starts there, as the settled detail has it. */
@@ -69,7 +70,11 @@ function streamingShellRow(executionCwd: string): StreamingRowDerivation {
     advance: (additions, fields) => {
       if (additions.summary !== undefined) summary.push(additions.summary);
       if (fields.summary !== undefined) summary.settle(fields.summary);
-      const stated = summary.current();
+      const current = summary.current();
+      if (fields.needs_this_computer === true && (!located || located.summary !== current)) {
+        located = { summary: current, headline: locatedShellSummary(current, true) };
+      }
+      const stated = fields.needs_this_computer === true ? located?.headline : current;
       const layout = stated !== undefined;
       const text = additions.command;
       if (!begun && (text !== undefined || fields.command !== undefined)) {
@@ -106,7 +111,7 @@ export const bashDisplay: ToolDisplay = {
   resultContentFromExecutionOutput: true,
   streamingInput: {
     bodyFields: {},
-    presentationFields: ["summary", "mutates", "command"],
+    presentationFields: ["summary", "mutates", "needs_this_computer", "command"],
     row: streamingShellRow,
   },
   declaresMutation: (input) => input.mutates === true,
@@ -115,7 +120,7 @@ export const bashDisplay: ToolDisplay = {
    *  presents already, so its closed row shows the summary first. */
   getPresentation: (input, cwd) => {
     const detail = shellDetail(input, cwd);
-    const summary = normalizeShellSummary(input.summary);
+    const summary = locatedShellSummary(normalizeShellSummary(input.summary), input.needs_this_computer === true);
     if (detail === null && summary === undefined) return "input_not_ready";
     return { name: bashDisplay.displayName, detail: detail ?? "", ...(summary === undefined ? {} : { summary }) };
   },

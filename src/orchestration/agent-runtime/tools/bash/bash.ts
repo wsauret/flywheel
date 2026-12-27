@@ -30,7 +30,7 @@ import { createToolEnvironmentFactory, refuseBackgroundWork, runPersistentComman
 import { runInPrivateCopy, type MutationExecution } from "./private-copy/bash-project-mutation.js";
 import { harnessShellRestriction, restrictedLauncher, type ShellRestriction } from "./shell-restriction.js";
 import { WATCH_DEFAULT_DEADLINE_SEC } from "./execution/watch-stream.js";
-import { normalizeShellSummary } from "../../../../infra/substrate/output/tools/shell-summary.js";
+import { locatedShellSummary, normalizeShellSummary } from "../../../../infra/substrate/output/tools/shell-summary.js";
 
 
 
@@ -156,7 +156,7 @@ export function shellDialect(platform: RuntimePlatform): ShellDialect {
 export function shellPolicyOptions(context: ToolContext, cwd: string, platform: RuntimePlatform, readOnly: boolean, writeGuard: boolean): BashPolicyOptions {
   return {
     ...(context.capabilities ? { capabilities: context.capabilities } : {}),
-    ...(readOnly || writeGuard ? { scope: { projectRoot: context.projectRoot, userDataRoot: context.userDataRoot, cwd, scratchDir: context.scratchDir, env: process.env, dialect: shellDialect(platform), readOnly } } : {}),
+    ...(readOnly || writeGuard ? { scope: { ...(context.commandFiles ? { temporaryDirectory: cwd } : {}), projectRoot: context.projectRoot, userDataRoot: context.userDataRoot, cwd, scratchDir: context.scratchDir, env: process.env, dialect: shellDialect(platform), readOnly } } : {}),
     ids: { sessionId: context.sessionId, toolUseId: context.toolUseId, modelRequestId: context.modelRequestId },
   };
 }
@@ -393,7 +393,7 @@ export function createBashDefinition(options: BashAdvertisement & {
       ...(recordWorktrees ? { onExited: recordWorktrees } : {}),
       ...(held ? { foreground: true as const, hold } : { foreground: false as const }),
       serverLaunch: backgroundCommands
-        ? persistentProcesses ? "persistent" : "background"
+        ? persistentProcesses && !context.commandFiles ? "persistent" : "background"
         : context.capabilityAccess?.unattended ? "unattended-foreground" : "foreground",
       postExitDrainGraceMs,
       ...(capped ? { totalYieldMs } : {}),
@@ -445,7 +445,7 @@ export function createBashDefinition(options: BashAdvertisement & {
       // stored, which the script's dispatcher writes after this returns, so the hold ends with that record.
       const hold = !background && context.toolUseId ? foregroundBashHold.register(context.toolUseId) : undefined;
       try {
-        return await runCommandInner(input.command, normalizeShellSummary(input.summary), background, persistent ? "required" : false, effectiveContext, watch ? timeout ?? WATCH_DEFAULT_DEADLINE_SEC : timeout, input.raw_output === true, mutates, resolvedCommands.get(input), watch, hold);
+        return await runCommandInner(input.command, locatedShellSummary(normalizeShellSummary(input.summary), context.commandFiles !== undefined), background, persistent ? "required" : false, effectiveContext, watch ? timeout ?? WATCH_DEFAULT_DEADLINE_SEC : timeout, input.raw_output === true, mutates, resolvedCommands.get(input), watch, hold);
       } finally {
         const recorded = hold && context.script?.recorded;
         if (recorded) void recorded.finally(() => { hold.cleanup(); });
@@ -453,12 +453,16 @@ export function createBashDefinition(options: BashAdvertisement & {
       }
     },
     async executionPolicy(input, context) {
+      if (input.needs_this_computer === true && !context.commandFiles) return "Only an agent on a cloud machine can request a command on the project computer.";
       const shellCommand = bashShellCommand(input, context.executionCwd);
       if (!shellCommand) return undefined;
       const policy = shellPolicyOptions(context, shellCommand.cwd, platform, readOnly, await enforcedWriteGuard());
       return (await interceptBashCommand(shellCommand.command, { ...policy, onResolved: resolved => resolvedCommands.set(input, resolved) }))?.message;
     },
-    prepareAdmission: async (input, context) => ({ repair: repairShellInput(input, context) }),
+    prepareAdmission: async (input, context) => {
+      if (input.needs_this_computer !== true && (input.input_files !== undefined || input.output_files !== undefined)) throw new Error("input_files and output_files require needs_this_computer=true.");
+      return { repair: repairShellInput(input, context) };
+    },
   };
 }
 

@@ -14,6 +14,7 @@ import { composeFirstPartyModules } from "../../../../../src/orchestration/modul
 import { executionEnvironmentsFromComposition } from "../../../../../src/orchestration/module-contract/module-execution-environments.js"
 import { changeCloudAgentsProject, editCloudAgents, type CloudAgentsProject } from "../../../../../src/orchestration/modules/cloud-agents/config.js"
 import { createImageStore } from "../../../../../src/orchestration/modules/cloud-agents/image/image-store.js"
+import { createForegroundBashHoldController } from "../../../../../src/orchestration/session/control/background-work/foreground-bash-hold.js"
 import { createBackgroundWorkRegistry } from "../../../../../src/orchestration/session/control/background-work/background-work.js"
 import { checkpointTestPersistences } from "../../../../helpers/checkpoint-store.js"
 import { codeModeServices } from "../../../../helpers/code-mode-worker.js"
@@ -51,11 +52,13 @@ async function servedProject(cleanup: AsyncDisposableStack) {
   }
   const scope = Effect.runSync(Scope.make())
   cleanup.defer(() => { Effect.runSync(Scope.close(scope, Exit.void)) })
+  const foregroundBashHold = createForegroundBashHoldController(() => {})
+  cleanup.defer(() => { foregroundBashHold.dispose() })
   const runner = (purpose: AgentOptions["purpose"]) => assembledRuntime("chat", {
     ...persistence, purpose, conversation, treeRootSessionId: "cloud-guidance-root", projectRoot, executionCwd: projectRoot, sessionDir: join(projectRoot, "session"), moduleSelection: () => modules,
     subagentSessions: makeSubagentDeps().subagentSessions,
     runtimeSurfaces: {
-      launcher: refusingLauncher, moduleServices: composeModuleServices([["code-mode", codeModeService()]]),
+      launcher: refusingLauncher, foregroundBashHold, moduleServices: composeModuleServices([["code-mode", codeModeService()]]),
       background: createBackgroundExecutionOwner(createBackgroundWorkRegistry({ kind: "chat", enqueueNotification: () => {} })),
       startWorkflow: async () => ({ error: "no launch happens in this test" }), workflowMode: () => "on",
     },
@@ -109,7 +112,7 @@ describe("cloud agent guidance in a chat's requests", () => {
     await project.build()
     const [stated, ...others] = await nextStatements()
     expect(others).toEqual([])
-    for (const form of ["`subagent` tool", "`agent()` in a script", "workflow file"]) expect(stated).toContain(form)
+    for (const form of ["`subagent` tool", "`agent()` in a script", "workflow file", "`tools.bash()`", "`input_files`", "`output_files`"]) expect(stated).toContain(form)
     expect(await nextStatements()).toEqual([])
 
     await project.disableGlobal()

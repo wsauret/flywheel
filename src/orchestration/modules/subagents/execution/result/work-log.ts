@@ -1,4 +1,4 @@
-import { normalizeShellSummary } from "../../../../../infra/substrate/output/tools/shell-summary.js";
+import { locatedShellSummary, normalizeShellSummary } from "../../../../../infra/substrate/output/tools/shell-summary.js";
 import { truncateUtf8Prefix } from "../../../../../infra/substrate/output/text/truncate-output.js";
 import type { ToolOutcome } from "../../../../../infra/substrate/runtime-facts/tool-outcome.js";
 import { redactSecrets } from "../../../../../infra/redact-secrets.js";
@@ -35,7 +35,7 @@ export function createSubagentTurnLog(): SubagentTurnLog {
   return {
     recordToolUse(id, presentedName, input) {
       const name = toolIdentity(presentedName);
-      const detail = name === "bash" ? normalizeShellSummary(input.summary) : pathDetail(input.path);
+      const detail = name === "bash" ? locatedShellSummary(normalizeShellSummary(input.summary), input.needs_this_computer === true) : pathDetail(input.path);
       calls.push({ id, name, detail, status: "pending" });
       if (calls.length > RECENT_CALLS) {
         calls.shift();

@@ -49,6 +49,8 @@ interface SharedParts {
 }
 
 export interface MachineSession extends MachineTools {
+  /** File transfers of commands that run here. Refuses before launch on an older machine. */
+  commandFiles(): Promise<MachineFiles["command"]>
   /** Settles once this runtime holds the commands and the edits that an earlier runtime left on the machine. The agent's
    *  next model request waits for it (ARCH-TOOLS-095). Rejects when the machine is lost or left before it told all of them,
    *  or when one cannot be taken now. An event that the store refused is still offered again. */
@@ -204,6 +206,11 @@ export function createMachineSession({ sessionId, writer, reader, registry }: Ma
   return {
     session: {
       ...tools,
+      async commandFiles() {
+        await connection.opened
+        if (!connection.supportsCommandFiles()) throw new Error("This older cloud machine cannot transfer command files.")
+        return files.command
+      },
       takenOver,
       end: async () => {
         await calls.ask({ kind: "endSession", sessionId })

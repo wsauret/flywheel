@@ -6,7 +6,6 @@ import { DebugLog } from "../../../../infra/diagnostics/debug-log.js"
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
 import { Log } from "../../../../infra/diagnostics/log.js"
 import type { OwnedCommandRunner } from "../../../../infra/owned-command.js"
-import { FLYWHEEL_DIR_NAME } from "../../../../infra/platform/files/directory-authorities.js"
 import { resolveCanonicalMutationPath } from "../../../../infra/process/locks/file-mutation-queue.js"
 import { parentPaths } from "../../../agent-runtime/tools/file-edits/project-changes.js"
 import type { ToolAttributionIdentity } from "../../../agent-runtime/tools/types.js"
@@ -14,7 +13,7 @@ import type { Merge, MergeConflict, TreeChange, TreeEntry } from "./git-director
 import { FileContents, publishIntoDirectory } from "./home-publication.js"
 import { LandingRecord, type LandingRecordTarget, type RecordOutcome } from "./landing-record.js"
 import { PrivateRepository, releaseAgent, ruledDirectory, UnlandableWork, type AgentRef, type CheckoutFacts, type DirectoryState, type IgnoreRules } from "./private-repository.js"
-import { isEnvironmentFile, setupDigests, type SetupDigests } from "./project-files.js"
+import { isEnvironmentFile, isForeign, isUnnameableOnWindows, setupDigests, type SetupDigests } from "./project-files.js"
 
 const log = Log.create({ service: "cloud-machine-landing" })
 
@@ -598,21 +597,6 @@ function caseTwins(created: readonly string[], entries: ReadonlyMap<string, Tree
     }
   }
   return [...twins]
-}
-
-/** Whether a path belongs to Flywheel's state. Git itself refuses a pack with a name that leaves the directory or that
- *  a file system reads as Git metadata, and applies the same rules as here to `.git`: letter case, characters that
- *  macOS leaves out of a name, and the forms and short names of Windows. */
-function isForeign(path: string): boolean {
-  return path.split(/[\\/]/).some(name => {
-    const plain = name.normalize("NFKD").replace(/\p{Default_Ignorable_Code_Point}/gu, "").toLowerCase().replace(/(?::.*|[. ]+)$/, "")
-    return plain === FLYWHEEL_DIR_NAME || /^flywhe~\d+$/.test(plain)
-  })
-}
-
-function isUnnameableOnWindows(path: string): boolean {
-  // oxlint-disable-next-line eslint/no-control-regex -- boundary: Windows refuses the control characters by code
-  return path.split("/").some(name => /[<>:"\\|?*\u0000-\u001f]|[. ]$/.test(name) || /^(?:con|prn|aux|nul|com\d|lpt\d)(?:\.|$)/i.test(name))
 }
 
 function failure(error: unknown) {
