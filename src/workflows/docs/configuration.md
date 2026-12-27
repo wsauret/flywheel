@@ -2906,6 +2906,21 @@ Flywheel writes whether the tabs hint was dismissed. Users must not set this key
 # tabs_hint_dismissed is written by Flywheel at runtime.
 ```
 
+## `terminal_notifications`
+
+### `terminal_notifications.desktop_only`
+
+- Type: `boolean`
+- Default: `false`
+- Application: `live`. Applies to the running interface immediately.
+
+Use desktop notifications if your terminal hides status alerts.
+
+```toml
+[terminal_notifications]
+desktop_only = false
+```
+
 ## `theme`
 
 ### `theme`

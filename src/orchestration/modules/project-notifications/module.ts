@@ -1,9 +1,15 @@
-import { NOTIFICATIONS_COMMAND, NOTIFICATIONS_COMMAND_NAME, NOTIFICATIONS_SURFACE, projectNotificationsProtocol } from "../../../protocol/modules/project-notifications.js"
+import { Effect, Schema } from "effect"
+import { DESKTOP_ONLY_CONTROL as desktopOnly, NOTIFICATIONS_COMMAND, NOTIFICATIONS_COMMAND_NAME, NOTIFICATIONS_SURFACE, projectNotificationsProtocol } from "../../../protocol/modules/project-notifications.js"
 import { moduleProtocol } from "../../app-service/module-protocol-host.js"
 import type { FirstPartyModule } from "../../module-contract/module-catalog.js"
 import { createProjectNotificationsProtocol } from "./protocol.js"
 import { createProjectNotificationsService, projectNotificationsService } from "./service.js"
 import { recoverNotificationStore } from "./recovery.js"
+
+// Compatibility: last written by v0.1.7.
+const terminalNotifications = Schema.Struct({
+  [desktopOnly.key]: Schema.Boolean.pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(desktopOnly.defaultValue)), Schema.annotate({ description: desktopOnly.description })),
+}).pipe(Schema.withDecodingDefaultType(Effect.succeed({ [desktopOnly.key]: desktopOnly.defaultValue })))
 
 /** Durable project notifications (ARCH-SUBSTRATE-041, ARCH-STRUCTURE-034): the journal every producer's
  *  episode lands in through the notify seam, the workspace domain both
@@ -23,6 +29,11 @@ export const projectNotificationsModule = {
     run: ({ dbFile }) => { recoverNotificationStore(dbFile) },
   }],
   contributions: [
+    { domain: "config", id: desktopOnly.section, value: {
+      key: desktopOnly.section, schema: terminalNotifications, owner: "Terminal notifications",
+      applications: [{ mode: "live", path: [] }], protocolExposure: "ui-safe", machineOnly: true,
+    } },
+    { domain: "settings", id: "terminal-desktop-only", value: desktopOnly },
     { domain: "commands", id: NOTIFICATIONS_COMMAND, value: {
       id: NOTIFICATIONS_COMMAND,
       title: NOTIFICATIONS_COMMAND_NAME,

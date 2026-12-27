@@ -26,7 +26,7 @@ import type { AttachedRuntimeClient } from "../../protocol/runtime/app-service-t
 import type { BackgroundWorkTarget } from "../../protocol/session/background-index-protocol-types.js"
 import type { RuntimeIdentity } from "../../protocol/client/runtime/runtime-identity.js"
 import type { Clipboard } from "../terminal/clipboard.js"
-import { tuiFaultNotice } from "../modules.js"
+import { TUI_MODULES, tuiFaultNotice } from "../modules.js"
 import { StartupViewport } from "../components/startup/startup-viewport.js"
 import { OutputWindow, type OutputWindowCommand, type OutputWindowCommandType } from "../transcript/output-window/output-window.js"
 import { createTranscriptLayoutCache } from "../transcript/output-window/output-window-scroll.js"
@@ -156,12 +156,24 @@ function ShellLayout(props: FlywheelShellProps) {
   const composer = createShellComposer({ appService, stateRoot, launchState })
   const places = createShellPlaces({ appService, composer, firstFrame, ready })
   const header = createHeaderDisplay({ signals, settings: services.settings, columns: () => Math.max(0, dimensions().width - 2 * HEADER_MARGIN), openTabs: () => places.tabs().length, showToast: services.showToast })
+  const desktopOnly = createMemo(() => {
+    const selection = signals.moduleSelection()
+    if (!selection) return undefined
+    for (const module of TUI_MODULES) {
+      if ("desktopOnly" in module && module.desktopOnly && selection.modules.some((row) => row.id === module.id && row.effective)) {
+        return services.settings.configBoolean(module.desktopOnly)
+      }
+    }
+    return false
+  })
   const openLink = (url: string): void => {
     const failed = () => services.showToast({ message: "Could not open the page in your browser", variant: "warning" })
     void openExternalUrl(launcher, url).then((opened) => { if (!opened) failed() }, failed)
   }
   // eslint-disable-next-line solid/reactivity -- the ordered terminal writer belongs to this shell's lifetime
-  createTerminalReports({ output: props.terminalWriter, renderer, client: appService, row: signals.sessionRow, paging: signals.desktopPaging, needsYou: signals.needsYou, tabs: places.tabs })
+  const detectTerminalStatus = createTerminalReports({ output: props.terminalWriter, renderer, client: appService, row: signals.sessionRow, paging: signals.desktopPaging, desktopOnly, listed: signals.listed, needsYou: signals.needsYou, tabs: places.tabs })
+  // eslint-disable-next-line solid/reactivity -- startWhenReady tracks the first frame in its owned effect
+  startWhenReady(firstFrame, detectTerminalStatus)
   const overlays = createShellOverlays({
     appService, attach, runtimeConfig, directories, appVersion, launcher, clipboard, settingsOperations, composer, places, header, navigateToProcess, openFind: findBar.open,
     openSession: openSession.call, openTarget: openTarget.call, dispatchCommand: dispatchCommand.call,

@@ -426,6 +426,7 @@ describe("runtime config projection", () => {
 
   test("module edits require the declared scope and project a module-only profile with effective defaults", async () => {
     const configPath = join(temporaryDirectory("config-module-profile-"), "flywheel.toml")
+    writeFileSync(configPath, "[notifications]\ndesktop = false\n")
     const owner = await createRuntimeConfigOwner({ configPath, watch: false, env: {} })
     const projection = createRuntimeConfigProjection({ owner, projectRoot: PROJECT, publish: () => {} })
     const setting = { id: "module", section: "subscription_usage", key: "alert_thresholds", expected: { kind: "absent" }, desired: [] } as const
@@ -437,6 +438,10 @@ describe("runtime config projection", () => {
       expect((await projection.mutate(command)).kind).toBe("committed")
       const { config } = Schema.decodeUnknownSync(RuntimeConfigSnapshotResultSchema, { onExcessProperty: "error" })({ snapshotPosition: 1, config: projection.view() })
       expect(config.values.moduleSections).not.toHaveProperty("subscription_usage")
+      expect(config.values.moduleSections.terminal_notifications?.desktop_only).toBe(false)
+      const desktopOnly = { id: "module", section: "terminal_notifications", key: "desktop_only", expected: { kind: "value", value: false }, desired: true } as const
+      expect((await projection.mutate({ type: "config.mutate", setting: desktopOnly })).kind).toBe("committed")
+      expect(Bun.TOML.parse(readFileSync(configPath, "utf8"))).toMatchObject({ notifications: { desktop: false }, terminal_notifications: { desktop_only: true } })
       expect(config.values.profiles.work).toEqual({
         gitAiAttribution: false, allowTrainingRoutes: false, roles: {},
         providers: { github_copilot: { monthly_credit_cap: 3_900 } },

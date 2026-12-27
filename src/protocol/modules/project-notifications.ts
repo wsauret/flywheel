@@ -1,4 +1,5 @@
 import { Schema } from "effect"
+import type { ModuleConfigSectionBooleanControl } from "../runtime/module-protocol-types.js"
 import { NotificationActionSchema, type NotificationAction, type NotificationSeverity } from "../../infra/substrate/events/notification-episode.js"
 import { defineProtocolDomain, defineProtocolModule, defineProtocolMutation, type ModuleRow } from "../protocol-module.js"
 import type { RuntimeCursorIdentity, RuntimePosition } from "../runtime/runtime-ui-protocol-types.js"
@@ -106,6 +107,13 @@ const projectNotificationDismiss = defineProtocolMutation({
 /** The surface both client homes register the list under. */
 export const NOTIFICATIONS_SURFACE = "notifications"
 export const NOTIFICATIONS_COMMAND = "notifications"
+/** The terminal-only alternative for hosts that accept status but hide alerts. */
+export const DESKTOP_ONLY_CONTROL = {
+  control: "config-boolean", section: "terminal_notifications", key: "desktop_only", defaultValue: false, host: "terminal",
+  topic: "Appearance & notifications", label: "Desktop only",
+  description: "Use desktop notifications if your terminal hides status alerts.",
+} as const satisfies ModuleConfigSectionBooleanControl
+
 /** The command's one name, which its surface also heads with. */
 export const NOTIFICATIONS_COMMAND_NAME = "Notifications"
 

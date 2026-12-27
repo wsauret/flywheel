@@ -100,7 +100,7 @@ const COMPLETE_OFF_ROWS: CompleteOffTable = {
   mcp: { contributions: { settings: ["mcp"], commands: ["mcp"] } },
   papercuts: { contributions: { tools: ["papercut_log", "papercut_dispose"], settings: ["papercuts"], commands: ["papercuts"] } },
   "persistent-mode": { contributions: { promptFragments: ["persistent"], settings: ["persistent-mode"], commands: ["persistent"] } },
-  "project-notifications": { contributions: { settings: ["project-notifications", "project-notifications-desktop"], commands: ["notifications"] }, observers: ["notify"] },
+  "project-notifications": { contributions: { config: ["terminal_notifications"], settings: ["project-notifications", "project-notifications-desktop", "terminal-desktop-only"], commands: ["notifications"] }, observers: ["notify"] },
   "provider-anthropic-api": { contributions: { providers: ["anthropic_api"] } },
   "provider-chatgpt": { contributions: { providers: ["chatgpt"] } },
   "provider-claude-agent-sdk": { contributions: { providers: ["claude_agent_sdk"], settings: ["provider-claude-agent-sdk"] } },
@@ -299,6 +299,7 @@ describe("catalog-exhaustive complete-off behavior", () => {
       ]);
       for (const term of ["/header", "/statusline", "widgets", "status line"]) expect(search(term)[0]).toBe("Header");
       for (const { name } of PROMPT_SECTION_SWITCHES) expect(search(name)[0]).toBe("Built-in instructions");
+      expect(search("Desktop only").includes("Desktop only")).toBe(host === "terminal")
       expect(search("files")[0]).toBe("File tools");
       expect(search("rename profile")[0]).toBe("Manage profiles");
       expect(search("Home")).toContain("Available models");

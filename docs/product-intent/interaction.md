@@ -724,7 +724,7 @@ A subagent or workflow agent ends once its handoff is admitted and its changes a
 
 ## PI-INTERACTION-052: Desktop notifications page the person when a session asks or stops
 
-While desktop notifications are on, the terminal, the web client, and the desktop app page the person with the same words when any session starts waiting on a question. They page again when a session stops for the person unread. A workflow run that finishes, pauses, or fails pages no one, and neither does a turn that ends while work still runs. Each new question pages again, also in the session the person has open. A stop pages no one while the person is at that session. A click on a terminal notification opens no view in the terminal.
+With desktop notifications on, the web client, desktop app and terminal use the same words for each new question, even in the open session, and each unread stop. The terminal uses a desktop notification only when program status does not cover the alert. Workflow outcomes and turns with work still running never page. A stop does not page someone at that session. Clicking a terminal notification opens no view.
 
 ## PI-INTERACTION-090: A web page notifies only with browser permission and opens the asking session on click
 
@@ -768,7 +768,7 @@ The terminal session picker shows Needs you, then one group for each project. Ne
 
 ## PI-INTERACTION-196: The terminal tells its terminal program what needs the person
 
-The terminal client reports one status to the terminal program that hosts it, for terminal programs that show program status. A session that waits for an answer comes first, then a session that stopped unread or failed, then a session in an open tab whose agent works; otherwise the status is idle. The status names that session, or says how many sessions need the person. The terminal client clears its status when it exits.
+The terminal client uses one program status for alerts its host accepts, without a second desktop notification. A listed session waiting for an answer comes first, then an unread completion or error. The status names one session or counts the sessions that need attention. Desktop only in Settings routes alerts to enabled desktop notifications instead. Without a status alert, the client reports work in open tabs or idle, as supported. It clears its status on exit.
 
 ## PI-INTERACTION-186: A session that stops for the person says so
 
@@ -956,7 +956,7 @@ In the terminal, one key selects the lowest row in view that a click would open.
 
 ## PI-INTERACTION-081: Each command and setting has one name and one way in
 
-The terminal, desktop web, phone, and editor offer every command under the same name, slash token, and aliases. The name appears in menus, palettes, and the heading of the surface it opens. Each command accepts the same arguments and performs the same action. An unknown command keeps its text in the prompt with the same notice on every client. Settings shows the same sections, order, row names, choices, and effects. A device permission belongs to the device that grants it.
+The terminal, desktop web, phone, and editor offer every command under the same name, slash token, and aliases. The name appears in menus, palettes, and the heading of the surface it opens. Each command accepts the same arguments and performs the same action. An unknown command keeps its text in the prompt with the same notice on every client. Settings shows the same sections, order, row names, choices, and effects. Device permissions and the choice of terminal alert belong to their host.
 
 ## PI-INTERACTION-082: Leaving a session ends no work, and Close session ends it now
 

@@ -1,7 +1,9 @@
-import { createEffect, createMemo, onCleanup, type Accessor } from "solid-js"
+import type { CliRenderer } from "@opentui/core"
+import { createEffect, createMemo, createSignal, onCleanup, type Accessor } from "solid-js"
 import { Log } from "../../infra/diagnostics/log.js"
 import { redactSecrets } from "../../infra/redact-secrets.js"
 import { createDesktopPages } from "../../protocol/client/chat/desktop-pages.js"
+import type { StoppedChat } from "../../protocol/session/unread-protocol-types.js"
 import type { NeedsYou } from "../../protocol/client/session/needs-you.js"
 import { effectiveSessionShortTitle, type AttachedRuntimeClient, type SessionRow } from "../../protocol/runtime/app-service-types.js"
 import { registerPreExitCleanup } from "./exit.js"
@@ -53,30 +55,40 @@ function chatName(title: string | undefined): string {
   return name.length > STATUS_TITLE_LIMIT ? `${name.slice(0, STATUS_TITLE_LIMIT - 1)}…` : name
 }
 
-/**
- * Everything the terminal tells the terminal program that hosts it: desktop
- * pages and the program status.
- *
- * Pages: while `paging` holds, the terminal pages once for each question
- * any session starts to wait on, a workflow agent or a subagent that no view
- * shows among them, and once for each chat that stops for the person unread.
- * Questions that wait and chats that stopped when paging turns on are a
- * baseline.
- *
- * Status (PI-INTERACTION-196): one OSC 7501 root record, always on. The
- * first chat that needs the person decides it, in the order of the Needs you
- * list: a question blocks, an unread stop is done, and an unread stop on an
- * error or a refusal is an error. Otherwise a busy open tab is working, and
- * otherwise the terminal is idle. A report is written only when it changes,
- * and the record is cleared when the shell goes away or the terminal exits.
- * Terminals that do not know the sequence ignore it.
- *
- * Both write through one frame-safe writer on the renderer's NativeSession.
- * A page is never dropped, and a status keeps only its latest value.
- */
+/** A bare reply advertises the original protocol. Optional lists replace,
+ *  rather than extend, those defaults. Flywheel only reports question blocks. */
+function advertisedStates(reply: string): ReadonlySet<string> {
+  const [marker, ...pairs] = reply.split(":")
+  if (marker !== "?") return new Set()
+  let states = new Set(["idle", "working", "blocked", "done", "error"])
+  let questions = true
+  for (const pair of pairs) {
+    const match = /^([a-z]+) *= *([A-Za-z0-9_.,+/=-]*)$/.exec(pair.trim())
+    if (!match) return new Set()
+    const [, key, value] = match
+    if (key !== "states" && key !== "kinds") continue
+    if (!value || !/^[a-z][a-z0-9_-]*(,[a-z][a-z0-9_-]*)*$/.test(value)) return new Set()
+    const list = new Set(value.split(","))
+    if (key === "states") states = list
+    else questions = list.has("question")
+  }
+  if (!questions) states.delete("blocked")
+  return states
+}
+
+function alertState(stop: StoppedChat | undefined) {
+  return !stop ? "blocked" : stop.ending.kind === "completed" ? "done" : "error"
+}
+
+/** Query the host once per attach. Report one aggregate of supported alerts
+ *  (PI-INTERACTION-196), and use eligible desktop pages for the rest.
+ *  The caller starts detection once after the first frame. Until then the
+ *  pager already tracks live alerts and can cancel those resolved early. */
 export function createTerminalReports(deps: {
   readonly output: NativeOutput
-  readonly renderer: { readonly isDestroyed: boolean }
+  readonly renderer: Pick<CliRenderer, "isDestroyed" | "subscribeOsc">
+  readonly desktopOnly: Accessor<boolean | undefined>
+  readonly listed: (sessionId: string) => boolean
   readonly client: Pick<AttachedRuntimeClient, "query" | "subscribe" | "onLane">
   /** The row the terminal holds for a session, which names a page or a
    *  status without a read. */
@@ -84,15 +96,26 @@ export function createTerminalReports(deps: {
   readonly paging: Accessor<boolean>
   readonly needsYou: Accessor<NeedsYou>
   readonly tabs: Accessor<readonly { readonly title: string; readonly isBusy: boolean }[]>
-}): void {
+}): () => void {
   const writer = createTerminalWriter(deps.output, deps.renderer)
+  const [states, setStates] = createSignal<ReadonlySet<string>>()
+  const alertStates = createMemo(() => deps.desktopOnly() === false ? states() : undefined)
+  const detection = Promise.withResolvers<void>()
+  let closed = false
+  let cancelProbe: (() => void) | undefined
 
   createEffect(() => {
     if (!deps.paging()) return
     onCleanup(createDesktopPages({
       client: deps.client,
       heldRow: deps.row,
-      show: (notice) => { writer.append(pageSequence(notice.title, notice.body)) },
+      shouldPage: (id, stop) => {
+        // Question patches can precede the waiting set. The listing rule,
+        // not the title cache, distinguishes chats from hidden child agents.
+        const fallback = () => !closed && (!alertStates()?.has(alertState(stop)) || !deps.listed(id))
+        return states() ? fallback() : detection.promise.then(fallback)
+      },
+      show: (notice) => { if (!closed) writer.append(pageSequence(notice.title, notice.body)) },
       // At most one record for each question or stop: about ten stops a day.
       decided: ({ decision, sessionId, kind }) => { log.info(decision === "shown" ? "desktop page shown" : "desktop page suppressed", { sessionId, kind }) },
     }))
@@ -100,30 +123,41 @@ export function createTerminalReports(deps: {
 
   // A string memo, so an equal report reruns nothing downstream.
   const status = createMemo(() => {
-    const needsYou = deps.needsYou()
-    const first = needsYou.rows[0]
+    const supported = states()
+    if (!supported?.size) return undefined
+    const rows = alertStates() ? deps.needsYou().rows : []
+    const alerts = supported.has("blocked") && supported.has("done") && supported.has("error")
+      ? rows
+      : rows.filter((row) => supported.has(alertState(row.kind === "stopped" ? row.stopped : undefined)))
+    const first = alerts[0]
     if (first !== undefined) {
-      const state = first.kind === "question" ? "blocked:kind=question" : first.stopped.ending.kind === "completed" ? "done" : "error"
-      if (needsYou.count > 1) return statusPairs(state, `${needsYou.count} sessions need you`)
+      const state = first.kind === "question" ? "blocked:kind=question" : alertState(first.stopped)
+      if (alerts.length > 1) return statusPairs(state, `${alerts.length} sessions need you`)
       const row = deps.row(first.sessionId)
       const name = chatName(row && effectiveSessionShortTitle(row.title, row.shortTitle))
       return statusPairs(state, `${name} ${first.kind === "question" ? "asks a question" : state === "done" ? "finished" : "failed"}`)
     }
-    const busy = deps.tabs().filter((tab) => tab.isBusy)
-    const only = busy.length === 1 ? busy[0] : undefined
-    if (only !== undefined) return statusPairs("working", `${chatName(only.title)} is working`)
-    if (busy.length > 1) return statusPairs("working", `${busy.length} sessions working`)
-    return statusPairs("idle")
+    if (supported.has("working")) {
+      const busy = deps.tabs().filter((tab) => tab.isBusy)
+      const only = busy.length === 1 ? busy[0] : undefined
+      if (only !== undefined) return statusPairs("working", `${chatName(only.title)} is working`)
+      if (busy.length > 1) return statusPairs("working", `${busy.length} sessions working`)
+    }
+    return supported.has("idle") ? statusPairs("idle") : undefined
   })
-  let cleared = false
+  let reported = false
   createEffect(() => {
     const pairs = status()
-    if (!cleared) writer.replace(statusSequence(pairs))
+    if (closed || (!reported && !pairs)) return
+    reported = pairs !== undefined
+    writer.replace(statusSequence(pairs ?? "state=clear"))
   })
   const clear = (): void => {
-    if (cleared || deps.renderer.isDestroyed) return
-    cleared = true
-    writer.replace(statusSequence("state=clear"))
+    if (closed) return
+    closed = true
+    cancelProbe?.()
+    detection.resolve()
+    if (reported && !deps.renderer.isDestroyed) writer.replace(statusSequence("state=clear"))
   }
   onCleanup(clear)
   // The renderer is destroyed before the shell unmounts at exit, so the
@@ -132,4 +166,26 @@ export function createTerminalReports(deps: {
     clear()
     await deps.output.idle()
   })
+
+  return () => {
+    if (closed) return
+    const finish = (result: ReadonlySet<string>) => {
+      cancelProbe?.()
+      setStates(result)
+      detection.resolve()
+    }
+    const timer = setTimeout(() => finish(new Set()), 500)
+    const unsubscribe = deps.renderer.subscribeOsc((sequence) => {
+      // OpenTUI delivers a complete OSC including its introducer and terminator.
+      // oxlint-disable-next-line no-control-regex -- OSC 7501, terminated by ST or BEL
+      const reply = /^\x1b\]7501;(.+)(?:\x1b\\|\x07)$/.exec(sequence)
+      if (reply?.[1]) finish(advertisedStates(reply[1]))
+    })
+    cancelProbe = () => {
+      clearTimeout(timer)
+      unsubscribe()
+      cancelProbe = undefined
+    }
+    writer.append(statusSequence("?"))
+  }
 }

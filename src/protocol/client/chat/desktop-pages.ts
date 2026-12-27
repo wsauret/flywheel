@@ -26,8 +26,8 @@ export function stopNoticeLine(stopped: Pick<StoppedChat, "ending">, title: stri
   return `${chat.length > STOP_TITLE_LIMIT ? `${chat.slice(0, STOP_TITLE_LIMIT - 1)}…` : chat} ${what}`
 }
 
-/** What a pager decided for one page: `shown`, or `suppressed` when the
- *  question was answered or the stop read before the page could show. */
+/** A page is suppressed when status covers it or the question or stop
+ *  no longer needs the person before delivery. */
 export interface DesktopPageDecision {
   readonly decision: "shown" | "suppressed"
   readonly sessionId: string
@@ -36,8 +36,8 @@ export interface DesktopPageDecision {
 
 /** The terminal and the browser page the person when a session, a chat or
  *  any agent, starts to wait on the person's answer, and when a chat stops
- *  for the person unread (PI-INTERACTION-052). Both clients page for the
- *  same questions and stops with the same words.
+ *  for the person unread (PI-INTERACTION-052). Both clients use the same
+ *  eligibility rules and words. The terminal can route alerts to status.
  *
  *  A question page is a live edge, never view recovery: a `question.updated`
  *  patch with a question id the session did not wait on pages once, and a
@@ -65,6 +65,9 @@ export function createDesktopPages(options: {
   readonly client: Pick<AttachedRuntimeClient, "query" | "subscribe" | "onLane">
   /** The row the client holds for the session, or undefined when it holds none. */
   readonly heldRow: (sessionId: string) => Pick<SessionRow, "title"> | undefined
+  /** A terminal can reserve an edge for program status before reading the title.
+   *  While detection is pending the same cancellation rules as a title read apply. */
+  readonly shouldPage?: (sessionId: string, stop: StoppedChat | undefined) => boolean | Promise<boolean>
   readonly show: (notice: DesktopNotice) => void
   /** Hears each decision, for a client that records them. */
   readonly decided?: (decision: DesktopPageDecision) => void
@@ -78,7 +81,15 @@ export function createDesktopPages(options: {
   /** Shows the notice that `notice` builds from the session's title: at once
    *  from the held row, or after one read of the session while `current`
    *  still holds. A row that cannot be read leaves the page no less needed. */
-  async function page(sessionId: string, kind: DesktopPageDecision["kind"], current: () => boolean, notice: (title: string | undefined) => DesktopNotice): Promise<void> {
+  async function page(sessionId: string, stop: StoppedChat | undefined, current: () => boolean, notice: (title: string | undefined) => DesktopNotice): Promise<void> {
+    const kind = stop ? "stop" : "question"
+    const route = options.shouldPage?.(sessionId, stop) ?? true
+    const allowed = typeof route === "boolean" ? route : await route
+    if (disposed) return
+    if (!allowed || !current()) {
+      options.decided?.({ decision: "suppressed", sessionId, kind })
+      return
+    }
     const show = (title: string | undefined): void => {
       options.show(notice(title))
       options.decided?.({ decision: "shown", sessionId, kind })
@@ -101,7 +112,7 @@ export function createDesktopPages(options: {
 
   function pageQuestion(sessionId: string, questionId: string): void {
     // The question was answered, or another replaced it, while the row was read.
-    void page(sessionId, "question", () => open.get(sessionId) === questionId, (title) => ({
+    void page(sessionId, undefined, () => open.get(sessionId) === questionId, (title) => ({
       sessionId, key: `question:${questionId}`, title: "Flywheel has a question", body: title || "A session waits for your answer",
     }))
   }
@@ -110,7 +121,7 @@ export function createDesktopPages(options: {
     const { sessionId, stopKey } = chat
     pendingStops.set(sessionId, stopKey)
     // The person read the chat, or a new turn started, while the row was read.
-    void page(sessionId, "stop", () => pendingStops.get(sessionId) === stopKey, (title) => ({
+    void page(sessionId, chat, () => pendingStops.get(sessionId) === stopKey, (title) => ({
       sessionId, key: `stop:${sessionId}:${stopKey}`, title: "Flywheel", body: stopNoticeLine(chat, title),
     })).finally(() => { if (pendingStops.get(sessionId) === stopKey) pendingStops.delete(sessionId) })
   }

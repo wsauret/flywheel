@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test"
+import { afterEach, beforeEach, describe, expect, jest, test } from "bun:test"
 import { createRoot, createSignal } from "solid-js"
 import { createTerminalReports } from "../../../../src/tui/terminal/terminal-reports.js"
 import type { NeedsYou } from "../../../../src/protocol/client/session/needs-you.js"
@@ -76,33 +76,43 @@ const ROWS = new Map<string, { readonly title: string; readonly shortTitle?: str
 /** Mounts the terminal's question cache and its reports on one client, as
  *  the shell does, so a cache read and a page share the client's lane. The
  *  output accepts every write and records it as text. */
-function mount(runtime: ReturnType<typeof fakeRuntime>, options: { readonly paging?: boolean; readonly chatTitle?: string; readonly output?: NativeOutput } = {}) {
+function mount(runtime: ReturnType<typeof fakeRuntime>, options: { readonly beforeFrame?: boolean; readonly pending?: boolean; readonly desktopOnly?: boolean; readonly paging?: boolean; readonly chatTitle?: string; readonly output?: NativeOutput } = {}) {
   return createRoot((dispose) => {
     const questions = createQuestionCache({ appService: runtime.client })
     const [paging, setPaging] = createSignal(options.paging ?? true)
     const [needsYou, setNeedsYou] = createSignal(NO_ONE)
     const [tabs, setTabs] = createSignal<readonly { title: string; isBusy: boolean }[]>([])
-    const renderer = { isDestroyed: false }
+    const [desktopOnly, setDesktopOnly] = createSignal(options.desktopOnly ?? false)
+    let listener: ((sequence: string) => void) | undefined
+    const reply = (sequence: string) => listener?.(sequence)
+    const renderer = { isDestroyed: false, subscribeOsc(handler: (sequence: string) => void) {
+      listener = handler
+      return () => { listener = undefined }
+    } }
     const writes: string[] = []
     let rowReads = 0
-    createTerminalReports({
+    const detect = createTerminalReports({
       output: options.output ?? { write: (bytes) => { writes.push(new TextDecoder().decode(bytes)); return true }, idle: async () => {} },
       renderer,
       client: runtime.client,
       paging,
+      desktopOnly,
+      listed: (id) => id === "chat" || ROWS.has(id),
       needsYou,
       tabs,
       row: (sessionId) => { rowReads += 1; return sessionId === "chat" ? { title: options.chatTitle ?? "Plan the release" } : ROWS.get(sessionId) },
     })
+    if (!options.beforeFrame) detect()
+    if (!options.pending) reply("\x1b]7501;?\x1b\\")
     // oxlint-disable-next-line no-control-regex -- the test reads back the escape sequence that it asserts
     const pageMatch = /^\x1b\]777;notify;([^;]*);([^\x07]*)\x07$/
     return {
-      questions, setPaging, setNeedsYou, setTabs, dispose, renderer, writes,
+      questions, detect, reply, subscribed: () => listener !== undefined, setDesktopOnly, setPaging, setNeedsYou, setTabs, dispose, renderer, writes,
       rowReads: () => rowReads,
       /** The pages written, as `title: body`. */
       calls: () => writes.flatMap((sequence) => { const match = pageMatch.exec(sequence); return match ? [`${match[1]}: ${match[2]}`] : [] }),
       pageSequences: () => writes.filter((sequence) => sequence.includes("]777;")),
-      statuses: () => writes.filter((sequence) => sequence.includes("]7501;")),
+      statuses: () => writes.filter((sequence) => sequence.includes("]7501;state=")),
     }
   })
 }
@@ -113,7 +123,7 @@ const AGENT_PAGE = "Flywheel has a question: Session workflow-agent"
 describe("terminal desktop pages", () => {
   test("a chat that stopped at attach pages no one; a stop that the set announces pages once with the words for finished", async () => {
     const runtime = fakeRuntime(new Map(), [{ sessionId: "chat", ending: { kind: "completed" }, stoppedAt: 0, stopKey: "earlier" }])
-    const page = mount(runtime)
+    const page = mount(runtime, { desktopOnly: true })
     try {
       await settle()
       runtime.stop([])
@@ -128,7 +138,7 @@ describe("terminal desktop pages", () => {
 
   test("only live questions trigger row reads and page once per question for chats and unopened agents", async () => {
     const runtime = fakeRuntime(new Map([["chat", question("waiting")]]))
-    const page = mount(runtime)
+    const page = mount(runtime, { desktopOnly: true })
     try {
       page.questions.ensureMany(["chat"])
       runtime.unrelated("chat")
@@ -156,7 +166,7 @@ describe("terminal desktop pages", () => {
     const runtime = fakeRuntime(new Map())
     runtime.ask("workflow-agent", "earlier")
     runtime.answer("workflow-agent")
-    const page = mount(runtime)
+    const page = mount(runtime, { desktopOnly: true })
     try {
       runtime.ask("workflow-agent", "ask-1")
       await settle()
@@ -177,7 +187,7 @@ describe("terminal desktop pages", () => {
 
   test("pages no one while paging is off, and a question asked then stays a baseline once it turns on", async () => {
     const runtime = fakeRuntime(new Map())
-    const page = mount(runtime, { paging: false })
+    const page = mount(runtime, { desktopOnly: true, paging: false })
     try {
       runtime.ask("chat", "ask-1")
       await settle()
@@ -207,7 +217,7 @@ afterEach(() => {
 /** The page sequences that one question of the chat titled `title` writes. */
 async function pageFor(title: string): Promise<string[]> {
   const runtime = fakeRuntime(new Map())
-  const page = mount(runtime, { chatTitle: title })
+  const page = mount(runtime, { desktopOnly: true, chatTitle: title })
   try {
     runtime.ask("chat", "ask-1")
     await settle()
@@ -221,6 +231,7 @@ test("a page that arrives while the terminal refuses output is written once the 
   const delivered: string[] = []
   let refuse = true
   const page = mount(runtime, {
+    desktopOnly: true,
     output: {
       write: (bytes) => {
         if (refuse) return false
@@ -237,7 +248,7 @@ test("a page that arrives while the terminal refuses output is written once the 
     refuse = false
     idle.resolve()
     await settle()
-    expect(delivered).toEqual(["\x1b]777;notify;Flywheel has a question;Plan the release\x07", "\x1b]7501;state=idle:app=flywheel\x1b\\"])
+    expect(delivered).toEqual(["\x1b]7501;?\x1b\\", "\x1b]777;notify;Flywheel has a question;Plan the release\x07", "\x1b]7501;state=idle:app=flywheel\x1b\\"])
   } finally { page.dispose() }
 })
 
@@ -271,6 +282,109 @@ describe("the program status", () => {
   const stopped = (sessionId: string, ending: StoppedChat["ending"]) => ({ kind: "stopped", sessionId, since: 0, stopped: { sessionId, ending, stoppedAt: 0, stopKey: sessionId } }) as const
   const needing = (...rows: NeedsYou["rows"]): NeedsYou => ({ rows, unread: new Set(), count: rows.length })
   const report = (pairs: string) => `\x1b]7501;${pairs}\x1b\\`
+
+  test("holds live pages until detection and routes listed chats through one status even before the waiting set catches up", async () => {
+    const runtime = fakeRuntime(new Map())
+    const page = mount(runtime, { pending: true, beforeFrame: true })
+    try {
+      runtime.ask("chat", "first")
+      expect(page.writes).toEqual([])
+      page.detect()
+      page.reply("\x1b]11;rgb:00/00/00\x07")
+      expect(page.writes).toEqual([report("?")])
+      page.reply(report("?:states=idle,working,done,blocked,error:kinds=permission,question,auth"))
+      await settle()
+      expect(page.calls()).toEqual([])
+      page.setNeedsYou(needing(asks("chat")))
+      const done = stopped("fix", { kind: "completed" })
+      runtime.stop([done.stopped], [done.stopped])
+      page.setNeedsYou(needing(asks("chat"), done))
+      expect(page.statuses().at(-1)).toBe(report("state=blocked:kind=question:app=flywheel:msg=MiBzZXNzaW9ucyBuZWVkIHlvdQ=="))
+      runtime.answer("chat")
+      const failure = stopped("plan", { kind: "failed", failure: "api_error" })
+      runtime.stop([failure.stopped, done.stopped], [failure.stopped])
+      page.setNeedsYou(needing(failure, done))
+      expect(page.statuses().at(-1)).toContain("state=error:")
+      runtime.ask("workflow-agent", "hidden")
+      await settle()
+      expect(page.calls()).toEqual([AGENT_PAGE])
+      expect(page.subscribed()).toBe(false)
+    } finally { page.dispose() }
+  })
+
+  test("partial support reports done but pages for errors and unsupported question kinds", async () => {
+    const runtime = fakeRuntime(new Map())
+    const page = mount(runtime, { pending: true })
+    try {
+      page.reply("\x1b]7501;?:states=idle,done,blocked:kinds=permission:future=yes\x07")
+      const done = stopped("plan", { kind: "completed" })
+      const failed = stopped("fix", { kind: "refused" })
+      page.setNeedsYou(needing(asks("chat"), failed, done))
+      runtime.ask("chat", "ask")
+      runtime.stop([failed.stopped, done.stopped], [failed.stopped, done.stopped])
+      await settle()
+      expect(page.calls()).toEqual([CHAT_PAGE, "Flywheel: Fix the bug stopped on an error"])
+      expect(page.statuses()).toEqual([report("state=idle:app=flywheel"), report("state=done:app=flywheel:msg=UGxhbiByZWxlYXNlIGZpbmlzaGVk")])
+    } finally { page.dispose() }
+  })
+
+  test.each(["timeout", "?:states=done,,blocked", "?:kinds", "?:states="])("%s settles on desktop once and ignores late replies", async (reply) => {
+    jest.useFakeTimers()
+    const runtime = fakeRuntime(new Map())
+    const page = mount(runtime, { pending: true })
+    try {
+      runtime.ask("fix", "answered")
+      runtime.answer("fix")
+      const done = stopped("plan", { kind: "completed" })
+      runtime.stop([done.stopped], [done.stopped])
+      runtime.ask("chat", "still-open")
+      page.setNeedsYou(needing(asks("chat"), done))
+      if (reply !== "timeout") page.reply(report(reply))
+      jest.advanceTimersByTime(1000)
+      await Promise.resolve()
+      await Promise.resolve()
+      page.reply(report("?"))
+      expect(page.calls()).toEqual(["Flywheel: Plan the release in full finished", CHAT_PAGE])
+      expect(page.statuses()).toEqual([])
+      page.setPaging(false)
+      runtime.ask("plan", "silent")
+      expect(page.calls()).toHaveLength(2)
+    } finally { page.dispose(); jest.useRealTimers() }
+  })
+
+  test("Desktop only clears the alert and pages new events without replaying existing questions", async () => {
+    const runtime = fakeRuntime(new Map())
+    const page = mount(runtime)
+    try {
+      page.setNeedsYou(needing(asks("chat")))
+      runtime.ask("chat", "first")
+      page.setDesktopOnly(true)
+      runtime.ask("chat", "first")
+      runtime.ask("chat", "second")
+      await settle()
+      expect(page.calls()).toEqual([CHAT_PAGE])
+      expect(page.statuses().at(-1)).toBe(report("state=idle:app=flywheel"))
+    } finally { page.dispose() }
+  })
+
+  test("disposal during detection drops pending work and detaches the listener", async () => {
+    const runtime = fakeRuntime(new Map())
+    const page = mount(runtime, { pending: true })
+    runtime.ask("chat", "ask")
+    page.dispose()
+    page.reply(report("?"))
+    await settle()
+    expect(page.subscribed()).toBe(false)
+    expect(page.writes).toEqual([report("?")])
+  })
+
+  test("wraps both detection and supported reports in tmux", () => {
+    process.env.TMUX = "/scratch/tmux"
+    const page = mount(fakeRuntime(new Map()))
+    try {
+      expect(page.writes).toEqual(["\x1bPtmux;\x1b\x1b]7501;?\x1b\x1b\\\x1b\\", "\x1bPtmux;\x1b\x1b]7501;state=idle:app=flywheel\x1b\x1b\\\x1b\\"])
+    } finally { page.dispose() }
+  })
 
   test("follows the first chat that needs the person, then busy open tabs, then idle, and sends a report only when it changes", () => {
     const page = mount(fakeRuntime(new Map()), { paging: false })

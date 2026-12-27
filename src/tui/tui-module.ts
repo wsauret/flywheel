@@ -1,6 +1,7 @@
 import type { Accessor, JSX } from "solid-js"
 import type { AttachedRuntimeClient, RuntimeClient, RuntimeHealth } from "../protocol/runtime/app-service-types.js"
 import type { RuntimeFaultCopy } from "../protocol/client/runtime/copy/runtime-fault-copy.js"
+import type { ModuleConfigSectionBooleanControl } from "../protocol/runtime/module-protocol-types.js"
 import type { ModuleId } from "../protocol/runtime/module-ids.js"
 import type { RuntimeAuthView } from "../protocol/auth/auth-status-protocol-types.js"
 import type { ModalContext } from "./components/modal-stack.js"
@@ -163,6 +164,8 @@ export interface TuiFaultNoticeHost {
 }
 
 export interface TuiModule {
+  /** The override for terminals that accept status reports but hide their alerts. */
+  readonly desktopOnly?: ModuleConfigSectionBooleanControl
   readonly errorReport?: (props: TuiErrorReportProps) => TuiErrorReport
   readonly faultNotice?: (notice: TuiFaultNotice, health: RuntimeHealth, host: TuiFaultNoticeHost) => TuiFaultNotice
   readonly createClient?: (host: import("./tui-module-client.js").TuiModuleClientHost) => import("./tui-module-client.js").TuiModuleClient

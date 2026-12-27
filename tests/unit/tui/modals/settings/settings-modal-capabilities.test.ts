@@ -64,6 +64,21 @@ describe("Settings capability rows", () => {
     })
   })
 
+  it("offers Desktop only in terminal settings without changing browser notification permission", async () => {
+    await createRoot(async (dispose) => {
+      const { modal, configDispatch, settings } = createModal({ runtime: moduleRuntime({ capabilities: ["project-notifications"] }) })
+      modal.openSettingsModal()
+      const id = "project-notifications:terminal_notifications:desktop_only"
+      expect(valueOf(modal, id)).toBe("NO")
+      activate(modal, id)
+      await flush()
+      expect(configDispatch).toHaveBeenLastCalledWith({ type: "config.mutate", setting: { id: "module", section: "terminal_notifications", key: "desktop_only", expected: { kind: "value", value: false }, desired: true } })
+      expect(valueOf(modal, id)).toBe("YES")
+      expect(settings.configBoolean("notificationsDesktop")).toBe(true)
+      dispose()
+    })
+  })
+
   it("shows one cycle per capability, only the current preset and no browser-only controls", () => {
     clearMocks()
     createRoot((dispose) => {

@@ -156,6 +156,8 @@ export interface ShellSignals {
   /** Whether the terminal pages the desktop: the desktop switch is on and
    *  the module that claims it is in force. */
   desktopPaging: Accessor<boolean>
+  /** Whether a live alert belongs in the same list as the aggregate status. */
+  listed(sessionId: string): boolean
   display: ShellDisplay
   gitAiAttribution: Accessor<GitAiAttributionStatus | undefined>
   /** Reads the branch for a session, or the project directory before its row is known. */
@@ -514,11 +516,12 @@ export function createShellState(deps: {
     const foreground = foregroundId()
     return foreground !== undefined && isEmptyNewChat(sessionCatalog.row(foreground), transcriptCache.view(foreground)) ? foreground : undefined
   })
+  const visible = (id: string) => id !== hiddenForeground() && !pendingDiscards().has(id)
   const listedSessions = createMemo(() => {
     const hidden = hiddenForeground()
     const discarding = pendingDiscards()
     const rows = sessionCatalog.rows()
-    return hidden === undefined && discarding.size === 0 ? rows : rows.filter((row) => row.id !== hidden && !discarding.has(row.id))
+    return hidden === undefined && discarding.size === 0 ? rows : rows.filter((row) => visible(row.id))
   })
   const needsYou = createMemo(() => selectNeedsYou({ waiting: intake.waitingSessions.view(), unread: intake.unreadChats.view(), listed: listedSessions() }))
   const marks = createMemo(() => chatMarks(needsYou()))
@@ -706,6 +709,7 @@ export function createShellState(deps: {
     updateStatus: updateCache.view,
     moduleSelection: moduleCache.view,
     desktopPaging,
+    listed: (id: string) => sessionCatalog.row(id) !== undefined && visible(id),
     display,
     gitAiAttribution: gitAiAttribution.status,
     branch: (sessionId = foregroundId()) => {
