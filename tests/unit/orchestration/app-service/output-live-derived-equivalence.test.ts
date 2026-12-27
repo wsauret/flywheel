@@ -369,10 +369,9 @@ describe("live/derived output equivalence", () => {
       expect(liveWire.find((block) => block.identity === "tool:edit")).toMatchObject({ status: "completed", mutationEvidence })
       expect(liveWire.find((block) => block.identity === "tool:replace")).toMatchObject({ status: "completed", mutationEvidence })
       expect(liveWire.find((block) => block.identity === "tool:bash")).toMatchObject({ status: "error", errorMessage: "Sanitized failure" })
-      expect(liveWire.find((block) => block.identity === "tool:code")).toMatchObject({
-        status: "completed",
-        content: "exact  \n",
-      })
+      const script = liveWire.find((block) => block.identity === "tool:code")
+      expect(script).toMatchObject({ status: "completed" })
+      expect(script).not.toHaveProperty("content")
       expect(liveWire.find((block) => block.identity === "tool:memory")).toMatchObject({
         status: "error",
         errorMessage: "Memory write failed",

@@ -19,7 +19,7 @@ describe("images of tool results in reopened and live history", () => {
       const range = await projection.outputRange("session-1", { anchor: { kind: "tail" }, maxBlocks: 10, maxBytes: 1024 * 1024 })
       if (range.kind !== "ok") throw new Error("expected hydrated range")
       expect(range.blocks.map((block) => block.kind === "tool" ? [block.id, block.imageCount, block.imageText, block.contentOmittedLines] : block.kind)).toEqual([
-        ["read-1", 1, "[image: shot.png]", 1], ["code-1", 2, "[image: home.png]\n[image: image/png]", 1],
+        ["read-1", 1, "[image: shot.png]", 1], ["code-1", 2, "[image: home.png]\n[image: image/png]", undefined],
         ["code-1#1", 1, "[image: home.png]", 1], ["code-1#2", undefined, undefined, 2], ["code-1#3", 1, "[image: image/png]", undefined],
       ])
       expect(JSON.stringify(range)).not.toMatch(/aGk=|Zmlyc3Q=|c2Vjb25k/)
