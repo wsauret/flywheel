@@ -1,6 +1,4 @@
 import { redactSecrets } from "../../../../redact-secrets.js";
-import type { ToolInput } from "../detail-helpers.js";
-import { stringField } from "../json-field.js";
 import { boundedHeadline } from "../shell-summary.js";
 import type { ToolDisplay } from "../types.js";
 
@@ -10,13 +8,10 @@ import type { ToolDisplay } from "../types.js";
  *  lenient about spacing and the tag's quotes, as shell heredocs are: a near miss would otherwise run its text as code. */
 export const INPUT_BLOCK_OPENER = /^\s*\/\/\s*@input:\s*([A-Za-z_$][\w$]*)\s*<<\s*(['"]?)([A-Za-z_$][\w$]*)\2\s*$/;
 
-/** What heads the error of a script that failed after it wrote output. */
-export const SCRIPT_ERROR_HEADING = "Script error:\n";
-
 /** The options line of a script is a comment too. */
 const LEADING_COMMENTS = /^(?:\s|\/\/.*|\/\*[\s\S]*?\*\/)+/;
 
-/** The name of a script, as every surface shows it: its first line of code (PI-INTERACTION-149), so neither a comment
+/** The name in the agent's process list: the first line of code, so neither a comment
  *  nor an input block names it. The whole source is masked first, because one line can hold part of a credential that
  *  spans several. */
 export function scriptTitle(source: string): string {
@@ -33,21 +28,11 @@ export function scriptTitle(source: string): string {
   return boundedHeadline(first) ?? "";
 }
 
-/** The script of a call: its `input`, or the `source` of an older recorded call. */
-function scriptOf(input: ToolInput): string | undefined {
-  return stringField(input, "input") ?? stringField(input, "source");
-}
-
 export const codeDisplay: ToolDisplay = {
   name: "code",
   action: "shell_exec",
   displayName: "Code",
   isOptimistic: false,
-  // The result of a script that continues in the background states the title that its process records hold.
-  getPresentation: (input, _executionCwd, context) => ({ name: "Code", detail: context?.targetDescription ?? scriptTitle(scriptOf(input) ?? "") }),
-  invocationBody: (input) => {
-    const content = scriptOf(input);
-    return content ? { content, filetype: "javascript", presentation: "disclosure" } : undefined;
-  },
-  resultContentFromExecutionOutput: true,
+  getDetail: () => "",
+  preservesResultContent: false,
 };

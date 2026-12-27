@@ -79,9 +79,11 @@ describe("the background index of a chat", () => {
     // A script that a crash ended: its record states no end that anyone saw.
     await fixture.command("chat", { toolUseId: "toolu_lost", processId: "code-bg-1", description: "const rows = 1", startedAtMs: 700, state: "settled", status: "failed", settledAtMs: 700 })
 
+    await fixture.command("chat", { toolUseId: "toolu_script", processId: "code-bg-2", description: "running", startedAtMs: 800, state: "running" })
     const rows = await fixture.restarted().rows("chat")
 
-    expect(rows.find((row) => row.id === "toolu_lost")).toEqual({ id: "toolu_lost", kind: "command", title: "const rows = 1", startedAtMs: 700, cardToolUseId: "toolu_lost", status: "ended" })
+    expect(rows.find((row) => row.id === "toolu_script")).toBeUndefined()
+    expect(rows.find((row) => row.id === "toolu_lost")).toBeUndefined()
     expect(rows.find((row) => row.id === "toolu_watch")).toMatchObject({ kind: "command", title: "Watch the app log for errors", status: "completed", watch: true })
     expect(rows.find((row) => row.id === "toolu_old")).toMatchObject({ kind: "command", title: "bun run build", status: "completed" })
     expect(rows.filter((row) => "watch" in row).map((row) => row.id)).toEqual(["toolu_watch"])

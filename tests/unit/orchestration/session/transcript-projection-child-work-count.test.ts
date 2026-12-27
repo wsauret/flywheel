@@ -91,22 +91,28 @@ it.each([3, 30])("materializes one newest child for each card change with %s ear
   } finally { await cache.dispose() }
 })
 
-it("reads only the selected card's operation history in a fixed number of requests regardless of sibling count", async () => {
+it.each(["direct", "script"])("reads only the selected %s card's operation history in a fixed number of requests regardless of sibling count", async (launch) => {
+  const nested = launch === "script"
+  const callId = (index: number) => nested ? `script#${index + 1}` : `dispatch-${index}`
   // A chat with hundreds of subagents opens through the state Worker, where each read is a round trip.
   async function readsFor(children: number, selected: number): Promise<number> {
     const { sessionId, conversationId } = await createChat()
     const tree = await tryOpenConversationTree({ conversationId, sessionId, store: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store) })
     if (!tree) throw new Error("Missing parent conversation")
+    if (nested) await tree.appendMessage({ kind: "assistant", content: [{ type: "tool_use", id: "script", name: "code", input: { input: "return await agent('Read files')" } }] })
     for (let index = 0; index < children; index += 1) {
-      const id = `dispatch-${index}`
+      const id = callId(index)
       const childSessionId = `${sessionId}-child-${index}`
       const input = { kind: "dispatch", persona: "explorer", description: "Read files" }
       appendSessionFact(sessionId, { type: "tool.input.completed", version: 2, actor: "agent", payload: {
+        ...(nested ? { parentToolUseId: "script" } : {}),
         toolUseId: id, providerCallId: id, providerToolName: "subagent", modelRequestId: "request-1", toolName: "subagent", input, inputBytes: 2, inputSha256: "sha", inputPreview: "{}", executionMode: "foreground", traceKind: "tool", childHasOwnViewport: false,
       } })
       appendSessionFact(sessionId, { type: "tool.result.recorded", version: 3, actor: "flywheel", payload: { toolUseId: id, outcome: "ok" } })
-      await tree.appendMessage({ kind: "assistant", content: [{ type: "tool_use", id, name: "subagent", input }] })
-      await tree.appendMessage({ kind: "toolResult", toolUseId: id, content: [{ type: "text", text: "done" }] })
+      if (!nested) {
+        await tree.appendMessage({ kind: "assistant", content: [{ type: "tool_use", id, name: "subagent", input }] })
+        await tree.appendMessage({ kind: "toolResult", toolUseId: id, content: [{ type: "text", text: "done" }] })
+      }
       appendSessionFact(sessionId, { type: "session.child.linked", version: 1, actor: "flywheel", payload: { childSessionId, lastUpdated: new Date().toISOString() } })
       appendSessionFact(childSessionId, { type: "child_run.created", version: 4, actor: "flywheel", payload: {
         childSessionId, childRunId: id, conversationId: `${childSessionId}-conversation`, parentSessionId: sessionId, parentConversationId: conversationId, parentToolCallId: id,
@@ -126,10 +132,12 @@ it("reads only the selected card's operation history in a fixed number of reques
     const cache = createTranscriptProjectionCache({ reader: counted, projectionReader: counted, sessionStore: { get: () => undefined }, projectRoot: baseDir })
     try {
       const history = await cache.read(sessionId, conversationId, baseDir)
-      const cardId = `tool:dispatch-${selected}`
+      const cardId = `tool:${callId(selected)}`
       const card = await history?.readBlock(history.indexOf(cardId))
       expect(card).toMatchObject({ kind: "agentGroup", status: "completed", totalToolCount: 1 })
-      expect((await history?.groupChildren(cardId))?.blockCount).toBe(1)
+      const operations = await history?.groupChildren(cardId)
+      expect(operations?.blockCount).toBe(1)
+      expect(await operations?.readBlock(0)).toMatchObject({ id: `${sessionId}-child-${selected}-read#${callId(selected)}` })
       const requests = take()
       const histories = new Set<string>()
       for (const { query } of requests) {

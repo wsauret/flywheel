@@ -1,4 +1,5 @@
 import { Schema } from "effect"
+import { isScriptCarrier } from "../transcript/script-anchor.js"
 import type { FrontendOutputBlock, FrontendToolEntry } from "../runtime/app-service-types.js"
 import type { BudgetView } from "../session/budget-protocol-types.js"
 import { RuntimeSessionModelPlanResultSchema } from "../auth/model-assignment-protocol-schemas.js"
@@ -255,7 +256,7 @@ export function acpBlockUpdates(block: FrontendOutputBlock, streamed: AcpStreame
     if (streamed !== undefined || (block.level !== "error" && notices === "errors")) return { updates: [], streamed }
     return { updates: [{ sessionUpdate: "agent_message_chunk", content: { type: "text", text: block.message } }], streamed: "sent" }
   }
-  if (block.kind !== "tool") return { updates: [], streamed }
+  if (block.kind !== "tool" || isScriptCarrier(block)) return { updates: [], streamed }
   // A call's summary names it in place of its command (PI-INTERACTION-198), so the title holds still while the command streams.
   const title = block.presentation.summary ?? `${block.presentation.name} ${block.presentation.detail}`.trim()
   const sent = typeof streamed === "object" ? streamed : undefined

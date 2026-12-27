@@ -51,6 +51,7 @@ export interface StatusView extends AgentEnvironmentReading {
   /** The sessions this session waits on for a reply, in the order its waits
    *  opened. A reply wait is background work, so it is no background command. */
   readonly replyWaits: readonly ReplyWaitView[]
+  /** Work with client controls. A background script keeps the session busy but is not listed. */
   readonly activeBackgroundCommands: readonly ActiveBackgroundCommandView[]
   readonly activeForegroundBashToolCallIds: readonly string[]
   /** The tool call ids of this session's shell commands that wait for

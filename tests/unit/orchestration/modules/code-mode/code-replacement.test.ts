@@ -299,7 +299,7 @@ describe("a script at a planned replacement", () => {
     await first.replace();
     const second = chat.build({ tools: [wait.tool] });
     await second.adopt();
-    second.registry.terminateProcess(second.script()?.id ?? "", "user");
+    second.registry.terminateProcess(second.script()?.id ?? "", "agent");
     expect(await second.notice()).toContain("was stopped after a restart, before it continued.");
     second.lend();
     await second.replace();

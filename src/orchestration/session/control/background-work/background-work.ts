@@ -27,7 +27,7 @@ import {
   type NotificationSink,
 } from "./background-work-notifications.js";
 import { commandIndexRecord, createBackgroundProcessTable, isHostExecution, type BackgroundOutputRequest, type BackgroundProcessRecord, type BackgroundWorkOutput, type LiveProcessTask } from "./background-work-processes.js";
-import { lostScripts } from "./background-scripts.js";
+import { isBackgroundScript, lostScripts } from "./background-scripts.js";
 import type { AsyncEventStateReadSurface } from "../../../../infra/substrate/store/event-store-types.js";
 import type { TrackedCommand } from "../../../agent-runtime/tools/bash/execution/managed-command.js";
 import type { RunningScript } from "../../../agent-runtime/tools/bash/execution/running-work-check.js";
@@ -206,8 +206,8 @@ interface TaskLifecycle extends BackgroundWorkProgress {
   stopAdmission(until?: AbortSignal): void;
   /** A person's Stop of the background task of a tool use. True when a stop of
    *  the task is under way, which this call or an earlier one began; false when
-   *  nothing here can stop it, because it is unknown, settled, or has no kill
-   *  control. */
+   *  nothing here can stop it, because it is unknown, settled, or has no
+   *  person-facing control. */
   terminate(toolUseId: string): boolean;
   terminateProcess(processId: string, source: BackgroundKillSource): StopDecision;
   /** Drops the observer of one live task, and its process record, without
@@ -642,7 +642,7 @@ export function createBackgroundWorkRegistry(opts: RegistryOptions): BackgroundW
   /** The one transition of a task's stop request. Every stop, whether a
    *  person's, the agent's, or the runtime's, goes through it. */
   function requestStop(entry: ActiveEntry, source: BackgroundKillSource, retryable: boolean): StopDecision {
-    if (!entry.kill) return "refused";
+    if (!entry.kill || (source === "user" && isBackgroundScript(entry.meta.id))) return "refused";
     if (entry.stopRequestedBy !== undefined) return "under_way";
     entry.stopRequestedBy = source;
     try {

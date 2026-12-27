@@ -36,10 +36,26 @@ export interface TaskProgressWriter {
   readonly notice: (operation: SessionNoticeOperation) => void
 }
 
+/** Selects the events that a person reads as progress. A result names the call, not its tool.
+ *  Only the script itself is hidden, never the calls that it starts (PI-INTERACTION-149). */
+function taskProgressFilter() {
+  const scripts = new Set<string>()
+  return (event: FlywheelEvent): boolean => {
+    if (event.type === "tool.input.completed" && event.data.tool_use.name === "code") {
+      scripts.add(`${event.sessionId}:${event.data.tool_use.id}`)
+      return false
+    }
+    if (event.type === "tool.result.recorded" && event.data.tool_use_id !== undefined) return !scripts.delete(`${event.sessionId}:${event.data.tool_use_id}`)
+    if (event.type === "tool.execution_output.delta") return !scripts.has(`${event.sessionId}:${event.data.tool_use_id}`)
+    return true
+  }
+}
+
 export function createTaskProgressWriter(write: (line: string) => void): TaskProgressWriter {
   const startedAt = Date.now()
   let requests = 0
   const printedUsage = new Set<string>()
+  const visible = taskProgressFilter()
   const printedOutput = new Map<string, string>()
   const stamp = () => `[+${Math.round((Date.now() - startedAt) / 1000)}s]`
 
@@ -70,6 +86,7 @@ export function createTaskProgressWriter(write: (line: string) => void): TaskPro
   }
 
   const onEvent = (event: FlywheelEvent): void => {
+    if (!visible(event)) return
     switch (event.type) {
       case "agent.provider_response.started":
         requests += 1

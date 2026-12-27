@@ -58,7 +58,7 @@ function residentChat(activity: FrontendActivity) {
 
 /** What one executor holds when the account asks its question. */
 interface Executor extends Partial<Pick<ReplacementReportDeps, "listActive" | "listForIds" | "runningChildren" | "runningWorkflows" | "keptSessions" | "continuing">> {
-  readonly residents?: { readonly [sessionId: string]: FrontendActivity }
+  readonly residents?: { readonly [sessionId: string]: FrontendActivity | ReturnType<typeof residentChat> }
   /** Each session's published status, or a status read that fails. */
   readonly statuses?: { readonly [sessionId: string]: Status } | "unreadable"
   /** Admitted calls that have not returned. */
@@ -70,7 +70,7 @@ function executor(held: Executor = {}) {
   const admission = createMutationAdmission()
   const returned = Promise.withResolvers<void>()
   const calls = Array.from({ length: inFlightCalls }, () => admission.admit(() => returned.promise))
-  const entries = new Map(Object.entries(residents).map(([sessionId, activity]) => [sessionId, residentChat(activity)]))
+  const entries = new Map(Object.entries(residents).map(([sessionId, activity]) => [sessionId, typeof activity === "string" ? residentChat(activity) : activity]))
   const report = createReplacementReport({
     ...PROJECT, ...catalog(), runningChildren: () => [], runningWorkflows: () => [], keptSessions: () => [], continuing: () => false, ...reads,
     onDraining: () => {},
@@ -202,6 +202,16 @@ describe("executor replacement blockers", () => {
       { ...PROJECT, sessionId: "chat-turn", sessionTitle: "Streaming", reason: "turn" },
       { ...PROJECT, sessionId: "chat-ask", sessionTitle: "Asking", reason: "question" },
     ])
+  })
+
+  test("a background script alone keeps the project open even though the published list is empty", async () => {
+    const script = { id: "code-bg-1", description: "return 1", toolUseId: "script", startedAtMs: 120 }
+    const blockers = await blockersOf({
+      ...catalog(durable("chat", "chat", "Parked")),
+      residents: { chat: { ...residentChat("idle"), activeBackgroundCommands: [script] } },
+      statuses: { chat: { activity: "idle" } },
+    })
+    expect(blockers).toEqual([{ ...PROJECT, sessionId: "chat", sessionTitle: "Parked", reason: "shell" }])
   })
 
   test("foreground, background, and kept shell commands outrank other session work and keep the project open, and only a call, an opening project, and a recovering project delay a replacement", async () => {

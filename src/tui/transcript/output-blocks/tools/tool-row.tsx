@@ -359,18 +359,7 @@ export function ToolRow(props: ToolRowProps) {
     const rows = wrapped.flatMap(splitLines)
     return { lines: preview(rows), truncated: remote || lines.length > visible.length || rows.length > TOOL_PREVIEW_LINE_LIMIT }
   }
-  // A script stands above its result, and each has its own preview, so a long script never hides its error.
-  const resultLines = createMemo(() => {
-    const content = authored() && outputExpanded() && props.tool.name !== "message_session" ? props.tool.content : undefined
-    return content ? content.replace(/\n$/, "").split("\n", contentExpanded() ? undefined : TOOL_PREVIEW_LINE_LIMIT + 1) : []
-  })
-  const outputPreview = createMemo(() => {
-    const { before } = outputLines()
-    const result = previewLines(resultLines(), wrapOutput)
-    const body = previewLines(before, authored() ? wrapAuthored : wrapOutput)
-    const gap = body.lines.length > 0 && result.lines.length > 0 ? wrapOutput([""]) : []
-    return { lines: [...body.lines, ...gap, ...result.lines], truncated: body.truncated || result.truncated }
-  })
+  const outputPreview = createMemo(() => previewLines(outputLines().before, authored() ? wrapAuthored : wrapOutput))
   const styledLines = (lines: TextChunk[][]) => {
     const chunks: TextChunk[] = []
     for (const line of lines) {
@@ -382,13 +371,7 @@ export function ToolRow(props: ToolRowProps) {
   const outputContent = createMemo(() => styledLines([...commandLines(), ...outputPreview().lines]))
   const canTogglePreview = () => contentExpanded() || outputPreview().truncated
   const bodyToggle = useBodyToggle(canTogglePreview, () => disclosure.setDisclosure(contentKey(), !contentExpanded()))
-  // An invocation body (a code script) folds into the row itself: the first
-  // source line follows the label on the header line, continuation lines
-  // carry the tree rail with a hanging indent so the run's rail never breaks,
-  // and the disclosure chevron trails the last line so expanding reads as
-  // "show this script's result". Each source line pre-wraps through
-  // wrapToolRowChunks so soft-wrapped continuations also carry the rail;
-  // the renderer's wrapMode never creates a rail-less line.
+  // Wrap an inline body with the same tree rail on each continuation line.
   const invocationRowContent = createMemo(() => {
     const body = hasInlineInvocationBody() ? props.tool.invocationBody : undefined
     if (body === undefined) return new StyledText([])

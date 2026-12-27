@@ -145,8 +145,8 @@ function launchesChild(call: FrontendToolEntry): boolean {
 
 /** The tool that a call shares a line with, or undefined for a row of its own.
  *  There a waiting call states its reason, a failed edit, write, handoff,
- *  question or launch does too (PI-INTERACTION-224), and background work its
- *  state and Stop (PI-INTERACTION-149). */
+ *  question or launch does too (PI-INTERACTION-224), and a background command its
+ *  state and Stop (PI-INTERACTION-139). */
 function lineTool(call: FrontendToolEntry): string | undefined {
   const { name, readKind } = call.presentation
   if (mergeableRead(call)) return `read:${name}:${readKind}`

@@ -329,8 +329,9 @@ describe("the subagent cards of a fork", () => {
       { id: "script", name: "code", input: { input: "await agent({})" } },
     )
     const shown = await chat.cards(chat.sourceSessionId)
-    expect([...shown.keys()]).toEqual(["cut", "resume-cut"])
+    expect([...shown.keys()]).toEqual(["cut", "resume-cut", "scripted"])
     expect(shown.get("resume-cut")).toMatchObject({ status: "completed", summary: "Handoff of cut-again" })
+    expect(shown.get("scripted")).toMatchObject({ status: "completed", summary: "Handoff of scripted", duration: 7_000 })
 
     const forkId = await chat.manager.forkChat(chat.sourceSessionId)
     const copied = await chat.cards(forkId)

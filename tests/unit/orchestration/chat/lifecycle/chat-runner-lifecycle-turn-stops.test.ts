@@ -5,6 +5,8 @@ import { describe, expect, it } from "bun:test"
 import type { TurnParkedContext } from "../../../../../src/infra/substrate/events/agent-loop-events"
 import type { ConversationEntry } from "../../../../../src/orchestration/session/conversation/conversation-entry-types"
 import type { AgentRunTerminal } from "../../../../../src/orchestration/agent-runtime/types"
+import { backgroundScriptMeta } from "../../../../../src/orchestration/session/control/background-work/background-scripts"
+import { onLiveWorkChanged } from "../../../../../src/orchestration/session/control/live-session-control"
 import { createChatInvocationCompletion } from "../../../../../src/orchestration/chat/runner-completion"
 import type { SessionFact } from "../../../../../src/orchestration/session/persistence/session-fact-writer"
 import { temporaryDirectories } from "../../../../helpers/directories"
@@ -133,6 +135,25 @@ describe("chat runner lifecycle turn stops", () => {
     } finally {
       work.resolve({ status: "completed", content: "" })
       await lifecycle.terminateBackgroundWorks()
+    }
+  })
+
+  it("wakes settlement when the only work is a script with no client row", async () => {
+    const { lifecycle, deps, close } = recordingLifecycle({ store: true })
+    const work = Promise.withResolvers<{ status: "completed"; content: string }>()
+    const meta = backgroundScriptMeta({ toolUseId: "script", code: "return 1" })
+    const states: string[] = []
+    const unsubscribe = onLiveWorkChanged(deps.infra.eventStore, key => {
+      if (key === `session:${deps.sessionId}`) states.push(lifecycle.backgroundTasks.processRecord(meta.id)?.status ?? "missing")
+    })
+    try {
+      lifecycle.backgroundTasks.track({ done: work.promise, meta, kill: { run: () => {} } })
+      work.resolve({ status: "completed", content: "1" })
+      await until("the script settles", () => lifecycle.backgroundTasks.awaitedTaskCount() === 0)
+      expect(states).toEqual(["running", "completed"])
+    } finally {
+      unsubscribe()
+      await close()
     }
   })
 

@@ -84,7 +84,6 @@ export async function callScript(invocation: CodeModeInvocation, context: ToolCo
   if (context.earlierCallsEnded) await awaitWithAbortSignal(context.earlierCallsEnded(), callSignal)
   callSignal.throwIfAborted()
 
-  const identity = toolCallIdentity(context)
   const run = startScript({
     program: options.program,
     // Without a registry nothing can own the script after the hold, so the hold is its deadline.
@@ -96,8 +95,6 @@ export async function callScript(invocation: CodeModeInvocation, context: ToolCo
     context,
     confirmStart: options.background,
     crosses: registry !== undefined,
-    // The registry's live channel outlives the turn, as for a shell command.
-    emitOutput: (text) => { if (registry) registry.streamExecutionOutput(parentToolUseId, text, identity); else context.onExecutionOutput?.(text) },
   }, host)
   const onAbort = (): void => run.stop("Execution was interrupted by the user.")
   context.signal?.addEventListener("abort", onAbort, { once: true })

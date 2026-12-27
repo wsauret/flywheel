@@ -392,7 +392,7 @@ An agent sets how long it waits on managed work from its estimate of the remaini
 
 ## PI-AGENT-174: An agent is asked whether its long command or script should still run
 
-When a wait expires while an agent's own command or background script still runs, Flywheel asks the agent whether it should still run. A command or a script that reaches its foreground limit brings the same question. The question states what the work is, how long it has run, when it last wrote output, and its latest output. Asking never stops, slows, or limits the work: only the agent or a person stops it. A watch, a subagent, a workflow, or a command that waits for processor time (PI-AGENT-052) brings no such question and shortens no wait.
+When a wait expires, Flywheel asks the agent whether its running command or background script should continue. A command or a script that reaches its foreground limit brings the same question. The question states what the work is, how long it has run, when it last wrote output, and its latest output. Asking never stops, slows, or limits the work. Only the agent stops a script. A person can also stop a command. A watch, a subagent, a workflow, or a command that waits for processor time (PI-AGENT-052) brings no such question and shortens no wait.
 
 ## PI-AGENT-175: A slow tool call does not hold its agent
 

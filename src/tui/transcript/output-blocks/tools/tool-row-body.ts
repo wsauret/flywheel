@@ -23,7 +23,7 @@ export interface ToolRowBody {
   readonly expandable: boolean
   /** The invocation body opens under the row, not inside it. */
   readonly disclosesInvocation: boolean
-  /** The invocation body (a code script) is part of the row and always shows. */
+  /** The invocation body is part of the row and always shows. */
   readonly inline: boolean
   /** The row opens to show the files a review notice reports it wrote. */
   readonly disclosesEvidence: boolean

@@ -112,7 +112,7 @@ A planned replacement never cuts or reruns a running shell command. The new runt
 
 ## PI-REMOTE-020: A planned replacement waits for no work and asks nothing of the person
 
-No running command, turn, subagent, or workflow delays a planned replacement. A question that waits on a person stays open: the new runtime shows it unanswered, and the person's answer continues the turn. A session a person interrupted stays interrupted. The replacement never stops a person from sending a message or starting work, asks nothing of them, and shows nothing beyond a foreground command or script moving to the background.
+No running command, turn, subagent, or workflow delays a planned replacement. A question that waits on a person stays open: the new runtime shows it unanswered, and the person's answer continues the turn. A session a person interrupted stays interrupted. The replacement never stops a person from sending a message or starting work, asks nothing of them, and shows nothing beyond a foreground command moving to the background.
 
 ## PI-REMOTE-013: One account service opens projects on demand
 

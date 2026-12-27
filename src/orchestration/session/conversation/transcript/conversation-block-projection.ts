@@ -3,7 +3,7 @@ import { canonicalize } from "../../../../infra/providers/canonical-name.js";
 import { isAgentInFlight, isVisibleMessageBlock, type AgentGroupBlock, type AnyBlock, type DegradedBlock, type QuestionBlock, type ToolEntry, type UserMessageImage, type WatchCommand } from "../../../../infra/substrate/events/output-blocks.js";
 import { deferredAgentMeta } from "../../../../infra/substrate/output/projector/deferred-agent-meta.js";
 import { personShellFields } from "../../../../infra/substrate/output/projector/structured-output-state.js";
-import { blockedStatusLine, formatAgentFailureDisplay, launderToolError, resolveAgentFailureDisplay } from "../../../../infra/substrate/output/output-formatter.js";
+import { blockedNotice, blockedStatusLine, formatAgentFailureDisplay, launderToolError, resolveAgentFailureDisplay } from "../../../../infra/substrate/output/output-formatter.js";
 import { extractFilePath } from "../../../../infra/substrate/output/projector/structured-event-tool-materializer.js";
 import { agentResultSummary, LIVE_TOOL_BODY_BYTES, resultTextDigest, selectToolResultBody } from "../../../../infra/substrate/output/projector/structured-event-tool-results.js";
 import { imageRowFields } from "../../../../infra/substrate/output/tools/row-images.js";
@@ -413,7 +413,7 @@ function resultMessageOf(entry: ConversationEntry): ToolResultMessage {
 }
 
 function blockedRow(entryId: string, message: ToolResultMessage, timestamp: number): AnyBlock {
-  return { kind: "userMessage", id: `${entryId}:blocked`, content: resultText(message), timestamp, pending: false, injected: true };
+  return { kind: "userMessage", id: `${entryId}:blocked`, content: blockedNotice(resultText(message)), timestamp, pending: false, injected: true };
 }
 
 /** The base fold names a call's target before it reads the result, so a

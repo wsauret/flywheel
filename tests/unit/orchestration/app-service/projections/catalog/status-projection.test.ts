@@ -299,9 +299,13 @@ describe("status projection", () => {
     expect(reads).toBeGreaterThan(0)
     expect(flushes).toBeGreaterThan(0)
 
+    const script = { id: "code-bg-1", description: "return 1", toolUseId: "script", startedAtMs: 120 }
+    s.set("chat-1", entry({ runnerState: "streaming", streamPhase: "waiting", waitingOnBackgroundWork: true, activeBackgroundCommands: [script] }))
+    await flush()
+    expect(await projection.snapshot("chat-1")).toMatchObject({ activity: "waiting", waitingOnBackgroundWork: true, activeBackgroundCommands: [] })
     s.set("chat-1", entry({
       runnerState: "idle",
-      activeBackgroundCommands: [{ id: "bg-1", description: "server", toolUseId: "toolu_bg", startedAtMs: 123 }],
+      activeBackgroundCommands: [script, { id: "bg-1", description: "server", toolUseId: "toolu_bg", startedAtMs: 123 }],
     }))
     await flush()
     const payload = out.patches.at(-1)?.payload

@@ -7,7 +7,7 @@ import { imageRowFields } from "../tools/row-images.js";
 import { ordinaryToolRow } from "../tools/invocation-body.js";
 import type { ToolDisplay } from "../tools/types.js";
 import { sanitizeExternalText } from "../control-characters.js";
-import { blockedStatusLine, extractErrorText, launderToolError, resolveAgentFailureDisplay } from "../output-formatter.js";
+import { blockedNotice, blockedStatusLine, extractErrorText, launderToolError, resolveAgentFailureDisplay } from "../output-formatter.js";
 import { MutationEvidenceSchema } from "../../file-mutations/mutation-evidence-schema.js";
 import type { MutationEvidence } from "../../file-mutations/mutation-evidence.js";
 import { numberField } from "../tools/json-field.js";
@@ -192,9 +192,7 @@ export function resultTextDigest(text: string): ResultTextDigest {
 
 /** Live, reopened and nested rows share one outcome. A successful write
  *  discloses its text instead of a receipt. A failed write discloses only
- *  the error. Messages keep their text beside the delivery status, and a
- *  script beside its result, because its output is no receipt. The log of a
- *  script in the background stands alone, as it did while it ran. A digest
+ *  the error. Messages keep their text beside the delivery status. A digest
  *  stands for a text over `LIVE_TOOL_BODY_BYTES` as its contract formats it:
  *  the row states its line count instead of its content. */
 export function selectToolResultBody(
@@ -206,11 +204,10 @@ export function selectToolResultBody(
   meta: Pick<ToolResultDisplayFields, "background" | "mutationEvidence"> | undefined,
 ): Pick<ToolEntry, "invocationBody" | "content" | "contentOmittedLines"> {
   if (invocationBody && meta?.mutationEvidence) return {};
-  const execution = contract.resultContentFromExecutionOutput === true;
-  if (invocationBody && ok && !execution) return { invocationBody };
+  if (invocationBody && ok) return { invocationBody };
   const content = selectToolResultContent(contract, resultContent, executionOutput, meta?.background);
   return {
-    ...(invocationBody && (contract.targetSession || (execution && meta?.background !== true)) ? { invocationBody } : {}),
+    ...(invocationBody && contract.targetSession ? { invocationBody } : {}),
     ...(content === undefined ? {} : typeof content === "string" ? { content } : { contentOmittedLines: content.lines }),
   };
 }
@@ -373,7 +370,7 @@ function resolveStandaloneResult(
     // message (header + bordered body); the row keeps a one-line summary.
     const text = extractResultText(rawContent) ?? "";
     builder.blockTool(index, blockedStatusLine(text));
-    builder.pushUserMessage(text, Date.now(), false, true);
+    builder.pushUserMessage(blockedNotice(text), Date.now(), false, true);
   } else if (outcome === "error" || outcome === "cancelled" || outcome === "stopped") {
     const rawText = extractErrorText(rawContent) ?? "Unknown error";
     // A conversation result may already have set the row to error with the model text.

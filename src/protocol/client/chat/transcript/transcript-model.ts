@@ -1,5 +1,6 @@
 import type { FrontendMessageSender, FrontendOutputBlock, FrontendToolEntry } from "../../../runtime/app-service-types.js"
 import { blockIdentity } from "../../../transcript/block-identity.js"
+import { isScriptCarrier } from "../../../transcript/script-anchor.js"
 import type { StatusView } from "../../../session/status-protocol-types.js"
 import { toolGroupTally, toolRunCategoryFor } from "./tool-run-category.js"
 import { isSkillChangeEntry, isStretchNotice, isStretchNoticeEntry, startsToolStretch, type StretchNotice } from "../../../transcript/notice-rows.js"
@@ -136,8 +137,8 @@ export interface ToolStretch {
   readonly scriptIds: readonly string[]
   /** Absolute block index of each member, parallel to `members`. */
   readonly memberBlockIndices: readonly number[]
-  /** Active while a member runs, and between the calls of a script that has
-   *  not ended, on the stretch that its next call joins. */
+  /** Active while a member runs, and between the calls of a script still
+   *  in its call, on the stretch that its next call joins. */
   readonly status: "active" | "interrupted" | "completed"
   /** The first displayed member, or the interrupted script whose calls are hidden or stand outside the group. */
   readonly firstBlock: StretchMember
@@ -196,14 +197,6 @@ export function isCommandMessage(block: FrontendOutputBlock): block is CommandMe
   return block.kind === "userMessage" && block.from !== undefined && block.from.relation !== "parent"
 }
 
-/** A script that has no row of its own (PI-INTERACTION-149): it runs in its call, or it ended without a failure and made
- *  a call, which shows or stays hidden as a direct call does. One that failed, that made no call, or that continues in
- *  the background is a row like a command's. A contract lookup has the same name but is an ordinary search. */
-export function isScriptCarrier(member: Pick<FrontendToolEntry, "name" | "action" | "background" | "status" | "madeCalls">): boolean {
-  if (member.name !== "code" || member.action === "search" || member.background === true) return false
-  return member.status === "pending" || member.status === "streaming" || (member.status !== "error" && member.madeCalls === true)
-}
-
 function stretchStatus(members: readonly StretchMember[], scriptRuns: boolean, scriptInterrupted: boolean): ToolStretch["status"] {
   if (scriptRuns) return "active"
   let interrupted = scriptInterrupted
@@ -260,7 +253,7 @@ export function foldTranscript(blocks: readonly FrontendOutputBlock[], showThink
     stretch.members.push(member)
     stretch.indices.push(index)
   }
-  // A script that has not ended puts its next call after its last row. The
+  // A script still in its call puts its next call after its last row. The
   // stretch that holds that row is at work also while no call runs. A row that
   // a script made and that closes a stretch leaves that stretch without a next
   // call. Any other closing block stands after the rows of the script.
@@ -275,7 +268,7 @@ export function foldTranscript(blocks: readonly FrontendOutputBlock[], showThink
     open = null
     const firstBlock = members[0] ?? interruption?.block
     const firstIndex = indices[0] ?? interruption?.index
-    // A running script that shows no call yet opened a stretch and has nothing in it.
+    // A script without visible calls leaves no heading.
     if (firstBlock === undefined || firstIndex === undefined) return
     if (interruption && members.length > 0) zeroHeightBlockIndices.push(interruption.index)
     pushRow({
@@ -319,7 +312,7 @@ export function foldTranscript(blocks: readonly FrontendOutputBlock[], showThink
       if (isScriptCarrier(block)) {
         const stretch = openStretch(block)
         stretch.scriptIds.push(blockIdentity(block))
-        scriptRuns = block.status === "pending" || block.status === "streaming"
+        scriptRuns = !block.background && (block.status === "pending" || block.status === "streaming")
         if (block.status === "interrupted" && !stretch.interruption) stretch.interruption = { block, index }
         else zeroHeightBlockIndices.push(index)
         continue

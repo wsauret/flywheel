@@ -160,7 +160,7 @@ describe("a saved script", () => {
     expect(resultOf(await second.notice())).toStartWith("token [redacted secret]\n");
   });
 
-  it("is the one background row while it waits for its command, ends with one notice when it is stopped, and the command ends with it unnoticed", async () => {
+  it("is the one registered process while it waits for its command, ends with one notice when it is stopped, and the command ends with it unnoticed", async () => {
     const chat = conversation();
     const first = chat.build();
     void first.run('return await tools.bash({ command: "bun server.ts" })');
@@ -173,7 +173,7 @@ describe("a saved script", () => {
     expect(second.registry.liveCommands().size).toBe(1);
     expect([second.listed(), await chat.indexed()]).toEqual([["outer"], ["outer"]]);
     const commandsEnd = chat.holdStops();
-    second.registry.terminateProcess(second.script()?.id ?? "", "user");
+    second.registry.terminateProcess(second.script()?.id ?? "", "agent");
     expect(await second.notice()).toContain("The script was stopped before it ended.");
     const ends = [...second.registry.liveCommands().values()].flatMap((command) => command.owner === "host" ? [command.done] : []);
     expect(ends).toHaveLength(1);

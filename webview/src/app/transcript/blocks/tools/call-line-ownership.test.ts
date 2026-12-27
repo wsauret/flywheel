@@ -203,7 +203,7 @@ test("a closed line of a script's shell calls keeps the place of its control bet
     toggleChild(mounted)
     assert.deepEqual(controls(), [], "an open line leaves the controls to its calls")
     toggleChild(mounted)
-    mounted.publish({ blocks: [script({ status: "completed", madeCalls: true }), ...calls, query(2)] })
+    mounted.publish({ blocks: [script({ status: "completed" }), ...calls, query(2)] })
     assert.deepEqual(controls(), [], "no call can join after the script ends")
   } finally { mounted.dispose() }
 })

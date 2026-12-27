@@ -210,7 +210,7 @@ Not: Implicit detachment as a consequence of a tool returning.
 
 ## ARCH-TOOLS-080: A script moves to the background like a foreground command
 
-A script stays in its call until it settles, it reaches the foreground hold cap, or the turn aborts. Its launch can also ask for the background. Registration with the session registry transfers ownership: before it, a turn abort ends the script, and after it, only a stop, a pause of its agent, or the close of its session ends it. A background script is owed work (ARCH-TOOLS-031), and its result reaches the agent once, as a held notice. A command that a script waits for has no hold cap and is never listed separately, also after a replacement.
+A script starts in the background on request or moves there at the foreground hold cap. Until registration with the session registry, a turn abort ends it. After registration, only the agent's process control, a pause of the agent or session close can stop it. The registry tracks a background script as owed work (ARCH-TOOLS-031), outside the client list, and delivers its result once as a held notice. A command the script waits for has no hold cap and is never listed separately, also after replacement.
 Not: A second job registry for scripts.
 
 ## ARCH-TOOLS-081: A waiting script holds no Worker

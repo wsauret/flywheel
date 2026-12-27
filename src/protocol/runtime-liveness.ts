@@ -432,8 +432,10 @@
  *  Version 127: the row of a script carries `madeCalls` once the script made
  *  a call, also one that the transcript hides, in place of `showsCalls`. A
  *  peer of another version rejects the field.
+ *  Version 128: script anchors no longer carry `madeCalls`. Older clients
+ *  show the script as a row without it. New clients reject the old field.
  */
-export const RUNTIME_PROTOCOL_VERSION = 127
+export const RUNTIME_PROTOCOL_VERSION = 128
 
 const RUNTIME_EVENT_HEARTBEAT_INTERVAL_MS = 5_000
 
