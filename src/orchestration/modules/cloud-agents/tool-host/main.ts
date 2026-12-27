@@ -1,6 +1,7 @@
 /** The entry of a cloud machine: the tool host, and the internal roles that its commands start. It runs as a script on a
  *  Bun runtime that is not named `bun`, because by that name Flywheel tells a source checkout from a build. */
 
+import { existsSync, writeFileSync } from "node:fs"
 import { EXECUTABLE_ROLES, internalExecutableRole, userArguments } from "../../../../infra/platform/executable-roles.js"
 
 const PORT_OPTION = "--port="
@@ -15,6 +16,9 @@ switch (internalExecutableRole(process.argv)) {
     break
   }
   case EXECUTABLE_ROLES.commandSupervisor: {
+    // Older bases and containers with a read-only cgroup mount have no commands group. Run without a limit there.
+    const group = "/sys/fs/cgroup/commands/cgroup.procs"
+    if (existsSync(group)) writeFileSync(group, String(process.pid))
     const { runCommandSupervisorMain } = await import("../../../../infra/supervision/launch/owned-command-supervisor.js")
     await runCommandSupervisorMain(process.argv)
     break

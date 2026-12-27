@@ -81,7 +81,7 @@ describe("an agent's machine", () => {
     machine.host.sampleMemory()
     await agent.land("pause")
     for (const id of [AGENT, "child"]) {
-      expect(agent.news(id)).toContain("ran out of memory, and Linux ended 2 processes. All commands on the machine share 8 GB.")
+      expect(agent.news(id)).toContain("Linux ended 2 processes because memory ran out. The machine has 8 GB in total. Commands share less than that.")
       expect(agent.news(id)).toBeUndefined()
     }
     home.memory.usedMiB += 512
@@ -89,7 +89,7 @@ describe("an agent's machine", () => {
     home.memory.kills++
     machine.host.sampleMemory()
     expect(await agent.land("handoff")).toEqual({ kind: "landed" })
-    expect(agent.news(AGENT)).toStartWith("[Your cloud machine ran out of memory, and Linux ended 1 process.")
+    expect(agent.news(AGENT)).toStartWith("[Linux ended 1 process because memory ran out.")
     expect(Object.values(home.live.values().next().value?.machines ?? {})).toMatchObject([{ memory: { kills: 3 } }])
   })
 

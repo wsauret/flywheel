@@ -31,7 +31,7 @@ const ageText = (ms: number): string => {
 
 /** A machine-wide warning: the kernel count does not identify the affected command. */
 export const memoryText = (kills: number, totalBytes: number): string =>
-  `[Your cloud machine ran out of memory, and Linux ended ${kills} ${kills === 1 ? "process" : "processes"}. All commands on the machine share ${memoryGB(totalBytes)} GB. Run less at once, or use less memory.]`
+  `[Linux ended ${kills} ${kills === 1 ? "process" : "processes"} because memory ran out. The machine has ${memoryGB(totalBytes)} GB in total. Commands share less than that. Run less at once, or use less memory.]`
 
 export function changeText({ cause, held, commands, now, memory }: MachineChange): string {
   const usage = cause === "lost" && memory ? ` It had used up to ${memoryGB(memory.peakBytes)} GB of its ${memoryGB(memory.totalBytes)} GB of memory.` : ""

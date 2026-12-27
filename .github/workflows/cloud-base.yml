@@ -30,35 +30,50 @@ jobs:
         env:
           TOKEN: ${{ github.token }}
         run: printf '%s' "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-      - name: Reuse or publish the base
+      - name: Build, test and publish the base
         shell: bash
         env:
-          INPUTS_HASH: ${{ steps.base.outputs.inputs }}
           RUNTIME: ${{ steps.base.outputs.runtime }}
           HOST_DIGEST: ${{ steps.base.outputs.digest }}
         run: |
-          tag="$IMAGE:$INPUTS_HASH"
-          manifest="$RUNNER_TEMP/manifest"
-          if ! docker buildx imagetools inspect "$tag" 2>&1 | tee "$manifest"; then
-            # A failed sign-in or a registry outage must not replace a published tag.
-            grep -Fq "$tag: not found" "$manifest" || exit 1
-            docker buildx build --platform linux/arm64 --provenance=false \
-              --output type=docker,compression=gzip -t "$tag" "$RUNNER_TEMP/context"
-            docker run --rm -e RUNTIME -e HOST_DIGEST "$tag" bash -euc '
-              test "$(id -u)" = 0
-              test "$(uname -m)" = aarch64
-              test "$(/opt/flywheel/flywheel-machine --version)" = "$RUNTIME"
-              test "$(readlink /opt/flywheel/builds/current)" = "/opt/flywheel/builds/$HOST_DIGEST"
-              test "$(git config user.email)" = agent@localhost
-              /opt/flywheel/start &
-              test "$(curl -fsS --retry 5 --retry-connrefused http://127.0.0.1:7000/)" = "tool host"
-              test -S /run/sudo.sock
-              test "$(setpriv --reuid=agent --regid=agent --init-groups sudo -n id -u)" = 0
-            '
-            docker push "$tag"
-            docker buildx imagetools inspect "$tag" | tee "$manifest"
-          fi
-          digest=$(awk '$1 == "Digest:" {print $2}' "$manifest")
+          tag="$IMAGE:$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          docker buildx build --pull --no-cache --platform linux/arm64 --provenance=false \
+            --output type=docker,compression=gzip -t "$tag" "$RUNNER_TEMP/context"
+          docker run --rm -e RUNTIME -e HOST_DIGEST "$tag" bash -euc '
+            test "$(id -u)" = 0
+            test "$(uname -m)" = aarch64
+            test "$(/opt/flywheel/flywheel-machine --version)" = "$RUNTIME"
+            test "$(readlink /opt/flywheel/builds/current)" = "/opt/flywheel/builds/$HOST_DIGEST"
+            test "$(git config user.email)" = agent@localhost
+            /opt/flywheel/start &
+            test "$(curl -fsS --retry 5 --retry-connrefused http://127.0.0.1:7000/)" = "tool host"
+            test -S /run/sudo.sock
+            test "$(setpriv --reuid=agent --regid=agent --init-groups sudo -n id -u)" = 0
+          '
+          docker run --rm -i --privileged --cgroupns=private "$tag" bash -eu <<'SMOKE'
+          # Leave the namespace root empty for the starter to enable the controller.
+          cd /sys/fs/cgroup
+          mkdir smoke
+          echo $$ > smoke/cgroup.procs
+          /opt/flywheel/start &
+          starter=$!
+          test "$(curl -fsS --retry 5 --retry-connrefused http://127.0.0.1:7000/)" = "tool host"
+          grep -qx "$starter" host/cgroup.procs
+          test "$(cat commands/memory.max)" = "$(awk '/^MemTotal:/ {printf "%.0f", $2*1024-1073741824}' /proc/meminfo)"
+          agent=(setpriv --reuid=agent --regid=agent --init-groups)
+          test "$("${agent[@]}" sudo -n cat /proc/self/cgroup)" = "0::/commands"
+          echo 67108864 > commands/memory.max
+          if test -e commands/memory.swap.max; then echo 0 > commands/memory.swap.max; fi
+          status=0
+          "${agent[@]}" setsid --wait /opt/flywheel/flywheel-machine /opt/flywheel/builds/current/main.js \
+            --internal-role=command-supervisor --lifetime persistent --kill-grace-ms 100 --container process-group \
+            -- python3 -c 'bytearray(128 * 1024**2)' 3<<<go || status=$?
+          test "$status" = 137
+          grep -Eq '^oom_kill [1-9]' commands/memory.events
+          kill -0 1 "$starter"
+          test "$(curl -fsS http://127.0.0.1:7000/)" = "tool host"
+          SMOKE
+          docker push "$tag"
+          digest=$(docker buildx imagetools inspect "$tag" | awk '$1 == "Digest:" {print $2}')
           [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
-          printf '```\n%s@%s\nruntime=%s\ndigest=%s\ninputs=%s\n```\n' \
-            "$IMAGE" "$digest" "$RUNTIME" "$HOST_DIGEST" "$INPUTS_HASH" | tee -a "$GITHUB_STEP_SUMMARY"
+          printf 'FLYWHEEL_CLOUD_BASE %s@%s %s %s\n' "$IMAGE" "$digest" "$RUNTIME" "$HOST_DIGEST" | tee -a "$GITHUB_STEP_SUMMARY"

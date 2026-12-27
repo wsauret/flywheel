@@ -57,6 +57,7 @@
     "install:local": "bun run scripts/install-local.ts",
     "install:extension": "bun run --cwd vscode install:local",
     "release": "bun run scripts/release.ts",
+    "cloud-base:publish": "bun run scripts/cloud-base/publish.ts",
     "events:search": "bun run src/cli/index.ts events search",
     "events:maintain": "bun run src/cli/index.ts events maintain",
     "workflow:verify": "bun run src/cli/index.ts workflow verify",

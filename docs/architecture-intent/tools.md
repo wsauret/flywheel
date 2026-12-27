@@ -467,3 +467,9 @@ Not: Recording every change at the landing, which would date each change after e
 The tool host measures the memory of its whole machine and counts the processes that Linux ended for lack of memory. It sends a new report only when the highest use grew by a fixed step or the count rose, and always before the result of the command that ran meanwhile. The project's computer keeps the last report, so it outlives the machine, and writes one diagnostic record for each machine that its agent leaves.
 Because: Memory that runs out can end the tool host itself, and then nothing on the machine can answer.
 Not: Asking the machine for its memory after a failure.
+
+## ARCH-TOOLS-103: Commands cannot take the memory that a cloud machine itself needs
+
+The commands of a cloud machine share one memory limit, including those that run with administrator rights. The limit reserves space for the tool host, the starter, and the provider's programs. Linux can end command processes at the limit without ending those programs.
+Because: A collection of small processes can exhaust the machine and end it.
+Not: Changing which process Linux prefers to end, because the machine can still be lost.

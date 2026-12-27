@@ -1,14 +1,15 @@
-/** Cut and publish the next release, entirely from this machine.
+/** Cut and publish the next release from this machine.
  *
- *  GitHub Actions is retired from the release path to save minutes, so this
- *  script is the whole publication authority (ARCH-DISTRIBUTION-002): it gates the tree,
+ *  GitHub Actions builds the public ARM cloud base, not the release. This
+ *  script is the release authority (ARCH-DISTRIBUTION-002): it gates the tree,
  *  builds every archive, composes the manifest and notes, and publishes to
  *  the public distribution repository through `gh`. The release the public
  *  repository serves as `latest` is the single authority for what "next"
  *  means, and it is read again at publish time so an older or equal release
  *  never becomes `latest`.
  *
- *  Order matters: the version is resolved and committed before the gates and
+ *  Order matters: refresh the models snapshot and the cloud base pin before
+ *  the version commit. The version is resolved and committed before the gates and
  *  builds run, so the archives that pass the gates are byte-identical to the
  *  archives that publish, and the tag names exactly the gated tree. The
  *  worktree must be clean including untracked files, because an untracked
@@ -27,7 +28,8 @@ import { tmpdir } from "node:os";
 import { join, posix } from "node:path";
 
 import { compareSemanticVersions, parseSemanticVersion } from "./release-version.js";
-import { CHECKSUMMED_ASSETS, CLAUDE_MARKETPLACE_FILE, CLAUDE_PLUGIN_ARCHIVE, officialReleaseRefusal, RELEASE_ARCHIVES, RELEASE_ASSETS, RELEASE_BUILD_COMMANDS, RELEASE_TARGETS } from "./release-contract.js";
+import { CHECKSUMMED_ASSETS, CLAUDE_MARKETPLACE_FILE, CLAUDE_PLUGIN_ARCHIVE, OFFICIAL_RELEASE_REPOSITORY, officialReleaseRefusal, RELEASE_ARCHIVES, RELEASE_ASSETS, RELEASE_BUILD_COMMANDS, RELEASE_TARGETS } from "./release-contract.js";
+import { PIN_FILE as CLOUD_BASE_PIN, publishCloudBase } from "./cloud-base/publish.js";
 import { publishReleaseToMain } from "./release-main.js";
 import { publishRelease, rollbackToRelease } from "./release-publish.js";
 import { PUBLIC_REPO, latestReleaseTag } from "./release-repo.js";
@@ -119,6 +121,18 @@ if (refresh.exitCode !== 0) {
 } else if (captureCommandOutput(["git", "status", "--porcelain", "--", "src/infra/providers/llm/models/models-bundled.txt"]) !== "") {
   captureCommandOutput(["git", "add", "src/infra/providers/llm/models/models-bundled.txt"]);
   captureCommandOutput(["git", "commit", "-m", "chore: refresh bundled models.dev snapshot"]);
+}
+
+// The workflow publishes to the official package registry, never on behalf of a fork.
+if (!dryRun && PUBLIC_REPO === OFFICIAL_RELEASE_REPOSITORY) {
+  try {
+    publishCloudBase(ROOT);
+  } catch (error) {
+    console.warn(`release: cloud base publication failed; shipping the committed cloud base: ${error}`);
+  }
+  if (captureCommandOutput(["git", "status", "--porcelain", "--", CLOUD_BASE_PIN]) !== "") {
+    captureCommandOutput(["git", "commit", "-m", "chore: refresh the cloud base", "--", CLOUD_BASE_PIN]);
+  }
 }
 
 // Latest published release on the public repository, or none for the first.

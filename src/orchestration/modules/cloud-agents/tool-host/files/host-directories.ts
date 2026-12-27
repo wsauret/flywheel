@@ -1,9 +1,9 @@
 /** The paths of this machine that every execution environment answers (ARCH-RUNTIME-097). */
 
 import { realpath } from "node:fs/promises"
-import { physicalPathWithMissingTail } from "../../../../infra/platform/files/canonical-path.js"
-import { canonicalDirectory, resolveExecutionDirectoryInput } from "../../../../infra/platform/files/directory-authorities.js"
-import type { Answer, Request } from "../messages/messages.js"
+import { physicalPathWithMissingTail } from "../../../../../infra/platform/files/canonical-path.js"
+import { canonicalDirectory, resolveExecutionDirectoryInput } from "../../../../../infra/platform/files/directory-authorities.js"
+import type { Answer, Request } from "../../messages/messages.js"
 
 type AskedOf<Kind extends Request["kind"]> = Extract<Request, { kind: Kind }>
 

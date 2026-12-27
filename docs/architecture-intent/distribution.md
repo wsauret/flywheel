@@ -175,3 +175,9 @@ Not: A hard-coded repository and endpoint gated by a release mark, which every f
 The release host assembles the desktop app for every supported target from hash-pinned Electrobun core archives and its verified patches. The app runs on the build's own binary, and Electrobun's builder and updater take no part in a release.
 Because: A build already carries a runtime of the same version and updates as one unit, and the stock Windows shell turns off web security.
 Not: A second bundled runtime, or a release that ships an unpatched shell.
+
+## ARCH-DISTRIBUTION-036: Each release ships a freshly patched cloud base
+
+For each official release, the repository's workflow rebuilds the public cloud base from the current distribution image and its updates. The release command pins the result by digest before it commits the version. If publication fails, the release keeps the previous pin and says so. A dry run publishes no base.
+Because: Installed builds use their pinned base until the next release.
+Not: A scheduled rebuild, or reuse of an image because its recipe did not change.

@@ -7,9 +7,58 @@
  *  beside these checks. */
 
 import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 
+import { PIN_FILE, publishCloudBase } from "../../../scripts/cloud-base/publish.js";
 import { OFFICIAL_RELEASE_REPOSITORY, officialReleaseRefusal, RELEASE_ASSETS, releaseBuildInputs, releaseReportEndpoint } from "../../../scripts/release-contract.js";
 import { assetSetViolation, movesLatestForward } from "../../../scripts/release-publish.js";
+import { temporaryDirectories } from "../../helpers/directories.js";
+
+describe("the cloud base of a release", () => {
+  const directory = temporaryDirectories();
+  const url = "https://github.com/wsauret/flywheel/actions/runs/123";
+  const image = `ghcr.io/wsauret/flywheel-cloud-base@sha256:${"a".repeat(64)}`;
+  const digest = "0123456789abcdef";
+  const result = `publish\tPublish\t2026-12-27T12:00:00Z FLYWHEEL_CLOUD_BASE ${image} ${Bun.version} ${digest}`;
+
+  test("pins only the image and host from the dispatched run after it succeeds", () => {
+    const root = directory("cloud-base-");
+    const calls: string[] = [];
+    const answers = [url, "", `other step\n${result}\r\n`];
+    publishCloudBase(root, (args) => {
+      calls.push(args.join(" "));
+      return answers.shift()!;
+    });
+    expect(calls).toEqual([
+      "workflow run cloud-base.yml --ref main --repo wsauret/flywheel",
+      "run watch 123 --exit-status --repo wsauret/flywheel",
+      "run view 123 --log --repo wsauret/flywheel",
+    ]);
+    expect(JSON.parse(readFileSync(join(root, PIN_FILE), "utf8"))).toEqual({ image, runtime: Bun.version, digest });
+  });
+
+  test.each([
+    ["another repository", url.replace("wsauret", "other"), "", result, "run URL"],
+    ["a failed build", url, "workflow failed", result, "workflow failed"],
+    ["no result", url, "", "unrelated", "result"],
+    ["two results", url, "", `${result}\n${result}`, "result"],
+    ["another image", url, "", result.replace("wsauret", "other"), "result"],
+    ["a short image digest", url, "", result.replace("a".repeat(64), "abcd"), "result"],
+    ["another runtime", url, "", result.replace(Bun.version, "0.0.1"), "result"],
+    ["an invalid host digest", url, "", result.replace(digest, "z".repeat(16)), "result"],
+  ])("keeps the pin after %s", async (_case, dispatch, failure, log, reason) => {
+    const root = directory("cloud-base-");
+    const pin = join(root, PIN_FILE);
+    await Bun.write(pin, "previous");
+    expect(() => publishCloudBase(root, ([command, action]) => {
+      if (command === "workflow") return dispatch;
+      if (action === "watch" && failure) throw new Error(failure);
+      return log;
+    })).toThrow(reason);
+    expect(readFileSync(pin, "utf8")).toBe("previous");
+  });
+});
 
 describe("the publishable asset set", () => {
   test("accepts the exact set in any order", () => {

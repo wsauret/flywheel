@@ -1,7 +1,7 @@
-FROM public.ecr.aws/docker/library/debian:trixie-slim@sha256:ce37a7687975666b0c8a9df65d81d466f03c8bc7296f4e1d36ecc5e4a592e0e7
+FROM public.ecr.aws/docker/library/debian:trixie-slim
 LABEL org.opencontainers.image.source="https://github.com/wsauret/flywheel"
 ENV LANG=C.UTF-8 HOME=/home/agent USER=agent SHELL=/bin/bash
-RUN apt-get update && apt-get install -y --no-install-recommends \
+RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-recommends \
     bubblewrap build-essential ca-certificates curl fd-find file git hostname jq less pkg-config procps \
     python3 python3-venv ripgrep s6 sudo unzip xz-utils zip \
     && rm -rf /var/lib/apt/lists/* && ln -s "$(command -v fdfind)" /usr/local/bin/fd
@@ -21,10 +21,26 @@ exec s6-sudo /run/sudo.sock -C "$PWD" "${variables[@]}" /usr/bin/sudo "$@"
 EOF
 COPY --chmod=755 <<'EOF' /opt/flywheel/start
 #!/bin/bash
-s6-ipcserver -a 0666 /run/sudo.sock s6-sudod env -i &
+set -e
+groups=/sys/fs/cgroup
+if [[ -w $groups/cgroup.subtree_control ]] && grep -qw memory "$groups/cgroup.controllers"; then
+  # The memory controller needs an empty parent. Keep the starter and every replacement host in host.
+  mkdir -p "$groups/host" "$groups/commands"
+  echo $$ > "$groups/host/cgroup.procs"
+  echo +memory > "$groups/cgroup.subtree_control"
+  total_kib=$(awk '/^MemTotal:/ {print $2}' /proc/meminfo)
+  echo $((total_kib * 1024 - 1024**3)) > "$groups/commands/memory.max"
+  # Linux checks both the destination and the common ancestor when a supervisor moves itself.
+  chown agent "$groups/cgroup.procs" "$groups/commands/cgroup.procs"
+fi
+(
+  # A sudo command inherits the server's group, not the caller's.
+  if [[ -e $groups/commands/cgroup.procs ]]; then echo "$BASHPID" > "$groups/commands/cgroup.procs"; fi
+  exec s6-ipcserver -a 0666 /run/sudo.sock s6-sudod env -i
+) &
 while :; do
-  setpriv --reuid=agent --regid=agent --init-groups /opt/flywheel/flywheel-machine "$(readlink -f /opt/flywheel/builds/current)/main.js" --port=@PORT@
-  code=$?
+  code=0
+  setpriv --reuid=agent --regid=agent --init-groups /opt/flywheel/flywheel-machine "$(readlink -f /opt/flywheel/builds/current)/main.js" --port=@PORT@ || code=$?
   [ "$code" = 75 ] || exit "$code"
 done
 EOF

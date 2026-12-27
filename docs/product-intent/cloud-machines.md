@@ -104,4 +104,4 @@ The model that writes or corrects the setup script runs on the project's compute
 
 ## PI-CLOUD-026: A cloud machine that runs out of memory says so
 
-When Linux ends a process because a cloud machine is out of memory, the agent learns it with its next result, with the memory that the machine has. When a machine is lost, the agent also learns the highest memory use that the machine had reported. The Cloud agents command shows the highest memory use of each machine, and whether it ran out of memory.
+When commands use up the memory of a cloud machine, Linux ends some of their processes, and the machine continues with the agent's files. The agent learns it with its next result, with the memory that the machine has. When a machine is lost, the agent also learns the highest memory use that the machine had reported. The Cloud agents command shows the highest memory use of each machine, and whether it ran out of memory.

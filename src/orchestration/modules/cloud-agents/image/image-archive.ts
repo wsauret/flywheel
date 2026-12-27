@@ -11,13 +11,10 @@ import type { Capture, WorkLandings } from "../landing/work-landings.js"
 import type { ImageArchive } from "./image-build.js"
 import type { ImageInputs } from "./refresh-rule.js"
 import { writeZipFile } from "./zip-file.js"
+import pin from "./cloud-base.json" with { type: "json" }
 
 /** The Linux arm64 image and the tool host it already contains. */
-export const CLOUD_BASE = {
-  image: "ghcr.io/wsauret/flywheel-cloud-base@sha256:b264cd71ec7097647d7c11dd051600b884f5572fc85121e536badc5f2f7ba8aa",
-  runtime: "1.4.4",
-  digest: "2cd4c9ffdd0b05d4",
-} as const
+export const CLOUD_BASE: Readonly<typeof pin> = pin
 
 /** The SHA-256 of `bun-linux-aarch64.zip` of each Bun release that a tool host can be built with. A new Bun version needs a
  *  line here, which the release's own SHASUMS256.txt states. */

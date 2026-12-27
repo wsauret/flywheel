@@ -17,7 +17,7 @@ import { createLiveStore } from "../../../../../../src/orchestration/modules/clo
 import { CLOUD_BASE, imageInputsOf } from "../../../../../../src/orchestration/modules/cloud-agents/image/image-archive.js"
 import { createImageStore } from "../../../../../../src/orchestration/modules/cloud-agents/image/image-store.js"
 import { createHostWork } from "../../../../../../src/orchestration/modules/cloud-agents/tool-host/files/host-work.js"
-import { hostDirectories } from "../../../../../../src/orchestration/modules/cloud-agents/tool-host/host-directories.js"
+import { hostDirectories } from "../../../../../../src/orchestration/modules/cloud-agents/tool-host/files/host-directories.js"
 import type { ToolHost } from "../../../../../../src/orchestration/modules/cloud-agents/tool-host/tool-host.js"
 import type { ExecutionEnvironmentLaunch } from "../../../../../../src/orchestration/module-contract/module-execution-environments.js"
 import { buildSubagentCompleted } from "../../../../../../src/orchestration/modules/subagents/history/subagent-run-fact-writers.js"
