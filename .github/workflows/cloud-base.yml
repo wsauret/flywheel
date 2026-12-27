@@ -1,0 +1,64 @@
+name: Publish cloud base
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency: cloud-base
+
+jobs:
+  publish:
+    if: github.repository == 'wsauret/flywheel' && github.actor == 'wsauret' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    env:
+      IMAGE: ghcr.io/wsauret/flywheel-cloud-base
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - id: base
+        shell: bash
+        run: bun run scripts/cloud-base/prepare.ts "$RUNNER_TEMP/context" | tee -a "$GITHUB_OUTPUT"
+      - name: Sign in to GitHub Packages
+        env:
+          TOKEN: ${{ github.token }}
+        run: printf '%s' "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+      - name: Reuse or publish the base
+        shell: bash
+        env:
+          INPUTS_HASH: ${{ steps.base.outputs.inputs }}
+          RUNTIME: ${{ steps.base.outputs.runtime }}
+          HOST_DIGEST: ${{ steps.base.outputs.digest }}
+        run: |
+          tag="$IMAGE:$INPUTS_HASH"
+          manifest="$RUNNER_TEMP/manifest"
+          if ! docker buildx imagetools inspect "$tag" 2>&1 | tee "$manifest"; then
+            # A failed sign-in or a registry outage must not replace a published tag.
+            grep -Fq "$tag: not found" "$manifest" || exit 1
+            docker buildx build --platform linux/arm64 --provenance=false \
+              --output type=docker,compression=gzip -t "$tag" "$RUNNER_TEMP/context"
+            docker run --rm -e RUNTIME -e HOST_DIGEST "$tag" bash -euc '
+              test "$(id -u)" = 0
+              test "$(uname -m)" = aarch64
+              test "$(/opt/flywheel/flywheel-machine --version)" = "$RUNTIME"
+              test "$(readlink /opt/flywheel/builds/current)" = "/opt/flywheel/builds/$HOST_DIGEST"
+              test "$(git config user.email)" = agent@localhost
+              /opt/flywheel/start &
+              test "$(curl -fsS --retry 5 --retry-connrefused http://127.0.0.1:7000/)" = "tool host"
+              test -S /run/sudo.sock
+              test "$(setpriv --reuid=agent --regid=agent --init-groups sudo -n id -u)" = 0
+            '
+            docker push "$tag"
+            docker buildx imagetools inspect "$tag" | tee "$manifest"
+          fi
+          digest=$(awk '$1 == "Digest:" {print $2}' "$manifest")
+          [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+          printf '```\n%s@%s\nruntime=%s\ndigest=%s\ninputs=%s\n```\n' \
+            "$IMAGE" "$digest" "$RUNTIME" "$HOST_DIGEST" "$INPUTS_HASH" | tee -a "$GITHUB_STEP_SUMMARY"
