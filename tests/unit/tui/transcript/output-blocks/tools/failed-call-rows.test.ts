@@ -1,3 +1,4 @@
+import { formatMoment } from "../../../../../../src/protocol/client/format.js"
 import { expect, it } from "bun:test"
 import type { CapturedFrame } from "@opentui/core"
 import { captureToolRun, renderToolRun } from "./_tool-entry-render.js"
@@ -61,13 +62,34 @@ it("names only the file on the row of a failed edit or write, with or without a 
     { ...call("edit", { input: "*** Update File: src/one.ts" }), ...failed, fileChangeKind: "patch" },
     { ...call("write", { path: `${CWD}/src/loader.ts` }), ...failed, fileChangeKind: "create", linkUri: `file://${CWD}/src/loader.ts` },
   ]))
-  expect(lines(frame)).toEqual(["• Used 3 tools (3 failed) ▾", "├ Edit tasks.ts Not found", "├ Edit one.ts Not found", "└ Write loader.ts Not found"])
+  expect(lines(frame)).toEqual([`• Used 3 tools (3 failed) ▾ ${formatMoment(0)}`, "├ Edit tasks.ts Not found", "├ Edit one.ts Not found", "└ Write loader.ts Not found"])
+})
+
+it("shows a failed skill load with its name and a muted error", async () => {
+  const run = runOf([{ ...call("skill", { action: "load", skill_id: "missing-skill" }), status: "error", errorMessage: "Skill not found" }])
+  const frame = await captureToolRun(run, undefined, 100, undefined, spans => {
+    expect(colorOf(spans, "Skill not found")?.equals(theme.textMuted)).toBe(true)
+  })
+  expect(frame).toContain("└ Load Skill missing-skill Skill not found")
+  expect(frame).not.toContain("Failed to load")
+})
+
+it("keeps a paused run's count and adds its failed and interrupted calls", async () => {
+  const run = runOf([
+    { ...exec("false"), exitCode: 1 },
+    { ...call("read", { path: `${CWD}/src/a.ts` }), status: "interrupted", linkUri: `file://${CWD}/src/a.ts` },
+  ])
+  const frame = await captureToolRun(run, undefined, 100, undefined, spans => {
+    expect(colorOf(spans, "(1 failed, 1 interrupted)")?.equals(theme.textMuted)).toBe(true)
+  })
+  expect(frame).toContain("1 command, 1 read (1 failed, 1 interrupted)")
+  expect(frame).not.toContain("·")
 })
 
 // PI-INTERACTION-149
 it("gives an interrupted script that made no call its own row", async () => {
   const script: FrontendToolEntry = { ...call("code", { input: "return 1" }), status: "interrupted" }
-  expect(lines(await captureToolRun(runOf([script])))).toEqual(["• Ran a command (1 interrupted) ▾", "└ Code return 1 Interrupted"])
+  expect(lines(await captureToolRun(runOf([script])))).toEqual([`• Ran a command (1 interrupted) ▾ ${formatMoment(0)}`, "└ Code return 1 Interrupted"])
 })
 
 // PI-INTERACTION-149
@@ -91,7 +113,7 @@ it("opens a failed script to its code above its error, each with its own preview
   }
   expect(await shown()).toEqual(["• Ran 2 commands (1 failed) ▸"])
   const group = toolRunDisclosureKey(run)
-  expect(await shown(group)).toEqual(["• Ran 2 commands (1 failed) ▾", "├ Code const line0 = 0 Boom ▸", "└ Bash ls"])
+  expect(await shown(group)).toEqual([`• Ran 2 commands (1 failed) ▾ ${formatMoment(0)}`, "├ Code const line0 = 0 Boom ▸", "└ Bash ls"])
   const open = await shown(group, toolRowBody(failed, {}).key)
   expect(open[2]).toBe("│ const line0 = 0")
   expect(open.findIndex((line) => line.includes("Error: boom"))).toBeGreaterThan(open.findLastIndex((line) => line.includes("const line")))

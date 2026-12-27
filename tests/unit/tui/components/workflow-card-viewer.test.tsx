@@ -277,7 +277,7 @@ describe("workflow full-size card", () => {
     // time's column, and not at a fixed column in the middle of it.
     for (const text of ["● implement", "○ review"]) {
       const row = rows.find((candidate) => candidate.includes(text)) ?? ""
-      expect({ text, count: row.indexOf("0/3") + 3 }).toEqual({ text, count: 188 })
+      expect({ text, count: row.indexOf("0/3") + 3 }).toEqual({ text, count: 190 })
     }
   })
 
@@ -305,9 +305,9 @@ describe("workflow full-size card", () => {
     expect(wide.frame()).toContain(`‹ ${chat}  ⚙ Probe each surface · Interrupted · 1m 20s`)
     wide.render.resize(100, 36)
     await wide.render.flush()
-    expect(wide.frame()).toMatch(/‹ Investigate the flaky login tes…\s+⚙ Probe each surface · Interrupted · 1m 20s\s+Resume\s+x/)
+    expect(wide.frame()).toMatch(/‹ Investigate the flaky login tests…\s+⚙ Probe each surface · Interrupted · 1m 20s\s+Resume\s+x/)
     const { frame } = await renderCard({ ...paused, name: "Run workflow with supplied surfaces and files for every reviewer" }, { admittedActions: ["workflow.resume", "background.terminate", "session.delete"], totalTokens: 18_000 }, {}, 60)
-    expect(frame()).toMatch(/‹\s+⚙ \S+ · Interrupted · 1m 20s\s+Resume\s+Cancel\s+x/)
+    expect(frame()).toMatch(/‹ F…\s+⚙ \S+ · Interrupted · 1m 20s\s+Resume\s+Cancel\s+x/)
   })
 
   it.each(["failed", "held", "held and failed"] as const)("offers Resume beside the Interrupt of the running agents while other agents are %s, says what an interrupt holds, and resumes the workflow", async (others) => {

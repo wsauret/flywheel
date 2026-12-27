@@ -45,7 +45,3 @@ export function primaryKeyHints(state: PrimaryKeyHintState): readonly KeyHintSpe
 export function shouldShowGlobalHints(state: PrimaryKeyHintState): boolean {
   return !state.hasPendingQuestion
 }
-
-export function sessionCountLabel(count: number): string {
-  return count > 0 ? `${count} session${count === 1 ? "" : "s"}` : "sessions"
-}

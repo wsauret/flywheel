@@ -1,6 +1,7 @@
 /** @jsxImportSource @opentui/solid */
 
 import type { ToolStreamingText } from "@infra/substrate/events/output-blocks"
+import { formatMoment } from "../../../../protocol/client/format.js"
 import { toolGroupView } from "../../../../protocol/client/chat/transcript/transcript-model.js"
 import { foldCallRows, type CallLine } from "../../../../protocol/client/chat/transcript/tool-run-category.js"
 import { StyledText, fg as stFg, type BoxRenderable, type TextChunk } from "@opentui/core"
@@ -16,6 +17,7 @@ import { BlockFrame, BLOCK_GUTTER_WIDTH } from "../block-frame.js"
 import { BlankVerticalBarBorder, TreeRailBorder } from "../border.js"
 import { useHeaderToggle } from "../use-body-toggle.js"
 import type { ToolRenderEntry } from "../tool-entry-helpers.js"
+import { chunkDisplayWidth, truncateChunks } from "./tool-row-wrap.js"
 import { ToolRow } from "./tool-row.js"
 import { callLineKey, toolRowBody } from "./tool-row-body.js"
 import type { RowProcessControls } from "../stop-affordance.js"
@@ -68,7 +70,7 @@ function sameSlot(one: RowSlot, other: RowSlot): boolean {
     && one.last === other.last && one.lineLast === other.lineLast
 }
 
-/** The heading stays mounted as the group grows and settles. */
+/** Calls keep their mounted rows when a settled singleton loses its group heading. */
 export function ToolRunBlock(props: ToolRunBlockProps) {
   const { theme } = useTheme()
   const disclosure = useBlockDisclosure()
@@ -81,6 +83,7 @@ export function ToolRunBlock(props: ToolRunBlockProps) {
     processStatus: props.processControls?.status(),
     choice: disclosure.disclosure(key()),
   }))
+  const single = createMemo(() => view().single)
   const visibleMembers = createMemo(() => view().rows)
   const visibleRows = createMemo(() => foldCallRows(visibleMembers()))
   const open = () => view().open
@@ -95,23 +98,30 @@ export function ToolRunBlock(props: ToolRunBlockProps) {
       if (disclosure.disclosure(choice)) disclosure.setDisclosure(choice, false)
     }
   }
-  const tally = createMemo(() => view().tally)
-  const scriptInterrupted = () => props.block.status === "paused" && tally().interrupted === 0
-  const headerContent = createMemo(() => {
-    const { heading, outcome } = tally()
-    if (scriptInterrupted() && !heading) return new StyledText([stFg(theme.error)("Interrupted")])
-    const chunks: TextChunk[] = [stFg(view().active ? theme.text : theme.textMuted)(heading)]
-    if (outcome) chunks.push(stFg(theme.textMuted)(` ${outcome}`))
-    if (scriptInterrupted()) chunks.push(stFg(theme.error)(" Interrupted"))
-    chunks.push(stFg(theme.textMuted)(` ${open() ? "▾" : "▸"}`))
-    return new StyledText(chunks)
-  })
-
   // Seeded from the shared row width minus the BlockFrame gutter, so rows
   // wrap into their final shape on the mount frame; the element measurement
   // remains the drift-healing authority.
   const rowWidth = useRowWidth()
   const measured = createMeasuredWidth(() => rowWidth.width() - BLOCK_GUTTER_WIDTH)
+
+  const tally = createMemo(() => view().tally)
+  const scriptInterrupted = () => props.block.status === "paused" && tally().interrupted === 0
+  const headerContent = createMemo(() => {
+    const { heading, outcome, compactOutcome } = tally()
+    const muted = stFg(theme.textMuted)
+    const width = measured.width()
+    const label = stFg(view().active ? theme.text : theme.textMuted)(heading)
+    const suffix: TextChunk[] = []
+    if (scriptInterrupted()) suffix.push(stFg(theme.error)(heading ? " Interrupted" : "Interrupted"))
+    if (heading) suffix.push(muted(` ${open() ? "▾" : "▸"}`))
+    const time = open() && !single() ? formatMoment(view().earliestCall ?? props.block.timestamp) : ""
+    const spare = width - chunkDisplayWidth([label, ...suffix])
+    const clock = time.length + 1 <= spare ? time : time.slice(-5)
+    if (clock) suffix.push(muted(` ${clock}`))
+    const shown = outcome.length + 1 + (clock ? clock.length + 1 : 0) <= spare ? outcome : compactOutcome
+    if (shown) suffix.unshift(muted(` ${shown}`))
+    return new StyledText([...truncateChunks([label], width - chunkDisplayWidth(suffix), muted("…")), ...suffix])
+  })
 
   /** A call opened on its own, by Find, or before a page of older calls joined
    *  its line keeps the line open, whichever member it is. */
@@ -240,7 +250,7 @@ export function ToolRunBlock(props: ToolRunBlockProps) {
                   }}
                   rowControls={props.processControls} availWidth={list.width - reserved()} awaitsCall={isLast() && active()}
                   interrupted={props.block.status === "paused"} hideStatusIcon padLeft={0}
-                  connector={reads() ? isLast() ? "  " : "│ " : isLast() ? "└ " : "├ "} continuationConnector={isLast() ? undefined : "│"} />
+                  connector={single() ? undefined : reads() ? isLast() ? "  " : "│ " : isLast() ? "└ " : "├ "} continuationConnector={isLast() ? undefined : "│"} />
               </FindBlockScope>
             </box>
           </box>
@@ -252,9 +262,12 @@ export function ToolRunBlock(props: ToolRunBlockProps) {
   return (
     <BlockFrame active={() => view().active}>
       <box flexDirection="column" ref={measured.ref}>
-        <box selectable={false} {...headerToggle.handlers} backgroundColor={headerToggle.background()}>
-          <text ref={bindStyledTextContent(headerContent)} overflow="hidden" wrapMode="none" />
-        </box>
+        <Show when={single() && scriptInterrupted()}><text fg={theme.error}>Interrupted</text></Show>
+        <Show when={!single()}>
+          <box selectable={false} {...headerToggle.handlers} backgroundColor={headerToggle.background()}>
+            <text ref={bindStyledTextContent(headerContent)} overflow="hidden" wrapMode="none" />
+          </box>
+        </Show>
         <CallRows width={measured.width()} />
       </box>
     </BlockFrame>

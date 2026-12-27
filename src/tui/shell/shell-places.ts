@@ -79,19 +79,13 @@ export function createShellPlaces(deps: ShellPlacesDeps) {
     return draftCache.hasDraft(front) ? startChat() : undefined
   }
   async function startNewChat(): Promise<void> {
-    const settlement = await openNew()
-    if (settlement?.kind === "foregrounded") {
-      services.showToast({ message: "New session started", variant: "success" })
-    }
+    await openNew()
   }
-  // /clear serves muscle memory from harnesses where it wipes the session in
-  // place. Flywheel sessions are tabs, so it opens a fresh tab like /new and
-  // teaches the model once, at the moment the user reached for a reset.
   async function startClearedChat(): Promise<void> {
     const settlement = await openNew()
     if (settlement?.kind === "foregrounded") {
       services.showToast({
-        message: `Sessions are tabs: this is a fresh one. Sessions with content keep their tabs; unused empty tabs are replaced. ${keymap.chordFor("new")} new, ${keymap.chordFor("tab.close")} close tab.`,
+        message: `Opened a new session. Earlier sessions are under ${keymap.chordFor("sessions")}.`,
         variant: "info",
         duration: 8000,
       })

@@ -1,7 +1,6 @@
 /** @jsxImportSource @opentui/solid */
 
 import { StyledText, bold as stBold, fg as stFg, type TextRenderable } from "@opentui/core"
-import { useKeymap } from "@tui/context/keymap"
 import { useTheme } from "@tui/context/theme"
 import type { TuiTheme } from "@tui/context/theme/tui-theme.js"
 import { createEffect, createMemo, Show, type Accessor, untrack } from "solid-js"
@@ -15,6 +14,7 @@ import { Button } from "../components/controls/button.js"
 import { startupTrace } from "../../infra/diagnostics/startup-trace.js"
 import { NO_PROVIDER_READY } from "../../protocol/client/providers/provider-setup.js"
 import type { ReleaseNotice } from "../../protocol/runtime/update-protocol-types.js"
+import { useHeaderToggle } from "./output-blocks/use-body-toggle.js"
 import { stLink } from "../terminal/text-attributes.js"
 
 /** The boot-trace phase the release startup gate reads as part of "ready":
@@ -43,8 +43,7 @@ export interface SessionIntroProps {
   branchName: Accessor<string | undefined>
   sessionKind: Accessor<"chat" | "subagent" | "workflow-agent">
   modelLabel: Accessor<string | undefined>
-  tabsHintDismissed: Accessor<boolean>
-  onDismissTabsHint: () => void
+  onOpenProfile: () => void
   releaseNotice?: { readonly notice: Accessor<ReleaseNotice | undefined>; readonly dismiss: () => void }
   /** The auth profile the card names, or undefined when the card leaves the
    *  profile line out: before the runtime publishes it, or while only one
@@ -58,10 +57,6 @@ export interface SessionIntroProps {
 
 export function SessionIntroBlock(props: SessionIntroProps) {
   const themeCtx = useTheme()
-  const { chordFor } = useKeymap().keymap
-  // The one orienting sentence about the session model, shown until dismissed;
-  // everything else about tabs is taught by the chrome and by /clear.
-  const tabsHint = () => `Each tab is one session: ${chordFor("new")} opens a fresh one, ${chordFor("tab.close")} closes it.`
   const tip = createMemo(() => fontTipMessage(props.fontTipDismissed(), untrack(() => ({ accountHome: props.accountHome, userDataRoot: props.userDataRoot }))))
   const cardWidth = createMemo(() => Math.max(1, Math.min(CARD_MAX_WIDTH, props.availableWidth())))
   const innerWidth = createMemo(() => Math.max(0, cardWidth() - CARD_CHROME_WIDTH))
@@ -94,8 +89,13 @@ export function SessionIntroBlock(props: SessionIntroProps) {
         </Show>
         <StyledLine content={directory} />
         {props.branchName() === undefined ? null : <StyledLine content={branch} />}
-        <Show when={props.profileName()} keyed>
-          {(name) => <StyledLine content={() => commandRowContent("profile:", name, "/settings", "to change", innerWidth(), themeCtx.theme)} />}
+        <Show when={props.profileName()}>
+          {(name) => {
+            const profile = useHeaderToggle(() => true, () => props.onOpenProfile())
+            return <box {...profile.handlers} backgroundColor={profile.background()}>
+              <StyledLine content={() => commandRowContent("profile:", name(), "/profile", "to change", innerWidth(), themeCtx.theme)} />
+            </box>
+          }}
         </Show>
         <Key each={props.moduleRows()} by="id">
           {(row) => <StyledLine content={() => moduleRowContent(row(), innerWidth(), themeCtx.theme)} />}
@@ -115,12 +115,6 @@ export function SessionIntroBlock(props: SessionIntroProps) {
           </box>
         )}
       </Show>
-      {props.tabsHintDismissed() ? null : (
-        <box flexDirection="row" gap={1} width={cardWidth()}>
-          <text fg={themeCtx.theme.textMuted} flexGrow={1} flexShrink={1} wrapMode="word">{tabsHint()}</text>
-          <Button label="x" muted onPress={props.onDismissTabsHint} />
-        </box>
-      )}
       {props.noProviderReady?.() === true ? (
         <text fg={themeCtx.theme.warning} width={cardWidth()} wrapMode="word">{`${NO_PROVIDER_READY}; run \`/auth\` to set one up.`}</text>
       ) : null}

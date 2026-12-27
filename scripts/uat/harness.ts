@@ -12,11 +12,10 @@ import { openContainedDirectory, openExistingContainedDirectory } from "../../sr
 import { authDir, requireAuthProfileId } from "../../src/infra/platform/files/paths.js"
 import { osAccount } from "../../src/infra/platform/os-account.js"
 import { resolveInstalledBinary } from "./installed-binary.js"
-import { attachApp, INSTALLED_LAUNCH_EXCLUDED_ENV, killTmuxSession, launchApp, PanePollError, openWindow, startSessionReaper, type PollOutcome, type TmuxApp, type WindowOptions } from "./tmux-driver.js"
+import { attachApp, READY_PROMPT, INSTALLED_LAUNCH_EXCLUDED_ENV, killTmuxSession, launchApp, PanePollError, openWindow, startSessionReaper, type PollOutcome, type TmuxApp, type WindowOptions } from "./tmux-driver.js"
 import { writeClaudeLoginReferences } from "../../src/orchestration/modules/provider-claude-agent-sdk/login/cli-login.js"
 import { shellRestrictionEnvironment } from "../../src/orchestration/agent-runtime/tools/bash/shell-restriction.js"
 
-const READY_MARKER = "for a new session"
 const READY_TIMEOUT_MS = 45_000
 
 export interface TuiUatOptions {
@@ -380,11 +379,11 @@ export async function startTuiUat(options: TuiUatOptions): Promise<TuiUatApp> {
     // The composer can paint before the service accepts the harness identity.
     // Only that service can record a hub in this fresh sandbox.
     await running.pollPane("new session readiness", (pane) => {
-      if (process.platform !== "darwin") return pane.includes(READY_MARKER)
+      if (process.platform !== "darwin") return pane.includes(READY_PROMPT)
       if (pane.includes("isolated hub binding is reserved for the release performance harness")) {
         throw new PanePollError("This installed build does not support the macOS acceptance shell restriction. Install a build from this checkout.", pane)
       }
-      return pane.includes(READY_MARKER) && existsSync(env.FLYWHEEL_INTERNAL_RELEASE_HUB_RECORD)
+      return pane.includes(READY_PROMPT) && existsSync(env.FLYWHEEL_INTERNAL_RELEASE_HUB_RECORD)
     }, READY_TIMEOUT_MS, 50)
     await utimes(join(sandbox.root, ACTIVITY_FILE), new Date(), new Date())
     return running

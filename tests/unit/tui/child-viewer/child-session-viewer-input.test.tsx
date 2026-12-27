@@ -38,7 +38,7 @@ async function createChildSessionViewerInput(deps: { onClose: () => void; onSubm
     const { theme } = useTheme()
     const editor = input.mountEditor()
     useKeyboard(input.onKey)
-    const border = createPromptBorderChunks({ theme, lineWidth: () => 80, idle: () => false, status: () => null,
+    const border = createPromptBorderChunks({ theme, lineWidth: () => 80, status: () => null,
       layout: () => ({ modelLabel: "Child model high", hints: [], update: undefined, sessionsClickHint: null }) })
     return <ComposerFrame theme={theme} width={80} popupHeight={editor.popupHeight()} popup={<editor.Popup width={76} />} bodyHeight={composerBodyGeometry(80, input.lines()).height}
       topRightChunks={border.topRightChunks} bottomLeftChunks={border.bottomLeftChunks} bottomRightChunks={border.bottomRightChunks} controls={border.controls} actions={{ model: openModel }}>

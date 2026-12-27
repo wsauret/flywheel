@@ -41,7 +41,7 @@ async function mountOutputWindow(): Promise<{ result: Awaited<ReturnType<typeof 
           modelLabel: () => undefined,
           profileName: () => "default",
           fontTipDismissed: () => true,
-          tabsHintDismissed: () => true, onDismissTabsHint: () => {},
+          onOpenProfile: () => {},
           availableWidth: () => 80,
           noProviderReady: () => false,
         }}
@@ -145,7 +145,7 @@ async function mountShellSurface(): Promise<ShellSurface> {
               modelLabel: () => undefined,
               profileName: () => "default",
               fontTipDismissed: () => true,
-              tabsHintDismissed: () => true, onDismissTabsHint: () => {},
+              onOpenProfile: () => {},
               availableWidth: () => 80,
               noProviderReady: () => false,
             }}

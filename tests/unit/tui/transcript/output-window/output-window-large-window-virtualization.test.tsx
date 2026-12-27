@@ -58,7 +58,7 @@ async function renderWindow(view: OutputTranscriptView): Promise<{ scrollbox: Sc
             modelLabel: () => undefined,
             profileName: () => "default",
             fontTipDismissed: () => false,
-            tabsHintDismissed: () => false, onDismissTabsHint: () => {},
+            onOpenProfile: () => {},
             availableWidth: () => 80,
             noProviderReady: () => false,
           },

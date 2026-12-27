@@ -100,6 +100,8 @@ describe("exa web search provider", () => {
     expect(opened.output).toContain("Total lines: 3");
     expect(opened.output).toContain("L1: line one has needle");
     expect(opened.output).toContain("[0] https://linked-0/");
+    expect(opened.displayOutput).toContain("line one has needle");
+    expect(opened.displayOutput).not.toMatch(/ref_id|view1|click by id/);
   });
 
   it("finds text and follows a numbered link from a raw URL's cached view", async () => {

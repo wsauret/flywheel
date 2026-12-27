@@ -127,7 +127,7 @@ export class WatchDeliveries {
 }
 
 /** The digests a source holds after `event`, merged as its meta merges: the
- *  newest ok result with a display text, and the newest execution output. A
+ *  newest result with a display text, and the newest execution output. A
  *  text that a row shows at or under the live cap has no digest. A row reads
  *  without its stored texts, so a stored text that it shows within the cap
  *  leaves the source `unmeasured`. */
@@ -138,7 +138,7 @@ export function measuredBodies(bodies: ResultBodyDigests | undefined, event: Sto
   let person = false
   try {
     const fact = salvageToolResultDisplayFact(elideToolContentFact(event))
-    const shown = fact?.type === "tool.execution_output.recorded" || (fact?.type === "tool.result.recorded" && fact.payload.outcome === "ok")
+    const shown = fact?.type === "tool.execution_output.recorded" || (fact?.type === "tool.result.recorded" && (fact.payload.outcome === "ok" || fact.payload.outcome === "error"))
     person = fact?.type === "tool.execution_output.recorded" && isPersonShellId(fact.payload.toolUseId)
     const stored = !shown || typeof site.text === "string" ? undefined
       : site.replace(resolveToolContentReference(toolContent, event.sessionId, site.text, { eventType: event.type, eventPosition: event.position, aggregateId: event.aggregateId }))

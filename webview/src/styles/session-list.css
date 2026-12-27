@@ -67,7 +67,7 @@
 }
 .session-row.revealed .session-row-body { transform: translateX(calc(-1 * var(--session-reveal))); }
 
-/* Reserve the step before the first tool or prose arrives. */
+/* Only a working session reserves space before its first step arrives. */
 .session-step {
   grid-column: 2 / -1;
   grid-row: 3;
@@ -154,7 +154,6 @@
 
 .session-meta {
   grid-area: meta;
-  min-height: 1lh;
   display: inline-flex;
   align-items: center;
   justify-content: flex-end;
@@ -362,7 +361,6 @@
 
 /* The preview sheet. */
 .peek-head { display: flex; flex-direction: column; gap: var(--fw-s1); padding: 0 var(--fw-s2) var(--fw-s2); }
-.peek-desc { overflow-wrap: anywhere; color: var(--fw-fg); font-size: var(--fw-text-sm); }
 .peek-stats { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--fw-s2); color: var(--fw-fg-muted); font-size: var(--fw-text-xs); font-variant-numeric: tabular-nums; }
 .peek-steps {
   height: min(42cqh, 24rem);

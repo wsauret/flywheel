@@ -653,11 +653,11 @@ function applyToolResultMetaEvents(
       ...(fact.payload.outcome === "ok"
         ? {
             ...extractDisplayMeta(fact.payload.details, identity),
-            ...(displayContent !== undefined ? { displayContent } : {}),
             ...(statusMessage !== undefined ? { statusMessage } : {}),
             ...(resultReadContract(fact.payload.details) ? { contractRead: true as const } : {}),
           }
         : failedResultEvidence(fact.payload.details, identity)),
+      ...(displayContent !== undefined && (fact.payload.outcome === "ok" || fact.payload.outcome === "error") ? { displayContent } : {}),
       ...(targetName !== undefined ? { targetName } : {}),
       ...(imageCalls !== undefined ? { imageCalls } : {}),
     }

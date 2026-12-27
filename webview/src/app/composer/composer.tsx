@@ -187,7 +187,7 @@ export function Composer(props: {
     const input = props.input?.()
     if (input !== undefined) return input.placeholder
     if (child()) return controls().message ? `Message this ${sessionNoun(selectedRow()?.kind)}` : `This ${sessionNoun(selectedRow()?.kind)} is read-only`
-    return "Type your task here"
+    return "Send a message"
   }
 
   /** The composer's height follows its content up to the CSS ceiling, past

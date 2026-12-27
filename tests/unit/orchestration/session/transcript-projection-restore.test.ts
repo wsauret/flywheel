@@ -318,6 +318,7 @@ describe("SessionTranscriptProjection restore", () => {
       { name: "artifact", input: { action: "respond" }, replies: true },
       { name: "write", input: { path: "b.ts", content: "x" }, isError: true },
       { name: "read", input: { path: "c.ts" } },
+      { name: "web", input: { open: [{ ref_id: "view1" }] }, display: "web", isError: true },
     ] as const
     const request = { anchor: { kind: "tail" as const }, maxBlocks: 64, maxBytes: 384 * 1024 }
     async function page(bodyBytes: number) {
@@ -343,7 +344,7 @@ describe("SessionTranscriptProjection restore", () => {
         if ("output" in kind) record({ type: "tool.execution_output.recorded", version: 3, actor: "flywheel", payload: { toolUseId: id, output: body(`output ${id}`) } })
         // A display text has fewer lines than the model text it replaces.
         const display = body(`display ${id}`, Math.ceil(bodyBytes / 20))
-        if ("display" in kind) record({ type: "tool.result.recorded", version: 3, actor: "flywheel", payload: { toolUseId: id, outcome: "ok", details: { displayContent: kind.display === "read" ? { text: display, startLine: 1 } : display } } })
+        if ("display" in kind) record({ type: "tool.result.recorded", version: 3, actor: "flywheel", payload: { toolUseId: id, outcome: "isError" in kind ? "error" : "ok", details: { displayContent: kind.display === "read" ? { text: display, startLine: 1 } : display } } })
       }
       const path = join(baseDir, `folds-${bodyBytes}.sqlite`)
       const open = () => {
@@ -385,6 +386,8 @@ describe("SessionTranscriptProjection restore", () => {
         // A reader that returns every body gives the same wire rows.
         const full = await hydrateDerivedOutputRange({ ...history, readBlock: (index) => history.readBlock(index) }, request)
         const expanded = await hydrateDerivedOutputBlockBody(history, { blockId: "tool:call-0" })
+        const failed = await hydrateDerivedOutputBlockBody(history, { blockId: `tool:call-${kinds.length - 1}` })
+        expect(failed.content).toStartWith("display call-")
         return { range, full, read, expanded }
       } finally {
         await warm.close()

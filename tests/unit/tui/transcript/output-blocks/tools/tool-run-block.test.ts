@@ -1,3 +1,4 @@
+import { formatMoment } from "../../../../../../src/protocol/client/format.js"
 import { describe, expect, it } from "bun:test"
 import { spinnerPattern } from "../../../../../helpers/tui-render.js"
 import { createSignal } from "solid-js"
@@ -133,7 +134,7 @@ describe("ToolRunBlock", () => {
       expect(done).toContain("Watch Follow log · 3 lines · 2 dropped · Stopped")
       expect(done).not.toContain("stop")
       expect(done).not.toContain("●")
-      expect(spanContaining(result.captureSpans(), "└")?.fg.equals(theme.textMuted)).toBe(true)
+      expect(done).toContain("• Watch Follow log")
       expect(done).toMatch(/1 line omitted\s+second\s+third/)
     } finally { result.renderer.destroy() }
   })
@@ -191,18 +192,18 @@ describe("ToolRunBlock", () => {
         const id = created ? reviewNoticeId("new") : "saved"
         const message = created ? "Created skill: `example`." : "Updated skill: example."
         const review = { kind: "system" as const, id, message, timestamp: 1, mutationEvidence: fixture.evidence }
-        const run = toolRunOf(created ? [review] : [exec("before"), review, exec("after", { timestamp: 2 })])
+        const run = toolRunOf(created ? [review, { kind: "text", id: "done", content: "Saved", timestamp: 2 }] : [exec("before"), review, exec("after", { timestamp: 2 })])
         const index = created ? 0 : 1
-        const label = created ? "└ Create Skill example" : "├ Update Skill example"
-        const heading = created ? "• Used 1 tool ▾" : "• Ran 2 commands, used 1 tool ▾"
+        const label = created ? "• Create Skill example" : "├ Update Skill example"
+        const heading = `• Ran 2 commands, used 1 tool ▾ ${formatMoment(0)}`
         expect(toolRowBody(run.children[index]!, {}).key).toBe(`system:${id}#notice-diff`)
         const closed = await renderToolRun(run, undefined, 100, undefined, spans => {
           expect(spanContaining(spans, "Skill")?.fg.equals(theme.chatCodeType)).toBe(true)
         })
-        const rows = created ? [heading, `${label} ▸`] : [heading, "├ Bash before", `${label} ▸`, "└ Bash after"]
+        const rows = created ? [`${label} ▸`] : [heading, "├ Bash before", `${label} ▸`, "└ Bash after"]
         expect(closed.trimEnd().split("\n").map(line => line.trim())).toEqual(rows)
-        const open = await renderToolRun(run, index + 1, 100, undefined, undefined, {}, fixture)
-        expect(open).toContain(heading)
+        const open = await renderToolRun(run, created ? 0 : index + 1, 100, undefined, undefined, {}, fixture)
+        if (!created) expect(open).toContain(heading)
         expect(open).toContain(`${label} ▾`)
         expect(open).toContain(path)
         expect(open).toMatch(created ? /[^+]New guidance/ : /-Old guidance[\s\S]*\+New guidance[\s\S]*Bash after/)
@@ -219,7 +220,7 @@ describe("ToolRunBlock", () => {
     const updates = [event, next, ended]
     const opened = await renderToolRun(toolRunOf(updates), 2)
     expect(opened.trimEnd().split("\n").map(line => line.trim())).toEqual([
-      "• 3 watch updates ▾",
+      `• 3 watch updates ▾ ${formatMoment(1)}`,
       "├ Watch Follow the app log · 1 new line ▸",
       "├ Watch Follow the app log · 1 new line ▾",
       "│ two",
@@ -227,7 +228,7 @@ describe("ToolRunBlock", () => {
       "└ Watch Follow the app log · ended ▸",
     ])
     expect(await renderToolRun(toolRunOf(updates), 3)).toContain("The watch ended.")
-    expect(await renderToolRun(toolRunOf([...updates, exec("echo after", { timestamp: 5 })]))).toContain("• Ran a command ▾")
+    expect(await renderToolRun(toolRunOf([...updates, exec("echo after", { timestamp: 60_000 })]))).toContain(`• Ran a command ▾ ${formatMoment(60_000)}`)
   })
   it("shows a watch notice as an uncounted row that opens to its lines and counts the benchmark as a tool", async () => {
     const transcript = terminalTranscript([
@@ -244,7 +245,7 @@ describe("ToolRunBlock", () => {
     // A notice's detail is prose, so it never takes a command's colours.
     expect(spanContaining(spans!, "Follow the app log")?.fg.equals(theme.text)).toBe(true)
     expect(closed.split("\n").slice(0, 4).map((line) => line.trim())).toEqual([
-      "• Ran a command, used 1 tool ▾",
+      `• Ran a command, used 1 tool ▾ ${formatMoment(0)}`,
       "├ Bash echo before",
       "├ Watch Follow the app log · 2 new lines ▸",
       "└ Benchmark implementer: m1 ▸",
@@ -252,7 +253,7 @@ describe("ToolRunBlock", () => {
     expect(closed).not.toContain("ERROR one")
     const watchOpen = (await renderToolRun(block, 2)).split("\n").map((line) => line.trim())
     expect(watchOpen.slice(0, 7)).toEqual([
-      "• Ran a command, used 1 tool ▾",
+      `• Ran a command, used 1 tool ▾ ${formatMoment(0)}`,
       "├ Bash echo before",
       "├ Watch Follow the app log · 2 new lines ▾",
       "│ ERROR one",
@@ -308,12 +309,17 @@ describe("ToolRunBlock", () => {
     expect(spanContaining(spans!, frame[0]!)?.fg.equals(theme.success)).toBe(true)
     expect(spanContaining(spans!, "Missing file")?.fg.equals(theme.textMuted)).toBe(true)
     expect(frame).toContain("┣ Bash bun run build")
-    expect(spanContaining(spans!, "Ran a command")?.fg.equals(theme.text)).toBe(true)
+    expect(spanContaining(spans!, "1 command")?.fg.equals(theme.text)).toBe(true)
     expect(spanContaining(spans!, "(1 failed)")?.fg.equals(theme.textMuted)).toBe(true)
+    const time = spanContaining(spans!, formatMoment(0))!
+    expect(time.fg.equals(theme.textMuted)).toBe(true)
+    expect(time.attributes & (TextAttributes.BOLD | TextAttributes.BLINK)).toBe(0)
+    const narrow = await renderToolRun(run, undefined, 36)
+    expect(narrow.split("\n")[0]).toContain(`1 command, 2 reads ▾ ${formatMoment(0).slice(-5)}`)
     const branch = spanContaining(spans!, "┣")!
     expect(branch.fg.equals(theme.success)).toBe(true)
     expect(branch.attributes & (TextAttributes.BLINK | TextAttributes.BOLD)).toBe(TextAttributes.BOLD)
-    for (const label of ["Ran a command", "Bash"]) {
+    for (const label of ["1 command", "Bash"]) {
       expect(spanContaining(spans!, label)!.attributes & (TextAttributes.DIM | TextAttributes.BOLD)).toBe(0)
     }
   })
@@ -337,7 +343,7 @@ describe("ToolRunBlock", () => {
     try {
       await result.renderOnce()
       const lines = () => result.captureCharFrame().trimEnd().split("\n").map(line => line.trim())
-      expect(lines()[0]).toContain("Ran 4 commands, used 2 tools ▾")
+      expect(lines()[0]).toContain("4 commands, 2 reads ▾")
       expect(lines()[1]).toContain("Watch watch tests")
       expect(lines().slice(2)).toEqual(["├ Bash echo one", "├ Read a.ts, b.ts ▸", "├ Bash ls two", "└ Bash echo three ▸"])
       if (mode === "output") await click(8, 5)
@@ -357,38 +363,34 @@ describe("ToolRunBlock", () => {
       setManaged(new Set<string>())
       await result.renderOnce()
       if (mode === "untouched") {
-        expect(lines()).toEqual(["• Ran 4 commands, used 2 tools ▸"])
+        expect(lines()).toEqual(["• 4 commands, 2 reads ▸"])
         await click(8, 0)
       }
       const settled = lines()
-      expect(settled[0]).toBe("• Ran 4 commands, used 2 tools ▾")
+      expect(settled[0]).toBe(`• 4 commands, 2 reads ▾ ${formatMoment(0)}`)
       expect(settled[1]).toContain("Watch watch tests")
       expect(settled.join(" ")).not.toMatch(/stop|Show all|Show preview/)
       expect(settled).toHaveLength(mode === "output" ? 7 : 6)
       if (mode === "output") expect(settled.at(-1)).toBe("third result")
-      const count = spanContaining(result.captureSpans(), "Ran 4 commands")
+      const count = spanContaining(result.captureSpans(), "4 commands")
       expect(count?.fg.equals(theme.textMuted)).toBe(true)
       expect(count!.attributes & (TextAttributes.DIM | TextAttributes.BOLD | TextAttributes.BLINK)).toBe(0)
       await click(65, 2)
       expect(lines()).toEqual(settled)
       await click(8, 0)
-      expect(lines()).toEqual(["• Ran 4 commands, used 2 tools ▸"])
+      expect(lines()).toEqual(["• 4 commands, 2 reads ▸"])
       await click(8, 0)
       expect(lines()).toEqual(mode === "output" ? [...settled.slice(0, 5), "└ Bash echo three ▸"] : settled)
     } finally { result.renderer.destroy() }
   })
 
-  it("keeps a settled command under its count and mutes the disclosed exit code", async () => {
+  it("opens a settled command in one click and mutes its exit code", async () => {
     const failed = exec("false", { exitCode: 1, content: "failure output", declaresMutation: true })
     const result = await mountToolRun(toolRun([failed], "completed"), { tailCanGrow: false })
     try {
-      expect((await paint(result)).trim()).toBe("• Ran a command (1 failed) ▸")
-      expect(spanContaining(result.captureSpans(), "(1 failed)")?.fg.equals(theme.textMuted)).toBe(true)
-      const reopened = await clickRow(result, 0)
-      expect(reopened).toContain("└ Bash false (exit 1) ▸")
-      expect(reopened).not.toContain("failure output")
+      expect((await paint(result)).trim()).toBe("• Bash false (exit 1) ▸")
       expect(spanContaining(result.captureSpans(), "exit 1")?.fg.equals(theme.textMuted)).toBe(true)
-      expect(await clickRow(result, 1)).toContain("failure output")
+      expect(await clickRow(result, 0)).toContain("failure output")
     } finally { result.renderer.destroy() }
   })
 
@@ -400,7 +402,7 @@ describe("ToolRunBlock", () => {
     ]))
     // One-line rows of every kind stay compact, with no spacer line between them.
     expect(frame.split("\n").slice(0, 5).map((line) => line.trim())).toEqual([
-      "• Ran a command, used 2 tools ▾", "├ Read a.ts", "├ Search \"a\" in src", "└ Bash bun run build", "",
+      `• 1 command, 1 read, 1 search ▾ ${formatMoment(0)}`, "├ Read a.ts", "├ Search \"a\" in src", "└ Bash bun run build", "",
     ])
   })
 
@@ -414,7 +416,7 @@ describe("ToolRunBlock", () => {
       expect(closed[2]?.trim()).toBe(`├ ${header} ▸`)
       const frame = await renderToolRun(block, 2)
       expect(frame.split("\n").slice(0, 7).map((line) => line.trim())).toEqual([
-        "• Ran 3 commands ▾", "├ Bash ls one", `├ ${header} ▾`, "│ two out", "│", "└ Bash date three", "",
+        `• Ran 3 commands ▾ ${formatMoment(0)}`, "├ Bash ls one", `├ ${header} ▾`, "│ two out", "│", "└ Bash date three", "",
       ])
     })
   }
@@ -425,7 +427,7 @@ describe("ToolRunBlock", () => {
     const block = toolRun([first, second], "completed")
     const frame = await renderToolRun(block, undefined, 100, undefined, undefined, { [toolRowBody(first, {}).key]: true, [toolRowBody(second, {}).key]: true })
     expect(frame.split("\n").slice(0, 7).map((line) => line.trim())).toEqual([
-      "• Ran 2 commands ▾",
+      `• Ran 2 commands ▾ ${formatMoment(0)}`,
       "├ Bash echo one ▾",
       "│ one out",
       "│",
@@ -437,19 +439,10 @@ describe("ToolRunBlock", () => {
 
   it("collapses to its heading from the stored state or a click on the heading", async () => {
     const block = toolRun([exec("echo one"), read("src/a.ts")], "completed")
-    const closed = ["• Ran a command, used 1 tool ▸"]
+    const closed = ["• 1 command, 1 read ▸"]
     const shown = (frame: string) => frame.split("\n").map((line) => line.trim()).filter((line) => line !== "")
     expect(shown(await renderToolRun(block, undefined, 100, undefined, undefined, { [toolRunDisclosureKey(block)]: false }))).toEqual(closed)
     expect(shown(await renderToolRun(block, 0))).toEqual(closed)
-  })
-
-  it("shows a failed skill load with its name and a muted error", async () => {
-    const run = toolRun([loadSkill("missing-skill", "error", { errorMessage: "Skill not found" })], "completed")
-    const frame = await renderToolRun(run, undefined, 100, undefined, spans => {
-      expect(spanContaining(spans, "Skill not found")?.fg.equals(theme.textMuted)).toBe(true)
-    })
-    expect(frame).toContain("└ Load Skill missing-skill Skill not found")
-    expect(frame).not.toContain("Failed to load")
   })
 
   it("groups consecutive skill loads and shows each error beside the right skill when opened", async () => {
@@ -460,7 +453,7 @@ describe("ToolRunBlock", () => {
     ], "completed")
     const frame = await renderToolRun(run, 1)
     expect(frame.trimEnd().split("\n").map(line => line.trim())).toEqual([
-      "• Used 3 tools (1 failed) ▾",
+      `• 3 reads (1 failed) ▾ ${formatMoment(0)}`,
       "└ Load Skill implementation, typescript-bun, missing-skill (1 failed) ▾",
       "implementation", "typescript-bun", "missing-skill Skill not found",
     ])
@@ -475,7 +468,7 @@ describe("ToolRunBlock", () => {
     const node = (label: string) => textNodes(result.renderer.root).find(text => text.plainText.includes(label))
     try {
       expect(await paint(result)).toContain("┗ Recall from 10")
-      const heading = node("Used 3 tools")
+      const heading = node("3 reads")
       const pending = row("recall", { from: 10 }, "pending")
       // Status and transcript updates arrive independently with unchanged process membership.
       setManaged(new Set<string>())
@@ -497,13 +490,13 @@ describe("ToolRunBlock", () => {
       publish([settled])
       expect(await paint(result)).toMatch(/└ Recall from 10 ▾\s+Earlier history/)
       expect(heading).toBeInstanceOf(TextRenderable)
-      expect(node("Used 3 tools")).toBe(heading)
+      expect(node("3 reads")).toBe(heading)
       expect(await clickRow(result, 2)).not.toContain("Earlier history")
     } finally { result.renderer.destroy() }
   })
 
-  it("keeps a reopened run visible as its activity settles without timing its heading", async () => {
-    const first = exec("echo first")
+  it("keeps a reopened run visible as its activity settles with its start time", async () => {
+    const first = exec("echo first", { timestamp: 121_000 })
     const pending = exec("bun run test:perf", { timestamp: 1000, status: "pending" })
     const second = exec("bun run test:perf", { timestamp: 1000, background: true, endedAt: 46_600 })
     const reply = { kind: "text", id: "reply", content: "Started.", timestamp: 1865 } as const
@@ -516,15 +509,15 @@ describe("ToolRunBlock", () => {
       setRun(toolRunOf([first, pending]))
       const active = (await frame()).split("\n")[2]!
       expect(active).toContain("┗ Bash bun run test:perf")
-      expect((await clickRow(result, 0)).trim()).toMatch(new RegExp(`^${spinnerPattern.source} Ran 2 commands ▸$`))
+      expect((await clickRow(result, 0)).trim()).toMatch(new RegExp(`^${spinnerPattern.source} 2 commands ▸$`))
       expect(await clickRow(result, 0)).toContain("┗ Bash bun run test:perf")
       setRun(toolRunOf([first, pending, reply]))
-      expect(await frame()).toMatch(new RegExp(`^${spinnerPattern.source} Ran 2 commands ▾`))
+      expect(await frame()).toMatch(new RegExp(`^${spinnerPattern.source} 2 commands ▾`))
       setManaged(new Set([second.id]))
       setRun(toolRunOf([first, second, reply]))
       expect(await frame()).toContain("stop")
       setManaged(new Set<string>())
-      expect(await frame()).toStartWith("• Ran 2 commands ▾")
+      expect(await frame()).toStartWith(`• Ran 2 commands ▾ ${formatMoment(1000)}`)
       const settled = (await frame()).split("\n")[2]!
       expect(settled).toContain("└ Bash bun run test:perf")
       expect(settled.indexOf("Bash")).toBe(active.indexOf("Bash"))
@@ -537,7 +530,7 @@ describe("ToolRunBlock", () => {
       expect(await frame()).toContain("Bash echo next")
       expect(await clickRow(result, 0)).not.toContain("Bash echo next")
       setRun(toolRunOf([next, reply]))
-      expect(await frame()).toMatch(new RegExp(`^${spinnerPattern.source} Ran a command ▸$`))
+      expect(await frame()).toMatch(new RegExp(`^${spinnerPattern.source} 1 command ▸$`))
     } finally { result.renderer.destroy() }
   })
 
@@ -546,7 +539,7 @@ describe("ToolRunBlock", () => {
       execute("linear.get_issue", { id: "ENG-1", description: "one\n two", include: true }, "issue result"),
       execute("read", { path: "a.ts" }, "file result"),
     ], "completed"))
-    expect(frame).toContain("Ran a command, used 1 tool")
+    expect(frame).toContain("1 command, 1 read")
     expect(frame).toContain("├ linear.get_issue [id=ENG-1, description=one two, include=true] ▸")
     expect(frame).toContain("└ Read a.ts ▸")
     expect(frame).not.toContain("…")
@@ -626,20 +619,16 @@ describe("ToolRunBlock", () => {
     expect(lines[afterLine - 1]).toMatch(/^\s*│\s*$/)
   })
 
-  it("keeps a paused run's count and adds its failed and interrupted calls", async () => {
-    let spans: CapturedFrame | undefined
-    const frame = await renderToolRun(toolRun([exec("false", { exitCode: 1 }), read("src/a.ts", "interrupted")], "paused"), undefined, 100, undefined, (captured) => { spans = captured })
-
-    expect(frame).toContain("Ran a command, used 1 tool (1 failed, 1 interrupted)")
-    expect(frame).not.toContain("·")
-    expect(spanContaining(spans!, "(1 failed, 1 interrupted)")?.fg.equals(theme.textMuted)).toBe(true)
-  })
-
   it("shows the interruption of a script that made calls without a phantom command or a script body", async () => {
     const script = row("code", { input: "return 1" }, "interrupted", { madeCalls: true, invocationBody: { content: "return 1", filetype: "javascript" } })
-    expect((await renderToolRun(toolRunOf([script]))).trim()).toBe("• Interrupted")
+    expect((await renderToolRun(toolRunOf([script]))).trim()).toBe(`• Interrupted ${formatMoment(0)}`)
+    const single = toolRunOf([script, read("a.ts")])
+    const result = await mountToolRun(single, { tailCanGrow: false })
+    try {
+      expect(await paint(result)).toContain("Interrupted")
+    } finally { result.renderer.destroy() }
     const frame = await renderToolRun(toolRunOf([script, read("a.ts"), search("value", "src")]))
-    expect(frame).toContain("Used 2 tools Interrupted")
+    expect(frame).toContain("1 read, 1 search Interrupted")
     expect(frame).not.toContain("return 1")
     expect(frame).toContain('└ Search "value" in src')
   })

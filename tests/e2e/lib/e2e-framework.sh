@@ -243,17 +243,14 @@ nav_down() {
   sleep 0.3
 }
 
-# Wait until the TUI has an active chat as foreground.
-# Detects "for a new session" in the prompt - this only appears when
-# a chat session is foreground and the agent is idle (ready for input).
-# The generic "Send a message..." prompt appears when NO session is foreground.
+# The space after the message excludes the pending dots and the interrupt comma.
 wait_for_chat() {
   local max_wait="${1:-25}"
   local waited=0
   while [ "$waited" -lt "$max_wait" ]; do
     local screen
     screen=$(tmux capture-pane -t "$SESSION" -p 2>/dev/null || echo "")
-    if echo "$screen" | grep -q "for a new session"; then
+    if echo "$screen" | grep -q "Send a message "; then
       return 0
     fi
     sleep 1

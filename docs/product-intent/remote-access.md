@@ -32,7 +32,7 @@ On the phone a session sits one screen above the session list, and its header na
 
 ## PI-REMOTE-026: Session rows show each session's state and changes
 
-Every session row and the session header show whether the session is closed, open and idle, or open and running, by the rule the terminal's tab spinner uses. Each row shows the session's short title, its longer description beneath it, and the lines the session added, changed, and removed. A working row adds one line that says what the session is doing now in words of intent, never in raw shell text. A row whose session waits on a question shows that question instead.
+The session header and rows show the full session title once, shortened only to fit. They show closed, open and idle, or open and running by the terminal tab spinner rule. The row shows the lines added, changed and removed. A working row adds one line of intent, never raw shell text. A question replaces that line while it waits for an answer. Resting rows reserve no activity line but keep room for swipe controls.
 
 ## PI-REMOTE-041: Session row controls include a preview
 

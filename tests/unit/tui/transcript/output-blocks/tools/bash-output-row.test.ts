@@ -527,10 +527,12 @@ describe("bash output rows", () => {
       await result.mockMouse.click(4, 1)
       await result.renderOnce()
       await result.renderOnce()
-      await result.mockMouse.drag(6, 2, 20, 2)
+      const commandRow = result.captureCharFrame().split("\n").findIndex(line => line.includes("bun run test"))
+      expect(commandRow).toBeGreaterThan(0)
+      await result.mockMouse.drag(6, commandRow, 20, commandRow)
       expect(result.renderer.getSelection()?.getSelectedText() ?? "").toBe("")
 
-      await result.mockMouse.drag(0, 0, 24, 2)
+      await result.mockMouse.drag(0, commandRow - 1, 24, commandRow)
       const selected = result.renderer.getSelection()?.getSelectedText() ?? ""
       expect(selected).toContain("bun run test")
     } finally {

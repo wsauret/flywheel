@@ -418,6 +418,7 @@ async function readSymbol(
         .map((c) => `  ${c.name} (${c.kind}): lines ${c.startLine}-${c.endLine}`)
         .join("\n");
       return {
+        details: { displayContent: listing },
         content: `Ambiguous symbol "${symbolQuery}". Multiple matches:\n${listing}\nUse dot notation (e.g. "ClassName.methodName") or a more specific name.`,
         outcome: "error",
       };
@@ -435,6 +436,7 @@ async function readSymbol(
 /** The refusal of a binary file, which names the shell only for an agent that holds it. */
 function binaryFileRefusal(filePath: string, has: CapabilityCheck | undefined): ToolResult {
   return {
+    details: { displayContent: "" },
     content: `Cannot read '${filePath}': file appears to be binary. ${has?.("bash") === false ? "Its bytes cannot be shown as text." : "Use the bash tool to inspect binary files."}`,
     outcome: "error",
   };
@@ -708,7 +710,7 @@ function createReadDefinition(options?: ReadDefinitionOptions): RuntimeTool {
         // The model's own tool outcome, which its durable tool result holds.
         log.debug("failed to read file", { path: rawPath, error: msg, outcome: "error" });
         const hint = errnoCode(err) === "ENOENT" ? await missingPathHint(context, resolvedPath, "any") : "";
-        return { content: `Failed to read '${rawPath}': ${msg}. Common causes: file does not exist, permission denied (the user may need to grant access), or the path points at a directory. ${context.capabilities?.("list") === false ? "Check" : "Use list to diagnose"} path spelling or directory structure, then read a specific file. Do not retry blindly; diagnose first.${hint}`, outcome: "error" };
+        return { details: { displayContent: hint.trim() }, content: `Failed to read '${rawPath}': ${msg}. Common causes: file does not exist, permission denied (the user may need to grant access), or the path points at a directory. ${context.capabilities?.("list") === false ? "Check" : "Use list to diagnose"} path spelling or directory structure, then read a specific file. Do not retry blindly; diagnose first.${hint}`, outcome: "error" };
       }
     },
   };

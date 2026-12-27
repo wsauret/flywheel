@@ -14,7 +14,7 @@ import type { ComposerBorderUpdate } from "../../../../../../src/tui/components/
 export const primary: KeyHintSpec[] = [{ key: "esc", label: "cancel" }]
 const sessionsHint: KeyHintSpec = { key: "ctrl+s", label: "sessions" }
 const newHint: KeyHintSpec = { key: "ctrl+n", label: "new" }
-const closeHint: KeyHintSpec = { key: "ctrl+w", label: "close tab" }
+const closeHint: KeyHintSpec = { key: "ctrl+w", label: "close tab", shortLabel: "close" }
 const switchHint: KeyHintSpec = { key: "tab", label: "switch" }
 export const resolvedTheme = resolveTheme(flywheelTheme, "dark")
 
@@ -25,7 +25,6 @@ export const baseInput = {
   primaryHints: primary,
   showGlobalHints: true,
   activeSessionCount: 3,
-  sessionCount: 5,
   sessionsHint,
   resumeHint: undefined,
   newHint,
@@ -65,7 +64,6 @@ export function spanColor(frame: CapturedFrame, text: string): RGBA | undefined 
 export async function renderStatusFrame(input: {
   theme: TuiTheme
   status: SpinnerStatus | null
-  idle: boolean
   maxWidth: number
 }) {
   const [{ ComposerFrame }, { createPromptBorderChunks }, { TickPoolProvider }] = await Promise.all([
@@ -80,7 +78,6 @@ export async function renderStatusFrame(input: {
       layout: () => ({ modelLabel: undefined, update: undefined, hints: [], sessionsClickHint: null }),
       lineWidth: () => width,
       status: () => input.status,
-      idle: () => input.idle,
     })
     return createComponent(ComposerFrame, {
       theme: input.theme,
@@ -142,7 +139,6 @@ export async function renderPromptLabelsFrame(input: {
       }),
       lineWidth: () => width,
       status: () => input.status ?? null,
-      idle: () => false,
     })
     return createComponent(ComposerFrame, {
       theme: input.theme,

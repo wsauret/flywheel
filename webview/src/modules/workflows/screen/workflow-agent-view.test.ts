@@ -138,7 +138,7 @@ test("the agent view's band names the way back and the whole workflow's progress
 
 test("a chat-launched agent names its chat and run and drops only operations when the agent line narrows", () => {
   const mounted = fixture.mountAgentView({ ...VIEW, name: "Run follow workflow" }, "json", [], {
-    origin: "chat", runTitle: "Run Workflow with Supplied Inputs", chat: { title: "Run Workflow", subtitle: "Launch Workflow with One Input" },
+    origin: "chat", runTitle: "Run Workflow with Supplied Inputs", chat: { shortTitle: "Run Workflow", title: "Launch Workflow with One Input" },
   })
   try {
     mounted.setLive([{ attemptId: "json", sessionId: "member-json", operations: 3, duration: 0, revision: 0 }])
@@ -158,7 +158,7 @@ test("a chat-launched agent names its chat and run and drops only operations whe
     assert.ok(mounted.elements().includes(state))
     assert.ok(mounted.elements().includes(name))
     assert.ok(!mounted.elements().includes(operations))
-    assert.match(mounted.band() ?? "", /^‹ Run Workflow\u2699\uFE0E Run follow workflowworkflow/)
+    assert.match(mounted.band() ?? "", /^‹ Launch Workflow with One Input\u2699\uFE0E Run follow workflowworkflow/)
   } finally {
     mounted.dispose()
   }

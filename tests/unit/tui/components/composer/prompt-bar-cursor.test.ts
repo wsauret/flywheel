@@ -17,10 +17,10 @@ describe("prompt bar cursor", () => {
       const row = () => prompt.captureCharFrame().split("\n")[cursor.y - 1]!
       expect(cursor).toMatchObject({ visible: true, style: "block", blinking: true })
       expect(row().slice(0, cursor.x - 1)).toBe("│  > ")
-      expect(row().slice(cursor.x - 1)).toStartWith("  Send a message (ctrl+n for a new session)")
+      expect(row().slice(cursor.x - 1)).toMatch(/^  Send a message +│ *$/)
       setAgentState("active")
       await prompt.renderOnce()
-      expect(row().slice(cursor.x - 1)).toStartWith("  Send a message to the running turn · esc to interrupt")
+      expect(row().slice(cursor.x - 1)).toStartWith("  Send a message, or press esc to interrupt")
       await prompt.mockInput.pasteBracketedText("see /set")
       await prompt.renderOnce()
       expect(row().slice(cursor.x - 1)).toStartWith("see /settings")

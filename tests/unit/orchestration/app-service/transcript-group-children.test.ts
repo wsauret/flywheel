@@ -380,7 +380,7 @@ describe("historical nested children", () => {
   const canonicalDisplayContent = `display-${"y".repeat(300)}-tail\u001b[31m`
   const cases = [
     { id: "success", outcome: "ok" as const, content: longContent, displayContent: canonicalDisplayContent },
-    { id: "error", outcome: "error" as const, content: "Error: Failed to read 'missing.ts': ENOENT: no such file, open 'missing.ts'" },
+    { id: "error", outcome: "error" as const, displayContent: "Did you mean missing.tsx?", content: "Error: Failed to read 'missing.ts': ENOENT: no such file, open 'missing.ts'" },
     { id: "blocked", outcome: "blocked" as const, content: "Waiting for approval\nMore detail" },
     { id: "interrupted", outcome: "interrupted" as const, content: "Tool was interrupted" },
   ]
@@ -405,7 +405,7 @@ describe("historical nested children", () => {
           content: [{ type: "text", text: item.content }],
           outcome: item.outcome,
           is_error: item.outcome !== "ok",
-          ...("displayContent" in item ? { details: { displayContent: { text: item.displayContent, startLine: 7 } } } : {}),
+          ...("displayContent" in item ? { details: { displayContent: item.outcome === "ok" ? { text: item.displayContent, startLine: 7 } : item.displayContent } } : {}),
           ...(item.outcome === "interrupted" ? { interrupted: true } : {}),
           parent_tool_use_id: PARENT_TOOL_USE_ID,
         }),
@@ -527,6 +527,7 @@ describe("historical nested children", () => {
     expect(liveRows[0]?.action).toBe("file_read")
     expect(historical[0]?.action).toBe(liveRows[0]?.action)
     expect(historical[0]?.content).toBe(canonicalDisplayContent.replace("\u001b[31m", ""))
+    expect(historical[1]?.content).toBe("Did you mean missing.tsx?")
     expect(historical[4]).toMatchObject({ status: "completed", content: "legacy preview\n[Historical result content truncated]" })
   })
 })

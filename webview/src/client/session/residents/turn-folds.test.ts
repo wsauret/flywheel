@@ -29,7 +29,7 @@ test("a running turn gains a fold at settlement and restores its progress when o
   assert.deepEqual(opened, settled)
   const fold = folded.rows[1]
   assert.ok(fold?.kind === "turnFold")
-  assert.equal(turnFoldSummary(fold).label, "Worked 6m 12s · ran 1 command")
+  assert.equal(turnFoldSummary({ ...fold, timestamp: Date.now() }), "Worked 6m 12s, ran a command")
   assert.equal(rowIndex(opened.rows, [person, narration, command, answer], 40, fold.id), 41)
 
   const later = viewOf([person, narration, command, answer, { ...review, timestamp: 374000 }, { ...report, timestamp: 375000 }])
@@ -57,7 +57,7 @@ test("returned input stays after a closed fold and appears once when opened, and
   assert.ok(!fold.rows.includes(returned))
   assert.equal(rowHolding(fold.rows, "system:watch:bash-bg-1:42"), "toolGroup:system:watch:bash-bg-1:42")
   assert.ok(fold.rows.includes(ordinary))
-  assert.equal(turnFoldSummary(fold).label, "Worked 6m 12s · ran 1 command, used 1 tool")
+  assert.equal(turnFoldSummary({ ...fold, timestamp: Date.now() }), "Worked 6m 12s, ran a command, used 1 tool")
   assert.deepEqual(turnCalls(fold).map(call => call.id), [command.id, review.id])
   const opened = foldWebTurns(view, true, () => true)
   assert.deepEqual(opened.rows.filter(row => row.kind !== "turnFold"), view.rows)
@@ -90,7 +90,7 @@ test("the line counts parent commands, tools and delegated runs but no files; sa
   assert.deepEqual(folded.rows.map(row => row.kind === "agentGroup" ? row.containerKind : row.kind), ["userMessage", "turnFold", "workflow", "text"])
   const fold = folded.rows[1]
   assert.ok(fold?.kind === "turnFold")
-  assert.equal(turnFoldSummary(fold).label, "Worked 6m 12s · ran 1 command, used 2 tools, 1 subagent")
+  assert.equal(turnFoldSummary({ ...fold, timestamp: Date.now() }), "Worked 6m 12s, ran a command, used 2 tools, 1 subagent")
   const opened = foldWebTurns(view, true, () => true)
   assert.equal(opened.rows.filter(row => row.kind === "agentGroup" && row.containerKind === "workflow").length, 1, "an open fold shows the card once, in its place")
   // A turn whose only work launched a workflow has nothing else to fold.

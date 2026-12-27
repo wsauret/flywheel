@@ -37,8 +37,9 @@ export function sessionViewerBodyHeight(terminalHeight: number): number {
   return Math.max(1, terminalHeight - MODAL_FRAME_CHROME_ROWS - TERMINAL_VERTICAL_MARGIN_ROWS)
 }
 
+/** Cover both edges of the parent prompt under the transparent backdrop. */
 export function sessionViewerWidth(terminalWidth: number): number {
-  return Math.max(34, terminalWidth - 2)
+  return Math.max(34, terminalWidth)
 }
 
 /** The columns that the back control of `label` takes on the title row: the

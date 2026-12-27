@@ -153,7 +153,7 @@ export function ChildSessionBody(props: ChildSessionBodyProps) {
   }
   const border = createPromptBorderChunks({
     theme, layout: () => ({ modelLabel: modelReading(), hints: [], update: undefined, sessionsClickHint: null }),
-    lineWidth: () => props.width, status: () => props.active() ? spinnerStatus() : null, idle: () => surface.agentState() === "idle",
+    lineWidth: () => props.width, status: () => props.active() ? spinnerStatus() : null,
   })
   return <box flexDirection="column" width={props.width} height={props.height} gap={1}>
     {props.header}

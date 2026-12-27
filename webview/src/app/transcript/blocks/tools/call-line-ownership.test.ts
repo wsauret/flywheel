@@ -127,10 +127,24 @@ test("a call that fails changes only the text of its line, closed or open", () =
 
 test("a closed line of reads states how many failed above each reason", () => {
   const read = (id: string) => query(0, { id, name: "read", action: "file_read", presentation: { name: "Read", detail: `${id}.ts` } })
-  const mounted = mountToolGroup([read("a"), failed(read("b")), read("c")])
+  const mounted = mountToolGroup([read("a"), { ...read("b"), status: "error", errorMessage: "No such file or directory", presentation: { name: "Read", detail: "src/b.ts" },
+    content: "" }, read("c")])
   try {
     assert.deepEqual(childButtons(mounted).map(node => node.textContent), ["▸Reada.ts, b.ts, c.ts(1 failed)"])
-    assert.match(mounted.text(), /b\.ts: No such table/)
+    assert.match(mounted.text(), /b\.ts: No such file or directory/)
+    toggleChild(mounted)
+    assert.match(mounted.text(), /src\/b\.ts/)
+    assert.equal(mounted.text().match(/No such file or directory/g)?.length, 1)
+  } finally { mounted.dispose() }
+})
+
+test("a single missing read states its path and failure once", () => {
+  const read = query(0, { name: "read", action: "file_read", presentation: { name: "Read", detail: "src/invoices.ts" }, content: "" })
+  const mounted = mountToolGroup([{ ...read, status: "error", errorMessage: "No such file" }])
+  try {
+    assert.match(mounted.text(), /src\/invoices\.ts/)
+    assert.equal(mounted.text().match(/invoices\.ts/g)?.length, 1)
+    assert.equal(mounted.text().match(/No such file/g)?.length, 1)
   } finally { mounted.dispose() }
 })
 

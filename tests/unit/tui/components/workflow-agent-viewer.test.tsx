@@ -221,7 +221,7 @@ describe("workflow agent viewer", () => {
     setStatus({ ...status(), waitingOnBackgroundWork: false, replyWaits: [], connectionState: "reconnecting" })
     await shown.render.flush()
     expect(shown.frame()).not.toContain("Reconnecting")
-    assertStatus("Idle")
+    expect(shown.frame()).not.toMatch(/Idle|◌|Waiting on parent/)
   })
   it("draws the workflow band above a rule, then one agent line with the phase and the agent's own name, and drops the word workflow, then the chits, before it cuts any text", async () => {
     // One run and one mounted viewer serve every width: the viewer resizes
@@ -255,10 +255,10 @@ describe("workflow agent viewer", () => {
     // the name is cut only once nothing is left to drop. The count, the way
     // back, the close affordance, the agent, its state, and its control
     // stay.
-    for (const width of [99, 98, 89, 88, 79, 78, 74, 73]) {
+    for (const width of [97, 96, 87, 86, 77, 76, 72, 71]) {
       const all = await rows(width)
       const band = all[2] ?? ""
-      expect({ width, word: band.includes("workflow"), chits: band.includes("▰"), long: band.includes("done"), cut: band.includes("…") }).toEqual({ width, word: width >= 99, chits: width >= 89, long: width >= 79, cut: width < 74 })
+      expect({ width, word: band.includes("workflow"), chits: band.includes("▰"), long: band.includes("done"), cut: band.includes("…") }).toEqual({ width, word: width >= 97, chits: width >= 87, long: width >= 77, cut: width < 72 })
       expect(band).toMatch(/^‹ \S.* {2}\S.* {2}2\/8( done)? · 1 running · 1 failed {2}x$/)
       expect(all[3]).toMatch(/^─+$/)
       expect(all[4]).toMatch(/^implement › b +running {3}Interrupt$/)
@@ -272,7 +272,7 @@ describe("workflow agent viewer", () => {
     // A band of two lines whose first line cuts a name keeps only the close
     // affordance's two columns, so no column stands empty beside a cut.
     const longRun = { ...run, name: "Launch fanout UI workflow with supplied files" }
-    const long = await renderAgent({ target: { agentNodeId: stage(2, 1) } }, () => longRun, { width: 60 })
+    const long = await renderAgent({ target: { agentNodeId: stage(2, 1) } }, () => longRun, { width: 58 })
     const first = long.frame().split("\n").map((row) => row.replace(/^[│\s]+|[│\s]+$/g, ""))[2] ?? ""
     expect(first).toMatch(/^‹ Fanout-fail {2}⚙ Launch fanout UI workflow with…  x$/)
   })

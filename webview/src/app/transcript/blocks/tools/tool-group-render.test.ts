@@ -37,18 +37,18 @@ describe("tool groups", () => {
       ? { id, name: "bash", action: "shell_exec", presentation: { name: "Bash", detail: `${id} --flag` }, status: "completed", fileChangeKind: undefined }
       : { id, name: "bash", action: "shell_exec", presentation: { name: "Bash", detail: `${id} --flag` }, status, fileChangeKind: undefined })
 
-  test("Handoff keeps its own row and shows the wrapping summary outside the closed group", () => {
+  test("Handoff keeps its own row and shows the wrapping summary after a settled command", () => {
     const before = bash("check")
     const handoff = tool({ id: "report", name: "handoff", action: "handoff_write", status: "streaming", fileChangeKind: undefined,
       presentation: { name: "Handoff", detail: "" }, content: undefined })
     const mounted = mountToolGroup([before, handoff])
     try {
-      const header = mounted.elements().find(node => node.properties.class === "tool-title")?.closest(".disclosure")
+      const header = mounted.elements().find(node => node.properties.class === "tool-title" && node.textContent === "Handoff")?.closest(".disclosure")
       assert.ok(header)
       const summary = "The results in checks/result.txt show that three checks passed."
       mounted.publish({ blocks: [before, { ...handoff, status: "completed", presentation: { name: "Handoff", detail: summary }, content: JSON.stringify({ summary }) }] })
-      assert.equal(mounted.groupOpen(), false)
-      assert.equal(mounted.details()[0]?.closest(".disclosure"), header)
+      assert.equal(mounted.groupOpen(), undefined)
+      assert.equal(mounted.details().at(-1)?.closest(".disclosure"), header)
       assert.equal(header.properties["aria-expanded"], false)
       assert.ok(mounted.text().includes(`Handoff${summary}`))
       assert.partialDeepStrictEqual(header.closest(".tool")?.properties.classList, { handoff: true })
@@ -115,6 +115,9 @@ describe("tool groups", () => {
         assert.ok(unrelated.text().includes("Updated skill: `other`."))
       } finally { unrelated.dispose() }
       const children = [bash("before"), notice, bash("after")]
+      const skill = renderGroup([notice], { mutationEvidence: fixture.reader })
+      assert.doesNotMatch(skill, /tool-group-head/)
+      assert.match(skill, /Update Skill.*file-diff/s)
       const singleton = renderGroup([{ ...bash("one"), exitCode: 3 }, notice], { reopened: true, collapsed: true })
       assert.match(textOf(singleton), /Ran a command, used 1 tool \(1 failed\)/)
       assert.match(textOf(singleton), /Bashone --flag.*exit 3.*Update Skill/)
@@ -195,22 +198,26 @@ describe("tool groups", () => {
   test("two or more calls collapse under a counting header", () => {
     const html = renderGroup([bash("one"), bash("two"), tool({ id: "r", name: "read", action: "file_read", presentation: { name: "Read", detail: "a.ts" }, status: "completed", fileChangeKind: undefined })])
     assert.match(html, /tool-group-head/)
-    assert.match(html, />Ran 2 commands, used 1 tool</)
+    assert.match(html, />2 commands, 1 read</)
     assert.match(html, /aria-expanded="false"/)
-    assert.doesNotMatch(html, /one --flag/)
-    assert.match(html, /<svg[^>]*class="icon"/)
-    assert.equal((html.match(/<svg/g) ?? []).length, 1)
-    assert.match(html, /d="M3 4l4 4-4 4M9 12h4"/)
-    const read = tool({ id: "r", name: "read", action: "file_read", fileChangeKind: undefined })
-    assert.match(renderGroup([bash("one"), read]), /d="M3 4l4 4-4 4M9 12h4"/)
-    assert.match(renderGroup([bash("one"), read, { ...read, id: "r2" }]), /d="M3 4.5h10M3 8h10M3 11.5h10"/)
+    assert.doesNotMatch(html, /one --flag|<svg/)
+  })
+
+  test("a lone finished background command shows its own duration even at the tail", () => {
+    const command = { ...bash("build"), background: true, timestamp: 1000, endedAt: 4000 }
+    for (const end of [undefined, 9000]) {
+      const html = renderGroup([command], end ? { end } : {})
+      assert.match(textOf(html), / · 3s/)
+      assert.equal(html.match(/<time/g)?.length, 1)
+    }
   })
 
   test("the complete outcome tally stays separate from the heading even during live work", () => {
     const html = renderGroup([{ ...bash("one"), status: "error", errorMessage: "Failed" }, bash("two")])
     assert.match(html, /class="tool-group-outcome">\(1 failed\)<\/span>/)
     const live = renderGroup([{ ...bash("one"), exitCode: 1 }, { ...bash("two"), status: "interrupted" }, bash("three", "pending")])
-    assert.match(live, /class="tool-group-outcome">\(1 failed, 1 interrupted\)<\/span>/)
+    assert.match(live, /marker-dot live/)
+    assert.match(textOf(live), /3 commands \(1 failed\) \(1 interrupted\)/)
     assert.equal(textOf(html.slice(html.indexOf("<button"), html.indexOf("</button>"))), "▸Ran 2 commands (1 failed)")
   })
 
@@ -285,11 +292,12 @@ describe("tool groups", () => {
 test("running stretches show every call, then hide all children once settled", () => {
   const calls = separate(Array.from({ length: 6 }, (_, i) => tool({
     id: `call-${i}`, name: "bash", action: "shell_exec", fileChangeKind: undefined,
-    presentation: { name: "Bash", detail: `unique-call-${i}` }, timestamp: 1000 + i * 1000,
+    presentation: { name: "Bash", detail: `unique-call-${i}` }, timestamp: i === 0 ? 7000 : i * 1000,
     status: i === 5 ? "pending" : "completed",
   })))
   const live = renderGroup(calls, { now: 8000 })
   assert.match(live, /marker-dot live/)
+  assert.match(live, /row-meta live-time/)
   assert.match(live, /tool-group-head[^>]*aria-expanded="true"/)
   assert.doesNotMatch(live, /Show all|Show preview/)
   for (let i = 0; i < calls.length; i++) assert.ok(live.includes(`unique-call-${i}`))
@@ -304,6 +312,10 @@ test("running stretches show every call, then hide all children once settled", (
   assert.doesNotMatch(settled, /unique-call-/)
   assert.equal((settled.match(/<time/g) ?? []).length, 1)
   const open = renderGroup(settledCalls, { end: 9000, reopened: true })
+  assert.doesNotMatch(settled, /live-time/)
+  assert.match(open, /row-meta live-time/)
+  assert.match(textOf(open), / · 8s/)
+  assert.doesNotMatch(renderGroup(settledCalls.slice(0, 1)), /live-time/)
   assert.match(open, /unique-call-5/)
   assert.ok(open.includes("unique-call-0"))
   assert.equal((open.match(/<time/g) ?? []).length, 7)
@@ -320,7 +332,7 @@ test("live groups fold consecutive calls of one tool and count every call", () =
     id, name: "read", action: "file_read", presentation: { name: "Read", detail: id }, fileChangeKind: undefined,
   }))
   const live = renderGroup([...batch, ...reads])
-  assert.match(textOf(live), /Used 7 tools.*Listfolder-a\+3 more.*Readx\.ts, y\.ts, z\.ts/)
+  assert.match(textOf(live), /3 reads, 4 listings.*Listfolder-a\+3 more.*Readx\.ts, y\.ts, z\.ts/)
   assert.equal(textOf(live).match(/Read/g)?.length, 1)
   assert.doesNotMatch(live, /Show individual reads|Show compact reads/)
 })

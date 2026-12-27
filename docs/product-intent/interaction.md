@@ -160,11 +160,11 @@ Every client shows the same messages, calls, results, subagents, and selected th
 
 ## PI-INTERACTION-157: Tool calls gather under headings
 
-On every client, consecutive reads, listings, searches, agent shell commands, benchmarks, bookkeeping calls and compact session messages gather under one counting heading. A group of one keeps its heading: Ran a command or Used 1 tool. An Edit, Write or Handoff that runs or succeeds appears as a standalone tool row. Handoff shows the first nonempty line of its summary when present. Conversation messages, visible thoughts, questions, agent cards and standalone rows separate groups. Each row inside an open group names its tool. The terminal heading shows no duration.
+On every client, consecutive reads, listings, searches, agent shell commands, benchmarks, bookkeeping calls and compact session messages share a heading. It names actions. The spinner shows activity, without a running count. Narrow headings omit failure counts when needed to fit one line. Expanded groups show the earliest call’s start time. Terminal headings omit duration. Each row names its tool. One settled call opens directly without a heading. Running or successful edits, writes and handoffs stand alone. Handoff shows its first nonempty summary line. Conversation messages, visible thoughts, questions, agent cards and standalone rows separate groups.
 
 ## PI-INTERACTION-224: A failed call joins its tool group
 
-On every client, a call that fails without changing a file or starting a child joins the tool group around it, and the heading counts it as failed. This covers edits, writes, handoffs, questions, and subagent or workflow launches. Each of these failures has its own row, which names the tool, its subject and the reason. In the terminal, the closed row of a refused launch takes one line, and opening it shows the whole reason.
+On every client, a call that fails without changing a file or starting a child joins the tool group around it, and the heading counts it as failed when space permits. This covers edits, writes, handoffs, questions, and subagent or workflow launches. Each of these failures has its own row, which names the tool, its subject and the reason. In the terminal, the closed row of a refused launch takes one line, and opening it shows the whole reason.
 
 ## PI-INTERACTION-238: A search that finds nothing is not a failure
 
@@ -172,7 +172,7 @@ On every client, a tool group does not count a search command as failed when it 
 
 ## PI-INTERACTION-200: Tool groups collapse from their heading
 
-On every client, a group's heading opens or closes the group. A group starts open while it can grow or has work running. It collapses when finished unless the person opened it or opened a call in it. A group that the person opened or closed stays that way. Closed groups keep their live marker during work. Nested controls act independently. Searches and jumps reveal the target call. Closing the group closes its calls.
+On every client, a group's heading opens or closes the group while it can grow or contains several calls. A group starts open while it can grow or has work running. It collapses when finished unless the person opened it or opened a call in it. A group that the person opened or closed stays that way. Closed groups keep their live marker during work. Nested controls act independently. Searches and jumps reveal the target call. Closing the group closes its calls.
 
 ## PI-INTERACTION-254: Repeated calls share one line
 
@@ -184,7 +184,7 @@ In a terminal tool group, single-line rows sit directly under each other. Openin
 
 ## PI-INTERACTION-202: Skill changes appear as tool calls
 
-On every client, a review that creates or updates skills appears in time order as one Skill tool call. It joins the current tool group or starts one. The heading counts it once. Opening the row shows the recorded skill file changes. Other review notices join an existing group without adding to its count, or stand alone when there is none.
+On every client, a review that creates or updates skills appears in time order as one Skill tool call. It joins the current tool group or starts one. A group heading counts it once. Opening the row shows the recorded skill file changes. Other review notices join an existing group without adding to its count, or stand alone when there is none.
 
 ## PI-INTERACTION-203: Every client keeps each watch on its original call
 
@@ -302,7 +302,7 @@ Notification toasts and the notification list stay consistent. Condition recover
 
 ## PI-INTERACTION-016: A new session's card names the commands that change it
 
-A blank session opens on a card that states the model, the project, the branch of the session's working directory when that directory is on one, and the profile when more than one exists. Each fact a command changes is followed by that command, the model or the settings command, in the same words on the terminal and web clients. On the web card, tapping a command opens the matching sheet.
+The terminal's welcome card shows the model with its command, the project and the current branch when there is one. The web card omits these facts because the header and prompt show them. Both clients show the profile with the profile command when more than one exists. On the web card, tapping a command opens the matching sheet.
 
 ## PI-INTERACTION-113: A session's card shows the backend's version and optional build
 
@@ -414,7 +414,7 @@ On every client, the copy command copies the source text of the last answer in t
 
 ## PI-INTERACTION-122: Transcript rows show when they started and how long they ran on the web client
 
-On the web client, every message, tool call, and group of calls shows the clock time it started, with the date when it started on an earlier day. A running row shows how long it has run, and a settled row shows how long it took, including background work. Where there is a pointer, a row's time appears at the row's right end while the pointer is over it and takes no line of its own. On a touch device, the leftward drag that reveals Copy controls also reveals the times of the rows on screen.
+The web client shows when each message, tool call and group started, including the date for earlier days. Rows show elapsed time while running and duration when settled, including background work. Expanded tool groups keep their start time visible. Otherwise the time appears on hover at the right without a separate line. On touch screens, the drag that reveals Copy also reveals the times.
 
 ## PI-INTERACTION-029: Words in any transcript can be found and opened
 
@@ -736,7 +736,7 @@ The desktop app pages through the system's notifications for every open project,
 
 ## PI-INTERACTION-053: A finished turn keeps its progress messages visible
 
-Every client keeps progress messages visible after the final answer by default. The terminal never folds turns. On the web client, a turn that finished without an error can fold to one line between the person's message and the answer. The line gives the start time, duration and counts of commands, tools and subagents. Finished workflow cards remain visible before the answer. Opening the line or finding a search hit inside it restores the other rows as they were.
+Every client keeps progress messages visible after the final answer by default. The terminal never folds turns. On the web client, a turn that finished without an error can fold to one line between the person's message and the answer. The open turn shows its duration and, for earlier days, its date. The folded line also summarizes the work, including subagents and failures. Finished workflow cards remain visible before the answer. Opening the line or finding a search hit inside it restores the other rows as they were.
 
 ## PI-INTERACTION-099: Long durations count hours
 

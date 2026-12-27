@@ -54,8 +54,9 @@ export function projectHistoricalExecuteChild(tool: ToolExecutionEntry, executio
     ...resultFields(meta, executionCwd),
   }
   if (tool.status === "validation_failed") return { ...base, status: "error", errorMessage: launderToolError(tool.validationReason ?? "Tool validation failed") }
-  // A file change keeps no result body, so its row reads the recorded text (PI-INTERACTION-224).
-  const reason = () => body.content ?? sanitizeExternalText(resultContent ?? tool.contentPreview ?? "Unknown error")
+  // The display body can contain just a path suggestion or the remaining failures.
+  // The recorded result owns the headline, as it does for a live call.
+  const reason = () => sanitizeExternalText(resultContent ?? tool.contentPreview ?? "Unknown error")
   switch (tool.resultOutcome) {
     case "ok": return settledOk(base, meta)
     case "error":

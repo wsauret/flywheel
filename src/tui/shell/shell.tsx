@@ -49,7 +49,6 @@ import { createShellState, ShellStateProvider, useShellState } from "../hooks/st
 import type { RuntimeConfigCache } from "../hooks/state/runtime/create-runtime-config-cache.js"
 import { useCopySelection } from "../components/use-copy-selection.js"
 import { useReleaseNotice } from "../hooks/welcome/use-release-notice.js"
-import { useTabsHint } from "../hooks/welcome/use-tabs-hint.js"
 import { createShellCommands, ShellComposer } from "./shell-composer.js"
 import { createShellComposer } from "./shell-composer-core.js"
 import { HEADER_MARGIN, ShellHeader } from "./shell-header.js"
@@ -135,7 +134,6 @@ function ShellLayout(props: FlywheelShellProps) {
   let outputCommandId = 0
   const dispatchOutputCommand = (type: OutputWindowCommandType) => setOutputCommand({ id: ++outputCommandId, type })
   const navigateToProcess = (entryId: string) => setOutputCommand({ id: ++outputCommandId, type: "block", entryId })
-  const tabsHint = useTabsHint(runtimeConfig, appService, services.showToast)
   const releaseNotice = () => signals.updateStatus()?.releaseNotice
   const releaseNoticeActions = useReleaseNotice(releaseNotice, runtimeConfig, appService, services.showToast)
   /* eslint-enable solid/reactivity */
@@ -184,11 +182,10 @@ function ShellLayout(props: FlywheelShellProps) {
     projectRoot: signals.projectRoot,
     userDataRoot,
     accountHome,
+    onOpenProfile: () => { void dispatchCommand.call("/profile") },
     profileName: () => { const profile = signals.auth()?.profile; return cardProfileName(profile && { displayName: profile.displayName, count: profile.availableProfiles.length }) },
     moduleRows: overlays.slots.introRows,
     fontTipDismissed: () => signals.display.fontTipDismissed,
-    tabsHintDismissed: tabsHint.dismissed,
-    onDismissTabsHint: () => { void tabsHint.dismiss() },
   }
   const confirmEnded = createConfirmEnded({ attach, health: signals.runtimeHealth, showToast: services.showToast })
   const commands = createShellCommands({ appService, composer, places, overlays, providerSetup: setup, dispatchOutputCommand, findBar, faultAction: confirmEnded })

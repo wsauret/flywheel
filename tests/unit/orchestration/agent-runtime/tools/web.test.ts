@@ -6,6 +6,9 @@ import { appendCredentialInstanceWithReceipt } from "../../../../../src/infra/pr
 import { captureProviderConnection } from "../../../../../src/infra/providers/auth/auth-context.js";
 import { CHATGPT_BACKEND_API_BASE } from "../../../../../src/infra/providers/auth/openai/openai-auth-types.js";
 import type { AuthContext } from "../../../../../src/infra/providers/auth/auth-context.js";
+import { resultDisplayText } from "../../../../../src/infra/substrate/output/projector/structured-event-tool-results.js";
+import { redactDeep } from "../../../../../src/infra/redact-secrets.js";
+import { boundCanonicalDetails } from "../../../../../src/orchestration/agent-runtime/loop/tool-calls/finalized-result-bounds.js";
 import { createWebTool } from "../../../../../src/orchestration/agent-runtime/tools/web.js";
 import { composeModuleRuntimes } from "../../../../../src/infra/definitions/modules/module-runtime.js";
 import { planToolExposure } from "../../../../../src/orchestration/agent-runtime/tools/dispatch/tool-exposure-planner.js";
@@ -14,7 +17,7 @@ import { admitEveryTool, testKernelToolDeps } from "../../../../helpers/request-
 import { composeFirstPartyModules } from "../../../../../src/orchestration/module-contract/module-composition.js";
 import type { ModuleId } from "../../../../../src/orchestration/module-contract/module-catalog.js";
 import type { RuntimeToolInput, DispatchedToolContext } from "../../../../../src/orchestration/agent-runtime/tools/types.js";
-import { WebSearchError, type WebSearchPort, type WebSearchProvider, type WebSearchResponse } from "../../../../../src/orchestration/agent-runtime/web-search/types.js";
+import { UNKNOWN_REFERENCE, WebSearchError, type WebSearchPort, type WebSearchProvider, type WebSearchResponse } from "../../../../../src/orchestration/agent-runtime/web-search/types.js";
 import { createChatGptWebSearch } from "../../../../../src/orchestration/agent-runtime/web-search/chatgpt.js";
 import { createWebSearch } from "../../../../../src/orchestration/agent-runtime/web-search/select.js";
 import { temporaryDirectories, testDirectories } from "../../../../helpers/directories.js";
@@ -95,6 +98,10 @@ describe("web tool execution", () => {
     const result = await tool.execute({ search_query: [{ q: "bun" }] }, context());
     expect(result.outcome).toBe("ok");
     expect(result.content).toContain("1. Bun [turn0search0]");
+    const display = resultDisplayText(result.details);
+    expect(display).toStartWith("Bun\nhttps://bun.com/\nA fast runtime\n\nhttps://r0/");
+    expect(display).toEndWith("https://r8/");
+    expect(display).not.toMatch(/turn0search0|ref_id|refine the query/);
     expect(result.content).toContain("https://bun.com/");
     expect(result.content).toContain("A fast runtime");
     expect(result.content).toContain("10. https://r8/");
@@ -113,6 +120,31 @@ describe("web operation outcomes", () => {
   const run = (response: WebSearchResponse) => createWebTool(capability({ run: async () => response }))
     .execute({ search_query: [{ q: search.q }], open: [{ ref_id: openRef.ref_id }] }, context());
 
+  it("keeps a failed reference's recovery instructions only in the model result beside search hits", async () => {
+    const result = await run({ results: [{ title: "Docs", url: "https://example.com/" }], outcomes: [
+      { operation: search }, { operation: openRef, failure: UNKNOWN_REFERENCE },
+    ] });
+    expect(result.content).toContain("Could not open search4");
+    expect(result.content).toContain("Use a ref_id");
+    const display = resultDisplayText(result.details);
+    expect(display).toContain("reference is not known");
+    expect(display).not.toMatch(/search4|ref_id/);
+  });
+
+  it("keeps the readable page and masks secrets before bounding a long mixed result", async () => {
+    const result = await run({ results: [{ title: "Docs", snippet: "Bearer\nsyntheticCredential1234" }], output: 'Guide "example"\n' + "a\n".repeat(20_000), outcomes: [
+      { operation: search }, { operation: openRef, failure: UNKNOWN_REFERENCE }, { operation: { kind: "open", ref_id: "https://example.com" } },
+    ] });
+    const details = boundCanonicalDetails(redactDeep(result.details));
+    expect(Buffer.byteLength(JSON.stringify(details))).toBeLessThanOrEqual(30_000);
+    expect(JSON.stringify(details)).not.toContain("syntheticCredential1234");
+    const display = resultDisplayText(details);
+    expect(display).toContain('Guide "example"');
+    expect(display).toContain("reference is not known");
+    expect(display).not.toMatch(/ref_id|search4/);
+    expect(display).toEndWith("[Output truncated]");
+  });
+
   it("keeps what worked, leads with each failed operation, and names the page of the first operation", async () => {
     const result = await run({ results: [], output: "Contents API text", outcomes: [
       { operation: openRef, title: "Contents API - Exa", url: "https://exa.ai/docs" }, missing,
@@ -125,19 +157,21 @@ describe("web operation outcomes", () => {
       "Could not follow link 3 in view5 to https://a.com/x: crawl timeout (408).",
     ];
     expect(result).toEqual({
-      outcome: "ok", details: { targetName: "Contents API - Exa" }, content: [...failures, "", "Contents API text"].join("\n"),
+      outcome: "ok", details: { targetName: "Contents API - Exa", displayContent: expect.stringContaining("Contents API text") }, content: [...failures, "", "Contents API text"].join("\n"),
       scriptValue: { results: [], output: "Contents API text", failures },
     });
   });
 
   it("fails only when every operation failed", async () => {
     expect(await run({ results: [], outcomes: [{ operation: search, failure: "Exa returned 500" }, missing] })).toEqual({
+      details: { displayContent: "Could not open https://example.com/missing: page not found (404)." },
       outcome: "error", content: 'Could not search for "exa contents": Exa returned 500.\nCould not open https://example.com/missing: page not found (404).',
     });
     // The row of a call that starts with a page names that page by its address when it has no title.
     expect(await run({ results: [], outcomes: [missing] })).toMatchObject({ outcome: "error", details: { targetName: "https://example.com/missing" } });
     // A search without hits worked, and the row of a call that starts with a search names no page.
     expect(await run({ results: [], outcomes: [{ operation: search }, missing] })).toEqual({
+      details: { displayContent: expect.stringContaining("No results for") },
       outcome: "ok", content: 'Could not open https://example.com/missing: page not found (404).\n\nNo results for "exa contents".',
       scriptValue: { results: [], output: undefined, failures: ["Could not open https://example.com/missing: page not found (404)."] },
     });
@@ -207,7 +241,7 @@ describe("web provider request capture", () => {
     });
 
     const result = await createWebTool(search).execute({ search_query: [{ q: "x" }] }, context());
-    expect(result).toEqual({ outcome: "error", content: "web search failed: exa request failed" });
+    expect(result).toEqual({ outcome: "error", content: "web search failed: exa request failed", details: { displayContent: "" } });
     expect(fallbackCalls).toBe(0);
   });
 });
@@ -348,6 +382,10 @@ describe("chatgpt web search boundary", () => {
     expect(result.content).toStartWith("Could not open https://stencil.so/terms: the page is not accessible.\n\nResults (open by ref_id or URL):\n\n1. Bun 1.5 | Bun Blog [turn1view0]");
     expect(result.content).not.toContain("2. Internal Error");
     expect(result.content).toContain("L46: Bun 1.5");
+    const display = resultDisplayText(result.details);
+    expect(display).toContain("L46: Bun 1.5");
+    expect(display).not.toMatch(/Internal Error|not accessible via|ref_id|turn1view/);
+    expect(display).toContain("the page is not accessible");
   });
 
   it("fails a call whose pages all failed, with the reason of each", async () => {
@@ -357,7 +395,7 @@ describe("chatgpt web search boundary", () => {
       output: [section("Internal Error ()", "turn5view0", snippet, `L0: ${snippet}`), missingSection("turn5view1", 'open({"ref_id":"turn0search3","lineno":null})')].join(separator),
     }));
     const result = await createWebTool(search).execute({ open: [{ ref_id: "turn9search9" }, { ref_id: "turn0search3" }] }, context());
-    expect(result).toEqual({ outcome: "error", content: [
+    expect(result).toEqual({ outcome: "error", details: { displayContent: "Could not open https://stencil.so/terms: the page is not accessible." }, content: [
       "Could not open turn9search9: the reference is not known in this session. Use a ref_id from earlier results, or a full URL.",
       "Could not open https://stencil.so/terms: the page is not accessible.",
     ].join("\n") });

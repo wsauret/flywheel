@@ -165,29 +165,31 @@ describe("view state sessions", () => {
 
 describe("view state session titles", () => {
   const titled = (titles: { readonly title: string; readonly shortTitle?: string }): SessionCatalogRow => ({ ...row("a"), ...titles })
-  test("leads with the short title and keeps the longer description under it", () => {
-    const [summary] = createViewProjection()(session({ sessions: [titled({ title: "Fix the session list on the phone", shortTitle: "Phone session list" })] })).sessions
-    assert.equal(summary?.title, "Phone session list")
+  test("the list and header use the full title and retain the tab title for search and editing", () => {
+    const frame = createViewProjection()(session({ sessionId: "a", sessions: [titled({ title: "Fix the session list on the phone", shortTitle: "Phone session list" })] }))
+    const [summary] = frame.sessions
+    assert.equal(summary?.title, "Fix the session list on the phone")
     assert.equal(summary?.shortTitle, "Phone session list")
-    assert.equal(summary?.subtitle, "Fix the session list on the phone")
+    assert.equal(frame.destinationName, "Fix the session list on the phone")
   })
   test("shows one line when the session has no short title or the two agree", () => {
     const project = createViewProjection()
     const absent = project(session({ sessions: [titled({ title: "Only title" })] })).sessions[0]
-    assert.equal(absent?.subtitle, undefined)
+    assert.equal(absent?.title, "Only title")
     assert.equal(absent?.shortTitle, undefined)
     const empty = project(session({ sessions: [titled({ title: "Only title", shortTitle: "" })] })).sessions[0]
     assert.equal(empty?.title, "Only title")
-    assert.equal(empty?.subtitle, undefined)
     assert.equal(empty?.shortTitle, undefined)
     const equal = project(session({ sessions: [titled({ title: "Same", shortTitle: "Same" })] })).sessions[0]
-    assert.equal(equal?.subtitle, undefined)
+    assert.equal(equal?.title, "Same")
     assert.equal(equal?.shortTitle, "Same")
     const long = project(session({ sessions: [titled({ title: "Original description" })] })).sessions[0]
-    assert.equal(long?.title, "Original descr")
-    assert.equal(long?.subtitle, "Original description")
+    assert.equal(long?.title, "Original description")
     const edited = project(session({ sessions: [titled({ title: "Edited description", shortTitle: "Original descr" })] })).sessions[0]
-    assert.equal(edited?.title, "Original descr")
+    assert.equal(edited?.title, "Edited description")
+    assert.equal(edited?.shortTitle, "Original descr")
+    const compact = project(session({ sessions: [titled({ title: "", shortTitle: "Phone" })] })).sessions[0]
+    assert.equal(compact?.title, "Phone")
   })
 })
 

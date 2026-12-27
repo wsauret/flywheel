@@ -9,6 +9,7 @@ import { INITIALIZING_DESCRIPTION } from "../../../../../../src/infra/substrate/
 import type { MutationEvidence } from "../../../../../../src/infra/substrate/file-mutations/mutation-evidence.js"
 import { reviewNoticeId } from "../../../../../../src/protocol/transcript/review-notice.js"
 import { stretchNoticeEntry } from "../../../../../../src/protocol/transcript/notice-rows.js"
+import { countStateRequests } from "../../../../../helpers/state-requests.js"
 
 type Status = FrontendToolEntry["status"]
 
@@ -107,6 +108,9 @@ describe("foldTranscript: stretches of tool work", () => {
       expect(model.rows[2]).toMatchObject({ id: `system:${change.id}`, memberBlockIndices: [2, 3] })
       expect(toolGroupSummaryParts([change]).heading).toBe("Used 1 tool")
       expect(toolGroupSummaryParts([stretchNoticeEntry(change)]).heading).toBe("Used 1 tool")
+      for (const member of [change, { ...stretchNoticeEntry(change), disclosureId: `system:${change.id}` }]) {
+        expect(toolGroupView([member])({ closed: true, tailCanGrow: false })).toMatchObject({ single: true, rows: [member], earliestCall: 2 })
+      }
     }
     expect(stretchNoticeEntry(manual).presentation).toEqual({ name: "Create Skill", detail: "x, y. Update Skill z. Saved 1 memory entry. Recommended 2 skill changes." })
     for (const message of [review.message, "The learning review could not finish. Run /learn to try again.", "The learning review finished. Recommended 1 skill change."]) {
@@ -174,7 +178,7 @@ describe("foldTranscript: stretches of tool work", () => {
       const [stretch] = model.rows
       if (stretch?.kind !== "toolStretch") throw new Error("expected a stretch")
       expect(stretch.memberBlockIndices).toEqual([0, 1, 2])
-      expect(toolGroupSummaryParts(stretch.members)).toMatchObject({ heading: "Ran a command, used 2 tools", failed: 1 })
+      expect(toolGroupSummaryParts(stretch.members)).toMatchObject({ heading: "1 command, 1 read, 1 tool", failed: 1 })
       expect(closesToolStretch(failure)).toBe(false)
       const alone = foldTranscript([failure], false).rows[0]
       expect(alone?.kind === "toolStretch" && toolGroupSummaryParts(alone.members)).toMatchObject({ heading: "Used 1 tool", failed: 1 })
@@ -442,11 +446,31 @@ it("keeps only explicit labeled dividers between work and narration", () => {
 })
 
 describe("toolGroupView", () => {
+  it("reads each process snapshot once across mounted groups", () => {
+    for (const size of [3, 30]) {
+      const groups = Array.from({ length: size }, (_, i) => toolGroupView([bash(`build-${i}`, i), read(`read-${i}`, i)]))
+      for (const id of ["build-0", "build-1"]) {
+        const source = countStateRequests({
+          foreground: () => [id],
+          background: () => Array.from({ length: size }, (_, i) => ({ id: `p-${i}`, toolUseId: `bg-${i}`, description: "Shell", startedAtMs: i })),
+        })
+        const processStatus = {
+          get activeForegroundBashToolCallIds() { return source.reader.foreground() },
+          get activeBackgroundCommands() { return source.reader.background() },
+        }
+        const running = groups.map(select => select({ closed: true, tailCanGrow: false, processStatus }).active)
+        expect(running.indexOf(true)).toBe(id === "build-0" ? 0 : 1)
+        expect(running.filter(Boolean)).toHaveLength(1)
+        expect(source.take()).toHaveLength(2)
+      }
+    }
+  })
+
   it("shows every call between calls without pulsing, and respects heading choices", () => {
     const members = [bash("old", 1), search("s", 2), read("a", 3), read("b", 4), read("c", 5), bash("b1", 6), bash("b2", 7)]
     const growing = { closed: false, tailCanGrow: true }
     const select = toolGroupView(members)
-    expect(select(growing)).toMatchObject({ open: true, active: false, rows: members, tally: { heading: "Ran 3 commands, used 4 tools" } })
+    expect(select(growing)).toMatchObject({ open: true, active: false, rows: members, tally: { heading: "3 commands, 3 reads, 1 search" } })
     expect(select({ ...growing, choice: false })).toMatchObject({ open: false, rows: [] })
     for (const finished of [{ ...growing, closed: true }, { ...growing, tailCanGrow: false }]) {
       expect(select(finished)).toMatchObject({ open: false, rows: [] })
@@ -461,9 +485,17 @@ describe("toolGroupView", () => {
     const running = [bash("build", 1)]
     const select = toolGroupView(running)
     expect(select({ ...closed, processStatus })).toMatchObject({ active: true, open: true, rows: running, tally: { commands: 1 } })
-    expect(select({ ...closed, processStatus, choice: false })).toMatchObject({ active: true, open: false, rows: [], tally: { commands: 1 } })
+    expect(select({ ...closed, processStatus, choice: false })).toMatchObject({ active: true, open: false, rows: [], tally: { commands: 1, heading: "1 command" } })
+    expect(toolGroupView([bash("build", 1, "pending"), bash("other", 2, "error")])({ ...closed, processStatus }).tally).toMatchObject({ heading: "2 commands", outcome: "(1 failed)", compactOutcome: "" })
+    expect(toolGroupView([tool("one", "memory", "ui_meta", 1, "pending")])(closed).tally.heading).toBe("1 tool")
+    for (const status of ["pending", "completed"] as const) {
+      const mixed = toolGroupView([bash("build", 1, "pending"), tool("one", "memory", "ui_meta", 2, status)])
+      expect(mixed(closed).tally).toMatchObject({ heading: "1 command, 1 tool", outcome: "" })
+    }
+    const stopped = toolGroupView([bash("one", 1, "error"), bash("two", 2, "interrupted")])
+    expect(stopped(closed).tally).toMatchObject({ outcome: "(1 failed, 1 interrupted)", compactOutcome: "(1 interrupted)" })
     const settled = toolGroupView(members)
-    expect(settled(closed)).toMatchObject({ active: false, open: false, rows: [], tally: { heading: "Ran a command", failed: 1 } })
+    expect(settled(closed)).toMatchObject({ active: false, single: true, rows: members, tally: { heading: "Ran a command", failed: 1 } })
     expect(settled({ ...closed, choice: true })).toMatchObject({ open: true, rows: members })
     expect(settled({ closed: false, tailCanGrow: true }).open).toBe(true)
     expect(toolGroupView([read("a", 1), read("b", 2)])(closed).open).toBe(false)

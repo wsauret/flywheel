@@ -1,8 +1,9 @@
 import type { FrontendMessageSender, FrontendOutputBlock, FrontendToolEntry } from "../../../runtime/app-service-types.js"
 import { blockIdentity } from "../../../transcript/block-identity.js"
 import type { StatusView } from "../../../session/status-protocol-types.js"
-import { toolGroupSummaryParts, toolRunCategoryFor } from "./tool-run-category.js"
-import { isStretchNotice, startsToolStretch, type StretchNotice } from "../../../transcript/notice-rows.js"
+import { toolGroupTally, toolRunCategoryFor } from "./tool-run-category.js"
+import { isSkillChangeEntry, isStretchNotice, isStretchNoticeEntry, startsToolStretch, type StretchNotice } from "../../../transcript/notice-rows.js"
+import { skillChangePresentation } from "../../../transcript/review-notice.js"
 import { isRefusedLaunch, refusedLaunchEntry } from "../../../transcript/refused-launch.js"
 
 type FrontendUserMessageBlock = Extract<FrontendOutputBlock, { kind: "userMessage" }>
@@ -23,20 +24,35 @@ export function toolActivity(
  *  and which of them wait for processor time. */
 export type ProcessStatus = Pick<StatusView, "activeBackgroundCommands" | "activeForegroundBashToolCallIds" | "processorHeldToolCallIds">
 
+type ProcessSnapshot = Pick<ProcessStatus, "activeBackgroundCommands" | "activeForegroundBashToolCallIds">
+
+// Both clients replace the status snapshot on publication. All rows reading
+// that snapshot share its index, which leaves with the snapshot.
+const processIndexes = new WeakMap<ProcessSnapshot, { held: Set<string>; managed: Set<string> }>()
+
+function processIndex(status: ProcessSnapshot) {
+  let index = processIndexes.get(status)
+  if (!index) {
+    const managed = new Set<string>()
+    for (const command of status.activeBackgroundCommands) managed.add(command.toolUseId)
+    index = { held: new Set(status.activeForegroundBashToolCallIds), managed }
+    processIndexes.set(status, index)
+  }
+  return index
+}
+
 /** Whether the foreground holds the command of one call or the background
  *  manages it, read from its session's live status. Every client asks here,
  *  so a row shows the same activity and control wherever it is open. It is a
  *  plain read: a caller in a reactive scope tracks the status, and a caller
  *  outside one, such as a pointer handler, leaves nothing behind. */
 export function toolProcess(
-  status: Pick<ProcessStatus, "activeBackgroundCommands" | "activeForegroundBashToolCallIds"> | undefined,
+  status: ProcessSnapshot | undefined,
   toolUseId: string | undefined,
 ) {
   if (status === undefined || toolUseId === undefined) return { held: false, managed: false }
-  return {
-    held: status.activeForegroundBashToolCallIds.includes(toolUseId),
-    managed: status.activeBackgroundCommands.some((command) => command.toolUseId === toolUseId),
-  }
+  const index = processIndex(status)
+  return { held: index.held.has(toolUseId), managed: index.managed.has(toolUseId) }
 }
 
 /** The note on the row of a command that waits for processor time. */
@@ -70,7 +86,7 @@ export type StretchMember = FrontendToolEntry | CommandMessage | StretchNotice
 interface GroupOptions {
   readonly closed: boolean
   readonly tailCanGrow: boolean
-  readonly processStatus?: Parameters<typeof toolProcess>[0]
+  readonly processStatus?: ProcessSnapshot | undefined
   readonly choice?: boolean | undefined
 }
 
@@ -78,24 +94,32 @@ interface GroupOptions {
  *  running member, as it is between two calls of a script that has not ended.
  *  An explicit choice overrides automatic disclosure while the group grows,
  *  runs or settles (PI-INTERACTION-200). */
-export function toolGroupView<Member extends StretchMember>(members: readonly Member[], working = false) {
-  const summary = toolGroupSummaryParts(members)
-  const outcomes: string[] = []
-  if (summary.failed) outcomes.push(`${summary.failed} failed`)
-  if (summary.interrupted) outcomes.push(`${summary.interrupted} interrupted`)
-  const tally = { ...summary, outcome: outcomes.length ? `(${outcomes.join(", ")})` : "" }
-  const ids = new Set<string>()
-  let running = working
+export function toolGroupView<Member extends StretchMember & { readonly disclosureId?: string }>(members: readonly Member[], working = false) {
+  const tally = toolGroupTally(members)
+  const settled: string[] = []
+  let pending = working
+  let earliestCall: number | undefined
   for (const member of members) {
+    if (member.kind === "userMessage") continue
+    if (member.kind === "system") {
+      if (!skillChangePresentation(member)) continue
+    } else if ((member.disclosureId !== undefined || isStretchNoticeEntry(member)) && !isSkillChangeEntry(member)) continue
+    if (earliestCall === undefined || member.timestamp < earliestCall) earliestCall = member.timestamp
     if (member.kind !== "tool") continue
-    ids.add(member.id)
-    running ||= member.status === "pending" || member.status === "streaming"
+    if (member.status === "pending" || member.status === "streaming") pending = true
+    else settled.push(member.id)
   }
+  const oneCall = members.length === 1 && earliestCall !== undefined
   return ({ closed, tailCanGrow, processStatus, choice }: GroupOptions) => {
-    const active = running || processStatus?.activeForegroundBashToolCallIds.some(id => ids.has(id)) === true
-      || processStatus?.activeBackgroundCommands.some(command => ids.has(command.toolUseId)) === true
-    const open = choice ?? (active || (!closed && tailCanGrow))
-    return { tally, active, open, rows: open ? members : [] } as const
+    let active = pending
+    if (!active && processStatus && settled.length) {
+      const { held, managed } = processIndex(processStatus)
+      active = (held.size > 0 || managed.size > 0) && settled.some(id => held.has(id) || managed.has(id))
+    }
+    const growing = active || (!closed && tailCanGrow)
+    const single = !growing && oneCall
+    const open = single || (choice ?? growing)
+    return { tally: tally(active), earliestCall, active, single, open, rows: open ? members : [] } as const
   }
 }
 

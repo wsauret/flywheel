@@ -59,7 +59,8 @@ it("measures only changed or newly mounted rows across publications and scrollin
       const report = index.reportMeasured.bind(index)
       index.reportMeasured = (blockIndex, rows) => { reports += 1; reportedIndices.push(blockIndex); report(blockIndex, rows) }
       const leaves = (row: Renderable): TextBufferRenderable[] => row instanceof TextBufferRenderable ? [row] : row.getChildren().flatMap(leaves)
-      const steps = 20
+      // Travel a full 32-row mount interval regardless of the initial tail offset.
+      const steps = 32
       let crossings = 0
       for (let step = 0; step < steps; step += 1) {
         const version = index.extentVersion()
@@ -93,7 +94,8 @@ it("measures only changed or newly mounted rows across publications and scrollin
   const many = await reportsPerStep(240)
   expect(many.reports).toBeLessThanOrEqual(few.reports)
   expect(many.reports).toBeLessThan(1)
-  expect(few.crossings + many.crossings).toBeGreaterThan(0)
+  expect(few.crossings).toBeGreaterThan(0)
+  expect(many.crossings).toBeGreaterThan(0)
 })
 
 it("keeps the followed tail rows mounted while older pages with folded and hidden blocks arrive", async () => {

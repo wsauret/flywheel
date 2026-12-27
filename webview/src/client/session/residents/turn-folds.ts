@@ -1,6 +1,7 @@
+import { formatClockParts } from "../../format/format-time.js"
 import { formatElapsed } from "../../../../../src/protocol/client/format.js"
 import { rowIdentity, type TranscriptView, type TranscriptViewRow, type TurnFold } from "./tool-runs.js"
-import { toolWorkCounts } from "../../../../../src/protocol/client/chat/transcript/tool-run-category.js"
+import { toolGroupSummaryParts } from "../../../../../src/protocol/client/chat/transcript/tool-run-category.js"
 import { isReturnedInputNotice } from "../../../../../src/protocol/transcript/composer-returns.js"
 import { isReviewNotice } from "../../../../../src/protocol/transcript/review-notice.js"
 
@@ -74,12 +75,15 @@ export function turnCalls(fold: Pick<TurnFold, "rows">) {
 }
 
 /** The folded work's single label, built from the same tally as tool headings. */
-export function turnFoldSummary(fold: Pick<TurnFold, "rows" | "duration">) {
-  const { commands, tools, failed } = toolWorkCounts(turnCalls(fold))
+export function turnFoldSummary(fold: TurnFold) {
+  const { date } = formatClockParts(fold.timestamp)
+  const duration = `Worked ${formatElapsed(fold.duration)}${date ? ` on ${date}` : ""}`
+  if (fold.open) return duration
+  const { heading, failed } = toolGroupSummaryParts(turnCalls(fold))
   const subagents = fold.rows.filter(row => row.kind === "agentGroup" && row.containerKind === "subagent").length
   const parts: string[] = []
-  if (commands) parts.push(`ran ${commands} command${commands === 1 ? "" : "s"}`)
-  if (tools) parts.push(`used ${tools} tool${tools === 1 ? "" : "s"}`)
+  if (heading) parts.push(heading.charAt(0).toLowerCase() + heading.slice(1))
   if (subagents) parts.push(`${subagents} subagent${subagents === 1 ? "" : "s"}`)
-  return { label: `Worked ${formatElapsed(fold.duration)}${parts.length ? ` · ${parts.join(", ")}` : ""}`, failed }
+  if (failed) parts.push(`${failed} failed`)
+  return [duration, ...parts].join(", ")
 }

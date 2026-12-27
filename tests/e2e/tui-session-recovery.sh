@@ -101,13 +101,13 @@ fi
 echo "EXIT-01: Ctrl+C ignored"
 send_keys C-c; sleep "$WAIT_SHORT"
 capture "EXIT-01a-ctrl-c-ignored.log"
-assert_contains_regex "EXIT-01a-ctrl-c-ignored.log" "Send a message|for a new session" "EXIT-01a-still-running" || true
+assert_contains_regex "EXIT-01a-ctrl-c-ignored.log" "Send a message" "EXIT-01a-still-running" || true
 
 # ── EXIT-02: /exit Command ──
 echo "EXIT-02: /exit"
 send_text "/exit"
 sleep "$WAIT_SHORT"
 capture "EXIT-02a-slash-exit.log"
-assert_not_contains_regex "EXIT-02a-slash-exit.log" "Send a message|for a new session" "EXIT-02a-no-tui" || true
+assert_not_contains_regex "EXIT-02a-slash-exit.log" "Send a message" "EXIT-02a-no-tui" || true
 
 finish_e2e

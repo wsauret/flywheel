@@ -138,10 +138,11 @@ function extractResultText(content: LlmToolOutputPart[] | undefined): string | u
   return lines.length > 0 ? lines.join("\n") : undefined;
 }
 
-/** Read and search supply display text separately from the model's numbered or budgeted result. */
+/** Reader text replaces the model result. An explicit empty string leaves just the error headline. */
 export function resultDisplayText(details: unknown): string | undefined {
   const display = asRecord(details)?.displayContent;
-  const text = typeof display === "string" ? display : asRecord(display)?.text;
+  if (typeof display === "string") return display;
+  const text = asRecord(display)?.text;
   return typeof text === "string" && text.trim().length > 0 ? text : undefined;
 }
 
@@ -293,7 +294,7 @@ export function resolveTrackedToolResult(
       resolveAgentResult(builder, tracked, outcome, rawContent, details, displayMeta);
       break;
     case "standalone":
-      resolveStandaloneResult(builder, tracked, toolUseId, outcome, rawContent, displayMeta, executionOutputTail, waiting, outcome === "ok" ? resultDisplayText(details) : undefined);
+      resolveStandaloneResult(builder, tracked, toolUseId, outcome, rawContent, displayMeta, executionOutputTail, waiting, outcome === "ok" || outcome === "error" ? resultDisplayText(details) : undefined);
       break;
   }
   const targetName = resultTargetName(details);
@@ -363,7 +364,7 @@ function resolveStandaloneResult(
     builder.patchTool(index, { invocationBody: undefined });
   }
   const { content } = body;
-  if (content !== undefined) builder.finalizeStandaloneTool(index, { content });
+  if (content !== undefined && outcome !== "error") builder.finalizeStandaloneTool(index, { content });
   if (outcome === "interrupted") {
     builder.interruptTool(index);
   } else if (outcome === "blocked") {
@@ -375,7 +376,12 @@ function resolveStandaloneResult(
     builder.pushUserMessage(text, Date.now(), false, true);
   } else if (outcome === "error" || outcome === "cancelled" || outcome === "stopped") {
     const rawText = extractErrorText(rawContent) ?? "Unknown error";
-    builder.errorTool(index, launderToolError(rawText), failureEvidence(displayMeta));
+    // A conversation result may already have set the row to error with the model text.
+    // Settle its reader body with the headline, including an explicit empty body.
+    builder.errorTool(index, launderToolError(rawText), {
+      ...failureEvidence(displayMeta),
+      ...(outcome === "error" && (content !== undefined || displayText !== undefined) ? { content } : {}),
+    });
   } else {
     const settled = verifiedCompletionMeta(contract, rawContent, displayMeta, content);
     if (waiting === undefined) builder.completeTool(index, settled);

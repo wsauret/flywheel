@@ -22,7 +22,6 @@ function lerpRgba(a: RGBA, b: RGBA, t: number): RGBA {
 interface PromptStatusChunksProps {
   theme: TuiTheme
   status: Accessor<SpinnerStatus | null>
-  idle: Accessor<boolean>
   maxWidth: Accessor<number>
 }
 
@@ -31,7 +30,6 @@ interface PromptBorderChunksDeps {
   layout: Accessor<ComposerBorderLayout>
   lineWidth: Accessor<number>
   status: Accessor<SpinnerStatus | null>
-  idle: Accessor<boolean>
 }
 
 export type ComposerControlAction = "update" | "model" | "sessions" | "new" | "close" | "switch" | StatusAction | "resume" | "run" | "chat"
@@ -65,15 +63,7 @@ function createPromptStatusDisplay(props: PromptStatusChunksProps) {
   const display = createMemo(() => {
     const maxWidth = props.maxWidth()
     if (maxWidth <= 0) return { chunks: [], controls: [] }
-    const status = props.status() ?? (props.idle()
-      ? {
-          verb: "Idle",
-          segments: [],
-          colorMode: "normal",
-          indicator: "circle",
-          intensity: 0,
-        } satisfies SpinnerStatus
-      : null)
+    const status = props.status()
     if (!status) return { chunks: [], controls: [] }
 
     let parts = statusLineParts(status)
@@ -142,7 +132,7 @@ function promptTopRightLabel(theme: TuiTheme, layout: ComposerBorderLayout) {
 }
 
 /** The clickable bottom-right hints, by the label each one shows. */
-const hintLabelActions = new Map<string, ComposerBorderControl["action"]>([["new", "new"], ["close tab", "close"], ["switch", "switch"], ["resume", "resume"], ["run", "run"], ["back", "chat"]])
+const hintLabelActions = new Map<string, ComposerBorderControl["action"]>([["new", "new"], ["close tab", "close"], ["close", "close"], ["switch", "switch"], ["resume", "resume"], ["run", "run"], ["back", "chat"]])
 
 function promptHintsDisplay(theme: TuiTheme, layout: ComposerBorderLayout) {
   if (layout.hints.length === 0) return { chunks: [], controls: [] }
@@ -173,7 +163,7 @@ export function createPromptBorderChunks(deps: PromptBorderChunksDeps) {
   const bottomRightLabelWidth = createMemo(() => bottomRightPlainText() ? bottomRightPlainText().length + 2 : 0)
   const statusMaxWidth = createMemo(() => Math.max(0, deps.lineWidth() - bottomRightLabelWidth() - 4))
   const topRightChunks = () => topRight().chunks
-  const bottomLeft = createPromptStatusDisplay({ theme: deps.theme, status: deps.status, idle: deps.idle, maxWidth: statusMaxWidth })
+  const bottomLeft = createPromptStatusDisplay({ theme: deps.theme, status: deps.status, maxWidth: statusMaxWidth })
   const bottomLeftChunks = () => bottomLeft().chunks
   const bottomRight = createMemo(() => promptHintsDisplay(deps.theme, deps.layout()))
   const bottomRightChunks = () => bottomRight().chunks

@@ -40,7 +40,7 @@ export function mountPreview(row: SessionRow, fromSheet = false) {
     const [shown, setShown] = createSignal(true)
     const [sheet, setSheet] = createSignal<Component>()
     const [origin, setOrigin] = createSignal(fromSheet)
-    const [sessions, setSessions] = createSignal(["front", row.id].map((id) => fakeSessionSummary({ id, title: id, subtitle: `About ${id}`, kind: "chat" })))
+    const [sessions, setSessions] = createSignal(["front", row.id].map((id) => fakeSessionSummary({ id, title: id, shortTitle: `Tab ${id}`, kind: "chat" })))
     const view = fakeViewState({
       sessionId: "front",
       settings: fakePanelSettings(),

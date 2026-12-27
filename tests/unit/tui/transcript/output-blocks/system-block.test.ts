@@ -117,7 +117,7 @@ describe("system block", () => {
     ]), 15)
     try {
       const lines = result.captureCharFrame().split("\n").map(line => line.slice(0, -1)) // Exclude the scrollbar.
-      const heading = lines.findIndex(line => line.includes("Used 2 tools ▸"))
+      const heading = lines.findIndex(line => line.includes("1 read, 1 search ▸"))
       expect(heading).toBeGreaterThanOrEqual(0)
       expect(lines[heading + 1]?.trim()).toBe("")
       expect(lines[heading + 2]).toContain("Sample text")

@@ -10,7 +10,7 @@ const call = (id: string, status: "streaming" | "completed"): FrontendToolEntry 
 const boundary: FrontendOutputBlock = { kind: "text", id: "boundary", timestamp: 2000, content: "Next step" }
 
 const childButtons = (mounted: ReturnType<typeof mountToolGroup>) =>
-  mounted.elements().filter(node => node.tag === "button" && node.parent?.properties.class === "tool-head" && node !== mounted.header() && node.properties["aria-expanded"] !== undefined)
+  mounted.elements().filter(node => node.tag === "button" && node.parent?.properties.class === "tool-head" && !String(node.properties.class).includes("tool-group-head") && node.properties["aria-expanded"] !== undefined)
 
 function toggleChild(mounted: ReturnType<typeof mountToolGroup>, index = 0) {
   const click = childButtons(mounted)[index]?.properties.onClick
@@ -165,7 +165,6 @@ test("a settled group keeps its open and closed choices as older calls arrive", 
   const mounted = mountToolGroup([second, boundary])
   try {
     mounted.publish({ startBlockIndex: 1, hasBefore: true })
-    mounted.toggle()
     toggleChild(mounted)
     const body = mounted.elements().find(node => node.properties.class === "tool-body")
     assert.ok(body)
@@ -175,7 +174,7 @@ test("a settled group keeps its open and closed choices as older calls arrive", 
     assert.ok(mounted.elements().includes(body))
     mounted.toggle()
     mounted.publish({ blocks: [second, boundary], startBlockIndex: 1, hasBefore: true })
-    assert.equal(mounted.groupOpen(), false, "collapsing the group also closes its child")
+    assert.equal(childButtons(mounted)[0]?.properties["aria-expanded"], false, "collapsing the group also closes its child")
     mounted.publish({ blocks: [first, second, boundary], startBlockIndex: 0, hasBefore: false })
     mounted.frame()
     assert.equal(mounted.groupOpen(), false)
@@ -219,8 +218,9 @@ test("the group of a running script stays live between its calls, and open after
     assert.equal(live(), true)
     assert.equal(mounted.groupOpen(), true)
     mounted.publish({ blocks: [{ ...script, status: "completed", madeCalls: true }, first, steer] })
-    assert.equal(live(), false)
-    assert.equal(mounted.groupOpen(), false)
+    assert.equal(mounted.liveMarkers(), 0)
+    assert.equal(mounted.groupOpen(), undefined)
+    assert.match(mounted.text(), /first/)
   } finally { mounted.dispose() }
 })
 test("a visible thought separates a script's calls without replacing the first heading", () => {
@@ -337,7 +337,7 @@ test("a read grows into one disclosure without losing its open preview or the in
       click()
     }
     assert.deepEqual(mounted.openedFiles(), ["/repo/src/index.ts", "/repo/src/index.ts"])
-    assert.match(mounted.text(), /Ran a command, used 3 tools/)
+    assert.match(mounted.text(), /1 command, 3 reads/)
     toggleChild(mounted)
     assert.doesNotMatch(mounted.text(), /one_0|two_0/)
     toggleChild(mounted)
@@ -421,7 +421,7 @@ test("a read run keeps each file action through updates and restores its shared 
 })
 
 for (const choice of ["open", "closed", "untouched"] as const) {
-  test(`a one-call stretch retains its header and ${choice} choice when it settles`, () => {
+  test(`a one-call stretch keeps its call and ${choice} choice when it settles`, () => {
     const running = call("bun run check", "streaming")
     const mounted = mountToolGroup([running])
     try {
@@ -430,6 +430,8 @@ for (const choice of ["open", "closed", "untouched"] as const) {
       assert.ok(wrapper)
       assert.ok(header)
       header.focus()
+      const button = childButtons(mounted)[0]
+      assert.ok(button)
       if (choice !== "untouched") toggleChild(mounted)
       if (choice === "closed") toggleChild(mounted)
       const body = mounted.elements().find(node => node.properties.class === "tool-body")
@@ -438,29 +440,26 @@ for (const choice of ["open", "closed", "untouched"] as const) {
       mounted.publish({ blocks: [completed], activity: "thinking" })
       mounted.publish({ blocks: [completed, boundary] })
       assert.equal(mounted.wrapper(), wrapper)
-      assert.equal(mounted.header(), header, "the counting header survives settlement")
-      assert.equal(header.ownerDocument.activeElement, header)
-      assert.equal(header.properties["aria-expanded"], choice !== "untouched")
-      assert.match(mounted.text(), /Ran a command/)
-      if (choice === "untouched") assert.doesNotMatch(mounted.text(), /Bash.*bun run check/)
-      if (choice === "closed") assert.equal(childButtons(mounted)[0]?.properties["aria-expanded"], false)
+      assert.equal(mounted.groupOpen(), undefined)
+      assert.equal(childButtons(mounted)[0], button)
+      assert.equal(header.ownerDocument.activeElement, button)
+      assert.equal(button.properties["aria-expanded"], choice === "open")
+      assert.match(mounted.text(), /Bash.*bun run check/)
       if (choice === "open") {
         assert.ok(body)
         assert.ok(mounted.elements().includes(body), "opened output stays mounted")
         assert.ok(mounted.elements().some(node => String(node.properties.innerHTML).includes("settled")))
         toggleChild(mounted)
-        assert.equal(mounted.groupOpen(), true, "closing the output leaves the group open")
+        assert.equal(mounted.groupOpen(), undefined)
         toggleChild(mounted)
       }
       const reading = mounted.reading()
       assert.equal(reading?.open.includes("tool:bun run check") ?? false, choice === "open")
       assert.equal(reading?.closed?.includes("tool:bun run check") ?? false, choice === "closed")
-      if (choice === "untouched") mounted.toggle()
-      assert.match(mounted.text(), /Bash.*bun run check/)
-      mounted.toggle()
-      assert.equal(header.properties["aria-expanded"], false)
-      mounted.toggle()
-      assert.equal(childButtons(mounted)[0]?.properties["aria-expanded"], false)
+      if (choice !== "open") toggleChild(mounted)
+      assert.match(mounted.text(), /settled output/)
+      toggleChild(mounted)
+      assert.equal(button.properties["aria-expanded"], false)
     } finally { mounted.dispose() }
   })
 }
@@ -481,22 +480,17 @@ test("a read without output can still open its file in the editor without a disc
   } finally { mounted.dispose() }
 })
 
-test("a settled read keeps its stretch header and ordinary file navigation", () => {
+test("a settled read replaces its closed group with ordinary file navigation", () => {
   const read: FrontendToolEntry = {
     ...call("read-one", "streaming"), name: "read", action: "file_read",
     presentation: { name: "Read", detail: "src/agent.ts" }, linkUri: "file:///repo/src/agent.ts",
   }
   const mounted = mountToolGroup([read], undefined, false, true)
   try {
-    const header = mounted.header()
     assert.match(mounted.text(), /Readagent\.ts/)
     mounted.toggle()
     mounted.publish({ blocks: [{ ...read, status: "completed" }, boundary] })
-    assert.equal(mounted.header(), header)
-    assert.match(mounted.text(), /Used 1 tool/)
-    assert.doesNotMatch(mounted.text(), /Readagent\.ts/)
-    assert.equal(header?.properties["aria-expanded"], false)
-    mounted.toggle()
+    assert.equal(mounted.groupOpen(), undefined)
     assert.match(mounted.text(), /Readagent\.ts/)
     assert.doesNotMatch(mounted.text(), /Show all|Show preview/)
     assert.equal(childButtons(mounted)[0]?.properties["aria-expanded"], false)
@@ -586,7 +580,7 @@ test("an open checkpoint previews the saved section directly and hydrates again 
     assert.match(mounted.text(), /Show less/)
     click()
     assert.doesNotMatch(mounted.text(), /Check the renderer next/)
-    mounted.toggle()
+    toggleChild(mounted)
     assert.equal(bodies().length, 0)
     assert.deepEqual(mounted.hydrationRequests, ["save", "save"])
   } finally { mounted.dispose() }
@@ -600,8 +594,7 @@ test("a failed command keeps the error and patches the output in place when the 
   const mounted = mountToolGroup([entry, boundary])
   try {
     assert.deepEqual(mounted.hydrationRequests, [])
-    assert.match(mounted.text(), /Ran a command \(1 failed\)/)
-    mounted.toggle()
+    assert.doesNotMatch(mounted.text(), /Ran a command/)
     assert.match(mounted.text(), /Lint failed/)
     assert.deepEqual(mounted.hydrationRequests, [])
     toggleChild(mounted)

@@ -15,7 +15,7 @@ import { createBlockDisclosure } from "../../../app/transcript/blocks/block-disc
 import { createElement, insert, nodes, textContent } from "../../../test-support/render-ownership-host-fixture.js"
 
 /** Mounts module chrome with the ordinary composer and ordinary initial-message renderer. */
-export function mountAgentView(view: LoadedWorkflowView, initialLeaf: string, blocks: readonly FrontendOutputBlock[] = [], options: { readonly origin?: "chat" | "card"; readonly runTitle?: string; readonly chat?: Pick<SessionSummary, "title" | "subtitle"> } = {}) {
+export function mountAgentView(view: LoadedWorkflowView, initialLeaf: string, blocks: readonly FrontendOutputBlock[] = [], options: { readonly origin?: "chat" | "card"; readonly runTitle?: string; readonly chat?: Pick<SessionSummary, "title" | "shortTitle"> } = {}) {
   return createRoot(dispose => {
     const [live, setLive] = createSignal<readonly WorkflowAgentLive[]>([])
     const [target, setTarget] = createSignal<WorkflowAgentTarget>({ agentNodeId: initialLeaf, follow: true })

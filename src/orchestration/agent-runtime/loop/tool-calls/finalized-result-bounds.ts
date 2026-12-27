@@ -41,13 +41,8 @@ export function boundFinalizedContent(content: readonly LlmToolOutputPart[], ima
   return { content: bounded, ...(keptCalls.length > 0 ? { imageCalls: keptCalls } : {}) };
 }
 
-/** Keeps a value whose JSON fits the details bound. Otherwise returns the
- *  longest UTF-8 prefix of that JSON whose encoded envelope fits, because
- *  escaping can make the stored preview twice as large as its text. */
-function boundStructuredDisplay<T>(value: T): T | TruncatedStructuredDisplay {
-  const raw = JSON.stringify(value);
-  if (raw === undefined || Buffer.byteLength(raw) <= MAX_FINALIZED_DETAILS_BYTES) return value;
-  const envelope = (preview: string): TruncatedStructuredDisplay => ({ truncated: true, preview });
+/** Keep the longest UTF-8 prefix whose encoded envelope fits, including JSON escapes. */
+function boundedPreview<T>(raw: string, envelope: (preview: string) => T): T {
   let fits = 0;
   let exceeds = MAX_FINALIZED_DETAILS_BYTES + 1;
   while (exceeds - fits > 1) {
@@ -57,6 +52,21 @@ function boundStructuredDisplay<T>(value: T): T | TruncatedStructuredDisplay {
     else exceeds = budget;
   }
   return envelope(truncateUtf8Prefix(raw, fits));
+}
+
+/** Preserve reader text as text. A generic metadata preview would make the row fall back to model instructions. */
+function boundStructuredDisplay<T>(value: T) {
+  const raw = JSON.stringify(value);
+  if (raw === undefined || Buffer.byteLength(raw) <= MAX_FINALIZED_DETAILS_BYTES) return value;
+  const details = asRecord(value);
+  if (typeof details?.displayContent === "string") {
+    const title = typeof details.targetName === "string" ? truncateUtf8Prefix(details.targetName, 2048) : undefined;
+    return boundedPreview(details.displayContent, preview => ({
+      ...(title ? { targetName: title } : {}),
+      displayContent: `${preview}\n[Output truncated]`,
+    }));
+  }
+  return boundedPreview(raw, (preview): TruncatedStructuredDisplay => ({ truncated: true, preview }));
 }
 
 const decodeMutationEvidence = Schema.decodeUnknownSync(MutationEvidenceSchema, { onExcessProperty: "error" });

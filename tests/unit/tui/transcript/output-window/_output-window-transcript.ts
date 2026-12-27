@@ -101,7 +101,7 @@ export async function renderWindow(view: OutputTranscriptView, height = 8, width
                 modelLabel: () => undefined,
                 profileName: () => "default",
                 fontTipDismissed: () => false,
-                tabsHintDismissed: () => false, onDismissTabsHint: () => {},
+                onOpenProfile: () => {},
                 availableWidth: () => 60,
                 noProviderReady: () => false,
               },

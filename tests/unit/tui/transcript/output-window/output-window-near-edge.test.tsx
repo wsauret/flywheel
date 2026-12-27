@@ -61,7 +61,7 @@ async function renderWindow(
             modelLabel: () => undefined,
             profileName: () => "default",
             fontTipDismissed: () => false,
-            tabsHintDismissed: () => false, onDismissTabsHint: () => {},
+            onOpenProfile: () => {},
             availableWidth: () => 60,
             noProviderReady: () => false,
           },
@@ -181,7 +181,7 @@ describe("OutputWindow near-edge paging", () => {
       const anchors = fake.rangeCalls().map(call => JSON.stringify(call.request.anchor))
       expect(new Set(anchors).size).toBe(anchors.length)
       expect(output.visibleRange("chat")?.window).toMatchObject({ startBlockIndex: 0, endBlockIndex: chat.length - 1, hasAfter: false })
-      expect(result.captureCharFrame()).toContain("Used 1600 tools")
+      expect(result.captureCharFrame()).toContain("1600 reads")
       expect(result.captureCharFrame()).toContain("card 1")
       // The fold above the reader is its measured buffer: no frame asks to cut it.
       expect(cuts).toBe(0)

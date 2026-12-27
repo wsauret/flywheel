@@ -1,7 +1,6 @@
 /** @jsxImportSource @opentui/solid */
 import type { TextareaRenderable } from "@opentui/core"
 import { useTheme } from "@tui/context/theme"
-import { useKeymap } from "@tui/context/keymap"
 import { useTickPool } from "@tui/context/tick-pool-context"
 import { createEffect, createMemo, createSignal, on, onCleanup, onMount, Show, untrack } from "solid-js"
 import { normalizeChatInput, type ChatInput, type ChatInputLike } from "../../../infra/substrate/events/chat-input.js"
@@ -27,7 +26,6 @@ import { handleComposerDown, handleComposerUp } from "./composer-recall.js"
 
 export function Composer(props: ComposerProps) {
   const themeCtx = useTheme()
-  const { keymap } = useKeymap()
   const { theme } = themeCtx
 
   const [promptHeight, setComposerHeight] = createSignal(1)
@@ -462,13 +460,8 @@ export function Composer(props: ComposerProps) {
   }
 
   const placeholder = createMemo(() => {
-    const active = props.agentState() === "active"
-    const text = props.inChat()
-      ? active
-        ? "Send a message to the running turn"
-        : `Send a message (${keymap.chordFor("new")} for a new session)`
-      : "Send a message..."
-    return props.interruptible() ? `${text} · esc to interrupt` : text
+    if (props.interruptible()) return "Send a message, or press esc to interrupt"
+    return props.inChat() ? "Send a message" : "Send a message..."
   })
 
   const geometry = createMemo(() => composerBodyGeometry(props.lineWidth(), promptHeight(), shell()))
@@ -489,7 +482,6 @@ export function Composer(props: ComposerProps) {
     },
     lineWidth: () => props.lineWidth(),
     status: spinnerStatus,
-    idle: () => props.agentState() === "idle",
   })
   // The prompt stays until the dock has measured itself, so the prompt area
   // swaps from the prompt to the dock in one frame and is never empty.

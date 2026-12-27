@@ -41,9 +41,18 @@ function fakeApp(): driver.TmuxApp {
     click: () => {},
     clickText: () => {},
     hover: () => {},
-    pollPane: async () => ({ elapsedMs: 0, capture: "for a new session" }),
+    pollPane: async () => ({ elapsedMs: 0, capture: "Send a message   │" }),
     dispose: () => {},
   }
+}
+
+function fixtureBuild(scratchRoot: string) {
+  const installationHome = join(scratchRoot, "installation")
+  const root = join(installationHome, ".flywheel")
+  const build = { version: "0.0.1", buildId: "a".repeat(64) }
+  const binary = placeBuild(root, build)
+  activatePlacedBuild(root, build)
+  return { installationHome, binary }
 }
 
 async function setup() {
@@ -55,7 +64,8 @@ async function setup() {
   spyOn(driver, "startSessionReaper").mockImplementation(() => {})
   spyOn(driver, "killTmuxSession").mockImplementation(() => {})
   spyOn(installed, "resolveInstalledBinary").mockResolvedValue("/installed/flywheel")
-  return { app, launch, options: { scratchRoot, sourceProjectRoot: scratchRoot, cloneAuth: false } }
+  const { installationHome } = fixtureBuild(scratchRoot)
+  return { app, launch, options: { scratchRoot, sourceProjectRoot: scratchRoot, installationHome, cloneAuth: false } }
 }
 
 describe.skipIf(process.platform === "win32")("UAT persistent lifecycle with tmux preflight", () => {
@@ -87,11 +97,13 @@ describe.skipIf(process.platform === "win32")("UAT persistent lifecycle with tmu
     const { sandbox } = running
     const ready = poll.mock.calls[0]?.[1]
     if (process.platform === "darwin") {
-      expect(ready?.("for a new session")).toBe(false)
+      expect(ready?.("Send a message   │")).toBe(false)
       expect(() => ready?.("isolated hub binding is reserved for the release performance harness")).toThrow("Install a build from this checkout")
       await fs.writeFile(join(sandbox.root, "hub-origin"), "http://127.0.0.1:41823\n")
     }
-    expect(ready?.("for a new session")).toBe(true)
+    expect(ready?.("Send a message   │")).toBe(true)
+    expect(ready?.("Send a message...")).toBe(false)
+    expect(ready?.("Send a message, or press esc to interrupt")).toBe(false)
     expect(ready?.("New session")).toBe(false)
     expect(dispose).not.toHaveBeenCalled()
     expect((await lstat(sandbox.home)).isDirectory()).toBe(true)
@@ -119,7 +131,7 @@ describe.skipIf(process.platform === "win32")("UAT persistent lifecycle with tmu
     const sendKeys = spyOn(app, "sendKeys")
     const matched = { elapsedMs: 12, capture: "│    > Chat ready │" }
     poll.mockImplementation(async (label, predicate, timeoutMs) => {
-      if (label === "new session readiness") return { elapsedMs: 0, capture: "for a new session" }
+      if (label === "new session readiness") return { elapsedMs: 0, capture: "Send a message   │" }
       expect(sendKeys).not.toHaveBeenCalled()
       expect(timeoutMs).toBe(321)
       expect(predicate("example: > Chat")).toBe(false)
@@ -143,7 +155,7 @@ describe.skipIf(process.platform === "win32")("UAT persistent lifecycle with tmu
     const { app, options } = await setup()
     const sendKeys = spyOn(app, "sendKeys")
     spyOn(app, "pollPane").mockImplementation(async (label, _predicate, timeoutMs) => {
-      if (label === "new session readiness") return { elapsedMs: 0, capture: "for a new session" }
+      if (label === "new session readiness") return { elapsedMs: 0, capture: "Send a message   │" }
       expect(timeoutMs).toBe(654)
       throw new driver.PanePollError("row stayed unavailable", "│ Changes apply · loading │")
     })
@@ -236,16 +248,13 @@ function processExists(pid: number): boolean {
 async function startFixture() {
   const scratchRoot = await fs.realpath(await mkdtemp(join(tmpdir(), "flywheel-uat-real-lifecycle-")))
   roots.push(scratchRoot)
-  const installationHome = join(scratchRoot, "installation")
-  const build = { version: "0.0.1", buildId: "a".repeat(64) }
-  const binary = placeBuild(join(installationHome, ".flywheel"), build)
-  activatePlacedBuild(join(installationHome, ".flywheel"), build)
+  const { installationHome, binary } = fixtureBuild(scratchRoot)
   await fs.writeFile(binary, `#!/bin/sh
 trap 'exit 0' TERM
 printf '%s' "$$" > "$HOME/fixture.pid"
 printf 'http://127.0.0.1:41823\\n' > "$FLYWHEEL_INTERNAL_RELEASE_HUB_RECORD"
 sleep 1.2
-printf 'for a new session\\n'
+printf 'Send a message   │\\n'
 while :; do sleep 1; done
 `)
   const previousBinary = process.env.FLYWHEEL_INSTALLED_BINARY
@@ -264,7 +273,7 @@ while :; do sleep 1; done
 describe.skipIf(!hasTmux || process.platform === "win32")("UAT lifecycle with real tmux", () => {
   it("keeps readiness and a long wait active, confines forged metadata, and explicitly stops the fixture", async () => {
     const { app, pid, scratchRoot } = await startFixture()
-    expect(app.capture()).toContain("for a new session")
+    expect(app.capture()).toContain("Send a message   │")
     expect(processExists(pid)).toBe(true)
     expect(tmux(app.sandbox.tmuxServer, ["list-windows", "-t", app.sessionName, "-F", "#{window_name}:#{pane_dead}"]).split("\n")).toEqual(["app:0", "reaper:0"])
     expect(sessionExists(app.sessionName)).toBe(false)

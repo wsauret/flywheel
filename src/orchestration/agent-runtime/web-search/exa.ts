@@ -144,15 +144,14 @@ export function createExaWebSearch(apiKey: () => Redacted.Redacted<string> | (()
 
   /** Visits the page of one operation: an open or a followed link renders it, a find lists its matching lines. A find
    *  against a page that is not open yet fetches it first, as the server-side harness does. */
-  async function visitPage(session: RetrievalSession, operation: PageOperation, length: ResponseLength, signal: AbortSignal | undefined): Promise<{ document: RetrievalDocument; text: string }> {
+  async function visitPage(session: RetrievalSession, operation: PageOperation, length: ResponseLength, signal: AbortSignal | undefined): Promise<{ document: RetrievalDocument; text: string; display: string }> {
     const refId = operation.kind === "click" ? linkTarget(session, operation) : operation.ref_id;
     const { document, viewRef } = await ensureDocument(session, refId, signal);
-    return {
-      document,
-      text: operation.kind === "find"
-        ? renderMatches(document, operation.pattern)
-        : renderDocument(document, viewRef, operation.kind === "open" ? operation.lineno ?? 0 : 0, length),
-    };
+    if (operation.kind === "find") {
+      const text = renderMatches(document, operation.pattern);
+      return { document, text, display: text };
+    }
+    return { document, ...renderDocument(document, viewRef, operation.kind === "open" ? operation.lineno ?? 0 : 0, length) };
   }
 
   return {
@@ -164,6 +163,7 @@ export function createExaWebSearch(apiKey: () => Redacted.Redacted<string> | (()
       const length = command.response_length ?? "medium";
       const results: WebSearchResult[] = [];
       const sections: string[] = [];
+      const pages: string[] = [];
       const outcomes: WebOperationOutcome[] = [];
       for (const operation of webOperations(command)) {
         try {
@@ -171,8 +171,9 @@ export function createExaWebSearch(apiKey: () => Redacted.Redacted<string> | (()
             results.push(...await search(session, operation, options.signal));
             outcomes.push({ operation });
           } else {
-            const { document, text } = await visitPage(session, operation, length, options.signal);
+            const { document, text, display } = await visitPage(session, operation, length, options.signal);
             sections.push(text);
+            pages.push(display);
             outcomes.push({ operation, url: document.url, ...(document.title ? { title: document.title } : {}) });
           }
         } catch (error) {
@@ -185,7 +186,7 @@ export function createExaWebSearch(apiKey: () => Redacted.Redacted<string> | (()
       return {
         results,
         outcomes,
-        ...(sections.length > 0 ? { output: sections.join("\n\n") } : {}),
+        ...(sections.length > 0 ? { output: sections.join("\n\n"), displayOutput: pages.join("\n\n") } : {}),
       };
     },
   };
@@ -228,7 +229,7 @@ function renderMatches(document: RetrievalDocument, pattern: string): string {
   return matches.length > 0 ? `${heading}\n${matches.join("\n")}` : `${heading}\nNo matches.`;
 }
 
-function renderDocument(document: RetrievalDocument, viewRef: string, lineno: number, length: ResponseLength): string {
+function renderDocument(document: RetrievalDocument, viewRef: string, lineno: number, length: ResponseLength) {
   const windowLines = WINDOW_LINES[length];
   const total = document.lines.length;
   const start = Math.max(0, Math.min(Math.floor(lineno), Math.max(0, total - 1)));
@@ -238,5 +239,6 @@ function renderDocument(document: RetrievalDocument, viewRef: string, lineno: nu
   const links = document.links.length > 0
     ? `\nLinks (click by id with ref_id ${viewRef}):\n${document.links.map((link, index) => `[${index}] ${link}`).join("\n")}`
     : "";
-  return `${header}\n${body}${links}`;
+  const display = [document.title, document.url, body, ...document.links].filter(Boolean).join("\n");
+  return { text: `${header}\n${body}${links}`, display };
 }

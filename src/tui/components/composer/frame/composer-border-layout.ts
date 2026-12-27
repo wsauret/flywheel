@@ -1,6 +1,6 @@
 import type { ModuleComposerStatus } from "../../../../protocol/protocol-module.js"
 import { watchStatusWidth } from "../../activity/spinner-status-animation.js"
-import { keyHintPlainText, sessionCountLabel, type KeyHintSpec } from "./key-hint-row-state.js"
+import { keyHintPlainText, type KeyHintSpec } from "./key-hint-row-state.js"
 
 /** The border renderer pads a label with one space per side and shows it only
  *  strictly inside the corner-to-corner rule (border-content.ts), so a plain
@@ -33,7 +33,6 @@ export interface ComposerBorderLayoutInput {
   primaryHints: readonly KeyHintSpec[]
   showGlobalHints: boolean
   activeSessionCount: number
-  sessionCount: number
   /** ctrl+r resume, present only while the foreground session admits Resume
    *  and no turn runs. */
   resumeHint: KeyHintSpec | undefined
@@ -101,10 +100,7 @@ export function computeComposerBorderLayout(input: ComposerBorderLayoutInput): C
 
   const tabHint: KeyHintSpec | undefined =
     input.showGlobalHints && input.activeSessionCount >= 2 ? { ...input.switchHint, separatorStyle: "border" } : undefined
-  const sessionsHint: KeyHintSpec | undefined =
-    input.sessionsHint
-      ? { key: input.sessionsHint.key, label: sessionCountLabel(input.sessionCount), shortLabel: input.sessionsHint.label }
-      : undefined
+  const { sessionsHint } = input
   const tabVerbHints: readonly KeyHintSpec[] = input.showGlobalHints
     ? [input.newHint, input.closeHint].filter((hint): hint is KeyHintSpec => hint !== undefined)
     : []

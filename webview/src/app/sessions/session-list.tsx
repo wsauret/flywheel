@@ -20,10 +20,7 @@ import { layoutSessionRows, type SessionRow as Row, type SessionRowActions } fro
 import "../../styles/session-list.css"
 
 /** The session list, as the rail, the phone's own screen, and the sessions
- *  sheet all draw it. One row shape everywhere, so a chat looks the same
- *  whichever surface a person finds it in: the live dot,
- *  the short title with the longer description under it, what needs them, the
- *  lines it changed, and how long ago it moved.
+ *  sheet all draw it. Each row shows the session title, state, changes, and age.
  *
  *  A row is a face over a tray. The face carries everything a person reads;
  *  the tray behind it holds the row's actions. A pointer that can hover sees
@@ -106,7 +103,7 @@ export function SessionList(props: {
   const rows = createMemo((previous: readonly Row[]) => {
     const query = props.filter?.trim() ?? ""
     const matches = sessionTitleMatcher(query)
-    const visible = query.length === 0 ? props.sessions : props.sessions.filter((session) => matches([session.title, session.subtitle, session.id]))
+    const visible = query.length === 0 ? props.sessions : props.sessions.filter((session) => matches([session.title, session.shortTitle, session.id]))
     return layoutSessionRows(visible, props.needsYou, props.turns, props.grouped === true, previous)
   }, [])
 
@@ -322,13 +319,21 @@ function RowFrame(props: {
 }
 
 function SessionStep(props: { session: SessionSummary }) {
-  return <span class="session-step" classList={{ "step-question": props.session.awaitingAnswer === true }}>{props.session.step}</span>
+  return (
+    <span
+      class="session-step"
+      hidden={!props.session.working && !props.session.awaitingAnswer}
+      classList={{ "step-question": props.session.awaitingAnswer === true }}
+    >
+      {props.session.step}
+    </span>
+  )
 }
 
 function SessionBody(props: { row: Row; now: () => number }) {
   const session = () => props.row.session
   const stopped = () => props.row.stopped
-  const description = () => { const stop = stopped(); return (stop === undefined ? undefined : stopLine(stop)) ?? session().subtitle }
+  const description = () => { const stop = stopped(); return stop === undefined ? undefined : stopLine(stop) }
   const when = () => new Date(props.row.lastActiveAt).toISOString()
   const errored = () => { const stop = stopped(); return props.row.need === "error" || (stop !== undefined && stoppedOnError(stop)) }
   return (

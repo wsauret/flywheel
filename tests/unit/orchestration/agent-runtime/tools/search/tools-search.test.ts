@@ -372,6 +372,7 @@ describe("search tool", () => {
     expect(result.outcome).toBe("error");
     expect(result.content).toContain("Invalid regex in 'pattern'");
     expect(result.content).toContain("regex parse error");
+    expect(result.details).toEqual({ displayContent: "" });
     expect(result.content).toContain("neither the Rust regex engine nor PCRE2");
   });
 
@@ -404,6 +405,7 @@ describe("search tool", () => {
 
     expect(result.outcome).toBe("error");
     expect(result.content).toContain("binary content detected");
+    expect(result.details).toEqual({ displayContent: "" });
     expect(result.content).toContain("blob.bin");
     expect(result.content).toContain("use bash (rg/grep against the path directly) or read it via the read tool.");
     // Only the alternatives that the agent holds are named.
@@ -555,10 +557,10 @@ describe("search tool", () => {
     const cpu = await stoppedAt("cpu-limit");
     const wall = await stoppedAt("wall-backstop");
 
-    expect(cpu).toEqual({ outcome: "error", content: expect.stringContaining("stopped after 30s of processing time") });
-    expect(wall).toEqual({ outcome: "error", content: expect.stringContaining("stopped after 120s of waiting on file reads") });
+    expect(cpu).toEqual({ outcome: "error", details: { displayContent: "" }, content: expect.stringContaining("stopped after 30s of processing time") });
+    expect(wall).toEqual({ outcome: "error", details: { displayContent: "" }, content: expect.stringContaining("stopped after 120s of waiting on file reads") });
     const busy = await stoppedAt("no-worker");
-    expect(busy).toEqual({ outcome: "error", content: expect.stringContaining("did not start: other searches kept the search capacity busy") });
+    expect(busy).toEqual({ outcome: "error", details: { displayContent: "" }, content: expect.stringContaining("did not start: other searches kept the search capacity busy") });
   });
 
   describe("matching-file pagination", () => {

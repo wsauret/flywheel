@@ -95,10 +95,14 @@ test("a working row updates one step in place from tool to prose to a waiting qu
     mounted.setNeed({ awaitingAnswer: true, step: "Publish now?" })
     assert.ok(line.isConnected)
     assert.equal(line.textContent, "Publish now?")
+    assert.equal(line.properties.hidden, false)
     mounted.setNeed({ working: false })
     assert.doesNotMatch(mounted.text(), /Publish now/)
     assert.ok(line.isConnected)
     assert.equal(line.textContent, "")
+    assert.equal(line.properties.hidden, true)
+    mounted.setNeed({ working: true })
+    assert.equal(line.properties.hidden, false, "reserve space before the first step")
     mounted.setNeed({ working: true, step: "Restart" })
     assert.equal(line.textContent, "Restart")
   } finally { mounted.dispose() }
@@ -233,7 +237,7 @@ test("search matches title prefixes immediately and adds message results for lon
 
 test("a stopped unread chat lists under Needs you after a question and moves to Recent in its own row once read", async () => {
   const now = Date.now()
-  const chat = (id: string, overrides: { readonly awaitingAnswer?: true; readonly working?: true } = {}) => ({ id, title: id, subtitle: `${id} description`, kind: "chat" as const, lifecycleState: "inactive" as const, active: false, working: false, lastUpdated: new Date(now).toISOString(), totalsLoading: false, ...overrides })
+  const chat = (id: string, overrides: { readonly awaitingAnswer?: true; readonly working?: true } = {}) => ({ id, title: id, shortTitle: `${id} tab`, kind: "chat" as const, lifecycleState: "inactive" as const, active: false, working: false, lastUpdated: new Date(now).toISOString(), totalsLoading: false, ...overrides })
   const mounted = (await loadBudgetRenderFixture()).mountSessionListUnread([chat("asked", { awaitingAnswer: true }), chat("done"), chat("failed"), chat("busy", { working: true })])
   try {
     mounted.setWaiting([{ sessionId: "asked", openedAt: now }])
@@ -248,7 +252,7 @@ test("a stopped unread chat lists under Needs you after a question and moves to 
     assert.deepEqual(mounted.headings(), ["Needs you", "Working"])
     assert.match(mounted.rowText("done"), /The fix is in place/)
     assert.match(mounted.rowText("done"), /3h/)
-    assert.doesNotMatch(mounted.rowText("done"), /done description/)
+    assert.doesNotMatch(mounted.rowText("done"), /done tab/)
     assert.deepEqual(mounted.badges("done").map((badge) => [textContent(badge), badge.properties.classList]), [["stopped", { waiting: false, stopped: true, error: false }]])
     assert.match(mounted.rowText("failed"), /the provider is overloaded/)
     assert.deepEqual(mounted.badges("failed").map((badge) => [textContent(badge), badge.properties.classList]), [["error", { waiting: false, stopped: false, error: true }]])
@@ -279,11 +283,11 @@ test("a stopped unread chat lists under Needs you after a question and moves to 
     assert.equal(mounted.badges("busy")[0], unreadMark)
     assert.deepEqual(unreadMark?.properties.classList, { hidden: true })
 
-    // Read: the same row moves to Recent and shows its own line again.
+    // Read: the same row moves to Recent and drops the final message.
     mounted.setUnread({ stopped: [], unread: [], turns: {} })
     assert.equal(mounted.row("done"), row, "reading a chat must not replace its row")
     assert.deepEqual(mounted.rowOrder(), ["asked", "busy", "done", "failed"])
-    assert.match(mounted.rowText("done"), /done description/)
+    assert.doesNotMatch(mounted.rowText("done"), /The fix is in place|done tab/)
     assert.deepEqual(mounted.badges("done"), [])
     // One mark button changes its words, so a focused button stays focused.
     assert.equal(mounted.action("done", "Mark unread"), markButton)

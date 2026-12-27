@@ -5,6 +5,8 @@ import { basename, dirname, extname, isAbsolute, join, normalize, relative, reso
 import { promisify } from "node:util";
 import { Effect } from "effect";
 
+import { launderToolError } from "../../../../infra/substrate/output/output-formatter.js";
+import { resultDisplayText } from "../../../../infra/substrate/output/projector/structured-event-tool-results.js";
 import { listFiles } from "./ripgrep.js";
 import type { RuntimeToolInput, ToolAdmissionContext, ToolPathReader, ToolResult } from "../types.js";
 
@@ -505,9 +507,21 @@ export async function executePathBatch(paths: readonly string[], execute: (path:
   const notRead = notReadNotice(paths.slice(results.length));
   const outcome = results.some((result) => result.outcome === "error") ? "error"
     : results.some((result) => result.outcome === "interrupted") ? "interrupted" : "ok";
+  // A single failure leaves its reason to the row. In a batch each member needs its own reason.
+  let details: { displayContent: string } | undefined;
+  if (outcome === "error" && results.some(result => resultDisplayText(result.details) !== undefined)) {
+    const members = results.map((result, index) => {
+      const text = typeof result.content === "string" ? result.content : result.content.flatMap(part => part.type === "text" ? [part.text] : []).join("\n");
+      const display = resultDisplayText(result.details);
+      const reason = result.outcome === "error" && display !== undefined ? launderToolError(text) : undefined;
+      return [`### ${paths[index]}`, reason, display ?? text].filter(Boolean).join("\n");
+    });
+    if (notRead) members.push(notRead);
+    details = { displayContent: members.join("\n\n") };
+  }
   if (results.every((result) => typeof result.content === "string")) {
     const members = results.map((result, index) => `### ${paths[index]}\n${result.content}`);
-    return { content: [...members, ...(notRead ? [notRead] : [])].join("\n\n"), outcome };
+    return { content: [...members, ...(notRead ? [notRead] : [])].join("\n\n"), outcome, ...(details ? { details } : {}) };
   }
   return {
     content: [
@@ -518,6 +532,7 @@ export async function executePathBatch(paths: readonly string[], execute: (path:
       ...(notRead ? [{ type: "text" as const, text: notRead }] : []),
     ],
     outcome,
+    ...(details ? { details } : {}),
   };
 }
 

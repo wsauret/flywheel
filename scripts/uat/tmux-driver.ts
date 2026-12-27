@@ -3,6 +3,10 @@ import { basename, dirname } from "node:path"
 
 import { stopHarnessProcesses } from "../../tests/helpers/real-process-fixture.js"
 
+/** The space excludes both the pending prompt's dots and the interrupt
+ *  hint's comma. It also matches the shortcut on older release baselines. */
+export const READY_PROMPT = "Send a message "
+
 const PANE_WIDTH = "160"
 const PANE_HEIGHT = "40"
 

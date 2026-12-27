@@ -169,8 +169,8 @@ export function renderGroup(children: readonly FrontendOutputBlock[], options: R
   }))
 }
 
-export function renderTurnFold(blocks: readonly FrontendOutputBlock[]): string {
-  const fold = foldWebTurns(presentWebTranscript(foldTranscript(blocks, true)), true).rows.find(row => row.kind === "turnFold")
+export function renderTurnFold(blocks: readonly FrontendOutputBlock[], open = true): string {
+  const fold = foldWebTurns(presentWebTranscript(foldTranscript(blocks, true)), true, () => open).rows.find(row => row.kind === "turnFold")
   if (fold?.kind !== "turnFold") throw new Error("expected a settled turn fold")
   return renderToString(() => createComponent(TurnFoldBlock, { fold, onToggle() {} }))
 }

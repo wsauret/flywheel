@@ -223,7 +223,7 @@ export function mountToolGroup(initial: readonly FrontendOutputBlock[], restored
       /** Each rendered row by its key, with the node that renders it. */
       rows: () => withClass("row").flatMap(node => typeof node.properties["data-block"] === "string" ? [{ id: node.properties["data-block"], node }] : []),
       /** Whether the first tool group shows its calls. */
-      groupOpen: () => withClass("tool-head")[0]?.children.find(node => node.tag === "button")?.properties["aria-expanded"],
+      groupOpen: () => withClass("tool-group-head")[0]?.properties["aria-expanded"],
       /** Whether the way back to the tail shows, which a reader away from it sees. */
       awayFromTail: () => withClass("jump-latest").length > 0,
       /** Whether the turn fold line shows its work, or undefined with no fold. */
@@ -234,7 +234,7 @@ export function mountToolGroup(initial: readonly FrontendOutputBlock[], restored
         click()
       },
       toggle() {
-        const click = withClass("tool-head")[0]?.children.find(node => node.tag === "button")?.properties.onClick
+        const click = withClass("tool-group-head")[0]?.properties.onClick
         if (typeof click !== "function") throw new TypeError("Missing tool group disclosure")
         click()
       },

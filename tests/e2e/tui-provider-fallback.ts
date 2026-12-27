@@ -1,6 +1,7 @@
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises"
 import { existsSync } from "node:fs"
 import { join, resolve } from "node:path"
+import { READY_PROMPT } from "../../scripts/uat/tmux-driver.js"
 import { isExecutable, resolveInstalledBinary } from "../../scripts/uat/installed-binary.js"
 
 const PROJECT_ROOT = resolve(import.meta.dir, "../..")
@@ -119,7 +120,7 @@ async function runScenario(scenario: Scenario, binary: string, proxyUrl: string,
   ]
   await command(["tmux", "new-session", "-d", "-s", session, "-x", "120", "-y", "40", "env", ...environment, "sh", "-c", "exec \"$FLYWHEEL_BINARY\" 2>\"$FLYWHEEL_STDERR\""], { cwd: project })
   try {
-    await waitUntil(async () => (await pane(session)).includes("for a new session"), `${scenario} TUI readiness`)
+    await waitUntil(async () => (await pane(session)).includes(READY_PROMPT), `${scenario} TUI readiness`)
     await sendText(session, scenarioPrompt(scenario))
     const expected = scenario === "partial-tool" ? "FINAL-AFTER-RECORDED-READ" : "FALLBACK-SUCCESS"
     await waitUntil(async () => (await pane(session)).includes(expected), `${scenario} fallback answer`)

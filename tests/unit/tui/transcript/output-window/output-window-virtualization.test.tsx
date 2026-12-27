@@ -329,13 +329,12 @@ describe("OutputWindow virtualization", () => {
         await result.renderOnce()
         expect(top()).toEqual(before)
       }
-      let reachedCode = false
-      for (let step = 0; step < 30; step++) {
+      const wrappedCode = (row: ReturnType<typeof top>) => row !== undefined && /^code\d+\t/u.test(row.subject) && (row.column ?? 0) > 0
+      for (let step = 0; step < 30 && !wrappedCode(top()); step++) {
         setCommand({ id: ++id, type: "half-page-down" })
         await frames()
-        if (top()?.subject.startsWith("code0") && (top()?.column ?? 0) > 0) { reachedCode = true; break }
       }
-      expect(reachedCode).toBe(true)
+      expect(wrappedCode(top())).toBe(true)
       await resize()
       const leaf = leaves(scrollbox).find((el) => el.y <= scrollbox.viewport.y && el.y + el.height > scrollbox.viewport.y)
       const getter = Object.getOwnPropertyDescriptor(TextBufferRenderable.prototype, "lineInfo")?.get

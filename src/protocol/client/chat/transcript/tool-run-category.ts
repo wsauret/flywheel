@@ -264,33 +264,67 @@ function count(n: number, one: string, many: string): string {
   return n === 1 ? one : `${n} ${many}`
 }
 
-/** Counts displayed calls, not child work. */
-export function toolWorkCounts(rows: readonly FrontendToolEntry[]) {
-  const children = rows.filter((row) => !isStretchNoticeEntry(row) || isSkillChangeEntry(row))
-  const commands = children.filter((child) => child.action === "shell_exec" && !shellEdit(child)).length
-  const tools = children.length - commands
-  const failed = children.filter(callFailed).length
-  const interrupted = children.filter((child) => child.status === "interrupted").length
-  return { commands, tools, failed, interrupted }
+/** Bind the active and settled headings to one count of operations, not distinct files.
+ * A shell edit counts as a tool. A nonzero exit counts as a failure except
+ * for a search that found nothing (PI-INTERACTION-238). */
+export function toolGroupTally(members: readonly StretchMember[]) {
+  let commands = 0
+  let reads = 0
+  let searches = 0
+  let listings = 0
+  let other = 0
+  let failed = 0
+  let interrupted = 0
+  let updates = 0
+  for (const member of members) {
+    if (member.kind === "system") {
+      if (member.watch) updates++
+      else if (skillChangePresentation(member)) other++
+      continue
+    }
+    if (member.kind === "userMessage") {
+      other++
+      continue
+    }
+    if (isStretchNoticeEntry(member) && !isSkillChangeEntry(member)) {
+      if (!isReviewNoticeEntry(member)) updates++
+      continue
+    }
+    if (callFailed(member)) failed++
+    if (member.status === "interrupted") interrupted++
+    if (member.action === "shell_exec" && !shellEdit(member)) commands++
+    else if (member.action === "file_read" || mergeableRead(member)) reads++
+    else if (member.action === "search" || member.action === "web_search") searches++
+    else if (member.action === "list") listings++
+    else other++
+  }
+  const tools = reads + searches + listings + other
+  const parts: string[] = []
+  if (commands) parts.push(count(commands, "1 command", "commands"))
+  if (reads) parts.push(count(reads, "1 read", "reads"))
+  if (searches) parts.push(count(searches, "1 search", "searches"))
+  if (listings) parts.push(count(listings, "1 listing", "listings"))
+  if (other) parts.push(count(other, "1 tool", "tools"))
+  if (!parts.length && updates) parts.push(count(updates, "1 watch update", "watch updates"))
+  const label = parts.join(", ")
+  const past: string[] = []
+  if (!reads && !searches && !listings) {
+    if (commands) past.push(`Ran ${count(commands, "a command", "commands")}`)
+    if (other) past.push(`${commands ? "used" : "Used"} ${count(other, "1 tool", "tools")}`)
+  }
+  const settled = past.join(", ") || label
+  const outcomes: string[] = []
+  if (failed) outcomes.push(`${failed} failed`)
+  if (interrupted) outcomes.push(`${interrupted} interrupted`)
+  const outcome = outcomes.length ? `(${outcomes.join(", ")})` : ""
+  const compactOutcome = interrupted ? `(${interrupted} interrupted)` : ""
+  return (active: boolean) => ({
+    commands, tools, failed, interrupted, heading: active ? label : settled, outcome, compactOutcome,
+  })
 }
 
-/** The counting heading of a run, such as "Ran 2 commands, used 3 tools",
- *  with the counts a client shows after it as "(1 failed, 1 interrupted)".
- *  A shell edit counts as a tool. Nonzero command exits count as
- *  failures, except a search that found nothing (PI-INTERACTION-238); blocked
- *  calls do not, since their own rows state why they wait. */
+/** The heading and outcome counts for settled work, including folded turns. */
 export function toolGroupSummaryParts(members: readonly StretchMember[]) {
-  const children = members.filter(member => member.kind === "tool")
-  const counts = toolWorkCounts(children)
-  const { commands, failed, interrupted } = counts
-  const tools = counts.tools + members.filter(member => member.kind === "userMessage" || (member.kind === "system" && skillChangePresentation(member))).length
-  const parts: string[] = []
-  if (commands > 0) parts.push(`ran ${count(commands, "a command", "commands")}`)
-  if (tools > 0) parts.push(`used ${count(tools, "1 tool", "tools")}`)
-  if (parts.length === 0) {
-    const updates = members.filter(member => member.kind === "system" ? member.watch !== undefined : member.kind === "tool" && !isReviewNoticeEntry(member)).length
-    if (updates > 0) parts.push(count(updates, "1 watch update", "watch updates"))
-  }
-  const tally = parts.join(", ")
-  return { heading: tally.charAt(0).toUpperCase() + tally.slice(1), commands, tools, failed, interrupted }
+  const { outcome: _outcome, compactOutcome: _compactOutcome, ...summary } = toolGroupTally(members)(false)
+  return summary
 }

@@ -1,4 +1,4 @@
-import { Show, type JSX } from "solid-js"
+import { createMemo, Show, type JSX } from "solid-js"
 import { Key } from "@solid-primitives/keyed"
 import { cardProfileName } from "../../../../src/protocol/client/chat/new-chat-card.js"
 
@@ -6,25 +6,10 @@ import { pageDomainReader } from "../../client/domains/module-domain-views.js"
 import { actionKey } from "../../client/action-key.js"
 import { formatRuntimeIdentity } from "../../../../src/protocol/client/runtime/runtime-identity.js"
 import { moduleRows } from "../../../../src/protocol/modules.js"
-import { modelSeatPace } from "../../../../src/protocol/auth/role-protocol-types.js"
 import type { ModuleRow } from "../../../../src/protocol/protocol-module.js"
 import { useClient } from "../client-context.js"
 import { Icon, ICONS, Mark } from "../controls/icons.js"
 import "../../styles/intro-card.css"
-
-/** The blank transcript's card: what this session is set up with.
- *
- *  It answers the questions a person has before their first message, the way
- *  the terminal's intro card does and in the same words: which model will
- *  answer, which project and branch it is working in, and under which profile.
- *  Each fact that can change names the command that changes it, so the card
- *  teaches the command vocabulary the slash menu answers to. The rows every
- *  module contributes follow the kernel rows, from the same selectors the
- *  terminal card reads. */
-
-function lastSegment(path: string): string {
-  return path.split(/[\\/]/).filter((part) => part.length > 0).at(-1) ?? path
-}
 
 /** A "/command to change" affordance: the command is the link, the verb is a
  *  hint, exactly as the terminal card colours them. */
@@ -99,67 +84,37 @@ export function IntroCard() {
 
 function IntroFacts() {
   const client = useClient()
-  const project = () => {
-    const root = client.state().executionCwd ?? client.state().projectRoot
-    return root === undefined ? undefined : lastSegment(root)
-  }
   const identity = () => {
     const { runtimeVersion, runtimeBuildId } = client.state()
     return runtimeVersion === undefined || runtimeBuildId === undefined
       ? undefined
       : formatRuntimeIdentity({ version: runtimeVersion, buildId: runtimeBuildId }, client.state().settings?.showBuild ?? false)
   }
-  const rows = () => moduleRows("intro", pageDomainReader(client.state), client.state().settings?.moduleIds)
+  const rows = createMemo(() => moduleRows("intro", pageDomainReader(client.state), client.state().settings?.moduleIds))
+  const profile = createMemo(() => cardProfileName(client.state().panelSettings?.profile))
+  const hasFacts = () => profile() !== undefined || rows().length > 0
   return (
-    <div class="intro-card">
+    <div classList={{ "intro-card": hasFacts() }}>
       <div class="intro-head">
         <Mark class="intro-mark" />
         <span class="intro-name">Flywheel</span>
         <Show when={identity()}>{(text) => <span class="intro-version">{`(${text()})`}</span>}</Show>
       </div>
-      <dl class="intro-facts">
-        {/* The seat in use, read the same way the composer chip reads it, so
-            the card names the model and its effort the way the terminal card
-            does: "model effort", then "fast" while the seat runs fast. */}
-        <Show when={client.state().activeModel}>
-          {(model) => (
-            <>
-              <dt>model</dt>
-              <dd>
-                <span>{model().model} <span class="intro-effort">{modelSeatPace(model())}</span></span>
-                <CommandHint command="/model" verb="to change" onClick={() => client.openSheet("model")} />
-              </dd>
-            </>
-          )}
-        </Show>
-        <Show when={project()}>
-          {(name) => (
-            <>
-              <dt>project</dt>
-              <dd><span title={client.state().executionCwd ?? client.state().projectRoot}>{name()}</span></dd>
-            </>
-          )}
-        </Show>
-        <Show when={client.state().branch}>
-          {(branch) => (
-            <>
-              <dt>branch</dt>
-              <dd><span>{branch()}</span></dd>
-            </>
-          )}
-        </Show>
-        <Show when={cardProfileName(client.state().panelSettings?.profile)}>
-          {(profile) => (
-            <>
-              <dt>profile</dt>
-              <dd><span>{profile()}</span><CommandHint command="/settings" verb="to change" onClick={() => client.openSheet("settings")} /></dd>
-            </>
-          )}
-        </Show>
-        <Key each={rows()} by="id">
-          {(row) => <IntroModuleRow row={row()} onCommand={(id) => client.actions.invokeCommand(id)} working={(id) => client.actions.commandWorking(client.state().sessionId, id)} onSurface={client.openSurface} />}
-        </Key>
-      </dl>
+      <Show when={hasFacts()}>
+        <dl class="intro-facts">
+          <Show when={profile()}>
+            {(name) => (
+              <>
+                <dt>profile</dt>
+                <dd><span>{name()}</span><CommandHint command="/profile" verb="to change" onClick={() => client.openSheet("profiles", { kind: "pick-profile" })} /></dd>
+              </>
+            )}
+          </Show>
+          <Key each={rows()} by="id">
+            {(row) => <IntroModuleRow row={row()} onCommand={(id) => client.actions.invokeCommand(id)} working={(id) => client.actions.commandWorking(client.state().sessionId, id)} onSurface={client.openSurface} />}
+          </Key>
+        </dl>
+      </Show>
     </div>
   )
 }

@@ -31,7 +31,6 @@ import { PersonShellRow } from "./text/person-shell.js"
 import { Markdown } from "./text/markdown-view.js"
 import { ImageBoxes } from "./message/image-boxes.js"
 import { UserMessage } from "./message/message.js"
-import { formatClock } from "../../../client/format/format-time.js"
 import { writeSyntaxPresentation } from "./text/write-syntax.js"
 import "../../../styles/blocks.css"
 import "../../../styles/markdown.css"
@@ -230,21 +229,16 @@ function OrdinaryBlock(props: BlockProps) {
 
 /** Reveals the work between the person's message and a settled final answer. */
 export function TurnFoldBlock(props: { readonly fold: TurnFold; readonly onToggle: () => void }) {
-  const work = createMemo(() => ({
-    rows: props.fold.rows.filter(row => row.kind === "tool" || row.kind === "toolGroup" || row.kind === "agentGroup" || row.kind === "question"),
-    duration: props.fold.duration,
-  }), undefined, {
-    equals: (previous, next) => previous.duration === next.duration && previous.rows.length === next.rows.length
-      && previous.rows.every((row, index) => row === next.rows[index]),
+  // Later output rebuilds the fold descriptor, even when this turn has not changed.
+  const fold = createMemo(() => props.fold, undefined, {
+    equals: (a, b) => a.open === b.open && a.timestamp === b.timestamp && a.duration === b.duration
+      && (a.open || (a.rows.length === b.rows.length && a.rows.every((row, index) => row === b.rows[index]))),
   })
-  const summary = createMemo(() => turnFoldSummary(work()))
+  const summary = createMemo(() => turnFoldSummary(fold()))
   return (
     <button class="disclosure turn-fold" aria-expanded={props.fold.open} onClick={props.onToggle}>
       <span class="chevron">{props.fold.open ? "▾" : "▸"}</span>
-      <span>
-        {formatClock(props.fold.timestamp)}{" · "}{summary().label}
-        <Show when={summary().failed > 0}>{` · ${summary().failed} failed`}</Show>
-      </span>
+      <span>{summary()}</span>
     </button>
   )
 }
@@ -435,7 +429,8 @@ export function createToolPresentation(props: ToolProps) {
   const command = () => disclosedCommand(props.entry)
   const linkedSession = () => parseSessionLink(props.entry.linkUri)?.sessionId
   const readPath = () => props.canOpenFiles ? readRowPath(props.entry) : undefined
-  const detail = () => toolRowDetail(props.entry, activity().active, fileChangeBody())
+  const failedRead = () => props.entry.name === "read" && props.entry.status === "error"
+  const detail = () => failedRead() ? props.entry.presentation.detail : toolRowDetail(props.entry, activity().active, fileChangeBody())
   // A summary is prose, so it reads in the body face; a command, a path, or a running line keeps the code face.
   const summarized = () => (watch() ? props.entry.presentation : rowPresentation(props.entry, activity().active)).summary !== undefined
   const imageCount = () => props.entry.imageCount ?? 0
@@ -601,11 +596,13 @@ export function createToolPresentation(props: ToolProps) {
         () => (reads() !== undefined || !disclosure().chosen) && client?.markedBlock() !== disclosureKey(),
         props.onHydrate,
       )
-      const readHeading = () => mergeableRead(props.entry) ? readRowLabel(props.entry) : undefined
+      const readHeading = () => failedRead() ? props.entry.presentation.detail : mergeableRead(props.entry) ? readRowLabel(props.entry) : undefined
       return <Show when={open() && (reads() || hasBody())}>
         <div ref={hydration.observe} class="tool-body" classList={{ "write-syntax": writeSyntax().class !== undefined }} style={writeSyntax().style}>
-          <Show when={readPath()} fallback={<Show when={readHeading()}>{label => <span class="tool-file-path">{label()}</span>}</Show>}>
-            {(path) => <button class="tool-file-path" title="Open this file in the editor" onClick={() => props.onOpenFile(path(), props.entry.executionCwd)}>{readHeading() ?? props.entry.presentation.detail}</button>}
+          <Show when={!failedRead() || reads()}>
+            <Show when={readPath()} fallback={<Show when={readHeading()}>{label => <span class="tool-file-path">{label()}</span>}</Show>}>
+              {(path) => <button class="tool-file-path" title="Open this file in the editor" onClick={() => props.onOpenFile(path(), props.entry.executionCwd)}>{readHeading() ?? props.entry.presentation.detail}</button>}
+            </Show>
           </Show>
           <Show when={reads()}><ToolOutcome entry={props.entry} named={false} /></Show>
           <Show when={props.entry.name === "message_session" && props.entry.status === "error"}>

@@ -5,7 +5,7 @@ import type { FrontendOutputBlock, FrontendToolEntry } from "../../../../../src/
 import { blockIdentity } from "../../../../../src/protocol/transcript/block-identity.js"
 import { foldTranscript } from "../../../../../src/protocol/client/chat/transcript/transcript-model.js"
 import { blockEndTimes, createWebTranscript, presentWebTranscript, rowAtIndex, rowIdentity, rowIndex, runningTimeIds } from "./tool-runs.js"
-import { toolGroupSummaryParts, toolWorkCounts } from "../../../../../src/protocol/client/chat/transcript/tool-run-category.js"
+import { toolGroupSummaryParts } from "../../../../../src/protocol/client/chat/transcript/tool-run-category.js"
 import { mutationEvidenceFixture } from "../../../../../tests/fixtures/mutation-evidence-fixture.js"
 
 type Status = FrontendToolEntry["status"]
@@ -166,9 +166,9 @@ describe("web presentation preserves the shared model", () => {
 
 describe("tool group summary", () => {
   test("counts commands and tools the way the examples read", async () => {
-    assert.equal(toolGroupSummaryParts([read("r1", 1, "/p/a.ts")]).heading, "Used 1 tool")
-    assert.equal(toolGroupSummaryParts([bash("b1", 1), read("r1", 2, "/p/a.ts")]).heading, "Ran a command, used 1 tool")
-    assert.equal(toolGroupSummaryParts([bash("b1", 1), bash("b2", 2), read("r1", 3, "/p/a.ts"), search("s1", 4)]).heading, "Ran 2 commands, used 2 tools")
+    assert.equal(toolGroupSummaryParts([read("r1", 1, "/p/a.ts")]).heading, "1 read")
+    assert.equal(toolGroupSummaryParts([bash("b1", 1), read("r1", 2, "/p/a.ts")]).heading, "1 command, 1 read")
+    assert.equal(toolGroupSummaryParts([bash("b1", 1), bash("b2", 2), read("r1", 3, "/p/a.ts"), search("s1", 4)]).heading, "2 commands, 1 read, 1 search")
     assert.equal(toolGroupSummaryParts([bash("b1", 1), bash("b2", 2), bash("b3", 3), bash("b4", 4)]).heading, "Ran 4 commands")
     const shellMutation = { ...bash("b2", 2, "pending"), declaresMutation: true as const }
     assert.equal(toolGroupSummaryParts([bash("b1", 1), shellMutation]).heading, "Ran a command, used 1 tool")
@@ -178,14 +178,14 @@ describe("tool group summary", () => {
       assert.equal(toolGroupSummaryParts([landed]).heading, "Used 1 tool")
       assert.equal(present([landed]).rows[0]?.kind, "tool")
     } finally { fixture.reader.dispose() }
-    assert.equal(toolGroupSummaryParts([read("r1", 1, "/p/a.ts"), read("r2", 2, "/p/b.ts"), search("s1", 3)]).heading, "Used 3 tools")
+    assert.equal(toolGroupSummaryParts([read("r1", 1, "/p/a.ts"), read("r2", 2, "/p/b.ts"), search("s1", 3)]).heading, "2 reads, 1 search")
   })
 
   test("counts failures and interruptions after the tally", () => {
     assert.equal(toolGroupSummaryParts([read("r1", 1, "/p/a.ts", "error"), read("r2", 2, "/p/b.ts"), search("s1", 3)]).failed, 1)
     // A call whose work waits, such as a held message, did not fail.
     assert.deepEqual(toolGroupSummaryParts([bash("b1", 1, "error"), bash("b2", 2, "interrupted"), tool("k1", "mcp", "ui_meta", "MCP", 3, "blocked")]), { heading: "Ran 2 commands, used 1 tool", commands: 2, tools: 1, failed: 1, interrupted: 1 })
-    assert.equal(toolWorkCounts([{ ...bash("b1", 1), exitCode: 1 }, bash("b2", 2)]).failed, 1)
+    assert.equal(toolGroupSummaryParts([{ ...bash("b1", 1), exitCode: 1 }, bash("b2", 2)]).failed, 1)
     // A search that found nothing did not fail; one that could not run did (PI-INTERACTION-238).
     assert.equal(toolGroupSummaryParts([{ ...bash("b1", 1), exitCode: 1, noMatch: true }]).failed, 0)
     assert.equal(toolGroupSummaryParts([{ ...bash("b1", 1), exitCode: 1, noMatch: true }, { ...bash("b2", 2), exitCode: 2 }]).failed, 1)

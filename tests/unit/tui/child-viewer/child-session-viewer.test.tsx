@@ -60,7 +60,7 @@ async function renderViewer(surface: SessionSurface, input: ReturnType<typeof cr
       createProcessControls={() => ({ status: () => undefined, onDetach: () => {}, onStop: () => {} })}
       sessionIntro={{ runtimeIdentity: () => ({ version: "test", buildId: null }), showBuild: () => false, projectRoot: () => "/repo", accountHome: "/home", userDataRoot: "/home/.flywheel",
         branchName: () => undefined, modelLabel: () => "Child model", profileName: () => undefined,
-        fontTipDismissed: () => true, tabsHintDismissed: () => true, onDismissTabsHint: () => {}, moduleRows: () => [] }}
+        fontTipDismissed: () => true, onOpenProfile: () => {}, moduleRows: () => [] }}
       showThinking={() => false} diffColors={() => "theme"} onClose={() => {}} showToast={() => {}}
       roleView={() => undefined} childStatus={() => ({ waitingOn: undefined })} ensureChildViews={() => {}}
       modelLabel={() => "Child model"} onOpenModel={() => {}} transcriptInView={{ show: () => {} }} onOpenBackground={() => {}} followBackground={() => () => {}} readingsOf={createRoot(() => headerDisplay({ signals: { display: { compactionThreshold: 40_000 } } })).readingsOf} {...props} />
@@ -90,7 +90,7 @@ describe("child session viewer", () => {
     // Partial says so, and a failed child shows no notice.
     expect(render.captureCharFrame().includes("Partial: this subagent stopped before its work was done.")).toBe(runOutcome === "partial")
   })
-  it.each([60, 140])("keeps the finished notice inside an intact frame at width %i", async (width) => {
+  it.each([40, 60, 140])("keeps the finished notice inside a full-width frame at width %i", async (width) => {
     const original = viewerSurface("subagent").summary()!
     const surface = viewerSurface("subagent", { summary: () => ({ ...original, kind: "subagent", inputMode: { kind: "message" },
       runOutcome: "completed", admittedActions: [], lifecycleState: "inactive" }) })
@@ -101,6 +101,7 @@ describe("child session viewer", () => {
     expect(first).toBeGreaterThan(0)
     const bottom = rows.findIndex((row, index) => index > first && row.includes("╰"))
     expect(bottom).toBeGreaterThan(first)
+    expect(rows.findLast(row => row.includes("╰"))).toBe(`╰${"─".repeat(width - 2)}╯`)
     expect(rows.slice(first, bottom).map(row => row.replace(/[│]/g, "").trim()).join(" ")).toContain(
       "This subagent finished. Unread messages stay in the session that started it and return to the sending window's composer while it is open.")
   })
@@ -462,7 +463,8 @@ describe("child session viewer", () => {
     await Promise.resolve()
     await render.renderOnce()
     const settledFrame = render.captureCharFrame()
-    expect(settledFrame.split("\n").find((row) => row.includes("Idle"))).toMatch(/^│  ╰/)
+    expect(settledFrame).toContain("│  ╰")
+    expect(settledFrame).not.toMatch(/Idle|◌|Generating/)
     expect(settledFrame).not.toContain("Message this subagent")
   })
   it("offers subagent controls and cancels through the parent's tool call", async () => {
@@ -562,7 +564,6 @@ describe("child session viewer", () => {
 
   it("shares terminal-filling viewer dimensions with a minimum width", () => {
     expect(sessionViewerBodyHeight(12)).toBe(5)
-    expect(sessionViewerWidth(200)).toBe(198)
     expect(sessionViewerWidth(20)).toBe(34)
   })
 })

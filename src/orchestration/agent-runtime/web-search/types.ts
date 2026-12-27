@@ -72,6 +72,8 @@ export interface WebSearchResult {
 export interface WebSearchResponse {
   /** Rendered document content for open/click/find operations. */
   output?: string;
+  /** Page text without the provider's navigation instructions or failed-page sections. */
+  displayOutput?: string;
   results: readonly WebSearchResult[];
   /** One outcome for each operation of the command, in the order of `webOperations`. */
   outcomes: readonly WebOperationOutcome[];

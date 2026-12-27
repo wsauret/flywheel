@@ -12,7 +12,7 @@ import { PreviewSheet } from "./preview/session-preview.js"
 export async function promptSessionRename(client: ClientContextValue, sessionId: string): Promise<void> {
   const row = summaryOf(client.state(), sessionId)
   if (row === undefined) return
-  const originalTitle = row.subtitle ?? row.title
+  const originalTitle = row.title
   const originalShortTitle = effectiveSessionShortTitle(originalTitle, row.shortTitle)
   const [shortTitle, setShortTitle] = createSignal(originalShortTitle)
   const title = await client.prompt({

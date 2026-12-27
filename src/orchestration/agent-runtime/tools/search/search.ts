@@ -159,10 +159,7 @@ export const searchDefinition: RuntimeTool = {
       if (result.matches.length === 0) {
         if (result.skipReason) {
           const rel = displayRelativePath(searchPath, context.executionCwd);
-          formatted = {
-            content: `Cannot search '${rel}': ${result.skipReason}. The file was not searched; no matches returned.${skippedFileAlternatives(context.capabilities)}`,
-            outcome: "error",
-          };
+          formatted = searchFailure(`Cannot search '${rel}': ${result.skipReason}. The file was not searched; no matches returned.${skippedFileAlternatives(context.capabilities)}`);
         } else {
           formatted = { content: "No matches found", outcome: "ok" };
         }
@@ -525,8 +522,12 @@ type ValidatedSearchInput =
     }
   | { kind: "error"; result: ToolResult };
 
-function searchInputError(content: string): ValidatedSearchInput {
-  return { kind: "error", result: { content, outcome: "error" } };
+function searchFailure(content: string, displayContent = ""): ToolResult {
+  return { content, outcome: "error", details: { displayContent } };
+}
+
+function searchInputError(content: string, displayContent = ""): ValidatedSearchInput {
+  return { kind: "error", result: searchFailure(content, displayContent) };
 }
 
 async function validateSearchInput(input: RuntimeToolInput, context: ToolAdmissionContext): Promise<ValidatedSearchInput> {
@@ -552,7 +553,8 @@ async function validateSearchInput(input: RuntimeToolInput, context: ToolAdmissi
     }
 
     const rel = displayRelativePath(searchPath, executionCwd);
-    return searchInputError(`search path '${rel}' does not exist (resolved to ${searchPath}). Check the directory name and retry; the execution directory is ${executionCwd}.${await missingPathHint(context, searchPath, "any")}`);
+    const hint = await missingPathHint(context, searchPath, "any");
+    return searchInputError(`search path '${rel}' does not exist (resolved to ${searchPath}). Check the directory name and retry; the execution directory is ${executionCwd}.${hint}`, hint.trim());
   }
 
   const limitCheck = checkNumericRange(input.limit, "limit", { min: 1 });
@@ -614,12 +616,12 @@ async function validateSearchInput(input: RuntimeToolInput, context: ToolAdmissi
 }
 
 function handleSearchError(failure: unknown, pattern: string, searchPath: string, executionCwd: string): ToolResult {
-  if (failure instanceof SearchStoppedError) return { content: searchStoppedMessage("search", failure.stop), outcome: "error" };
+  if (failure instanceof SearchStoppedError) return searchFailure(searchStoppedMessage("search", failure.stop));
   const msg = errorMessage(failure);
   if (msg.includes("regex parse error")) {
-    return { content: `Invalid regex in 'pattern': ${msg}. Common causes: unescaped metacharacters (literal { } [ ] ( ) need backslash escapes), unbalanced groups, or syntax that neither the Rust regex engine nor PCRE2 accepts. Simplify the pattern or escape literal characters and retry.`, outcome: "error" };
+    return searchFailure(`Invalid regex in 'pattern': ${msg}. Common causes: unescaped metacharacters (literal { } [ ] ( ) need backslash escapes), unbalanced groups, or syntax that neither the Rust regex engine nor PCRE2 accepts. Simplify the pattern or escape literal characters and retry.`);
   }
   const rel = displayRelativePath(searchPath, executionCwd);
   log.warn("search failed", { pattern, path: rel, error: msg });
-  return { content: `search failed on path '${rel}': ${msg}. Verify the path exists and the constraints are correct, then retry.`, outcome: "error" };
+  return searchFailure(`search failed on path '${rel}': ${msg}. Verify the path exists and the constraints are correct, then retry.`);
 }

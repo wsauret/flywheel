@@ -65,6 +65,15 @@ test("intro module actions retain their node and focus while visible counts upda
     assert.equal(mounted.button("/papercuts"), action)
     assert.equal(action.ownerDocument.activeElement, action)
     assert.match(mounted.text(), /30 logged/)
+    mounted.publish({ ...initial, projectRoot: "/scratch/example", branch: "feature", panelSettings: fakePanelSettings({ profile: { displayName: "Personal", count: 2 } }) })
+    assert.equal(mounted.button("/papercuts"), action)
+    assert.doesNotMatch(mounted.text(), /example|feature/)
+    assert.match(mounted.text(), /Personal/)
+    const profile = mounted.button("/profile")
+    assert.ok(profile)
+    const click = profile.properties.onClick
+    if (typeof click === "function") click()
+    assert.deepEqual(mounted.calls(), [["profiles", { kind: "pick-profile" }]])
   } finally { mounted.dispose() }
 })
 

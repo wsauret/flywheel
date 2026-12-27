@@ -101,11 +101,10 @@ export function createComposerBorderLayout(deps: ComposerBorderLayoutDeps): Comp
       hasPendingQuestion: signals.pendingQuestion() !== undefined,
     }),
     activeSessionCount: deps.activeSessionCount(),
-    sessionCount: signals.sessionCount(),
     sessionsHint: { key: deps.chordFor("sessions"), label: "sessions" },
     resumeHint: deps.resumeOffered() ? { key: deps.chordFor("resume"), label: "resume" } : undefined,
     newHint: { key: deps.chordFor("new"), label: "new" },
-    closeHint: { key: deps.chordFor("tab.close"), label: "close tab" },
+    closeHint: { key: deps.chordFor("tab.close"), label: "close tab", shortLabel: "close" },
     switchHint: { key: deps.chordFor("tab.next"), label: "switch" },
   }))
   return { layout, needsYouCount, dismissUpdate: updateStatus.dismiss }

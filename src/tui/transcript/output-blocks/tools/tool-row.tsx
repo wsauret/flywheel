@@ -129,7 +129,8 @@ export function ToolRow(props: ToolRowProps) {
       const row = rowPresentation(tool, active())
       return { ...row, detail: fileChangeHeading(tool, selectFileChangeBody(tool, undefined)) ?? row.detail }
     }
-    return { name: props.readSection ? "" : tool.presentation.name, detail: outputExpanded() ? readRowLabel(tool) : readSummaryLabel(tool) }
+    const detail = tool.status === "error" ? tool.presentation.detail : outputExpanded() ? readRowLabel(tool) : readSummaryLabel(tool)
+    return { name: props.readSection ? "" : tool.presentation.name, detail }
   })
   const outputLines = createMemo(() => {
     if (!hasExpandableOutput() || !outputExpanded()) return { before: [], match: undefined }

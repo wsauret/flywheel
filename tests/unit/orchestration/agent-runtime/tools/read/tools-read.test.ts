@@ -289,6 +289,12 @@ describe("read tool", () => {
     expect(result.outcome).toBe("error");
     expect(result.content).toContain("Failed to read");
     expect(result.content).toContain("Use list");
+    expect(result.details).toEqual({ displayContent: "" });
+
+    fs.writeFileSync(path.join(tmpDir, "app.tsx"), "alpha");
+    const batch = await readDefinition.execute({ path: ["app.tsx", "app.ts"] }, ctx);
+    expect(batch.content).toContain("Do not retry blindly");
+    expect(batch.details).toMatchObject({ displayContent: "### app.tsx\nalpha\n\n### app.ts\nNo such file or directory\nDid you mean app.tsx?" });
   });
 
   it("summarizes a function longer than the default line window without appending a map", async () => {

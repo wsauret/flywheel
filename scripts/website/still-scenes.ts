@@ -80,8 +80,6 @@ const SCREENS: readonly Screen[] = [
       await askInNewChat(client, SECRET_REQUEST, "Keep the old secret valid for a while?")
       await askInNewChat(client, TESTS_REQUEST, "I will time each test file first.")
       await askInNewChat(client, EXPORT_REQUEST, "the tests pass.")
-      // The notice of the new chat covers a corner of the screen until it leaves.
-      await client.pollPane("the notice to leave", (pane) => !pane.includes("New session started"), 15_000)
     },
     open: async (client) => {
       await press(client, "C-s")

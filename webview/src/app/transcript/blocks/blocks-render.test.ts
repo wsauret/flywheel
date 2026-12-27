@@ -442,14 +442,16 @@ test("message times use absolute earlier-day dates, next-block durations and run
 /** The words a rendered fragment shows, without its markup. */
 const textOf = (html: string) => html.replace(/<!--[\s\S]*?-->|<[^>]*>/g, "")
 
-test("a folded turn shows its absolute start, duration and failed count in the same quiet summary", () => {
+test("a settled turn shows its duration and date, adding work and failures only while folded", () => {
   const start = new Date(2025, 0, 2, 16, 32).getTime()
-  const html = renderTurnFold([
+  const blocks: FrontendOutputBlock[] = [
     { kind: "userMessage", id: "person", content: "Do it", timestamp: start, pending: false, injected: false },
     tool({ name: "bash", action: "shell_exec", timestamp: start + 1000, exitCode: 1, fileChangeKind: undefined }),
     { kind: "text", id: "answer", content: "Done", timestamp: start + 481000 },
-  ])
-  assert.match(textOf(html.slice(html.indexOf("<button"), html.indexOf("</button>"))), /2025 · .* · Worked 8m 1s · ran 1 command · 1 failed/)
+  ]
+  const html = renderTurnFold(blocks)
+  assert.match(textOf(html), /^▾Worked 8m 1s on [^:]*2025$/)
+  assert.match(textOf(renderTurnFold(blocks, false)), /^▸Worked 8m 1s on [^:]*2025, ran a command, 1 failed$/)
   assert.doesNotMatch(html, /row-meta/)
   assert.doesNotMatch(html, /tool-group-failed/)
 })

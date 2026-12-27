@@ -5,7 +5,7 @@ import type { ListedTurns } from "../../../../src/protocol/client/session/sessio
 import { selectNeedsYou, type NeedsYou } from "../../../../src/protocol/client/session/needs-you.js"
 import type { BuiltInCommandDescriptor, OffCommandDescriptor } from "../../../../src/protocol/commands/command-catalog-protocol-types.js"
 import { projectNameOf } from "../../../../src/protocol/client/format.js"
-import { effectiveSessionShortTitle, type FrontendActivity, type FrontendOutputBlock, type FrontendToolEntry, type FrontendToolStreamingText, type RuntimeHealth, type SessionCatalogError, type SessionRow } from "../../../../src/protocol/runtime/app-service-types.js"
+import type { FrontendActivity, FrontendOutputBlock, FrontendToolEntry, FrontendToolStreamingText, RuntimeHealth, SessionCatalogError, SessionRow } from "../../../../src/protocol/runtime/app-service-types.js"
 import type { TranscriptStore } from "../../../../src/protocol/client/chat/transcript/transcript-store.js"
 import type { TranscriptStatus } from "../../../../src/protocol/client/chat/transcript/transcript-view.js"
 import type { ProcessStatus } from "../../../../src/protocol/client/chat/transcript/transcript-model.js"
@@ -191,10 +191,8 @@ export interface SessionSummary {
   readonly awaitingAnswer?: boolean
   readonly notices?: SessionRow["notices"]
   readonly id: string
-  /** The name the row leads with: the short title when the session has one. */
+  /** The full session title, or the compact name of a child agent. */
   readonly title: string
-  /** The session's longer description, when it differs from the title. */
-  readonly subtitle?: string
   /** The actual compact title, absent when the session has none. */
   readonly shortTitle?: string
   readonly kind: SessionRow["kind"]
@@ -504,7 +502,6 @@ function sameReading(left: SessionReading, right: SessionReading): boolean {
 function sameSummary(left: SessionSummary, right: SessionSummary): boolean {
   return left.id === right.id
     && left.title === right.title
-    && left.subtitle === right.subtitle
     && left.shortTitle === right.shortTitle
     && left.kind === right.kind
     && left.lifecycleState === right.lifecycleState
@@ -536,15 +533,13 @@ function sameDiffStats(left: SessionSummary["diffStats"], right: SessionSummary[
 }
 
 function toSummary(row: SessionRow, detail: SessionReading): SessionSummary {
-  const title = row.kind === "chat" ? effectiveSessionShortTitle(row.title, row.shortTitle) : row.shortTitle || row.title
   return {
     ...(detail.awaitingAnswer ? { awaitingAnswer: true } : {}),
     get step() { return detail.awaitingAnswer ? detail.question : detail.working && row.kind === "chat" ? row.step : undefined },
     ...(row.notices === undefined ? {} : { notices: row.notices }),
     id: row.id,
-    title,
+    title: row.kind === "chat" && row.title ? row.title : row.shortTitle || row.title,
     ...(row.shortTitle ? { shortTitle: row.shortTitle } : {}),
-    ...(title !== row.title ? { subtitle: row.title } : {}),
     kind: row.kind,
     lifecycleState: row.lifecycleState,
     active: row.lifecycleState === "active",

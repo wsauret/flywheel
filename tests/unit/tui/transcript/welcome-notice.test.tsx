@@ -18,7 +18,7 @@ const theme = resolveTheme(flywheelTheme, "dark")
  *  rendered card never depends on the developer's own account state. */
 const ACCOUNT_HOME = "/Users/test"
 
-interface RenderOptions { runtimeIdentity?: Accessor<RuntimeIdentity | undefined>; showBuild?: Accessor<boolean>; availableWidth?: number; frameWidth?: number; frameHeight?: number; projectRoot?: string; accountHome?: string; tabsHintDismissed?: Accessor<boolean>; onDismissTabsHint?: () => void; fontTipDismissed?: Accessor<boolean>; moduleRows?: readonly ModuleRow[]; branchName?: Accessor<string | undefined>; modelLabel?: Accessor<string | undefined>; profileName?: Accessor<string | undefined>; noProviderReady?: boolean; afterFirstRender?: (result: Awaited<ReturnType<typeof testRender>>) => void | Promise<void>; releaseNotice?: Accessor<UpdateStatusView["releaseNotice"]>; onDismissReleaseNotice?: () => void }
+interface RenderOptions { onOpenProfile?: () => void; runtimeIdentity?: Accessor<RuntimeIdentity | undefined>; showBuild?: Accessor<boolean>; availableWidth?: number; frameWidth?: number; frameHeight?: number; projectRoot?: string; accountHome?: string; fontTipDismissed?: Accessor<boolean>; moduleRows?: readonly ModuleRow[]; branchName?: Accessor<string | undefined>; modelLabel?: Accessor<string | undefined>; profileName?: Accessor<string | undefined>; noProviderReady?: boolean; afterFirstRender?: (result: Awaited<ReturnType<typeof testRender>>) => void | Promise<void>; releaseNotice?: Accessor<UpdateStatusView["releaseNotice"]>; onDismissReleaseNotice?: () => void }
 
 interface RenderedSpan { readonly text: string; readonly fg: { equals(other: RGBA): boolean }; readonly attributes: number }
 
@@ -40,13 +40,12 @@ async function renderSessionIntroSpans(options: RenderOptions = {}): Promise<{ f
           userDataRoot: `${options.accountHome ?? ACCOUNT_HOME}/.flywheel`,
           sessionKind: () => "chat",
           modelLabel: options.modelLabel ?? (() => "gpt-5.5 xhigh"),
+          onOpenProfile: options.onOpenProfile ?? (() => {}),
           profileName: options.profileName ?? (() => "personal"),
           moduleRows: () => options.moduleRows ?? [],
           availableWidth: () => options.availableWidth ?? 90,
           noProviderReady: () => options.noProviderReady ?? false,
           branchName: options.branchName ?? (() => "main"),
-          tabsHintDismissed: options.tabsHintDismissed ?? (() => false),
-          onDismissTabsHint: options.onDismissTabsHint ?? (() => {}),
           fontTipDismissed: options.fontTipDismissed ?? (() => false),
           releaseNotice: options.releaseNotice === undefined ? undefined : { notice: options.releaseNotice, dismiss: options.onDismissReleaseNotice ?? (() => {}) },
         })
@@ -74,7 +73,7 @@ async function renderSessionIntro(options: RenderOptions = {}): Promise<string> 
 }
 
 describe("SessionIntroBlock", () => {
-  it("shows the runtime release notice first, bold with a muted link, and dismisses from its x button", async () => {
+  it("shows the runtime release notice, bold with a muted link, and dismisses from its x button", async () => {
     let dismissals = 0
     const notice = { version: "0.1.2", message: "Updated to v0.1.2. Got 1 feature and 2 fixes.", url: "https://github.com/wsauret/flywheel/releases" }
     const rendered = await renderSessionIntroSpans({
@@ -90,14 +89,13 @@ describe("SessionIntroBlock", () => {
     })
     expect(rendered.frame).toContain(notice.message)
     expect(rendered.frame).toContain(`${notice.url} for details`)
-    expect(rendered.frame.indexOf("Updated to")).toBeLessThan(rendered.frame.indexOf("Each tab"))
     const message = rendered.spans.find((span) => span.text.includes("Updated to"))
     expect((message?.attributes ?? 0) & BOLD).toBe(BOLD)
     expect(rendered.spans.find((span) => span.text.includes(notice.url))?.fg.equals(theme.textMuted)).toBe(true)
     expect((rendered.spans.find((span) => span.text.includes(notice.url))?.attributes ?? 0) & UNDERLINE).toBe(UNDERLINE)
     expect(rendered.links).toContain(notice.url)
     expect(dismissals).toBe(1)
-    const narrow = await renderSessionIntroSpans({ releaseNotice: () => notice, availableWidth: 28, frameWidth: 40, frameHeight: 32, tabsHintDismissed: () => true, fontTipDismissed: () => true })
+    const narrow = await renderSessionIntroSpans({ releaseNotice: () => notice, availableWidth: 28, frameWidth: 40, frameHeight: 32, fontTipDismissed: () => true })
     const lines = narrow.frame.split("\n").map((line) => line.trimEnd())
     expect(narrow.links).toContain(notice.url)
     const start = lines.findIndex((line) => line.includes("Updated to"))
@@ -112,7 +110,7 @@ describe("SessionIntroBlock", () => {
     const result = await testRender(() => createComponent(ThemeProvider, { mode: "dark", get children() { return createComponent(SessionIntroBlock, {
       projectRoot: () => "/scratch", accountHome: "/scratch", userDataRoot: "/scratch/.flywheel", runtimeIdentity: () => undefined, showBuild: () => false,
       sessionKind: () => "chat", modelLabel: () => undefined, profileName: () => undefined, moduleRows: rows, availableWidth: () => 90, branchName: () => undefined,
-      tabsHintDismissed: () => true, onDismissTabsHint() {}, fontTipDismissed: () => true,
+      onOpenProfile() {}, fontTipDismissed: () => true,
     }) } }), { width: 100, height: 16 })
     const descendants = (node: Renderable): Renderable[] => [node, ...node.getChildren().flatMap(descendants)]
     try {
@@ -183,45 +181,26 @@ describe("SessionIntroBlock", () => {
     expect(frame).toContain("project:   ~\\Documents\\…\\example-project\\flywheel-tui")
   })
 
-  it("shows the Flywheel summary and dismisses only the tabs hint on click", async () => {
-    const [dismissed, setDismissed] = createSignal(false)
-    let dismissals = 0
-    const frame = await renderSessionIntro({
-      tabsHintDismissed: dismissed,
+  it("shows the session facts and opens the profile picker without repeating the tab shortcuts", async () => {
+    let opened = 0
+    const { frame, spans } = await renderSessionIntroSpans({
+      onOpenProfile: () => { opened++ },
       afterFirstRender: async (result) => {
-        const initial = result.captureCharFrame()
-        expect(initial).toContain(">_ Flywheel (v0.0.1)")
-        expect(initial).not.toContain("session:   chat")
-        expect(initial).toContain("model:     gpt-5.5 xhigh   /model to change")
-        expect(initial).toContain("project:   ~/Documents/…/example-project/flywheel-tui")
-        expect(initial).toContain("profile:   personal   /settings to change")
-        expect(initial).toContain("Each tab is one session")
-        expect(initial).not.toContain("ctrl+n new chat")
-        expect(initial).not.toContain("? help")
-        const lines = initial.split("\n")
-        const y = lines.findIndex((line) => line.includes("Each tab is one session"))
-        const x = lines[y]?.trimEnd().lastIndexOf("x") ?? -1
-        if (x < 0) throw new Error("tabs hint dismiss button not rendered")
-        await result.mockMouse.click(x, y)
+        const lines = result.captureCharFrame().split("\n")
+        const y = lines.findIndex((line) => line.includes("profile:"))
+        expect(lines[y]).toContain("profile:   personal   /profile to change")
+        await result.mockMouse.click(lines[y]!.indexOf("/profile"), y)
       },
-      onDismissTabsHint: () => { dismissals += 1; setDismissed(true) },
     })
-    expect(dismissals).toBe(1)
+    expect(opened).toBe(1)
+    expect(spans.find((span) => span.text.includes("/profile"))?.fg.equals(theme.primary)).toBe(true)
     expect(frame).toContain(">_ Flywheel (v0.0.1)")
+    expect(frame).not.toContain("session:   chat")
+    expect(frame).toContain("model:     gpt-5.5 xhigh   /model to change")
+    expect(frame).toContain("project:   ~/Documents/…/example-project/flywheel-tui")
     expect(frame).not.toContain("Each tab is one session")
-  })
-
-  it("wraps the tabs hint and its x button to the welcome card width", async () => {
-    const frame = await renderSessionIntro({ availableWidth: 28, frameWidth: 40, frameHeight: 20 })
-    const hintLines = frame
-      .split("\n")
-      .map((line) => line.trimEnd())
-      .filter((line) => /Each tab|fresh one|closes it/.test(line))
-
-    expect(hintLines.length).toBeGreaterThan(1)
-    for (const line of hintLines) {
-      expect(displayWidth(line.trimStart())).toBeLessThanOrEqual(28)
-    }
+    expect(frame).not.toContain("ctrl+n")
+    expect(frame).not.toContain("? help")
   })
 
   it("distinguishes module commands, values, hints and warnings by colour", async () => {

@@ -225,7 +225,6 @@ export function PreviewSheet(props: { id: string; actions: SessionRowActions; di
     </>
     return <Sheet title={row().title} onClose={dismiss} footer={footer}>
       <div class="peek-head">
-        <Show when={row().subtitle}>{line => <div class="peek-desc">{line()}</div>}</Show>
         <div class="peek-stats"><span>{previewStats(control.detail())}</span><Show when={marked()}><span style={{ visibility: updating() ? "visible" : "hidden" }}>totals updating</span></Show><SessionDiff session={row()} /></div>
       </div>
       <div class="peek-steps" tabIndex={0} ref={element => { output = element }} aria-label="Latest steps">

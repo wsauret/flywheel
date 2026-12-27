@@ -295,6 +295,7 @@ function createNode(tag: string | undefined, text?: string): Node {
         : []))
     },
     querySelector(selector) {
+      if (selector === ".disclosure") return nodes(created).find(node => String(node.properties.class).split(" ").includes("disclosure")) ?? null
       if (selector === "[data-expansion-pending]") return nodes(created).find(node => node.dataset.expansionPending === "true") ?? null
       if (selector === ":scope > .tool-body") return created.children.find(node => node.properties.class === "tool-body") ?? null
       const block = /^\[data-find-block="(.*)"\]$/.exec(selector)

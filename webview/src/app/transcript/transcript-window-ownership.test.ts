@@ -189,7 +189,7 @@ describe("a window that opened inside a turn", () => {
     const watch = { ...tool("watch"), watchCommand: { processId: "p", lineCount: 1, outcome: "Stopped" } }
     const mounted = mountToolGroup([watch, answer])
     try {
-      mounted.toggle()
+      assert.equal(mounted.groupOpen(), undefined)
       const viewport = mounted.viewport()
       const heading = mounted.elements().find(node => node.properties["data-watch-tool"] === "watch")
       assert.ok(viewport && heading)
@@ -212,13 +212,14 @@ describe("a window that opened inside a turn", () => {
       mounted.publish({ ...rest, startBlockIndex: 1 })
       mounted.markBlock("tool:watch")
       assert.match(mounted.text(), /recorded line/)
-      mounted.toggle()
+      const close = mounted.elements().find(node => node.properties["data-watch-tool"] === "watch")?.properties.onClick
+      assert.ok(typeof close === "function")
+      close()
       assert.doesNotMatch(mounted.text(), /recorded line/)
       mounted.publish({ blocks: [tool("earlier"), watch, answer], startBlockIndex: 0 })
       mounted.frame()
-      mounted.toggle()
       assert.equal(mounted.groupOpen(), true)
-      assert.doesNotMatch(mounted.text(), /recorded line/, "opening the group does not undo a manual close")
+      assert.doesNotMatch(mounted.text(), /recorded line/, "growing the group does not undo a manual close")
     } finally { mounted.dispose() }
   })
 

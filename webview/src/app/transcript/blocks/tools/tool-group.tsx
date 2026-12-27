@@ -1,5 +1,5 @@
 import { Key } from "@solid-primitives/keyed"
-import { type Accessor, batch, createMemo, type JSX, Show } from "solid-js"
+import { type Accessor, batch, createEffect, createMemo, on, type JSX, Show } from "solid-js"
 
 import type { FrontendToolEntry } from "../../../../../../src/protocol/runtime/app-service-types.js"
 import { blockIdentity } from "../../../../../../src/protocol/transcript/block-identity.js"
@@ -8,7 +8,6 @@ import { toolGroupView } from "../../../../../../src/protocol/client/chat/transc
 import { foldCallRows } from "../../../../../../src/protocol/client/chat/transcript/tool-run-category.js"
 import { rowBlockIdentities, toolGroupKeys, type ToolGroup, type PresentedWebBlock } from "../../../../client/session/residents/tool-runs.js"
 import { type BlockProps, type createToolPresentation, type ToolProps, ToolRow } from "../blocks.js"
-import { Icon, ICONS } from "../../../controls/icons.js"
 import { callLineKey, type BlockDisclosure } from "../block-disclosure.js"
 import { BlockTime, RowTime } from "../../reading/row-time.js"
 
@@ -40,6 +39,14 @@ export function ToolGroupBlock(props: {
     tailCanGrow: props.tailCanGrow,
     processStatus: props.processStatus,
     choice: choice(),
+  }))
+  const single = createMemo(() => view().single)
+  let header: HTMLButtonElement | undefined
+  let body: HTMLDivElement | undefined
+  // Capture focus before the heading leaves, then move it to the call after rendering.
+  const transferFocus = createMemo(() => single() && header !== undefined && header.ownerDocument.activeElement === header)
+  createEffect(on(transferFocus, move => {
+    if (move) body?.querySelector<HTMLButtonElement>(".disclosure")?.focus({ preventScroll: true })
   }))
   const open = () => view().open
   const rows = createMemo(() => view().rows)
@@ -92,21 +99,27 @@ export function ToolGroupBlock(props: {
   }
   return (
     <div class="block chain tool-group" data-tool-stretch={props.group.id} classList={{ open: open() }}>
-      <RowTime timestamp={props.group.timestamp} end={props.group.endTimestamp} running={view().active} always={view().active} />
-      <div class="tool-head">
-        <button class="disclosure tool-group-head" classList={{ static: empty() }}
-          aria-expanded={empty() ? undefined : open()} onClick={toggle}>
-          <span class="chevron">{view().active ? <span class="marker-dot live" /> : empty() ? <span class="marker-dot" /> : open() ? "▾" : "▸"}</span>
-          <span class="tool-group-summary">
-            <Icon path={tally().commands >= tally().tools ? ICONS.terminal : ICONS.list} />
-            <span>{tally().heading}</span>
-            <Show when={tally().outcome}>{" "}<span class="tool-group-outcome">{tally().outcome}</span></Show>
-          </span>
-          <Show when={scriptInterrupted()}><span>Interrupted</span></Show>
-        </button>
-        <Show when={collapsedCommand()}>{entry => props.presentation(entry, () => blockIdentity(entry())).actions}</Show>
-      </div>
-      <div class="group-body">
+      <RowTime timestamp={view().earliestCall ?? props.group.timestamp}
+        id={single() && props.group.members[0] ? blockIdentity(props.group.members[0]) : undefined}
+        end={single() ? undefined : props.group.endTimestamp}
+        running={view().active} always={view().active || (open() && !single())} />
+      <Show when={!single()}>
+        <div class="tool-head">
+          <button ref={element => { header = element }} class="disclosure tool-group-head" classList={{ static: empty() }}
+            aria-expanded={empty() ? undefined : open()} onClick={toggle}>
+            <span class="chevron">{view().active ? <span class="marker-dot live" /> : empty() ? <span class="marker-dot" /> : open() ? "▾" : "▸"}</span>
+            <span class="tool-group-summary">
+              <span>{tally().heading}</span>
+              <Show when={tally().failed}>{" "}<span class="tool-group-outcome">{`(${tally().failed} failed)`}</span></Show>
+            </span>
+            <Show when={tally().compactOutcome}>{" "}<span class="tool-group-outcome">{tally().compactOutcome}</span></Show>
+            <Show when={scriptInterrupted()}><span>Interrupted</span></Show>
+          </button>
+          <Show when={collapsedCommand()}>{entry => props.presentation(entry, () => blockIdentity(entry())).actions}</Show>
+        </div>
+      </Show>
+      <div ref={element => { body = element }} class="group-body" classList={{ single: single() }}>
+        <Show when={single() && scriptInterrupted()}><div class="tool-notice">Interrupted</div></Show>
         <Key each={rows()} by={blockIdentity}>
           {row => {
             const call = createMemo((): FrontendToolEntry | undefined => {
@@ -119,7 +132,7 @@ export function ToolGroupBlock(props: {
               const item = props.presentation(entry, key, () => lines().get(key()))
               return <ToolRow entry={entry()} tool={item} onOwnRow={props.onOwnRow}
                 onOpenOutput={() => props.disclosure.setOpen(props.sessionId, choiceKey(), true)}
-                meta={<BlockTime block={row()} processStatus={props.processStatus} inline />} />
+                meta={<Show when={!single()}><BlockTime block={row()} processStatus={props.processStatus} inline /></Show>} />
             }}</Show>
           }}
         </Key>

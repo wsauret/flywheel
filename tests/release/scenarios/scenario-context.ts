@@ -29,8 +29,7 @@ import type { MetricValues } from "../lib/metrics.js"
 import type { Timeline } from "../lib/timeline.js"
 import { sleep, type TmuxApp } from "../../../scripts/uat/tmux-driver.js"
 
-/** The idle prompt shared by the released “fresh chat” and current “new session” wording. */
-export const READY_MARKER = "Send a message (ctrl+n for "
+export { READY_PROMPT as READY_MARKER } from "../../../scripts/uat/tmux-driver.js"
 
 /** The welcome card's title once the runtime identity is known: `>_ Flywheel (v0.0.10)`. */
 export const INTRO_TITLE_MARKER = "Flywheel (v"

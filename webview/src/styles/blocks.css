@@ -559,7 +559,21 @@
 .group-loading.plan-notice { color: var(--fw-warning); }
 
 .tool-group-summary, .turn-fold { font-weight: 400; color: var(--fw-fg-muted); }
-.tool-group-summary { display: flex; flex-wrap: wrap; align-items: center; gap: var(--fw-s1); }
+/* A failure count that cannot fit moves wholly outside the visible line.
+   The name gets the full line before it shortens. */
+.tool-group-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  min-width: 0;
+  max-height: 1lh;
+  overflow: clip;
+  white-space: nowrap;
+  gap: var(--fw-s1);
+}
+.tool-group-summary > :first-child { overflow: hidden; text-overflow: ellipsis; }
+.tool-group-outcome { flex: none; }
+.tool-group > .group-body.single { padding-left: 0; }
 .disclosure:has(.marker-dot.live) :is(.tool-group-summary, .tool-detail:not(.tool-detail-error)) { color: var(--fw-fg); }
 .disclosure:has(.marker-dot.live) .tool-title { color: var(--fw-tool-name); }
 .turn-fold { align-items: flex-start; }

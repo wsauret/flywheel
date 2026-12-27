@@ -7,7 +7,7 @@
 
 import { declaredWebCall } from "../../../infra/substrate/output/tools/web-call.js";
 import type { WebOperationOutcome, WebSearchPort, WebSearchCommand, WebSearchResponse } from "../web-search/types.js";
-import { webOperations, WebSearchError } from "../web-search/types.js";
+import { UNKNOWN_REFERENCE, webOperations, WebSearchError } from "../web-search/types.js";
 import type { AdvertisedTool, RuntimeTool, ToolResult } from "./types.js";
 
 /** The web tool as the model sees it, whichever retrieval provider serves it. */
@@ -115,15 +115,20 @@ export function createWebTool(webSearch: WebSearchPort): RuntimeTool {
         const targetName = named?.title || named?.url;
         const failures = response.outcomes.flatMap((outcome) => outcome.failure === undefined ? [] : [failureLine(outcome, outcome.failure)]);
         const failed = failures.length === response.outcomes.length;
+        // The row states the first error of a failed call. Only further failures need a body.
+        const readerFailures = response.outcomes.slice(failed ? 1 : 0).flatMap((outcome) =>
+          outcome.failure === undefined ? [] : [failureLine(outcome, outcome.failure, "reader")]);
+        const body = (lines: string[], audience: "reader" | "model") =>
+          [lines.join("\n"), failed ? "" : formatResponse(response, audience)].filter(Boolean).join("\n\n");
         return {
-          content: [...failures.length > 0 ? [failures.join("\n")] : [], ...failed ? [] : [formatResponse(response)]].join("\n\n"),
+          content: body(failures, "model"),
           outcome: failed ? "error" : "ok",
           // A script can filter every result, so the display limit does not apply to it.
           ...failed ? {} : { scriptValue: { results: response.results, output: response.output, failures } },
-          ...targetName ? { details: { targetName } } : {},
+          details: { ...targetName ? { targetName } : {}, displayContent: body(readerFailures, "reader") },
         };
       } catch (error) {
-        if (error instanceof WebSearchError) return { content: `web search failed: ${error.message}`, outcome: "error" };
+        if (error instanceof WebSearchError) return { content: `web search failed: ${error.message}`, outcome: "error", details: { displayContent: "" } };
         throw error;
       }
     },
@@ -132,8 +137,12 @@ export function createWebTool(webSearch: WebSearchPort): RuntimeTool {
 
 /** One plain line for a failed operation (ARCH-TOOLS-071). The row of a failed call shows only its reason, so a change of
  *  the words before the reason also changes `headline` in `output-formatter.ts`. */
-function failureLine({ operation, url }: WebOperationOutcome, failure: string): string {
-  return `Could not ${attempted(operation, url)}: ${failure}.`;
+function failureLine({ operation, url }: WebOperationOutcome, failure: string, audience: "model" | "reader" = "model"): string {
+  const reason = audience === "reader" && (failure === UNKNOWN_REFERENCE || operation.kind === "click") ? failure.split(". ", 1)[0] : failure;
+  const attempt = audience === "reader" && operation.kind === "click"
+    ? url ? `follow a link to ${url}` : "follow a link"
+    : attempted(operation, url ?? (audience === "reader" ? "a search result" : undefined));
+  return `Could not ${attempt}: ${reason}.`;
 }
 
 function attempted(operation: WebOperationOutcome["operation"], url: string | undefined): string {
@@ -151,21 +160,25 @@ function attempted(operation: WebOperationOutcome["operation"], url: string | un
 const RESULT_LIMIT = 10;
 
 /** What the operations that worked returned. */
-function formatResponse(response: WebSearchResponse): string {
+function formatResponse(response: WebSearchResponse, audience: "model" | "reader"): string {
   const sections: string[] = [];
   if (response.results.length > 0) {
     const shown = response.results.slice(0, RESULT_LIMIT);
     const lines = shown.map((result, index) => {
+      if (audience === "reader") {
+        return [result.title || result.url || "(untitled)", result.title && result.url !== result.title ? result.url : undefined, result.snippet].filter(Boolean).join("\n");
+      }
       const head = `${index + 1}. ${result.title ?? result.url ?? "(untitled)"}${result.refId ? ` [${result.refId}]` : ""}`;
       const url = result.url ? `\n   ${result.url}` : "";
       const snippet = result.snippet ? `\n   ${result.snippet}` : "";
       return `${head}${url}${snippet}`;
     });
     const omitted = response.results.length - shown.length;
-    if (omitted > 0) lines.push(`(${omitted} lower-ranked results omitted; refine the query to surface others)`);
-    sections.push(`Results (open by ref_id or URL):\n\n${lines.join("\n\n")}`);
+    if (audience === "model" && omitted > 0) lines.push(`(${omitted} lower-ranked results omitted; refine the query to surface others)`);
+    sections.push((audience === "model" ? "Results (open by ref_id or URL):\n\n" : "") + lines.join("\n\n"));
   }
-  if (response.output) sections.push(response.output);
+  const output = audience === "reader" ? response.displayOutput ?? response.output : response.output;
+  if (output) sections.push(output);
   if (sections.length === 0) {
     const queries = response.outcomes.flatMap(({ operation, failure }) => operation.kind === "search_query" && failure === undefined ? [`"${operation.q}"`] : []).join(", ");
     return queries ? `No results for ${queries}.` : "The operation returned no content.";

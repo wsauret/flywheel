@@ -107,7 +107,7 @@ describe("tool entry execution output", () => {
     } finally { result.renderer.destroy() }
   })
 
-  it("shows the handoff summary beside a closed group and opens its report separately", async () => {
+  it("shows the handoff summary beside a settled read and opens its report separately", async () => {
     const projector = new OutputProjector({ executionCwd: "/workspace" })
     const input = { summary: "Checked src/lib/engine.ts and tests.", path: "report.md" }
     projector.apply({ type: "tool-use", toolUseId: "read", name: "read", input: { path: input.path }, timestamp: 1 })
@@ -117,7 +117,7 @@ describe("tool entry execution output", () => {
     const { timelineBlocks } = terminalTranscript(projector.getBlocks(), false)
     const [group, handoff] = timelineBlocks
     if (group?.kind !== "toolRun" || handoff?.kind !== "tool") throw new Error("expected a group followed by a standalone handoff")
-    expect((await captureToolRun(group)).trim()).toBe("• Used 1 tool ▸")
+    expect((await captureToolRun(group)).trim()).toBe("• Read report.md")
     const result = await renderToolEntry(handoff)
     try {
       await result.renderOnce()

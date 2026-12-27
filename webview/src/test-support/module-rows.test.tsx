@@ -5,7 +5,6 @@ import { importBuiltModule } from "./import-built-module.js"
 import { loadSolidFixture } from "./solid-transform.js"
 
 import type { McpStatusRow } from "../../../src/protocol/modules/mcp.js"
-import type { ActiveModel } from "../client/session/residents/active-model.js"
 
 const build = await Bun.build({
   entrypoints: [fileURLToPath(new URL("module-rows-fixture.ts", import.meta.url))],
@@ -52,12 +51,12 @@ describe("web row hosts", () => {
     assert.match(renderIntroCard(empty, { runtimeVersion: "0.0.10", runtimeBuildId: null, showBuild: true }).html, /\(v0\.0\.10 build unavailable\)/)
   })
 
-  test("the intro card names the effort that the model takes, and says fast after it only while the seat runs fast", () => {
-    const seat = { model: "gpt-6", effort: "high" }
-    const words = (activeModel: ActiveModel) => renderIntroCard(FRAME, { activeModel }).html.replace(/<[^>]*>/g, "")
-    assert.match(words({ ...seat, runsFast: true }), /gpt-6 high fast\/model/)
-    assert.match(words(seat), /gpt-6 high\/model/)
-    assert.match(words({ model: "plain" }), /plain \/model/)
+  test("with no facts the intro shows the name without a box or duplicate readings", () => {
+    const { html } = renderIntroCard({ ...FRAME, papercuts: null, definitionStaleness: null, mcp: null }, {
+      activeModel: { model: "gpt-6", effort: "high", runsFast: true },
+    })
+    assert.match(html, /Flywheel/)
+    assert.doesNotMatch(html, /intro-card|<dl|gpt-6|\/model|\/profile/)
   })
 
   test("both hosts render one row description with the same labels, values, and actions", () => {

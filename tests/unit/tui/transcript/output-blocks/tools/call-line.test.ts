@@ -1,3 +1,4 @@
+import { formatMoment } from "../../../../../../src/protocol/client/format.js"
 import { describe, expect, it } from "bun:test"
 import { createSignal } from "solid-js"
 import { TextRenderable, type BaseRenderable } from "@opentui/core"
@@ -46,12 +47,12 @@ describe("a line of repeated calls", () => {
     const result = await renderToolRun(run, { height: 80 })
     const node = (label: string) => textNodes(result.renderer.root).find(text => text.plainText.includes(label))
     try {
-      expect(trimmed(await paint(result))).toEqual(["• Ran a command ▾", "└ Bash Query the session's facts ▸"])
+      expect(trimmed(await paint(result))).toEqual([`• Ran a command ▾ ${formatMoment(0)}`, "└ Bash Query the session's facts ▸"])
       const single = node("Query the session's facts")
       expect(single).toBeInstanceOf(TextRenderable)
       for (const count of [2, 3, 50]) {
         publish(toolRunOf(calls.slice(0, count)))
-        expect(trimmed(await paint(result))).toEqual([`• Ran ${count} commands ▾`, `└ Bash Query the session's facts ×${count} ▸`])
+        expect(trimmed(await paint(result))).toEqual([`• Ran ${count} commands ▾ ${formatMoment(0)}`, `└ Bash Query the session's facts ×${count} ▸`])
         expect(node(`×${count}`)).toBe(single)
       }
       const open = trimmed(await clickAway(result, 1))
@@ -66,7 +67,7 @@ describe("a line of repeated calls", () => {
       const body = trimmed(await clickAway(result, 3))
       expect(body.slice(3, 8)).toEqual(["├ Bash Query the session's facts ▾", "│ sqlite3 facts 1", "│ result 1", "│", "├ Bash Query the session's facts ▸"])
       await clickAway(result, 3)
-      expect(trimmed(await clickAway(result, 1))).toEqual([expect.stringContaining("Ran 52 commands ▾"), "┗ Bash Query the session's facts ×52 ▸"])
+      expect(trimmed(await clickAway(result, 1))).toEqual([expect.stringContaining("52 commands ▾"), "┗ Bash Query the session's facts ×52 ▸"])
     } finally { result.renderer.destroy() }
   })
 
@@ -78,7 +79,7 @@ describe("a line of repeated calls", () => {
       expect(await clickAway(result, 1)).toContain("result 0")
       publish(toolRunOf([query(0), query(1), failedQuery(2, "Not found")]))
       expect(trimmed(await paint(result))).toEqual([
-        "• Ran 3 commands (1 failed) ▾",
+        `• Ran 3 commands (1 failed) ▾ ${formatMoment(0)}`,
         "└ Bash Query the session's facts ×3 (1 failed) ▾",
         "├ Bash Query the session's facts ▾", "│ sqlite3 facts 0", "│ result 0", "│",
         "├ Bash Query the session's facts ▸",
@@ -126,7 +127,7 @@ describe("a line of repeated calls", () => {
       expect(mounted[0]?.plainText).not.toContain("×2")
       // The heading keeps its row when the reader closes the line and opens it again.
       const heading = node("×2")
-      expect(trimmed(await clickAway(result, 1))).toEqual(["• Ran 2 commands ▾", "└ Bash Query the session's facts ×2 ▸"])
+      expect(trimmed(await clickAway(result, 1))).toEqual([`• Ran 2 commands ▾ ${formatMoment(0)}`, "└ Bash Query the session's facts ×2 ▸"])
       expect(trimmed(await clickAway(result, 1))).toHaveLength(4)
       expect(node("×2")).toBe(heading)
     } finally { result.renderer.destroy() }
@@ -150,7 +151,7 @@ describe("a line of repeated calls", () => {
     const calls = Array.from({ length: 390 }, (_, index) => measure(index, index % 13 === 7 ? { exitCode: 1 } : index === 100 ? { exitCode: 124 } : {}))
     const result = await renderToolRun(toolRunOf(calls), { height: 400 })
     try {
-      expect(trimmed(await paint(result))).toEqual(["• Ran 390 commands (31 failed) ▾", "└ Bash Measure one folder ×390 (31 failed) ▸"])
+      expect(trimmed(await paint(result))).toEqual([`• Ran 390 commands (31 failed) ▾ ${formatMoment(0)}`, "└ Bash Measure one folder ×390 (31 failed) ▸"])
       const spans = result.captureSpans().lines.map(line => line.spans.find(span => span.text.includes("(31 failed)"))?.fg)
       expect(spans[0]).toBeDefined()
       expect(spans[1]).toEqual(spans[0])
@@ -174,7 +175,7 @@ describe("a line of repeated calls", () => {
       publish(calls(failedQuery(2, "No such table")))
       const single = "Bash Query the session's facts"
       expect(trimmed(await paint(result))).toEqual([
-        "• Ran 4 commands (1 failed) ▾", `└ ${single} ×4 (1 failed) ▾`,
+        `• Ran 4 commands (1 failed) ▾ ${formatMoment(0)}`, `└ ${single} ×4 (1 failed) ▾`,
         `├ ${single} ▸`, `├ ${single} ▾`, "│ sqlite3 facts 1", "│ result 1", "│", `├ ${single} No such table ▸`, `└ ${single} ▸`,
       ])
       expect(mounted).toHaveLength(7)
@@ -200,7 +201,7 @@ describe("a line of repeated calls", () => {
       publish(calls(query(2, { background: true })))
       const single = "Bash Query the session's facts"
       expect(trimmed(await paint(result))).toEqual([
-        "• Ran 5 commands ▾",
+        `• Ran 5 commands ▾ ${formatMoment(0)}`,
         `├ ${single} ×2 ▾`, `│ ├ ${single} ▸`, `│ └ ${single} ▸`, "│",
         `├ ${single} ▸`,
         `└ ${single} ×2 ▾`, `├ ${single} ▸`, `└ ${single} ▸`,
@@ -274,9 +275,9 @@ describe("a line of repeated calls", () => {
       // the heading stays live (PI-INTERACTION-200).
       publish(toolRunOf([script, step(1, "completed"), step(2, "completed")]))
       expect(await rows()).toEqual({ ...line, text: line.text.map(row => row.replace("┗", "└")) })
-      expect((await paint(result)).split("\n")[0]).toMatch(/^[^•]+ Ran 2 commands ▾/)
+      expect((await paint(result)).split("\n")[0]).toMatch(/^[^•]+ 2 commands ▾/)
       publish(toolRunOf([{ ...script, status: "completed", madeCalls: true }, step(1, "completed"), step(2, "completed")]))
-      expect(trimmed(await paint(result))).toEqual(["• Ran 2 commands ▾", "└ Bash Step run of the nightly build ×2 ▸"])
+      expect(trimmed(await paint(result))).toEqual([`• Ran 2 commands ▾ ${formatMoment(0)}`, "└ Bash Step run of the nightly build ×2 ▸"])
     } finally { result.renderer.destroy() }
   })
 })

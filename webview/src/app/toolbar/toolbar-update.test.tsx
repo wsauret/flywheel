@@ -114,7 +114,7 @@ test("the shared rename prompt initializes both fields and sends only each chang
   let missingTab = false
   const idle = fakeViewState()
   const context = fakeClient({
-    state: () => ({ ...idle, sessions: [fakeSessionSummary({ id: "chat", kind: "chat", title: missingTab ? "Original description" : "Tab", ...(missingTab ? {} : { shortTitle: "Tab", subtitle: "Long description" }) })] }),
+    state: () => ({ ...idle, sessions: [fakeSessionSummary({ id: "chat", kind: "chat", title: missingTab ? "Original description" : "Long description", ...(missingTab ? {} : { shortTitle: "Tab" }) })] }),
     actions: fakeClientActions({ renameSession: (id, patch) => { edits.push({ id, patch }) } }),
     prompt: async (request) => {
       assert.equal(request.initialValue, missingTab ? "Original description" : "Long description")

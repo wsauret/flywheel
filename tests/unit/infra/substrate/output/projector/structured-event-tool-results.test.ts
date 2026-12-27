@@ -340,6 +340,18 @@ describe("resolveTrackedToolResult", () => {
     expect(toolBlock(builder).content).toBe(expected);
   });
 
+  it.each([["", undefined], ["Did you mean app.tsx?", "Did you mean app.tsx?"]] as const)("keeps the failure headline separate from the reader body %s", (displayContent, expected) => {
+    const builder = new StructuredOutputBuilder();
+    builder.pushStandaloneToolEntry({ kind: "tool", id: "call", name: "read", action: "file_read", presentation: { name: "Read", detail: "app.ts" }, timestamp: Date.now(), status: "pending" });
+    // The conversation can settle the row before its recorded result supplies the reader text.
+    const tracked = { kind: "standalone", toolName: "read", streamsInput: false } as const;
+    const content = textContent("No such file. Try again.");
+    resolveTrackedToolResult(builder, tracked, "call", "error", content);
+    resolveTrackedToolResult(builder, tracked, "call", "error", content, { displayContent });
+    expect(toolBlock(builder)).toMatchObject({ status: "error", errorMessage: "No such file" });
+    expect(toolBlock(builder).content).toBe(expected);
+  });
+
   it("sanitizes ANSI escapes out of preserved result content once before it reaches the display block", () => {
     const builder = new StructuredOutputBuilder();
     builder.pushStandaloneToolEntry({ kind: "tool", id: "toolu_bash", name: "bash", action: "shell_exec", presentation: { name: "Bash", detail: "make dbt-prod-state-local" }, timestamp: Date.now(), status: "pending" });

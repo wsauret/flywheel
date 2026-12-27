@@ -5,7 +5,7 @@ import type { ModuleComposerStatus } from "../../../../../../src/protocol/protoc
 import { defineProtocolModule } from "../../../../../../src/protocol/protocol-module.js"
 import { moduleComposerStatus } from "../../../../../../src/protocol/modules.js"
 import { computeComposerBorderLayout } from "../../../../../../src/tui/components/composer/frame/composer-border-layout.js"
-import { statusLineParts } from "../../../../../../src/tui/components/activity/spinner-status-animation.js"
+import { buildStatus, initialAnimationState, statusLineParts } from "../../../../../../src/tui/components/activity/spinner-status-animation.js"
 import type { SpinnerStatus } from "../../../../../../src/tui/components/activity/spinner-status-model.js"
 import { noticeSpinnerStatus } from "../../../../../../src/tui/components/activity/spinner-status-notice.js"
 import { capacityWaitNotice } from "../../../../../../src/orchestration/session/control/capacity-wait.js"
@@ -151,18 +151,14 @@ describe("computeComposerBorderLayout", () => {
     }
   })
 
-  it("keeps Watch and Background separately clickable before fitting hints in 80 columns", async () => {
+  it.each([false, true])("keeps Watch and Background in place and clickable at 80 columns (active: %s)", async (agentActive) => {
     const layout = computeComposerBorderLayout({ ...baseInput, terminalWidth: 80, primaryHints: [], watch: { lines: 3, processes: 1 } })
     const clicks: string[] = []
     const result = await renderPromptLabelsFrame({
       theme: resolvedTheme, width: 80, modelLabel: "model", hints: layout.hints,
-      status: {
-        verb: "Executing", indicator: "spinner", intensity: 0, colorMode: "normal",
-        segments: [
-          { text: "Watch · 3 new lines", action: "watch", colored: false },
-          { text: "1 background process", action: "background", colored: false },
-        ],
-      },
+      status: buildStatus({ ...initialAnimationState(0, 0), agentActive, activity: agentActive ? "tool_executing" : null }, {
+        terminalWidth: 80, compacting: false, activeBackgroundProcessCount: 1, unreadWatchLines: 3,
+      }),
       onRevealWatch: () => clicks.push("watch"),
       onOpenBackground: () => clicks.push("background"),
     })
@@ -171,6 +167,8 @@ describe("computeComposerBorderLayout", () => {
       const line = result.captureCharFrame().split("\n")[2]!
       expect(line).toContain("Watch · 3 new lines")
       expect(line).toContain("1 background process")
+      expect(line.indexOf("Watch")).toBe(19)
+      expect(line).toContain(agentActive ? "Executing" : "◌ Idle")
       await result.mockMouse.click(line.indexOf("new lines"), 2)
       await result.mockMouse.click(line.indexOf("background"), 2)
       expect(clicks).toEqual(["watch", "background"])
@@ -191,7 +189,7 @@ describe("computeComposerBorderLayout", () => {
       { key: "ctrl+n", label: "new" },
       { key: "ctrl+w", label: "close tab" },
       { key: "tab", label: "switch" },
-      { key: "ctrl+s", label: "5 sessions", separatorStyle: "border" },
+      { key: "ctrl+s", label: "sessions", separatorStyle: "border" },
     ]
     const result = await renderPromptLabelsFrame({
       theme: resolvedTheme,
@@ -226,7 +224,7 @@ describe("computeComposerBorderLayout", () => {
         ["ctrl+n new", "new"],
         ["ctrl+w close tab", "close"],
         ["tab switch", "switch"],
-        ["ctrl+s 5 sessions", "sessions"],
+        ["ctrl+s sessions", "sessions"],
         ["2 background processes", "background"],
       ] as const
       for (const [text, action] of targets) {
@@ -275,7 +273,7 @@ describe("computeComposerBorderLayout", () => {
       intensity: 0,
     }
 
-    const result = await renderStatusFrame({ theme, status, idle: false, maxWidth: 34 })
+    const result = await renderStatusFrame({ theme, status, maxWidth: 34 })
 
     try {
       await result.renderOnce()
@@ -300,7 +298,7 @@ describe("computeComposerBorderLayout", () => {
     const wait = capacityWaitNotice({ sessionId: "chat-1", agentName: "Chat", own: true, atMs: new Date(2026, 9, 29, 2, 0).getTime(), now })
     const fault: SessionNotice = { id: "fault", scope: "fault", presentation: "provider.reconnect_progress", severity: "warning", title: "Recovering from a provider fault", message: "", startedAt: now, updatedAt: now, retry: { count: 2, nextAttemptAt: now + 4_000 } }
 
-    const waiting = await renderStatusFrame({ theme, status: noticeSpinnerStatus(wait, 120, now), idle: false, maxWidth: 120 })
+    const waiting = await renderStatusFrame({ theme, status: noticeSpinnerStatus(wait, 120, now), maxWidth: 120 })
     try {
       await waiting.renderOnce()
       const frame = waiting.captureCharFrame()
@@ -314,7 +312,7 @@ describe("computeComposerBorderLayout", () => {
       waiting.renderer.destroy()
     }
 
-    const retrying = await renderStatusFrame({ theme, status: noticeSpinnerStatus(fault, 120, now), idle: false, maxWidth: 120 })
+    const retrying = await renderStatusFrame({ theme, status: noticeSpinnerStatus(fault, 120, now), maxWidth: 120 })
     try {
       await retrying.renderOnce()
       expect(retrying.captureCharFrame()).toMatch(/ Retrying ─+ Recovering from a provider fault ── retry 2 ── 4s /)
@@ -362,7 +360,7 @@ describe("computeComposerBorderLayout", () => {
       intensity: 0,
     }
 
-    const result = await renderStatusFrame({ theme, status, idle: false, maxWidth: 20 })
+    const result = await renderStatusFrame({ theme, status, maxWidth: 20 })
 
     try {
       await result.renderOnce()
@@ -375,31 +373,12 @@ describe("computeComposerBorderLayout", () => {
     }
   })
 
-  it("renders fallback Idle with status styling and border padding", async () => {
-
-    const text = RGBA.fromInts(240, 240, 240)
-    const textMuted = RGBA.fromInts(120, 120, 120)
-    const border = RGBA.fromInts(80, 80, 80)
-    const theme = {
-      ...resolvedTheme,
-      background: RGBA.fromInts(0, 0, 0),
-      text,
-      textSubtle: textMuted,
-      textMuted,
-      warning: textMuted,
-      error: textMuted,
-      border,
-    }
-
-    const result = await renderStatusFrame({ theme, status: null, idle: true, maxWidth: 20 })
-
+  it("leaves the resting border clear", async () => {
+    const result = await renderStatusFrame({ theme: resolvedTheme, status: null, maxWidth: 20 })
     try {
       await result.renderOnce()
-      const frame = result.captureCharFrame()
-      expect(frame).toContain("◌ Idle ──────")
-      const spans = result.captureSpans()
-      expect(sameColor(spanColor(spans, "Idle")!, text)).toBe(true)
-      expect(sameColor(spanColor(spans, "──────")!, border)).toBe(true)
+      expect(result.captureCharFrame()).not.toMatch(/Idle|◌/)
+      expect(sameColor(spanColor(result.captureSpans(), "──────")!, resolvedTheme.border)).toBe(true)
     } finally {
       result.renderer.destroy()
     }
@@ -407,30 +386,30 @@ describe("computeComposerBorderLayout", () => {
 
   it("drops the new/close tab verbs after Tab switch and before sessions", () => {
     const tighter = computeComposerBorderLayout({ ...baseInput, terminalWidth: 43 })
-    expect(tighter.hints.map((h) => h.label)).toEqual(["cancel", "5 sessions"])
+    expect(tighter.hints.map((h) => h.label)).toEqual(["cancel", "sessions"])
   })
 
-  it("degrades instead of selecting a level the border renderer would suppress", () => {
-    // Full hint text is 77 cells; the renderer needs terminalWidth >= 82 to
-    // splice it into the bottom border (padding + corners + one rule cell).
-    const fits = computeComposerBorderLayout({ ...baseInput, terminalWidth: 82 })
-    expect(fits.hints.map((h) => h.label)).toEqual(["cancel", "new", "close tab", "switch", "5 sessions"])
-    expect(fits.sessionsClickHint).toEqual({ key: "ctrl+s", label: "5 sessions" })
-    const boundary = computeComposerBorderLayout({ ...baseInput, terminalWidth: 81 })
-    expect(boundary.hints.map((h) => h.label)).toEqual(["cancel", "new", "close tab", "switch", "sessions"])
-  })
-
-  it("shortens hint names before it drops a hint (PI-INTERACTION-192)", () => {
-    // The short set is 75 cells, so it still fits at terminalWidth 80.
-    const shortened = computeComposerBorderLayout({ ...baseInput, terminalWidth: 80 })
-    expect(shortened.hints.map((h) => `${h.key} ${h.label}`)).toEqual(["esc cancel", "ctrl+n new", "ctrl+w close tab", "tab switch", "ctrl+s sessions"])
-    expect(shortened.sessionsClickHint).toEqual({ key: "ctrl+s", label: "sessions" })
-    expect(shortened.sessionsClickHint).toBe(shortened.hints.at(-1)!)
-
-    // Only when the short set has no room does a hint drop, and the remaining
-    // hints show their full names again while they fit.
-    expect(computeComposerBorderLayout({ ...baseInput, terminalWidth: 79 }).hints.map((h) => h.label)).toEqual(["cancel", "new", "close tab", "5 sessions"])
-    expect(computeComposerBorderLayout({ ...baseInput, terminalWidth: 66 }).hints.map((h) => h.label)).toEqual(["cancel", "new", "close tab", "sessions"])
+  it("keeps the shortened close hint clickable before dropping Tab switch", async () => {
+    // The 75-cell label needs two corners, padding and one rule cell.
+    const fits = computeComposerBorderLayout({ ...baseInput, terminalWidth: 80 })
+    expect(fits.hints.map((h) => `${h.key} ${h.label}`)).toEqual(["esc cancel", "ctrl+n new", "ctrl+w close tab", "tab switch", "ctrl+s sessions"])
+    expect(fits.sessionsClickHint).toBe(fits.hints.at(-1)!)
+    const short = computeComposerBorderLayout({ ...baseInput, terminalWidth: 76 })
+    expect(short.hints.map((h) => h.label)).toEqual(["cancel", "new", "close", "switch", "sessions"])
+    let closes = 0
+    const result = await renderPromptLabelsFrame({
+      theme: resolvedTheme, width: 76, modelLabel: "model", hints: short.hints,
+      onClose: () => { closes++ },
+    })
+    try {
+      await result.renderOnce()
+      const line = result.captureCharFrame().split("\n")[2]!
+      expect(line).toContain("ctrl+w close")
+      await result.mockMouse.click(line.indexOf("close"), 2)
+      expect(closes).toBe(1)
+    } finally { result.renderer.destroy() }
+    const boundary = computeComposerBorderLayout({ ...baseInput, terminalWidth: 75 })
+    expect(boundary.hints.map((h) => h.label)).toEqual(["cancel", "new", "close tab", "sessions"])
   })
 
   it("drops sessions before primary hints without dropping the top-right model", () => {
@@ -467,7 +446,7 @@ describe("computeComposerBorderLayout", () => {
 
     it("appears only while the foreground row admits Resume and no turn runs", () => {
       const shown = computeComposerBorderLayout({ ...baseInput, terminalWidth: 200, resumeHint: hintFor(interrupted, false) })
-      expect(shown.hints.map((h) => h.label)).toEqual(["cancel", "resume", "new", "close tab", "switch", "5 sessions"])
+      expect(shown.hints.map((h) => h.label)).toEqual(["cancel", "resume", "new", "close tab", "switch", "sessions"])
 
       for (const resumeHintInput of [
         hintFor(interrupted, true),
@@ -481,14 +460,14 @@ describe("computeComposerBorderLayout", () => {
 
     it("hides with the other global hints while a question or work command owns the prompt", () => {
       const result = computeComposerBorderLayout({ ...baseInput, terminalWidth: 200, showGlobalHints: false, resumeHint })
-      expect(result.hints.map((h) => h.label)).toEqual(["cancel", "5 sessions"])
-      expect(result.sessionsClickHint).toEqual({ key: "ctrl+s", label: "5 sessions" })
+      expect(result.hints.map((h) => h.label)).toEqual(["cancel", "sessions"])
+      expect(result.sessionsClickHint).toEqual({ key: "ctrl+s", label: "sessions" })
     })
 
     it("outlives Tab switch, the tab verbs, and sessions under width pressure, and yields before primary hints", () => {
       const labels = (terminalWidth: number) => computeComposerBorderLayout({ ...baseInput, terminalWidth, resumeHint }).hints.map((h) => h.label)
-      expect(labels(84)).toEqual(["cancel", "resume", "new", "close tab", "5 sessions"])
-      expect(labels(60)).toEqual(["cancel", "resume", "5 sessions"])
+      expect(labels(84)).toEqual(["cancel", "resume", "new", "close tab", "sessions"])
+      expect(labels(60)).toEqual(["cancel", "resume", "sessions"])
       expect(labels(35)).toEqual(["cancel", "resume"])
       expect(labels(20)).toEqual(["cancel"])
     })
@@ -496,6 +475,6 @@ describe("computeComposerBorderLayout", () => {
 
   it("omits Tab switch when fewer than 2 active sessions", () => {
     const result = computeComposerBorderLayout({ ...baseInput, terminalWidth: 200, activeSessionCount: 1 })
-    expect(result.hints.map((h) => h.label)).toEqual(["cancel", "new", "close tab", "5 sessions"])
+    expect(result.hints.map((h) => h.label)).toEqual(["cancel", "new", "close tab", "sessions"])
   })
 })

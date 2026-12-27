@@ -40,7 +40,7 @@ async function renderFind(blocks: readonly FrontendOutputBlock[], height: number
               moduleRows: () => [], runtimeIdentity: () => ({ version: "0.0.0-test", buildId: null }), showBuild: () => false,
               projectRoot: () => "/scratch/project", accountHome: "/scratch/home", userDataRoot: "/scratch/home/.flywheel",
               branchName: () => undefined, sessionKind: () => "workflow-agent", modelLabel: () => undefined, profileName: () => "default",
-              fontTipDismissed: () => false, tabsHintDismissed: () => false, onDismissTabsHint: () => {}, availableWidth: () => 60, noProviderReady: () => false,
+              fontTipDismissed: () => false, onOpenProfile: () => {}, availableWidth: () => 60, noProviderReady: () => false,
             },
           })
         },
@@ -83,7 +83,7 @@ describe("OutputWindow find landing", () => {
     if (run?.kind !== "toolRun") throw new Error("expected a tool run")
     const { result, theme, expandedToggles, land } = await renderFind(blocks, 12, running)
     try {
-      const heading = result.captureCharFrame().split("\n").findIndex(line => line.includes("Used 2 tools"))
+      const heading = result.captureCharFrame().split("\n").findIndex(line => line.includes("2 reads"))
       expect(heading).toBeGreaterThanOrEqual(0)
       if (running) {
         await result.mockMouse.click(8, heading)

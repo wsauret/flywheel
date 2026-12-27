@@ -145,8 +145,16 @@ function normalizeResponse(command: WebSearchCommand, record: ExternalResponseOb
     }
   }
   const output = typeof record.output === "string" ? record.output : "";
+  // The backend joins page sections with 80 hyphens immediately after the last line.
+  // The matching view in results already names the page. Only its body belongs below the hits.
+  const failed = new Set(results.filter(failedPage).map(result => result.refId));
+  const displayOutput = output.split(/-{80}\n/).flatMap(section => {
+    const citation = section.match(/^[^\n]*\n\u{e200}cite\u{e202}(turn\d+view\d+)\u{e201}[^\n]*\n?/u);
+    if (!citation) return [section];
+    return failed.has(citation[1]) ? [] : [section.slice(citation[0].length)];
+  }).join("\n\n");
   return {
-    ...(output.length > 0 ? { output } : {}),
+    ...(output.length > 0 ? { output, displayOutput } : {}),
     results: results.filter((result) => !failedPage(result)),
     outcomes: operationOutcomes(command, results, output),
   };
