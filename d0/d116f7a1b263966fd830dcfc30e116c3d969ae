@@ -1,0 +1,28 @@
+docs/product-intent/interaction.md
+  h_4b47e9e4a8b456 289
+src/tui/modals/session-picker/session-picker-row.tsx
+  h_4b47e9e4a8b456 166
+tests/e2e/tui-session-recovery.sh
+  h_4b47e9e4a8b456 24-25
+tests/integration/local/terminal-session-list.test.ts
+  h_4b47e9e4a8b456 25,121
+tests/unit/tui/modals/session-picker/session-picker-row.test.ts
+  h_4b47e9e4a8b456 86-87,89,91,96,98,104,117,135,137,151,221
+tests/unit/tui/modals/session-picker/session-picker-scroll.test.tsx
+  h_4b47e9e4a8b456 85,94,110,125,144,155,160,246,291
+tests/unit/tui/shell/terminal/session-drawer.test.tsx
+  h_4b47e9e4a8b456 572
+tests/unit/tui/shell/terminal/terminal-shell.test.tsx
+  h_4b47e9e4a8b456 457,494
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "d0d116f7a1b263966fd830dcfc30e116c3d969ae",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
