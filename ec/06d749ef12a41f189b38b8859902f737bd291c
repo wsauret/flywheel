@@ -1,0 +1,18 @@
+.github/workflows/cloud-base.yml
+  h_4b47e9e4a8b456 1-64
+scripts/cloud-base/Dockerfile
+  h_4b47e9e4a8b456 1-45
+scripts/cloud-base/prepare.ts
+  h_4b47e9e4a8b456 1-36
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "ec06d749ef12a41f189b38b8859902f737bd291c",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
