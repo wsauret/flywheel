@@ -14,7 +14,7 @@ import { workflowLiveCursor, workflowViewCursor, type WorkflowDetail } from "../
 import assert from "node:assert/strict"
 import { rendered } from "../../app/transcript/blocks/blocks-render-loader-fixture.js"
 import { loadSemanticRowsFixture } from "../../test-support/semantic-rows-loader-fixture.js"
-import { REVIEW_KEYS } from "../../../../tests/unit/protocol/client/work/workflow/_workflow-card-fixtures.js"
+import { ACTIVE_REVIEWS, fanoutView, REVIEW_KEYS } from "../../../../tests/unit/protocol/client/work/workflow/_workflow-card-fixtures.js"
 import { fileURLToPath } from "node:url"
 import { loadSolidFixture } from "../../test-support/solid-transform.js"
 import { importBuiltModule } from "../../test-support/import-built-module.js"
@@ -50,7 +50,7 @@ test("a workflow card draws its phases with their chits, the agents of a running
   const html = renderBlock(card, { roles: { assignments: { chat: { model: "claude-opus-5.5", effort: "medium" } } } })
   // The glyph asks for its text form, which iOS Safari otherwise draws as a colour emoji.
   assert.match(html, /<span class="tool-title"><span class="workflow-glyph">\u2699\uFE0E <\/span>Review Ui<\/span>/)
-  assert.match(html, /<span class="tool-detail workflow-header-parts"><span[^>]*>0s<\/span><\/span>/)
+  assert.doesNotMatch(html, />0s</)
   assert.doesNotMatch(html, /tokens/)
   assert.match(html, /class="workflow-card +opens *"/)
   assert.match(html, /class="workflow-card-id">reviews</)
@@ -70,7 +70,7 @@ test("a workflow card draws its phases with their chits, the agents of a running
   } finally { mounted.dispose() }
   // The line of a phase of one agent opens that agent, as an agent line does.
   assert.match(html, /<button type="button" class="workflow-card-phase state-done[^"]*"[^>]*>[\s\S]*?scout/)
-  assert.match(html.replace(/<!--[\s\S]*?-->|<[^>]*>/g, ""), /reviews2\/14 · agents\.ts · auth\.ts/)
+  assert.doesNotMatch(html, /agents\.ts · auth\.ts/)
   assert.ok(html.indexOf('class="workflow-card-bar"') < html.indexOf('class="workflow-card-phase'))
   assert.match(html, /<button type="button" class="workflow-card-phase state-queued[^"]*"[^>]*aria-disabled="true"[^>]*tabindex="-1"[^>]*>[\s\S]*?class="workflow-card-id">report</)
   // A phase of named agents that has not started names each agent in the
@@ -91,6 +91,18 @@ test("a workflow card draws its phases with their chits, the agents of a running
   assert.doesNotMatch(settled, />Cancel</)
   assert.match(renderBlock({ ...card, status: "completed", card: undefined }), /This workflow&#39;s plan is unavailable\.|This workflow's plan is unavailable\./)
 })
+test("a card subscribes to hidden agents of shown phases but not to omitted phases", async () => {
+  const { mountWorkflowTree } = await loadSemanticRowsFixture<typeof import("./semantic-rows-fixture.js")>(new URL("semantic-rows-fixture.tsx", import.meta.url))
+  const run = fanoutView(ACTIVE_REVIEWS)
+  const outline = workflowOutline({ ...run, attempts: run.attempts.map(attempt => ({ ...attempt, sessionId: attempt.id })) })
+  const card = foldWorkflowCard(outline, { settled: false })
+  const mounted = mountWorkflowTree({ ...card, before: 1, phases: card.phases.slice(1) }, outline)
+  try {
+    expect(mounted.subscribed.has("scout-1")).toBe(false)
+    expect(mounted.subscribed.has("reviews:14:review-1")).toBe(true)
+  } finally { mounted.dispose() }
+})
+
 const view = (state: LoadedWorkflowView["state"]): LoadedWorkflowView => ({ attemptsStatus: "loaded", state, attempts: [], tree: plainAgentTree([]) })
 const totals = { totalCost: 0, totalBilledCost: 0, priceUnavailable: false, totalInputTokens: 0, totalOutputTokens: 0 }
 const detail: WorkflowDetail = {
@@ -235,7 +247,7 @@ for (const [where, sessionId, shown, empty] of [["after its conversation", "memb
     await page.session.select("chat")
     page.client.openUri("flywheel://workflow/run#agent=draft")
     await settle()
-    expect(pane.words("header")).toContain("draftfailed")
+    expect(pane.words("header")).toContain("draftFailed")
     expect(pane.words(shown)).toBe("The provider rejected the request.400 No such model.")
     expect(pane.words(empty)).toBe("")
 

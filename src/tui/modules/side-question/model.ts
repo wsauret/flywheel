@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, on, onCleanup } from "solid-js"
+import { createEffect, createMemo, createSignal, on, onCleanup, untrack } from "solid-js"
 import type { TextareaRenderable } from "@opentui/core"
 import { readSideQuestionView } from "../../../protocol/modules/side-question.js"
 import type { TuiControllerHost } from "../../tui-module.js"
@@ -27,12 +27,12 @@ export function createSideQuestionModel(host: Host, sessionId: string, closeModa
     return current ? [...snapshot.exchanges.filter((row) => row.id !== current.id), current] : snapshot.exchanges
   })
   const selected = () => rows().find((row) => row.id === selection()) ?? rows().at(-1)
-  const retained = () => view()?.exchanges.some((row) => row.id === selected()?.id) ?? false
+  const retained = createMemo(() => view()?.exchanges.some((row) => row.id === selected()?.id) ?? false)
   const request = () => { const current = view()?.current; return current?.id === selected()?.id ? current : undefined }
-  const running = () => { const current = view()?.current; return current?.state === "running" ? current.id : undefined }
+  const running = createMemo(() => { const current = view()?.current; return current?.state === "running" ? current.id : undefined })
   let active = true
   let cancelOnRetirement = false
-  let displayedPending: string | undefined = running()
+  let displayedPending = untrack(running)
   createEffect(on(running, (id) => { displayedPending = id }))
   const report = (message: string) => {
     if (active) { setError(message); scroll.scrollTo(0) }
@@ -101,9 +101,10 @@ export function createSideQuestionModel(host: Host, sessionId: string, closeModa
     const outcome = await host.clipboard.copy(answer)
     if (active) host.showToast(copyNotice(outcome, "answer"))
   }
+  const index = createMemo(() => rows().findIndex((row) => row.id === selected()?.id))
+  const canBrowse = (direction: -1 | 1) => rows()[index() + direction] !== undefined
   const browse = (direction: -1 | 1) => {
-    const index = rows().findIndex((row) => row.id === selected()?.id)
-    const row = rows()[Math.max(0, Math.min(rows().length - 1, index + direction))]
+    const row = rows()[index() + direction]
     if (row) { setSelection(row.id); scroll.reset() }
   }
   const attach = (prompt: TextareaRenderable) => {
@@ -112,28 +113,43 @@ export function createSideQuestionModel(host: Host, sessionId: string, closeModa
     createEffect(on(draft, (text) => { if (prompt.plainText !== text) prompt.setText(text) }))
     prompt.focus()
   }
-  const actions = [copy, clear, stop, keep, close]
-  const browseControls = 2
+  const history = createMemo(() => rows().length > 1)
+  const hasAnswer = createMemo(() => !!selected()?.answer)
+  const hasRows = createMemo(() => rows().length > 0)
+  const actions = [
+    { label: "Copy", show: hasAnswer, press: copy },
+    { label: "Clear", show: hasRows, press: clear, mutation: true },
+    { label: "Stop", show: running, press: stop, mutation: true },
+    { label: "Keep as new session", show: retained, press: keep, mutation: true },
+    { label: "Close", show: () => true, press: close },
+  ].map((action, offset) => ({ ...action, id: offset + 3 }))
+  const visibleActions = createMemo(() => actions.filter((action) => action.show()))
+  const controls = createMemo(() => [0, ...(canBrowse(-1) ? [1] : []), ...(canBrowse(1) ? [2] : []), ...visibleActions().filter(action => !action.mutation || !pending()).map(action => action.id)])
+  createEffect(on(controls, (ids) => {
+    if (ids.includes(focus())) return
+    setFocus(0)
+    input?.focus()
+  }))
   const key = (event: ListModalKeyEvent) => {
     const name = event.name.toLowerCase()
     if (name === "escape") close()
     else if (name === "tab") {
-      const controls = browseControls + actions.length
-      const next = (focus() + (event.shift ? controls : 1)) % (controls + 1)
+      const ids = controls()
+      const next = ids[(ids.indexOf(focus()) + (event.shift ? -1 : 1) + ids.length) % ids.length] ?? 0
       setFocus(next)
       if (next === 0) input?.focus(); else input?.blur()
     } else if (name === "pageup") scroll.pageBy(-1)
     else if (name === "pagedown") scroll.pageBy(1)
     else if ((name === "enter" || name === "return") && focus() > 0) {
       const control = focus()
-      if (control <= browseControls) browse(control === 1 ? -1 : 1)
-      else void actions[control - browseControls - 1]?.()
+      if (control <= 2) browse(control === 1 ? -1 : 1)
+      else void visibleActions().find((action) => action.id === control)?.press()
     }
     else return
     event.preventDefault?.()
   }
   const paste = (text: string) => { if (focus() === 0) input?.insertText(text) }
-  return { questionLimit: QUESTION_LIMIT, draft, setDraft, view, rows, selected, retained, request, running, pending, error, ask, stop, clear, keep, copy, browse, close, focus, attach, key, paste, scroll }
+  return { questionLimit: QUESTION_LIMIT, draft, setDraft, view, rows, index, canBrowse, history, visibleActions, selected, retained, request, running, pending, error, ask, stop, clear, keep, copy, browse, close, focus, attach, key, paste, scroll }
 }
 
 export type SideQuestionModel = ReturnType<typeof createSideQuestionModel>

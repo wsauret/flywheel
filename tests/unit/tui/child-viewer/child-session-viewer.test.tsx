@@ -506,7 +506,8 @@ describe("child session viewer", () => {
       await render.mockMouse.release(rows[y]!.indexOf(` ${label} `) + 1, y)
     }
     // A subagent's controls sit in its footer.
-    const actionRow = () => render.captureCharFrame().split("\n").find((row) => row.includes("Close")) ?? ""
+    const actionRow = () => render.captureCharFrame().split("\n").find((row) => row.includes("esc close")) ?? ""
+    expect(render.captureCharFrame()).not.toContain("Close esc")
     expect(actionRow()).toContain("Interrupt")
     expect(actionRow()).toContain("Cancel")
     expect(actionRow()).not.toContain("Resume")

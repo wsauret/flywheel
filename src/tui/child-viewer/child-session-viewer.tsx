@@ -9,7 +9,6 @@ import type { OutputWindowCommandType } from "../transcript/output-window/output
 import type { SessionSurface } from "../hooks/state/sessions/create-session-surface.js"
 import type { TextEntryKeyEvent } from "../terminal/keymap/text-entry.js"
 import { useTheme } from "../context/theme.js"
-import { Button } from "../components/controls/button.js"
 import { dispatchInterrupt, offeredSessionControls, resumeMutation, resumeNotice, sessionControls, stopMutation, type ControlRefusal } from "../../protocol/client/work/session-controls.js"
 import type { HeaderDisplay } from "../hooks/state/create-header-display.js"
 import { readingsLine } from "../components/chrome/reading-text.js"
@@ -365,7 +364,7 @@ export function ChildSessionViewer(props: ChildSessionViewerProps) {
         ...(offered().primary === "resume" ? { resume } : {}),
         ...stopControl(stop()),
       })}
-      navigation={<Button label="Close" hotkey="esc" muted onPress={props.onClose} />}
+      navigation={<text fg={theme.textMuted}>esc close</text>}
       header={<box flexDirection="row" justifyContent="space-between" flexShrink={0}>
         <text fg={theme.textMuted}>{props.sessionId}</text>
         <text ref={bindStyledTextContent(readings)} overflow="hidden" wrapMode="none" />

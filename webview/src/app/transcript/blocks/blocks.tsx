@@ -3,7 +3,7 @@ import { Key } from "@solid-primitives/keyed"
 
 import { useClientExtensions } from "../../client-extensions.js"
 import { ClientContext } from "../../client-context.js"
-import { markdownPreview } from "../../../../../src/protocol/client/chat/markdown-preview.js"
+import { markdownPreview } from "../../../../../src/protocol/client/markdown-preview.js"
 import { toolActivity, toolProcess, type ProcessStatus } from "../../../../../src/protocol/client/chat/transcript/transcript-model.js"
 import { reviewNoticeEntry, watchDeliveryWindow, watchRowView } from "../../../../../src/protocol/transcript/notice-rows.js"
 import { isRefusedLaunchEntry } from "../../../../../src/protocol/transcript/refused-launch.js"
@@ -683,10 +683,12 @@ function QuestionRecord(props: { block: FrontendQuestionBlock; sessionId: string
               <div class="block tool chain" classList={{ [`status-${row().status}`]: true }}>
                 <div class="disclosure static">
                   <span class="chevron"><span class="marker-dot" /></span>
-                  <span class="question-record-text">
-                    <span class="tool-title">{row().title}</span>{" "}
-                    <span class="tool-detail" classList={{ "tool-detail-error": row().status === "error" }}>{row().detail}</span>
-                  </span>
+                  <div class="question-record-text">
+                    <Show when={/[\r\n]/.test(row().title)} fallback={<span class="tool-title">{row().title}</span>}>
+                      <Markdown class="tool-title" source={row().title} />
+                    </Show>
+                    <span class="tool-detail" classList={{ muted: !row().answered }}>{row().detail}</span>
+                  </div>
                 </div>
                 <Show when={row().images.length > 0}>
                   <div class="question-record-images">

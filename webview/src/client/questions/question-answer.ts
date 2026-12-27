@@ -1,6 +1,6 @@
 import type { FrontendOutputBlock } from "../../../../src/protocol/runtime/app-service-types.js"
 import { formatQuestionChoiceAnswer, type AgentInputAnswer } from "../../../../src/protocol/session/question-protocol-types.js"
-import { questionRecordState } from "../../../../src/protocol/client/chat/questions/question-settlement.js"
+import { questionRecordDetail, questionRecordState } from "../../../../src/protocol/client/chat/questions/question-settlement.js"
 
 /** The wire form of one answered question, derived at submit. */
 export type QuestionAnswer = AgentInputAnswer
@@ -41,7 +41,7 @@ interface QuestionRecordImage {
 
 /** One row of the transcript's record of a resolved question. Mirrors the
  *  TUI: the question's title where a tool name goes, the answer as the detail,
- *  and a question the person cancelled or skipped ending as an error row. An
+ *  including a skipped question without a tool failure. An
  *  answered row carries the images of the choices picked, in the order they
  *  were picked; `question` is the question's index in its block, which
  *  addresses those images. */
@@ -50,6 +50,7 @@ export interface QuestionRecordRow {
   readonly question: number
   readonly title: string
   readonly detail: string
+  readonly answered: boolean
   readonly status: "completed" | "error"
   readonly images: readonly QuestionRecordImage[]
 }
@@ -57,11 +58,15 @@ export interface QuestionRecordRow {
 export function questionRecordRows(block: FrontendQuestionBlock): QuestionRecordRow[] {
   return block.questions.map((question, index) => {
     const record = questionRecordState(block, question.question)
-    const row = { id: `${block.toolUseId}#q${index}`, question: index, title: question.header ?? question.question }
-    if (record.kind === "answered") return { ...row, detail: record.text, status: "completed", images: chosenImages(question, block.chosen?.[question.question] ?? []) }
-    return record.kind === "cancelled"
-      ? { ...row, detail: "Cancelled", status: "error", images: [] }
-      : { ...row, detail: "(unanswered)", status: "completed", images: [] }
+    const chosen = block.chosen?.[question.question]
+    return {
+      id: `${block.toolUseId}#q${index}`,
+      question: index,
+      title: question.question,
+      ...questionRecordDetail(record, chosen),
+      status: "completed",
+      images: record.kind === "answered" ? chosenImages(question, chosen ?? []) : [],
+    }
   })
 }
 

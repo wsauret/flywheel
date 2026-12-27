@@ -46,17 +46,18 @@ export function WorkflowActivity(props: BlockProps) {
     const timer = setInterval(() => setNow(Date.now()), 1000)
     onCleanup(() => clearInterval(timer))
   })
+  const outline = createMemo(() => {
+    const view = reading().view
+    return view?.attemptsStatus === "loaded" ? workflowOutline(view, workflowCardCut(block()?.status ?? "completed"), reading().live, reading().detail ?? undefined) : undefined
+  })
   const card = createMemo(() => {
     const current = block()
-    const view = reading().view
-    return current && view?.attemptsStatus === "loaded" && (active() || choices() !== undefined)
-      ? workflowCard(workflowOutline(view, workflowCardCut(current.status), reading().live, reading().detail ?? undefined), { settled: workflowCardSettled(current.status), choices: choices() })
+    const plan = outline()
+    return current && plan && (active() || choices() !== undefined)
+      ? workflowCard(plan, { settled: workflowCardSettled(current.status), choices: choices() })
       : current?.card
   })
-  const agents = createMemo(() => {
-    const view = reading().view
-    return new Map(view?.attemptsStatus === "loaded" ? workflowOutline(view).phases.flatMap(phase => phase.agents.map(agent => [agent.agentNodeId, agent] as const)) : [])
-  })
+  const agents = createMemo(() => new Map(outline()?.phases.flatMap(phase => phase.agents.map(agent => [agent.agentNodeId, agent] as const))))
   const sessions = createMemo(() => new Map([...agents()].flatMap(([agentNodeId, agent]) => agent.sessionId === undefined ? [] : [[agentNodeId, agent.sessionId] as const])))
   // The pair of each agent that has not started, from its run's settings.
   const pendingModel = (agentNodeId: string) => client.models.pendingLabel(reading().detail, agents().get(agentNodeId)?.definitionId)
@@ -96,7 +97,7 @@ export function WorkflowActivity(props: BlockProps) {
         </span><Show when={workflowId() !== undefined}><span class="agent-open">{"\u2197"}<span class="control-word"> Open</span></span></Show>
       </button>
     </CardActionHeader>
-    <Show when={card()}>{shown => <WorkflowCard card={shown()} status={current().status} live={reading().live} choices={choices()} copy={current().copied ? { linked: workflowId() !== undefined } : undefined} now={now} sessions={sessions()} roles={roles} pendingModel={pendingModel}
+    <Show when={card()}>{shown => <WorkflowCard card={shown()} outline={outline()} status={current().status} live={reading().live} choices={choices()} copy={current().copied ? { linked: workflowId() !== undefined } : undefined} now={now} sessions={sessions()} roles={roles} pendingModel={pendingModel}
       notice={workflowCardNotice(reading().detail, current(), shown())} onOpen={workflowId() === undefined ? undefined : open} onAction={action => {
         const id = workflowId()
         if (id === undefined) return

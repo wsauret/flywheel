@@ -168,7 +168,7 @@ test("a running child card shows its reply wait, and a settled card does not", (
   } finally { mounted.dispose() }
 })
 
-test("the header skips activity-only measurements and drops operations then model as it shrinks", () => {
+test("the header skips activity-only measurements and drops the model as it shrinks", () => {
   const card = { ...group, totalToolCount: 3, totalTokens: 900 }
   const mounted = mountAgentGroup(card)
   const reads = () => mounted.elements().reduce((sum, node) => sum + Number(node.properties.widthReads ?? 0), 0)
@@ -184,8 +184,8 @@ test("the header skips activity-only measurements and drops operations then mode
     const model = part("model")
     const open = mounted.elements().find(node => node.properties.class === "agent-open")
     assert.ok(goal && model && open)
-    assert.match(mounted.text(), /Explorer · Inspect files · test high · 3 operations/)
-    assert.doesNotMatch(mounted.text(), /tokens/)
+    assert.match(mounted.text(), /Explorer · Inspect files · test high/)
+    assert.doesNotMatch(mounted.text(), /operations|tokens/)
     assert.equal(part("tokens"), undefined)
     assert.equal(mounted.elements().some(node => node.properties.class === "workflow-card-time"), false)
     assert.equal(header.properties["style:--subagent-identity-width"], "64px", "only the persona reserves space before controls")
@@ -193,30 +193,25 @@ test("the header skips activity-only measurements and drops operations then mode
     assert.ok(before > 0, "the mounted header measured its initial parts")
     mounted.setBlock({ ...card, activity: { name: "Read", detail: "another file" } })
     assert.equal(reads(), before, "activity alone must not measure the header")
-    header.clientWidth = 440
     mounted.setBlock({ ...card, totalToolCount: 4 })
-    assert.equal(dropped("operations"), false)
+    assert.equal(reads(), before, "new calls do not change the header")
     header.clientWidth = 300
-    mounted.setBlock({ ...card, totalToolCount: 5 })
-    assert.equal(dropped("operations"), true)
+    mounted.setBlock({ ...card, model: "test low" })
     assert.equal(dropped("persona"), false)
     assert.equal(dropped("model"), false)
     mounted.setBlock({ ...card, model: "longer test medium" })
     assert.equal(dropped("model"), true)
-    assert.equal(dropped("operations"), true)
     header.clientWidth = 160
     mounted.setBlock({ ...card, totalToolCount: 6 })
     assert.equal(dropped("model"), true)
-    assert.equal(dropped("operations"), true)
     assert.equal(dropped("goal"), false)
     assert.equal(dropped("persona"), false)
     assert.match(mounted.text(), /OpenCancel/)
     assert.match(mounted.text(), /2s/)
     header.clientWidth = 500
     mounted.setBlock({ ...card, model: "longer test medium", totalToolCount: 7 })
-    assert.equal(dropped("operations"), false)
     assert.equal(dropped("model"), false)
-    assert.match(mounted.text(), /Inspect files · longer test medium · 7 operations/)
+    assert.match(mounted.text(), /Inspect files · longer test medium/)
     assert.equal(part("goal"), goal)
     assert.equal(part("model"), model)
     assert.ok(mounted.elements().includes(open))

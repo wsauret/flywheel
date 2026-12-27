@@ -4,15 +4,16 @@ import type { QuestionBlock } from "@infra/substrate/events/output-blocks"
 import { StyledText, bold as stBold, fg as stFg } from "@opentui/core"
 import { useTheme } from "@tui/context/theme"
 import { createMeasuredWidth } from "@tui/components/layout/create-measured-width.js"
-import { bindStyledTextContent } from "@tui/context/find/reactive-text.js"
+import { bindSelectableStyledTextContent, bindStyledTextContent } from "@tui/context/find/reactive-text.js"
+import { displayWidth } from "@tui/terminal/text.js"
 import { useRowWidth } from "@tui/context/transcript/row-width.js"
 import { useLandingBackground } from "@tui/context/transcript/landing-highlight.js"
 import { createMemo, Index, Show } from "solid-js"
 import { BlockFrame, BLOCK_GUTTER_WIDTH } from "../block-frame.js"
 import { BlankVerticalBarBorder, TreeRailBorder } from "../border.js"
+import { MarkdownBody } from "../markdown/markdown-body.js"
 import { QuestionImagePreview } from "../message-images.js"
 import { adaptQuestionHistoryRows, chosenImageChoices } from "./question-history-format.js"
-import { ToolRow } from "./tool-row.js"
 
 interface QuestionHistoryBlockProps {
   block: QuestionBlock
@@ -47,16 +48,29 @@ export function QuestionHistoryBlock(props: QuestionHistoryBlockProps) {
         <Index each={rows()}>
           {(row, i) => {
             const isLast = () => i === rows().length - 1
+            const multiline = () => /[\r\n]/.test(row().name)
+            const content = createMemo(() => {
+              const { name, detail, answered } = row()
+              const inline = !/[\r\n]/.test(detail) && displayWidth(name) + 1 + displayWidth(detail) <= measured.width() - 2
+              return new StyledText([
+                ...(multiline() ? [] : [stFg(theme.chatCodeType)(name), stFg(theme.text)(inline ? " " : "\n")]),
+                stFg(answered ? theme.text : theme.textMuted)(detail),
+              ])
+            })
             return (
               <>
-                <ToolRow
-                  tool={row()}
-                  availWidth={measured.width()}
-                  hideStatusIcon
-                  padLeft={0}
-                  connector={isLast() ? "└ " : "├ "}
-                  continuationConnector={isLast() ? undefined : "│"}
-                />
+                <box flexDirection="row">
+                  <box width={2} flexShrink={0}>
+                    <text fg={theme.textMuted} selectable={false}>{isLast() ? "└" : "├"}</text>
+                    <Show when={!isLast()}>
+                      <box flexGrow={1} border={["left"]} borderColor={theme.textMuted} customBorderChars={TreeRailBorder} />
+                    </Show>
+                  </box>
+                  <box flexDirection="column" flexGrow={1} flexBasis={0} minWidth={0}>
+                    <Show when={multiline()}><MarkdownBody cache={true} textColor={theme.chatCodeType}>{row().name}</MarkdownBody></Show>
+                    <text ref={bindSelectableStyledTextContent(content)} wrapMode="word" />
+                  </box>
+                </box>
                 <Show when={props.sessionId}>
                   {(sessionId) => (
                     <Index each={chosenImageChoices(props.block, i)}>

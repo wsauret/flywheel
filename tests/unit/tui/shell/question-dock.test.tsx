@@ -29,7 +29,7 @@ describe("QuestionDock", () => {
     const onOpenSessions = mock(() => {})
     const { result, setNeedsYouCount } = await renderQuestionDock({ onOpenSessions })
     try {
-      const hintRow = () => result.captureCharFrame().split("\n").find((line) => line.includes("esc cancel")) ?? ""
+      const hintRow = () => result.captureCharFrame().split("\n").find((line) => line.includes("esc skip")) ?? ""
       const alone = hintRow()
       expect(result.captureCharFrame()).not.toContain("need you")
 
@@ -37,7 +37,7 @@ describe("QuestionDock", () => {
       await result.renderOnce()
       const row = hintRow()
       expect(row.trimEnd()).toEndWith("2 need you")
-      expect(row.slice(0, row.indexOf("esc cancel"))).toBe(alone.slice(0, alone.indexOf("esc cancel")))
+      expect(row.slice(0, row.indexOf("esc skip"))).toBe(alone.slice(0, alone.indexOf("esc skip")))
       const label = result.captureSpans().lines.flatMap((line) => line.spans).find((span) => span.text.includes("2 need you"))
       expect(label?.fg.equals(theme.warning)).toBe(true)
 
@@ -91,7 +91,7 @@ describe("QuestionDock", () => {
       await result.renderOnce()
       const frame = result.captureCharFrame()
       expect(frame).toContain("1. Red")
-      expect(frame).toContain("esc cancel")
+      expect(frame).toContain("esc skip")
     } finally {
       result.renderer.destroy()
     }
@@ -108,7 +108,7 @@ describe("QuestionDock", () => {
 
     const second = await renderQuestionDock({ draftCache })
     try {
-      expect(second.result.captureCharFrame()).toContain("Other - Amber")
+      expect(second.result.captureCharFrame()).toContain("Other: Amber")
     } finally {
       second.result.renderer.destroy()
     }
@@ -121,12 +121,12 @@ describe("QuestionDock", () => {
       input.input({ name: "1" })
       await result.renderOnce()
       expect(result.captureCharFrame()).toContain("Sending response...")
-      expect(result.captureCharFrame()).not.toContain("esc cancel")
+      expect(result.captureCharFrame()).not.toContain("esc skip")
       response.resolve(false)
       await response.promise
       await Promise.resolve()
       await result.renderOnce()
-      expect(result.captureCharFrame()).toContain("esc cancel")
+      expect(result.captureCharFrame()).toContain("esc skip")
     } finally {
       result.renderer.destroy()
     }
@@ -137,32 +137,35 @@ describe("QuestionDock", () => {
 
     try {
       const initialFrame = result.captureCharFrame()
-      expect(initialFrame).toContain("Ask User")
-      expect(initialFrame).toContain("Other -")
-      expect(initialFrame).toContain("1-9 select")
+      expect(initialFrame).toContain("Choose a color")
+      const red = result.captureSpans().lines.flatMap(line => line.spans).find(span => span.text.includes("Red"))
+      expect(red?.bg.equals(theme.backgroundElement)).toBe(true)
+      expect((red?.attributes ?? 0) & createTextAttributes({ bold: true })).not.toBe(0)
+      expect(initialFrame).not.toContain("Other:")
+      expect(initialFrame).toContain("enter or 1-2 select")
 
       input.input({ name: "down" })
       input.input({ name: "return" })
       await result.renderOnce()
 
       const invalidFrame = result.captureCharFrame()
-      expect(cursorAt(result)).toEndWith("Other - ")
+      expect(cursorAt(result)).toEndWith("Other: ")
       expect(invalidFrame).toContain("Enter a response")
-      expect(invalidFrame).toContain("shift/ctrl+enter newline · enter submit")
-      expect(invalidFrame).not.toContain("1-9 select")
+      expect(invalidFrame).toContain("shift+enter newline · enter submit")
+      expect(invalidFrame).not.toContain("enter or 1-2 select")
 
       for (const char of "abc") input.input({ name: char, sequence: char, raw: char })
       await result.renderOnce()
 
-      expect(result.captureCharFrame()).toContain("Other - abc")
-      expect(cursorAt(result)).toEndWith("Other - abc")
+      expect(result.captureCharFrame()).toContain("Other: abc")
+      expect(cursorAt(result)).toEndWith("Other: abc")
 
       input.input({ name: "left" })
       await result.renderOnce()
 
       // The cursor covers the letter it inserts before and adds no cell.
-      expect(result.captureCharFrame()).toContain("Other - abc")
-      expect(cursorAt(result)).toEndWith("Other - ab")
+      expect(result.captureCharFrame()).toContain("Other: abc")
+      expect(cursorAt(result)).toEndWith("Other: ab")
 
       input.input({ name: "up" })
       await result.renderOnce()
@@ -181,8 +184,8 @@ describe("QuestionDock", () => {
         .flatMap((line) => line.spans)
         .find((span) => span.text === " (Recommended)")
 
-      expect(titleLine).toContain("Revise - Name the revision (Recommended) - ")
-      expect(cursorAt(result)).toEndWith("(Recommended) - ")
+      expect(titleLine).toContain("Revise  Name the revision (Recommended): ")
+      expect(cursorAt(result)).toEndWith("(Recommended): ")
       expect(recommended?.fg.equals(theme.success)).toBe(true)
 
       input.input({ name: "return" })
@@ -201,7 +204,7 @@ describe("QuestionDock", () => {
   })
 
   it("wraps the complete editable option at narrow widths", async () => {
-    const { result } = await renderQuestionDock({ width: 28, question: textQuestion })
+    const { result } = await renderQuestionDock({ width: 29, question: textQuestion })
     try {
       const frame = result.captureCharFrame()
       const recommended = result.captureSpans().lines
@@ -210,9 +213,8 @@ describe("QuestionDock", () => {
         .map((span) => span.text)
         .join("")
 
-      expect(frame).toContain("Revise - Name the")
-      expect(frame).toContain("revision (Recommended)")
-      expect(cursorAt(result)).toEndWith("- ")
+      expect(frame.replace(/\s*\n┃  /g, "")).toContain("Revise  Name the revision (Recommended)")
+      expect(cursorAt(result)).toEndWith(": ")
       expect(recommended).toContain(" (Recommended)")
     } finally {
       result.renderer.destroy()
@@ -229,7 +231,7 @@ describe("QuestionDock", () => {
 
       const frame = result.captureCharFrame()
       expect(frame).toContain("● 1. Red")
-      expect(frame).toContain("○ 2. Other")
+      expect(frame).toContain("2. Other")
     } finally {
       result.renderer.destroy()
     }
@@ -303,7 +305,7 @@ describe("QuestionDock", () => {
 
       setCaptureFocus(true)
       await result.renderOnce()
-      expect(cursorAt(result)).toEndWith("Other - ")
+      expect(cursorAt(result)).toEndWith("Other: ")
     } finally {
       result.renderer.destroy()
     }
@@ -381,11 +383,13 @@ describe("QuestionDock", () => {
     }
   })
 
-  it("titles a single question with its header", async () => {
+  it("leads with the single question only once", async () => {
     const titled = await renderQuestionDock({ question: headedQuestion("Workflow", "Choose a color") })
     try {
       const titleLine = titled.result.captureCharFrame().split("\n").map((line) => line.replace("┃", "").trim()).find((line) => line.length > 0)
-      expect(titleLine).toMatch(/^\u25BE Workflow +ctrl\+t hide$/)
+      expect(titleLine).toMatch(/^\u25BE Choose a color +ctrl\+t hide$/)
+      expect(titled.result.captureCharFrame().match(/Choose a color/g)).toHaveLength(1)
+      expect(titled.result.captureCharFrame()).not.toContain("Workflow")
     } finally {
       titled.result.renderer.destroy()
     }
@@ -401,7 +405,7 @@ describe("QuestionDock", () => {
     }
     const { result, input } = await renderQuestionDock({ question: block, width: 140 })
     try {
-      expect(result.captureCharFrame()).toContain("space toggle · enter next · ↑↓ navigate · ←→ question")
+      expect(result.captureCharFrame()).toContain("↑↓ move · space toggle · enter next · ←→ question")
       const hints = result.captureSpans().lines.flatMap(line => line.spans).filter(span => span.text.includes("space toggle"))
       expect(hints.length).toBeGreaterThan(0)
       for (const hint of hints) {
@@ -412,7 +416,7 @@ describe("QuestionDock", () => {
       input.input({ name: "down" })
       await result.renderOnce()
       const textRow = result.captureCharFrame()
-      expect(textRow).toContain("shift/ctrl+enter newline · enter next")
+      expect(textRow).toContain("shift+enter newline · enter next")
       expect(textRow).not.toContain("←→ question")
 
       input.input({ name: "up" })
@@ -485,6 +489,8 @@ describe("QuestionDock", () => {
     const { result } = await renderQuestionDock({ question: block, width: 40 })
     try {
       const flat = result.captureCharFrame().replace(/[\s\u2503]+/g, " ")
+      const description = result.captureSpans().lines.flatMap(line => line.spans).find(span => span.text.includes("Start"))
+      expect(description?.fg.equals(theme.textMuted)).toBe(true)
       expect(flat).toContain("Start the implement workflow with the confirmed specification")
     } finally {
       result.renderer.destroy()

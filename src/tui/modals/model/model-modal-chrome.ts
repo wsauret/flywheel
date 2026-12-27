@@ -4,6 +4,7 @@ import { slotDescription, slotLabel } from "../../../orchestration/config/models
 import type { ModelAssignmentItem, ModelModalState } from "./model-modal-types.js"
 import { MODAL_BACK_HINT } from "../../components/modal/modal-copy.js"
 import { modalDisclosureAction, modalDisclosureHelp } from "../../components/modal/modal-disclosure.js"
+import { canResetAssignments } from "./model-modal-helpers.js"
 import { profileLabel, scopeBreadcrumbRoot, scopeContextLine } from "./model-modal-scope.js"
 import { KERNEL_COMMAND_NAMES } from "../../../protocol/commands/command-names.js"
 
@@ -65,7 +66,7 @@ export function modalHelpRows(state: ModelModalState, modalWidth: number, offers
   const compactForWidth = modalWidth <= 64
   // A workflow run's reset clears only the person's choices for the run.
   const resetWhat = state.scope === "workflow" ? "clear your choices" : `reset ${scopeBreadcrumbRoot(state.scope)}`
-  const resetLabel = compactForWidth ? "ctrl+r reset" : `ctrl+r ${resetWhat}`
+  const resetLabel = !canResetAssignments(state) ? "" : compactForWidth ? "ctrl+r reset" : `ctrl+r ${resetWhat}`
   const confirmResetLabel = `ctrl+r again ${resetWhat}`
   if (state.view.kind === "assignments") {
     const selected = state.assignmentItems[state.cursor]
@@ -80,7 +81,7 @@ export function modalHelpRows(state: ModelModalState, modalWidth: number, offers
 }
 
 function actionHelpRows(state: ModelModalState, action: string, resetLabel: string, confirmResetLabel: string, expansionHelp = ""): readonly [string, string] {
-  const primary = state.confirmReset
+  const primary = state.confirmReset && resetLabel !== ""
     ? `${confirmResetLabel} · enter ${action}`
     : [`enter ${action}`, expansionHelp, resetLabel].filter(Boolean).join(" · ")
   return [primary, [MODAL_BACK_HINT, scopeHelp(state), "esc close"].filter(Boolean).join(" · ")]

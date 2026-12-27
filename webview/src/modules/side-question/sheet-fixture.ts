@@ -12,7 +12,7 @@ interface SimulatedSheetEvent {
 }
 
 /** Drives the real surface with canonical protocol publications under a browser-condition owner. */
-export function mountSideQuestion(view: SideQuestionView | null, response?: Promise<SideQuestionResult>, options: { readonly selection?: "unknown" } = {}) {
+export function mountSideQuestion(view: SideQuestionView | null, response?: Promise<SideQuestionResult>, options: { readonly selection?: "unknown"; readonly clipboard?: false } = {}) {
   return createRoot((disposeRoot) => {
     const root = createElement("root")
     const domains = (next: SideQuestionView | null) => ({
@@ -33,7 +33,7 @@ export function mountSideQuestion(view: SideQuestionView | null, response?: Prom
         onDispatch: (mutation) => { mutations.push(mutation) },
         mutations: { "side-question.ask": answer, "side-question.keep": answer, "side-question.clear": answer, "side-question.stop": answer },
       }),
-      host: fakeClientHost({ capabilities: { writeClipboardText: async (text) => { copied.push(text) } } }),
+      host: fakeClientHost({ capabilities: options.clipboard === false ? {} : { writeClipboardText: async (text) => { copied.push(text) } } }),
       actions: fakeClientActions({
         selectSession: (id) => { opened.push(id) },
         send: async () => { throw new Error("Parent send must not run") },
@@ -68,7 +68,7 @@ export function mountSideQuestion(view: SideQuestionView | null, response?: Prom
       draft: () => find("textarea").properties.value,
       inputDisabled: () => find("textarea").properties.disabled,
       inputFocusRequested: () => find("textarea").properties.focused,
-      disabled: (label: string) => find("button", label).properties.disabled,
+      input: () => find("textarea"),
       inFooter: (tag: string, label?: string) => {
         for (let node = find(tag, label).parent; node; node = node.parent) {
           if (node.properties.class === "sheet-footer") return true

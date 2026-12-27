@@ -14,11 +14,14 @@ describe("the address of an agent view's composer", () => {
   it("gives the composer of a running or waiting agent its item, and none to an agent of a finished item", () => {
     const view = fourItems()
     const address = (agentNodeId: string) => workflowAgentAddress(view, workflowAgentModel(view, { agentNodeId, follow: false })!)
-    expect(address(wideStage(2, 1))).toEqual({ target: "t2", label: "item t2", placeholder: "Message item t2" })
-    expect(address(wideStage(3, 2))).toEqual({ target: "t3", label: "item t3", placeholder: "Message item t3" })
+    expect(address(wideStage(2, 1))).toEqual({ target: "t2", label: "Target 2 of the survey with a deliberately long descriptive title", placeholder: "Message Target 2 of the survey with a deliberately long descriptive title" })
+    expect(address(wideStage(3, 2))).toEqual({ target: "t3", label: "Target 3 of the survey with a deliberately long descriptive title", placeholder: "Message Target 3 of the survey with a deliberately long descriptive title" })
     expect(address(wideStage(1, 2))).toBeUndefined()
+    const duplicates = { ...view, tree: { ...view.tree, nodes: view.tree.nodes.map(node => node.kind === "agent" && node.item ? { ...node, item: { ...node.item, label: "Parser" } } : node) } }
+    const model = workflowAgentModel(duplicates, { agentNodeId: wideStage(2, 1), follow: false })!
+    expect(workflowAgentAddress(duplicates, model)).toEqual({ target: "t2", label: "Parser (t2)", placeholder: "Message Parser (t2)" })
     const phase = frontendView(startNext(phaseControl(true)), phaseBindings(true))
     const review = phase.tree.nodes.filter(({ kind }) => kind === "agent")[1]!.id
-    expect(workflowAgentAddress(phase, workflowAgentModel(phase, { agentNodeId: review, follow: false })!)).toEqual({ target: "review", label: "agent review", placeholder: "Message agent review" })
+    expect(workflowAgentAddress(phase, workflowAgentModel(phase, { agentNodeId: review, follow: false })!)).toEqual({ target: "review", label: "review", placeholder: "Message review" })
   })
 })

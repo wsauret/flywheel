@@ -1,3 +1,4 @@
+import { createComputed, createRoot, createSignal } from "solid-js"
 import { test } from "node:test"
 import { strict as assert } from "node:assert"
 
@@ -49,8 +50,15 @@ test("held child roles follow live patches and reconnect snapshots", async () =>
   let childTwo: RoleAssignmentView | undefined
   const held = createHeldRoles({ connection: fake.connection })
 
-  const releaseOne = held.subscribe("child-1", (view) => { childOne = view; changes += 1 })
-  const releaseTwo = held.subscribe("child-2", (view) => { childTwo = view; changes += 1 })
+  const [one, setOne] = createSignal<RoleAssignmentView>()
+  const [two, setTwo] = createSignal<RoleAssignmentView>()
+  let folds = 0
+  const dispose = createRoot(stop => {
+    createComputed(() => { one(); two(); folds++ })
+    return stop
+  })
+  const releaseOne = held.subscribe("child-1", (view) => { childOne = view; setOne(view); changes += 1 })
+  const releaseTwo = held.subscribe("child-2", (view) => { childTwo = view; setTwo(view); changes += 1 })
   await settle()
   assert.equal(childOne?.serving?.selection?.effort, "high")
   assert.equal(childTwo?.serving?.selection?.effort, "medium")
@@ -60,11 +68,15 @@ test("held child roles follow live patches and reconnect snapshots", async () =>
   assert.equal(childOne?.serving?.selection?.effort, "medium")
   assert.equal(childTwo?.serving?.selection?.effort, "medium")
 
+  const before = folds
+  fake.snapshots.set("child-2", roles("high"))
   fake.snapshots.set("child-1", roles("low"))
   held.refresh()
   await settle()
   assert.equal(childOne?.serving?.selection?.effort, "low")
   assert.deepEqual(fake.reads, [["child-1", "child-2"], ["child-1", "child-2"]])
+  dispose()
+  assert.equal(folds - before, 1)
   assert.equal(changes, 7)
 
   releaseOne()

@@ -100,12 +100,6 @@
   .panel-cycle-chevron { display: grid; place-items: center; min-width: var(--fw-s5); align-self: stretch; }
 }
 
-/* The question panel: the agent's question in the / panel's frame, so it reads
-   as a menu rising from the prompt bar. The choices are one list: each row is a
-   mark, a title, and its description, and hairlines between rows say where one
-   choice ends. A row that needs words opens its field inside itself once picked,
-   so a field can only belong to the choice above it. */
-.question-text, .question-choices { grid-column: 1 / -1; }
 /* A question shows every choice it can: the typeahead's 300px cap would cut
    the last row of a four-choice list on a phone with no sign that more exists.
    The frame takes most of the pane and scrolls only past that. */
@@ -114,11 +108,13 @@
    itself into view. After a swipe, the anchoring of iOS Safari shifts this list
    on updates that change no size. */
 .question-panel .panel-scroll { flex: 1 1 auto; min-height: 0; max-height: none; overflow-anchor: none; }
-/* The head carries the section label and the minimize control; the strip the
+/* The head carries the question and the minimize control; the strip the
    panel collapses to names the question and keeps every pick until the tap
    that brings the panel back. */
 .question-head { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; gap: var(--fw-s2); padding-right: var(--fw-s2); }
-.question-head .panel-section { flex: 1 1 auto; min-width: 0; }
+.question-progress, .question-multiple { font-size: var(--fw-text-xs); color: var(--fw-fg-muted); font-weight: 400; }
+.question-progress { align-self: center; margin-right: auto; }
+.question-multiple { display: block; }
 .question-collapsed {
   display: flex;
   align-items: center;
@@ -138,24 +134,26 @@
 .question-collapsed-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (pointer: coarse) { .question-collapsed { padding-top: var(--fw-s3); padding-bottom: var(--fw-s3); } }
 .question-text {
-  padding: 2px 12px var(--fw-s2);
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-weight: 600;
+  padding: var(--fw-s2) var(--fw-s3);
   font-size: var(--fw-text-sm);
   color: var(--fw-fg);
 }
 .question-choices {
+  grid-column: 1 / -1;
   --question-mark: 16px;
   --question-row-x: var(--fw-s3);
   display: flex;
   flex-direction: column;
   margin: 0 var(--fw-s2) var(--fw-s2);
-  border: 1px solid var(--fw-hairline);
-  border-radius: var(--fw-radius-lg);
   /* Clip, not hidden: a hidden box is a scroll container, which the panel's
      grid may shrink below its rows. Above a keyboard it then cut off the last
      choice and the field it opened, and left the panel nothing to scroll. */
   overflow: clip;
 }
-.question-choice + .question-choice { border-top: 1px solid var(--fw-hairline); }
 .question-choice[data-active="true"] { background: var(--fw-list-active-bg); }
 .question-choice-row {
   display: flex;
@@ -188,13 +186,9 @@
 }
 .question-mark-box { border-radius: var(--fw-radius-sm); }
 .question-mark-on { background: var(--fw-accent); border-color: var(--fw-accent); }
-.question-choice-body { display: flex; flex-direction: column; gap: 1px; min-width: 0; white-space: normal; }
-.question-choice-title { font-weight: 500; }
+.question-choice-body { display: flex; flex-direction: column; gap: 1px; min-width: 0; white-space: normal; overflow-wrap: anywhere; }
 .question-recommended {
   margin-left: var(--fw-s2);
-  padding: 0 var(--fw-s2);
-  border-radius: var(--fw-radius-pill);
-  background: var(--fw-bg-raised);
   color: var(--fw-fg-muted);
   font-size: var(--fw-text-xs);
   font-weight: 500;

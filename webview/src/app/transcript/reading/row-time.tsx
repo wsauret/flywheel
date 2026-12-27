@@ -74,7 +74,7 @@ export function RowTime(props: { timestamp: number; end?: number | undefined; id
   return <span class="row-meta" classList={{ "live-time": props.always === true, "inline-time": props.inline === true }}>
     <time class="row-time" dateTime={new Date(props.timestamp).toISOString()}>
       <Show when={start().date}>{date => <><span class="row-date">{date()}</span><span class="row-date-separator">{" · "}</span></>}</Show>
-      <span class="row-clock">{start().time}<Show when={duration() !== undefined}><span class="row-duration"><span class="row-time-separator">{" · "}</span>{duration()}</span></Show></span>
+      <span class="row-clock">{start().time}<Show when={duration() !== undefined}><span class="row-duration"><span class="row-time-separator">{" · "}</span><span class="row-elapsed">{duration()}</span></span></Show></span>
     </time>
     <Show when={text() !== undefined}>
       <button type="button" class="ghost-text message-copy" aria-label="Copy message" onClick={(event) => { void copyFrom(event.currentTarget, text()!) }}>Copy</button>

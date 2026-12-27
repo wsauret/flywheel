@@ -1,6 +1,7 @@
+import { workflowModelRowLabel } from "../../../protocol/client/work/workflow/workflow-model-settings.js"
 import type { ModelAssignmentRow } from "../../../protocol/auth/model-assignment-protocol-types.js"
 import { DEFAULT_ROLES, parentRoleId, ROLE_GROUP_ORDER } from "../../../orchestration/config/roles.js"
-import type { ModelAssignmentContent, ModelAssignmentItem } from "./model-modal-types.js"
+import type { ModelAssignmentContent, ModelAssignmentItem, ModelModalState } from "./model-modal-types.js"
 import { flattenModalDisclosureTree, type ModalDisclosureNode } from "../../components/modal/modal-disclosure.js"
 
 export function buildModelModalItems(
@@ -21,17 +22,26 @@ export function buildModelModalItems(
   return assignmentItems
 }
 
-/** The rows of a workflow run's model settings: each phase under its
- *  heading, and each agent record that the phase declares under it. */
+/** A workflow can reset only the choices made for this run. */
+export function canResetAssignments(state: ModelModalState): boolean {
+  return state.view.kind === "assignments" && (state.scope !== "workflow"
+    || state.assignmentItems.some(item => item.kind === "assignment" && item.row.modelSource === "explicit"))
+}
+
+/** Only a phase with several records needs a heading above them. */
 export function buildWorkflowModelItems(
   phases: readonly { readonly phaseId: string; readonly rows: readonly ModelAssignmentRow[] }[],
   assignments: readonly ModelAssignmentRow[],
 ): readonly ModelAssignmentItem[] {
   const current = new Map(assignments.map((row) => [row.slot.roleId, row]))
   const items: ModelAssignmentItem[] = []
-  for (const phase of phases) {
-    const rows = phase.rows.map((row) => current.get(row.slot.roleId) ?? row)
-    appendHeadedItems(items, phase.phaseId, visibleLeaves(rows.map((row) => ({ kind: "assignment", row }))))
+  for (const [index, phase] of phases.entries()) {
+    const rows = phase.rows.map((row) => ({ ...(current.get(row.slot.roleId) ?? row), label: workflowModelRowLabel(phase, row) }))
+    const leaves = visibleLeaves(rows.map((row) => ({ kind: "assignment", row })))
+    if (rows.length === 1) {
+      if ((phases[index - 1]?.rows.length ?? 0) > 1) items.push(...visibleLeaves([{ kind: "spacer" }]))
+      items.push(...leaves)
+    } else appendHeadedItems(items, phase.phaseId, leaves)
   }
   return items
 }

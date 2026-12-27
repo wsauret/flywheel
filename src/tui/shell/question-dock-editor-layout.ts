@@ -57,8 +57,7 @@ export function layoutQuestionDockEditor(options: {
   const width = Math.max(1, Math.floor(options.width))
   const cursor = graphemeBoundaryAtOrBefore(options.value, options.cursor)
   const prefixRows = wrapPrefix(options.prefix, width)
-  const prefixWidth = displayWidth(prefixRows.at(-1) ?? "")
-  const continuationPrefix = width - prefixWidth >= 12 ? " ".repeat(prefixWidth) : "  "
+  const continuationPrefix = "  "
   const rows: LayoutRow[] = prefixRows.slice(0, -1).map((prefix) => createRow(prefix, 0))
   let row = createRow(prefixRows.at(-1) ?? "", 0)
 
@@ -119,7 +118,7 @@ export function layoutQuestionDockEditor(options: {
     const word = tokens.slice(index, end)
     const wordWidth = word.reduce((sum, part) => sum + part.width, 0)
     const continuationCapacity = Math.max(1, width - displayWidth(continuationPrefix))
-    if ((row.hasAnswer || row.width >= width) && wordWidth > width - row.width && wordWidth <= continuationCapacity) {
+    if (wordWidth > width - row.width && wordWidth <= continuationCapacity) {
       finishRow(word[0]?.start ?? cursor)
     }
     for (const part of word) {

@@ -128,11 +128,11 @@ On every client, a script's file read, file write, file search and web request e
 
 ## PI-INTERACTION-150: A subagent reads as one compact row
 
-A subagent appears in the parent transcript as a header and one agent line like a workflow card's (PI-INTERACTION-164). The header names the persona and goal, plus model, effort and operations where they fit (PI-INTERACTION-151). It holds Open, Interrupt or Resume as its state admits, and Cancel while it is not final. The agent line marks its handoff summary as partial when the subagent stopped at its turn budget. The parent transcript renders none of the subagent's tool output, and the subagent's own session keeps its normal tool views.
+A subagent appears in the parent transcript as a header and one agent line like a workflow card's (PI-INTERACTION-164). The header names the persona and goal, with dots between fields and muted model and effort where they fit, without an operation count (PI-INTERACTION-151). It holds Open, Interrupt or Resume as its state admits, and Cancel while it is not final. The agent line marks its handoff summary as partial when the subagent stopped at its turn budget. The parent transcript renders none of the subagent's tool output, and the subagent's own session keeps its normal tool views.
 
 ## PI-INTERACTION-151: A subagent header fits a narrow width
 
-A narrow subagent header drops the operation count, then the model and effort, before shortening the goal. It keeps the persona, Open, the available controls and elapsed time. The time appears in the terminal header and as the row's time on the web client. Every openable row keeps Open after the child settles and never shows an expand or collapse control. On the web client, Open stays visible at the right even when the text truncates.
+A narrow subagent header drops the model and effort, before shortening the goal. It keeps the persona, Open, the available controls and elapsed time. The time appears in the terminal header and as the row's time on the web client. Every openable row keeps Open after the child settles and never shows an expand or collapse control. On the web client, Open stays visible at the right even when the text truncates.
 
 ## PI-INTERACTION-152: A subagent row follows its start and each resume
 
@@ -248,7 +248,7 @@ A transcript with content never shows as empty. When Flywheel's view of a sessio
 
 ## PI-INTERACTION-009: A pending question docks at the prompt
 
-While a session waits on a question, the explanation stays in the transcript. The question and choices appear once, at the prompt in the command menu's frame. Collapsing and reopening the question preserves picks and drafts. Escape skips the question. An answer or skip that no longer applies says why. Only after an answer or skip does the question leave the prompt and appear under Ask User, with its header and answer or Cancelled. A pending question survives a closed session or a stopped Flywheel. Reopening the session shows it at the prompt again, where an answer continues the turn.
+The explanation stays in history. The command menu at the prompt shows the question once, with distinct choices and descriptions. Web shows progress across questions. Folding preserves drafts and picks. Escape skips. Stale answers and skips explain why. Pending questions survive closing and restarting. Reopening restores the prompt, where answering continues the turn. Only after answering or skipping does the dock yield to nested Ask User tool results showing each question with its answer, Skipped or No answer. Long or multiline answers start below, aligned with the question, preserving lines and indentation.
 
 ## PI-INTERACTION-195: A question can show its choices as images
 
@@ -414,7 +414,7 @@ On every client, the copy command copies the source text of the last answer in t
 
 ## PI-INTERACTION-122: Transcript rows show when they started and how long they ran on the web client
 
-The web client shows when each message, tool call and group started, including the date for earlier days. Rows show elapsed time while running and duration when settled, including background work. Expanded tool groups keep their start time visible. Otherwise the time appears on hover at the right without a separate line. On touch screens, the drag that reveals Copy also reveals the times.
+The web client shows when each message, tool call and group started, including the date for earlier days. Rows show elapsed time while running and duration when settled, including background work. Running subagent rows show elapsed time with the start time on hover or touch. Expanded tool groups keep their start time visible. Otherwise the time appears on hover at the right without a separate line. On touch screens, the drag that reveals Copy also reveals the times.
 
 ## PI-INTERACTION-029: Words in any transcript can be found and opened
 
@@ -600,11 +600,11 @@ From launch, the card lists every phase that the workflow can reach, in run orde
 
 ## PI-INTERACTION-162: Workflow progress reads as chits and a count
 
-Progress shows one chit per agent, colored by its state, then a count of agents that finished well. A failed agent never reads as done. A phase with an unknown list shows no chits and counts as one unit until the list arrives. Each repeat round adds its units. While the run goes on, an agent held by its own interrupt counts as interrupted on the plan bar, its phase line, and the agent view. When agents outnumber a phase's chit slots, its chits fill in proportion with at least one per present state, and the exact count follows.
+Equal chits show each agent’s state by color, then a count of agents that finished well. A failed agent never reads as done. A phase with an unknown list shows no chits and counts as one unit until the list arrives. Each repeat round adds its units. While the run goes on, an agent held by its own interrupt counts as interrupted on the plan bar, its phase line, and the agent view. When agents outnumber a phase's chit slots, its chits fill in proportion with at least one per present state, and the exact count follows.
 
 ## PI-INTERACTION-163: Phase and agent lines show state, name, and time
 
-Each phase is one line with its glyph, its short id, its chits, a status column, and its time. While any of its agents runs or is interrupted, its agents show under it as a tree, each named by its item key or its own id. A phase of one agent shows no chits, because its glyph is its state, and shows its agent's sentence on its own line. Every time on a workflow surface counts only active work and stops while the run is interrupted.
+Each phase line shows its glyph, short id, status and active time. Workflow clocks pause during interruptions. Expandable phases retain chits and show fold state without repeating visible names. A single agent's phase shows its sentence without chits. Running or interrupted phases show agents on continuous rails. Items use labels, adding keys for duplicates, or fall back to keys or agent ids. Shared execution labels appear once per phase when known for all running agents, independently of models. Otherwise known labels stay on individual agents. Machine waits stay with their agents.
 
 ## PI-INTERACTION-164: A workflow line says what its agent or phase did
 
@@ -620,15 +620,15 @@ The inline card opens with the plan bar and caps how many phase and agent lines 
 
 ## PI-INTERACTION-167: The full-size workflow card shows every agent
 
-The full-size card shows every phase and every agent of an expanded phase in item order, scrolls, and pins the plan bar at its foot. It shows a phase's model and effort when all its agents share them, and otherwise each agent's own. Its agent lines add each agent's operations, and its persona and brief wherever the agents of a phase differ in them. Its lines take the whole width of its frame, so a summary is cut only once the line is full.
+The full-size card shows every phase and every agent of an expanded phase in item order, scrolls, and pins the plan bar at its foot. Both card sizes show shared model and effort once per phase or individual models in an aligned cool gray column. Its agent lines add the persona and brief wherever the agents of a phase differ in them. Its lines take the whole width of its frame, so a summary is cut only once the line is full.
 
 ## PI-INTERACTION-168: A workflow card shows coverage and join results on settled lines
 
-A settled phase's line and the plan bar show a survey's coverage in the same words, such as "Coverage: required 7 of 9, 2 unsurveyed". A workflow that completes with incomplete coverage keeps its completed status, and its card names the coverage beside it. A settled join's line shows how many results it kept and dropped, or how many verdicts passed, and how many agents failed. Each round's settled line names its round and, when the repeat stopped there, why it stopped.
+A settled phase's line and the plan bar show a survey's coverage in the same words, such as "Coverage: required 7 of 9, 2 unsurveyed". A workflow that completes with incomplete coverage keeps its completed status, and its card names the coverage beside it. A settled join's line states its result count or outcome, including duplicates removed and failures only when present. Each round's settled line names its round and, when the repeat stopped there, why it stopped.
 
 ## PI-INTERACTION-169: A workflow card's header names the run and holds its controls
 
-The header names the run by its launch title, or else by the workflow's name, and every surface of the run uses that name. It shows the elapsed time and, at full size, the cost. At both sizes it shows the state of a run that is not running, and Interrupt, Resume, or Restart as the run admits. It also shows Open on the inline card, and Cancel while the run is not final. A narrow header shortens the name, then the state, but keeps the time and keeps every control reachable from its action menu.
+Every surface names the run by its launch title or, failing that, the workflow's name. It shows active time in whole seconds from the first second and, at full size, the cost. At both sizes it shows the state of a run that is not running, and Interrupt, Resume, or Restart as the run admits. It also shows Open on the inline card, and Cancel while the run is not final. A narrow header shortens the name, then the state, but keeps the time and keeps every control reachable from its action menu.
 
 ## PI-INTERACTION-191: A workflow card states its run's current state
 
@@ -648,7 +648,7 @@ On either card, selecting a started agent replaces the open agent view. Selectin
 
 ## PI-INTERACTION-171: The agent view's header separates the workflow from the agent
 
-The agent view's header has a workflow band with a back control that names its destination, the workflow's name and progress, then a rule. Below the rule, the agent line names the phase, the agent's item key or id, persona, brief unless the agent is named after it, model, and effort. The line's right end shows the agent's state, elapsed time, operations, and own Interrupt or Resume, which act on that agent alone. No line lists the agent's siblings. A Next agent control opens the next agent and shows the open agent's place in its phase.
+The agent view's header has a workflow band with a back control that names its destination, the workflow's name and progress, then a rule. Below the rule, the agent line names the phase, the same agent label as the card, persona, brief unless the agent is named after it, model, and effort. The line's right end shows the agent's state, elapsed time, and own Interrupt or Resume, which act on that agent alone. No line lists the agent's siblings. A Next agent control opens the next agent and shows the open agent's place in its phase.
 
 ## PI-INTERACTION-172: Workflow lines give way on narrow screens without losing what matters
 
@@ -656,7 +656,7 @@ Workflow surface text is never cut while its line has room, and the workflow's n
 
 ## PI-INTERACTION-173: An agent view shows the agent's brief and takes its messages
 
-The agent's transcript opens with one closed line for the brief that it received, which names its item or agent, the phase whose handoff it carries, and its length. The agent's state reads in the words of its line on the card, so a running agent never reads as interrupted. While the agent runs or waits, the view offers a words-only composer whose placeholder names the item or agent that its message reaches, and a finished agent shows no composer.
+The agent's transcript opens with one closed line for the brief that it received, labeled Brief, with the source phase if it carries a handoff. The agent's state reads in the words of its line on the card, so a running agent never reads as interrupted. While the agent runs or waits, the view offers a words-only composer whose placeholder names the item or agent that its message reaches, and a finished agent shows no composer.
 
 ## PI-INTERACTION-263: A failed agent's view says why it failed
 
@@ -808,7 +808,7 @@ Every built-in terminal theme keeps text, controls, and diff content readable on
 
 ## PI-INTERACTION-061: Side questions leave the main session in place
 
-The btw command lets a person ask a temporary side question using the current session's context without interrupting its work. Side questions cannot use tools and do not enter the main transcript or normal session list. Closing a side question stops its pending request and returns to the main session without changing its draft or scroll position. Side history is temporary and bounded, and side requests keep normal request accounting and inspection.
+The btw command lets a person ask a temporary side question using the current session's context without interrupting its work. Side questions cannot use tools and do not enter the main transcript or normal session list. Closing a side question stops its pending request and returns to the main session without changing its draft or scroll position. Side questions show history navigation only for multiple entries, Stop only for running work, and result actions only when available. Side history is temporary and bounded, and side requests keep normal request accounting and inspection.
 
 ## PI-INTERACTION-086: A person can continue or keep a side conversation
 

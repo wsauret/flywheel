@@ -119,20 +119,21 @@ test("shell rows show the live tail over restored bodies until settled output re
 
 test("saved questions and answers share a wrapping text region beside their bullet", async () => {
   const question = "Which approach should we use for the complete implementation?"
-  const answer = "Keep the complete question and answer visible even in a narrow panel."
+  const answer = Array.from({ length: 10 }, (_, i) => `  Keep line ${i} indented`).join("\n")
   const html = renderBlock({
     kind: "question",
     toolUseId: "question-wrap",
     timestamp: 0,
-    questions: [{ question, choices: [{ kind: "freeform", label: "Other" }], multiSelect: false }],
+    questions: [{ question, header: "Plan", choices: [{ kind: "freeform", label: "Other" }], multiSelect: false }],
     answers: { [question]: answer },
   })
   assert.match(html, /class="question-record-text"><span class="tool-title">/)
+  assert.ok(html.includes("Ask User"))
   assert.ok(html.includes(question))
   assert.ok(html.includes(answer))
   const css = await Bun.file(new URL("../../../styles/blocks.css", import.meta.url)).text()
   assert.match(css, /\.question-record-text\s*\{[^}]*min-width:\s*0;[^}]*overflow-wrap:\s*anywhere;/)
-  assert.match(css, /\.question-record-text \.tool-detail\s*\{[^}]*white-space:\s*pre-wrap;/)
+  assert.match(css, /\.question-record-text \.tool-detail\s*\{[^}]*display:\s*block;[^}]*white-space:\s*pre-wrap;/)
 })
 
 // The last line of a result is often a long note, such as the directories that a listing did not enter. This render
@@ -196,7 +197,7 @@ describe("running work reads as running", () => {
       assert.match(html, /Inspect files[\s\S]*class="agent-open">\u2197 Open<\/span>/)
       assert.match(html, /Explorer retry/)
       assert.match(html, /test-model/)
-      assert.match(html, /5 operations/)
+      assert.doesNotMatch(html, /operations/)
       assert.doesNotMatch(html, /tokens/)
       const duration = "7s"
       const summary = html.match(/<span class="subagent-header-parts[^"]*">([\s\S]*?)<\/button>/)?.[1]

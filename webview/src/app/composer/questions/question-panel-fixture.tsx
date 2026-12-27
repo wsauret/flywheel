@@ -80,6 +80,7 @@ export function mountQuestionPanel(questions: FrontendQuestionBlock["questions"]
       publish: (next: FrontendQuestionBlock["questions"]) => setBlock((current) => ({ ...current, questions: next })),
       attend: () => setExpand((previous) => (previous ?? 0) + 1),
       pick: (label: string) => press(row(label)),
+      text: () => textContent(root),
       row,
       checked: (label: string) => row(label).properties["aria-checked"] === true,
       /** The mark a row draws, and whether it shows a check. */

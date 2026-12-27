@@ -91,10 +91,14 @@ export function workflowAddresses(view: View, cut?: string): readonly WorkflowAd
     if (listId === undefined || streams.has(listId)) return []
     streams.add(listId)
     const stream = outline.phases.filter((candidate) => { const other = byId.get(candidate.key); return other?.kind === "phase" && other.list?.id === listId })
+    const byItem = Map.groupBy(stream.flatMap(part => part.agents), candidate => {
+      const child = byId.get(candidate.agentNodeId)
+      return child?.kind === "agent" ? child.item?.key : undefined
+    })
     return phase.agents.flatMap((agent): WorkflowAddress[] => {
       const first = byId.get(agent.agentNodeId)
       if (first?.kind !== "agent" || first.item === undefined) return []
-      const parts = stream.flatMap((part) => part.agents.filter((candidate) => candidate.label === agent.label))
+      const parts = byItem.get(first.item.key) ?? []
       const current = workflowCurrentAgent(parts)
       if (current === undefined) return []
       return [{
@@ -164,7 +168,7 @@ export function resolveWorkflowAgentTarget(view: View, agentNodeId: string, cut?
 }
 
 /** The item or agent that an agent view's composer addresses: the target it
- *  sends, its name in a person's words, such as `item json`, and the
+ *  sends, its name in a person's words, such as `Parser`, and the
  *  composer's placeholder. */
 export interface WorkflowAgentAddress {
   readonly target: string
@@ -180,6 +184,6 @@ export function workflowAgentAddress(view: View, model: WorkflowAgentModel, cut?
   const resolution = resolveWorkflowAgentTarget(view, model.agentNodeId, cut)
   const [address] = resolution.ok ? resolution.addresses : []
   if (address === undefined) return undefined
-  const label = `${address.kind} ${address.target}`
+  const label = model.label
   return { target: address.target, label, placeholder: `Message ${label}` }
 }

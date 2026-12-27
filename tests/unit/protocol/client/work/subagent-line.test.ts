@@ -76,13 +76,13 @@ describe("subagent agent line", () => {
     expect(subagentLine(running, childCardStatus({ ...status, environmentLabel: "cloud", environmentWait: "Connecting again" }, "parent"), 8000).detail).toEqual({ kind: "state", text: "Connecting again", environment: "cloud" })
   })
 
-  it("ranks operations and model below the goal, while preserving persona and optional header time", () => {
+  it("ranks the model below the goal, while preserving persona and optional header time", () => {
     const parts = subagentHeaderParts({ ...base, status: "active" }, base.model, "2s")
     expect(parts.map(({ kind, text }) => [kind, text])).toEqual([
-      ["persona", "Explorer"], ["goal", "Trace the issue"], ["model", "model high"], ["time", "2s"], ["operations", "3 operations"],
+      ["persona", "Explorer"], ["goal", "Trace the issue"], ["model", "model high"], ["time", "2s"],
     ])
-    expect(parts.toSorted((a, b) => a.rank - b.rank).map(({ kind }) => kind)).toEqual(["operations", "model", "goal", "persona", "time"])
-    expect(subagentHeaderParts({ ...base, status: "active" }).map(({ kind }) => kind)).toEqual(["persona", "goal", "model", "operations"])
+    expect(parts.toSorted((a, b) => a.rank - b.rank).map(({ kind }) => kind)).toEqual(["model", "goal", "persona", "time"])
+    expect(subagentHeaderParts({ ...base, status: "active" }).map(({ kind }) => kind)).toEqual(["persona", "goal", "model"])
     expect(subagentHeaderParts({ ...base, status: "pending", model: "", duration: 0 })[1]?.text).toBe("Initializing...")
   })
 

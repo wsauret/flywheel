@@ -28,15 +28,13 @@ function createClient(host: WebModuleClientHost): WebModuleClient {
   onCleanup(() => { preparation.dispose(); inspections.dispose() })
   const [reading, setReading] = createSignal<WorkflowReading>({ detail: undefined, view: undefined, live: [] })
   const navigation = createWorkflowNavigation({ reading, selected: () => host.state().sessionId, select: host.selectSession })
-  const workflowId = createMemo(() => {
-    const row = summaryOf(host.state(), host.state().sessionId)
-    return navigation.place()?.workflowId ?? row?.workflowMembership?.workflowId
-  })
+  const selectedRow = createMemo(() => summaryOf(host.state(), host.state().sessionId))
+  const workflowId = createMemo(() => navigation.place()?.workflowId ?? selectedRow()?.workflowMembership?.workflowId)
   createEffect(on(workflowId, id => {
     setReading({ detail: undefined, view: undefined, live: [] })
     if (id !== undefined) onCleanup(inspections.subscribe(id, setReading))
   }))
-  createWorkflowAgentAdoption(navigation, () => summaryOf(host.state(), host.state().sessionId), reading, () => host.session.destination.openedFrom?.[0])
+  createWorkflowAgentAdoption(navigation, selectedRow, reading, () => host.session.destination.openedFrom?.[0])
   const visible = createMemo(() => {
     const place = navigation.place()
     if (!place) return undefined
@@ -97,7 +95,7 @@ function createClient(host: WebModuleClientHost): WebModuleClient {
     </>,
     transcriptEnd: () => <Show when={!sessionless() && failure()}>{failed => <AgentFailure failure={failed()} />}</Show>,
     coversConversation: () => visible()?.kind === "card" || (navigation.place()?.kind === "agent" && navigation.sessionId() === undefined),
-    input: () => agentInput(reading(), visible(), navigation.model()),
+    input: createMemo(() => agentInput(reading(), visible(), navigation.model(), selectedRow())),
     openUri(uri) {
       const link = parseWorkflowLink(uri)
       if (!link) return false

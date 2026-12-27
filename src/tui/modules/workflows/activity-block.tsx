@@ -90,8 +90,6 @@ export function WorkflowActivityBlock(props: AgentGroupBlockProps) {
     const chosen = choices()
     return workflowCard(folded, { settled: workflowCardSettled(props.block.status), ...(chosen === undefined ? {} : { choices: chosen }) })
   })
-  // Each agent line names the model that serves its agent, as the
-  // full-size card does.
   const modelLabel = cards === undefined ? undefined : createWorkflowServingLabels(() => outline(), cards, { run: workflowRow, settings: cards.models })
   const workflowNotice = () => workflowCardNotice(workflowRow(), props.block, workflowCardModel())
   const onCardAction = (action: WorkflowCardAction): void => {
@@ -220,7 +218,7 @@ export function WorkflowActivityBlock(props: AgentGroupBlockProps) {
           {(card) => (
             <box flexShrink={0}>
               <WorkflowCardBox card={card()} status={props.block.status} live={workflowLive()} choices={choices()} notice={workflowNotice()} copy={props.block.copied ? { linked: workflowId() !== undefined } : undefined} width={headerMeasured.width()} now={() => { clock(); return Date.now() }} hovered={groupAction.hovered()} theme={theme}
-                modelLabel={modelLabel} onAction={onCardAction} />
+                outline={outline()} modelLabel={modelLabel} onAction={onCardAction} />
             </box>
           )}
         </Show>

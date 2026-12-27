@@ -277,12 +277,12 @@ describe("ask_user tool", () => {
     function makeController(answer: AgentInputAnswer = {
       kind: "choice",
       selections: [{ choiceId: "approve" }],
-      text: "Start the Survey workflow",
+      text: "Start workflow",
     }, onAsk?: (questions: QuestionEntry[]) => void): AskUserController {
       return {
         ask: async (_toolUseId, questions) => {
           onAsk?.(questions);
-          return { kind: "answered", answers: { "Launch the Survey workflow?": answer } };
+          return { kind: "answered", answers: { 'Start the workflow "Survey"?': answer } };
         },
         answerQuestion: () => {},
         cancelQuestion: () => {},
@@ -312,29 +312,38 @@ describe("ask_user tool", () => {
       expect(result.outcome).toBe("ok");
       expect(result.content).toContain("Confirmation id for this decision: tool_question");
       expect(asked).toHaveLength(1);
-      expect(asked[0]).toMatchObject({ question: "Launch the Survey workflow?", multiSelect: false });
+      expect(asked[0]).toMatchObject({ question: 'Start the workflow "Survey"?', multiSelect: false });
       expect(asked[0]?.choices).toEqual([
-        { kind: "option", choiceId: "approve", label: "Start the Survey workflow", description: `Run the workflow file ${FILE}: Survey the routes.` },
-        { kind: "option", choiceId: "inline", label: "Do the work inline", description: "Do not start the workflow file, and do the work in this session." },
+        { kind: "option", choiceId: "approve", label: "Start workflow", description: `Survey the routes. · ${FILE}` },
+        { kind: "option", choiceId: "inline", label: "Do the work in this session" },
         { kind: "freeform", label: "Other" },
       ]);
       const fact = recorded[0];
       if (!fact) throw new Error("ask_user recorded no request");
       const parsed = parseAgentInputFact(fact);
       if (parsed.type !== "agent_input.requested") throw new Error("expected question request");
-      expect(parsed.payload.request[0]?.question).toBe("Launch the Survey workflow?");
+      expect(parsed.payload.request[0]?.question).toBe('Start the workflow "Survey"?');
       expect(parsed.payload.decision).toEqual({
         kind: "workflow_launch",
         source: { kind: "path", path: FILE, definitionSha256: FILE_HASH },
-        question: "Launch the Survey workflow?",
-        approve: { choiceId: "approve", label: "Start the Survey workflow" },
-        reject: { choiceId: "inline", label: "Do the work inline" },
+        question: 'Start the workflow "Survey"?',
+        approve: { choiceId: "approve", label: "Start workflow" },
+        reject: { choiceId: "inline", label: "Do the work in this session" },
       });
+    });
+
+    it("shows the bound path when the workflow has no description", async () => {
+      let asked: QuestionEntry[] = [];
+      const tool = createAskUserTool(makeController(undefined, (questions) => { asked = questions; }), {
+        workflowLaunch: async () => ({ source: { kind: "path", path: FILE, definitionSha256: FILE_HASH }, name: "Survey" }),
+      });
+      await tool.execute({ decision: { workflow_launch: { source: { kind: "path", path: FILE } } } }, makeContext());
+      expect(asked[0]?.choices[0]).toMatchObject({ description: FILE });
     });
 
     it("returns no confirmation id for any non-approval answer", async () => {
       const denials: AgentInputAnswer[] = [
-        { kind: "choice", selections: [{ choiceId: "inline" }], text: "Investigate, fix, verify inline" },
+        { kind: "choice", selections: [{ choiceId: "inline" }], text: "Do the work in this session" },
         { kind: "choice", selections: [{ choiceId: "direct" }], text: "Fix from current investigation" },
         { kind: "freeform", text: "Use another route" },
       ];

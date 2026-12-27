@@ -1,3 +1,4 @@
+import { WORKFLOW_MODEL_CONTEXT } from "../../../protocol/client/work/workflow/workflow-model-settings.js"
 import type { TuiTheme } from "../../context/theme/tui-theme.js"
 import type { ModelModalState } from "./model-modal-types.js"
 import { settingScopeMark } from "../../../protocol/client/format.js"
@@ -16,7 +17,7 @@ export function scopeBreadcrumbRoot(scope: ModelModalScope): string {
 }
 
 export function scopeContextLine(scope: ModelModalScope, _tabOpen = false): string {
-  if (scope === "workflow") return "Agents start on these. Running agents that inherit switch on their next request."
+  if (scope === "workflow") return WORKFLOW_MODEL_CONTEXT
   if (scope === "defaults-and-session") return "This session and new sessions."
   return `${scopeBreadcrumbRoot(scope)} only.`
 }

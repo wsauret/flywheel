@@ -86,11 +86,11 @@ export function SideQuestionSheet() {
     const result = await mutate({ type: "side-question.keep", sessionId, exchangeId: exchange.id })
     if (active() && result?.destinationSessionId) { close(); client.actions.selectSession(result.destinationSessionId) }
   }
+  const writeClipboard = client.host.capabilities.writeClipboardText
   const copy = async () => {
     const answer = selected()?.answer
-    if (!answer) return
-    if (!client.host.capabilities.writeClipboardText) { setProblem("Clipboard access is not available."); return }
-    try { await client.host.capabilities.writeClipboardText(answer); if (active()) client.report("info", "Answer copied.") }
+    if (!answer || !writeClipboard) return
+    try { await writeClipboard(answer); if (active()) client.report("info", "Answer copied.") }
     catch { if (active()) setProblem("Could not copy the answer. Check clipboard access.") }
   }
   return <Sheet title={SIDE_QUESTION_COMMAND_NAME} onClose={close} place={selected()?.id} footer={
@@ -99,17 +99,23 @@ export function SideQuestionSheet() {
         <p role="status" class="side-question-note">{current()?.state === "running" ? current()?.answer ? "Answering…" : "Waiting for answer…" : current()?.state === "stopped" ? "Stopped" : current()?.state === "error" ? current()?.error ?? "The side question failed." : "Answered"}</p>
       </Show>
       <Show when={problem()}><p role="alert" class="side-question-error">{problem()}</p></Show>
-      <div class="side-question-actions">
-        <button class="secondary" disabled={!selected()?.answer} onClick={() => { void copy() }}>Copy</button>
-        <button class="secondary" disabled={working() || !retained()} onClick={() => { void keep() }}>Keep as fork</button>
-        <button class="ghost-text" disabled={working() || !view() || exchanges().length === 0} onClick={() => {
-          const source = view()
-          if (sessionId && source) void mutate({ type: "side-question.clear", sessionId, revision: source.revision })
-        }}>Clear</button>
-        <Show when={running()}><button class="secondary" onClick={() => stop(pendingId)}>Stop</button></Show>
-      </div>
+      <Show when={exchanges().length > 0}>
+        <div class="side-question-actions">
+          <Show when={selected()?.answer && writeClipboard}>
+            <button class="secondary" onClick={() => { void copy() }}>Copy</button>
+          </Show>
+          <Show when={retained()}>
+            <button class="secondary" disabled={working()} onClick={() => { void keep() }}>Keep as new session</button>
+          </Show>
+          <button class="ghost-text" disabled={working()} onClick={() => {
+            const source = view()
+            if (sessionId && source) void mutate({ type: "side-question.clear", sessionId, revision: source.revision })
+          }}>Clear</button>
+          <Show when={running()}><button class="secondary" onClick={() => stop(pendingId)}>Stop</button></Show>
+        </div>
+      </Show>
       <form class="side-question-form" aria-busy={working() || undefined} onSubmit={(event) => { event.preventDefault(); void ask() }}>
-        <label for="side-question-input">Follow-up question</label>
+        <label for="side-question-input">{selected() ? "Follow-up question" : "Question"}</label>
         <textarea ref={(element) => { input = element }} id="side-question-input" data-autofocus rows={2} value={draft()} onInput={(event) => setDraft(event.currentTarget.value)} placeholder="Ask a side question" onKeyDown={(event) => {
           if (event.key === "Enter" && !event.shiftKey && !event.isComposing) { event.preventDefault(); void ask() }
         }} />
@@ -118,13 +124,14 @@ export function SideQuestionSheet() {
     </div>
   }>
     <div class="side-question">
-      <p class="side-question-note">Temporary · no tools</p>
-      <nav class="side-question-actions" aria-label="Side question history">
-        <button class="ghost-text" disabled={index() <= 0} onClick={() => setSelectedId(exchanges()[index() - 1]?.id)}>Previous</button>
-        <span>{exchanges().length ? `${index() + 1} of ${exchanges().length}` : "No history"}</span>
-        <button class="ghost-text" disabled={index() >= exchanges().length - 1} onClick={() => setSelectedId(exchanges()[index() + 1]?.id)}>Next</button>
-      </nav>
-      <Show when={selected()} fallback={<SheetEmpty>Ask a side question. The main agent keeps working.</SheetEmpty>}>
+      <Show when={exchanges().length > 1}>
+        <nav class="side-question-actions" aria-label="Side question history">
+          <button class="ghost-text" disabled={index() <= 0} onClick={() => setSelectedId(exchanges()[index() - 1]?.id)}>Previous</button>
+          <span>{`${index() + 1} of ${exchanges().length}`}</span>
+          <button class="ghost-text" disabled={index() >= exchanges().length - 1} onClick={() => setSelectedId(exchanges()[index() + 1]?.id)}>Next</button>
+        </nav>
+      </Show>
+      <Show when={selected()} fallback={<SheetEmpty>Ask a side question. It uses this session’s context without tools or interruptions. Answers stay temporary unless you keep them.</SheetEmpty>}>
         <h3 class="side-question-source">{selected()?.question}</h3>
         <div aria-label="Answer" class="side-question-answer">
           <Markdown class="block assistant" source={selected()?.answer ?? ""} />

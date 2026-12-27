@@ -11,7 +11,7 @@
 
 import type { ToolPresentation, WorkflowAgentState } from "../../../../infra/substrate/events/output-blocks.js"
 import type { LoadedWorkflowView, WorkflowAgentLive, WorkflowAgentPersona, WorkflowTree, WorkflowTreeAgent, WorkflowTreeJoin, WorkflowTreeNode, WorkflowTreePhase } from "../../../session/workflow-view-protocol-types.js"
-import { coveragePart, coverageText, coverageTone, loopOutcomeText, selectionText, unexpandedList, workflowProgress, workflowTreeUnits, type SummaryPart, type WorkflowProgress } from "./workflow-progress.js"
+import { coveragePart, coverageText, coverageTone, roundCount, unexpandedList, workflowProgress, workflowTreeUnits, type SummaryPart, type WorkflowProgress } from "./workflow-progress.js"
 import { summaryLine } from "../../../../infra/substrate/output/text/summary-line.js"
 
 type View = Pick<LoadedWorkflowView, "attempts" | "tree">
@@ -182,46 +182,45 @@ function agentSeat(attempt: Pick<WorkflowAttempt, "briefId" | "definitionId" | "
   return { briefId: attempt.briefId, definitionId: attempt.definitionId, ...(attempt.persona === undefined ? {} : { persona: attempt.persona }) }
 }
 
-/** What a settled join of each reducer did, in plain words. Another
- *  reducer's settled join reads `Joined`. */
-const SETTLED_JOIN_WORDS = new Map([
-  ["dedupe", "Removed duplicates"],
-  ["top", "Ranked"],
-  ["quorum", "Voted"],
-  ["list-selection", "Selected"],
-  ["coverage", "Coverage"],
-])
-
-function reducerId(reducer: string): string {
-  return reducer.split("@")[0] ?? reducer
+/** The count of results that a completed join reports. */
+export function workflowResultCount(count: number): string {
+  return `${count} ${count === 1 ? "result" : "results"}`
 }
 
-function settledJoinPart(join: WorkflowTreeJoin): SummaryPart {
-  const failed = `${join.failed > 0 ? `, ${join.failed} failed` : ""}${join.missing > 0 ? `, ${join.missing} missing` : ""}`
-  const word = reducerId(join.reducer)
-  if (join.coverage !== undefined) return { text: `Coverage: ${coverageText(join.coverage)}${failed}`, tone: coverageTone(join.coverage) }
-  if (join.selection !== undefined) return { text: `${SETTLED_JOIN_WORDS.get(word) ?? "Joined"}: ${selectionText(join.selection)}${failed}`, tone: "done" }
-  if (word === "collect") return { text: `Collected ${join.completed} ${join.completed === 1 ? "result" : "results"}${failed}`, tone: "done" }
-  return { text: `${SETTLED_JOIN_WORDS.get(word) ?? "Joined"} ${join.completed} of ${join.slots}${failed}`, tone: "done" }
+function joinResult(join: WorkflowTreeJoin): string {
+  if (join.coverage !== undefined) return `Coverage: ${coverageText(join.coverage)}`
+  if (join.selection === undefined) return workflowResultCount(join.completed)
+  const { kept, dropped, verb } = join.selection
+  const total = kept + dropped
+  if (verb === "passed") return `${kept} of ${total} passed`
+  switch (join.reducer.split("@")[0]) {
+    case "dedupe": return workflowResultCount(kept) + (dropped === 0 ? "" : `, ${dropped} ${dropped === 1 ? "duplicate" : "duplicates"} removed`)
+    case "top": return `Best ${kept} of ${workflowResultCount(total)}`
+    default: return `${kept} of ${workflowResultCount(total)} selected`
+  }
 }
 
-/** The line that closes a phase once its join settled, or undefined while
- *  it waits. It says what the join holds and names no next phase: a survey's coverage, such as `Coverage: required 7
- *  of 9, 2 unsurveyed`, a selection, such as `Removed duplicates: kept 7,
- *  dropped 3`, or the results that a collecting join holds, such as
- *  `Collected 4 results, 1 failed`. The join of one round of a repeat names
- *  its round and, when the repeat stopped there, why, such as `Round 2 ·
- *  Removed duplicates: kept 0, dropped 4 · dry`. Toned done, or failed when
- *  it folded a survey that left a required target unsurveyed. */
-function settledJoin(phase: WorkflowTreePhase): SummaryPart | undefined {
-  const join = phase.join
-  // An empty list already reads `0 targets`.
+/** Only the repeat knows whether a dry-looking round actually got stuck,
+ *  or whether an item loop simply ran out of items. */
+function repeatStops(index: WorkflowTreeIndex): ReadonlyMap<string, string> {
+  const stops = new Map<string, string>()
+  for (const node of index.byId.values()) {
+    if (node.kind !== "repeat" || !node.loop.outcome) continue
+    const last = workflowTreeChildren(index, node.id).findLast(child => child.kind === "phase" && child.disposition === "completed")
+    if (!last) continue
+    const reason = node.loop.outcome === "dry" ? "nothing left"
+      : node.loop.outcome === "stuck" ? "no progress" : `limit of ${roundCount(node.loop.maxIterations)}`
+    stops.set(last.id, `stopped: ${reason}`)
+  }
+  return stops
+}
+
+function settledJoin({ join }: WorkflowTreePhase): SummaryPart | undefined {
   if (join === undefined || join.state !== "settled" || join.slots === 0) return undefined
-  const part = settledJoinPart(join)
-  if (phase.round === undefined) return part
-  const { number, outcome } = phase.round
-  const decision = outcome === undefined || outcome === "next" ? "" : ` · ${loopOutcomeText(number, outcome)}`
-  return { ...part, text: `Round ${number} · ${part.text}${decision}` }
+  const failed = join.failed > 0 ? `, ${join.failed} failed` : ""
+  const missing = join.missing > 0 ? `, ${join.missing} missing` : ""
+  const tone = failed || missing ? "failed" : join.coverage ? coverageTone(join.coverage) : "done"
+  return { text: joinResult(join) + failed + missing, tone }
 }
 
 /** One agent of a phase: an agent of the tree with its attempt's figures
@@ -229,7 +228,7 @@ function settledJoin(phase: WorkflowTreePhase): SummaryPart | undefined {
 export interface WorkflowPhaseAgent extends WorkflowActiveTime {
   readonly agentNodeId: string
   readonly sessionId?: string
-  /** The item key of an agent of a list, or the agent's record id. */
+  /** The item's display label, disambiguated by key, or the agent's record id. */
   readonly label: string
   readonly attemptId?: string
   /** The record id this agent runs, such as `check`. */
@@ -237,9 +236,6 @@ export interface WorkflowPhaseAgent extends WorkflowActiveTime {
   readonly state: WorkflowAgentState
   readonly startedAt?: number
   readonly completedAt?: number
-  /** Tools and subagents that the agent started: live while it runs or an
-   *  interrupt holds it, and from its attempt's outcome once it settled. */
-  readonly operations?: number
   /** The newest call of a running agent. */
   readonly activity?: ToolPresentation
   /** The brief, record, and persona of its attempt. Each agent has its own,
@@ -280,6 +276,8 @@ export interface WorkflowPhase extends WorkflowActiveTime {
   readonly startedAt?: number
   /** Present once the phase settled. */
   readonly completedAt?: number
+  /** Only the last completed phase of a repeat states why it stopped. */
+  readonly stop?: string
   /** The settled join, in the words that close the phase. */
   readonly join?: SummaryPart
   readonly coverage?: SummaryPart
@@ -343,7 +341,7 @@ function doneDetail(evidence: WorkflowTreeAgent["evidence"]): string | undefined
   return summary === undefined ? mark : `${mark}: ${summary}`
 }
 
-function phaseAgent(fold: Fold, agent: WorkflowTreeAgent): WorkflowPhaseAgent {
+function phaseAgent(fold: Fold, agent: WorkflowTreeAgent, label: string): WorkflowPhaseAgent {
   const attempt = agent.currentAttemptId === undefined ? undefined : fold.attempts.get(agent.currentAttemptId)
   const live = agent.currentAttemptId === undefined ? undefined : fold.live.get(agent.currentAttemptId)
   const agentState = workflowAgentState(fold.tree, agent, fold.cut, live)
@@ -357,17 +355,13 @@ function phaseAgent(fold: Fold, agent: WorkflowTreeAgent): WorkflowPhaseAgent {
   const detail = state === "done" ? doneDetail(agent.evidence)
     : state === "failed" || state === "skipped" ? agent.reason
       : state === "waiting" ? workflowWaitingText(fold.tree, agent) : undefined
-  // Only an agent that runs or that an interrupt holds has a live value; a
-  // settled one has its attempt's outcome.
-  const operations = live?.operations ?? attempt?.toolUses
   return {
     agentNodeId: agent.id,
     ...(attempt?.sessionId ? { sessionId: attempt.sessionId } : {}),
-    label: agent.item?.key ?? agent.definitionId,
+    label,
     ...(agent.currentAttemptId === undefined ? {} : { attemptId: agent.currentAttemptId }),
     definitionId: agent.definitionId,
     state,
-    ...(operations === undefined ? {} : { operations }),
     ...(state === "running" && live?.activity !== undefined ? { activity: live.activity } : {}),
     ...(attempt === undefined ? {} : { seat: agentSeat(attempt) }),
     ...(started && attempt?.startedAt !== undefined ? { startedAt: attempt.startedAt } : {}),
@@ -404,10 +398,15 @@ type UncountedPhase = Omit<WorkflowPhase, "done" | "total" | "failed" | "running
 
 function outlinePhase(fold: Fold, node: WorkflowTreePhase): UncountedPhase {
   const round = node.round === undefined ? "" : ` · round ${node.round.number}`
-  const agents = workflowTreeChildren(fold.index, node.id)
+  const children = workflowTreeChildren(fold.index, node.id)
     .filter((child): child is WorkflowTreeAgent => child.kind === "agent")
     .toSorted((a, b) => (a.item?.ordinal ?? 0) - (b.item?.ordinal ?? 0))
-    .map((agent) => phaseAgent(fold, agent))
+  const labelOf = (agent: WorkflowTreeAgent) => agent.item?.label.trim().replace(/\s+/g, " ") || agent.item?.key || agent.definitionId
+  const labels = Map.groupBy(children, labelOf)
+  const agents = children.map(agent => {
+    const label = labelOf(agent)
+    return phaseAgent(fold, agent, agent.item && (labels.get(label)?.length ?? 0) > 1 ? `${label} (${agent.item.key})` : label)
+  })
   const own = workflowNodeState(node)
   const expanded = !unexpandedList(node)
   // A list that has not read its items runs no agent yet.
@@ -453,11 +452,14 @@ export function workflowOutline(view: View, cut?: string, live?: readonly Workfl
   }
   const units = Map.groupBy(workflowTreeUnits(tree), ({ nodeId }) => phaseOf(nodeId))
   const running = Map.groupBy(tree.nodes.filter((node) => node.kind === "agent" && node.disposition === "running"), ({ id }) => phaseOf(id))
+  const stops = repeatStops(fold.index)
   const phases = tree.nodes.flatMap((node): WorkflowPhase[] => {
     if (node.kind !== "phase") return []
     const own = units.get(node.id) ?? []
+    const stop = stops.get(node.id)
     return [{
       ...outlinePhase(fold, node),
+      ...(stop === undefined ? {} : { stop }),
       done: own.filter(({ done }) => done).length,
       total: own.length,
       failed: own.filter(({ disposition }) => disposition === "failed").length,

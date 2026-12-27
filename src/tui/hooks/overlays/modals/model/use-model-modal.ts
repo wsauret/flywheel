@@ -14,8 +14,8 @@ import type { RuntimeAuthView } from "../../../../../protocol/auth/auth-status-p
 import { createModelCatalog } from "./observe-model-catalog.js"
 import { defaultRoleSlots, sameSlot, roleSlot } from "../../../../../orchestration/config/models/role-selection.js"
 import { isProfileModelRole } from "../../../../../protocol/auth/brief-role-id.js"
-import { buildModelModalItems, buildWorkflowModelItems, isSelectableItem } from "../../../../modals/model/model-modal-helpers.js"
-import type { ModelAssignmentItem, ModelModalState, ModelModalStore, ModelModalView } from "../../../../modals/model/model-modal-types.js"
+import { buildModelModalItems, buildWorkflowModelItems, canResetAssignments, isSelectableItem } from "../../../../modals/model/model-modal-helpers.js"
+import type { ModelAssignmentItem, ModelModalState, ModelModalStore } from "../../../../modals/model/model-modal-types.js"
 import { fastSwitchOn, shownPrice } from "../../../../modals/model/model-modal-cost.js"
 import { createModalDisclosureState, modalDisclosureAction } from "../../../../components/modal/modal-disclosure.js"
 import { createListModalKeys } from "../../../../components/modal/select/modal-list-keys.js"
@@ -629,7 +629,7 @@ export function useModelModal(deps: ModelModalDeps): ModelModalHook {
           return true
         }
       }
-      if (evt.ctrl && evt.name === "r" && resetAllowed(state.view)) {
+      if (evt.ctrl && evt.name === "r" && canResetAssignments(modelModalState())) {
         evt.preventDefault?.()
         if (state.confirmReset) void resetAssignments()
         else setState("confirmReset", true)
@@ -667,10 +667,6 @@ export function useModelModal(deps: ModelModalDeps): ModelModalHook {
       return false
     },
   })
-
-  function resetAllowed(current: ModelModalView): boolean {
-    return current.kind === "assignments"
-  }
 
   /** The rows under the cursor for the current view. Assignment lists carry
    *  non-selectable spacers; the model picker keeps every row reachable

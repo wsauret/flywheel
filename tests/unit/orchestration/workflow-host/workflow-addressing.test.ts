@@ -96,7 +96,7 @@ describe("the addresses of a workflow", () => {
     const view = afterEarlierList(current)
     const resolved = resolveWorkflowTargets(view, ["t2"])
     expect(resolved.ok && resolved.addresses.map(({ nodeId }) => nodeId)).toEqual([`${WIDE_GROUP}:item:2`])
-    expect(workflowAgentAddress(view, workflowAgentModel(view, { agentNodeId: wideStage(2, 1), follow: false })!)).toEqual({ target: "t2", label: "item t2", placeholder: "Message item t2" })
+    expect(workflowAgentAddress(view, workflowAgentModel(view, { agentNodeId: wideStage(2, 1), follow: false })!)).toEqual({ target: "t2", label: "Target 2 of the survey with a deliberately long descriptive title", placeholder: "Message Target 2 of the survey with a deliberately long descriptive title" })
     // Every item with key t1 finished, so t1 is finished, not ambiguous.
     expect(resolveWorkflowTargets(view, ["t1"])).toMatchObject({ ok: false, reason: "finished" })
     const ambiguous = resolveWorkflowTargets(afterEarlierList(current, false), ["t2"])

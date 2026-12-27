@@ -101,7 +101,7 @@ function ChildActivityBlock(props: AgentGroupBlockProps) {
       if (part.kind === "persona") chunks.push(stBold(stFg(action.hovered() ? theme.textBright : theme.text)(part.text)))
       else {
         const text = part.kind === "goal" ? truncateToWidth(part.text, goalRoom, "…") : part.text
-        if (text) chunks.push(stFg(theme.textSubtle)(separator + text))
+        if (text) chunks.push(stFg(theme.textSubtle)(separator), stFg(part.tone === "plain" ? theme.text : theme.textSubtle)(text))
       }
     }
     return new StyledText(wrapToolRowChunks([], [...chunks, ...suffix], measured.width()))

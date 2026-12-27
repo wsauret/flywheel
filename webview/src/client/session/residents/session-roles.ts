@@ -1,3 +1,4 @@
+import { batch } from "solid-js"
 import type { RuntimeConnection } from "../../../../../src/protocol/client/runtime/connection.js"
 import { createReadRetry } from "../../../../../src/protocol/client/runtime/background-reads.js"
 import { createCursorIntake, isLaneBreak } from "../../../../../src/protocol/client/runtime/cursor-intake.js"
@@ -156,11 +157,13 @@ export function createHeldRoles(options: {
     try {
       const snapshot = await options.connection.query({ type: "roleSnapshot", sessionIds: requests.map(({ sessionId }) => sessionId) })
       const views = new Map(snapshot.views.map(({ sessionId, view }) => [sessionId, view ?? undefined]))
-      for (const request of requests) {
-        if (readings.get(request.sessionId) !== request.reading || !request.reading.owns(request.generation)) continue
-        failed.delete(request.sessionId)
-        request.reading.applySnapshot(request.generation, views.get(request.sessionId), snapshot.snapshotPosition)
-      }
+      batch(() => {
+        for (const request of requests) {
+          if (readings.get(request.sessionId) !== request.reading || !request.reading.owns(request.generation)) continue
+          failed.delete(request.sessionId)
+          request.reading.applySnapshot(request.generation, views.get(request.sessionId), snapshot.snapshotPosition)
+        }
+      })
       if (failed.size === 0) retry.succeeded()
     } catch (cause) {
       if (!disposed) {

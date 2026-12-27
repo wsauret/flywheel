@@ -143,7 +143,7 @@ export function workflowSummaryText(progress: WorkflowProgress): string {
 }
 
 /** Repeat decisions use the same words in aggregate lines and join lines. */
-export function loopOutcomeText(iteration: number, outcome: NonNullable<WorkflowTreeLoop["outcome"]>): string {
+function loopOutcomeText(iteration: number, outcome: NonNullable<WorkflowTreeLoop["outcome"]>): string {
   return outcome === "bound" ? `max ${roundCount(iteration)}` : outcome
 }
 

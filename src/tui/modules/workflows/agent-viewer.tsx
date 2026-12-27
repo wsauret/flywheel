@@ -91,7 +91,7 @@ function AgentFailure(props: { readonly failure: WorkflowAgentFailure }) {
  *  why the agent failed after the transcript's last row, then the composer, which addresses the agent's item or the agent while it
  *  takes a message. Tab and Shift+Tab move to the next or previous agent
  *  that started, and the Next agent button shows the open agent's place in
- *  its phase. Left on an empty composer and Escape go back, and Close
+ *  its phase. Left on an empty composer and Escape go back, and x
  *  returns to the chat. */
 export function WorkflowAgentViewer(props: WorkflowAgentViewerProps) {
   const dimensions = useTerminalSize()
@@ -226,8 +226,7 @@ export function WorkflowAgentViewer(props: WorkflowAgentViewerProps) {
   // The workflow band: the way back as a button, the workflow's name in
   // bold behind the workflow's glyph, as the full-size card's title names
   // it, and the whole workflow's progress at the right, all before the
-  // close affordance's gap. A narrow band drops the word `workflow`, then
-  // the chits, then reads the count in its short words, and only then cuts
+  // close affordance's gap. A narrow band drops the chits, then reads the count in its short words, and only then cuts
   // the way back and the name, the longer one first, so the count stays.
   // A band that would cut either of them below NAME_MIN_WIDTH columns takes
   // two lines: the way back and the name, and under them the progress.
@@ -236,7 +235,6 @@ export function WorkflowAgentViewer(props: WorkflowAgentViewerProps) {
     const progress = shown.progress
     const slots = CHIT_SLOTS.terminalFull.plan
     const progressChunks = (dropped: ReadonlySet<WorkflowAgentHeaderDrop<"band">>): TextChunk[] => progress === undefined ? [] : [
-      ...(dropped.has("workflowWord") ? [] : [stFg(theme.textMuted)(progress.word), stFg(theme.text)(BAND_GAP)]),
       ...(dropped.has("chits") || progress.counts.total === 0 ? [] : [...workflowChitChunks(progress.counts, slots, theme), stFg(theme.text)(BAND_GAP)]),
       ...workflowProgressChunks(progress.label, theme, dropped.has("countWords")),
     ]
@@ -285,12 +283,11 @@ export function WorkflowAgentViewer(props: WorkflowAgentViewerProps) {
         transcriptEnd={failure}
         header={<WorkflowAgentHeader model={model} seat={seat} now={now} control={agentControl} />}
         navigation={<box flexDirection="row" flexWrap="wrap" columnGap={1} flexShrink={0}>
-        <Button label="Back" hotkey="← esc" muted onPress={props.onBack} />
-        <Button label="Close" muted onPress={props.onClose} />
-        <Show when={canMove()}><Button label={model()?.next ?? NEXT_AGENT_LABEL} hotkey="tab" muted onPress={() => move(1)} /></Show>
-        <Key each={model()?.history} by="sessionId">{(past, index) => <Button label={`Earlier run ${index() + 1}`} muted onPress={() => { setTarget((current) => current ? { ...current, follow: false } : current); setHistory(past().sessionId) }} />}</Key>
-        <Show when={history() !== undefined}><Button label="Latest run" muted onPress={() => setHistory(undefined)} /></Show>
-      </box>} />
+          <Show when={canMove()}><Button label={model()?.next ?? NEXT_AGENT_LABEL} hotkey="tab" muted onPress={() => move(1)} /></Show>
+          <Key each={model()?.history} by="sessionId">{(past, index) => <Button label={`Earlier run ${index() + 1}`} muted onPress={() => { setTarget((current) => current ? { ...current, follow: false } : current); setHistory(past().sessionId) }} />}</Key>
+          <Show when={history() !== undefined}><Button label="Latest run" muted onPress={() => setHistory(undefined)} /></Show>
+          <text fg={theme.textMuted}>esc back</text>
+        </box>} />
     }</Show>
   </ModalFrame>
 }

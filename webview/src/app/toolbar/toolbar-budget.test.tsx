@@ -20,6 +20,18 @@ test("every header layout carries the session's live worktree branch and accessi
   }
 })
 
+test("a nested view with its own named back replaces only the toolbar back", () => {
+  const mounted = fixture.mountToolbarBudget("phone")
+  try {
+    const back = () => mounted.controls().find(node => node.properties["aria-label"] === "Back to sessions")
+    assert.ok(back())
+    mounted.setNested(true)
+    assert.ok(!back())
+    mounted.setNested(false)
+    assert.ok(back())
+  } finally { mounted.dispose() }
+})
+
 const ready = {
   totalsLoading: false as const, totalTokens: 12345, contextPromptTokens: 4000,
   cost: 1.25, billedCost: 0.5, priceUnavailable: false, contextPercent: 25, compactionThreshold: 100_000,

@@ -1,8 +1,8 @@
 import { createEffect, createMemo, createSignal, Index, on, onCleanup, onMount } from "solid-js"
 import { subagentHeaderDropRank, type SubagentHeaderPart } from "../../../../../../src/protocol/client/work/subagent-line.js"
 
-/** Drops optional figures before cutting the goal. The resident spans keep
- *  their identity while both the available width and the figures change. */
+/** Drops the model before cutting the goal. The resident spans keep
+ *  their identity as the available width and model change. */
 export function SubagentHeader(props: { readonly parts: readonly SubagentHeaderPart[] }) {
   let root!: HTMLSpanElement
   const elements: HTMLSpanElement[] = []
@@ -39,8 +39,8 @@ export function SubagentHeader(props: { readonly parts: readonly SubagentHeaderP
   })
   return <span ref={element => { root = element }} class="subagent-header-parts" classList={{ "subagent-header-wrap": wrap() }}>
     <Index each={parts()}>{(part, index) => <span ref={element => { elements[index] = element }}
-      class={`subagent-header-${part().kind} ${part().kind === "persona" ? "tool-title" : "tool-detail"}`}
-      classList={{ "subagent-header-dropped": part().rank <= droppedThrough() }}>
+      class={`subagent-header-${part().kind}`}
+      classList={{ "tool-title": part().kind === "persona", "subagent-header-dropped": part().rank <= droppedThrough() }}>
       {index > 0 ? " · " : ""}{part().text}
     </span>}</Index>
   </span>

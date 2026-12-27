@@ -24,10 +24,10 @@ describe("QuestionDock collapse", () => {
       for (const char of "Amber") input.input({ name: char.toLowerCase(), sequence: char, raw: char })
       input.input({ name: "left" })
       await result.renderOnce()
-      expect(cursorAt(result)).toEndWith("Other - Ambe")
+      expect(cursorAt(result)).toEndWith("Other: Ambe")
       const open = result.captureCharFrame()
-      expect(frameRow(result, "Ask User")).toContain("▾ Ask User")
-      expect(frameRow(result, "Ask User").trimEnd()).toEndWith("ctrl+t hide")
+      expect(frameRow(result, "▾")).toContain("▾ Choose a color")
+      expect(frameRow(result, "▾").trimEnd()).toEndWith("ctrl+t hide")
 
       expect(input.input({ name: "t", ctrl: true })).toBe(true)
       await result.renderOnce()
@@ -35,7 +35,7 @@ describe("QuestionDock collapse", () => {
       expect(dockRows(result)).toHaveLength(1)
       expect(dockRows(result)[0]).toContain("▸ Choose a color")
       expect(dockRows(result)[0]?.trimEnd()).toEndWith("ctrl+t")
-      expect(result.captureCharFrame()).not.toContain("Other - Amber")
+      expect(result.captureCharFrame()).not.toContain("Other: Amber")
       expect(result.renderer.getCursorState().visible).toBe(false)
 
       // The hidden form takes no answer keys, pastes, or view keys.
@@ -48,7 +48,7 @@ describe("QuestionDock collapse", () => {
       await result.renderOnce()
       await result.renderOnce()
       expect(result.captureCharFrame()).toBe(open)
-      expect(cursorAt(result)).toEndWith("Other - Ambe")
+      expect(cursorAt(result)).toEndWith("Other: Ambe")
       expect(onAnswer).not.toHaveBeenCalled()
 
       // Enter on the reopened form acts on it again.
@@ -82,9 +82,9 @@ describe("QuestionDock collapse", () => {
       await result.renderOnce()
       const open = result.captureCharFrame()
       expect(open).not.toContain("1. Red")
-      expect(open).toContain("▾ Patch")
+      expect(open).not.toContain("Patch")
 
-      await press(result, "Patch")
+      await press(result, "▾")
       setQuestion(structuredClone(block))
       await result.renderOnce()
       expect(dockRows(result)).toHaveLength(1)
@@ -105,12 +105,12 @@ describe("QuestionDock collapse", () => {
     }
   })
 
-  it("shows a single question's title beside it only when the whole question fits", async () => {
+  it("shows the single question without a separate tab label", async () => {
     const wide = await renderQuestionDock({ question: headedQuestion("Deploy", "When should we deploy?") })
     try {
       wide.input.input({ name: "t", ctrl: true })
       await wide.result.renderOnce()
-      expect(frameRow(wide.result, "▸")).toContain("▸ Deploy · When should we deploy?")
+      expect(frameRow(wide.result, "▸")).toContain("▸ When should we deploy?")
     } finally {
       wide.result.renderer.destroy()
     }
@@ -118,7 +118,7 @@ describe("QuestionDock collapse", () => {
     // A 36-column terminal: the shell still lays out 40 columns.
     const phone = await renderQuestionDock({ width: 40, terminalWidth: 36, question: headedQuestion("Deploy", "When should we deploy?") })
     try {
-      expect(frameRow(phone.result, "Deploy").trimEnd()).toMatch(/▾ Deploy +ctrl\+t hide$/)
+      expect(frameRow(phone.result, "▾").trimEnd()).toMatch(/▾ When should we deploy\? +ctrl\+t$/)
       phone.input.input({ name: "t", ctrl: true })
       await phone.result.renderOnce()
       await phone.result.renderOnce()
@@ -149,7 +149,7 @@ describe("QuestionDock collapse", () => {
       expect(dockRows(result)).toHaveLength(1)
       input.input({ name: "return" })
       await result.flush()
-      expect(dockRows(result).at(-2)).toContain("esc cancel")
+      expect(dockRows(result).at(-2)).toContain("esc skip")
     } finally {
       result.renderer.destroy()
     }
@@ -169,16 +169,17 @@ describe("QuestionDock collapse", () => {
     }
   })
 
-  it("counts and names several questions on the folded row", async () => {
+  it("counts questions and previews the first on the folded row", async () => {
     const block: QuestionBlock = { ...twoQuestionBlock, questions: [{ ...twoQuestionBlock.questions[0]!, header: "Color" }, twoQuestionBlock.questions[1]!] }
     const { result, input } = await renderQuestionDock({ question: block })
     try {
       input.input({ name: "1" })
       input.input({ name: "t", ctrl: true })
       await result.renderOnce()
-      expect(frameRow(result, "▸")).toContain("▸ 2 questions · Color, Q2")
+      expect(frameRow(result, "▸")).toContain("▸ 2 questions · Choose a color")
       input.input({ name: "return" })
       await result.renderOnce()
+      expect(frameRow(result, "▾")).toContain("● Color  ● Q2")
       // The reopened form is still on the second question.
       expect(result.captureCharFrame()).toContain("Continue?")
     } finally {
@@ -264,7 +265,7 @@ describe("QuestionDock collapse", () => {
       second.input.input({ name: "return" })
       for (let frame = 0; frame < 3; frame++) await second.result.renderOnce()
       expect(second.result.captureCharFrame()).toContain("1. Red")
-      expect(cursorAt(second.result)).toEndWith("Other - ")
+      expect(cursorAt(second.result)).toEndWith("Other: ")
     } finally {
       second.result.renderer.destroy()
     }

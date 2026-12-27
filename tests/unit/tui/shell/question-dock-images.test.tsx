@@ -124,14 +124,14 @@ describe("QuestionDock image choices", () => {
       expect(rowB).toBe(view + 1)
       const spans = result.captureSpans().lines.flatMap((line) => line.spans)
       expect(spans.find((span) => span.text.includes("View Mockup A"))?.fg.equals(theme.textMuted)).toBe(true)
-      expect(spans.find((span) => span.text.includes("1. Mockup A"))?.fg.equals(theme.text)).toBe(true)
+      expect(spans.find((span) => span.text.includes("1. Mockup A"))?.fg.equals(theme.textBright)).toBe(true)
       expect(spans.find((span) => span.text.includes("v view image"))?.fg.equals(theme.textMuted)).toBe(true)
 
       input.input({ name: "down" })
       await result.renderOnce()
       const after = result.captureSpans().lines.flatMap((line) => line.spans)
-      expect(after.find((span) => span.text.includes("2. Mockup B"))?.fg.equals(theme.text)).toBe(true)
-      expect(after.find((span) => span.text.includes("1. Mockup A"))?.fg.equals(theme.textMuted)).toBe(true)
+      expect(after.find((span) => span.text.includes("2. Mockup B"))?.fg.equals(theme.textBright)).toBe(true)
+      expect(after.find((span) => span.text.includes("1. Mockup A"))?.fg.equals(theme.text)).toBe(true)
 
       await result.mockMouse.click(preview.x + 1, preview.y + 1)
       const images = await loadImages(result)

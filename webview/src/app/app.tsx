@@ -644,7 +644,7 @@ export function App(props: AppProps) {
                 composerHidden={coversConversation() || conversationInput()?.hidden}
                 phoneSelection={stack() !== undefined && (!stacked() || stack()?.screen() === "chat")}
                 header={<>
-                  <Toolbar wide={wide() && !rail().collapsed} rail={wide() ? { collapsed: rail().collapsed, toggle: toggleRail } : undefined} />
+                  <Toolbar nested={coversConversation() || conversationInput() !== undefined} wide={wide() && !rail().collapsed} rail={wide() ? { collapsed: rail().collapsed, toggle: toggleRail } : undefined} />
                   <RuntimeFaultNotice reach={reach()} modules={props.modules} />
                   <Show when={hasProject() && shownHostStage()}>
                     <div class="pane-advisory"><HostStage /></div>

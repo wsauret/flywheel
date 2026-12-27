@@ -250,10 +250,11 @@ describe("mounted render ownership", () => {
       const glyph = cell("workflow-card-glyph")
       const detail = cell("workflow-card-detail")
       const time = cell("row-duration")
+      const elapsed = cell("row-elapsed")
       assert.ok(row)
       assert.ok(glyph)
       assert.ok(detail)
-      assert.ok(time)
+      assert.ok(time && elapsed)
       for (const update of [
         { ...group, activity: { name: "Tested", detail: "the renderer" } },
         { ...group, status: "completed" as const, summary: "Found the cause" },
@@ -263,6 +264,7 @@ describe("mounted render ownership", () => {
         assert.equal(cell("workflow-card-glyph"), glyph)
         assert.equal(cell("workflow-card-detail"), detail)
         assert.equal(cell("row-duration"), time)
+        assert.equal(cell("row-elapsed"), elapsed)
         assert.equal(cell("workflow-card-time"), undefined)
         assert.ok(mounted.text().includes(update.status === "completed" ? "Found the cause" : "Tested the renderer"))
       }

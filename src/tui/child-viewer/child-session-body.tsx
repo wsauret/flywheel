@@ -181,35 +181,37 @@ export function ChildSessionBody(props: ChildSessionBodyProps) {
         }</Show>
       </box>
       <CapacityWaitNotice notices={notices()} own={false} width={props.width} />
-      <ComposerFrame theme={theme} width={props.width} bodyHeight={props.messaging.shown() ? geometry().height : outcomeNoticeLines()}
-        popupHeight={props.messaging.shown() ? editor.popupHeight() : 0}
-        popup={<editor.Popup width={geometry().width} />}
-        topRightChunks={border.topRightChunks} bottomLeftChunks={border.bottomLeftChunks} bottomRightChunks={border.bottomRightChunks}
-        controls={border.controls} onMouseDown={() => { if (props.messaging.shown()) props.input.focus() }}
-        actions={{
-          model: openModel,
-          watch: () => {
-            const watch = surface.transcript.unreadWatch?.()
-            if (watch) navigateToProcess(watch.toolUseId)
-          },
-          background: () => props.onOpenBackground({
-            sessionId: props.sessionId,
-            streamingToolText: surface.streamingToolText,
-            navigateToProcess,
-          }),
-        }}>
-        <Show when={props.messaging.shown()} fallback={<Show when={outcomeNotice()}>{(notice) => <text fg={theme.textMuted} wrapMode="word">{notice()}</text>}</Show>}>
-          <ComposerBody theme={theme} width={props.width} lines={props.input.lines()} text={props.input.text()}
-            placeholder={props.placeholder} onSubmit={props.input.submit}
-            attach={(prompt) => {
-              props.input.attach(prompt)
-              createEffect(() => { if (props.focused()) prompt.focus(); else prompt.blur() })
-              onCleanup(() => prompt.blur())
-            }}>
-            <editor.Ghost top={geometry().top} />
-          </ComposerBody>
-        </Show>
-      </ComposerFrame>
+      <Show when={props.agentKind !== "workflow-agent" || props.messaging.shown()}>
+        <ComposerFrame theme={theme} width={props.width} bodyHeight={props.messaging.shown() ? geometry().height : outcomeNoticeLines()}
+          popupHeight={props.messaging.shown() ? editor.popupHeight() : 0}
+          popup={<editor.Popup width={geometry().width} />}
+          topRightChunks={border.topRightChunks} bottomLeftChunks={border.bottomLeftChunks} bottomRightChunks={border.bottomRightChunks}
+          controls={border.controls} onMouseDown={() => { if (props.messaging.shown()) props.input.focus() }}
+          actions={{
+            model: openModel,
+            watch: () => {
+              const watch = surface.transcript.unreadWatch?.()
+              if (watch) navigateToProcess(watch.toolUseId)
+            },
+            background: () => props.onOpenBackground({
+              sessionId: props.sessionId,
+              streamingToolText: surface.streamingToolText,
+              navigateToProcess,
+            }),
+          }}>
+          <Show when={props.messaging.shown()} fallback={<Show when={outcomeNotice()}>{(notice) => <text fg={theme.textMuted} wrapMode="word">{notice()}</text>}</Show>}>
+            <ComposerBody theme={theme} width={props.width} lines={props.input.lines()} text={props.input.text()}
+              placeholder={props.placeholder} onSubmit={props.input.submit}
+              attach={(prompt) => {
+                props.input.attach(prompt)
+                createEffect(() => { if (props.focused()) prompt.focus(); else prompt.blur() })
+                onCleanup(() => prompt.blur())
+              }}>
+              <editor.Ghost top={geometry().top} />
+            </ComposerBody>
+          </Show>
+        </ComposerFrame>
+      </Show>
       <box flexDirection="row" justifyContent="space-between" flexShrink={0}>
         {props.navigation}
         <box flexDirection="row" gap={1}>

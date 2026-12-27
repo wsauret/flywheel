@@ -287,10 +287,9 @@ function tierText(tier: ModelOptionTier, theme: TuiTheme): StyledText {
 }
 
 /** The pair that an assignment row states and the text after it. A row of a
- *  workflow run's settings names who set its pair there: the person, or the
- *  workflow with the profile under it. */
+ *  workflow run's settings marks only the person's overrides. */
 function statedAssignment(item: Extract<ModelAssignmentItem, { kind: "assignment" }>, workflow: boolean) {
-  if (workflow) return { row: { ...item.row, matchesInheritedPair: false }, trailer: item.row.modelSource === "explicit" ? " · set by you" : " · set by workflow" }
+  if (workflow) return { row: { ...item.row, matchesInheritedPair: false }, trailer: item.row.modelSource === "explicit" ? " · set by you" : "" }
   return { row: item.row, trailer: item.disclosure === undefined ? "" : ` ${modalDisclosureMarker(item.disclosure)}` }
 }
 

@@ -5,7 +5,8 @@ import { useRenderer } from "@opentui/solid"
 import { createMemo, Index } from "solid-js"
 import type { AgentGroupBlock, WorkflowAgentState, WorkflowCard } from "../../../../infra/substrate/events/output-blocks.js"
 import { CHIT_SLOTS } from "../../../../protocol/client/work/workflow/workflow-chits.js"
-import { workflowAgentOperations, workflowCardLines, workflowCardTime, type WorkflowCardBarPart, type WorkflowCardChoices, type WorkflowCardCopy, type WorkflowCardLine } from "../../../../protocol/client/work/workflow/workflow-card.js"
+import { blendToward } from "../../../context/theme/color-contrast.js"
+import { workflowCardLines, workflowCardTime, workflowPhaseCount, type WorkflowCardBarPart, type WorkflowCardChoices, type WorkflowCardCopy, type WorkflowCardLine } from "../../../../protocol/client/work/workflow/workflow-card.js"
 import type { WorkflowOutline } from "../../../../protocol/client/work/workflow/workflow-outline.js"
 import { workflowSeatRoleText } from "../../../../protocol/client/work/workflow/workflow-agent.js"
 import type { SummaryPart } from "../../../../protocol/client/work/workflow/workflow-progress.js"
@@ -14,7 +15,7 @@ import { useHoverHighlight } from "../../../components/controls/use-hover-highli
 import { hitsDrawnContent } from "../../../terminal/content-hit.js"
 import { bindStyledTextContent } from "../../../context/find/reactive-text.js"
 import { hasSelectedCells } from "../../../terminal/selection.js"
-import { chunksWidth, displayWidth, fitChunks } from "../../../terminal/text.js"
+import { chunksWidth, displayWidth, fitChunks, graphemes } from "../../../terminal/text.js"
 import { workflowChitChunks } from "./workflow-palette.js"
 import { activityChunks, detailChunks, environmentChunks, head, spread } from "./agent-line.js"
 
@@ -32,7 +33,6 @@ const TIME_WIDTH = 7
  *  brief when the agents of a phase differ. Its lines always take the
  *  frame's whole width, so a summary is cut only once the frame is full. */
 const FULL_ROLE_WIDTH = 120
-const OPERATIONS_WIDTH = 8
 /** The selection mark of the full-size card, before every line. */
 const MARK_WIDTH = 2
 const GAP = "  "
@@ -47,6 +47,7 @@ export function isNarrowWorkflowCard(width: number): boolean {
 }
 
 interface WorkflowCardTheme {
+  readonly background: RGBA
   readonly backgroundElement: RGBA
   readonly text: RGBA
   readonly textBright: RGBA
@@ -77,11 +78,13 @@ export interface WorkflowCardRow {
   readonly action?: WorkflowCardAction
   /** The phase of an agent line of the full-size card, where Left moves. */
   readonly phaseKey?: string
+  readonly expanded?: boolean
   readonly content: (hovered: boolean) => readonly TextChunk[]
 }
 
 export interface WorkflowCardInput {
   readonly card: WorkflowCard
+  readonly outline?: WorkflowOutline | undefined
   readonly status: AgentGroupBlock["status"]
   /** The workflow's `workflow_live` value, or none while the client holds
    *  none. */
@@ -125,38 +128,45 @@ function pad(text: string, width: number, end: "start" | "end"): string {
  *  the agents of a phase of named agents that has not started, each in the
  *  colour of an agent's name, or what the phase did. */
 function phaseQuietChunks(line: PhaseLine, theme: WorkflowCardTheme): TextChunk[] {
-  if (line.activity !== undefined) return [...environmentChunks(line.environment, theme), ...activityChunks(line.activity, theme)]
+  if (line.activity !== undefined) return activityChunks(line.activity, theme)
   if (line.agentNames !== undefined) return line.agentNames.flatMap((name, index) => [...(index === 0 ? [] : [stFg(theme.textMuted)(" · ")]), stFg(theme.agentName)(name)])
-  return line.detail === undefined ? [] : [...environmentChunks(line.environment, theme), stFg(toneColor(line.detail.tone, theme))(line.detail.text)]
+  return line.detail === undefined ? [] : [stFg(toneColor(line.detail.tone, theme))(line.detail.text), ...(line.failure ? [stFg(theme.error)(line.failure)] : [])]
 }
 
 /** The title of a phase line, with the mark of a person's choice. */
 function phaseTitle(line: PhaseLine): string {
-  return line.choice === undefined ? line.title : `${line.title} ${line.choice === "expanded" ? "▾" : "▸"}`
+  return line.toggles ? `${line.title} ${line.expanded ? "▾" : "▸"}` : line.title
 }
 
 interface Layout {
   readonly inner: number
   readonly slots: { readonly plan: number; readonly phase: number }
   readonly identityWidth: number
-  /** The model column after the identity column, gap included, or 0 when
-   *  the card names no model. */
-  readonly modelWidth: number
+  readonly columns: ReadonlyMap<string, { model: number; placement: number; role: number }>
   readonly indent: string
 }
 
-/** The model of the agent that a card line shows: the agent of an agent
- *  line, or the agent of a phase of one agent. A phase of several agents
- *  names none, so each agent line keeps its own model in place as its
- *  agents start. */
-function lineModel(line: Pick<PhaseLine | AgentLine, "agentNodeId" | "configures">, input: Pick<WorkflowCardInput, "modelLabel">): string {
-  return line.agentNodeId === undefined ? "" : input.modelLabel?.(line.agentNodeId, line.configures) ?? ""
+function modelColor(theme: WorkflowCardTheme): RGBA {
+  return blendToward(theme.textMuted, theme.primary, 0.3)
 }
 
-/** A line's model in the layout's model column, which a card that names no
- *  model does not draw. */
-function modelCell(model: string, layout: Pick<Layout, "modelWidth">, theme: WorkflowCardTheme): TextChunk[] {
-  return layout.modelWidth === 0 ? [] : [stFg(theme.textMuted)(pad(model, layout.modelWidth, "end"))]
+function cardLayout(lines: readonly WorkflowCardLine[], inner: number, slots: Layout["slots"], theme: WorkflowCardTheme, full: boolean): Layout {
+  const agents = lines.filter((line): line is AgentLine => line.kind === "agent")
+  const phases = lines.filter((line): line is PhaseLine => line.kind === "phase")
+  const half = Math.floor((inner - TIME_WIDTH - 1) / 2)
+  const identityWidth = Math.min(half, Math.max(0,
+    ...phases.map(line => 2 + displayWidth(phaseTitle(line)) + (line.chits ? 1 + chunksWidth(workflowChitChunks(line.chits, slots.phase, theme)) : 0)),
+    ...agents.map(line => TREE_INDENT.length + 4 + displayWidth(line.label)),
+  ))
+  const columns = new Map<string, { model: number; placement: number; role: number }>()
+  for (const [key, rows] of Map.groupBy(agents, line => line.phaseKey)) {
+    const placement = columnWidth(rows.map(line => line.environment ?? ""))
+    const model = columnWidth(rows.map(line => line.model ?? ""))
+    const role = full && inner >= FULL_ROLE_WIDTH ? columnWidth(rows.map(line => workflowSeatRoleText(line.seat))) : 0
+    const room = inner - TIME_WIDTH - identityWidth - GAP.length - placement - 10
+    columns.set(key, { model: model <= room ? model : 0, placement, role: role + model <= room ? role : 0 })
+  }
+  return { inner, slots, identityWidth, columns, indent: TREE_INDENT }
 }
 
 function columnWidth(texts: readonly string[]): number {
@@ -180,46 +190,90 @@ function agentAction(line: Pick<AgentLine, "agentNodeId" | "state" | "opens" | "
   return line.configures ? { kind: "configure", agentNodeId: line.agentNodeId } : undefined
 }
 
-function phaseRow(line: PhaseLine, layout: Layout, input: WorkflowCardInput): WorkflowCardRow {
+function phaseRow(line: PhaseLine, layout: Layout, input: Pick<WorkflowCardInput, "theme" | "now">): WorkflowCardRow {
   const { theme } = input
-  const time = workflowCardTime(line, input.now)
-  const right = time === "" ? [] : [stFg(theme.textMuted)(time)]
+  const slots = Math.max(5, Math.min(layout.slots.phase, layout.identityWidth - 3 - displayWidth(phaseTitle(line))))
+  const count = workflowPhaseCount(line, slots)
+  const figures = count && layout.inner >= NARROW_WIDTH ? pad(count, COUNT_WIDTH, "start") : count
   const body = phaseQuietChunks(line, theme)
-  const quiet = [...(line.count === undefined ? [] : [stFg(theme.textMuted)(`${line.count}${body.length === 0 ? "" : " · "}`)]), ...body]
   const action = phaseAction(line)
+  const room = layout.inner - displayWidth(figures) - TIME_WIDTH - 1
+  const location = line.environment ?? ""
+  const available = room - displayWidth(location) - GAP.length
+  const identityWidth = Math.min(layout.identityWidth, available)
+  const chits = line.chits ? workflowChitChunks(line.chits, slots, theme) : []
+  const toggle = line.toggles ? line.expanded ? " ▾" : " ▸" : ""
+  const tail = [...(toggle ? [stFg(theme.textMuted)(toggle)] : []), ...(chits.length ? [stFg(theme.text)(" "), ...chits] : [])]
+  const alone = !tail.length && !body.length && !line.model && !location
+  const width = alone ? room : Math.min(available, Math.max(identityWidth, chunksWidth(tail) + 2 + displayWidth(line.title)))
+  const detailRoom = body.length ? GAP.length + Math.min(16, chunksWidth(body)) : 0
+  const model = line.model && displayWidth(line.model) + width + detailRoom + (location ? 3 : 0) <= available ? line.model : ""
+  const metadata = [
+    ...(model ? [stFg(modelColor(theme))(model)] : []),
+    ...(location ? [stFg(theme.textMuted)((model ? " · " : "") + location)] : []),
+    ...(body.length && (location || model) ? [stFg(theme.text)(GAP)] : []),
+  ]
   return {
     key: `phase:${line.key}`,
+    expanded: line.expanded,
     ...(action === undefined ? {} : { action }),
     content: (hovered) => {
-      // The identity column bounds a name only while the line holds more:
-      // a name alone is cut only once the line is full.
-      const model = layout.modelWidth === 0 ? "" : lineModel(line, input)
-      const alone = quiet.length === 0 && line.chits === undefined && model === ""
-      const identity = fitChunks(head(line.state, "phaseName", phaseTitle(line), 0, hovered && action !== undefined, theme), alone ? layout.inner : layout.identityWidth)
-      const slots = Math.min(layout.slots.phase, layout.identityWidth - chunksWidth(identity) - 1)
-      const chits = line.chits === undefined || slots <= 0 ? [] : workflowChitChunks(line.chits, slots, theme)
-      const title = [...identity, ...(chits.length === 0 ? [] : [stFg(theme.text)(" "), ...chits])]
-      return spread([...title, stFg(theme.text)(" ".repeat(Math.max(0, layout.identityWidth - chunksWidth(title))) + GAP), ...modelCell(model, layout, theme), ...quiet], right, layout.inner, theme)
+      const time = workflowCardTime(line, input.now)
+      const right = [stFg(theme.textMuted)(figures ? figures + pad(time, Math.max(TIME_WIDTH, displayWidth(time) + 1), "start") : time)]
+      const identity = fitChunks(head(line.state, "phaseName", line.title, 0, hovered && action !== undefined, theme), width - chunksWidth(tail))
+      const title = [...identity, ...tail]
+      return spread([...title, stFg(theme.text)(" ".repeat(Math.max(0, width - chunksWidth(title))) + GAP), ...metadata, ...body], right, layout.inner, theme)
     },
   }
 }
 
-function agentRow(line: AgentLine, layout: Layout, input: WorkflowCardInput, showDetail = true): WorkflowCardRow {
+/** Keep the end of a path or a duplicate label's key when the name is cut. */
+function agentLabel(label: string, width: number): string {
+  if ((!label.endsWith(")") && !label.includes("/") && !label.includes("\\")) || displayWidth(label) <= width) return label
+  const keyStart = label.lastIndexOf(" (")
+  if (keyStart >= 0 && label.endsWith(")")) {
+    const key = label.slice(keyStart + 1)
+    if (displayWidth(key) >= width && displayWidth(key) - 2 <= width) return key.slice(1, -1)
+  }
+  let tail = ""
+  let room = width - 1
+  for (const { segment } of graphemes(label).toReversed()) {
+    room -= displayWidth(segment)
+    if (room < 0) break
+    tail = segment + tail
+  }
+  return "…" + tail
+}
+
+function agentRow(line: AgentLine, layout: Layout, input: Pick<WorkflowCardInput, "theme" | "now">, showDetail = true): WorkflowCardRow {
   const { theme } = input
-  const time = workflowCardTime(line, input.now)
-  const right = time === "" ? [] : [stFg(theme.textMuted)(time)]
   const action = agentAction(line)
+  const columns = layout.columns.get(line.phaseKey)
+  const role = columns?.role ?? 0
+  const model = columns?.model ?? 0
+  const placement = columns?.placement ?? 0
   return {
     key: `agent:${line.agentNodeId}`,
+    phaseKey: line.phaseKey,
     ...(action === undefined ? {} : { action }),
     content: (hovered) => {
+      const time = workflowCardTime(line, input.now)
+      const right = time === "" ? [] : [stFg(theme.textMuted)(time)]
       const detail = showDetail ? detailChunks(line.detail, theme) : []
-      const model = layout.modelWidth === 0 ? "" : lineModel(line, input)
+      const available = layout.inner - chunksWidth(right) - 1
+      const width = !detail.length && !model && !role && !placement ? available : layout.identityWidth
+      const label = agentLabel(line.label, width - layout.indent.length - 4)
       const identity = fitChunks([
         stFg(theme.borderSubtle)(`${layout.indent}${line.last ? "└" : "├"} `),
-        ...head(line.state, "agentName", line.label, 0, hovered && action !== undefined, theme),
-      ], detail.length === 0 && model === "" ? layout.inner : layout.identityWidth)
-      return spread([...identity, stFg(theme.text)(" ".repeat(Math.max(0, layout.identityWidth - chunksWidth(identity))) + GAP), ...modelCell(model, layout, theme), ...detail], right, layout.inner, theme)
+        ...head(line.state, "agentName", label, 0, hovered && action !== undefined, theme),
+      ], width)
+      return spread([
+        ...identity, stFg(theme.text)(" ".repeat(Math.max(0, layout.identityWidth - chunksWidth(identity))) + GAP),
+        ...(role ? [stFg(theme.textMuted)(pad(workflowSeatRoleText(line.seat), role, "end"))] : []),
+        ...(model ? [stFg(modelColor(theme))(pad(line.model ?? "", model, "end"))] : []),
+        ...(placement ? [stFg(theme.textMuted)(pad(line.environment ?? "", placement, "end"))] : environmentChunks(line.environment, theme)),
+        ...detail,
+      ], right, layout.inner, theme)
     },
   }
 }
@@ -259,33 +313,13 @@ export function workflowProgressChunks(parts: readonly WorkflowCardBarPart[], th
 /** The rows of a card in `width` columns: its box, or below
  *  {@link NARROW_WIDTH} the narrow form. Everything here is pure, so a test
  *  reads the exact styled cells the terminal draws. */
-function workflowCardRows(input: WorkflowCardInput): readonly WorkflowCardRow[] {
-  const lines = workflowCardLines(input.card, { status: input.status, live: input.live, notice: input.notice, copy: input.copy, ...(input.choices === undefined ? {} : { choices: input.choices }) })
+function workflowCardRows(input: WorkflowCardInput, lines: readonly WorkflowCardLine[]): readonly WorkflowCardRow[] {
   if (isNarrowWorkflowCard(input.width)) return narrowRows(lines, input)
   const { theme } = input
   const width = Math.max(12, Math.min(CARD_MAX_WIDTH, input.width))
   const wide = width >= WIDE_BOX_WIDTH
   const slots = wide ? CHIT_SLOTS.terminalWide : CHIT_SLOTS.terminalNarrow
-  const phases = lines.filter((line): line is PhaseLine => line.kind === "phase")
-  const agents = lines.filter((line): line is AgentLine => line.kind === "agent")
-  // Item keys can be full paths. Keep at least half the usable row for
-  // the quiet column instead of letting one key displace every sentence.
-  const half = Math.floor((width - 4 - TIME_WIDTH - 1) / 2)
-  const identityColumn = Math.min(half, Math.max(
-    0,
-    ...phases.map((line) => 2 + displayWidth(phaseTitle(line)) + (line.chits === undefined ? 0 : 1 + chunksWidth(workflowChitChunks(line.chits, slots.phase, theme)))),
-    ...agents.map(({ label }) => TREE_INDENT.length + 4 + displayWidth(label)),
-  ) + GAP.length)
-  // The model column takes the same half, and gives way whole before an
-  // identity is cut, so a model never pushes a name or a time off the line.
-  const modelColumn = columnWidth([...phases, ...agents].map((line) => lineModel(line, input)))
-  const layout: Layout = {
-    inner: width - 4,
-    slots,
-    identityWidth: identityColumn - GAP.length,
-    modelWidth: identityColumn + modelColumn <= half ? modelColumn : 0,
-    indent: TREE_INDENT,
-  }
+  const layout = cardLayout(lines, width - 4, slots, theme, false)
   const border = input.hovered ? theme.primary : theme.borderSubtle
   const framed = (row: WorkflowCardRow): WorkflowCardRow => ({
     ...row,
@@ -329,39 +363,36 @@ function narrowRows(lines: readonly WorkflowCardLine[], input: WorkflowCardInput
   if (before > 0) parts.push([stFg(theme.success)(`✓ ${before} done`)])
   if (phase !== undefined) {
     const time = phase.chits === undefined ? workflowCardTime(phase, input.now) : ""
-    parts.push([...head(phase.state, "phaseName", phase.title, 0, false, theme), ...(time === "" ? [] : [stFg(theme.textMuted)(` ${time}`)])])
+    parts.push([...head(phase.state, "phaseName", phaseTitle(phase), 0, false, theme), ...(time === "" ? [] : [stFg(theme.textMuted)(` ${time}`)])])
   }
   if (after > 0) parts.push([stFg(theme.textMuted)(`${after} more`)])
   const bar = lines.find((line): line is Extract<WorkflowCardLine, { readonly kind: "bar" }> => line.kind === "bar")
+  const action = phase && phaseAction(phase)
   const rows: WorkflowCardRow[] = [
     ...(bar === undefined ? [] : [{ key: "bar", content: () => fitChunks(barChunks(bar, slots.plan, true, width, theme), width) }]),
-    { key: "fold", content: () => fitChunks(parts.flatMap((part, index) => index === 0 ? part : [separator, ...part]), width) },
+    { key: "fold", ...(action ? { action } : {}), content: () => fitChunks(parts.flatMap((part, index) => index === 0 ? part : [separator, ...part]), width) },
   ]
   if (phase === undefined) return rows
-  if (phase.chits !== undefined && !settled(phase.state)) {
+  if (phase.chits !== undefined) {
     const time = workflowCardTime(phase, input.now)
     const units = phase.chits
-    const figures = [phase.count, units.running > 0 ? `${units.running} running` : undefined, units.parked > 0 ? `${units.parked} interrupted` : undefined, time === "" ? undefined : time].filter((part): part is string => part !== undefined)
+    const figures = [phase.count, phase.environment, units.running > 0 ? `${units.running} running` : undefined, units.parked > 0 ? `${units.parked} interrupted` : undefined, time === "" ? undefined : time].filter((part): part is string => part !== undefined)
     rows.push({ key: "focus", content: () => fitChunks([...workflowChitChunks(units, slots.phase, theme), stFg(theme.textMuted)(` ${figures.join(" · ")}`)], width) })
-  } else if (phase.activity !== undefined) {
-    const activity = phase.activity
-    rows.push({ key: "focus", content: () => fitChunks([stFg(theme.text)(GAP), ...activityChunks(activity, theme)], width) })
-  } else if (phase.state === "running" && phase.detail !== undefined) {
-    const detail = phase.detail
-    rows.push({ key: "focus", content: () => fitChunks([stFg(theme.text)(GAP), stFg(theme.textMuted)(detail.text)], width) })
+  } else if (phase.activity !== undefined || phase.detail !== undefined) {
+    rows.push({ key: "focus", content: () => fitChunks([stFg(theme.text)(GAP), ...environmentChunks(phase.environment, theme), ...phaseQuietChunks(phase, theme)], width) })
   }
   const own = lines.filter((line): line is AgentLine | Extract<WorkflowCardLine, { readonly kind: "counted" }> => (line.kind === "agent" || line.kind === "counted") && line.phaseKey === phase.key)
   const longest = Math.max(0, ...own.map((line) => line.kind === "agent" ? 4 + displayWidth(line.label) : 0))
   const identityWidth = Math.min(longest + GAP.length, Math.floor((width - TIME_WIDTH - 1) / 2))
   // A narrow card has no room for a model: it keeps each agent's name, its
   // sentence while it runs, and its time.
-  const layout: Layout = { inner: width, slots, identityWidth, modelWidth: 0, indent: "" }
+  const layout: Layout = { inner: width, slots, identityWidth, columns: new Map(), indent: "" }
   for (const line of own) rows.push(line.kind === "counted" ? countedRow(line, layout, theme) : agentRow(line, layout, input, line.detail?.kind === "activity" || (line.state === "running" && line.detail?.kind === "state")))
   return rows
 }
 
 /** What the full-size card reads beyond the inline card's input: the
- *  outline that it folded, whose seats and operations its lines name, and
+ *  outline that it folded, whose seats its lines name, and
  *  the selected line. */
 export interface WorkflowFullCardInput extends Omit<WorkflowCardInput, "hovered"> {
   readonly outline: WorkflowOutline
@@ -377,86 +408,32 @@ export interface WorkflowFullCardRows {
   readonly bar: WorkflowCardRow | undefined
 }
 
-/** The rows of the full-size card in `width` columns: one line for each
- *  phase, with its model for a phase of one agent, and every agent of an
- *  expanded phase in item order, each with its own model, its brief and
- *  persona on a wide card, and its operations. The selected line carries
- *  the mark and the raised background. The plan bar is separate, because
- *  the viewer pins it under the lines it scrolls. */
+/** Selection stays outside the tree, independent of the phase's fold mark. */
 export function workflowFullCardRows(input: WorkflowFullCardInput): WorkflowFullCardRows {
-  const lines = workflowCardLines(input.card, { status: input.status, live: input.live, outline: input.outline, ...(input.choices === undefined ? {} : { choices: input.choices }) })
+  const lines = workflowCardLines(input.card, { status: input.status, live: input.live, outline: input.outline, modelLabel: input.modelLabel, ...(input.choices === undefined ? {} : { choices: input.choices }) })
   const { theme } = input
-  const inner = Math.max(24, input.width)
+  const inner = Math.max(24, input.width) - MARK_WIDTH
   const slots = CHIT_SLOTS.terminalFull
-  const phases = lines.filter((line): line is PhaseLine => line.kind === "phase")
-  const agents = lines.filter((line): line is AgentLine => line.kind === "agent")
-  const model = (line: PhaseLine | AgentLine) => lineModel(line, input)
-  const roleShown = inner >= FULL_ROLE_WIDTH
-  const titleWidth = columnWidth(phases.map(phaseTitle))
-  const modelWidth = columnWidth(phases.map(model))
-  const chitWidth = phases.some(({ chits }) => chits !== undefined) ? slots.phase + GAP.length : 0
-  const labelWidth = columnWidth(agents.map(({ label }) => label))
-  const roleWidth = roleShown ? columnWidth(agents.map(({ seat }) => workflowSeatRoleText(seat))) : 0
-  const agentModelWidth = columnWidth(agents.map(model))
-  const operations = (count: number | undefined) => count === undefined ? "" : workflowAgentOperations({ operations: count })
-  const marked = (key: string, chunks: readonly TextChunk[]): TextChunk[] => {
-    const selected = input.selected() === key
-    const all = [stFg(theme.text)(selected ? "▸ " : " ".repeat(MARK_WIDTH)), ...chunks]
-    return selected ? all.map((chunk) => stBg(theme.backgroundElement)(chunk)) : all
-  }
+  const layout = cardLayout(lines, inner, slots, theme, true)
   const rows: WorkflowCardRow[] = []
   let bar: WorkflowCardRow | undefined
   for (const line of lines) {
-    switch (line.kind) {
-      case "phase": {
-        const time = workflowCardTime(line, input.now)
-        const right = [stFg(theme.textMuted)(`${pad(operations(line.operations), OPERATIONS_WIDTH, "start")}${pad(line.count ?? "", COUNT_WIDTH + 1, "start")}${pad(time === "" ? "" : ` ${time}`, TIME_WIDTH, "start")}`)]
-        const quiet = phaseQuietChunks(line, theme)
-        const chits = line.chits === undefined ? [] : workflowChitChunks(line.chits, slots.phase, theme)
-        const key = `phase:${line.key}`
-        const action = phaseAction(line)
-        rows.push({
-          key,
-          ...(action === undefined ? {} : { action }),
-          content: (hovered) => marked(key, spread([
-            ...head(line.state, "phaseName", phaseTitle(line), titleWidth, hovered && action !== undefined, theme),
-            stFg(theme.textMuted)(pad(model(line), modelWidth, "end")),
-            ...chits, stFg(theme.text)(" ".repeat(Math.max(0, chitWidth - chunksWidth(chits)))),
-            ...quiet,
-          ], right, inner - MARK_WIDTH, theme)),
-        })
-        break
-      }
-      case "agent": {
-        const time = workflowCardTime(line, input.now)
-        const right = [stFg(theme.textMuted)(`${pad(operations(line.operations), OPERATIONS_WIDTH, "start")}${pad(time, COUNT_WIDTH + 1 + TIME_WIDTH, "start")}`)]
-        const key = `agent:${line.agentNodeId}`
-        const action = agentAction(line)
-        rows.push({
-          key,
-          phaseKey: line.phaseKey,
-          ...(action === undefined ? {} : { action }),
-          content: (hovered) => marked(key, spread([
-            stFg(theme.borderSubtle)(`${TREE_INDENT}${line.last ? "└" : "├"} `),
-            ...head(line.state, "agentName", line.label, labelWidth, hovered && action !== undefined, theme),
-            stFg(theme.textMuted)(pad(roleShown ? workflowSeatRoleText(line.seat) : "", roleWidth, "end")),
-            stFg(theme.textMuted)(pad(model(line), agentModelWidth, "end")),
-            ...detailChunks(line.detail, theme),
-          ], right, inner - MARK_WIDTH, theme)),
-        })
-        break
-      }
-      case "counted": {
-        const row = countedRow(line, { inner: inner - MARK_WIDTH, slots, identityWidth: labelWidth, modelWidth: 0, indent: TREE_INDENT }, theme)
-        rows.push({ ...row, phaseKey: line.phaseKey, content: (hovered) => marked(row.key, row.content(hovered)) })
-        break
-      }
-      case "bar":
-        bar = { key: "bar", content: () => fitChunks([stFg(theme.text)(" ".repeat(MARK_WIDTH)), ...barChunks(line, slots.plan, false, inner - MARK_WIDTH, theme)], inner) }
-        break
-      case "notice":
-      case "fold": break
+    if (line.kind === "bar") {
+      bar = { key: "bar", content: () => [stFg(theme.text)(" ".repeat(MARK_WIDTH)), ...fitChunks(barChunks(line, Math.min(slots.plan, Math.floor(inner / 2)), false, inner, theme), inner)] }
+      continue
     }
+    if (line.kind === "notice" || line.kind === "fold") continue
+    const row = line.kind === "phase" ? phaseRow(line, layout, input)
+      : line.kind === "agent" ? agentRow(line, layout, input)
+        : countedRow(line, layout, theme)
+    rows.push({
+      ...row,
+      content: hovered => {
+        const selected = input.selected() === row.key
+        const chunks = [stFg(theme.text)(selected ? "> " : " ".repeat(MARK_WIDTH)), ...row.content(hovered)]
+        return selected ? chunks.map(chunk => stBg(theme.backgroundElement)(chunk)) : chunks
+      },
+    })
   }
   return { rows, bar }
 }
@@ -471,7 +448,11 @@ export function WorkflowCardBox(props: Omit<WorkflowCardInput, "now"> & {
   readonly onAction?: ((action: WorkflowCardAction) => void) | undefined
 }) {
   const renderer = useRenderer()
-  const rows = createMemo(() => workflowCardRows({ ...props, now: props.now() }))
+  const lines = createMemo(() => workflowCardLines(props.card, {
+    status: props.status, live: props.live, outline: props.outline, modelLabel: isNarrowWorkflowCard(props.width) ? undefined : props.modelLabel,
+    notice: props.notice, copy: props.copy, ...(props.choices === undefined ? {} : { choices: props.choices }),
+  }))
+  const rows = createMemo(() => workflowCardRows({ ...props, get now() { return props.now() } }, lines()))
   return (
     <box flexDirection="column" flexShrink={0}>
       {/* Rows keep their place as the clock ticks, so each tick rewrites

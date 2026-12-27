@@ -14,7 +14,7 @@ import { useLanded } from "@tui/context/transcript/landing-highlight.js"
 import { MarkdownBody } from "../markdown/markdown-body.js"
 import { markdownTextChunk } from "../markdown/format-token.js"
 import { MessageImages } from "../message-images.js"
-import { markdownPreview } from "../../../../protocol/client/chat/markdown-preview.js"
+import { markdownPreview } from "../../../../protocol/client/markdown-preview.js"
 import { messageSenderLabel, PERSON_WORDS_LABEL } from "../../../../protocol/client/chat/message-sender.js"
 
 interface UserMessageBlockProps {

@@ -82,7 +82,7 @@ describe("compact Q&A history rendering", () => {
     }
   }
 
-  it("keeps answered rows in order with headers or question text and marks only skipped rows cancelled", () => {
+  it("keeps answered rows in order with the actual question and marks only skipped rows", () => {
     const firstQuestion = "Which framework?"
     const secondQuestion = "Which store?"
     const block: QuestionBlock = {
@@ -102,18 +102,14 @@ describe("compact Q&A history rendering", () => {
 
     const rows = adaptQuestionHistoryRows(block)
 
-    expect(rows).toHaveLength(3)
-    expect(rows[0]?.status).toBe("completed")
-    expect(rows[0]?.name).toBe("ask_user")
-    expect(rows[0]?.id).toBe("tool_mq#q0")
-    expect(rows[0]?.presentation).toEqual({ name: "Framework", detail: "React" })
-    expect(rows[1]?.id).toBe("tool_mq#q1")
-    expect(rows[1]?.presentation).toEqual({ name: secondQuestion, detail: "SQLite" })
-    expect(rows[0]?.content).toBeUndefined()
-    expect(rows[2]).toMatchObject({ status: "error", errorMessage: "Cancelled" })
+    expect(rows).toEqual([
+      { name: firstQuestion, detail: "React", answered: true },
+      { name: secondQuestion, detail: "SQLite", answered: true },
+      { name: "Continue?", detail: "Skipped", answered: false },
+    ])
   })
 
-  it("renders a cancelled unanswered question as an error row", () => {
+  it("shows a skip instead of a tool failure", () => {
     const block: QuestionBlock = {
       kind: "question",
       toolUseId: "tool_err",
@@ -124,9 +120,7 @@ describe("compact Q&A history rendering", () => {
 
     const rows = adaptQuestionHistoryRows(block)
 
-    expect(rows[0]?.status).toBe("error")
-    expect(rows[0]?.status === "error" && rows[0].errorMessage).toBe("Cancelled")
-    expect(rows[0]?.presentation).toEqual({ name: "Scope", detail: "" })
+    expect(rows[0]).toEqual({ name: "Continue?", detail: "Skipped", answered: false })
   })
 
   it("marks a pending question as unanswered without an error", () => {
@@ -139,11 +133,10 @@ describe("compact Q&A history rendering", () => {
 
     const rows = adaptQuestionHistoryRows(block)
 
-    expect(rows[0]?.status).toBe("completed")
-    expect(rows[0]?.presentation).toEqual({ name: "Scope", detail: "(unanswered)" })
+    expect(rows[0]).toEqual({ name: "Continue?", detail: "No answer", answered: false })
   })
 
-  it("keeps answered rows completed while unanswered rows error in a cancelled block", () => {
+  it("keeps completed answers and marks skipped rows in a cancelled block", () => {
     const block: QuestionBlock = {
       kind: "question",
       toolUseId: "tool_partial",
@@ -158,9 +151,7 @@ describe("compact Q&A history rendering", () => {
 
     const rows = adaptQuestionHistoryRows(block)
 
-    expect(rows[0]?.status).toBe("completed")
-    expect(rows[0]?.presentation).toEqual({ name: "One", detail: "Yes" })
-    expect(rows[1]?.status).toBe("error")
-    expect(rows[1]?.status === "error" && rows[1].errorMessage).toBe("Cancelled")
+    expect(rows[0]).toEqual({ name: "First?", detail: "Yes", answered: true })
+    expect(rows[1]).toEqual({ name: "Second?", detail: "Skipped", answered: false })
   })
 })

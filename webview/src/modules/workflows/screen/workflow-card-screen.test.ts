@@ -77,9 +77,9 @@ test("workflow Models confirms a run-only reset, reports a refusal and refreshes
     await settle()
     assert.deepEqual(writes, [resetAll, resetAll])
     assert.ok(mounted.button("build") === row, "the model row was replaced")
-    assert.equal(mounted.button("Reset all")?.properties["aria-disabled"], true)
+    assert.equal(mounted.button("Reset all"), undefined)
     assert.doesNotMatch(mounted.text(), /Set by you/)
-    assert.equal(mounted.text().match(/Set by the workflow/g)?.length, 2)
+    assert.doesNotMatch(mounted.text(), /Set by the workflow/)
     assert.equal(mounted.reports[1]?.severity, "info")
   } finally { mounted.dispose() }
 })
@@ -90,7 +90,7 @@ test("workflow Models saves Fast with the effort of the record it opened, and na
   let fast = false
   const mounted = fixture.mountRunModels({
     queries: {
-      "workflow.modelRecords": () => ({ records: [{ phaseId: "phase", definitionId: "build", roleId: slot.roleId }] }),
+      "workflow.modelRecords": () => ({ records: [{ phaseId: "plan", definitionId: "build", roleId: slot.roleId }] }),
       modelAssignments: () => [{ slot, label: "build", model: "gpt-6", effort: "low", ...(fast ? { speed: "fast", runsFast: true } : {}), modelSource: "explicit", matchesInheritedPair: false, configured: { kind: "absent" } }],
       modelOptions: () => [{ slot, model: "gpt-6", label: "gpt-6", tier: "mid", selectable: true, efforts: ["low"], effort: "low", providers: [], fast: { description: "2x speed, increased usage" } }],
       effortOptions: () => [{ slot, effort: "low", label: "Low", selectable: true, current: true }],
@@ -101,6 +101,8 @@ test("workflow Models saves Fast with the effort of the record it opened, and na
   const tap = (label: string) => { const click = mounted.button(label)?.properties.onClick; assert.ok(typeof click === "function", `missing ${label}`); click() }
   try {
     await settle()
+    assert.equal(mounted.text().match(/build/g)?.length, 1)
+    assert.match(mounted.text(), /plan · build/)
     tap("build")
     await settle()
     tap("gpt-6")
@@ -156,7 +158,7 @@ test("the full-size card names the run as its inline card does, lists every phas
     assert.match(mounted.text(), /plan[\s\S]*draft[\s\S]*review/)
     assert.deepEqual(mounted.labels(), ["Interrupt", "Cancel", "Models"])
     // An agent that has not started names the pair it starts with.
-    assert.match(mounted.text(), /bchosen-model low/)
+    assert.match(mounted.text(), /Item bchosen-model low/)
     // The selection starts on the first phase that runs.
     assert.match(mounted.selected()[0] ?? "", /draft/)
     mounted.key("ArrowDown")

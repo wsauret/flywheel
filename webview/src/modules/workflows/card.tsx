@@ -1,10 +1,10 @@
-import { createMemo, Index, Match, Show, Switch, type Accessor } from "solid-js"
+import { createMemo, mapArray, Index, Match, Show, Switch, type Accessor } from "solid-js"
 import { Key } from "@solid-primitives/keyed"
 
 import type { FrontendOutputBlock } from "../../../../src/protocol/runtime/app-service-types.js"
 import type { WorkflowControl } from "../../../../src/protocol/client/work/session-controls.js"
 import { CHIT_SLOTS, workflowChits, type WorkflowUnitCounts } from "../../../../src/protocol/client/work/workflow/workflow-chits.js"
-import { workflowAgentOperations, workflowCardLines, workflowCardSettled, workflowCardTime, type WorkflowCardChoices, type WorkflowCardCopy, type WorkflowCardLine } from "../../../../src/protocol/client/work/workflow/workflow-card.js"
+import { workflowCardLines, workflowCardSettled, workflowCardTime, workflowPhaseCount, type WorkflowCardChoices, type WorkflowCardCopy, type WorkflowCardLine } from "../../../../src/protocol/client/work/workflow/workflow-card.js"
 import { workflowAgentGlyph, type WorkflowOutline } from "../../../../src/protocol/client/work/workflow/workflow-outline.js"
 import { workflowSeatRoleText } from "../../../../src/protocol/client/work/workflow/workflow-agent.js"
 import type { WorkflowAgentLive } from "../../../../src/protocol/session/workflow-view-protocol-types.js"
@@ -49,7 +49,7 @@ export type WorkflowCardAction =
   | { readonly kind: "counted"; readonly key: string }
 
 /** What the full-size card reads beyond the inline card's input: the
- *  outline that it folded, whose seats and operations its lines name, the
+ *  outline that it folded, whose seats its lines name, the
  *  model and effort of a seat, and the selected line, which the keys move. */
 export interface WorkflowFullCard {
   readonly outline: WorkflowOutline
@@ -86,7 +86,7 @@ function agentAction(line: Pick<AgentLine, "agentNodeId" | "state" | "opens" | "
 /** One phase with the agent lines and the counted line under it. */
 type Section =
   | { readonly kind: "line"; readonly line: TextLine }
-  | { readonly kind: "phase"; readonly line: PhaseLine; readonly tree: readonly (AgentLine | CountedLine)[] }
+  | { readonly kind: "phase"; readonly line: PhaseLine; readonly tree: (AgentLine | CountedLine)[] }
 
 function sections(lines: readonly WorkflowCardLine[]): readonly Section[] {
   const out: Section[] = []
@@ -94,7 +94,7 @@ function sections(lines: readonly WorkflowCardLine[]): readonly Section[] {
     if (line.kind === "bar") continue
     if (line.kind === "agent" || line.kind === "counted") {
       const last = out.at(-1)
-      if (last?.kind === "phase") out[out.length - 1] = { ...last, tree: [...last.tree, line] }
+      if (last?.kind === "phase") last.tree.push(line)
       continue
     }
     out.push(line.kind === "phase" ? { kind: "phase", line, tree: [] } : { kind: "line", line })
@@ -106,24 +106,6 @@ const counted = (line: AgentLine | CountedLine): CountedLine | undefined => line
 const agentLine = (line: AgentLine | CountedLine): AgentLine | undefined => line.kind === "agent" ? line : undefined
 const phaseSection = (section: Section): Extract<Section, { kind: "phase" }> | undefined => section.kind === "phase" ? section : undefined
 const plainLine = (section: Section): Extract<Section, { kind: "line" }>["line"] | undefined => section.kind === "line" ? section.line : undefined
-
-/** The model and effort that serve an agent's session, or that an agent
- *  that has not started starts with. A full-size row keeps the cell in its
- *  grid while the agent has neither; an inline row leads its quiet column
- *  with the label and adds nothing without one. */
-function ServingModel(props: { readonly sessionId: string | undefined; readonly roles: SessionReadingSource<RoleAssignmentView>; readonly cell: boolean; readonly pending?: string | undefined }) {
-  const roles = createSessionReading(() => props.sessionId, props.roles)
-  const label = () => props.sessionId === undefined ? props.pending : sessionServingLabel(roles())
-  return <Show when={props.cell || label() !== undefined}><span class="workflow-card-model">{label() ?? ""}</span></Show>
-}
-
-/** Full-size rows add their brief, persona, and operation count. */
-function agentFigures(line: AgentLine) {
-  return {
-    role: workflowSeatRoleText(line.seat),
-    operations: workflowAgentOperations(line),
-  }
-}
 
 /** The attributes of a line that a person can select on the full-size
  *  card: one item of the tree, which the keys move to and focus. */
@@ -140,8 +122,7 @@ function treeItem(key: string, full: WorkflowFullCard | undefined, items: Map<st
   return { role: "treeitem", "aria-selected": selected, tabindex: selected ? 0 : -1, ref: (element) => { items.set(key, element) } }
 }
 
-/** The chits of `counts` in `slots`: a filled chit in the colour of its
- *  state for each unit that started, then an empty one for each unit left. */
+/** The chits of `counts` in `slots`: each takes the colour of its state. */
 function Chits(props: { readonly counts: WorkflowUnitCounts; readonly slots: number; readonly class: string }) {
   const chits = createMemo(() => workflowChits(props.counts, props.slots).flatMap(({ tone, chits: count }) => Array.from({ length: count }, () => tone)))
   return (
@@ -151,35 +132,30 @@ function Chits(props: { readonly counts: WorkflowUnitCounts; readonly slots: num
   )
 }
 
-/** Each started agent follows its session's serving reading at either size. */
-function PhaseView(props: { readonly line: PhaseLine; readonly tree: readonly (AgentLine | CountedLine)[]; readonly now: Accessor<number>; readonly act: (event: MouseEvent, line: PhaseLine | AgentLine | CountedLine) => void; readonly full: WorkflowFullCard | undefined; readonly items: Map<string, HTMLElement>; readonly sessions: ReadonlyMap<string, string>; readonly roles: SessionReadingSource<RoleAssignmentView>; readonly pendingModel: (agentNodeId: string) => string | undefined }) {
+/** The same head and tree serve inline and full-size cards. */
+function PhaseView(props: { readonly line: PhaseLine; readonly tree: readonly (AgentLine | CountedLine)[]; readonly now: Accessor<number>; readonly act: (event: MouseEvent, line: PhaseLine | AgentLine | CountedLine) => void; readonly full: WorkflowFullCard | undefined; readonly items: Map<string, HTMLElement> }) {
   const content = () => <>
-    <Show when={props.full === undefined} fallback={<>
-      {identity()}
-      <ServingModel sessionId={props.sessions.get(props.line.agentNodeId ?? "")} roles={props.roles} cell pending={props.line.configures ? props.pendingModel(props.line.agentNodeId ?? "") : undefined} />
+    <span class="workflow-card-head">
+      <span class="workflow-card-glyph">{workflowAgentGlyph(props.line.state)}</span>
+      <span class="workflow-card-id">{props.line.title}</span>
+      <Show when={props.line.toggles}><span class="workflow-card-choice">{props.line.expanded ? " ▾" : " ▸"}</span></Show>
       <span class="workflow-card-chits">{chits()}</span>
-    </>}>
-      <span class="workflow-card-head">{identity()}<span class="workflow-card-chits">{chits()}</span></span>
-    </Show>
-    <span class="workflow-card-detail">
-      <Show when={props.full === undefined}><ServingModel sessionId={props.sessions.get(props.line.agentNodeId ?? "")} roles={props.roles} cell={false} pending={props.line.configures ? props.pendingModel(props.line.agentNodeId ?? "") : undefined} /></Show>
-      <Show when={props.full === undefined && props.line.count !== undefined}>{props.line.count}{props.line.agentNames !== undefined || props.line.detail !== undefined ? " · " : ""}</Show>
-      <span class={`tone-${props.line.detail?.tone ?? "muted"}`}>
-      {props.line.environment === undefined ? "" : `${props.line.environment} · `}
-      <Show when={props.line.activity} fallback={
-        <Show when={props.line.agentNames} fallback={props.line.detail?.text ?? ""}>
-          {(names) => <Index each={names()}>{(name, index) => <>{index === 0 ? "" : " · "}<span class="workflow-card-agent-name">{name()}</span></>}</Index>}
-        </Show>
-      }>{(activity) => <><span class="workflow-card-tool">{activity().name}</span> {activity().detail}</>}</Show>
+    </span>
+    <span class="workflow-card-summary">
+      <span class="workflow-card-model">{props.line.model ?? ""}</span>
+      <span class="workflow-card-placement">{props.line.environment ?? ""}</span>
+      <span class={`workflow-card-detail tone-${props.line.detail?.tone ?? "muted"}`}>
+        <Show when={props.line.activity} fallback={
+          <Show when={props.line.agentNames} fallback={<>{props.line.detail?.text ?? ""}<Show when={props.line.failure}>{failure => <span class="tone-failed">{failure()}</span>}</Show></>}>
+            {(names) => <Index each={names()}>{(name, index) => <>{index === 0 ? "" : " · "}<span class="workflow-card-agent-name">{name()}</span></>}</Index>}
+          </Show>
+        }>{(activity) => <><span class="workflow-card-tool">{activity().name}</span> {activity().detail}</>}</Show>
       </span>
     </span>
-    <Show when={props.full !== undefined}><span class="workflow-card-operations">{workflowAgentOperations({ operations: props.line.operations })}</span></Show>
-    <Show when={props.full !== undefined}><span class="workflow-card-count">{props.line.count ?? ""}</span></Show>
+    <span class="workflow-card-count">
+      <span classList={{ "phone-only": !workflowPhaseCount(props.line, CHIT_SLOTS.web.phase) }}>{workflowPhaseCount(props.line, CHIT_SLOTS.phone.phase)}</span>
+    </span>
     <span class="workflow-card-time">{workflowCardTime(props.line, props.now())}</span>
-  </>
-  const identity = () => <>
-    <span class="workflow-card-glyph">{workflowAgentGlyph(props.line.state)}</span>
-    <span class="workflow-card-id">{props.line.title}<Show when={props.line.choice ?? (props.full !== undefined && props.line.toggles ? (props.tree.some((entry) => entry.kind === "agent") ? "expanded" : "folded") : undefined)}>{(choice) => <span class="workflow-card-choice">{choice() === "expanded" ? " ▾" : " ▸"}</span>}</Show></span>
   </>
   const chits = () => <Show when={props.line.chits}>{(counts) => <>
     <Chits counts={counts()} slots={CHIT_SLOTS.web.phase} class="wide-only" />
@@ -197,7 +173,6 @@ function PhaseView(props: { readonly line: PhaseLine; readonly tree: readonly (A
               </Match>
               <Match when={agentLine(entry())}>
                 {(agent) => {
-                  const own = createMemo(() => props.full === undefined ? undefined : agentFigures(agent()))
                   const acts = () => lineAction(agent()) !== undefined
                   return <button type="button" class={`workflow-card-agent state-${agent().state}`} classList={{ last: agent().last }}
                     aria-disabled={!acts() || undefined} tabindex={acts() ? 0 : -1}
@@ -205,10 +180,12 @@ function PhaseView(props: { readonly line: PhaseLine; readonly tree: readonly (A
                     {...treeItem(lineKey(agent()), props.full, props.items)}
                     onClick={(event) => props.act(event, agent())}>
                     <AgentLineCells glyph={workflowAgentGlyph(agent().state)} label={agent().label} detail={agent().detail}
-                      time={workflowCardTime(agent(), props.now())} full={props.full !== undefined}
-                      detailLead={<Show when={props.full === undefined}><ServingModel sessionId={props.sessions.get(agent().agentNodeId)} roles={props.roles} cell={false} pending={agent().configures ? props.pendingModel(agent().agentNodeId) : undefined} /></Show>}
-                      beforeDetail={<Show when={own()}>{(shown) => <><span class="workflow-card-role">{shown().role}</span><ServingModel sessionId={props.sessions.get(agent().agentNodeId)} roles={props.roles} cell pending={agent().configures ? props.pendingModel(agent().agentNodeId) : undefined} /></>}</Show>}
-                      afterDetail={<Show when={own()}>{(shown) => <span class="workflow-card-operations">{shown().operations}</span>}</Show>} />
+                      time={workflowCardTime(agent(), props.now())}
+                      beforeDetail={<>
+                        <Show when={props.full}><span class="workflow-card-role">{workflowSeatRoleText(agent().seat)}</span></Show>
+                        <span class="workflow-card-model">{agent().model ?? ""}</span>
+                        <span class="workflow-card-placement">{agent().environment ?? ""}</span>
+                      </>} />
                   </button>
                 }}
               </Match>
@@ -216,7 +193,7 @@ function PhaseView(props: { readonly line: PhaseLine; readonly tree: readonly (A
   )
   return <>
     <button type="button" class={`workflow-card-phase state-${props.line.state}`} aria-disabled={!opens() || undefined} tabindex={opens() ? 0 : -1}
-      aria-expanded={props.line.toggles ? props.tree.some((entry) => entry.kind === "agent") : undefined} title={title()}
+      aria-expanded={props.line.toggles ? props.line.expanded : undefined} title={title()}
       {...treeItem(lineKey(props.line), props.full, props.items)}
       onClick={(event) => props.act(event, props.line)}>{content()}</button>
     <Show when={props.tree.length > 0}>
@@ -250,12 +227,12 @@ function BarLabel(props: { readonly parts: BarLine["label"]; readonly short: boo
  *  place. In the parent chat, any other click opens the workflow.
  *
  *  With `full`, it is the full-size card: every phase, every agent of an
- *  expanded phase in item order with its brief, persona, model, and
- *  operations, and the plan bar pinned under the
+ *  expanded phase in item order with its brief, persona, and model, and the plan bar pinned under the
  *  lines. It is one tree: Up, Down, Home, and End move the selection, Enter
  *  acts on the selected line, Right expands a phase, and Left folds it or
  *  moves from an agent to its phase. */
 export function WorkflowCard(props: {
+  readonly outline?: WorkflowOutline | undefined
   readonly card: WorkflowCardModel
   readonly status: AgentGroupBlock["status"]
   readonly live: readonly WorkflowAgentLive[]
@@ -275,13 +252,38 @@ export function WorkflowCard(props: {
   readonly onAction: (action: WorkflowCardAction) => void
   readonly full?: WorkflowFullCard
 }) {
+  // A session keeps one reading across attention reorders and shared/mixed transitions.
+  const shownSessions = () => {
+    const outline = props.full?.outline ?? props.outline
+    if (!outline || (!props.card.before && !props.card.after)) return [...new Set(props.sessions.values())]
+    const shown = new Set(props.card.phases.map(phase => phase.key))
+    const ids = new Set<string>()
+    for (const phase of outline.phases) {
+      if (!shown.has(phase.key)) continue
+      for (const agent of phase.agents) {
+        const id = props.sessions.get(agent.agentNodeId)
+        if (id) ids.add(id)
+      }
+    }
+    return [...ids]
+  }
+  const readings = mapArray(shownSessions, id => {
+    const view = createSessionReading(() => id, props.roles)
+    return [id, createMemo(() => sessionServingLabel(view()))] as const
+  })
+  const bySession = createMemo(() => new Map(readings()))
   const lines = createMemo(() => workflowCardLines(props.card, {
     status: props.status,
     live: props.live,
     notice: props.notice,
     copy: props.copy,
     ...(props.choices === undefined ? {} : { choices: props.choices }),
-    ...(props.full === undefined ? {} : { outline: props.full.outline }),
+    outline: props.full?.outline ?? props.outline,
+    modelLabel: (id, configures) => {
+      const session = props.sessions.get(id)
+      if (session !== undefined) return bySession().get(session)?.()
+      return configures ? props.pendingModel?.(id) : undefined
+    },
   }))
   const bar = createMemo(() => lines().find((line): line is BarLine => line.kind === "bar"))
   const selectable = createMemo(() => lines().filter((line): line is PhaseLine | AgentLine | CountedLine => line.kind === "phase" || line.kind === "agent" || line.kind === "counted"))
@@ -309,7 +311,6 @@ export function WorkflowCard(props: {
     const all = selectable()
     const at = all.findIndex((line) => lineKey(line) === props.full?.selected())
     const line = all[at]
-    const expanded = (key: string) => all.some((candidate) => candidate.kind === "agent" && candidate.phaseKey === key)
     switch (event.key) {
       case "ArrowDown": select(lineKey(all[Math.min(all.length - 1, at + 1)] ?? all[0]!)); break
       case "ArrowUp": select(lineKey(all[Math.max(0, at - 1)] ?? all[0]!)); break
@@ -321,11 +322,11 @@ export function WorkflowCard(props: {
         break
       }
       case "ArrowRight":
-        if (line?.kind === "phase" && line.toggles && !expanded(line.key)) props.onAction({ kind: "phase", key: line.key })
+        if (line?.kind === "phase" && line.toggles && !line.expanded) props.onAction({ kind: "phase", key: line.key })
         break
       case "ArrowLeft":
         if (line?.kind === "agent" || line?.kind === "counted") select(`phase:${line.phaseKey}`)
-        else if (line?.kind === "phase" && line.toggles && expanded(line.key)) props.onAction({ kind: "phase", key: line.key })
+        else if (line?.kind === "phase" && line.toggles && line.expanded) props.onAction({ kind: "phase", key: line.key })
         break
       default: return
     }
@@ -354,7 +355,7 @@ export function WorkflowCard(props: {
       <Key each={sections(lines())} by={section => section.kind === "phase" ? section.line.key : section.line.kind}>
         {(section) => (
           <Switch>
-            <Match when={phaseSection(section())}>{(phase) => <PhaseView line={phase().line} tree={phase().tree} now={props.now} act={act} full={props.full} items={items} sessions={props.sessions} roles={props.roles} pendingModel={(agentNodeId) => props.pendingModel?.(agentNodeId)} />}</Match>
+            <Match when={phaseSection(section())}>{(phase) => <PhaseView line={phase().line} tree={phase().tree} now={props.now} act={act} full={props.full} items={items} />}</Match>
             <Match when={plainLine(section())}>{(line) => <div class={textClass(line())} role={line().kind === "notice" ? "status" : undefined}>{line().text}</div>}</Match>
           </Switch>
         )}

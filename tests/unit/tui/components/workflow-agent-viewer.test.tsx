@@ -120,11 +120,11 @@ describe("workflow agent viewer", () => {
     expect(descendants(shown.render.renderer.root).includes(transcript)).toBe(true)
     await shown.press("Earlier run 1")
     expect(shown.frame()).toContain("Transcript of earlier")
-    expect(shown.frame()).not.toContain("Message item b")
-    expect(shown.frame()).not.toContain("Interrupt")
+    expect(shown.frame()).not.toContain("Message Item b")
+    expect(shown.frame()).not.toMatch(/Interrupt|Idle/)
     await shown.press("Latest run")
     expect(shown.frame()).toContain(`Transcript of ${attemptOf(stage(2, 1))}`)
-    expect(shown.frame()).toContain("Message item b")
+    expect(shown.frame()).toContain("Message Item b")
   })
   it("folds the original brief in the ordinary transcript and expands it in place without hiding later messages", async () => {
     const run = mapRun()
@@ -223,7 +223,7 @@ describe("workflow agent viewer", () => {
     expect(shown.frame()).not.toContain("Reconnecting")
     expect(shown.frame()).not.toMatch(/Idle|◌|Waiting on parent/)
   })
-  it("draws the workflow band above a rule, then one agent line with the phase and the agent's own name, and drops the word workflow, then the chits, before it cuts any text", async () => {
+  it("draws the workflow band above a rule, then one agent line with the phase and the agent's own name, and drops the chits, before it cuts any text", async () => {
     // One run and one mounted viewer serve every width: the viewer resizes
     // in place, as a terminal does, and the run is driven once rather than
     // replayed on each read of the view.
@@ -239,35 +239,31 @@ describe("workflow agent viewer", () => {
     // workflow's name stands apart from it behind the workflow's glyph, as
     // the full-size card's title names it. The close affordance keeps the
     // same two columns from the progress that it keeps from any control.
-    expect(wide[2]).toMatch(/^‹ All agents {2}⚙ Probe each surface {20,}workflow {2}▰▰▰▰▱▱▱▱ {2}2\/8 done · 1 running · 1 failed {2}x$/)
+    expect(wide[2]).toMatch(/^‹ All agents {2}⚙ Probe each surface {20,}▰▰▰▰▰▰▰▰ {2}2\/8 done · 1 running · 1 failed {2}x$/)
     expect(wide[3]).toMatch(/^─+$/)
     // The agent is its item, never the record id that every agent of its
     // phase shares, and no line lists its siblings.
-    expect(wide[4]).toMatch(/^implement › b {10,}running {3}Interrupt$/)
+    expect(wide[4]).toMatch(/^implement › Item b {10,}Running {3}Interrupt$/)
     expect(wide[5]).toBe("")
-    expect(wide.join("\n")).not.toMatch(/✗ a|○ c|phase /)
+    expect(wide.join("\n")).not.toMatch(/✗ Item a|○ Item c|phase /)
     expect(wide.join("\n")).toContain("Next agent 2/3 tab")
     // The run's name that its view carries names it, not the session's
     // generated title.
     expect(wide.join("\n")).not.toContain("Run Workflow With Supplied Input")
-    // The widths on each side of each drop, from the widest down: the word
-    // goes first, then the chits, then the count takes its short words, and
-    // the name is cut only once nothing is left to drop. The count, the way
-    // back, the close affordance, the agent, its state, and its control
-    // stay.
-    for (const width of [97, 96, 87, 86, 77, 76, 72, 71]) {
+    // At each threshold the band drops chits, shortens counts, then cuts names.
+    for (const width of [87, 86, 77, 76, 72, 71]) {
       const all = await rows(width)
       const band = all[2] ?? ""
-      expect({ width, word: band.includes("workflow"), chits: band.includes("▰"), long: band.includes("done"), cut: band.includes("…") }).toEqual({ width, word: width >= 97, chits: width >= 87, long: width >= 77, cut: width < 72 })
+      expect({ width, chits: band.includes("▰"), long: band.includes("done"), cut: band.includes("…") }).toEqual({ width, chits: width >= 87, long: width >= 77, cut: width < 72 })
       expect(band).toMatch(/^‹ \S.* {2}\S.* {2}2\/8( done)? · 1 running · 1 failed {2}x$/)
       expect(all[3]).toMatch(/^─+$/)
-      expect(all[4]).toMatch(/^implement › b +running {3}Interrupt$/)
+      expect(all[4]).toMatch(/^implement › Item b +Running {3}Interrupt$/)
     }
     // A band that would cut the way back or the name below 8 columns takes
     // two lines, and the progress reads its full words again on its own.
     const narrow = await rows(50)
     expect(narrow[2]).toMatch(/^‹ All agents {2}⚙ Probe each surface +x$/)
-    expect(narrow[3]).toMatch(/^ *▰▰▰▰▱▱▱▱ {2}2\/8 done · 1 running · 1 failed$/)
+    expect(narrow[3]).toMatch(/^ *▰▰▰▰▰▰▰▰ {2}2\/8 done · 1 running · 1 failed$/)
     expect(narrow[4]).toMatch(/^─+$/)
     // A band of two lines whose first line cuts a name keeps only the close
     // affordance's two columns, so no column stands empty beside a cut.
@@ -280,7 +276,7 @@ describe("workflow agent viewer", () => {
   it("names the workflow apart from a way back to the chat, and lights the way back under the pointer", async () => {
     const run = mapRun()
     const fromChat = await renderAgent({ target: { agentNodeId: stage(2, 1) } }, () => run, { width: 160 })
-    expect(fromChat.frame()).toMatch(/‹ Fanout-fail {2}⚙ Probe each surface +workflow {2}▰/)
+    expect(fromChat.frame()).toMatch(/‹ Fanout-fail {2}⚙ Probe each surface +▰/)
     const theme = resolveTheme(flywheelTheme, "dark")
     const rows = fromChat.frame().split("\n")
     const y = rows.findIndex((row) => row.includes("‹ Fanout-fail"))
@@ -302,9 +298,9 @@ describe("workflow agent viewer", () => {
     const fromChat = await renderAgent({ target: { agentNodeId: stage(2, 1) } }, () => run)
     expect(fromChat.frame()).toContain("‹ Fanout-fail")
     // The agent line leads with the phase id and names the agent by its item.
-    expect(fromChat.frame()).toMatch(/implement › b +running {3}Interrupt/)
+    expect(fromChat.frame()).toMatch(/implement › Item b +Running {3}Interrupt/)
     expect(fromChat.frame()).toContain(`Transcript of ${attemptOf(stage(2, 1))}`)
-    expect(fromChat.frame()).toContain("Message item b")
+    expect(fromChat.frame()).toContain("Message Item b")
     fromChat.input.onPaste("Keep the old flag names.")
     fromChat.input.onKey({ name: "return" })
     await fromChat.render.flush()
@@ -315,12 +311,12 @@ describe("workflow agent viewer", () => {
     ])
     fromChat.input.onKey({ name: "left" })
     fromChat.input.onKey({ name: "escape" })
-    await fromChat.press("Close")
+    await fromChat.press(" x")
     expect(fromChat.events).toEqual(["back", "back", "close"])
 
   })
 
-  it("wraps navigation at 40 columns and moves with Tab between pinned and editable agents (PI-INTERACTION-192)", async () => {
+  it("fits navigation at 40 columns and moves with Tab between pinned and editable agents (PI-INTERACTION-192)", async () => {
     const run = mapRun()
     const transcriptInView = createTranscriptInView(() => {})
     const returned: ChatInputLike[] = []
@@ -329,20 +325,22 @@ describe("workflow agent viewer", () => {
       body: () => ({ ...childBodyProps(), transcriptInView }),
     }, () => run, { width: 40 })
     expect(render.renderer.listenerCount("resize")).toBe(1)
-    for (const button of ["Back ← esc", "Close", "Next agent 1/3 tab"]) expect(frame()).toContain(button)
+    expect(frame()).toContain("esc back")
+    expect(frame()).not.toMatch(/Back ←|Close|Idle/)
+    expect(frame()).toContain("Next agent 1/3 tab")
     render.resize(100, 32)
     await render.flush()
     expect(transcriptInView.editableAgentId()).toBeUndefined()
     // Item a failed in implement: the view stays on that agent and takes no
     // message.
-    expect(frame()).toMatch(/implement › a +failed/)
-    expect(frame()).not.toContain("Message item")
+    expect(frame()).toMatch(/implement › Item a +Failed/)
+    expect(frame()).not.toContain("Message ")
     expect(frame()).toContain("Next agent 1/3 tab")
     input.onKey({ name: "tab" })
     await render.flush()
-    expect(frame()).toMatch(/implement › b +running/)
+    expect(frame()).toMatch(/implement › Item b +Running/)
     expect(frame()).toContain("Next agent 2/3 tab")
-    expect(frame()).toContain("Message item b")
+    expect(frame()).toContain("Message Item b")
     expect(transcriptInView.editableAgentId()).toBe(`member-${attemptOf(stage(2, 1))}`)
     input.onPaste("/eff")
     await render.flush()
@@ -361,7 +359,7 @@ describe("workflow agent viewer", () => {
     input.onKey({ name: "tab", shift: true })
     input.onKey({ name: "tab", shift: true })
     await render.flush()
-    expect(frame()).toMatch(/│ {2}plan +done +│/)
+    expect(frame()).toMatch(/│ {2}plan +Completed +│/)
     // A move to an agent that finished before keeps the draft in the view.
     expect(input.text()).toBe("/effort ")
     expect(returned).toEqual([])
@@ -371,19 +369,19 @@ describe("workflow agent viewer", () => {
     const [view, setView] = createSignal(mapRun())
     const returned: ChatInputLike[] = []
     const { frame, render, input } = await renderAgent({ target: { agentNodeId: stage(2, 1) }, returnDraft: (draft) => { returned.push(draft) } }, view)
-    expect(frame()).toMatch(/implement › b +running/)
+    expect(frame()).toMatch(/implement › Item b +Running/)
     input.onPaste("for item b")
     const completed = drive(mapControl(), mapOutcome(items("a", "b", "c"), new Set([attemptOf(stage(1, 1))])), (committed) => committed.attempts.some(({ id, state }) => id === attemptOf(stage(2, 1)) && state._tag === "completed"))
     if (settlesFirst) {
       setView({ ...frontendView(completed, mapBindings), name: "Map Run" })
       await render.flush()
-      expect(frame()).toMatch(/implement › b +done/)
+      expect(frame()).toMatch(/implement › Item b +Completed/)
     }
     setView({ ...frontendView(startNext(completed), mapBindings), name: "Map Run" })
     await render.flush()
     await render.flush()
-    expect(frame()).toMatch(/review › b +running/)
-    expect(frame()).not.toContain("implement › b")
+    expect(frame()).toMatch(/review › Item b +Running/)
+    expect(frame()).not.toContain("implement › Item b")
     // The draft was for the agent that finished, not for the next one.
     expect(input.text()).toBe("")
     expect(returned).toEqual([{ text: "for item b" }])
@@ -392,15 +390,15 @@ describe("workflow agent viewer", () => {
     setView(frontendView(settled, mapBindings))
     await render.flush()
     await render.flush()
-    expect(frame()).toMatch(/review › b +done/)
+    expect(frame()).toMatch(/review › Item b +Completed/)
     expect(frame()).toContain(`Transcript of ${attemptOf(stage(2, 2))}`)
     expect(returned).toEqual([{ text: "for item b" }, { text: "for the review" }])
     input.onKey({ name: "tab", shift: true })
     await render.flush()
-    expect(frame()).toMatch(/implement › b +done/)
+    expect(frame()).toMatch(/implement › Item b +Completed/)
     setView({ ...frontendView(settled, mapBindings) })
     await render.flush()
-    expect(frame()).toMatch(/implement › b +done/)
+    expect(frame()).toMatch(/implement › Item b +Completed/)
   })
 
   it("sends a message whose image still loads to the agent that it was sent to, after a move to another running agent", async () => {
@@ -441,8 +439,8 @@ describe("workflow agent viewer", () => {
     const running = view.tree.nodes.find((node) => node.kind === "agent" && node.disposition === "running")
     if (running === undefined) throw new Error("a running agent required")
     const { frame } = await renderAgent({ target: { agentNodeId: running.id } }, () => view)
-    expect(frame()).toContain("Message agent implement")
-    expect(frame()).toMatch(/│ {2}implement +running {3}Interrupt +│/)
+    expect(frame()).toContain("Message implement")
+    expect(frame()).toMatch(/│ {2}implement +Running {3}Interrupt +│/)
     expect(frame()).not.toContain("implement › ")
     expect(frame()).toMatch(/Next agent tab/)
   })
@@ -459,7 +457,7 @@ describe("workflow agent viewer", () => {
     expect(dispatched.at(-1)).toEqual({ type: "chat.interrupt", sessionId: `member-${second.currentAttemptId}` })
     setLive([{ attemptId: second.currentAttemptId!, sessionId: `member-${second.currentAttemptId}`, operations: 0, interruptedAt: startedAt + 5_000, duration: 5_000, revision: 1 }])
     await render.flush()
-    expect(frame()).toContain("interrupted")
+    expect(frame()).toContain("Interrupted")
     expect(frame()).toContain("5s")
     await press("Resume")
     expect(dispatched.at(-1)).toEqual({ type: "chat.resume", sessionId: `member-${second.currentAttemptId}` })

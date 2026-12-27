@@ -35,6 +35,7 @@ interface ModalOptions {
   openAvailableModels?: (defaults?: () => RuntimeAuthView | undefined) => void
   separateProfiles?: boolean
   workflowAgent?: boolean
+  workflowPhases?: readonly string[]
   /** The foreground chat's title. */
   title?: string
   failSessionSave?: boolean
@@ -73,7 +74,9 @@ async function withModal(foreground: string | undefined, run: (harness: ModalHar
           } }
           return { snapshotPosition: 0, auth }
         },
+        "workflow.modelRecords": () => ({ records: rows.map(({ slot, label }, index) => ({ phaseId: opts.workflowPhases?.[index] ?? label, definitionId: label, roleId: slot.roleId })) }),
         modelAssignments: async (request) => {
+          if (request.scope.kind === "workflow") return rows.map(row => ({ ...row, modelSource: "default" as const }))
           loads.push(request.scope.kind)
           if (opts.failedCatalog && !refreshed && !opts.keepSavedRows) throw new Error("No assignable models were returned by provider listing.")
           return rows
@@ -279,6 +282,28 @@ describe("model modal scopes", () => {
       expect(modelModal.modelModalState().scopeToggleAvailable).toBe(false)
       expect(loads).toHaveLength(loadCount)
     })
+  })
+
+  test("a workflow without overrides has one row per simple phase and no reset shortcut", async () => {
+    await withModal("session-1", async ({ modals, modelModal, resets }) => {
+      await modelModal.openWorkflowModels({ workflowId: "run", definitionId: "Explorer", observeCatalog: () => ({ ready: Promise.resolve(), dispose() {} }) })
+      const modalState = modelModal.modelModalState()
+      expect(modalState.assignmentItems.map(item => item.kind === "assignment" ? item.row.label : item.kind)).toEqual(["Main agent", "Workflow", "Explorer"])
+      expect(modalState.cursor).toBe(2)
+      expect(modalHelpRows(modalState, 80).join(" ")).not.toContain("ctrl+r")
+      modals.input({ name: "r", ctrl: true })
+      expect(modelModal.modelModalState().confirmReset).toBe(false)
+      modals.input({ name: "r", ctrl: true })
+      expect(resets).toEqual([])
+    })
+  })
+
+  test("separates a simple phase from the preceding group and keeps distinct phase and record ids", async () => {
+    await withModal("session-1", async ({ modelModal }) => {
+      await modelModal.openWorkflowModels({ workflowId: "run", definitionId: "Explorer", observeCatalog: () => ({ ready: Promise.resolve(), dispose() {} }) })
+      expect(modelModal.modelModalState().assignmentItems.map(item => item.kind === "assignment" ? item.row.label : item.kind === "heading" ? item.title : item.kind))
+        .toEqual(["review", "Main agent", "Workflow", "spacer", "verify · Explorer"])
+    }, { workflowPhases: ["review", "review", "verify"] })
   })
 
   test("Ctrl+R reset routes through the active session controller", async () => {

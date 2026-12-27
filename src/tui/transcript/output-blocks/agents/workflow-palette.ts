@@ -8,8 +8,10 @@
 import { fg as stFg, type RGBA, type TextChunk } from "@opentui/core"
 import type { WorkflowAgentState } from "../../../../infra/substrate/events/output-blocks.js"
 import { workflowChitGlyph, workflowChits, type WorkflowChitTone, type WorkflowUnitCounts } from "../../../../protocol/client/work/workflow/workflow-chits.js"
+import { blendToward } from "../../../context/theme/color-contrast.js"
 
 interface WorkflowPalette {
+  readonly background: RGBA
   readonly primary: RGBA
   readonly text: RGBA
   readonly textMuted: RGBA
@@ -32,19 +34,19 @@ export function agentStateColor(state: WorkflowAgentState, theme: Pick<WorkflowP
   }
 }
 
-function chitColor(tone: WorkflowChitTone, theme: Pick<WorkflowPalette, "success" | "error" | "primary" | "warning" | "borderSubtle">): RGBA {
+function chitColor(tone: WorkflowChitTone, theme: Pick<WorkflowPalette, "success" | "error" | "primary" | "warning" | "borderSubtle" | "background">): RGBA {
   switch (tone) {
     case "done": return theme.success
     case "failed": return theme.error
     case "running": return theme.primary
     case "parked": return theme.warning
-    case "pending": return theme.borderSubtle
+    case "pending": return blendToward(theme.borderSubtle, theme.background, 0.5)
   }
 }
 
 /** The chits of `counts` in at most `slots` columns, each in the colour of
  *  its state, as the card's plan bar and phase lines and the agent view's
  *  title line draw them. */
-export function workflowChitChunks(counts: WorkflowUnitCounts, slots: number, theme: Pick<WorkflowPalette, "success" | "error" | "primary" | "warning" | "borderSubtle">): TextChunk[] {
+export function workflowChitChunks(counts: WorkflowUnitCounts, slots: number, theme: Pick<WorkflowPalette, "success" | "error" | "primary" | "warning" | "borderSubtle" | "background">): TextChunk[] {
   return workflowChits(counts, slots).map(({ tone, chits }) => stFg(chitColor(tone, theme))(workflowChitGlyph(tone).repeat(chits)))
 }

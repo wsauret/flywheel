@@ -35,12 +35,12 @@ function singleChoice(form: HeadlessQuestionForm, answered: ReadonlySet<string>)
 
 /** Approve only a typed workflow launch question. Flywheel composes it with the
  *  choice id `approve`, which a model-written question never has (its choices
- *  are numbered), and names the same workflow in the question and the choice. */
+ *  are numbered). The form message and the question description must agree. */
 export function campaignWorkflowApproval(form: HeadlessQuestionForm, answered: ReadonlySet<string>): HeadlessFormContent {
   const question = singleChoice(form, answered);
-  const name = /^Launch the (.+) workflow\?$/.exec(form.message)?.[1];
+  if (!/^Start the workflow ".+"\?$/.test(form.message) || question?.properties.q1?.description !== form.message) return undefined;
   const approve = question?.options.find((option) => option.const === "approve");
-  if (name === undefined || approve?.title !== `Start the ${name} workflow`) return undefined;
+  if (approve?.title !== "Start workflow") return undefined;
   return { q1: approve.const };
 }
 

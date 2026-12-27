@@ -17,7 +17,7 @@ function entry(question: string, optionLabels: string[], header?: string): Quest
   }
 }
 
-async function renderQuestionHistory(block: QuestionBlock, width = 100, images?: { sessionId: string; reads: QuestionImageReads }): Promise<string> {
+async function renderQuestionHistory(block: QuestionBlock, width = 100, images?: { sessionId: string; reads: QuestionImageReads }, inspect?: (result: Awaited<ReturnType<typeof testRender>>) => Promise<void>): Promise<string> {
   const [{ QuestionHistoryBlock }, { ThemeProvider }, { TickPoolProvider }, { BlockDisclosureProvider, createBlockDisclosureChannel }, { QuestionImagesProvider }] = await Promise.all([
     import("../../../../../../src/tui/transcript/output-blocks/tools/question-history-block.js"),
     import("../../../../../../src/tui/context/theme.js"),
@@ -48,7 +48,7 @@ async function renderQuestionHistory(block: QuestionBlock, width = 100, images?:
           })
         },
       }),
-    { width, height: images ? 30 : 14 },
+    { width, height: 30 },
   )
 
   try {
@@ -64,6 +64,7 @@ async function renderQuestionHistory(block: QuestionBlock, width = 100, images?:
       await result.renderOnce()
       await result.renderOnce()
     }
+    await inspect?.(result)
     return result.captureCharFrame()
   } finally {
     result.renderer.destroy()
@@ -83,12 +84,47 @@ describe("QuestionHistoryBlock", () => {
     }, 60)
 
     const flat = frame.split("\n").map((line) => line.trim()).join(" ").replace(/\s+/g, " ")
-    expect(frame).toContain("└ Border Other: Use a normal border")
+    expect(flat).toContain("└ " + question)
+    expect(frame).toMatch(/exactly\? *\n +Use a normal border/)
     expect(flat).toContain("then revisit the thickening behavior.")
     expect(frame).not.toContain("…")
   })
 
-  it("renders a cancelled unanswered question with the Cancelled marker", async () => {
+  it("gives all ten Other lines the question width and preserves blank lines and indentation", async () => {
+    const question = "Which approach should we use for all of the remaining changes?"
+    const lines = ["Here is my plan:", "  first", "    nested", "", "  second", "  third", "  fourth", "  fifth", "  sixth", "Keep the original indentation on every line."]
+    const frame = await renderQuestionHistory({
+      kind: "question", toolUseId: "plan", questions: [entry(question, []), entry("Proceed?", ["Yes"])],
+      answers: { [question]: `Other: ${lines.join("\n")}`, "Proceed?": "Yes" }, timestamp: 1,
+    }, 52, undefined, async result => {
+      const rows = result.captureCharFrame().split("\n")
+      const y = rows.findIndex(row => row.includes("Here is"))
+      const x = rows[y]!.indexOf("Here is")
+      await result.mockMouse.drag(x, y, x + lines[4]!.length, y + 4)
+      expect(result.renderer.getSelection()?.getSelectedText()).toContain(lines.slice(0, 4).join("\n"))
+    })
+    const rows = frame.split("\n")
+    const left = rows.find(line => line.includes("Which"))!.indexOf("Which")
+    const start = rows.findIndex(line => line.includes("Here is"))
+    expect(start).toBeGreaterThan(1)
+    expect(rows.slice(start, start + 10).map(line => line.slice(left).trimEnd())).toEqual(lines)
+    for (const row of rows.slice(start, start + 10)) expect(row[left - 2]).toBe("│")
+    expect(rows[start + 10]).toContain("└ Proceed? Yes")
+  })
+
+  it("renders a multiline Markdown question in full above its answer", async () => {
+    const question = "Apply **this**?\n\n```diff\n-added\n+updated\n```"
+    const frame = await renderQuestionHistory({
+      kind: "question", toolUseId: "patch", questions: [entry(question, ["Yes"])],
+      answers: { [question]: "Yes" }, timestamp: 1,
+    })
+    expect(frame).toContain("└ Apply this?")
+    expect(frame).toContain("+updated")
+    expect(frame).not.toContain("```")
+    expect(frame).toContain("Yes")
+  })
+
+  it("marks a skipped question without replacing it with its header", async () => {
     const frame = await renderQuestionHistory({
       kind: "question",
       toolUseId: "tool_err",
@@ -97,7 +133,7 @@ describe("QuestionHistoryBlock", () => {
       timestamp: 1000,
     })
 
-    expect(frame).toContain("└ Scope Cancelled")
+    expect(frame).toContain("└ Continue? Skipped")
   })
 
   it("shows the image of the chosen choice only, with the rail running beside it to the next question", async () => {
@@ -133,8 +169,8 @@ describe("QuestionHistoryBlock", () => {
     expect(frame).toContain("Ask User")
     expect(asked).toEqual([{ sessionId: "session-a", toolUseId: "tool_mockups", question: 0, choiceId: "mockup-b" }])
     const lines = frame.split("\n")
-    const answer = lines.findIndex((line) => line.includes("├ Mockup Mockup B"))
-    const next = lines.findIndex((line) => line.includes("└ Ship Yes"))
+    const answer = lines.findIndex((line) => line.includes("├ Which mockup? Mockup B"))
+    const next = lines.findIndex((line) => line.includes("└ Ship it? Yes"))
     expect(answer).toBeGreaterThanOrEqual(0)
     expect(next).toBeGreaterThan(answer + 1)
     expect(lines[answer + 1]).toContain("\u2588")

@@ -26,11 +26,11 @@ describe("the agent view of one agent", () => {
     // The control acts on item c's implement agent, which has not started,
     // so Tab starts at the first agent that started and visits only those,
     // the agent of the phase of one agent among them.
-    expect(walk(failed, 5)).toEqual(["plan plan", "implement a", "implement b", "review a", "plan plan"])
-    expect(walk(failed, 2, -1)).toEqual(["review a", "implement b"])
+    expect(walk(failed, 5)).toEqual(["plan plan", "implement Item a", "implement Item b", "review Item a", "plan plan"])
+    expect(walk(failed, 2, -1)).toEqual(["review Item a", "implement Item b"])
     // From the end of one phase into the next, and around.
     const findings = frontendView(findingsControl(), findingsBindings)
-    expect(walk(findings, 6)).toEqual(["reviews b.ts", "reviews a.ts", "reviews c.ts", "checks F1", "checks F2", "report report"])
+    expect(walk(findings, 6)).toEqual(["reviews b.ts", "reviews a.ts", "reviews c.ts", "checks Finding F1", "checks Finding F2", "report report"])
     // The agent of a phase of one agent opens too, once it started; before
     // any agent starts, the keys open nothing.
     const single = frontendView(startNext(phaseControl(false)), phaseBindings(false))
@@ -71,13 +71,13 @@ describe("the agent view of one agent", () => {
     expect(workflowAgentModel(running, { agentNodeId: wideStage(1, 2), follow: true })).toMatchObject({ agentNodeId: wideStage(1, 2), state: "waiting" })
   })
 
-  it("names the phase by its id, the agent by its item key, and the phase whose handoff its brief carries, with the agent's name for hover", () => {
+  it("names the phase by its id, the agent by its item label, and the phase whose handoff its brief carries, with the agent's name for hover", () => {
     const view = failedBranch()
     const model = workflowAgentModel(view, pinned(stage(1, 2)))!
     expect(model).toMatchObject({
       kind: "list",
       phaseId: "review",
-      label: "a",
+      label: "Item a",
       definitionId: "review",
       name: "Review",
       from: "implement",
@@ -102,7 +102,7 @@ describe("the agent view of one agent", () => {
     expect(workflowAgentBand("card", names, workflowOutline(view))).toEqual({
       back: "All agents",
       name: "Fanout Ui",
-      progress: { word: "workflow", counts: { done: 4, failed: 1, running: 0, parked: 0, total: 8 }, label: [
+      progress: { counts: { done: 4, failed: 1, running: 0, parked: 0, total: 8 }, label: [
         { text: "4/8 done", short: "4/8", tone: "plain" },
         { text: "1 failed", short: "1 failed", tone: "failed" },
       ] },
@@ -112,21 +112,21 @@ describe("the agent view of one agent", () => {
     expect(workflowAgentBand("chat", { chat: "Fanout Ui", workflow: "Fanout Ui" }, undefined)).toEqual({ back: "Fanout Ui", name: "Fanout Ui" })
   })
 
-  it("draws the agent line as its phase, its own name, its persona, brief, and model, and at the right its state, time, and operations", () => {
+  it("draws the agent line as its phase, its own name, its persona, brief, and model, and at the right its state and time", () => {
     const view = failedBranch()
     const model = workflowAgentModel(view, pinned(stage(1, 2)))!
     // An agent of a list is its item, never the record id that every agent of its phase shares.
     expect(workflowAgentLine(model, "opus-5.5 high", 0)).toEqual({
       phase: "review",
-      name: "a",
+      name: "Item a",
       how: [{ kind: "model", text: "opus-5.5 high" }],
-      facts: [{ kind: "state", text: "done" }],
+      facts: [{ kind: "state", text: "Completed" }],
     })
     // The agent's session takes the same words as its title.
-    expect(workflowAgentTitle(view, stage(1, 2))).toBe("review › a")
-    const parked: WorkflowAgentModel = { ...model, state: "parked", stateText: "interrupted", operations: 1, activeMs: 47_000 }
+    expect(workflowAgentTitle(view, stage(1, 2))).toBe("review › Item a")
+    const parked: WorkflowAgentModel = { ...model, state: "parked", stateText: "interrupted", activeMs: 47_000 }
     expect(workflowAgentLine(parked, undefined, 99_000)).toMatchObject({
-      facts: [{ kind: "state", text: "interrupted" }, { kind: "time", text: "47s" }, { kind: "operations", text: "1 op" }],
+      facts: [{ kind: "state", text: "Interrupted" }, { kind: "time", text: "47s" }],
     })
     // A named agent is its agent id. The persona reads as its id, and the
     // brief shows only when it is not named after the agent's record.
@@ -142,44 +142,37 @@ describe("the agent view of one agent", () => {
     // The agent of a phase of one agent shows only its phase.
     const single = frontendView(startNext(phaseControl(false)), phaseBindings(false))
     const only = workflowAgentModel(single, workflowAgentMove(single, undefined, 1)!)!
-    expect(workflowAgentLine(only, undefined, 0)).toEqual({ phase: only.phaseId, how: [], facts: [{ kind: "state", text: "running" }] })
+    expect(workflowAgentLine(only, undefined, 0)).toEqual({ phase: only.phaseId, how: [], facts: [{ kind: "state", text: "Running" }] })
   })
 
   it("drops the parts of a narrow line in its order, and keeps every dropped part that fits once a later part is gone", () => {
     // Each line: the columns that its kept text takes, and the columns of each part it can drop.
     const lines = {
-      band: { base: 40, parts: { workflowWord: 10, chits: 24, countWords: 8 } },
-      agent: { base: 30, parts: { operations: 7, model: 24, persona: 22, brief: 12, time: 6 } },
+      band: { base: 40, parts: { chits: 24, countWords: 8 } },
+      agent: { base: 30, parts: { model: 24, persona: 22, brief: 12, time: 6 } },
     } as const
     const drops = (line: keyof typeof lines, room: number) => {
       const { base, parts } = lines[line]
       const width = (dropped: ReadonlySet<string>) => base + Object.entries(parts).reduce((sum, [part, columns]) => sum + (dropped.has(part) ? 0 : columns), 0)
       return [...workflowAgentHeaderDrops(line, (dropped) => width(dropped) <= room)].sort()
     }
-    expect(drops("band", 82)).toEqual([])
-    expect(drops("band", 81)).toEqual(["workflowWord"])
-    // Once the chits are gone, the word fits again and stays.
-    expect(drops("band", 58)).toEqual(["chits"])
-    expect(drops("band", 57)).toEqual(["chits", "workflowWord"])
-    // The count reads its short words only once the word and the chits are gone.
-    expect(drops("band", 47)).toEqual(["chits", "countWords", "workflowWord"])
-    expect(drops("agent", 101)).toEqual([])
-    expect(drops("agent", 100)).toEqual(["operations"])
-    // The model must go, and then the operations fit again.
-    expect(drops("agent", 77)).toEqual(["model"])
-    expect(drops("agent", 76)).toEqual(["model", "operations"])
-    // A line that does not fit with every part gone drops them all.
-    expect(drops("agent", 0)).toEqual(["brief", "model", "operations", "persona", "time"])
+    expect(drops("band", 72)).toEqual([])
+    expect(drops("band", 71)).toEqual(["chits"])
+    expect(drops("band", 47)).toEqual(["chits", "countWords"])
+    expect(drops("agent", 94)).toEqual([])
+    expect(drops("agent", 93)).toEqual(["model"])
+    expect(drops("agent", 69)).toEqual(["model", "persona"])
+    expect(drops("agent", 0)).toEqual(["brief", "model", "persona", "time"])
   })
 
-  it("names the brief an agent received by its item, the phase whose handoff it carries, and its lines", () => {
+  it("names only the handoff source on the closed brief", () => {
     const prompt = (content: string): Extract<FrontendOutputBlock, { readonly kind: "userMessage" }> => ({ kind: "userMessage", id: "prompt", content, timestamp: 0, pending: false, injected: false })
     const view = failedBranch()
-    expect(workflowBriefLine(workflowAgentModel(view, pinned(stage(1, 2)))!, prompt("one\ntwo\nthree"))).toBe("Brief · item a · from implement · 3 lines")
+    expect(workflowBriefLine(workflowAgentModel(view, pinned(stage(1, 2)))!, prompt("one\ntwo\nthree"))).toBe("Brief · from implement")
     const implement = workflowAgentModel(view, pinned(stage(1, 1)))!
-    expect(workflowBriefLine(implement, prompt("one"))).toBe("Brief · item a · 1 line")
-    expect(workflowBriefLine({ ...implement, kind: "parallel", definitionId: "typecheck" }, prompt("a\nb"))).toBe("Brief · agent typecheck · 2 lines")
-    expect(workflowBriefLine({ ...implement, kind: "single", definitionId: "fix", from: "investigate" }, prompt("a"))).toBe("Brief · from investigate · 1 line")
+    expect(workflowBriefLine(implement, prompt("one"))).toBe("Brief")
+    expect(workflowBriefLine({ ...implement, kind: "parallel", definitionId: "typecheck" }, prompt("a\nb"))).toBe("Brief")
+    expect(workflowBriefLine({ ...implement, kind: "single", definitionId: "fix", from: "investigate" }, prompt("a"))).toBe("Brief · from investigate")
   })
 
   it("distinguishes the current agent before and after interrupt from queued and waiting siblings", () => {
@@ -208,6 +201,6 @@ describe("the agent view of one agent", () => {
     expect(workflowAgentFigures(resumed, 3_649_000)).toBe("48s")
     expect(workflowAgentLine(resumed, undefined, 3_649_000).facts).toContainEqual({ kind: "time", text: "48s" })
     const pending = { ...view, tree: { ...view.tree, nodes: view.tree.nodes.map((node) => node.disposition === "running" && node.kind === "agent" ? { ...node, disposition: "pending" as const } : node) } }
-    expect(workflowAgentModel(pending, pinned(wideStage(1, 1)), undefined, live)).toMatchObject({ state: "parked", operations: 4 })
+    expect(workflowAgentModel(pending, pinned(wideStage(1, 1)), undefined, live)).toMatchObject({ state: "parked", activeMs: 38_000 })
   })
 })

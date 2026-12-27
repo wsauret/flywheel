@@ -73,6 +73,7 @@ export function mountToolbarBudget(layout: "wide" | "folded" | "phone" | "narrow
       Object.defineProperty(globalThis, name, { configurable: true, value })
       return { name, previous }
     })
+    const [nested, setNested] = createSignal(false)
     const context: ClientContextValue = {
       ...fakeClient({ state: current, connection: scripted.reader, actions: owner }),
       openSheet: (sheet) => { opened.push(sheet) }, openSurface: (surface) => { opened.push(surface) },
@@ -81,7 +82,7 @@ export function mountToolbarBudget(layout: "wide" | "folded" | "phone" | "narrow
     insert(root, createComponent(ClientContext.Provider, {
       value: context,
       get children() {
-        return createComponent(Toolbar, { wide: layout === "wide", rail: { collapsed: layout === "folded", toggle() {} } })
+        return createComponent(Toolbar, { get nested() { return nested() }, wide: layout === "wide", rail: { collapsed: layout === "folded", toggle() {} } })
       },
     }))
     const setBudget = (budget: BudgetSummary) => { setCurrent((value) => ({ ...value, budget })) }
@@ -114,7 +115,7 @@ export function mountToolbarBudget(layout: "wide" | "folded" | "phone" | "narrow
       },
       opened, invoked, links, changes, pointer, readings, more, isOut,
       requests: scripted,
-      setBudget,
+      setBudget, setNested,
       setFrame({ modules, ...fields }: Omit<Partial<ClientViewState>, "modules"> & { readonly modules?: Partial<ClientViewState["modules"]> }) {
         setCurrent((value) => ({ ...value, ...fields, modules: { ...value.modules, ...modules } }))
       },

@@ -1,7 +1,7 @@
 import { isAgentInFlight, type AgentGroupBlock, type WorkflowAgentState } from "../../../infra/substrate/events/output-blocks.js"
 import type { RoleAssignmentView } from "../../auth/role-protocol-types.js"
 import { agentGroupInitializing, agentGroupModelLabel } from "./agent-group-summary.js"
-import { markdownPreview } from "../chat/markdown-preview.js"
+import { markdownPreview } from "../markdown-preview.js"
 import { formatElapsed } from "../format.js"
 import { activeTimeMs } from "./session-time.js"
 import { runStatusLabel, type ChildCardStatus } from "./session-controls.js"
@@ -83,20 +83,20 @@ export function subagentLine(block: AgentGroupBlock, child: ChildCardStatus | un
 }
 
 export interface SubagentHeaderPart extends WorkflowCardHeaderPart {
-  readonly kind: "persona" | "goal" | "model" | "time" | "operations"
+  readonly kind: "persona" | "goal" | "model" | "time"
   /** A client drops the lowest rank first until the header fits. */
   readonly rank: number
 }
 
-/** Drop operations, then the model and effort, before shortening the goal.
+/** Drop the model and effort before shortening the goal.
  *  The persona and optional elapsed time keep their width. */
 export function subagentHeaderParts(block: AgentGroupBlock, model: string | undefined = block.model, time?: string): readonly SubagentHeaderPart[] {
   const parts: SubagentHeaderPart[] = [{ kind: "persona", text: block.label, tone: "plain", rank: Infinity }]
-  const goal = agentGroupInitializing(block) ? "Initializing..." : block.description !== block.label ? markdownPreview(block.description) : ""
-  if (goal) parts.push({ kind: "goal", text: goal, tone: "muted", rank: 3 })
-  if (model) parts.push({ kind: "model", text: model, tone: "muted", rank: 2 })
+  const initializing = agentGroupInitializing(block)
+  const goal = initializing ? "Initializing..." : block.description !== block.label ? markdownPreview(block.description) : ""
+  if (goal) parts.push({ kind: "goal", text: goal, tone: initializing ? "muted" : "plain", rank: 2 })
+  if (model) parts.push({ kind: "model", text: model, tone: "muted", rank: 1 })
   if (time) parts.push({ kind: "time", text: time, tone: "muted", rank: Infinity })
-  if (block.totalToolCount > 0) parts.push({ kind: "operations", text: `${block.totalToolCount} ${block.totalToolCount === 1 ? "operation" : "operations"}`, tone: "muted", rank: 1 })
   return parts
 }
 
@@ -132,7 +132,7 @@ export function subagentCard(block: AgentGroupBlock, reading: { readonly roles: 
   const initializing = agentGroupInitializing(served)
   const line = subagentLine(served, reading.child, reading.now)
   const header = initializing
-    ? subagentHeaderParts({ ...block, model: "" }).filter(({ kind }) => kind === "persona" || kind === "goal")
+    ? subagentHeaderParts(served, "")
     : subagentHeaderParts(served, served.model, reading.timedHeader === true ? line.time : undefined)
   return { initializing, line, header }
 }

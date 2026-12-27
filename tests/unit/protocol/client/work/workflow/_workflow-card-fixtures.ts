@@ -112,6 +112,8 @@ const reviewsAt = (finished: number) => REVIEW_KEYS.map((_, index) => index < fi
  *  pending; the attempt that started stays. */
 const cutAt = (finished: number) => reviewsAt(finished).map((state) => state.disposition === "running" ? { disposition: "pending" as const, startedAt: 507 } : state)
 
+export const ACTIVE_REVIEWS = { scout: done(0, 184), lanes: lanesDone, reviews: reviewsAt(3), gates: [pending, pending], report: pending } as const
+
 /** The run at each point the card's mockups draw. Times are in seconds. */
 export const FANOUT = {
   launched: { scout: pending, gates: [pending, pending], report: pending },
@@ -121,7 +123,7 @@ export const FANOUT = {
     lanes: [[running(191), pending], [done(184, 270), running(290)], [done(184, 271), running(291)]],
     gates: [pending, pending], report: pending,
   },
-  reviews: { scout: done(0, 184), lanes: lanesDone, reviews: reviewsAt(3), gates: [pending, pending], report: pending },
+  reviews: ACTIVE_REVIEWS,
   /** T4 to T7: two reviews done, one failed, and eleven running. */
   reviewsFailing: {
     scout: done(0, 5, "Gate scout present; changed no files"), lanes: lanesDone,

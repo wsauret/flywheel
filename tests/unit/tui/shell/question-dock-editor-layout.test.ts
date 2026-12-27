@@ -16,6 +16,15 @@ describe("layoutQuestionDockEditor", () => {
     expect(layout.caret).toEqual({ row: 1, column: 2 })
   })
 
+  it("keeps a long choice label out of each continuation line", () => {
+    const value = "yes\n  Keep this whole line"
+    const layout = layoutQuestionDockEditor({
+      prefix: "Describe the change - ", value, cursor: value.length, selection: null, width: 36, showCaret: true,
+    })
+    expect(layout.text).toBe("Describe the change - yes\n    Keep this whole line")
+    expect(layout.cursorOffsetAt(4, 1)).toBe(6)
+  })
+
   it("lays out a caret on a wrapped space without reflowing the text", () => {
     const options = { prefix: "Other - ", value: "abcde 12345678901", selection: null, width: 13 }
     const withoutCaret = layoutQuestionDockEditor({ ...options, cursor: 5, showCaret: false })

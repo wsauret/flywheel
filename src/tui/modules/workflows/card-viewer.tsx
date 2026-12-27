@@ -128,7 +128,7 @@ export function WorkflowCardViewer(props: WorkflowCardViewerProps) {
       live: live(),
       ...(choices() === undefined ? {} : { choices: choices() }),
       width: contentWidth(),
-      now: now(),
+      get now() { return now() },
       theme,
       outline: folded,
       modelLabel,
@@ -189,8 +189,6 @@ export function WorkflowCardViewer(props: WorkflowCardViewerProps) {
         return
     }
   }
-  /** Whether a phase line shows its agents under it now. */
-  const expanded = (phaseKey: string) => rows().rows.some((candidate) => candidate.phaseKey === phaseKey)
   const [scrollbox, setScrollbox] = createSignal<ScrollBoxRenderable>()
   const move = (offset: number): void => {
     const all = keys()
@@ -212,11 +210,11 @@ export function WorkflowCardViewer(props: WorkflowCardViewerProps) {
       case "return":
       case "enter": if (selected?.action !== undefined) act(selected.action); return
       case "right":
-        if (selected?.action?.kind === "phase" && !expanded(selected.action.key)) act(selected.action)
+        if (selected?.action?.kind === "phase" && !selected.expanded) act(selected.action)
         return
       case "left":
         if (selected?.phaseKey !== undefined) setChosenKey(`phase:${selected.phaseKey}`)
-        else if (selected?.action?.kind === "phase" && expanded(selected.action.key)) act(selected.action)
+        else if (selected?.action?.kind === "phase" && selected.expanded) act(selected.action)
         else props.onClose()
         return
     }

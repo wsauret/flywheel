@@ -66,7 +66,8 @@ test("the real agent view scopes controls and busy state to the open agent and f
     // The agent's session worked 4s before the interrupt; the wait adds none.
     mounted.setLive([{ attemptId: "json", sessionId: "member-json", operations: 0, interruptedAt: 5_000, duration: 4_000, revision: 0 }])
     assert.deepEqual(mounted.labels(), ["Resume"])
-    assert.match(mounted.text(), /json\s*interrupted.*4s/)
+    assert.equal(mounted.input()?.hidden, false)
+    assert.match(mounted.text(), /json\s*Interrupted.*4s/)
     assert.equal(mounted.ticks.size, 0)
     await mounted.click("Resume")
     assert.deepEqual(mounted.sent[1], { type: "chat.resume", sessionId: "member-json" })
@@ -76,8 +77,9 @@ test("the real agent view scopes controls and busy state to the open agent and f
     mounted.setRow((row) => ({ ...row, lifecycleState: "inactive", active: false, working: false }))
     mounted.setInterruptible(false)
     assert.deepEqual(mounted.labels(), ["Resume"])
-    mounted.setView({ ...VIEW, tree: { ...VIEW.tree, nodes: VIEW.tree.nodes.map((node) => node.id === "yaml" ? { ...node, disposition: "completed" } : node) } })
     mounted.setRow(row => ({ ...row, admittedActions: [] }))
+    assert.equal(mounted.input()?.hidden, true)
+    mounted.setView({ ...VIEW, tree: { ...VIEW.tree, nodes: VIEW.tree.nodes.map((node) => node.id === "yaml" ? { ...node, disposition: "completed" } : node) } })
     assert.deepEqual(mounted.labels(), [])
   } finally {
     mounted.dispose()
@@ -111,14 +113,16 @@ test("the agent view's band names the way back and the whole workflow's progress
     // The band is the whole workflow's; the agent line is the agent's. The
     // way back from the full-size card names the card, and the workflow's
     // name stands apart from it. The count keeps its full words at every
-    // width: a narrow band gives up the word and the chits instead, and
+    // width: a narrow band gives up the chits instead, and
     // each separator leads its own part, so a wrapped row never starts
     // with one.
-    assert.equal(mounted.band(), "‹ All agents\u2699\uFE0E Workflowworkflow0/2 done·2 running")
+    assert.equal(mounted.band(), "‹ All agents\u2699\uFE0E Workflow0/2 done·2 running")
     assert.deepEqual(mounted.names(), { phase: "formats", agent: "json" })
-    assert.match(mounted.line() ?? "", /^formats›json.*running/)
+    assert.match(mounted.line() ?? "", /^formats›json.*Running/)
     assert.doesNotMatch(mounted.text(), /chip|phase formats/)
-    assert.match(mounted.text(), /Previous agentNext agent 1\/2/)
+    assert.equal(mounted.navigation("[")?.properties["aria-label"], "Previous agent")
+    assert.equal(mounted.navigation("]")?.properties["aria-label"], "Next agent 1/2")
+    assert.equal(mounted.elements().find(node => String(node.properties.class).includes("workflow-agent-position"))?.textContent, "1/2")
     const previous = mounted.navigation("[")
     assert.ok(previous, "missing Previous agent")
     for (const button of [mounted.navigation("]"), previous]) {
@@ -129,36 +133,30 @@ test("the agent view's band names the way back and the whole workflow's progress
     assert.deepEqual(mounted.moves, [1, -1])
     mounted.setView(structuredClone(VIEW))
     assert.ok(mounted.elements().includes(previous))
-    assert.equal(mounted.brief(), "▸Brief · agent json · 2 lines")
+    assert.equal(mounted.brief(), "▸Brief")
     assert.doesNotMatch(mounted.text(), /Keep the keys sorted/)
   } finally {
     mounted.dispose()
   }
 })
 
-test("a chat-launched agent names its chat and run and drops only operations when the agent line narrows", () => {
+test("a chat-launched agent names its chat and run and omits operations at any width", () => {
   const mounted = fixture.mountAgentView({ ...VIEW, name: "Run follow workflow" }, "json", [], {
     origin: "chat", runTitle: "Run Workflow with Supplied Inputs", chat: { shortTitle: "Run Workflow", title: "Launch Workflow with One Input" },
   })
   try {
     mounted.setLive([{ attemptId: "json", sessionId: "member-json", operations: 3, duration: 0, revision: 0 }])
-    assert.match(mounted.line() ?? "", /^formats›jsonrunning.*·3 ops$/)
+    assert.match(mounted.line() ?? "", /^formats›jsonRunning(·\S+)?$/)
     const state = mounted.elements().find(node => String(node.properties.class).includes("part-state"))
-    const operations = mounted.elements().find(node => String(node.properties.class).includes("part-operations"))
     const name = mounted.elements().find(node => String(node.properties.class).includes("workflow-agent-name"))
-    assert.ok(state && name && operations)
-    // The host draws 8 pixels for each character and a separator's column
-    // of two characters: `formats › json` takes 13 characters and
-    // `running · 4 ops` 15, so 25 characters leave no room for the
-    // operations.
+    assert.ok(state && name)
     mounted.setLineWidth(8 * 25)
     mounted.setLive([{ attemptId: "json", sessionId: "member-json", operations: 4, duration: 0, revision: 1 }])
-    assert.match(mounted.line() ?? "", /^formats›jsonrunning(·\S+)?$/)
+    assert.match(mounted.line() ?? "", /^formats›jsonRunning(·\S+)?$/)
     assert.doesNotMatch(mounted.line() ?? "", /ops/)
     assert.ok(mounted.elements().includes(state))
     assert.ok(mounted.elements().includes(name))
-    assert.ok(!mounted.elements().includes(operations))
-    assert.match(mounted.band() ?? "", /^‹ Launch Workflow with One Input\u2699\uFE0E Run follow workflowworkflow/)
+    assert.match(mounted.band() ?? "", /^‹ Launch Workflow with One Input\u2699\uFE0E Run follow workflow0/)
   } finally {
     mounted.dispose()
   }
@@ -182,7 +180,7 @@ test("history and semantic header facts stay resident across live view publicati
     assert.ok(mounted.elements().includes(state))
     mounted.setLive([{ attemptId: "json", sessionId: "member-json", operations: 9, duration: 0, activeStartedAt: 1_000, revision: 1 }])
     assert.ok(mounted.elements().includes(state))
-    assert.match(mounted.line() ?? "", /9 ops/)
+    assert.doesNotMatch(mounted.line() ?? "", /ops/)
     mounted.advance(5_000)
     assert.ok(mounted.elements().includes(time))
     assert.match(mounted.line() ?? "", /14s/)

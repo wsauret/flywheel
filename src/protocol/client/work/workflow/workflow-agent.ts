@@ -10,7 +10,7 @@ import type { WorkflowAgentState } from "../../../../infra/substrate/events/outp
 import type { FrontendOutputBlock } from "../../../runtime/app-service-types.js"
 import type { LoadedWorkflowView, WorkflowAgentLive } from "../../../session/workflow-view-protocol-types.js"
 import { workflowAgentPlace, workflowOutline, workflowPhaseTitle, workflowStreamAgents, workflowTreeIndex, workflowWaitingText, type WorkflowActiveTime, type WorkflowOutline, type WorkflowAgentSeat, type WorkflowPhaseAgent } from "./workflow-outline.js"
-import { workflowAgentFigures, workflowAgentOpens, workflowAgentOperations, workflowProgressLabel, type WorkflowCardBarPart } from "./workflow-card.js"
+import { workflowAgentFigures, workflowAgentOpens, workflowProgressLabel, type WorkflowCardBarPart } from "./workflow-card.js"
 import { workflowUnitCounts, type WorkflowUnitCounts } from "./workflow-chits.js"
 
 type View = Pick<LoadedWorkflowView, "attempts" | "tree">
@@ -77,8 +77,10 @@ export interface WorkflowAgentModel extends WorkflowActiveTime {
   /** The agent's phase, by its id and its round in a repeat, which leads
    *  the agent line. */
   readonly phaseId: string
-  /** What the control that opens the next agent reads (`workflowNextAgentLabel`). */
+  /** What the control that opens the next agent reads including its place. */
   readonly next: string
+  /** Place within a multi-agent phase, for compact navigation. */
+  readonly position?: string
   readonly state: WorkflowAgentState
   /** The state in the words its card line uses: the run's cut word for a
    *  parked agent, and what a waiting agent waits for. */
@@ -88,7 +90,7 @@ export interface WorkflowAgentModel extends WorkflowActiveTime {
   /** Present for a failed agent. The view shows it after the agent's
    *  transcript, which does not record it. */
   readonly failure?: WorkflowAgentFailure
-  /** The agent's item key in a list, or its record id. */
+  /** The agent's display label in a list, or its record id. */
   readonly label: string
   /** The record id that the agent runs, such as `review`. */
   readonly definitionId: string
@@ -104,9 +106,6 @@ export interface WorkflowAgentModel extends WorkflowActiveTime {
   /** Whether this is the agent that workflow control acts on. */
   readonly current: boolean
   readonly seat?: WorkflowAgentSeat
-  /** Tools and subagents that the agent started: live while it runs, and
-   *  from its attempt's outcome once it settled. */
-  readonly operations?: number
 }
 
 /** The outline agents of an agent's item in each phase of its stream. */
@@ -139,7 +138,7 @@ export function workflowAgentModel(view: View, target: WorkflowAgentTarget, cut?
   const form = phase.form
   const node = workflowTreeIndex(tree).byId.get(agent.agentNodeId)
   if (node?.kind !== "agent") return undefined
-  const { attemptId, state, operations, activeMs, activeStartedAt } = agent
+  const { attemptId, state, activeMs, activeStartedAt } = agent
   const attempt = attemptId === undefined ? undefined : view.attempts.find(({ id }) => id === attemptId)
   const stateText = state === "parked" ? cut ?? "interrupted" : state === "waiting" ? workflowWaitingText(tree, node) : state === "conditional" ? "if needed" : state
   const emptyText = state === "waiting" || state === "queued" || state === "conditional" ? "This agent has not started."
@@ -148,6 +147,7 @@ export function workflowAgentModel(view: View, target: WorkflowAgentTarget, cut?
     : "This agent wrote nothing."
   const parts = form === "list" ? streamParts(view, outline, agent.agentNodeId) : []
   const before = parts[parts.findIndex(({ agentNodeId: id }) => id === agent.agentNodeId) - 1]?.definitionId
+  const position = form === "single" ? undefined : `${index + 1}/${phase.agents.length}`
   const phaseAt = outline.phases.indexOf(phase)
   const from = form === "list" ? before : phaseAt > 0 ? outline.phases[phaseAt - 1]?.phaseId : undefined
   return {
@@ -158,7 +158,8 @@ export function workflowAgentModel(view: View, target: WorkflowAgentTarget, cut?
     ...(attemptId === undefined ? {} : { attemptId }),
     kind: form,
     phaseId: workflowPhaseTitle(phase),
-    next: workflowNextAgentLabel(form === "single" ? undefined : `${index + 1}/${phase.agents.length}`),
+    next: position === undefined ? NEXT_AGENT_LABEL : `${NEXT_AGENT_LABEL} ${position}`,
+    ...(position === undefined ? {} : { position }),
     state,
     stateText,
     emptyText,
@@ -170,7 +171,6 @@ export function workflowAgentModel(view: View, target: WorkflowAgentTarget, cut?
     running: state === "running",
     current: tree.currentAgentNodeId === node.id,
     ...(agent.seat === undefined ? {} : { seat: agent.seat }),
-    ...(operations === undefined ? {} : { operations }),
     ...(activeMs === undefined ? {} : { activeMs }),
     ...(activeStartedAt === undefined ? {} : { activeStartedAt }),
   }
@@ -206,34 +206,31 @@ export interface WorkflowAgentBand {
   /** The workflow's name, which the band always shows apart from the way
    *  back. */
   readonly name: string
-  /** The whole workflow's progress: the word that marks it as the
-   *  workflow's, its chits, and the words of its plan bar. Absent until the
-   *  workflow's plan loads. */
-  readonly progress?: { readonly word: string; readonly counts: WorkflowUnitCounts; readonly label: readonly WorkflowCardBarPart[] }
+  /** Whole-run chits and counts, absent until the plan loads. */
+  readonly progress?: { readonly counts: WorkflowUnitCounts; readonly label: readonly WorkflowCardBarPart[] }
 }
 
 /** The workflow band of an agent view that opened from `origin`: the way
  *  back, the workflow's name, and the progress of every agent of the
- *  workflow, such as `workflow ▰▰▰▱ 3/4 done · 1 running`. */
+ *  workflow, such as `▰▰▰▰ 3/4 done · 1 running`. */
 export function workflowAgentBand(origin: "chat" | "card", names: { readonly chat: string; readonly workflow: string }, outline: WorkflowOutline | undefined): WorkflowAgentBand {
   const counts = outline === undefined ? undefined : workflowUnitCounts(outline)
   return {
     back: workflowBackLabel(origin, names),
     name: names.workflow,
-    ...(counts === undefined ? {} : { progress: { word: "workflow", counts, label: workflowProgressLabel(counts) } }),
+    ...(counts === undefined ? {} : { progress: { counts, label: workflowProgressLabel(counts) } }),
   }
 }
 
 /** The order in which each line of the agent view's header drops its parts
- *  while it is too narrow: the workflow band drops the word `workflow`,
- *  then the chits, then reads its count in the short words of a narrow
- *  plan bar, such as `7/21 · 11 running`; the agent line drops the operations,
+ *  while it is too narrow: the workflow band drops the chits, then reads its count in the short words of a narrow
+ *  plan bar, such as `7/21 · 11 running`; the agent line drops
  *  the model, the persona, the brief, and then the time. A header never
  *  drops the way back, the workflow's name or progress count, the phase's
  *  name, the agent's name, its state, or a control. */
 const HEADER_DROP_ORDER = {
-  band: ["workflowWord", "chits", "countWords"],
-  agent: ["operations", "model", "persona", "brief", "time"],
+  band: ["chits", "countWords"],
+  agent: ["model", "persona", "brief", "time"],
 } as const
 
 type HeaderLine = keyof typeof HEADER_DROP_ORDER
@@ -274,14 +271,14 @@ export interface WorkflowAgentLine {
    *  model and effort. */
   readonly how: readonly { readonly kind: Extract<WorkflowAgentHeaderDrop<"agent">, "persona" | "brief" | "model">; readonly text: string }[]
   /** What changes as the agent runs, at the right: its state, which never
-   *  drops, its time, and its operations. */
-  readonly facts: readonly { readonly kind: "state" | Extract<WorkflowAgentHeaderDrop<"agent">, "time" | "operations">; readonly text: string }[]
+   *  drops, and its time. */
+  readonly facts: readonly { readonly kind: "state" | "time"; readonly text: string }[]
 }
 
 /** The agent line, which both clients draw under the workflow band:
  *  `<phase> › <agent> · <persona> · brief <id> · <model> <effort>`, and at
- *  the right the agent's state in the words of its card line, its elapsed
- *  time, and its operations. The agent's name is its item key for an agent
+ *  the right the agent's state in the words of its card line, and its elapsed
+ *  time. The agent's name is its item label for an agent
  *  of a list and its agent id for a named agent, and never the record id
  *  that every agent of a list shares; the agent of a phase of one agent
  *  shows only its phase. The persona and the brief read as
@@ -289,12 +286,13 @@ export interface WorkflowAgentLine {
  *  reads the agent's plan. */
 export function workflowAgentLine(model: WorkflowAgentModel | undefined, seat: string | undefined, now: number): WorkflowAgentLine {
   if (model === undefined) return { how: [], facts: [] }
+  const state = model.state === "done" ? "Completed" : model.stateText.charAt(0).toUpperCase() + model.stateText.slice(1)
   const { persona = "", brief = "" } = model.seat === undefined ? {} : workflowSeatRole(model.seat)
   return {
     ...agentNames(model),
     how: ([["persona", persona], ["brief", brief], ["model", seat ?? ""]] as const)
       .flatMap(([kind, text]) => text === "" ? [] : [{ kind, text }]),
-    facts: ([["state", model.stateText], ["time", workflowAgentFigures(model, now)], ["operations", workflowAgentOperations(model)]] as const)
+    facts: ([["state", state], ["time", workflowAgentFigures(model, now)]] as const)
       .flatMap(([kind, text]) => text === "" ? [] : [{ kind, text }]),
   }
 }
@@ -319,13 +317,6 @@ export function workflowAgentTitle(view: View, agentNodeId: string): string | un
 
 /** What the control that opens the next agent reads while no agent is open. */
 export const NEXT_AGENT_LABEL = "Next agent"
-
-/** What the control that opens the next agent reads: `Next agent`, with
- *  the open agent's place among the agents of its phase in item order, such
- *  as `Next agent 2/9`. A phase of one agent has no place. */
-function workflowNextAgentLabel(position: string | undefined): string {
-  return position === undefined ? NEXT_AGENT_LABEL : `${NEXT_AGENT_LABEL} ${position}`
-}
 
 interface WorkflowSeatRole {
   readonly brief?: string
@@ -354,17 +345,7 @@ export function workflowSeatRoleText(seat: WorkflowAgentSeat | undefined): strin
   return [persona, brief].filter((part) => part !== undefined).join(" · ")
 }
 
-/** The closed row that stands for the brief an agent received as its first
- *  message: `Brief · item api · from probe · 52 lines`, `Brief · agent
- *  typecheck · 18 lines`, or `Brief · from investigate · 88 lines` for the
- *  agent of a phase of one agent. It names the agent's item or record, the
- *  phase whose handoff the brief carries, and how many lines it holds. */
-export function workflowBriefLine(model: WorkflowAgentModel, brief: Extract<FrontendOutputBlock, { readonly kind: "userMessage" }>): string {
-  const lines = brief.content.split("\n").length
-  return [
-    "Brief",
-    ...(model.kind === "list" ? [`item ${model.label}`] : model.kind === "parallel" ? [`agent ${model.definitionId}`] : []),
-    ...(model.from === undefined ? [] : [`from ${model.from}`]),
-    `${lines} ${lines === 1 ? "line" : "lines"}`,
-  ].join(" · ")
+/** The closed brief names only the source of a handoff. The header already identifies the agent. */
+export function workflowBriefLine(model: WorkflowAgentModel, _brief: Extract<FrontendOutputBlock, { readonly kind: "userMessage" }>): string {
+  return model.from === undefined ? "Brief" : `Brief · from ${model.from}`
 }

@@ -1,9 +1,6 @@
 /**
  * The chits of a workflow's progress: one function draws the plan bar of
- * the card and the chits of each phase, in every client. A filled `▰` stands
- * for a unit that finished well, failed, runs, or that an interrupt holds,
- * each in the colour of its state, and an empty `▱` for a unit that has not
- * started. The exact count always follows the chits.
+ * the card and the chits of each phase, in every client. Each `▰` takes the colour of its state. The exact count always follows the chits.
  */
 
 import type { WorkflowOutline } from "./workflow-outline.js"
@@ -92,8 +89,7 @@ export function workflowChits(counts: WorkflowUnitCounts, slots: number): readon
   return groups.flatMap(({ tone, chits }) => chits > 0 ? [{ tone, chits }] : [])
 }
 
-/** The terminal glyph of a chit: filled for work that started, empty for
- *  work that has not. */
-export function workflowChitGlyph(tone: WorkflowChitTone): string {
-  return tone === "pending" ? "▱" : "▰"
+/** A change of state changes colour, never shape or cell width. */
+export function workflowChitGlyph(_tone: WorkflowChitTone): string {
+  return "▰"
 }

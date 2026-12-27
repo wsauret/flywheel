@@ -1,15 +1,10 @@
-/* The parent chat's workflow card: a box under the card's header with one
-   line for each phase of the plan, the agents of a phase that runs as a tree
-   under it, and the plan's chits. One grid lines up the heads, quiet column,
-   and times. Each phase's count starts its quiet column. No track takes its
-   width from content: agent lines come and go, chits appear, and times grow
-   while the run goes on, and a content-sized track would move the quiet
-   column of every line with them. The head track holds a two-word title
-   and twelve chits; the time track holds `9h 59m 59s` at the time's smaller size. */
-
+/* Counts and clocks stay fixed as the run advances. Each tree aligns its
+   own model and placement columns, independently of the other phases. */
 .workflow-card {
+  --workflow-head: min(40%, 36ch);
+  --workflow-time: 9ch;
   display: grid;
-  grid-template-columns: minmax(0, min(50%, 36ch)) minmax(0, 1fr) 9ch;
+  grid-template-columns: minmax(0, var(--workflow-head)) minmax(0, 1fr) 6ch var(--workflow-time);
   column-gap: var(--fw-s3);
   align-items: center;
   margin: var(--fw-s1) 0 0 var(--fw-gutter);
@@ -46,7 +41,7 @@ button:is(.workflow-card-phase, .workflow-card-agent):focus-visible { outline: 1
 /* A phase's name and an agent's name each keep one colour in every state;
    the glyph carries the state. */
 .workflow-card-id { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fw-phase-name); }
-.workflow-card-choice { color: var(--fw-fg-muted); }
+.workflow-card-choice { flex: none; color: var(--fw-fg-muted); }
 :is(.workflow-card-phase, .workflow-card-agent):is(.state-running, .state-parked) :is(.workflow-card-id, .workflow-card-label) { font-weight: 600; }
 .workflow-card-count { justify-self: end; font-size: var(--fw-text-xs); font-variant-numeric: tabular-nums; color: var(--fw-fg-muted); white-space: nowrap; }
 
@@ -60,27 +55,33 @@ button:is(.workflow-card-phase, .workflow-card-agent):focus-visible { outline: 1
 /* The agents of a phase: a tree under the phase's id. Each line draws its
    branch on the left in the border colour, and the last one ends it. */
 .workflow-card-tree {
-  grid-column: 1 / -1;
   display: grid;
-  grid-template-columns: subgrid;
-  column-gap: inherit;
+  grid-template-columns: minmax(0, calc(var(--workflow-head) + var(--fw-s3))) fit-content(16%) fit-content(26%) max-content minmax(0, 1fr) var(--workflow-time);
 }
+.workflow-card-tree .workflow-card-head { align-self: stretch; padding-right: var(--fw-s3); }
+.workflow-card-tree .workflow-card-branch::before,
+.workflow-card-tree .workflow-card-branch::after { border-color: color-mix(in srgb, var(--fw-fg-muted) 55%, transparent); }
 .workflow-card-counted { color: var(--fw-fg-muted); }
 .workflow-card-counted .workflow-card-more { grid-column: 2 / -1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.workflow-card:not(.full) .workflow-card-counted { grid-template-columns: 14px minmax(0, 1fr); column-gap: var(--fw-s2); padding-left: var(--fw-s2); }
-/* Agent names keep their colour while the phase has unsettled work. */
+.workflow-card-tree .workflow-card-counted { grid-template-columns: 14px minmax(0, 1fr); column-gap: var(--fw-s2); padding-left: var(--fw-s2); }
 .workflow-card-agent-name { color: var(--fw-agent-name); }
+.workflow-card-summary { display: flex; gap: var(--fw-s2); align-items: center; }
+.workflow-card-summary > :empty { display: none; }
+.workflow-card-model, .workflow-card-role, .workflow-card-placement { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fw-fg-muted); font-size: var(--fw-text-sm); }
+.workflow-card-model { color: color-mix(in srgb, var(--fw-fg-muted) 70%, var(--fw-link)); }
+.workflow-card-summary > .workflow-card-placement { flex: none; }
+.workflow-card-summary > .workflow-card-model:not(:empty) + .workflow-card-placement::before { content: "· "; }
+.workflow-card-agent > .workflow-card-model { grid-column: 3; }
+.workflow-card-agent > :is(.workflow-card-model, .workflow-card-role, .workflow-card-placement):not(:empty) { padding-right: var(--fw-s2); }
+.workflow-card-tree .workflow-card-time { grid-column: -2; }
+.workflow-card-tree .workflow-card-detail { padding-right: var(--fw-s2); }
+/* Clip from the left, keeping the filename or item key in its original text direction. */
+.workflow-card-label.keep-end { direction: rtl; text-align: left; }
 
-/* A chit: a slanted mark for each unit, filled in its state's colour once
-   the unit started and ringed in the border colour while it waits. */
+/* The state changes only the fill. */
 .workflow-chits { display: inline-flex; align-items: center; gap: 2px; padding: 0 2px; }
-.workflow-chit { flex: 0 0 auto; width: 10px; height: 7px; transform: skewX(-20deg); background: var(--workflow-card-state, var(--fw-fg-muted)); }
-.workflow-chit.tone-pending { background: transparent; box-shadow: inset 0 0 0 1px var(--fw-hairline); }
-.workflow-chit.tone-running {
-  background: linear-gradient(90deg, var(--fw-info) 0%, color-mix(in srgb, var(--fw-info) 55%, var(--fw-fg)) 50%, var(--fw-info) 100%);
-  background-size: 200% 100%;
-  animation: workflow-card-sheen 1.6s var(--fw-ease) infinite;
-}
+.workflow-chit { flex: 0 0 auto; width: 8px; height: 7px; transform: skewX(-20deg); background: var(--workflow-card-state, var(--fw-fg-muted)); }
+.workflow-chit.tone-pending { background: color-mix(in srgb, var(--fw-fg-muted) 45%, transparent); }
 
 .workflow-card-notice { color: var(--fw-warning); padding-bottom: var(--fw-s1); }
 .workflow-card-fold { min-height: 28px; display: flex; align-items: center; color: var(--fw-fg-muted); }
@@ -94,32 +95,16 @@ button:is(.workflow-card-phase, .workflow-card-agent):focus-visible { outline: 1
 .workflow-card-bar-part.tone-done { color: var(--fw-success); }
 .workflow-card-bar-part.tone-failed { color: var(--fw-error); }
 
-@keyframes workflow-card-sheen {
-  from { background-position: 100% 0; }
-  to { background-position: -100% 0; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .workflow-chit.tone-running { animation: none; }
-}
-
-/* The full-size card: every phase, each with the model its agents share
-   and its operations, and every agent of an expanded phase with its brief,
-   persona, own model, and operations. The selected line is raised.
-   The plan bar stays at the foot of the screen's scroller. */
+/* Reserve the selection gutter outside the tree so it never interrupts a rail. */
 .workflow-card.full {
-  grid-template-columns: 1.2em minmax(6ch, max-content) max-content max-content minmax(0, 1fr) 6ch 5ch 7ch;
   margin: 0;
-  padding: 0;
+  padding: 0 0 0 2ch;
   border: 0;
   background: transparent;
   font-size: var(--fw-text);
 }
-.workflow-card.full .workflow-card-tree { grid-column: 2 / -1; grid-template-columns: 14px 1.2em minmax(6ch, max-content) max-content max-content minmax(0, 1fr) 6ch 7ch; column-gap: var(--fw-s2); }
-.workflow-card-model, .workflow-card-role, .workflow-card-operations { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fw-fg-muted); font-size: var(--fw-text-sm); }
-/* An inline line names its agent's model at the start of its quiet column,
-   so the column's text ellipsizes before the model does. */
-.workflow-card-detail > .workflow-card-model { margin-inline-end: var(--fw-s2); }
-.workflow-card-operations { justify-self: end; font-variant-numeric: tabular-nums; font-size: var(--fw-text-xs); }
+.workflow-card.full [role="treeitem"] { position: relative; }
+.workflow-card.full [aria-selected="true"]::before { content: ">"; position: absolute; left: -2ch; color: var(--fw-fg); }
 .workflow-card.full [aria-selected="true"] { background: var(--fw-bg-raised-strong); }
 .workflow-card.full .workflow-card-glyph { text-align: center; }
 .workflow-card.full [role="treeitem"]:focus-visible { outline: 1px solid var(--fw-focus); outline-offset: -1px; }
@@ -234,26 +219,23 @@ button:is(.workflow-card-phase, .workflow-card-agent):focus-visible { outline: 1
   .workflow-card-screen-run > .workflow-action { min-height: var(--card-action-size); }
   :is(.workflow-card, .workflow-agent-band) .wide-only { display: none; }
   :is(.workflow-card, .workflow-agent-band) .phone-only { display: inline-flex; }
-  /* A phone's full-size card drops the brief, the persona, and the
-     operations, and keeps the model, the time, and an agent's quiet column.
-     The model's track is no wider than its label and at most 16ch, an
-     agent's name takes at most 40% of its line, and the quiet column keeps
-     at least a quarter, so a failure reason or the running activity shows
-     beside a long name. */
-  .workflow-card.full { grid-template-columns: 1.2em minmax(6ch, max-content) fit-content(16ch) max-content minmax(0, 1fr) 0 5ch 6ch; }
-  .workflow-card.full .workflow-card-tree { grid-template-columns: 14px 1.2em fit-content(40%) 0 fit-content(16ch) minmax(25%, 1fr) 0 6ch; }
-  .workflow-card.full :is(.workflow-card-role, .workflow-card-operations) { visibility: hidden; }
-  /* A phone cannot show a list title beside its chits at any fixed split,
-     so the head gives the quiet column more of the narrow width. */
-  .workflow-card { column-gap: var(--fw-s2); }
-  .workflow-card:not(.full) { grid-template-columns: minmax(0, 40%) minmax(0, 1fr) 9ch; }
-  /* A phone's inline card drops the model, as the terminal's narrow card
-     does, so a failure reason or the running activity keeps the quiet
-     column. The full-size card and the agent view still name the model. */
-  .workflow-card:not(.full) .workflow-card-detail > .workflow-card-model { display: none; }
-  /* A phone's full-size phase line drops its quiet column, and its plan bar drops the
-     units that run or an interrupt holds before any other part. */
-  .workflow-card.full .workflow-card-phase > .workflow-card-detail { visibility: hidden; }
+  /* A narrow phase keeps its name, chits and figures together. Put its
+     summary below, and stack agent metadata above the current activity. */
+  .workflow-card { --workflow-head: 38%; --workflow-time: 7ch; column-gap: var(--fw-s1); }
+  .workflow-chit { width: 6px; height: 6px; }
+  .workflow-card-phase > .workflow-card-head { grid-column: 1 / 3; gap: var(--fw-s1); }
+  .workflow-card-phase > .workflow-card-count { grid-area: 1 / 3; }
+  .workflow-card-phase > .workflow-card-time { grid-area: 1 / 4; }
+  .workflow-card-phase:has(.workflow-card-model:empty + .workflow-card-placement:empty + .workflow-card-detail:empty) .workflow-card-summary { display: none; }
+  .workflow-card-phase > .workflow-card-summary { grid-area: 2 / 1 / 3 / -1; padding-inline-start: var(--fw-s4); }
+  .workflow-card-tree { grid-template-columns: fit-content(55%) minmax(0, 1fr) max-content max-content; }
+  .workflow-card-tree .workflow-card-head { grid-row: 1 / 3; gap: var(--fw-s1); padding-right: var(--fw-s1); }
+  .workflow-card-tree .workflow-card-role { display: none; }
+  .workflow-card-tree .workflow-card-model { grid-area: 1 / 2; }
+  .workflow-card-tree .workflow-card-placement { grid-area: 1 / 3; }
+  .workflow-card-tree .workflow-card-detail { grid-area: 2 / 2 / 3 / 4; white-space: normal; overflow-wrap: anywhere; }
+  .workflow-card-tree .workflow-card-time { grid-area: 1 / 4 / 3 / 5; }
+  .workflow-card-tree .workflow-card-agent:has(> .workflow-card-model:empty):has(> .workflow-card-placement:empty) .workflow-card-detail { grid-row: 1 / 3; }
   .workflow-card .workflow-card-bar-part.active { order: 1; }
 }
 @media (pointer: coarse) {

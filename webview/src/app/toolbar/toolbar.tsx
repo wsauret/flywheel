@@ -16,7 +16,7 @@ import { describeUpdateStatus } from "../../../../src/protocol/client/runtime/co
  *  otherwise the title is the way to the session list. `rail` is present
  *  whenever the pane is wide enough to have a rail at all, folded or not, so
  *  the toolbar can offer the fold and the unfold in the same spot. */
-export function Toolbar(props: { readonly wide: boolean; readonly rail?: { readonly collapsed: boolean; readonly toggle: () => void } | undefined }) {
+export function Toolbar(props: { readonly wide: boolean; readonly nested?: boolean; readonly rail?: { readonly collapsed: boolean; readonly toggle: () => void } | undefined }) {
   const client = useClient()
   const state = client.state
   const current = client.header.chat
@@ -66,10 +66,8 @@ export function Toolbar(props: { readonly wide: boolean; readonly rail?: { reado
   })
   return (
     <header class="toolbar toolbar-chat">
-      {/* A wide header always offers the way back from a child. A relay host
-          opens it through its stack, so the browser's Back returns here. The
-          narrow stack header has its own back below. */}
-      <Show when={(props.wide || !client.stack) && parent() !== undefined ? { onPress: () => { const id = parent()!.id; if (client.stack) client.stack.openChat(id); else client.actions.selectSession(id) } } : undefined}>
+      {/* A nested view supplies its own named way back. */}
+      <Show when={!props.nested && (props.wide || !client.stack) && parent() !== undefined ? { onPress: () => { const id = parent()!.id; if (client.stack) client.stack.openChat(id); else client.actions.selectSession(id) } } : undefined}>
         {(back) => (
           <button
             class="ghost toolbar-back"
@@ -94,10 +92,8 @@ export function Toolbar(props: { readonly wide: boolean; readonly rail?: { reado
           </button>
         )}
       </Show>
-      <Show when={!props.wide && client.stack}>
+      <Show when={!props.nested && !props.wide && client.stack}>
         {(stack) => (
-          // An agent view's entry sits over its workflow's, so the
-          // history's back returns to where the agent opened from.
           <button
             class="ghost toolbar-back"
             title={state().parentSessionId === undefined ? "Sessions" : backLabel()}

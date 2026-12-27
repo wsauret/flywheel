@@ -3,7 +3,7 @@ import { Key } from "@solid-primitives/keyed"
 
 import type { EffortOptionRow, ModelAssignmentRow, ModelOptionRow, RuntimeSaveModelEffortMutation } from "../../../../../src/protocol/auth/model-assignment-protocol-types.js"
 import { modelSeatLabel } from "../../../../../src/protocol/auth/role-protocol-types.js"
-import { catalogRevision, readWorkflowModelSettings, workflowModelSettingsEmptyText } from "../../../../../src/protocol/client/work/workflow/workflow-model-settings.js"
+import { catalogRevision, readWorkflowModelSettings, WORKFLOW_MODEL_CONTEXT, workflowModelRowLabel, workflowModelSettingsEmptyText } from "../../../../../src/protocol/client/work/workflow/workflow-model-settings.js"
 import { workflowRunConfigurable, workflowRunState } from "../../../../../src/protocol/client/work/workflow/workflow-card.js"
 import type { WorkflowDetail } from "../../../../../src/protocol/modules/workflows.js"
 import type { WorkflowSurface } from "../../../../../src/protocol/client/work/workflow/workflow-surface.js"
@@ -171,17 +171,19 @@ export function WorkflowModelsSheet(props: {
         <Show when={settings.error === undefined} fallback={<SheetEmpty>Could not read this workflow's models: {describeFailure(settings.error)}</SheetEmpty>}>
           <Show when={shown()} fallback={<SheetLoading />}>
             <Show when={(shown()?.phases.length ?? 0) > 0} fallback={<SheetEmpty>{workflowModelSettingsEmptyText(shown()!)}</SheetEmpty>}>
-              <div class="sheet-row-detail">Agents start on these models. A running agent that inherits switches on its next request.</div>
+              <div class="sheet-row-detail">{WORKFLOW_MODEL_CONTEXT}</div>
               <Key each={shown()?.phases ?? []} by={(phase) => phase.phaseId}>
-                {(phase) => <>
-                  <div class="sheet-section">{phase().phaseId}</div>
+                {(phase) => <div class="workflow-model-phase">
+                  <Show when={phase().rows.length > 1}><div class="sheet-section">{phase().phaseId}</div></Show>
                   <Key each={phase().rows} by={(row) => row.slot.roleId}>
-                    {(row) => <SheetRow label={row().label} value={modelSeatLabel(row())} detail={row().modelSource === "explicit" ? "Set by you" : "Set by the workflow"}
+                    {(row) => <SheetRow label={workflowModelRowLabel(phase(), row())} value={modelSeatLabel(row())} detail={row().modelSource === "explicit" ? "Set by you" : undefined}
                       rowRef={element => focusRow(row(), element)} disabled={props.host.actions.working(resetKey())} working={props.host.actions.working(recordKey(row()))} onClick={() => openRecord(row())} />}
                   </Key>
-                </>}
+                </div>}
               </Key>
-              <SheetRow label="Reset all model choices…" tone="warn" disabled={!records().some(row => row.modelSource === "explicit")} working={props.host.actions.working(resetKey())} onClick={reset} />
+              <Show when={records().some(row => row.modelSource === "explicit")}>
+                <SheetRow label="Reset all model choices…" tone="warn" working={props.host.actions.working(resetKey())} onClick={reset} />
+              </Show>
             </Show>
           </Show>
         </Show>

@@ -6,12 +6,14 @@ import { getToolDisplay, resolveToolRowPresentation } from "../../../../../../sr
 import { createSignal } from "solid-js"
 import { resolvedTheme, sameColor, spanColor } from "../../../components/composer/frame/prompt-border-fixtures.js"
 import { workflowCard as foldWorkflowCard } from "../../../../../../src/protocol/client/work/workflow/workflow-card.js"
+import { blendToward } from "../../../../../../src/tui/context/theme/color-contrast.js"
 import { displayWidth } from "../../../../../../src/tui/terminal/text.js"
 import type { RowProcessControls } from "../../../../../../src/tui/transcript/output-blocks/stop-affordance.js"
 import { FANOUT, FANOUT_FAILED, timedFanoutOutline, type FanoutFixture } from "../../../../protocol/client/work/workflow/_workflow-card-fixtures.js"
 import { mutationEvidenceFixture } from "../../../../../fixtures/mutation-evidence-fixture.js"
 import { renderToolGroup } from "./_agent-group-render.js"
 
+const pendingChit = blendToward(resolvedTheme.borderSubtle, resolvedTheme.background, 0.5)
 const CWD = "/workspace"
 
 /** A child row as the projectors build it: raw machine name, resolver-owned
@@ -250,7 +252,7 @@ describe("AgentGroupBlock read runs", () => {
       inspectSpans: (spans) => {
         expect(sameColor(spanColor(spans, "⚙")!, resolvedTheme.accent)).toBe(true)
         expect(sameColor(spanColor(spans, "▰")!, resolvedTheme.success)).toBe(true)
-        expect(sameColor(spanColor(spans, "▱")!, resolvedTheme.borderSubtle)).toBe(true)
+        expect(spans.lines.some(line => line.spans.some(span => span.text.includes("▰") && sameColor(span.fg, pendingChit)))).toBe(true)
         // A phase's name and an agent's name each keep their own colour,
         // which no state uses.
         expect(sameColor(spanColor(spans, "probe")!, resolvedTheme.phaseName)).toBe(true)
@@ -267,11 +269,11 @@ describe("AgentGroupBlock read runs", () => {
       },
     })
     expect(boxWidth(frame)).toBe(Math.min(width - 2, 100))
-    if (width === 100) expect(frame).toMatch(/○ gates ▱▱ +0\/2 · lint · typecheck/)
+    if (width === 100) expect(frame).toMatch(/○ gates ▸ ▰▰ +lint · typecheck +0\/2/)
     expect(frame).toContain("⚙ Fanout Ui")
     expect(frame).not.toContain("tokens")
-    expect(frame).toMatch(/● probe +▰▰▰ .* 2\/3 /)
-    expect(frame).toMatch(/● check +▰▰▱ .* 0\/3 /)
+    expect(frame).toMatch(/● probe ▾ +▰▰▰ .* 2\/3 /)
+    expect(frame).toMatch(/● check ▾ +▰▰▰ .* 0\/3 /)
     expect(frame).toMatch(/├ ● api/)
     expect(frame).toMatch(/└ ○ api +waiting for its probe/)
     expect(frame).toContain(width === 100 ? "3/11 done · 3 running" : "3/11 · 3 running")
@@ -289,7 +291,7 @@ describe("AgentGroupBlock read runs", () => {
     // The state and the time never drop: the label gives up its width first.
     expect(frame).toContain("Interrupted · 9m 31s")
     expect(frame).toContain(width === 100 ? "10/24 done · 11 interrupted" : "10/24 · 11 interrupted")
-    expect(frame).toMatch(/‖ review +▰+ .* 3\/14 /)
+    expect(frame).toMatch(/‖ review ▾ +▰+ .* 3\/14 /)
     expect(frame).toMatch(/├ ‖ config\.ts +interrupted/)
     expect(frame).toMatch(/└ \+8 more · 3 done · 5 interrupted/)
   })
@@ -367,8 +369,8 @@ describe("AgentGroupBlock read runs", () => {
     // The state and the time never drop: the label gives up its width first.
     expect(frame).toContain("Interrupted · 9m 31s")
     // A label that does not fit drops whole parts, the interrupted units first, and never cuts a word.
-    expect(frame).toMatch(width === 40 ? /▱ {2}10\/24 · 11 interrupted *$/m : /▱ {2}10\/24 *$/m)
-    expect(frame).toContain("✓ 3 done › ‖ review › 2 more")
+    expect(frame).toMatch(width === 40 ? /▰ {2}10\/24 · 11 interrupted *$/m : /▰ {2}10\/24 *$/m)
+    expect(frame).toContain("✓ 3 done › ‖ review ▾ › 2 more")
     expect(frame).toMatch(/^ {2}▰{6} 3\/14 · 11 interr/m)
     expect(frame).toMatch(/^ {2}├ ‖ config\.ts *$/m)
   })
@@ -378,15 +380,16 @@ describe("AgentGroupBlock read runs", () => {
       width: 60,
       inspectSpans: (spans) => {
         expect(sameColor(spanColor(spans, "Failed")!, resolvedTheme.error)).toBe(true)
-        expect(sameColor(spanColor(spans, "Collected 13 results")!, resolvedTheme.error)).toBe(true)
+        expect(sameColor(spanColor(spans, "13 results")!, resolvedTheme.textMuted)).toBe(true)
+        expect(spanColor(spans, ", 1 failed")?.equals(resolvedTheme.error)).toBe(true)
         expect(sameColor(spanColor(spans, "✗")!, resolvedTheme.error)).toBe(true)
-        expect(sameColor(spanColor(spans, "Collected 3 results")!, resolvedTheme.textMuted)).toBe(true)
+        expect(sameColor(spanColor(spans, "3 results")!, resolvedTheme.textMuted)).toBe(true)
       },
     })
     expect(frame).toMatch(/✓ scout +The wait command exited 0.* 3m 4s │/)
     // A settled phase with a failed agent keeps that agent's line.
     expect(frame).toMatch(/└ ✗ db\.ts +the step ended without a/)
-    expect(frame).toMatch(/– gates +0\/2 · skipped/)
+    expect(frame).toMatch(/– gates ▸ ▰▰ +skipped +0\/2/)
     expect(frame).toMatch(/23\/24( done)? · 1 failed/)
     expect(frame).not.toContain("Workflow failed")
   })
@@ -399,24 +402,24 @@ describe("AgentGroupBlock read runs", () => {
       width,
       inspectSpans: (spans) => {
         expect(sameColor(spanColor(spans, "✗")!, resolvedTheme.error)).toBe(true)
-        expect(sameColor(spanColor(spans, "▱")!, resolvedTheme.borderSubtle)).toBe(true)
+        expect(spans.lines.some(line => line.spans.some(span => span.text.includes("▰") && sameColor(span.fg, pendingChit)))).toBe(true)
       },
     })
     const rows = frame.split("\n")
     const box = rows.filter((line) => line.includes("│") || line.includes("╭") || line.includes("╰"))
     expect(boxWidth(frame)).toBe(Math.min(width - 2, 100))
     expect(box).toHaveLength(16)
-    chits.review = /● review +([▰▱]+)/.exec(frame)?.[1] ?? ""
-    chits.bar = /│ ([▰▱]+) {2}9\/24/.exec(frame)?.[1] ?? ""
+    chits.review = /● review ▾ +(▰+)/.exec(frame)?.[1] ?? ""
+    chits.bar = /│ (▰+) {2}9\/24/.exec(frame)?.[1] ?? ""
     // 12 phase slots and 30 bar slots in a box of 80 columns or more, 8 and 20 below.
     expect(chits.review).toBe(width === 100 ? "▰".repeat(12) : "▰".repeat(8))
-    expect(chits.bar).toBe(width === 100 ? `${"▰".repeat(21)}▱▱▱` : `${"▰".repeat(18)}▱▱`)
+    expect(chits.bar).toBe(width === 100 ? `${"▰".repeat(21)}▰▰▰` : `${"▰".repeat(18)}▰▰`)
     expect(frame).toMatch(/├ ✗ db\.ts +Type check failed: db\.t/)
     expect(frame).toMatch(/├ ● cache\.ts/)
     expect(frame).toMatch(/└ \+8 more · 2 done · 6 running/)
     expect(rows.filter((line) => /[├└]/.test(line))).toHaveLength(7)
-    // A settled phase keeps its chits after its id, then its count and result.
-    expect(frame).toMatch(/✓ check ▰▰▰ +3\/3 · Collected 3 results/)
+    expect(frame).toMatch(/✓ check ▸ ▰▰▰ +3 results +4m 26s/)
+    expect(frame).toMatch(/✓ probe ▸ ▰▰▰ +3\/3/)
     expect(frame).toContain(width === 100 ? "9/24 done · 11 running · 1 failed" : "9/24 · 11 running · 1 failed")
   })
 
@@ -426,8 +429,8 @@ describe("AgentGroupBlock read runs", () => {
     const rows = frame.split("\n").map((line) => line.trimEnd())
     // A bar too narrow for every word drops the running units, which its
     // chits colour, before it would cut a word.
-    expect(rows[1]).toBe(`  ${"▰".repeat(11)}▱  9/24 · 1 failed`)
-    expect(rows[2]).toBe("  ✓ 3 done › ● review › 2 more")
+    expect(rows[1]).toBe(`  ${"▰".repeat(11)}▰  9/24 · 1 failed`)
+    expect(rows[2]).toBe("  ✓ 3 done › ● review ▾ › 2 more")
     expect(rows[3]).toMatch(/^ {2}▰{6} 2\/14 · 11 running · /)
     expect(rows[4]).toMatch(/^ {2}├ ✗ db\.ts +40s$/)
     expect(rows[10]).toBe("  └ +8 more · 2 done · 6 running")

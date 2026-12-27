@@ -41,3 +41,11 @@ export function questionRecordState(block: { readonly answers?: { readonly [ques
   if (text !== undefined) return { kind: "answered", text }
   return block.answers !== undefined || block.cancelled === true ? { kind: "cancelled" } : { kind: "pending" }
 }
+
+/** Only freeform records carry the generated "Other: " prefix. A named
+ *  choice can start with the same words. Keep all of the person's text. */
+export function questionRecordDetail(record: QuestionRecordState, chosen: readonly string[] | undefined) {
+  if (record.kind === "cancelled") return { detail: "Skipped", answered: false }
+  const text = record.kind === "pending" ? "" : chosen?.length ? record.text : record.text.replace(/^Other: /, "")
+  return text.trim() ? { detail: text, answered: true } : { detail: "No answer", answered: false }
+}

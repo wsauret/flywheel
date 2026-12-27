@@ -233,26 +233,27 @@ export function mountWorkflowIdentity(inline = false) {
   return createRoot((disposeRoot) => {
     const root = createElement("root")
     const attempt = { id: "one", sessionId: "worker", definitionId: "agent", briefId: "x", name: "One", status: "running" as const }
-    const [view, setView] = createSignal<LoadedWorkflowView>({ attempts: [attempt], attemptsStatus: "loaded", state: "running", tree: { nodes: [
+    const [view, setView] = createSignal<LoadedWorkflowView>({ attempts: [attempt, ...["leaf", "leaf-2"].map(id => ({ ...attempt, id, sessionId: id, definitionId: "survey", briefId: "survey" }))], attemptsStatus: "loaded", state: "running", tree: { nodes: [
       { id: "one:phase", kind: "phase", form: "single", phaseId: "agent", label: "One", parentId: null, disposition: "running" },
       { id: "one", kind: "agent", definitionId: "agent", label: "One", parentId: "one:phase", disposition: "running", attempts: 1, currentAttemptId: "one" },
-      { id: "map:phase:1", kind: "phase", form: "list", phaseId: "survey", label: "Survey", parentId: null, disposition: "running", list: { id: "map", expanded: true }, join: { reducer: "collect@1", state: "pending", slots: 1, completed: 0, failed: 0, pending: 1, missing: 0 } },
-      { id: "leaf", kind: "agent", definitionId: "survey", label: "Survey", parentId: "map:phase:1", disposition: "running", attempts: 0, item: { nodeId: "branch", key: "target", label: "Target", ordinal: 1, text: "target" } },
-      { id: "leaf-2", kind: "agent", definitionId: "survey", label: "Survey", parentId: "map:phase:1", disposition: "running", attempts: 0, item: { nodeId: "branch-2", key: "other", label: "Other", ordinal: 2, text: "other" } },
+      { id: "map:phase:1", kind: "phase", form: "list", phaseId: "survey", label: "Survey", parentId: null, disposition: "running", list: { id: "map", expanded: true }, join: { reducer: "collect@1", state: "pending", slots: 2, completed: 0, failed: 0, pending: 2, missing: 0 } },
+      { id: "leaf", currentAttemptId: "leaf", kind: "agent", definitionId: "survey", label: "Survey", parentId: "map:phase:1", disposition: "running", attempts: 1, item: { nodeId: "branch", key: "target", label: "Target", ordinal: 1, text: "target" } },
+      { id: "leaf-2", currentAttemptId: "leaf-2", kind: "agent", definitionId: "survey", label: "Survey", parentId: "map:phase:1", disposition: "running", attempts: 1, item: { nodeId: "branch-2", key: "other", label: "Other", ordinal: 2, text: "other" } },
     ], currentAgentNodeId: "one" } })
     const outline = () => workflowOutline(view())
     let reading: RoleAssignmentView = { assignments: { chat: { model: "wrong-chat", effort: "low" } }, serving: { slot: { kind: "role", roleId: "brief.x.at.agent" }, selection: { model: "worker-model", effort: "high" } } }
     const roleListeners = new Set<(view: RoleAssignmentView | undefined) => void>()
+    const [mixed, setMixed] = createSignal(false)
     const actions: unknown[] = []
     insert(root, createComponent(WorkflowCard, {
       get card() { return workflowCard(outline(), { settled: false, size: inline ? "inline" : "full" }) },
       status: "active",
-      live: [],
+      get live() { return ["leaf", "leaf-2"].map(id => ({ attemptId: id, sessionId: id, duration: 0, revision: 1, ...(id === "leaf" || !mixed() ? { environmentLabel: "cloud" } : {}) })) },
       now: () => 0,
       get sessions() { return new Map(outline().phases.flatMap(phase => phase.agents.flatMap(agent => agent.sessionId === undefined ? [] : [[agent.agentNodeId, agent.sessionId] as const]))) },
       roles: {
         get: () => reading,
-        subscribe: (_id, listener) => { roleListeners.add(listener); listener(reading); return () => { roleListeners.delete(listener) } },
+        subscribe: (id, listener) => { if (id !== "leaf-2") roleListeners.add(listener); listener(reading); return () => { roleListeners.delete(listener) } },
       },
       get full() { return inline ? undefined : { outline: outline(), selected: () => undefined, onSelect() {} } },
       onAction(action) { actions.push(action) },
@@ -262,8 +263,9 @@ export function mountWorkflowIdentity(inline = false) {
       dispose: disposeRoot,
       text: () => textContent(root),
       modelNodes: () => nodes(root).filter(node => node.properties.class === "workflow-card-model"),
+      mixPlacement: () => setMixed(true),
       changeModel: () => {
-        reading = { ...reading, serving: { ...reading.serving!, selection: { model: "edited-model", effort: "medium" } } }
+        reading = { ...reading, serving: { ...reading.serving!, selection: { model: "worker-model", effort: "medium" } } }
         for (const listener of roleListeners) listener(reading)
       },
       actions: () => actions,

@@ -153,7 +153,9 @@ export function QuestionPanel(props: {
 
   const questions = () => props.block().questions
   const answerFor = (entry: FrontendQuestionEntry) => resolveQuestionAnswer(entry, chosen()[entry.question], freeform()[entry.question])
-  const complete = () => questions().every((entry) => answerFor(entry) !== undefined)
+  const answered = createMemo(() => questions().filter(entry => answerFor(entry) !== undefined).length)
+  const complete = () => answered() === questions().length
+  const progress = () => `${answered()} of ${questions().length} answered`
 
   const submit = () => {
     if (held() || !complete()) return
@@ -237,7 +239,7 @@ export function QuestionPanel(props: {
    *  pick and draft; a person reads the transcript above, then taps to return.
    *  Skip is the only way to dismiss a question. With several questions, the
    *  strip counts them and names each one, so none waits unseen. */
-  const collapsedHeader = () => questions().length > 1 ? `${questions().length} questions` : questions()[0]?.header ?? "Ask User"
+  const collapsedHeader = () => questions().length > 1 ? progress() : questions()[0]?.header ?? "Ask User"
   const collapsedText = () => questions().length > 1
     ? questions().map((entry) => entry.header ?? entry.question).join(" · ")
     : questions()[0]?.question
@@ -258,19 +260,17 @@ export function QuestionPanel(props: {
         <Key each={questions()} by="question">
           {(question, index) => (
             <>
-              <Show when={index() > 0}><div class="panel-divider" /></Show>
               <div class="question-head">
-                <span class="panel-section">
-                  {question().header ?? "Ask User"}
-                  <Show when={question().multiSelect}> · pick any that apply</Show>
-                </span>
+                <div class="question-text">
+                  {question().question}
+                  <Show when={question().multiSelect}><span class="question-multiple">Pick any that apply</span></Show>
+                </div>
                 <Show when={index() === 0}>
                   <button data-input-focus={JSON.stringify([props.sessionId(), props.block().toolUseId, "minimize"])} class="ghost" aria-expanded="true" title="Minimize the question and keep your answer" aria-label="Minimize question" onClick={() => setCollapsed(true)}>
                     <Icon path={ICONS.chevronDown} />
                   </button>
                 </Show>
               </div>
-              <div class="question-text">{question().question}</div>
               <Show when={question().image}>
                 {(image) => <QuestionImage sessionId={props.sessionId()} toolUseId={props.block().toolUseId} question={index()} image={image()} label={question().header ?? question().question} />}
               </Show>
@@ -336,7 +336,7 @@ export function QuestionPanel(props: {
                               <QuestionMark multiSelect={question().multiSelect} picked={isOtherPicked(question().question)} />
                               <span class="question-choice-body">
                                 <span class="question-choice-title">{entry().label}</span>
-                                <span class="question-choice-description">{entry().placeholder ?? "Answer in your own words"}</span>
+                                <Show when={entry().placeholder}><span class="question-choice-description">{entry().placeholder}</span></Show>
                               </span>
                             </button>
                             <Show when={isOtherOpen(question().question)}>
@@ -366,6 +366,7 @@ export function QuestionPanel(props: {
         </div>
       </div>
       <div class="panel-actions" style={{ display: collapsed() ? "none" : undefined }}>
+        <Show when={questions().length > 1}><span class="question-progress" aria-live="polite">{progress()}</span></Show>
         <button data-input-focus={JSON.stringify([props.sessionId(), props.block().toolUseId, "skip"])} class="ghost-text" title={heldTitle() ?? "Continue without answering"} aria-disabled={held() ? "true" : undefined} aria-busy={skipping() || undefined} onClick={skip}>Skip</button>
         <button data-input-focus={JSON.stringify([props.sessionId(), props.block().toolUseId, "answer"])} class="primary" disabled={!complete()} aria-disabled={held() ? "true" : undefined} title={heldTitle()} aria-busy={answering() || undefined} onClick={submit}>{answering() ? "Answering…" : "Answer"}</button>
       </div>

@@ -1,4 +1,6 @@
 import { describe, expect, test } from "bun:test"
+import { workflowCard } from "../../../../../../src/protocol/client/work/workflow/workflow-card.js"
+import { workflowOutline } from "../../../../../../src/protocol/client/work/workflow/workflow-outline.js"
 import { coveragePart, workflowProgress, workflowProgressCount, workflowSummaryText } from "../../../../../../src/protocol/client/work/workflow/workflow-progress"
 import { attemptOf, stage } from "../../../../workflows/vm/_map-fixtures.js"
 import { phaseBindings, phaseControl, stepLoopControl, stepLoopBindings, drive, eachBindings, eachControl, frontendView, items, mapBindings, mapControl, mapOutcome, startNext, surveyBindings, surveyControl, wideBindings, wideControl } from "../../../../workflows/vm/_tree-fixtures.js"
@@ -14,6 +16,8 @@ describe("workflow progress", () => {
   test("names the repeat's final round and reason for stopping", () => {
     for (const [outcome, iteration, words] of [["dry", 1, "dry"], ["bound", 5, "max 5 rounds"], ["stuck", 2, "stuck"]] as const) {
       const view = frontendView(drive(stepLoopControl(outcome === "stuck"), () => ({ handoff: { summary: "Result", findings: outcome === "dry" ? [] : ["the same defect"] } })), stepLoopBindings)
+      const stopped = workflowCard(workflowOutline(view), { settled: true, size: "full" }).phases.filter(phase => phase.detail?.text.includes("stopped:"))
+      expect(stopped.map(phase => phase.detail?.text)).toEqual([`Result · stopped: ${outcome === "dry" ? "nothing left" : outcome === "stuck" ? "no progress" : "limit of 5 rounds"}`])
       expect(view.tree.nodes.find((node) => node.kind === "repeat")?.label).toBe("Investigate → Fix")
       expect(workflowSummaryText(workflowProgress(view))).toEndWith(`round ${iteration} of at most 5 · ${words}`)
     }

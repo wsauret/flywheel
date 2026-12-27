@@ -12,11 +12,19 @@ import type { RuntimeAuthView } from "../../../auth/auth-status-protocol-types.j
 import type { RuntimeClient } from "../../../runtime/app-service-types.js"
 import type { WorkflowTree } from "../../../session/workflow-view-protocol-types.js"
 
+/** How a run-wide choice affects sessions that have already started. */
+export const WORKFLOW_MODEL_CONTEXT = "A change also reaches running agents on their next request, except those with a model of their own."
+
 /** One phase of the settings: its declared records in run order. Each row's
  *  `label` is the record id. */
 interface WorkflowModelSettingsPhase {
   readonly phaseId: string
   readonly rows: readonly ModelAssignmentRow[]
+}
+
+/** A simple phase shares its row with its record. Keep both names when they differ. */
+export function workflowModelRowLabel(phase: WorkflowModelSettingsPhase, row: ModelAssignmentRow): string {
+  return phase.rows.length === 1 && phase.phaseId !== row.label ? `${phase.phaseId} · ${row.label}` : row.label
 }
 
 export interface WorkflowModelSettings {

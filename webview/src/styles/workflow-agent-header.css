@@ -37,8 +37,7 @@
 .workflow-agent-names { display: flex; align-items: center; gap: var(--fw-s2); flex: 0 1 auto; min-width: 0; }
 .workflow-agent-workflow-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; color: var(--fw-fg); }
 /* The progress keeps its count whole: on a line too narrow for all of it,
-   it gives up the word `workflow`, then the chits, and only then wraps the
-   count at a part. */
+   it gives up the chits and only then wraps the count at a part. */
 .workflow-agent-progress { display: flex; align-items: center; flex: 0 1 auto; margin-left: auto; min-width: 0; max-width: 100%; }
 /* The parts that a narrow line drops, laid out from the count leftward
    after an empty anchor: a part that has no room wraps to a second row,
@@ -57,8 +56,6 @@
 }
 .workflow-agent-drops > * { min-height: 1lh; }
 .workflow-agent-drops-anchor { width: 0; }
-/* The word that marks the progress as the whole workflow's. */
-.workflow-agent-word { color: var(--fw-fg-muted); white-space: nowrap; }
 /* The count takes its whole width before the dropped parts take any, and
    wraps at a part only on a line narrower than itself. */
 .workflow-agent-count { flex: 0 0 auto; max-width: 100%; font-variant-numeric: tabular-nums; }
@@ -84,7 +81,7 @@
 .workflow-agent-back:active { background: var(--fw-press); }
 .workflow-agent-back:focus-visible { outline: 1px solid var(--fw-focus); }
 /* The agent line: the agent's phase, its own name, and how it runs, then
-   its state, time, and operations, and its controls at the right. A phase
+   its state and time, and its controls at the right. A phase
    name and an agent name read in their own colours on every workflow
    surface, apart from the colours of the states. The line's width never
    depends on its parts, so the parts it drops to fit one row never change
@@ -116,7 +113,11 @@
 .workflow-agent-part.agent-done { color: var(--fw-success); }
 .workflow-agent-part.agent-failed { color: var(--fw-error); }
 .workflow-agent-controls { display: flex; flex-wrap: wrap; max-width: 100%; justify-content: flex-end; align-items: center; gap: var(--fw-s2); margin-left: auto; }
+.workflow-agent-compact { display: none; }
 @container pane (max-width: 40rem) {
+  .workflow-agent-compact:not(:empty) { display: inline; }
+  .workflow-agent-position { color: var(--fw-fg-muted); font-size: var(--fw-text-sm); font-variant-numeric: tabular-nums; }
+  .workflow-agent-next[aria-keyshortcuts] { min-width: 44px; font-size: var(--fw-text-lg); }
   .workflow-agent-line { flex-basis: 100%; }
 }
 /* Navigation within the run. */

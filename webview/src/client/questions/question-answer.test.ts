@@ -16,16 +16,22 @@ const block = (answers: FrontendQuestionBlock["answers"], cancelled?: boolean): 
 })
 
 describe("question record rows", () => {
-  test("an answered question uses its header and a skipped one keeps its question as the title", () => {
+  test("the title shows the actual question, even with a header", () => {
     assert.deepEqual(questionRecordRows(block({ "Which approach?": "A" })), [
-      { id: "tu1#q0", question: 0, title: "Approach", detail: "A", status: "completed", images: [] },
-      { id: "tu1#q1", question: 1, title: "Keep the tests?", detail: "Cancelled", status: "error", images: [] },
+      { id: "tu1#q0", question: 0, title: "Which approach?", detail: "A", answered: true, status: "completed", images: [] },
+      { id: "tu1#q1", question: 1, title: "Keep the tests?", detail: "Skipped", answered: false, status: "completed", images: [] },
     ])
   })
 
-  test("marks an unanswered question in a cancelled block as an error row", () => {
+  test("hides the generated Other prefix but preserves it in a selected label", () => {
+    const answers = { "Which approach?": "Other: named", "Keep the tests?": "Other: Other: typed" }
+    const rows = questionRecordRows({ ...block(answers), chosen: { "Which approach?": ["a"] } })
+    assert.deepEqual(rows.map(row => row.detail), ["Other: named", "Other: typed"])
+  })
+
+  test("shows skipped questions without a tool error", () => {
     const rows = questionRecordRows(block(undefined, true))
-    assert.deepEqual(rows.map((row) => [row.detail, row.status]), [["Cancelled", "error"], ["Cancelled", "error"]])
+    assert.deepEqual(rows.map((row) => [row.detail, row.status]), [["Skipped", "completed"], ["Skipped", "completed"]])
   })
 
   test("an answered row carries the images of the picked choices in pick order, and none for choices without one", () => {

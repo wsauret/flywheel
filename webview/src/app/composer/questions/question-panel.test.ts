@@ -42,6 +42,7 @@ const COLOR_AND_FRUIT: FrontendQuestionBlock["questions"] = [
 test("opening Other keeps the pick until the person types there", async () => {
   const mounted = fixture.mountQuestionPanel([COLOR_AND_FRUIT[0]!])
   try {
+    assert.ok(!mounted.text().includes("Answer in your own words"))
     mounted.pick("Red")
     mounted.pick("Other")
     await mounted.settle()
@@ -93,6 +94,7 @@ test("a multi-select question opens with its recommended choices picked", () => 
     choices: [{ kind: "option", choiceId: "none", label: "None" }, { kind: "option", choiceId: "objective", label: "Objective", recommended: true }, { kind: "freeform", label: "Other" }],
   }])
   try {
+    assert.ok(mounted.text().startsWith("Which sections do you want to review?"))
     assert.equal(mounted.checked("None"), false)
     assert.equal(mounted.checked("Objective"), true)
   } finally {
@@ -121,8 +123,11 @@ test("a text entry is a field that wraps and grows with what is typed", async ()
 test("a minimized panel of several questions counts them, and a notification tap expands it again", async () => {
   const mounted = fixture.mountQuestionPanel(COLOR_AND_FRUIT)
   try {
+    assert.ok(mounted.text().includes("0 of 2 answered"))
+    mounted.pick("Red")
+    assert.ok(mounted.text().includes("1 of 2 answered"))
     mounted.minimize()
-    assert.equal(mounted.collapsedStrip(), "2 questionsColor · Fruit")
+    assert.equal(mounted.collapsedStrip(), "1 of 2 answeredColor · Fruit")
     mounted.attend()
     await mounted.settle()
     assert.equal(mounted.collapsedStrip(), undefined)

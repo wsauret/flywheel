@@ -48,7 +48,7 @@ async function renderCard(view: LoadedWorkflowView, row: { readonly admittedActi
   await render.flush()
   await render.flush()
   const key = async (name: string) => { input.onKey({ name }); await render.flush() }
-  const selected = () => render.captureCharFrame().split("\n").find((line) => line.includes("▸ ")) ?? ""
+  const selected = () => render.captureCharFrame().split("\n").find((line) => line.includes("> ")) ?? ""
   return { render, events, dispatched, key, selected, setView, frame: () => render.captureCharFrame() }
 }
 
@@ -73,7 +73,7 @@ describe("workflow full-size card", () => {
     expect(frame()).toContain("shared-model high")
   })
 
-  it("keeps each agent's model on its own line, so the last agent of a phase to start moves no column", async () => {
+  it("shows a model once on the phase only when every reading agrees", async () => {
     const loaded = frontendView(drive(wideControl(8), () => ({ handoff: { summary: "Finished the probe" } })), wideBindings)
     // Every agent but the first of the phase holds a session.
     const view = (all: boolean) => ({ ...loaded, attempts: loaded.attempts.map((attempt, index) => all || index > 0 ? { ...attempt, sessionId: `session-${attempt.id}` } : attempt) })
@@ -81,15 +81,16 @@ describe("workflow full-size card", () => {
     const { render, frame, key, setView } = await renderCard(view(false), {}, { roleView: () => serving }, 200)
     await key("home")
     await key("right")
-    const agentLines = () => frame().split("\n").filter((line) => /[├└] ✓ t\d/.test(line))
+    const agentLines = () => frame().split("\n").filter((line) => /[├└] ✓ Target \d/.test(line))
     const columns = () => agentLines().map((line) => line.indexOf("Finished the probe"))
     const before = columns()
     expect(before).toHaveLength(8)
     expect(agentLines().filter((line) => line.includes("same-model high"))).toHaveLength(7)
     setView(view(true))
     await render.flush()
-    expect(columns()).toEqual(before)
-    expect(agentLines().every((line) => line.includes("same-model high"))).toBe(true)
+    expect(new Set(columns()).size).toBe(1)
+    expect(agentLines().every((line) => !line.includes("same-model high"))).toBe(true)
+    expect(frame()).toMatch(/implement .*same-model high/)
   })
 
   it("does not name a model for a row that has no session", async () => {
@@ -104,27 +105,31 @@ describe("workflow full-size card", () => {
     const intervals = spyOn(globalThis, "setInterval")
     try {
       const view = frontendView(startNext(wideControl(40)), wideBindings)
-      const { render, frame, key, setView } = await renderCard(view, { streamingStartedAt: start })
+      let reads = 0
+      const { render, frame, key, setView } = await renderCard(view, { streamingStartedAt: start }, { models: { pendingLabel: () => { reads++; return undefined } } })
       const tick = intervals.mock.calls.find(([, delay]) => delay === 1000)?.[0]
       if (typeof tick !== "function") throw new TypeError("TickPool did not subscribe")
       for (let index = 0; index < 12; index++) { await render.mockMouse.scroll(10, 15, "down"); await render.flush() }
-      const visible = () => frame().split("\n").flatMap((text, y) => /[├└] [○●] t\d/.test(text) ? [{ key: text.match(/t\d+/)?.[0], y }] : [])[0]
+      const visible = () => frame().split("\n").flatMap((text, y) => /[├└] [○●] Target \d/.test(text) ? [{ key: text.match(/Target \d+/)?.[0], y }] : [])[0]
       const anchor = visible()
       expect(anchor).toBeDefined()
-      expect(frame()).not.toContain("▸ ● implement")
+      expect(frame()).not.toContain("> ● implement")
       setView({ ...view, attempts: view.attempts.map((attempt) => ({ ...attempt })) })
       await render.flush()
       expect(visible()).toEqual(anchor)
       setView({ ...view, attempts: view.attempts.map((attempt) => ({ ...attempt, toolUses: (attempt.toolUses ?? 0) + 1 })) })
       await render.flush()
       expect(visible()).toEqual(anchor)
+      expect(reads).toBeGreaterThan(0)
+      reads = 0
       clock.mockReturnValue(start + 1000)
       tick()
       await render.flush()
+      expect(reads).toBe(0)
       expect(frame()).toContain("1m 21s")
       expect(visible()).toEqual(anchor)
       await key("home")
-      expect(frame()).toContain("▸ ● implement")
+      expect(frame()).toContain("> ● implement")
     } finally { clock.mockRestore(); intervals.mockRestore() }
   })
   it("advances the header's time only on a tick, so an interrupt stops it at the cut and not when the stored detail arrives", async () => {
@@ -173,8 +178,9 @@ describe("workflow full-size card", () => {
       return "chosen-model low"
     } } })
     expect(asked).toContain("child")
-    expect(frame()).toMatch(/└ ○ c\s+chosen-model low/)
-    while (!/▸ +└ ○ c/.test(selected())) await key("down")
+    expect(frame()).toMatch(/└ ○ Item c\s+chosen-model low/)
+    for (let i = 0; i < 3; i++) await key("down")
+    expect(selected()).toMatch(/> +└ ○ Item c/)
     await key("return")
     expect(events.at(-1)).toBe(`models:${waiting.id}`)
   })
@@ -188,8 +194,8 @@ describe("workflow full-size card", () => {
     // A phase's name and an agent's name read in the colours they have on the inline card and in the agent view.
     const span = (text: string) => render.captureSpans().lines.flatMap((line) => line.spans).find((candidate) => candidate.text === text)
     expect(sameColor(span("implement")!.fg, resolvedTheme.phaseName)).toBe(true)
-    expect(sameColor(span("c")!.fg, resolvedTheme.agentName)).toBe(true)
-    expect(frame()).toMatch(/✓ plan[\s\S]*implement[\s\S]*├ ✗ a[\s\S]*├ ● b[\s\S]*└ ○ c[\s\S]*review[\s\S]*tail/)
+    expect(sameColor(span("Item c")!.fg, resolvedTheme.agentName)).toBe(true)
+    expect(frame()).toMatch(/✓ plan[\s\S]*implement[\s\S]*├ ✗ Item a[\s\S]*├ ● Item b[\s\S]*└ ○ Item c[\s\S]*review[\s\S]*tail/)
     expect(frame()).toMatch(/done · 1 running · 1 failed/)
     expect(frame()).toContain("↑↓ select · enter open · m models · → expand · ← fold · esc back")
     const rows = frame().split("\n")
@@ -203,9 +209,9 @@ describe("workflow full-size card", () => {
   it("moves the selection with Up and Down, opens an agent with Enter, folds and expands a phase, and goes back to the chat", async () => {
     const { key, selected, events } = await renderCard(mapRun())
     // The selection starts on the phase that runs.
-    expect(selected()).toMatch(/▸ ● implement/)
+    expect(selected()).toMatch(/> ● implement/)
     await key("down")
-    expect(selected()).toMatch(/▸ +├ ✗ a/)
+    expect(selected()).toMatch(/> +├ ✗ Item a/)
     // A settled agent opens pinned.
     await key("return")
     await key("down")
@@ -214,13 +220,13 @@ describe("workflow full-size card", () => {
     expect(events).toEqual([{ agentNodeId: stage(1, 1), follow: false }, { agentNodeId: stage(2, 1), follow: true }])
     // Left moves from an agent to its phase, then folds it, then goes back.
     await key("left")
-    expect(selected()).toMatch(/▸ ● implement/)
+    expect(selected()).toMatch(/> ● implement/)
     await key("left")
-    expect(selected()).toMatch(/▸ ● implement ▸/)
+    expect(selected()).toMatch(/> ● implement ▸/)
     await key("right")
-    expect(selected()).toMatch(/▸ ● implement ▾/)
+    expect(selected()).toMatch(/> ● implement ▾/)
     await key("up")
-    expect(selected()).toMatch(/▸ ✓ plan/)
+    expect(selected()).toMatch(/> ✓ plan/)
     // Enter on a phase of one agent opens its agent.
     await key("return")
     expect(events.at(-1)).toEqual({ agentNodeId: "mapped:node:1", follow: false })
@@ -232,8 +238,8 @@ describe("workflow full-size card", () => {
   it("hovers and opens a line only from its text, never from the blank after it", async () => {
     const { render, events, frame } = await renderCard(mapRun())
     const rows = frame().split("\n")
-    const y = rows.findIndex((line) => line.includes("├ ✗ a  summary is required"))
-    const x = rows[y]!.indexOf("✗ a") + 2
+    const y = rows.findIndex((line) => /├ ✗ Item a +summary is required/.test(line))
+    const x = rows[y]!.indexOf("✗ Item a") + 2
     const blank = rows[y]!.indexOf("required") + "required".length + 4
     // A hovered line underlines its name.
     const nameAttributes = () => {

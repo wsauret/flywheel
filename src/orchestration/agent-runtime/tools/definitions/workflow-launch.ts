@@ -51,10 +51,6 @@ export interface ModelWorkflowLaunchIntent {
   readonly attachments?: readonly ChatAttachment[]
 }
 
-const APPROVE_CHOICE_ID = "approve"
-const INLINE_CHOICE_ID = "inline"
-const DECISION_HEADER = "Workflow"
-
 /** The file definition that the approval question shows. */
 export interface WorkflowLaunchTarget {
     readonly source: WorkflowLaunchApprovalSource
@@ -69,28 +65,23 @@ export interface WorkflowLaunchTarget {
  *  the same content, or of the saved file, matches the approval. */
 export type ResolveWorkflowLaunchTarget = (source: WorkflowCallSource) => Promise<WorkflowLaunchTarget | WorkflowLaunchRefusal>
 
-/** Approval choices name the file and state what its definition says it does. */
-function launchChoices(target: WorkflowLaunchTarget, approveLabel: string) {
-  return [
-    { kind: "option", choiceId: APPROVE_CHOICE_ID, label: approveLabel, description: `Run the workflow file ${target.source.path}${target.description ? `: ${target.description}` : "."}` },
-    { kind: "option", choiceId: INLINE_CHOICE_ID, label: "Do the work inline", description: "Do not start the workflow file, and do the work in this session." },
-  ] as const
-}
-
 /** Compose the one question a model-originated launch is decided by. The user
  *  reads the workflow name and answers with Flywheel's own choices; the launch
  *  intent itself is already legible in the conversation that proposed it. */
 export function workflowLaunchDecision(target: WorkflowLaunchTarget) {
-  const approve = { choiceId: APPROVE_CHOICE_ID, label: `Start the ${target.name} workflow` }
-  const choices = launchChoices(target, approve.label)
-  const reject = { choiceId: INLINE_CHOICE_ID, label: choices[1].label }
-  const question = `Launch the ${target.name} workflow?`
+  const approve = { choiceId: "approve", label: "Start workflow" }
+  const reject = { choiceId: "inline", label: "Do the work in this session" }
+  const question = `Start the workflow "${target.name}"?`
   return {
     decision: { kind: "workflow_launch", source: target.source, question, approve, reject },
     question: {
       question,
-      header: DECISION_HEADER,
-      choices: [...choices, { kind: "freeform", label: "Other" }],
+      header: "Workflow",
+      choices: [
+        { kind: "option" as const, ...approve, description: target.description ? `${target.description} · ${target.source.path}` : target.source.path },
+        { kind: "option" as const, ...reject },
+        { kind: "freeform" as const, label: "Other" },
+      ],
       multiSelect: false,
     },
   }

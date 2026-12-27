@@ -17,7 +17,7 @@ function lineText(line: WorkflowCardLine): string {
   switch (line.kind) {
     case "notice": return `"${line.text}"`
     case "fold": return line.text
-    case "phase": return [`${line.state} ${line.title}`, line.count, line.detail?.text ?? line.agentNames?.join(" · "), line.choice].filter((part) => part !== undefined).join(" | ")
+    case "phase": return [`${line.state} ${line.title}`, line.count, line.detail ? line.detail.text + (line.failure ?? "") : line.agentNames?.join(" · "), line.choice].filter((part) => part !== undefined).join(" | ")
     case "agent": return `  ${line.last ? "└" : "├"} ${line.state} ${line.label}${line.detail === undefined ? "" : ` | ${line.detail.text}`}`
     case "counted": return `  └ ${line.text}`
     case "bar": return `bar ${line.label.map(({ text }) => text).join(" · ")}`
@@ -101,9 +101,9 @@ describe("the workflow card", () => {
     const parallel = workflowCardLines(lanes, { status: "active", live: [{ attemptId: "lanes:1:probe-1", sessionId: "probe-session", operations: 1, duration: 0, revision: 1, activity: call }] })
     expect(parallel.find((line) => line.kind === "agent" && line.agentNodeId === "lanes:1:probe")).toMatchObject({ detail: { kind: "activity", tool: "Searched", text: "workflowSeatPair in src/tui" } })
     const full = workflowCardLines(workflowCard(outline, { settled: false, size: "full" }), { status: "active", outline, live: [] })
-    expect(full.find((line) => line.kind === "phase" && line.title === "probe")).toMatchObject({ count: "2/3", detail: { text: "1 running", tone: "muted" } })
+    expect(full.find((line) => line.kind === "phase" && line.title === "probe")).toMatchObject({ count: "2/3", chits: { running: 1 } })
     const inlineWithSeats = workflowCardLines(lanes, { status: "active", outline, live: [] })
-    expect(inlineWithSeats.find((line) => line.kind === "phase" && line.title === "probe")).toMatchObject({ count: "2/3", agentNames: ["api", "cli", "web"] })
+    expect(inlineWithSeats.find((line) => line.kind === "phase" && line.title === "probe")).toMatchObject({ count: "2/3", expanded: true })
   })
 
   it("shows what a running agent's environment waits for in place of its last call, on an agent and on a phase of one agent", () => {
@@ -120,33 +120,34 @@ describe("the workflow card", () => {
   it("marks an agent whose tools run elsewhere with one word while it runs, on an agent and on a phase of one agent", () => {
     const elsewhere: WorkflowAgentLive = { attemptId: "lanes:1:probe-1", sessionId: "probe-session", duration: 0, revision: 1, activity: { name: "Read", detail: "parser.ts" }, environmentLabel: "cloud" }
     const agent = (status: Status, live = elsewhere) => workflowCardLines(fanout(FANOUT.lanes), { status, live: [live] }).find((line) => line.kind === "agent" && line.agentNodeId === "lanes:1:probe")
-    expect(agent("active")).toMatchObject({ detail: { kind: "activity", tool: "Read", text: "parser.ts", environment: "cloud" } })
-    expect(agent("interrupted")).not.toHaveProperty("detail.environment")
+    expect(agent("active")).not.toHaveProperty("environment")
+    expect(workflowCardLines(fanout(FANOUT.lanes), { status: "active", live: [elsewhere] }).find(line => line.kind === "phase" && line.title === "probe")).toMatchObject({ environment: "cloud" })
+    expect(agent("interrupted")).not.toHaveProperty("environment")
     const { environmentLabel: _label, ...atHome } = elsewhere
-    expect(agent("active", atHome)).not.toHaveProperty("detail.environment")
+    expect(agent("active", atHome)).not.toHaveProperty("environment")
     const single = workflowCardLines(fanout(FANOUT.scout), { status: "active", live: [{ ...elsewhere, attemptId: "scout-1" }] }).find((line) => line.kind === "phase")
     expect(single).toMatchObject({ environment: "cloud", activity: { name: "Read", detail: "parser.ts" } })
   })
 
-  it("keeps the full-size parallel phase's settled count instead of its join", () => {
+  it("shows settled join results beside the count at both sizes", () => {
     const outline = workflowOutline(fanoutView(FANOUT_COMPLETED))
-    const phases = outline.phases.map((phase) => phase.phaseId === "gates" ? { ...phase, join: { text: "Collected 2 results", tone: "muted" as const } } : phase)
+    const phases = outline.phases.map((phase) => phase.phaseId === "gates" ? { ...phase, join: { text: "2 results", tone: "muted" as const } } : phase)
     const fullOutline = { ...outline, phases }
     const full = workflowCardLines(workflowCard(fullOutline, { settled: true, size: "full" }), { status: "completed", outline: fullOutline, live: [] })
-    expect(full.find((line) => line.kind === "phase" && line.title === "gates")).toMatchObject({ detail: { text: "2/2 done", tone: "muted" } })
+    expect(full.find((line) => line.kind === "phase" && line.title === "gates")).toMatchObject({ count: "2/2", detail: { text: "2 results", tone: "muted" } })
     const inline = workflowCardLines(workflowCard(fullOutline, { settled: true }), { status: "completed", outline: fullOutline, live: [] })
-    expect(inline.find((line) => line.kind === "phase" && line.title === "gates")).toMatchObject({ count: "2/2", detail: { text: "Collected 2 results", tone: "muted" } })
+    expect(inline.find((line) => line.kind === "phase" && line.title === "gates")).toMatchObject({ count: "2/2", detail: { text: "2 results", tone: "muted" } })
   })
 
   it("shows each phase of a stream with its agents as a tree, running ones first, and the agent that waits says what for", () => {
     const outline = fanout({ ...FANOUT.lanes, scout: { ...FANOUT.lanes.scout, summary: "The wait command exited `0` after 3m 4s; `gates/scout` exists" } })
     expect(lines(outline)).toEqual([
       "done scout | The wait command exited 0 after 3m 4s; gates/scout exists",
-      "running probe | 2/3 | api · cli · web",
+      "running probe | 2/3",
       "  ├ running api | Working",
       "  ├ done cli",
       "  └ done web",
-      "running check | 0/3 | api · cli · web",
+      "running check | 0/3",
       "  ├ running cli | Working",
       "  ├ running web | Working",
       "  └ waiting api | waiting for its probe",
@@ -169,7 +170,7 @@ describe("the workflow card", () => {
   it("shows at most six agent lines for a phase, then a counted line of the rest by state", () => {
     const outline = fanout(FANOUT.reviews)
     expect(lines(outline).slice(3, 11)).toEqual([
-      `running review | 3/14 | ${REVIEW_KEYS.join(" · ")}`,
+      `running review | 3/14`,
       ...REVIEW_KEYS.slice(3, 8).map((key) => `  ├ running ${key} | Working`),
       `  ├ running ${REVIEW_KEYS[8]} | Working`,
       "  └ +8 more · 3 done · 5 running",
@@ -182,6 +183,31 @@ describe("the workflow card", () => {
     expect(plan.counts).toEqual({ done: 10, failed: 0, running: 11, parked: 0, total: 24 })
   })
 
+  it("groups models and placement independently across hidden agents, preserving machine waits", () => {
+    const outline = workflowOutline(fanoutView(FANOUT.reviews))
+    const phase = outline.phases[3]!
+    const running = phase.agents.filter(agent => agent.state === "running")
+    const draw = (mixedCloud: boolean, mixedModel: boolean) => {
+      const live = running.map(({ attemptId }, i) => ({
+        attemptId: attemptId!, sessionId: String(i), duration: 0, revision: 1,
+        ...(!mixedCloud || i !== running.length - 1 ? { environmentLabel: "cloud" } : {}),
+        environmentWait: "Starting machine",
+      }))
+      const modelLabel = (id: string) => mixedModel && id === running.at(-1)!.agentNodeId ? "model low" : "model high"
+      const rows = workflowCardLines(workflowCard(outline, { settled: false }), { status: "active", outline, live, modelLabel })
+      return [rows.find(row => row.kind === "phase" && row.key === phase.key), rows.find(row => row.kind === "agent" && row.phaseKey === phase.key)]
+    }
+    const [shared, waiting] = draw(false, false)
+    expect(shared).toMatchObject({ environment: "cloud", model: "model high" })
+    expect(waiting).toMatchObject({ detail: { text: "Starting machine" } })
+    expect(waiting).not.toHaveProperty("environment")
+    expect(waiting).not.toHaveProperty("model")
+    const [mixed, first] = draw(true, false)
+    expect(mixed).not.toHaveProperty("environment")
+    expect(first).toMatchObject({ environment: "cloud" })
+    expect(draw(false, true)[1]).toMatchObject({ model: "model high" })
+  })
+
   it("shows at most ten agent lines in all, taking one from the phase with the most, the later on a tie, and never fewer than two", () => {
     expect(agentLines(card(listsView([30, 30])))).toEqual([5, 5])
     expect(agentLines(card(listsView([30, 30, 30])))).toEqual([4, 3, 3])
@@ -191,13 +217,13 @@ describe("the workflow card", () => {
 
   it("shows the agent a counted line would stand for, so a phase of two agents always shows both", () => {
     expect(agentLines(card(listsView([7])))).toEqual([7])
-    expect(lines(fanout(FANOUT.gates)).slice(4, 7)).toEqual(["running gates | 1/2 | lint · typecheck", "  ├ running typecheck | Working", "  └ done lint"])
+    expect(lines(fanout(FANOUT.gates)).slice(4, 7)).toEqual(["running gates | 1/2", "  ├ running typecheck | Working", "  └ done lint"])
   })
 
   it("parks the agents an interrupt holds, in their lines and in the counted line, and the card's live status wins over the fold", () => {
     const interrupted = fanout(FANOUT.reviews, { cut: "interrupted" })
     const paused = lines(interrupted, "paused")
-    expect(paused.slice(3, 5)).toEqual([`parked review | 3/14 | ${REVIEW_KEYS.join(" · ")}`, `  ├ parked ${REVIEW_KEYS[3]} | interrupted`])
+    expect(paused.slice(3, 5)).toEqual([`parked review | 3/14`, `  ├ parked ${REVIEW_KEYS[3]} | interrupted`])
     expect(paused[10]).toBe("  └ +8 more · 3 done · 5 interrupted")
     expect(bar(interrupted, "paused").label.map(({ text }) => text)).toEqual(["10/24 done", "11 interrupted"])
     // Once the cut settles, every agent it cut still reads parked.
@@ -248,11 +274,12 @@ describe("the workflow card", () => {
 
   it("says what each phase did once the run settled, and keeps a failed agent's line under its phase", () => {
     const failed = fanout(FANOUT_FAILED, { settled: true })
+    expect(workflowCardLines(failed, { status: "error", live: [] }).find(line => line.kind === "phase" && line.title === "review")).toMatchObject({ chits: { done: 13, failed: 1, total: 14 }, expanded: false })
     expect(lines(failed, "error")).toEqual([
       "done scout | The wait command exited 0 after 3m 4s; gates/scout exists",
-      "done probe | 3/3 | api · cli · web",
-      "done check | 3/3 | Collected 3 results",
-      "failed review | 13/14 | Collected 13 results, 1 failed",
+      "done probe | 3/3",
+      "done check | 3/3 | 3 results",
+      "failed review | 13/14 | 13 results, 1 failed",
       "  └ failed db.ts | the step ended without a handoff",
       "skipped gates | 0/2 | skipped",
       "skipped report | skipped",
@@ -260,7 +287,7 @@ describe("the workflow card", () => {
     ])
     // A failed agent is finished but not done, so the bar counts it failed.
     expect(bar(failed, "error").counts).toEqual({ done: 23, failed: 1, running: 0, parked: 0, total: 24 })
-    expect(lines(fanout(FANOUT_COMPLETED, { settled: true }), "completed").slice(4, 6)).toEqual(["done gates | 2/2 | lint · typecheck", "done report | The report gate file exists, so the wait exited 0"])
+    expect(lines(fanout(FANOUT_COMPLETED, { settled: true }), "completed").slice(4, 6)).toEqual(["done gates | 2/2", "done report | The report gate file exists, so the wait exited 0"])
   })
 
   it("reads the work a Stop cut as skipped, and its phase counts the finished agents against the stopped ones", () => {
@@ -284,7 +311,7 @@ describe("the workflow card", () => {
     const expanded = choose([["reviews:phase:1", "expanded"]])
     const completed = lines(fanout(FANOUT_COMPLETED, { settled: true, choices: expanded }), "completed", { choices: expanded })
     expect(completed.slice(3, 11)).toEqual([
-      "done review | 14/14 | Collected 14 results | expanded",
+      "done review | 14/14 | 14 results | expanded",
       ...REVIEW_KEYS.slice(0, 5).map((key) => `  ├ done ${key} | Reviewed ${key}`),
       `  ├ done ${REVIEW_KEYS[5]} | Reviewed ${REVIEW_KEYS[5]}`,
       "  └ +8 more · 8 done",
@@ -324,6 +351,10 @@ describe("the workflow card", () => {
 describe("the workflow card's header", () => {
   it("names only the state and the time", () => {
     const parts = (block: Parameters<typeof workflowCardHeaderParts>[0]) => workflowCardHeaderParts(block, 10_000).map(({ text }) => text)
+    expect(parts({ status: "active", duration: 900 })).toEqual([])
+    expect(parts({ status: "completed", duration: 999 })).toEqual(["Completed"])
+    expect(parts({ status: "completed", duration: 1999 })).toEqual(["Completed", "1s"])
+    expect(workflowCardTime({ state: "running", activeMs: 999 }, 1000)).toBe("")
     expect(parts({ status: "active", duration: 1000, activeStartedAt: 5000 })).toEqual(["6s"])
     expect(parts({ status: "paused", pausedBy: "person", duration: 571_000 })).toEqual(["Interrupted", "9m 31s"])
     expect(parts({ status: "error", duration: 662_000 })).toEqual(["Failed", "11m 2s"])

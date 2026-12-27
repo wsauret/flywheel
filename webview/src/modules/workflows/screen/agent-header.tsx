@@ -3,6 +3,7 @@ import { Key } from "@solid-primitives/keyed"
 import { workflowAgentBand, workflowAgentHeaderDrops, workflowAgentLine, type WorkflowAgentFailure, type WorkflowAgentHeaderDrop, type WorkflowAgentLine, type WorkflowAgentModel } from "../../../../../src/protocol/client/work/workflow/workflow-agent.js"
 import { workflowOutline } from "../../../../../src/protocol/client/work/workflow/workflow-outline.js"
 import { workflowRunName } from "../../../../../src/protocol/client/work/workflow/workflow-card.js"
+import { sessionControls, type ControlRow } from "../../../../../src/protocol/client/work/session-controls.js"
 import { workflowAgentAddress } from "../../../../../src/protocol/client/work/workflow/workflow-addresses.js"
 import type { WebModuleClientHost } from "../../../web-module-client.js"
 import { summaryOf } from "../../../client/session/view-state.js"
@@ -98,7 +99,7 @@ export function AgentHeader(props: {
         <span class="workflow-agent-workflow-name" title={band().name}><span class="workflow-glyph" aria-hidden="true">{`${WORKFLOW_TEXT_GLYPH} `}</span>{band().name}</span>
       </span>
       <Show when={band().progress}>{progress => <span class="workflow-agent-progress" role="progressbar" aria-valuemin={0} aria-valuemax={progress().counts.total} aria-valuenow={progress().counts.done} aria-label="Workflow progress">
-        <span class="workflow-agent-drops"><span class="workflow-agent-drops-anchor" /><WorkflowPlanChits counts={progress().counts} /><span class="workflow-agent-word">{progress().word}</span></span>
+        <span class="workflow-agent-drops"><span class="workflow-agent-drops-anchor" /><WorkflowPlanChits counts={progress().counts} /></span>
         <span class="workflow-agent-parts workflow-agent-count"><Index each={progress().label}>{(part, index) => <HeaderPart sep={index === 0 ? "" : "·"} class={`workflow-card-bar-part tone-${part().tone}`}>{part().text}</HeaderPart>}</Index></span>
       </span>}</Show>
     </div>
@@ -115,8 +116,13 @@ export function AgentHeader(props: {
       </p>
       <span class="workflow-agent-controls">
         <Show when={props.model()}>{model => <>
-          <button class="workflow-agent-next" title="Open the previous agent of the workflow ([)" aria-keyshortcuts="[" onClick={() => props.move(-1)}>Previous agent</button>
-          <button class="workflow-agent-next" title="Open the next agent of the workflow (])" aria-keyshortcuts="]" onClick={() => props.move(1)}>{model().next}</button>
+          <button class="workflow-agent-next" title="Open the previous agent of the workflow ([)" aria-label="Previous agent" aria-keyshortcuts="[" onClick={() => props.move(-1)}>
+            <span class="control-word">Previous agent</span><span class="workflow-agent-compact" aria-hidden="true">‹</span>
+          </button>
+          <span class="workflow-agent-compact workflow-agent-position" aria-hidden="true">{model().position}</span>
+          <button class="workflow-agent-next" title="Open the next agent of the workflow (])" aria-label={model().next} aria-keyshortcuts="]" onClick={() => props.move(1)}>
+            <span class="control-word">{model().next}</span><span class="workflow-agent-compact" aria-hidden="true">›</span>
+          </button>
         </>}</Show>
         <Key each={props.model()?.history} by="sessionId">{(past, index) => <button class="workflow-agent-next" onClick={() => props.history(past().sessionId)}>{`Earlier run ${index() + 1}`}</button>}</Key>
         <Show when={historical()}><button class="workflow-agent-next" onClick={() => props.history(undefined)}>Latest run</button></Show>
@@ -125,12 +131,13 @@ export function AgentHeader(props: {
   </div>
 }
 
-export function agentInput(reading: WorkflowReading, place: WorkflowPlace | undefined, model: WorkflowAgentModel | undefined) {
+/** Hide the prompt as soon as either the session or the workflow stops taking messages. */
+export function agentInput(reading: WorkflowReading, place: WorkflowPlace | undefined, model: WorkflowAgentModel | undefined, row: ControlRow | undefined) {
   if (place?.kind !== "agent") return undefined
   const historical = place.target.historySessionId !== undefined && place.target.historySessionId !== model?.sessionId
   const address = model && reading.view?.attemptsStatus === "loaded" ? workflowAgentAddress(reading.view, model, workflowCut(reading)) : undefined
   return {
-    placeholder: address?.placeholder ?? "This agent is read-only", wordsOnly: true, hidden: historical || address === undefined,
+    placeholder: address?.placeholder ?? "This agent is read-only", wordsOnly: true, hidden: historical || address === undefined || !sessionControls(row).message,
     // A failed agent that runs again continues in its session, so the newest attempt decides.
     finished: (sessionId: string) => reading.view?.attempts.findLast(attempt => attempt.sessionId === sessionId)?.status === "completed",
   }

@@ -370,7 +370,7 @@ The default model picker does not list briefs. A defaults save to a brief is ref
 
 ## PI-MODEL-042: A model change in a workflow reaches only the sessions that inherit it
 
-A person can override any agent's model and effort, including file defaults. The workflow card lists each declaration once with its effective pair, even before it starts. A choice there applies across items, rounds, and retries for that declaration. Running sessions follow workflow changes only while they inherit. An edit in an agent's view changes only its session; choosing inheritance restores the workflow's choice. Resume and recovery keep session choices. A fresh retry or round uses the workflow's current choice.
+A person can override any agent's model and effort, including file defaults. The workflow card lists each declaration once with its effective pair, even before it starts. Simple phases omit duplicate headings. Only personal overrides show Set by you and enable Reset. A choice there applies across items, rounds, and retries for that declaration. Running sessions follow workflow changes only while they inherit. An edit in an agent's view changes only its session; choosing inheritance restores the workflow's choice. Resume and recovery keep session choices. A fresh retry or round uses the workflow's current choice.
 
 ## PI-MODEL-043: Workflow surfaces show each agent's effective model
 

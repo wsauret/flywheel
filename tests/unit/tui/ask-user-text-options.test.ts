@@ -122,6 +122,6 @@ describe("Ask User text-bearing options", () => {
       answers: { "What should change?": "Revise design: Use a smaller API" },
       timestamp: 1,
     }
-    expect(adaptQuestionHistoryRows(block)[0]?.presentation.detail).toBe("Revise design: Use a smaller API")
+    expect(adaptQuestionHistoryRows(block)[0]?.detail).toBe("Revise design: Use a smaller API")
   })
 })

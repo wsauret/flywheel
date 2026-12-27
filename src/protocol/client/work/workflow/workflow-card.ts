@@ -12,12 +12,12 @@ import type { FrontendActivity, WorkflowDefinitionDrift } from "../../../runtime
 import type { LoadedWorkflowView, WorkflowAgentLive } from "../../../session/workflow-view-protocol-types.js"
 import { workflowDriftExplanation } from "./workflow-drift-copy.js"
 import { childCardFinal, presentedWorkflowState, runStatusLabel, workflowParked, workflowStateLabel, CONDITIONAL_PHASE_LABEL, type ControlRow, type WorkflowStateRow } from "../session-controls.js"
-import { markdownPreview } from "../../chat/markdown-preview.js"
-import { formatActivity, formatDuration, formatElapsed } from "../../format.js"
+import { markdownPreview } from "../../markdown-preview.js"
+import { formatActivity, formatElapsed } from "../../format.js"
 import { activeTimeMs } from "../session-time.js"
 import { summaryLine } from "../../../../infra/substrate/output/text/summary-line.js"
 import { workflowUnitCounts, type WorkflowUnitCounts } from "./workflow-chits.js"
-import { workflowPhaseTitle, type WorkflowActiveTime, type WorkflowAgentSeat, type WorkflowOutline, type WorkflowPhase, type WorkflowPhaseAgent } from "./workflow-outline.js"
+import { workflowPhaseTitle, workflowResultCount, type WorkflowActiveTime, type WorkflowAgentSeat, type WorkflowOutline, type WorkflowPhase, type WorkflowPhaseAgent } from "./workflow-outline.js"
 import type { SummaryPart } from "./workflow-progress.js"
 
 /** The most phase lines the inline card shows, its fold lines included. */
@@ -102,13 +102,8 @@ export function workflowAgentDetail(agent: { readonly state: WorkflowAgentState;
 /** An agent's time in its agent view: the time its session worked, which
  *  runs to `now` while it works, or nothing before it started. */
 export function workflowAgentFigures(agent: WorkflowActiveTime, now: number): string {
-  return agent.activeMs === undefined ? "" : formatElapsed(activeTimeMs(agent.activeMs, agent.activeStartedAt, now))
-}
-
-/** An agent's operations column, such as `1 op` or `41 ops`, or empty
- *  before the agent ran any. */
-export function workflowAgentOperations(agent: { readonly operations?: number | undefined }): string {
-  return agent.operations === undefined ? "" : `${agent.operations} ${agent.operations === 1 ? "op" : "ops"}`
+  const elapsed = agent.activeMs === undefined ? 0 : activeTimeMs(agent.activeMs, agent.activeStartedAt, now)
+  return elapsed < 1000 ? "" : formatElapsed(elapsed)
 }
 
 /** Whether a card's run has ended: completed, failed, or stopped. The card
@@ -131,29 +126,25 @@ export function workflowCardCut(status: CardStatus): string | undefined {
   }
 }
 
-/** What a settled phase did: its agent's handoff summary, a list's join, a
- *  phase's count, why it failed or was skipped, or how far it got before a
- *  Cancel cut it. The count reads a list's failed agents as finished, as its
- *  join does, so `9/14 done, 5 canceled` adds up to the phase's agents. */
-function phaseDetail(phase: WorkflowPhase, cut: string, full: boolean): CardPhase["detail"] {
+/** The result beside the phase count. A canceled list excludes failed agents from its remaining work. */
+function phaseDetail(phase: WorkflowPhase, cut: string): CardPhase["detail"] {
   const agent = phase.agents[0]
-  const count = `${phase.done}/${phase.total} done`
   switch (phase.state) {
     case "done": {
       if (phase.form === "single") {
         const summary = agent?.detail ?? ""
         return summary === "" ? undefined : { text: summary, tone: "muted" }
       }
-      const result = full ? phase.form === "list" ? phase.join : undefined : phase.join ?? phase.coverage
+      const result = phase.join ?? phase.coverage
       if (result !== undefined) return { text: result.text, tone: result.tone === "failed" ? "failed" : "muted" }
-      return full ? { text: phase.total === 0 ? "0 targets" : count, tone: "muted" } : undefined
+      return undefined
     }
     case "failed":
       if (phase.form === "single") return { text: summaryLine(agent?.detail ?? "") || "failed", tone: "failed" }
-      return { text: phase.join?.text ?? (full ? count : summaryLine(phase.agents.find(({ state }) => state === "failed")?.detail ?? "") || "failed"), tone: "failed" }
+      return { text: phase.join?.text ?? `${phase.failed} failed`, tone: "failed" }
     case "skipped": return { text: "skipped", tone: "muted" }
     case "parked":
-    case "running": return { text: phase.form === "single" ? cut : `${full ? `${count}, ` : ""}${phase.total - phase.done} ${cut}`, tone: "muted" }
+    case "running": return { text: phase.form === "single" ? cut : `${phase.total - phase.done} ${cut}`, tone: "muted" }
     case "waiting":
     case "queued":
     case "conditional": return { text: "not started", tone: "muted" }
@@ -213,6 +204,10 @@ export interface WorkflowCardChoices {
 
 const NO_CHOICES: WorkflowCardChoices = { phases: new Map(), all: new Set() }
 
+function phaseExpanded(state: WorkflowAgentState | undefined, settled: boolean, choice: "expanded" | "folded" | undefined): boolean {
+  return choice === undefined ? !settled && (state === "running" || state === "parked") : choice === "expanded"
+}
+
 /** The choices after a person selects a phase line or a counted line of
  *  `card`. A counted line lists every agent of its phase in place. A phase
  *  line folds a phase that shows its agents and expands a folded one; with
@@ -222,9 +217,9 @@ export function workflowCardChoice(current: WorkflowCardChoices | undefined, sel
   const { phases, all } = current ?? NO_CHOICES
   if (selected.kind === "counted") return { phases: new Map([...phases, [selected.key, "expanded"]]), all: new Set([...all, selected.key]) }
   const phase = card?.phases.find(({ key }) => key === selected.key)
-  const shown = phases.get(selected.key) ?? (!workflowCardSettled(status) && (phase?.state === "running" || phase?.state === "parked") ? "expanded" : "folded")
+  const expanded = phaseExpanded(phase?.state, workflowCardSettled(status), phases.get(selected.key))
   return {
-    phases: new Map([...phases, [selected.key, shown === "expanded" ? "folded" : "expanded"]]),
+    phases: new Map([...phases, [selected.key, expanded ? "folded" : "expanded"]]),
     all: new Set([...all].filter((key) => key !== selected.key)),
   }
 }
@@ -298,7 +293,7 @@ interface PhaseCandidates {
 
 function candidates(phase: WorkflowPhase, settled: boolean, choice: "expanded" | "folded" | undefined, size: WorkflowCardSize): PhaseCandidates {
   if (phase.form === "single" || choice === "folded") return { agents: [], whole: false }
-  const active = !settled && (phase.state === "running" || phase.state === "parked")
+  const active = phaseExpanded(phase.state, settled, undefined)
   if (active) return { agents: size === "full" ? phase.agents : attentionOrder(phase.agents), whole: true }
   if (choice === "expanded") return { agents: phase.agents, whole: true }
   return { agents: phase.agents.filter(({ state }) => state === "failed"), whole: false }
@@ -415,9 +410,9 @@ export function workflowCard(outline: WorkflowOutline, options: { readonly settl
       const hidden = whole ? agents.slice(lines) : []
       const own = phase.form === "single" ? phase.agents : agents.slice(0, lines)
       const units = phaseUnits(phase)
-      const detail = settled || settledState(phase.state) ? phaseDetail(phase, cut, size === "full") : undefined
-      const names = size === "full" ? detail === undefined && phase.form === "parallel" && notStarted(phase.state)
-        : phase.form !== "single" && ((!settled && !phase.agents.every(({ state }) => settledState(state))) || detail === undefined)
+      const result = settled || settledState(phase.state) ? phaseDetail(phase, cut) : undefined
+      const detail: CardPhase["detail"] = phase.stop === undefined ? result : { text: [result?.text, phase.stop].filter(Boolean).join(" · "), tone: result?.tone ?? "muted" }
+      const names = own.length === 0 && detail === undefined && !settled && !settledState(phase.state)
       const agentNames = names ? phase.agents.map(({ label }) => label) : undefined
       return {
         key: phase.key,
@@ -483,11 +478,12 @@ export type WorkflowCardLine =
     readonly title: string
     /** The authored name, which a client shows when a person points at it. */
     readonly name: string
-    /** The chits of a phase of several agents while the run goes on. */
+    /** The chits of a phase of several agents, also after settlement. */
     readonly chits?: WorkflowUnitCounts
     /** `3/14`, or `0 targets` for a list with no items. */
     readonly count?: string
     readonly detail?: SummaryPart
+    readonly failure?: string
     /** The agents of a phase of named agents that has not started, which
      *  its line names in place of a detail. */
     readonly agentNames?: readonly string[]
@@ -509,8 +505,8 @@ export type WorkflowCardLine =
     /** Whether a selection of the phase opens the model settings of the
      *  agent of a phase of one agent, which has not started. */
     readonly configures: boolean
-    /** The full-size card's operations of the agent of a phase of one agent. */
-    readonly operations?: number
+    readonly model?: string
+    readonly expanded: boolean
   }
   | {
     readonly kind: "agent"
@@ -519,6 +515,7 @@ export type WorkflowCardLine =
     readonly label: string
     readonly state: WorkflowAgentState
     readonly detail?: WorkflowAgentDetail
+    readonly environment?: string
     /** The agent's active time, which {@link workflowCardTime} reads. */
     readonly activeMs?: number
     readonly activeStartedAt?: number
@@ -528,10 +525,8 @@ export type WorkflowCardLine =
     /** Whether a selection opens the model settings at the agent's record,
      *  because the agent has not started. */
     readonly configures: boolean
-    /** The full-size card's figures: the agent's seat, which names its
-     *  brief, persona, model, and effort, and its operations. */
     readonly seat?: WorkflowAgentSeat
-    readonly operations?: number
+    readonly model?: string
   }
   | { readonly kind: "counted"; readonly phaseKey: string; readonly text: string; /** Whether a selection lists every agent. */ readonly expands: boolean }
   | ({ readonly kind: "bar" } & WorkflowCardBar)
@@ -562,24 +557,26 @@ function phasePreview(phase: CardPhase) {
   return { ...phase.detail, text: markdownPreview(phase.detail.text) }
 }
 
-function phaseLine(phase: CardPhase, input: { readonly status: CardStatus; readonly live: ReadonlyMap<string, WorkflowAgentLive>; readonly choice: "expanded" | "folded" | undefined; readonly settled: boolean; readonly full: boolean; readonly copy: WorkflowCardCopy | undefined; readonly outline: WorkflowPhase | undefined }): PhaseLine {
+function phaseLine(phase: CardPhase, input: { readonly status: CardStatus; readonly live: ReadonlyMap<string, WorkflowAgentLive>; readonly choice: "expanded" | "folded" | undefined; readonly copy: WorkflowCardCopy | undefined; readonly model: string | undefined; readonly environment: string | undefined }): PhaseLine {
   const state = workflowCardDisplayState(phase.state, input.status)
   // A cut holds every agent that ran when it came.
   const units = phase.units === undefined || !cardCut(input.status) ? phase.units : { ...phase.units, running: 0, parked: phase.units.running + phase.units.parked }
-  const chits = input.settled || units === undefined || phase.agentCount === undefined ? undefined : { ...units, total: phase.agentCount }
-  const count = phase.agentCount === undefined || units === undefined || (input.full && chits === undefined) ? undefined : phase.agentCount === 0 ? "0 targets" : `${units.done}/${phase.agentCount}`
+  const chits = units === undefined || !phase.agentCount ? undefined : { ...units, total: phase.agentCount }
+  const count = phase.agentCount === undefined || units === undefined ? undefined : phase.agentCount === 0 ? "0 targets" : `${units.done}/${phase.agentCount}`
   const agent = phase.form === "single" ? phase.agents?.[0] : undefined
   const toggles = input.copy === undefined && phase.form !== "single" && (phase.agentCount ?? 0) > 0
   const own = agent?.attemptId === undefined || state !== "running" ? undefined : input.live.get(agent.attemptId)
   const activity = own?.environmentWait === undefined ? own?.activity : undefined
-  const detail = phase.agentNames !== undefined ? undefined : phasePreview(phase)
+  const expanded = toggles && phaseExpanded(phase.state, workflowCardSettled(input.status), input.choice)
+  const agentNames = phase.agents?.length || settledState(phase.state) ? undefined : phase.agentNames
+  const detail = agentNames !== undefined ? undefined : phasePreview(phase)
     ?? (phase.form === "single" && state === "running" && activity === undefined ? { text: own?.environmentWait ?? formatActivity(own?.runtimeActivity), tone: "muted" as const } : undefined)
     ?? (phase.form === "single" && state === "parked" ? { text: workflowCardCut(input.status) ?? "interrupted", tone: "muted" as const } : undefined)
     ?? (state === "conditional" ? { text: CONDITIONAL_PHASE_LABEL, tone: "muted" as const } : undefined)
-    ?? (input.full && units !== undefined && (state === "running" || state === "parked") ? {
-      text: ([[units.running, "running"], [units.parked, "interrupted"], [units.failed, "failed"]] as const).filter(([total]) => total > 0).map(([total, word]) => `${total} ${word}`).join(" · "),
-      tone: "muted" as const,
-    } : undefined)
+  // Stored card details are one string. Split only the generated join suffix,
+  // never a person's handoff or a coverage warning.
+  const failure = phase.form === "list" && phase.failed > 0 ? `, ${phase.failed} failed` : ""
+  const split = failure && detail?.text.endsWith(failure)
   return {
     kind: "phase",
     key: phase.key,
@@ -588,18 +585,26 @@ function phaseLine(phase: CardPhase, input: { readonly status: CardStatus; reado
     name: phase.name,
     ...(chits === undefined ? {} : { chits }),
     ...(count === undefined ? {} : { count }),
-    ...(detail === undefined || detail.text === "" ? {} : { detail }),
-    ...(phase.agentNames === undefined ? {} : { agentNames: phase.agentNames }),
+    ...(detail === undefined || detail.text === "" ? {} : split ? { detail: { text: detail.text.slice(0, -failure.length), tone: "muted" as const }, failure } : { detail }),
+    ...(agentNames === undefined ? {} : { agentNames }),
     ...(activity === undefined ? {} : { activity }),
-    ...environmentMark(own ?? {}),
+    ...environmentMark({ environmentLabel: input.environment }),
+    ...(input.model === undefined ? {} : { model: input.model }),
+    expanded,
     ...activeTime(phase),
     ...(input.choice === undefined ? {} : { choice: input.choice }),
     toggles,
     ...(agent === undefined ? {} : { agentNodeId: agent.agentNodeId }),
     opens: input.copy?.linked !== false && agent !== undefined && workflowAgentOpens(agent),
     configures: input.copy === undefined && !toggles && agent !== undefined && workflowAgentConfigures(agent, input.status),
-    ...(phase.form === "single" && input.outline?.agents[0]?.operations !== undefined ? { operations: input.outline.agents[0].operations } : {}),
   }
+}
+
+/** Keep the ratio for partial or compressed progress, not beside the same result count. */
+export function workflowPhaseCount(line: PhaseLine, slots: number): string {
+  const total = line.chits?.total
+  if (total && total <= slots && line.chits?.done === total && line.detail?.text === workflowResultCount(total)) return ""
+  return line.count ?? ""
 }
 
 /** A forked chat's copy of a card. It states the fork (ARCH-SESSIONS-057), so
@@ -613,47 +618,61 @@ export interface WorkflowCardCopy {
  *  of earlier phases, one
  *  line for each phase with the agents it shows as a tree under it and its
  *  counted line, the fold of later phases, and the plan bar. `live` is the workflow's `workflow_live` value, which names
- *  each running agent's newest call. The full-size card passes the
- *  `outline` that it folded, whose seats and operations its lines name. */
+ *  each running agent's newest call. The outline includes agents outside the inline limit, so a shared label describes the whole phase. */
 export function workflowCardLines(card: WorkflowCard, input: {
   readonly status: CardStatus
   readonly live: readonly WorkflowAgentLive[]
   readonly notice?: string | undefined
   readonly choices?: WorkflowCardChoices
-  readonly outline?: WorkflowOutline
+  readonly outline?: WorkflowOutline | undefined
+  readonly modelLabel?: ((agentNodeId: string, configures: boolean) => string | undefined) | undefined
   readonly copy?: WorkflowCardCopy | undefined
 }): readonly WorkflowCardLine[] {
   const { copy } = input
-  const settled = workflowCardSettled(input.status)
   const cut = workflowCardCut(input.status)
   const live = new Map(input.live.map((entry) => [entry.attemptId, entry]))
   const phases = new Map(input.outline?.phases.map((phase) => [phase.key, phase]))
-  const agentsOf = new Map(input.outline?.phases.flatMap(({ agents }) => agents.map((agent) => [agent.agentNodeId, agent] as const)))
   const lines: WorkflowCardLine[] = []
   if (input.notice !== undefined && input.notice !== "") lines.push({ kind: "notice", text: input.notice })
   if (card.before > 0) lines.push({ kind: "fold", text: `✓ ${card.before} done`, tone: "done" })
   for (const phase of card.phases) {
-    lines.push(phaseLine(phase, { status: input.status, live, choice: input.choices?.phases.get(phase.key), settled, full: card.size === "full", copy, outline: phases.get(phase.key) }))
-    if (phase.form === "single") continue
     const agents = phase.agents ?? []
+    const outlined = phases.get(phase.key)
+    const members = outlined?.agents ?? agents
+    const complete = members.length === (phase.agentCount ?? 1)
+    const models = new Map<string, string | undefined>()
+    const locations = new Set<string | undefined>()
+    for (const member of members) {
+      const own = member.attemptId === undefined ? undefined : live.get(member.attemptId)
+      if (workflowCardDisplayState(member.state, input.status, own?.interruptedAt !== undefined) === "running") locations.add(own?.environmentLabel)
+      if (input.modelLabel) models.set(member.agentNodeId, input.modelLabel(member.agentNodeId, copy === undefined && workflowAgentConfigures(member, input.status)))
+    }
+    // A capped card alone cannot tell us what the hidden agents run.
+    const model = complete && new Set(models.values()).size === 1 ? models.values().next().value : undefined
+    const environment = complete && locations.size === 1 ? locations.values().next().value : undefined
+    lines.push(phaseLine(phase, { status: input.status, live, choice: input.choices?.phases.get(phase.key), copy, model, environment }))
+    if (phase.form === "single") continue
+    const seats = new Map(outlined?.agents.map(agent => [agent.agentNodeId, agent.seat]))
     for (const [index, agent] of agents.entries()) {
       const own = agent.attemptId === undefined ? undefined : live.get(agent.attemptId)
       const state = workflowCardDisplayState(agent.state, input.status, own?.interruptedAt !== undefined)
-      const detail = workflowAgentDetail({ state, runtimeActivity: own?.runtimeActivity, environmentWait: own?.environmentWait, environmentLabel: own?.environmentLabel, ...(agent.detail === undefined ? {} : { detail: agent.detail }), ...(own?.activity === undefined ? {} : { activity: own.activity }) }, cut)
-      const outlined = agentsOf.get(agent.agentNodeId)
+      const detail = workflowAgentDetail({ state, runtimeActivity: own?.runtimeActivity, environmentWait: own?.environmentWait, ...(agent.detail === undefined ? {} : { detail: agent.detail }), ...(own?.activity === undefined ? {} : { activity: own.activity }) }, cut)
+      const seat = seats.get(agent.agentNodeId)
+      const ownModel = model === undefined ? models.get(agent.agentNodeId) : undefined
       lines.push({
         kind: "agent",
         phaseKey: phase.key,
         agentNodeId: agent.agentNodeId,
         label: agent.label,
         state,
+        ...(environment === undefined && state === "running" ? environmentMark(own ?? {}) : {}),
         ...(detail === undefined ? {} : { detail }),
         ...activeTime(agent),
         last: index === agents.length - 1 && phase.agentsMore === undefined,
         opens: copy?.linked !== false && workflowAgentOpens(agent),
         configures: copy === undefined && workflowAgentConfigures(agent, input.status),
-        ...(outlined?.seat === undefined ? {} : { seat: outlined.seat }),
-        ...(outlined?.operations === undefined ? {} : { operations: outlined.operations }),
+        ...(seat === undefined ? {} : { seat }),
+        ...(ownModel === undefined ? {} : { model: ownModel }),
       })
     }
     if (phase.agentsMore !== undefined) lines.push({ kind: "counted", phaseKey: phase.key, text: countedText(phase.agentsMore, input.status), expands: copy === undefined })
@@ -670,7 +689,7 @@ export function workflowCardLines(card: WorkflowCard, input: {
 export function workflowCardTime(item: WorkflowActiveTime & { readonly state: WorkflowAgentState }, now: number): string {
   if (item.activeMs === undefined || notStarted(item.state)) return ""
   if (item.state === "parked" && item.activeStartedAt !== undefined) return ""
-  return formatElapsed(activeTimeMs(item.activeMs, item.activeStartedAt, now))
+  return workflowAgentFigures(item, now)
 }
 
 /** The bar's counts and its label, such as `7/21 done · 11 running`,
@@ -727,8 +746,7 @@ export function workflowCardHeaderParts(block: Parameters<typeof runStatusLabel>
   const parts: WorkflowCardHeaderPart[] = []
   const word = block.status === "completed" ? "Completed" : block.status === "error" ? "Failed" : runStatusLabel(block)
   if (word !== undefined) parts.push({ text: word, tone: block.status === "error" ? "failed" : block.status === "completed" ? "muted" : "warning" })
-  const inFlight = isAgentInFlight(block.status)
-  if (inFlight) parts.push({ text: formatElapsed(activeTimeMs(block.duration ?? 0, block.activeStartedAt, now)), tone: "muted" })
-  else if (block.duration !== undefined && block.duration > 0) parts.push({ text: formatDuration(block.duration), tone: "muted" })
+  const time = workflowAgentFigures({ activeMs: block.duration ?? 0, ...(isAgentInFlight(block.status) && block.activeStartedAt !== undefined ? { activeStartedAt: block.activeStartedAt } : {}) }, now)
+  if (time) parts.push({ text: time, tone: "muted" })
   return parts
 }
