@@ -1,0 +1,40 @@
+docs/product-intent/interaction.md
+  h_4b47e9e4a8b456 727,771,959
+src/orchestration/modules/project-notifications/module.ts
+  h_4b47e9e4a8b456 1-2,9-13,32-36
+src/protocol/client/chat/desktop-pages.ts
+  h_4b47e9e4a8b456 29-30,39-40,68-70,84-92,115,124
+src/protocol/modules/project-notifications.ts
+  h_4b47e9e4a8b456 2,110-116
+src/tui/hooks/state/shell-state.ts
+  h_4b47e9e4a8b456 159-160,519,524,712
+src/tui/modules/project-notifications/index.ts
+  h_4b47e9e4a8b456 1,8
+src/tui/shell/shell.tsx
+  h_4b47e9e4a8b456 29,159-168,174-176
+src/tui/terminal/terminal-reports.ts
+  h_4b47e9e4a8b456 1-2,6,58-86,89-91,99,101-105,112-118,126-132,134-135,140-146,148,151-153,156-160,169-190
+src/tui/tui-module.ts
+  h_4b47e9e4a8b456 4,167-168
+src/workflows/docs/configuration.md
+  h_4b47e9e4a8b456 2909-2923
+tests/unit/orchestration/app-service/projections/runtime-config-projection.test.ts
+  h_4b47e9e4a8b456 429,441-444
+tests/unit/orchestration/module-contract/module-complete-off.test.ts
+  h_4b47e9e4a8b456 103,302
+tests/unit/tui/modals/settings/settings-modal-capabilities.test.ts
+  h_4b47e9e4a8b456 67-81
+tests/unit/tui/terminal/terminal-reports.test.ts
+  h_4b47e9e4a8b456 1,79,85-91,94,99-100,105-106,110,115,126,141,169,190,220,234,251,286-388
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "3cb0984507509f1e04ac9c2a8c80ce836bcf3134",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
