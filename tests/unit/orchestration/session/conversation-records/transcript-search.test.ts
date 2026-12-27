@@ -6,6 +6,7 @@ import * as path from "node:path"
 import { asAsyncEventReadSurface, type LocalSqliteEventStore } from "../../../../../src/infra/substrate/store/event-store-types.js"
 import { createSqliteEventStore } from "../../../../../src/infra/substrate/store/sqlite-event-store.js"
 import { createTranscriptSearch, type TranscriptSearchService } from "../../../../../src/orchestration/session/conversation-records/transcript-search.js"
+import { transcriptSnippetParts } from "../../../../../src/protocol/transcript/search-snippet.js"
 import { acquireConversationSearchIndex, type ConversationSearchIndex } from "../../../../../src/infra/substrate/store/conversation-fts.js"
 import { PROJECT_STATE_MAX_BYTES } from "../../../../../src/orchestration/app-service/project-state/project-state-protocol.js"
 import { closeFixtures, fixture } from "../../app-service/_project-state-worker-fixture.js"
@@ -89,8 +90,8 @@ describe("transcript search for people", () => {
   })
 
   test("maps matching messages and tool anchors across sessions and within the selected session", async () => {
-    append("conv-alpha", [user("a1", null, "deploy the kafka pipeline"), assistant("a2", "a1", "The kafka pipeline is deployed.")])
-    append("conv-beta", [user("b1", null, "review the migration"), toolCall("b2", "b1", "checking"), toolResult("b3", "b2", "call-b2", "kafka consumer lag is zero")])
+    append("conv-alpha", [user("a1", null, "deploy the kafka pipeline at /%5Btest%5D"), assistant("a2", "a1", "The kafka pipeline is deployed.")])
+    append("conv-beta", [user("b1", null, "review the migration"), toolCall("b2", "b1", "checking"), toolResult("b3", "b2", "call-b2", "[info] [kafka] consumer lag is zero")])
 
     const result = await search.search({ query: "kafka", page: 1 })
     expect(result.total).toBe(3)
@@ -99,6 +100,11 @@ describe("transcript search for people", () => {
       ["s-alpha", "user", "a1", "Alpha work"], ["s-alpha", "assistant", "a2", "Alpha work"], ["s-beta", "tool", "call-b2", undefined],
     ]))
     expect(result.hits.every((hit) => hit.snippet.includes("[kafka]"))).toBe(true)
+    expect(transcriptSnippetParts(result.hits.find(hit => hit.role === "user")!.snippet).at(-1)?.text).toBe(" pipeline at /%5Btest%5D")
+    expect(transcriptSnippetParts(result.hits.find(hit => hit.role === "tool")!.snippet)).toEqual([
+      { text: "[info] [", match: false }, { text: "kafka", match: true }, { text: "] consumer lag is zero", match: false },
+    ])
+    expect((await search.search({ query: "call-b2", page: 1 })).total).toBe(0)
     expect((await search.search({ query: "kafka", sessionId: "s-beta", page: 1 })).hits.map((hit) => hit.entryId)).toEqual(["call-b2"])
     expect(await search.search({ query: "kafka", sessionId: "s-unknown", page: 1 })).toEqual({ hits: [], total: 0, page: 1, pageSize: 20 })
   })

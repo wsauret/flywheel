@@ -54,15 +54,16 @@ export function CommandsSheet(props: { readonly onPick?: (name: string) => void 
     else client.insertText(`/${command.id} `)
   }
   return (
-    <Sheet title={KERNEL_COMMAND_NAMES.help} onClose={client.closeSheet}>
-      <input
+    <Sheet title={KERNEL_COMMAND_NAMES.help} onClose={client.closeSheet}
+      search={<input
         class="sheet-search"
         type="search"
         placeholder="Search commands"
         aria-label="Search commands"
         value={filter()}
         onInput={(event) => setFilter(event.currentTarget.value)}
-      />
+      />}
+    >
       {/* Focus opens on the list, as the Sessions sheet does: a focused field
           raises the phone keyboard over the list the sheet exists to show. */}
       <div role="list" aria-label="Commands" tabIndex={-1} data-autofocus>

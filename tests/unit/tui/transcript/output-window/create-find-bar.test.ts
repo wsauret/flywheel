@@ -53,7 +53,8 @@ describe("createFindBar", () => {
     h.type("needle")
     await settle()
     expect(h.requests).toEqual([{ pattern: "needle", regex: false, matchCase: false, includeThinking: false, fromBlockIndex: 0 }])
-    expect(h.bar.status()).toBe("0/3")
+    expect(h.bar.status()).toBe("3")
+    expect(h.bar.landing()).toBeUndefined()
 
     h.key("return")
     expect(h.bar.status()).toBe("1/3")
@@ -92,7 +93,7 @@ describe("createFindBar", () => {
     h.key("c", { meta: true })
     await settle()
     expect(h.requests.at(-1)).toMatchObject({ pattern: "x+", regex: true, matchCase: true })
-    expect(h.bar.status()).toBe("0/1000+")
+    expect(h.bar.status()).toBe("1000+")
     h.dispose()
   })
 
@@ -118,7 +119,7 @@ describe("createFindBar", () => {
     expect(mostInFlight).toBe(1)
     expect(h.requests.at(-1)?.pattern).toBe("needle")
     expect(h.reports).toEqual([])
-    expect(h.bar.status()).toBe("0/6")
+    expect(h.bar.status()).toBe("6")
     h.dispose()
   })
 

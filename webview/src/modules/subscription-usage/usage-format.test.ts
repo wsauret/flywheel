@@ -163,8 +163,8 @@ describe("activityLines", () => {
 })
 
 describe("consentStatus", () => {
-  test("review required outranks an accepted mode on the same account", () => {
-    const auth = {
+  test("only a pending paid-use question outranks an accepted mode on the same account", () => {
+    const auth = (enablement: "enabled" | "disabled") => ({
       providers: [],
       warnings: [],
       profile: { id: "p", displayName: "Personal", source: "default" as const, availableProfiles: [] },
@@ -181,15 +181,16 @@ describe("consentStatus", () => {
           providerStatus: "ok" as const,
           modes: [
             { mode: "prepaid" as const, envelopeId: "e1", evidence: { kind: "prepaid" as const, availability: "funded" as const }, decision: "accepted" as const },
-            { mode: "automatic" as const, envelopeId: "e2", evidence: { kind: "automatic-billing" as const, enablement: "enabled" as const }, decision: "unreviewed" as const },
+            { mode: "automatic" as const, envelopeId: "e2", evidence: { kind: "automatic-billing" as const, enablement }, decision: "unreviewed" as const },
           ],
         }],
       },
-    }
+    })
     const source = subscription({ state: "supported", plan: "Pro", tier: "individual", providerStatus: "ok", observedAtMs: 0, metrics: [], spendSources: [] })
-    assert.equal(accountSubtitle(source, auth), "Pro individual · octocat · Review required")
+    assert.equal(accountSubtitle(source, auth("enabled")), "Pro individual · octocat · Review required")
+    assert.equal(accountSubtitle(source, auth("disabled")), "Pro individual · octocat · Paid use allowed")
     assert.equal(accountSubtitle(source, undefined), "Pro individual · octocat")
-    assert.equal(consentStatus(auth, "copilot", "other"), undefined)
+    assert.equal(consentStatus(auth("enabled"), "copilot", "other"), undefined)
   })
 })
 

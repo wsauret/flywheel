@@ -154,6 +154,11 @@ export function backgroundRowDetail(row: ServedBackgroundRow): string {
   ].filter((part) => part !== undefined && part !== "").join(" · ")
 }
 
+/** A person stops a command but cancels a child, which is then final. */
+export function backgroundStopWord(row: Pick<BackgroundWorkRow, "kind">): "Stop" | "Cancel" {
+  return row.kind === "command" ? "Stop" : "Cancel"
+}
+
 /** Whether the runtime admits Stop or Cancel on the row now. */
 export function canStopBackgroundRow(row: BackgroundWorkRow): row is BackgroundWorkRow & { readonly stop: NonNullable<BackgroundWorkRow["stop"]> } {
   return row.stop !== undefined && isActiveBackgroundRow(row)

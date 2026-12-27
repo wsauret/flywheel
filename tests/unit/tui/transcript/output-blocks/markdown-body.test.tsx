@@ -76,6 +76,17 @@ describe("MarkdownBody readable subdued styles", () => {
     } finally { result.renderer.destroy() }
   })
 
+  it("keeps a table row on one line when the text and borders fit exactly", async () => {
+    const source = "| Label | Value |\n| --- | --- |\n| plain | wider content here |"
+    const row = "│plain│wider content here│"
+    const result = await testRender(() => <ThemeProvider mode="dark"><MarkdownBody>{source}</MarkdownBody></ThemeProvider>, { width: row.length, height: 8 })
+    try {
+      await result.renderOnce()
+      await result.renderOnce()
+      expect(result.captureCharFrame()).toContain(row)
+    } finally { result.renderer.destroy() }
+  })
+
   it.each([70, 18])("renders table grid or cards with opaque subdued cell colors at width %s", async (width) => {
     const [content, setContent] = createSignal("| Label | Value |\n| --- | --- |\n| plain | `code` and [link](https://example.com) with many words filling the value across several more wrapped lines in this narrow table |")
     let context: ReturnType<typeof useTheme> | undefined

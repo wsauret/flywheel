@@ -44,6 +44,8 @@ export function Sheet(props: {
   readonly suspended?: boolean | undefined
   /** A row of controls beside the title: a refresh button, a filter. */
   readonly tools?: JSX.Element
+  /** Keep search visible when focus or selection scrolls the results. */
+  readonly search?: JSX.Element
   readonly children: JSX.Element
   /** Gives an imperative row-order owner the existing content parent, without another wrapper. */
   readonly contentRef?: (element: HTMLDivElement) => void
@@ -117,6 +119,7 @@ export function Sheet(props: {
             <Icon path={ICONS.close} />
           </button>
         </header>
+        <Show when={props.search}>{search => <div class="sheet-filter">{search()}</div>}</Show>
         <div class="sheet-body scroll-edges" ref={(el) => { body = el; scrollEdges(el) }} onScroll={remember}><div ref={element => props.contentRef?.(element)}>{props.children}</div></div>
         <Show when={props.footer}><footer class="sheet-footer">{props.footer}</footer></Show>
       </section>

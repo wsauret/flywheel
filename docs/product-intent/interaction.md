@@ -518,7 +518,7 @@ Clicking or tapping a row in the background list closes the list and shows the r
 
 ## PI-INTERACTION-095: A background row opens or stops its work
 
-Enter, or the Open control on the web client, opens a subagent in its viewer or a workflow's full-size card. A separate x control, also the x key in the terminal, ends a row that is still active: it stops a command and cancels a child. Every client asks for confirmation before it cancels a child, because a canceled child is final.
+Enter, or the Open control on the web client, opens a subagent in its viewer or a workflow's full-size card. An active row offers Stop for a command or Cancel for a child. The x key in the terminal does the same. Every client asks for confirmation before it cancels a child, because a canceled child is final.
 
 ## PI-INTERACTION-096: Background command output expands in the list
 

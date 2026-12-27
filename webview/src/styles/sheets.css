@@ -98,6 +98,8 @@
 .sheet-tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--fw-s1); max-width: 50%; }
 .sheet-tools > * { min-width: 0; overflow-wrap: anywhere; }
 
+.sheet-filter { padding: var(--fw-s2) var(--fw-s2) 0; }
+.sheet-filter + .sheet-body { padding-top: 0; }
 .sheet-body {
   flex: 1 1 auto;
   min-height: 0;

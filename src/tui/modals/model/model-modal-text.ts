@@ -52,7 +52,6 @@ export function modelAssignmentText(row: ModelAssignmentRow, selected: boolean, 
 
 const METER_CELLS = SELECTABLE_EFFORTS.length
 const MIN_EFFORT_WORD_CELLS = 6
-const METER_GLYPH = "■"
 const MIN_LABEL_CELLS = 12
 
 /** Reserve the widest effort name and marker run across the list so the
@@ -217,15 +216,13 @@ function inheritDetail(row: ModelOptionRow): string {
   return ` · ${row.inheritModel ?? ""}`
 }
 
-/** Same glyph for every level; only color says which levels are in use, as
- *  in the reference design. Filled cells are the levels up to and including
- *  the effort in force. */
+/** Hollow cells keep the level readable even when the terminal maps both colors to the same shade. */
 function effortMeter(row: ModelOptionRow, effort: ModelSelectionEffort, emphasized: boolean, theme: TuiTheme): TextChunk[] {
   const filled = row.efforts.indexOf(effort) + 1
-  const filledColor = !row.selectable ? theme.textSubtle : emphasized ? theme.primary : theme.textMuted
+  const filledColor = !row.selectable ? theme.textSubtle : emphasized ? theme.primary : theme.text
   return [
-    stFg(filledColor)(METER_GLYPH.repeat(filled)),
-    stFg(theme.textSubtle)(METER_GLYPH.repeat(row.efforts.length - filled).padEnd(METER_CELLS - filled)),
+    stFg(filledColor)("■".repeat(filled)),
+    stFg(theme.textMuted)("□".repeat(row.efforts.length - filled).padEnd(METER_CELLS - filled)),
   ]
 }
 

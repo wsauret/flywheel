@@ -6,7 +6,7 @@ import type { ScrollBoxRenderable } from "@opentui/core"
 import { createMemo, createSignal, For, Show } from "solid-js"
 import { Key } from "@solid-primitives/keyed"
 import { useListSelectionReveal } from "../components/modal/scroll/use-list-selection-reveal.js"
-import { canStopBackgroundRow, type BackgroundIndexEntry, type BackgroundIndexFilter } from "../../protocol/client/work/background-index.js"
+import { backgroundStopWord, canStopBackgroundRow, type BackgroundIndexEntry, type BackgroundIndexFilter } from "../../protocol/client/work/background-index.js"
 import type { FilteredResult } from "../components/modal/select/modal-select-types.js"
 import { Button } from "../components/controls/button.js"
 import { MODAL_FRAME_HORIZONTAL_INSET, ModalFrame } from "../components/modal/modal-frame.js"
@@ -37,15 +37,15 @@ interface BackgroundModalProps {
   onCancelAnswer: (confirmed: boolean) => void
 }
 
-function ProcessStopControl(props: { onPress: () => void }) {
+function ProcessStopControl(props: { label: "Stop" | "Cancel"; onPress: () => void }) {
   const { theme } = useTheme()
   const hover = useHoverHighlight()
   return (
     <box
-      width={3}
+      paddingLeft={1}
+      paddingRight={1}
       height={1}
       flexShrink={0}
-      justifyContent="center"
       selectable={false}
       backgroundColor={hover.hovered() ? theme.backgroundElement : undefined}
       {...hover.handlers}
@@ -54,7 +54,7 @@ function ProcessStopControl(props: { onPress: () => void }) {
         props.onPress()
       }}
     >
-      <text selectable={false} fg={hover.hovered() ? theme.error : theme.textMuted}>x</text>
+      <text selectable={false} fg={hover.hovered() ? theme.error : theme.textMuted}>{props.label}</text>
     </box>
   )
 }
@@ -163,7 +163,7 @@ export function BackgroundModal(props: BackgroundModalProps) {
                         </Show>
                       </box>
                       <Show when={canStopBackgroundRow(entry().row)}>
-                        <ProcessStopControl onPress={() => props.onStopClick(row().rowIndex)} />
+                        <ProcessStopControl label={backgroundStopWord(entry().row)} onPress={() => props.onStopClick(row().rowIndex)} />
                       </Show>
                     </box>
                     <Show when={tail()}>

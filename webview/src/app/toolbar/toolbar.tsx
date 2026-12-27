@@ -20,6 +20,14 @@ export function Toolbar(props: { readonly wide: boolean; readonly rail?: { reado
   const client = useClient()
   const state = client.state
   const current = client.header.chat
+  // The tab counts every question. The header omits the one already in view.
+  const needsYou = createMemo(() => state().needsYou)
+  const viewedSessionId = createMemo(() => state().sessionId)
+  const otherCount = createMemo(() => {
+    const { rows, count } = needsYou()
+    const viewed = viewedSessionId()
+    return rows.some(row => row.kind === "question" && row.sessionId === viewed) ? count - 1 : count
+  })
   const location = createMemo(() => sessionLocationOf(state(), client.stack?.placement()?.project))
   const locationLine = () => (
     <>
@@ -151,10 +159,8 @@ export function Toolbar(props: { readonly wide: boolean; readonly rail?: { reado
           <button class="ghost" title="Dismiss update" aria-label="Dismiss update" onClick={() => setDismissed(chip().id)}><Icon path={ICONS.close} size={13} /></button>
         </span>
       )}</Show>
-      {/* Questions plus stopped unread chats, the count the tab title leads
-          with. A list beside the chat shows them itself. */}
-      <Show when={!props.wide && state().needsYou.count > 0}>
-        <button class="toolbar-needs" title={needsYouLabel(state().needsYou.count)} aria-label={needsYouLabel(state().needsYou.count)} aria-haspopup="dialog" onClick={() => client.openSheet("sessions")}>{state().needsYou.count} ?</button>
+      <Show when={!props.wide && otherCount() > 0}>
+        <button class="toolbar-needs" title={needsYouLabel(otherCount())} aria-label={needsYouLabel(otherCount())} aria-haspopup="dialog" onClick={() => client.openSheet("sessions")}>{otherCount()} ?</button>
       </Show>
     </header>
   )

@@ -132,7 +132,7 @@ describe("BackgroundModal", () => {
       await rendered.renderOnce()
       const lines = rendered.captureCharFrame().split("\n")
       const goalRow = lines.findIndex((line) => line.includes("Implement versioned"))
-      const stopColumn = goalRow < 0 ? -1 : lines[goalRow]?.lastIndexOf("x") ?? -1
+      const stopColumn = goalRow < 0 ? -1 : lines[goalRow]?.lastIndexOf("Stop") ?? -1
       if (goalRow < 0 || stopColumn < 0) throw new Error("Missing process mouse targets")
 
       await rendered.mockMouse.click(4, goalRow)
@@ -197,7 +197,7 @@ describe("BackgroundModal", () => {
   it("wraps the complete goal and places model metadata on its own line", async () => {
     const rendered = await frame([command], {}, 0, 80)
     const lines = rendered.split("\n")
-    expect(rendered.replace(/[│\s]+/g, " ").replace(/ x /g, " ")).toContain(goal)
+    expect(rendered.replace(/[│\s]+/g, " ").replace(/ Stop /g, " ")).toContain(goal)
     expect(rendered).not.toContain("...")
     expect(lines.findIndex((line) => line.includes("claude-opus-4-6"))).toBeGreaterThan(
       lines.findIndex((line) => line.includes("completed action")),
@@ -270,7 +270,7 @@ describe("BackgroundModal", () => {
   })
 
   it("dims a finished row, shows it no Stop, and indents a nested row under its parent", async () => {
-    const entries = [entry({ id: "running", title: "Running server" }), entry({ id: "finished", title: "Finished tests", status: "completed", model: undefined }), entry({ id: "nested", title: "Nested reviewer", status: "running" }, 1)]
+    const entries = [entry({ id: "running", title: "Running server" }), entry({ id: "finished", title: "Finished tests", status: "completed", model: undefined }), entry({ id: "nested", kind: "subagent", title: "Nested reviewer", status: "running" }, 1)]
     const details = new Map([["running", "Running now"], ["finished", "Completed · exit 0"], ["nested", "Running nested"]])
     const result = flattenWithCategories(entries.map((value) => ({ id: value.row.id, title: value.row.title, value, rightDetail: details.get(value.row.id) })), false)
     const rendered = await testRender(() => <ThemeProvider mode="dark">
@@ -282,9 +282,9 @@ describe("BackgroundModal", () => {
       const running = lines.find((line) => line.includes("Running server")) ?? ""
       const finished = lines.find((line) => line.includes("Finished tests")) ?? ""
       const nested = lines.find((line) => line.includes("Nested reviewer")) ?? ""
-      // The row's Stop control is its last cell before the frame.
-      expect(running).toMatch(/x\s*│\s*$/)
-      expect(finished).not.toMatch(/x\s*│\s*$/)
+      expect(running).toMatch(/Stop\s*│\s*$/)
+      expect(finished).not.toMatch(/(?:Stop|Cancel)\s*│\s*$/)
+      expect(nested).toMatch(/Cancel\s*│\s*$/)
       expect(nested.indexOf("Nested reviewer")).toBeGreaterThan(running.indexOf("Running server"))
       const spans = rendered.captureSpans().lines.flatMap((line) => line.spans)
       const live = spans.find((span) => span.text.includes("Running server"))

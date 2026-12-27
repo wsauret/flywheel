@@ -415,6 +415,8 @@ describe("recall across the project's root chats", () => {
     expect(any.hits.map((hit) => hit.entryId).toSorted()).toEqual(["o1", "o2", "o4", "o5"])
     const tools = await recallFor()({ scope: "project", query: "kafka", roles: ["tool"] })
     expect(tools.hits.map((hit) => hit.entryId)).toEqual(["o3"])
+    const byCall = await recallFor()({ scope: "project", query: "call-o3", roles: ["tool"] })
+    expect(byCall.hits[0]).toMatchObject({ entryId: "o3", snippet: "[[call-o3]] kafka consumer rollout tool output" })
     const summaries = await recallFor()({ scope: "project", query: "secret", roles: ["user", "summary"] })
     expect(summaries.hits).toEqual([])
   })

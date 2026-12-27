@@ -318,31 +318,31 @@ test("one explanation shows at a time, and it closes with an outside press, its 
   } finally { mounted.dispose() }
 })
 
-test("the header ends with how many chats need the person while the list is not beside it, and shows nothing at zero", async () => {
+test("the header counts other sessions with questions only when the list is not beside it", async () => {
   for (const layout of ["narrow", "phone", "folded"] as const) {
     const mounted = fixture.mountToolbarBudget(layout)
     try {
       assert.equal(mounted.needs(), undefined)
-      mounted.setNeedsYou(2)
+      mounted.setNeedsYou("session-b", "session-c")
       mounted.setUpdate({ kind: "installed", version: "1.4.0" })
       const needs = mounted.needs()
       assert.equal(needs?.properties["aria-label"], "2 sessions need you", layout)
       assert.match(mounted.text(), /2 \?$/)
       assert.equal(mounted.controls().at(-1), needs)
       assert.equal(mounted.controls().at(-2)?.properties["aria-label"], "Dismiss update", "the update chip sits beside the pill")
-      mounted.setNeedsYou(1)
+      mounted.setNeedsYou("session-a", "session-b")
       assert.equal(mounted.needs(), needs, "a new count keeps the pill")
       assert.equal(needs?.properties["aria-label"], "1 session needs you")
       assert.match(mounted.text(), /1 \?$/)
       mounted.click(needs)
       assert.deepEqual(mounted.opened, ["sessions"])
-      mounted.setNeedsYou(0)
+      mounted.setNeedsYou("session-a")
       assert.equal(mounted.needs(), undefined)
     } finally { mounted.dispose() }
   }
   const beside = fixture.mountToolbarBudget("wide")
   try {
-    beside.setNeedsYou(2)
+    beside.setNeedsYou("session-b", "session-c")
     assert.equal(beside.needs(), undefined)
   } finally { beside.dispose() }
 })

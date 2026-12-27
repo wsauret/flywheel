@@ -1,8 +1,8 @@
-import type { Database } from "bun:sqlite"
 import type { ConversationSearchIndex } from "../../../infra/substrate/store/conversation-fts.js"
 import type { AsyncEventStateReadSurface } from "../../../infra/substrate/store/event-store-types.js"
 
-import { buildFtsMatch, countTranscriptIndex, indexedToolUseId, rankConversationsByBestMessage, searchTranscriptIndex, typedWordIsPrefix, type TranscriptIndexHit } from "../../../infra/substrate/store/search/conversation-recall-search.js"
+import { buildFtsMatch, countTranscriptIndex, rankConversationsByBestMessage, searchTranscriptIndex, typedWordIsPrefix } from "../../../infra/substrate/store/search/conversation-recall-search.js"
+import { transcriptSnippet } from "../../../protocol/transcript/search-snippet.js"
 import type { ChatSearchRequest, ChatSearchResult, FoundChat, TranscriptSearchHit, TranscriptSearchRequest, TranscriptSearchResult } from "../../../protocol/transcript/transcript-protocol-types.js"
 import type { Session } from "../metadata/schemas.js"
 import { contentSearchable } from "../../../protocol/client/session/chat-content-search.js"
@@ -89,9 +89,9 @@ export function createTranscriptSearch(deps: TranscriptSearchDeps): TranscriptSe
       return [{
         sessionId: session.id,
         ...(session.name === undefined ? {} : { sessionTitle: session.name }),
-        entryId: anchorEntryId(connection, hit),
+        entryId: hit.entryId,
         role: hitRole(hit.role),
-        snippet: hit.snippet,
+        snippet: transcriptSnippet(hit.snippet),
       }]
     })
     return { hits, total: countTranscriptIndex(connection, query), page, pageSize: TRANSCRIPT_SEARCH_PAGE_SIZE }
@@ -132,11 +132,4 @@ export function createTranscriptSearch(deps: TranscriptSearchDeps): TranscriptSe
   }
 
   return { search, findChats }
-}
-
-/** The id the transcript resolves to a block: the entry's own, except a tool
- *  result, whose block is the tool use it answers. */
-function anchorEntryId(db: Database, hit: TranscriptIndexHit): string {
-  if (hit.role !== "tool_result") return hit.entryId
-  return indexedToolUseId(db, hit.conversationId, hit.entryId) ?? hit.entryId
 }

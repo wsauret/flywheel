@@ -57,9 +57,9 @@ describe("buildTableModel", () => {
     expect(model.columns[0]?.minContentWidth).toBe("alpha".length)
     expect(model.columns[1]?.minContentWidth).toBe("content".length)
     expect(model.columns[0]?.maxContentWidth).toBe("alpha beta".length)
-    expect(model.columns[0]?.flex.flexBasis).toBe("alpha beta".length)
+    expect(model.columns[0]?.flex.flexBasis).toBe("│alpha beta".length)
     expect(model.columns[1]?.maxContentWidth).toBe("wider content here".length)
-    expect(model.columns[1]?.flex.flexBasis).toBe("wider content here".length)
+    expect(model.columns[1]?.flex.flexBasis).toBe("│wider content here".length)
   })
 
   it("centers bold headers and applies default and explicit body alignment", () => {

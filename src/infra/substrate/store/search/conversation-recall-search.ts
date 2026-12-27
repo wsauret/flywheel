@@ -81,7 +81,7 @@ interface ScopePredicate {
 }
 
 /** One hit from the whole index, with the conversation it came from. */
-export interface TranscriptIndexHit extends RecallSearchHit {
+interface TranscriptIndexHit extends RecallSearchHit {
   conversationId: string
 }
 
@@ -105,17 +105,17 @@ function buildConversationsPredicate(conversationIds: ReadonlySet<string> | unde
   return { clause: ` and conversation_id in (${ids.map((_, i) => `$c${i}`).join(", ")})`, params }
 }
 
-/** Ranked hits across one or every conversation: the same MATCH, ranking,
- *  and snippet as recall, scoped by conversation rather than by lineage. */
+/** Ranked hits across one or every conversation. A tool result lands on its
+ *  tool use, not on the result entry. Keep that anchor out of the snippet. */
 export function searchTranscriptIndex(db: Database, query: TranscriptIndexQuery): TranscriptIndexHit[] {
   const scope = buildConversationsPredicate(query.conversationIds)
   if (!scope) return []
   const sql = `
-    select conversation_id, entry_id, entry_kind, role,
-      snippet(${CONVERSATION_FTS_TABLE}, 0, '[', ']', '...', 32) as snippet,
+    select conversation_id, coalesce(tool_use_id, entry_id) as entry_id, entry_kind, role,
+      snippet(${CONVERSATION_FTS_TABLE}, 0, '\uE000', '\uE001', '...', 32) as snippet,
       bm25(${CONVERSATION_FTS_TABLE}) as rank
     from ${CONVERSATION_FTS_TABLE}
-    where ${CONVERSATION_FTS_TABLE} match $match${scope.clause} and source_position <= $upperPosition
+    where content match $match${scope.clause} and source_position <= $upperPosition
     order by rank
     limit $limit offset $offset
   `
@@ -235,20 +235,10 @@ export function countTranscriptIndex(db: Database, query: TranscriptIndexQuery):
   const sql = `
     select count(*) as total
     from ${CONVERSATION_FTS_TABLE}
-    where ${CONVERSATION_FTS_TABLE} match $match${scope.clause} and source_position <= $upperPosition
+    where content match $match${scope.clause} and source_position <= $upperPosition
   `
   const row = db.query<{ total: number }, [SqlParameters]>(sql).get({ ...scope.params, $match: query.match, $upperPosition: query.upperPosition })
   return row?.total ?? 0
-}
-
-/** The tool use id a tool result row names: the index stores a result as
- *  `[toolUseId] text`, and the tool block a hit should land on is keyed by
- *  that id, not by the result entry's own. */
-export function indexedToolUseId(db: Database, conversationId: string, entryId: string): string | undefined {
-  const row = db.query<{ content: string }, [SqlParameters]>(
-    `select content from ${CONVERSATION_FTS_TABLE} where conversation_id = $conversationId and entry_id = $entryId limit 1`,
-  ).get({ $conversationId: conversationId, $entryId: entryId })
-  return row?.content.match(/^\[([^\]]+)\]/)?.[1]
 }
 
 function rowFilterPredicate(filter: RecallRowFilter): ScopePredicate {
@@ -376,7 +366,9 @@ export function* rankedRecallRows(db: Database, query: RankedRecallQuery): Gener
  *  words, with each match in brackets and "..." where the text goes on. */
 export function recallSnippet(db: Database, match: string, rowid: number): string {
   const marked = db.query<{ marked: string }, [SqlParameters]>(
-    `select highlight(${CONVERSATION_FTS_TABLE}, 0, '\uE000', '\uE001') as marked from ${CONVERSATION_FTS_TABLE} where ${CONVERSATION_FTS_TABLE} match $match and rowid = $rowid`,
+    `select coalesce('[' || highlight(${CONVERSATION_FTS_TABLE}, 1, '\uE000', '\uE001') || '] ', '')
+      || highlight(${CONVERSATION_FTS_TABLE}, 0, '\uE000', '\uE001') as marked
+      from ${CONVERSATION_FTS_TABLE} where ${CONVERSATION_FTS_TABLE} match $match and rowid = $rowid`,
   ).get({ $match: match, $rowid: rowid })?.marked ?? ""
   const matches = [...marked.matchAll(/\uE000([^\uE001]*)\uE001/g)].map((found) => ({ word: found[1]?.toLowerCase(), start: found.index, end: found.index + found[0].length }))
   let densest = { words: 0, start: 0, end: 0 }

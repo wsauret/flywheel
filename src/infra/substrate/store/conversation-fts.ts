@@ -11,10 +11,8 @@ import { admitPrivateDatabaseFiles, ensurePrivateDirectoryUnder, ensurePrivateFi
 import { applySqliteDurabilityPragmas } from "../../platform/files/sqlite-durability.js"
 import { DebugLog } from "../../diagnostics/debug-log.js"
 
-/** Columns the recall index carries. `conversation_id`, `entry_id`,
- *  `entry_kind`, and `role` are UNINDEXED filter/return columns; only `content`
- *  is tokenized for MATCH. Storing them UNINDEXED keeps them queryable in the
- *  same row without bloating the term index. */
+/** Agent recall searches both the message and its tool identifier. Find
+ *  searches only content and uses the identifier to land on the tool. */
 export const CONVERSATION_FTS_TABLE = "conversation_recall_fts"
 
 /** Maps each FTS row to the session whose fact produced it, so a deletion
@@ -25,6 +23,7 @@ function createConversationIndexTables(db: Database): void {
   db.exec(`
     create virtual table ${CONVERSATION_FTS_TABLE} using fts5(
       content,
+      tool_use_id,
       conversation_id unindexed,
       entry_id unindexed,
       entry_kind unindexed,
@@ -42,6 +41,7 @@ function createConversationIndexTables(db: Database): void {
 interface ConversationFtsRow {
   conversationId: string
   entryId: string
+  toolUseId?: string
   entryKind: string
   role: string
   content: string
@@ -97,8 +97,8 @@ function referencePartResolver(content: ContentResolver, event: StoredFact): Ref
  *  writers reject duplicate entry ids and guard the expected sequence before
  *  insertion; this derived index does not own deduplication. */
 function indexConversationEntry(db: Database, row: ConversationFtsRow, sessionId: string, position: number): void {
-  const { lastInsertRowid } = db.query(`insert into ${CONVERSATION_FTS_TABLE} (content, conversation_id, entry_id, entry_kind, role, source_position) values (?, ?, ?, ?, ?, ?)`)
-    .run(row.content, row.conversationId, row.entryId, row.entryKind, row.role, position)
+  const { lastInsertRowid } = db.query(`insert into ${CONVERSATION_FTS_TABLE} (content, conversation_id, entry_id, entry_kind, role, source_position, tool_use_id) values (?, ?, ?, ?, ?, ?, ?)`)
+    .run(row.content, row.conversationId, row.entryId, row.entryKind, row.role, position, row.toolUseId ?? null)
   db.query(`insert into ${SESSION_ROWS_TABLE} (session_id, row_id) values (?, ?)`).run(sessionId, lastInsertRowid)
 }
 
@@ -123,7 +123,7 @@ export interface ConversationSearchIndex {
   dispose(): Promise<void>
 }
 
-const INDEX_GENERATION = 4
+const INDEX_GENERATION = 5
 const INDEX_WRITE_BUSY_TIMEOUT_MS = 5_000
 const indexOwners = new Map<string, { index: ReturnType<typeof createConversationSearchIndex>; holds: number; readonly replays: OrderedLane }>()
 
@@ -283,7 +283,7 @@ function ftsRowForEntry(event: StoredFact, conversationId: string, entry: unknow
     if (entry.displayOnly === true) return null
     const rendered = renderMessageEntryForFts(entry.message, resolvePart)
     if (rendered === null) return null
-    return { conversationId, entryId: id, entryKind: "message", role: rendered.role, content: rendered.text }
+    return { conversationId, entryId: id, entryKind: "message", ...rendered }
   }
   // A context reset has no text of its own; its row marks the boundary for `followsCompactionInFact`.
   if (kind === "compaction") return { conversationId, entryId: id, entryKind: kind, role: kind, content: "" }
@@ -296,22 +296,22 @@ function ftsRowForEntry(event: StoredFact, conversationId: string, entry: unknow
   throw ftsViolation(event, `unexpected chat entry kind ${kind}`)
 }
 
-// Flattens a persisted message to `{ role, text }` for the index over
+// Flattens a persisted message for the index over
 // Flywheel's PersistedContentBlock shape. System messages
 // are not indexed, so they return null.
-function renderMessageEntryForFts(message: unknown, resolvePart: ReferencePartResolver): { role: string; text: string } | null {
+function renderMessageEntryForFts(message: unknown, resolvePart: ReferencePartResolver): Pick<ConversationFtsRow, "role" | "content" | "toolUseId"> | null {
   if (!isRecord(message)) return null
-  if (message.kind === "user") return { role: "user", text: ftsTextOf(message.content) }
+  if (message.kind === "user") return { role: "user", content: ftsTextOf(message.content) }
   if (message.kind === "assistant") {
     const text = ftsTextOf(message.content)
     const tools = ftsToolCalls(message.content)
     const files = ftsFilesFromContent(message.content)
     const parts = [tools, text, ...files].filter((p) => p.length > 0)
-    return { role: "assistant", text: parts.join("\n") }
+    return { role: "assistant", content: parts.join("\n") }
   }
   if (message.kind === "toolResult") {
-    const id = typeof message.toolUseId === "string" ? message.toolUseId : ""
-    return { role: "tool_result", text: `[${id}] ${ftsToolResultText(message.content, resolvePart)}` }
+    const toolUseId = typeof message.toolUseId === "string" ? message.toolUseId : undefined
+    return { role: "tool_result", content: ftsToolResultText(message.content, resolvePart), ...(toolUseId ? { toolUseId } : {}) }
   }
   return null
 }

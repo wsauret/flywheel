@@ -358,6 +358,7 @@ test("Escape in an agent view interrupts only that running agent and never falls
   try {
     mounted.openWorkflow(true)
     mounted.openAgent("json")
+    assert.deepEqual(mounted.actionLabels(), ["Interrupt", "Send message"])
     assert.deepEqual(mounted.controlTitles(), ["Interrupt this agent. Its work so far is kept and it can resume."])
     mounted.type("/")
     assert.ok(mounted.labels().some(label => label.includes("Interrupt")))

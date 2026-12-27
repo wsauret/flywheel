@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test"
 
 import type { UsageHourlySpend } from "../../../../../src/infra/providers/llm/usage/usage-authority.js"
-import { projectUsageHistory, projectUsageSpend, type CurrentUsageObservationSet, type MeteredUsageSource } from "../../../../../src/orchestration/modules/subscription-usage/usage-projection.js"
+import { projectUsageAccounts, projectUsageHistory, projectUsageSpend, type CurrentUsageObservationSet, type MeteredUsageSource } from "../../../../../src/orchestration/modules/subscription-usage/usage-projection.js"
+import { historyAccount } from "../../../../../src/orchestration/modules/subscription-usage/usage-history.js"
 import { subscriptionSpendAccountCorrelationId } from "../../../../../src/protocol/auth/subscription-spend-consent-protocol-types.js"
 
 /** History carries spend by hour for every source the ledger attributed, so a
@@ -17,6 +18,20 @@ function group(hourStartMs: number, estimatedUsd: number, classification: "real_
 }
 
 describe("projectUsageHistory", () => {
+  test("keeps account numbers across views and distinguishes inactive sources separately", () => {
+    const accounts = ["first", "second"].map((instanceId) => ({ providerId: "claude", instanceId, identity: `${instanceId}@example.com` }))
+    const observed = { ...metadata, accounts: accounts.map((account) => ({ ...account, state: "pending" as const })) }
+    const input = { metadata, current: observed, metered: [], providerDisplayName: () => "Anthropic", metricDetail: () => false }
+    const entry = { ...group(HOUR, 2, "subscription_equivalent"), providerId: "claude", instanceId: "second", spendMode: "included" as const }
+    const entries = { start: new Date(0).toISOString(), end: new Date(metadata.asOf).toISOString(), groups: [entry, { ...entry, instanceId: "former-a" }, { ...entry, instanceId: "former-b" }] }
+    const spend = projectUsageSpend({ ...input, range: "24h", entries, trackingStart: entries.start, incomplete: false })
+    const usage = projectUsageAccounts({ ...input, activity: spend, quotaBySource: new Map(), allowanceCaps: new Map() })
+    const history = projectUsageHistory({ ...input, history: { range: "24h", startMs: 0, endMs: metadata.asOf, accounts: accounts.map((account) => historyAccount(account, [], 0, metadata.asOf)) }, spend: entries })
+    expect(usage.sources.map(({ label }) => label)).toEqual(["Anthropic 1", "Anthropic 2"])
+    expect(history.sources.map(({ label }) => label)).toEqual(["Anthropic 1", "Anthropic 2"])
+    expect(spend.sources.map(({ label, active }) => [label, active])).toEqual([["Anthropic 2", true], ["Anthropic 1", false], ["Anthropic 2", false]])
+  })
+
   test("keeps hourly billed and covered spend separate for a key and a metered account", () => {
     const sourceId = subscriptionSpendAccountCorrelationId("p", "claude", "uuid-enterprise")
     const account: MeteredUsageSource = { kind: "metered", sourceId, providerId: "claude", label: "Anthropic Sub", spendMode: "direct_api", identity: "enterprise@example.com" }

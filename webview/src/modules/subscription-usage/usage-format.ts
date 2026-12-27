@@ -1,4 +1,5 @@
 import type { RuntimeAuthView } from "../../../../src/protocol/auth/auth-status-protocol-types.js"
+import { paidModeAwaitsAnswer } from "../../../../src/protocol/auth/subscription-spend-consent-protocol-types.js"
 import { formatUsd, formatUsagePercent, isDetailWindow, prepaidBalances, sumUsageCoverage, sumUsageTokens, USAGE_CACHE_UNAVAILABLE_REASON, usageCountTotal, usageCoverageText, usageFraction, usageTokenBreakdown, usageResetText, usageWindowTone, type UsageAccountSource, type UsageCoverageCounts, type UsageHistorySource, type UsageSpendResult, type UsageTokens } from "../../../../src/protocol/modules/subscription-usage.js"
 
 
@@ -91,12 +92,10 @@ function shortDateRange(startMs: number, endMs: number): string {
 export function consentStatus(auth: RuntimeAuthView | undefined, providerId: string, sourceId: string): string | undefined {
   const consent = auth?.subscriptionSpendConsent
   if (consent?.kind !== "available") return undefined
-  const decisions = new Set(consent.accounts
-    .filter((account) => account.providerId === providerId && account.accountCorrelationId === sourceId)
-    .flatMap((account) => account.modes.map((mode) => mode.decision)))
-  if (decisions.has("unreviewed")) return "Review required"
-  if (decisions.has("accepted")) return "Paid use allowed"
-  if (decisions.has("declined")) return "Paid use declined"
+  const modes = consent.accounts.find((account) => account.providerId === providerId && account.accountCorrelationId === sourceId)?.modes
+  if (modes?.some(paidModeAwaitsAnswer)) return "Review required"
+  if (modes?.some((mode) => mode.decision === "accepted")) return "Paid use allowed"
+  if (modes?.some((mode) => mode.decision === "declined")) return "Paid use declined"
   return undefined
 }
 

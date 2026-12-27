@@ -473,6 +473,26 @@ describe("AuthModal subscription rows", () => {
     group: "model" as const,
   })
 
+  it.each([1, 2])("warns about exhausted usage even with a valid login (%i accounts)", async (count) => {
+    const provider = option([account("one", "personal"), account("two", "work")].slice(0, count))
+    const rows = buildAuthRows([provider], undefined, "New sessions", false, {
+      kind: "available", profileId: "p", usageGeneration: 1, authorityIncarnation: "a", authorityRevision: 1,
+      accounts: [{ providerId: provider.id, providerDisplayName: provider.label, accountCorrelationId: "opaque-one", providerStatus: "exhausted", modes: [] }],
+    })
+    const result = await testRender(() => createComponent(ThemeProvider, {
+      mode: "dark",
+      get children() { return createComponent(AuthModal, { onAnswerLoginQuestion: noOp, view: { kind: "list" }, rows, cursor: 1, inputPresentation: EMPTY_PRESENTATION, onSelect: noOp, onClose: noOp }) },
+    }), { width: 80, height: 20 })
+    try {
+      await result.renderOnce()
+      const status = result.captureSpans().lines.flatMap((line) => line.spans).find((span) => span.text.includes("active · usage Exhausted"))
+      expect(status?.fg.equals(resolveTheme(flywheelTheme, "dark").warning)).toBe(true)
+      expect(status?.text).not.toContain("✓")
+    } finally {
+      result.renderer.destroy()
+    }
+  })
+
   it("aligns providers and offers rename on their nested account rows", async () => {
     const singleton = { id: "anthropic_api" as const, label: "Anthropic API Key", kind: "singleton" as const, source: "stored_key" as const, expired: false, loginMethod: "api-key" as const, modelSelectionAvailable: true, accounts: [], capabilityAccounts: [], group: "model" as const }
     const rows = buildAuthRows([singleton, option([account("account-1", "personal"), account("account-2", "work")])])

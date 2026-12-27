@@ -100,7 +100,7 @@ export function mountComposerSubmission(options: { readonly inputScope?: string;
     subscribeRoleAssignments: (sessionId) => { roleSubscriptions.push(sessionId); return () => {} },
     subscribeStatus: () => () => {},
     projectRoot: "/work/store", projectShell: "Bash", executionCwd: "/work/store",
-    panelSettings: fakePanelSettings({ moduleIds: ["bash"], compactionThreshold: 270_000, workflowMode: "ask" }),
+    panelSettings: fakePanelSettings({ seatModel: options.activeModel?.model, seatEffort: options.activeModel?.effort, moduleIds: ["bash"], compactionThreshold: 270_000, workflowMode: "ask" }),
     ...(options.activeModel === undefined ? {} : { activeModel: options.activeModel }),
   }))
   /** A selected workflow child, which no catalog lists (ARCH-PROTOCOL-048), with a
@@ -392,6 +392,7 @@ export function mountComposerSubmission(options: { readonly inputScope?: string;
       /** The send control's accessible name. */
       sendLabel: () => sendButton().properties["aria-label"],
       labels: () => rows().map(label),
+      actionLabels: () => nodes(root).filter((node) => node.properties.class === "composer-stop" || node.properties.class === "composer-send").map((node) => node.properties["aria-label"]),
       controlTitles: () => nodes(root).filter((node) => node.properties.class === "composer-stop").map((node) => node.properties.title),
       selected: () => rows().filter((node) => node.properties["aria-selected"] === true).map(label),
       sections: () => nodes(root).filter((node) => node.properties.class === "panel-section").map(textContent),

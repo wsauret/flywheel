@@ -351,7 +351,7 @@ describe("model modal rendering structure", () => {
 
     expect(content).toContain("Inherit Reviewer");
     expect(content).toContain("gpt-6.1-sol");
-    expect(content).toMatch(/■+\s+Low/);
+    expect(content).toMatch(/■□\s+Low/);
     const compact = modelText(row, true, theme, 26);
     expect(styledTextContent(compact)).toContain("Inherit Reviewer");
     expect(styledTextContent(compact)).toContain("Low");
@@ -378,9 +378,9 @@ describe("model modal rendering structure", () => {
     };
     const column = modelLabelColumn([row, fixed]);
     const max = modelText(row, true, theme, 52, column, "max");
-    expect(styledTextContent(max)).toEndWith("■■■■■■  Max      ★ ●");
+    expect(styledTextContent(max)).toEndWith("■■■■■□  Max      ★ ●");
     expect(max.chunks.find((chunk) => chunk.text === "■■■■■")?.fg).toEqual(theme.primary);
-    expect(max.chunks.find((chunk) => chunk.text.trim() === "■")?.fg).toEqual(theme.textSubtle);
+    expect(max.chunks.find((chunk) => chunk.text.trim() === "□")?.fg).toEqual(theme.textMuted);
     const adaptive = modelText({ ...row, effort: "max" }, true, theme, 52, column, "adaptive");
     expect(styledTextContent(adaptive)).toEndWith("■■■■■■  Adaptive ★ ●");
     // The widest effort name and both markers still leave whole model names at the picker's full width.
@@ -390,11 +390,11 @@ describe("model modal rendering structure", () => {
     const saved = modelText(row, false, theme, 57, column);
     const fixedText = modelText(fixed, false, theme, 57, column);
     const high = styledTextContent(fixedText);
-    expect(high).toMatch(/■■■■\s+High/);
-    expect(fixedText.chunks.find((chunk) => chunk.text === "■■■")?.fg).toEqual(theme.textMuted);
-    expect(fixedText.chunks.find((chunk) => chunk.text.trim() === "■")?.fg).toEqual(theme.textSubtle);
+    expect(high).toMatch(/■■■□\s+High/);
+    expect(fixedText.chunks.find((chunk) => chunk.text === "■■■")?.fg).toEqual(theme.text);
+    expect(fixedText.chunks.find((chunk) => chunk.text.trim() === "□")?.fg).toEqual(theme.textMuted);
     expect(styledTextContent(saved)).toEndWith("■■■■■■  Adaptive ★ ●");
-    expect(saved.chunks.find((chunk) => chunk.text === "■■■■■■")?.fg).toEqual(theme.textMuted);
+    expect(saved.chunks.find((chunk) => chunk.text === "■■■■■■")?.fg).toEqual(theme.text);
     expect(styledTextContent(saved).indexOf("■")).toBe(high.indexOf("■"));
     expect(styledTextContent(saved).indexOf("Adaptive")).toBe(high.indexOf("High"));
     const compact = modelText(row, true, theme, 22, column);
@@ -620,6 +620,6 @@ describe("model modal rendering structure", () => {
       providers: [{ name: "Provider One", shortName: "One", serving: true }],
     };
     expect(modelLabelColumn([row]).labelWidth).toBe(row.label.length);
-    expect(styledTextContent(modelText(row, false, theme, 52))).toMatch(/^  minimax-m2\.5  ■■■ +Medium ★$/);
+    expect(styledTextContent(modelText(row, false, theme, 52))).toMatch(/^  minimax-m2\.5  ■■□ +Medium ★$/);
   });
 });

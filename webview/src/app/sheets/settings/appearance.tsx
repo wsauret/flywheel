@@ -36,8 +36,9 @@ export function openTheme(client: ClientContextValue): void {
       save(client, { id: "theme", expected: value === undefined ? { kind: "absent" } : { kind: "value", value }, desired })
     }
     const matches = () => THEME_NAMES.filter(name => name.includes(query().trim().toLowerCase()))
-    return <Sheet title={KERNEL_COMMAND_NAMES.theme} fill onClose={client.closeSheet}>
-      <input class="sheet-search" type="search" aria-label="Search themes" placeholder="Search themes" onInput={event => setQuery(event.currentTarget.value)} />
+    return <Sheet title={KERNEL_COMMAND_NAMES.theme} fill onClose={client.closeSheet}
+      search={<input class="sheet-search" type="search" aria-label="Search themes" placeholder="Search themes" onInput={event => setQuery(event.currentTarget.value)} />}
+    >
       <For each={matches()} fallback={<div class="sheet-section">No matching themes</div>}>{name =>
         <SheetRow label={name} value={settings() && name === current() ? "Current" : undefined}
           detail={name === "system" ? "Use this device's colors." : undefined}

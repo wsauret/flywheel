@@ -667,11 +667,6 @@ export function Composer(props: {
           <Show when={!shell.active()} fallback={shell.runButton()}>
           <Show when={!child()} fallback={
             <>
-              <Show when={controls().message}>
-                <button data-input-focus={focusKey("send")} class="composer-send" title={submissionHeld() ? heldReason() : `Message this ${sessionNoun(selectedRow()?.kind)}`} aria-label="Send message" aria-disabled={submissionHeld() || undefined} disabled={draft().trim().length === 0} onClick={submit}>
-                  <Icon path={ICONS.arrowUp} size={16} />
-                </button>
-              </Show>
               {/* Interrupt keeps the child's work and Resume continues it
                   from there; Cancel ends it for its parent, and only an
                   explicit Resume of a subagent continues it (PI-INTERACTION-140). */}
@@ -696,6 +691,11 @@ export function Composer(props: {
                   void client.confirm(childCancelRequest(selectedRow()?.title || "this run")).then((confirmed) => { if (confirmed) client.actions.stop(sessionId) })
                 }}>
                   <Icon path={ICONS.stop} size={16} />
+                </button>
+              </Show>
+              <Show when={controls().message}>
+                <button data-input-focus={focusKey("send")} class="composer-send" title={submissionHeld() ? heldReason() : `Message this ${sessionNoun(selectedRow()?.kind)}`} aria-label="Send message" aria-disabled={submissionHeld() || undefined} disabled={draft().trim().length === 0} onClick={submit}>
+                  <Icon path={ICONS.arrowUp} size={16} />
                 </button>
               </Show>
             </>

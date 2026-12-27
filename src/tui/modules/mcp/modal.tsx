@@ -38,6 +38,13 @@ export function McpModal(props: { list: McpList }) {
   /** Why the selected server connects through Claude; it word-wraps inside the row indent, `modalWidth() - 10` columns. */
   const reason = createMemo(() => { const row = props.list.selected(); return row && !review() ? mcpClientReason(row) : undefined })
   const wrappedLines = useWrappedLineCount()
+  const rowWidth = () => modalWidth() - 9
+  const errorExtraLines = createMemo(() => {
+    const row = props.list.selected()
+    if (!row?.error) return 0
+    const { left, gap, detail } = rowParts(row, true, rowWidth())
+    return wrappedLines(left + gap + detail, Math.max(1, rowWidth())) - 1
+  })
   const reasonHeight = () => { const text = reason(); return text === undefined ? 0 : wrappedLines(text, Math.max(1, modalWidth() - 10)) }
   /** Each description takes one line under its server's facts, and the selected one all of its lines. */
   const descriptionHeight = () => {
@@ -56,7 +63,7 @@ export function McpModal(props: { list: McpList }) {
   useListSelectionReveal({
     viewport,
     revision: () => props.list.navigationRevision(),
-    layout: () => [rows(), menu().length, reasonHeight(), descriptionHeight(), switchHeight(), modalWidth(), listMaxHeight()],
+    layout: () => [rows(), menu().length, errorExtraLines(), reasonHeight(), descriptionHeight(), switchHeight(), modalWidth(), listMaxHeight()],
     elements: (scroll) => rows()?.flatMap((row) => { const element = scroll.content.findDescendantById(`mcp:${row.name}`); return element ? [element] : [] }) ?? [],
     reveal: (scroll) => {
       const row = props.list.selected()
@@ -73,9 +80,9 @@ export function McpModal(props: { list: McpList }) {
       <box paddingLeft={5}><text fg={theme.textMuted} wrapMode="word">{MCP_CLAUDE_AI_CONNECTORS.description}</text></box>
       <box height={1} />
       <Show when={servers().length > 0} fallback={<text fg={theme.textMuted}>No MCP servers configured.</text>}>
-        <scrollbox ref={setViewport} height={Math.min(Math.max(2, listMaxHeight() - switchHeight() - panelHeight()), servers().length * 2 + descriptionHeight() + reasonHeight() + menu().length)} scrollbarOptions={{ visible: false }}>
+        <scrollbox ref={setViewport} height={Math.min(Math.max(2, listMaxHeight() - switchHeight() - panelHeight()), servers().length * 2 + errorExtraLines() + descriptionHeight() + reasonHeight() + menu().length)} scrollbarOptions={{ visible: false }}>
           <Key each={servers()} by="name">{(row, index) => <box id={`mcp:${row().name}`}>
-            <McpRow row={row()} active={cursor() === index()} width={modalWidth() - 9} onSelect={() => { props.list.select(index()); props.list.repair() }} />
+            <McpRow row={row()} active={cursor() === index()} width={rowWidth()} onSelect={() => { props.list.select(index()); props.list.repair() }} />
             <box paddingLeft={4}><text fg={theme.textMuted} wrapMode="none" overflow="hidden">{[mcpClientDetail(row()), mcpScopeDetail(row())].filter((part) => part !== undefined).join(" · ")}</text></box>
             <Show when={row().description}>{(text) => <box paddingLeft={4}><text fg={theme.textMuted} wrapMode="word">{cursor() === index() ? text() : truncateToWidth(text(), modalWidth() - 10)}</text></box>}</Show>
             <Show when={cursor() === index() && reason()}>{(text) => <box paddingLeft={4}><text fg={theme.textMuted} wrapMode="word">{text()}</text></box>}</Show>
@@ -172,18 +179,24 @@ function McpRow(props: { row: McpStatusRow; active: boolean; width: number; onSe
   const content = createMemo(() => rowContent(props.row, props.active, props.width, theme))
   return (
     <box selectable={false} backgroundColor={props.active ? theme.backgroundElement : undefined} paddingLeft={2} paddingRight={1} onMouseDown={() => props.onSelect()}>
-      <text ref={(element: TextRenderable) => { createEffect(() => { element.content = content() }) }} overflow="hidden" wrapMode="none" />
+      <text ref={(element: TextRenderable) => { createEffect(() => { element.content = content() }) }} overflow="hidden" wrapMode={props.active && props.row.error ? "word" : "none"} />
     </box>
   )
 }
 
-function rowContent(row: McpStatusRow, active: boolean, width: number, theme: TuiTheme): StyledText {
+function rowParts(row: McpStatusRow, active: boolean, width: number) {
   const left = `${active ? ">" : " "} ${truncateToWidth(row.name, Math.floor((width - 3) / 2))}`
   const statusDetail = row.status === "needs_auth" ? "authentication required" : row.error ? `${row.status}: ${row.error}` : `${row.status.padEnd(8)} ${toolsField(row.toolCount)}`
-  const detail = truncateToWidth(statusDetail, width - displayWidth(left) - 1)
+  const detail = active && row.error ? statusDetail : truncateToWidth(statusDetail, width - displayWidth(left) - 1)
+  const gap = " ".repeat(Math.max(1, width - displayWidth(left) - displayWidth(detail)))
+  return { left, gap, detail }
+}
+
+function rowContent(row: McpStatusRow, active: boolean, width: number, theme: TuiTheme): StyledText {
+  const { left, gap, detail } = rowParts(row, active, width)
   return new StyledText([
     stFg(active ? theme.primary : theme.textMuted)(left),
-    stFg(theme.text)(" ".repeat(Math.max(1, width - displayWidth(left) - displayWidth(detail)))),
+    stFg(theme.text)(gap),
     stFg(row.status === "ready" ? theme.success : row.status === "failed" || row.status === "needs_auth" ? theme.warning : theme.textMuted)(detail),
   ])
 }

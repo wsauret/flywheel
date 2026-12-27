@@ -38,19 +38,21 @@ export function SessionsSheet() {
           <Icon path={ICONS.plus} />
         </button>
       }
+      search={
+        <div class="sheet-search-row">
+          <input
+            class="sheet-search"
+            type="search"
+            placeholder="Search sessions"
+            aria-label="Search sessions"
+            value={filter()}
+            onInput={(event) => setFilter(event.currentTarget.value)}
+            data-autofocus={searchFirst ? true : undefined}
+          />
+          <ModuleCounts />
+        </div>
+      }
     >
-      <div class="sheet-search-row">
-        <input
-          class="sheet-search"
-          type="search"
-          placeholder="Search sessions"
-          aria-label="Search sessions"
-          value={filter()}
-          onInput={(event) => setFilter(event.currentTarget.value)}
-          data-autofocus={searchFirst ? true : undefined}
-        />
-        <ModuleCounts />
-      </div>
       <div role="listbox" aria-label="Session list" tabIndex={-1} data-autofocus={searchFirst ? undefined : true}>
         <SessionList
           sessions={client.state().sessions}

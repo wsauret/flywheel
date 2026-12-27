@@ -13,6 +13,7 @@ import type {
 } from "./markdown-table-types.js"
 
 const MIN_COLUMN_WIDTH = 3
+const LEFT_BORDER_WIDTH = 1
 const CARDVIEW_LINE_THRESHOLD = 4
 const COLUMN_MIN_CONTENT_CAP = 12
 export type TableRuleKind = "top" | "middle" | "bottom"
@@ -134,12 +135,11 @@ function columnSpec(token: Tokens.Table, col: number, cells: TableCell[]): Colum
     maxContentWidth,
     align: columnAlign(token, col),
     flex: {
-      flexBasis: maxContentWidth,
+      // Yoga includes the left border in both the preferred and minimum widths.
+      flexBasis: maxContentWidth + LEFT_BORDER_WIDTH,
       flexGrow: 0,
       flexShrink: 1,
-      // Content cells have a 1-column left border, so the Yoga outer floor is
-      // protected content plus that border while huge columns can still shrink.
-      minWidth: protectedContent + 1,
+      minWidth: protectedContent + LEFT_BORDER_WIDTH,
     },
   }
 }

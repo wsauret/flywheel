@@ -145,8 +145,10 @@ export function mountToolbarBudget(layout: "wide" | "folded" | "phone" | "narrow
       press: (node: FixtureNode | undefined, key: string) => fire(node, "onKeyDown", { key, preventDefault() {}, stopPropagation() {} }),
       popoverOwner: () => withClass(root, "toolbar-readings"),
       moreRows: () => nodes(root).filter((node) => String(node.properties.class).split(" ").includes("toolbar-more-row")),
-      /** Lists `count` chats that need the person, which the header counts. */
-      setNeedsYou(count: number) { setCurrent((value) => ({ ...value, needsYou: { rows: [], unread: new Set(), count } })) },
+      setNeedsYou(...sessions: string[]) {
+        const rows = sessions.map((sessionId) => ({ kind: "question" as const, sessionId, since: 1 }))
+        setCurrent((value) => ({ ...value, needsYou: { rows, unread: new Set(), count: rows.length } }))
+      },
       needs: () => withClass(root, "toolbar-needs"),
       setLocation(executionCwd: string | undefined, git: ClientViewState["git"]) { setCurrent((value) => ({ ...value, executionCwd, git })) },
       location: () => withClass(root, layout === "phone" ? "toolbar-subtitle" : "toolbar-location"),

@@ -15,6 +15,7 @@ import { REPLACING_FREE_PLAN } from "../../../protocol/client/auth-login.js"
 import { accountReading, API_KEY_VARIABLE_NOTE, BROWSER_LOGIN_COPY, disconnectConsequence, LOGIN_QUESTION_COPY, paidUseEvidence } from "../../../protocol/client/auth/provider-account-copy.js"
 import type { ProviderCatalogDiscovery } from "../../../protocol/auth/provider-model-preference-protocol-types.js"
 import { authStatusPresentation } from "./auth-status-presentation.js"
+import type { AuthStatusInput } from "../../../protocol/client/auth/auth-status-state.js"
 import { ModalFooter } from "../../components/modal/modal-footer.js"
 import { AUTH_LIST_FOOTERS, listFooter } from "./auth-list-footer.js"
 import { ModelAccountsView, ProviderModelsView, providerModelsFooterRows } from "./available-models.js"
@@ -235,17 +236,26 @@ function ProviderRow(props: { row: Extract<AuthRow, { kind: "provider" }>; index
   )
 }
 
+function rowStatus(row: Extract<AuthRow, { kind: "account" | "provider" }>, theme: TuiTheme, status: AuthStatusInput) {
+  const login = authStatusPresentation(status)
+  const usage = row.capabilityAccount?.providerStatus
+  const tone = usage === "exhausted" ? "warning" : login.tone
+  const prefix = row.kind === "provider" && tone === "healthy" ? "✓ " : ""
+  const suffix = usage === undefined ? "" : ` · usage ${usageStatusLabel(usage)}`
+  return {
+    text: row.saving ? "Saving..." : `${prefix}${login.text}${suffix}`,
+    color: tone === "healthy" ? theme.success : tone === "warning" ? theme.warning : theme.textMuted,
+  }
+}
+
 function AccountRow(props: { row: Extract<AuthRow, { kind: "account" }>; index: number; cursor: number; rowWidth: number; onSelect: (index: number) => void }) {
   const { theme } = useTheme()
   const active = createMemo(() => props.cursor === props.index)
   const content = createMemo(() => {
     const reading = accountReading(props.row.option, props.row.account)
-    const accountState = authStatusPresentation(reading.status)
-    const capabilityStatus = props.row.capabilityAccount === undefined ? undefined : `usage ${usageStatusLabel(props.row.capabilityAccount.providerStatus)}`
-    const status = props.row.saving ? "Saving..." : capabilityStatus === undefined ? accountState.text : `${accountState.text} · ${capabilityStatus}`
+    const { text: status, color: statusColor } = rowStatus(props.row, theme, reading.status)
     const label = truncateToWidth(`  └ ${reading.title}`, Math.max(0, props.rowWidth - displayWidth(status) - 2))
     const pad = Math.max(1, props.rowWidth - displayWidth(label) - displayWidth(status) - 1)
-    const statusColor = accountState.tone === "healthy" ? theme.success : accountState.tone === "warning" ? theme.warning : theme.textMuted
     return new StyledText([stFg(active() ? theme.primary : theme.textMuted)(active() ? ">" : " "), stFg(theme.text)(label), stFg(theme.text)(" ".repeat(pad)), stFg(statusColor)(status)])
   })
   return <box selectable={false} backgroundColor={active() ? theme.backgroundElement : undefined} paddingLeft={2} paddingRight={1} onMouseDown={() => props.onSelect(props.index)}><text ref={(el: TextRenderable) => { createEffect(() => { el.content = content() }) }} overflow="hidden" wrapMode="none" /></box>
@@ -254,16 +264,12 @@ function AccountRow(props: { row: Extract<AuthRow, { kind: "account" }>; index: 
 function providerRowContent(row: Extract<AuthRow, { kind: "provider" }>, active: boolean, theme: TuiTheme, rowWidth: number): StyledText {
   const cursor = active ? ">" : " "
   const rawLabel = ` ${row.option.label}`
-  const presentation = authStatusPresentation(row.option)
-  const capabilityStatus = row.capabilityAccount === undefined ? undefined : `usage ${usageStatusLabel(row.capabilityAccount.providerStatus)}`
-  const status = capabilityStatus === undefined ? presentation.text : `${presentation.text} · ${capabilityStatus}`
-  const statusDisplay = row.saving ? "Saving..." : presentation.tone === "healthy" ? `✓ ${status}` : status
+  const { text: statusDisplay, color: statusColor } = rowStatus(row, theme, row.option)
   const labelSpace = Math.max(0, rowWidth - displayWidth(cursor) - displayWidth(statusDisplay) - 1)
   const label = truncateToWidth(rawLabel, labelSpace)
   const api = serverApiNote(row.option.server)
   // The server's settings name its API too, so a narrow row gives up the note before the name.
   const note = api !== undefined && displayWidth(`${rawLabel} · ${api}`) <= labelSpace ? ` · ${api}` : ""
-  const statusColor = presentation.tone === "healthy" ? theme.success : presentation.tone === "warning" ? theme.warning : theme.textMuted
   const pad = Math.max(1, rowWidth - displayWidth(cursor) - displayWidth(label) - displayWidth(note) - displayWidth(statusDisplay))
 
   return new StyledText([
