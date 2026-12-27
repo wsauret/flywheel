@@ -1,0 +1,56 @@
+docs/product-intent/interaction.md
+  h_4b47e9e4a8b456 769-772
+src/tui/components/modal/help/modal-help-shortcuts.ts
+  h_4b47e9e4a8b456 119,121,132
+src/tui/hooks/overlays/modals/session/use-session-modal.ts
+  h_4b47e9e4a8b456 77,124,273-281,285,488,509,576-579,594
+src/tui/modals/session-picker/picker-helpers.ts
+  h_4b47e9e4a8b456 51
+src/tui/modals/session-picker/picker-rows.ts
+  h_4b47e9e4a8b456 103,106,114
+src/tui/modals/session-picker/picker-types.ts
+  h_4b47e9e4a8b456 80,112-113
+src/tui/modals/session-picker/session-list-column.tsx
+  h_4b47e9e4a8b456 37,46,48
+src/tui/modals/session-picker/session-picker-list.tsx
+  h_4b47e9e4a8b456 4,12-13,34,55,60,79-86,174-179,206-213,277-279,301,352,354-355,357
+src/tui/modals/session-picker/session-picker-row.tsx
+  h_4b47e9e4a8b456 11,15,40,70,109-117,139-149,216,221-225,227-230
+src/tui/shell/terminal/session-drawer.tsx
+  h_4b47e9e4a8b456 147
+src/tui/terminal/keymap/session-list-keys.ts
+  h_4b47e9e4a8b456 29
+src/workflows/docs/keys.md
+  h_4b47e9e4a8b456 96-97
+tests/integration/local/terminal-session-list.test.ts
+  h_4b47e9e4a8b456 29,31-32,70-71,76,119,152,239,248,253
+tests/unit/tui/components/modal/help/modal-help.test.ts
+  h_4b47e9e4a8b456 93-94,117,122
+tests/unit/tui/hooks/_session-modal-fixtures.ts
+  h_4b47e9e4a8b456 165
+tests/unit/tui/hooks/overlays/modals/session/use-session-modal-projects.test.ts
+  h_4b47e9e4a8b456 92,137,144,146,149,157,163,182-183,203,214,374,381,383,386,394-419,428,477-478,548-549
+tests/unit/tui/modals/session-picker/picker-rows.test.ts
+  h_4b47e9e4a8b456 28-29,54,59-60,74,85-88,95,107
+tests/unit/tui/modals/session-picker/session-picker-row.test.ts
+  h_4b47e9e4a8b456 215-218
+tests/unit/tui/modals/session-picker/session-picker-scroll.test.tsx
+  h_4b47e9e4a8b456 287,303,306-307,309-312
+tests/unit/tui/modals/session-picker/session-picker-text-entry.test.tsx
+  h_4b47e9e4a8b456 74,167
+tests/unit/tui/shell/terminal/session-drawer.test.tsx
+  h_4b47e9e4a8b456 81-82,231
+tests/unit/tui/shell/terminal/terminal-shell.test.tsx
+  h_4b47e9e4a8b456 67-107
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "e33cc0ab042049265f4b279191ff5dab36dcdb0b",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
