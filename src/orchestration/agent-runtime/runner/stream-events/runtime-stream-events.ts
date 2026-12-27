@@ -1,14 +1,13 @@
-import { boundProviderDetail, classifyApiError } from "../../../../infra/providers/llm/errors/provider-error-copy.js";
+import { boundProviderDetail } from "../../../../infra/providers/llm/errors/provider-error-copy.js";
+import { redactSecrets } from "../../../../infra/redact-secrets.js";
 import { createRuntimeEvent } from "../../../../infra/substrate/runtime-facts/runtime-event-factory.js";
 import type { SessionNoticeOperation } from "../../../../infra/substrate/events/session-notice.js";
 import { PROVIDER_NOTICE_SCOPE, resolveProviderNotices } from "../agent-resilience.js";
-import type { StreamEvent } from "../../llm/types.js";
+import { isGeneratedOutput, type StreamEvent } from "../../llm/types.js";
 import type { RequestToolSurfaceOwner } from "../../request/request-tool-surface.js";
 import { emitAgentStreamEvent, type StreamedThinking } from "./runner-stream-events.js";
 import type { TurnUsageTracker } from "../../request/usage/turn-usage-tracker.js";
 import type { AgentOptions } from "../../types.js";
-
-const NON_STREAM_EVENT_KINDS = new Set(["context_update", "compaction_start", "compaction_done", "stream_abandoned", "stream_attempt_start"]);
 
 type ProviderNotice = Extract<SessionNoticeOperation, { type: "upsert" }>["notice"];
 
@@ -34,8 +33,8 @@ export function createRuntimeStreamEvents(input: {
   // transition. The run starts with one pending, and each notice upserted
   // into the scope makes another: this handler is the only producer that
   // moves the connection away from "connected", always with such a notice.
-  // The first stream event after it settles both once, so a streamed token
-  // resolves nothing.
+  // Acknowledgement and usage do not prove generation. Only the first
+  // output or settlement resolves both, never every token.
   let settlePending = true;
   const upsertNotice = (notice: ProviderNotice): void => {
     settlePending = true;
@@ -47,7 +46,7 @@ export function createRuntimeStreamEvents(input: {
         handleProviderNoticeEvent(streamEvent, options, sessionId, upsertNotice);
         return;
       }
-      if (settlePending && !NON_STREAM_EVENT_KINDS.has(streamEvent.kind)) {
+      if (settlePending && (streamEvent.kind === "done" || isGeneratedOutput(streamEvent))) {
         settlePending = false;
         options.lifecycle.onConnectionState?.("connected");
         options.onNotice?.(resolveProviderNotices());
@@ -117,14 +116,13 @@ function handleProviderNoticeEvent(
         reason: streamEvent.reason,
         ...(options.purpose.kind === "subagent" ? { parent_tool_use_id: options.purpose.parentToolUseId } : {}),
       }));
-      const copy = classifyApiError(streamEvent.reason);
       upsertNotice({
         id: PROVIDER_RETRY_NOTICE_ID,
         scope: PROVIDER_NOTICE_SCOPE,
         presentation: "provider.reconnect_progress",
         severity: "warning",
         title: "Reconnecting to model provider",
-        message: copy.detail === undefined ? copy.message : boundProviderDetail(copy.detail),
+        message: boundProviderDetail(redactSecrets(streamEvent.reason).replace(/\s+/g, " ").trim()),
         retry: {
           count: streamEvent.attempt,
           maxRetries: streamEvent.maxAttempts,

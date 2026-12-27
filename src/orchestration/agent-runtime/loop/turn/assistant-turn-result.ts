@@ -10,7 +10,7 @@ import { toolUseBlock } from "./agent-state.js";
 import type { AgentRuntimeError, ContextOverflow, OutputOverflow } from "../../llm/routing/runtime-errors.js";
 import { assertNever } from "../../../../infra/guards/assert-never.js";
 import type { ProviderRequestServedSpeed, ProviderTransportContext } from "../../../session/runtime-facts/provider-request-audit-types.js";
-import type { AssistantMetadata, ProviderStreamEvent, ToolCall, AssistantOutputIdentity } from "../../llm/types.js";
+import { isGeneratedOutput, type AssistantMetadata, type ProviderStreamEvent, type ToolCall, type AssistantOutputIdentity } from "../../llm/types.js";
 import type { CompletedStopReason } from "../../../../infra/providers/llm/conversation/messages.js";
 import type { ContentBlock } from "../../../../infra/providers/llm/conversation/conversation-message.js";
 
@@ -71,30 +71,12 @@ export function createResponseEvidence() {
     get generatedOutput() { return generatedOutput; },
     get interruptedToolName() { return [...drafts.values()].at(-1); },
     observe(event: ProviderStreamEvent): void {
+      generatedOutput ||= isGeneratedOutput(event);
       switch (event.kind) {
-        case "text_delta":
-          generatedOutput ||= event.text.length > 0;
-          break;
-        case "text_terminal":
-          generatedOutput ||= event.content.length > 0;
-          break;
-        case "thinking_complete":
-          generatedOutput ||= event.thinking.length > 0 || Boolean(event.signature);
-          break;
-        // A reasoning item opens with an empty delta before it produces any text.
-        case "thinking_delta":
-        case "reasoning":
-          generatedOutput = true;
-          break;
         case "tool_input_start":
-          generatedOutput = true;
           drafts.set(event.toolUseId, event.name);
           break;
-        case "tool_input_delta":
-          generatedOutput ||= (event.generationText ?? event.partialJson).length > 0;
-          break;
         case "tool_use":
-          generatedOutput = true;
           drafts.delete(event.toolCall.id);
           break;
         case "usage":

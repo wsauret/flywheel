@@ -1,7 +1,7 @@
 import { summarizeProviderError } from "../../../../infra/providers/llm/errors/provider-error-diagnostic.js";
 import { attemptRequest, createAssistantAttempt, type AssistantAttemptInput } from "./assistant-turn-attempt.js";
 import type { AssistantTurnResult } from "./assistant-turn-result.js";
-import { isFailoverFailure } from "../../llm/stream/provider-failure.js";
+import { isFailoverFailure, providerAnswer } from "../../llm/stream/provider-failure.js";
 import { ThinkingPrefixMismatchError } from "../../llm/errors.js";
 import type { PreparedRequestAttempt } from "../../request/request-tool-surface.js";
 import { NO_SYSTEM_PROMPT } from "../../llm/system-prompt-tiers.js";
@@ -74,7 +74,7 @@ function streamRetryEvent(retry: ProviderRetry): StreamRetryEvent {
     kind: "stream_retry",
     attempt: retry.attempt,
     maxAttempts: retry.maxAttempts,
-    reason: retry.failure.message,
+    reason: providerAnswer(retry.failure) ?? retry.failure.message,
     delayMs: retry.delayMs,
     error: summarizeProviderError(retry.failure.cause),
   };

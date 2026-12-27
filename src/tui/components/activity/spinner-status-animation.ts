@@ -224,6 +224,7 @@ export interface StatusLinePart {
   text: string
   tone: "status" | "metadata" | "muted" | "border"
   action?: StatusAction
+  truncate?: true
 }
 
 
@@ -248,7 +249,7 @@ export function statusLineParts(status: SpinnerStatus): StatusLinePart[] {
   for (const seg of status.segments) {
     parts.push(
       { text: METADATA_SEP, tone: "border" },
-      { text: ` ${seg.text} `, tone: seg.colored ? "status" : "metadata", ...(seg.action ? { action: seg.action } : {}) },
+      { text: ` ${seg.text} `, tone: seg.colored ? "status" : "metadata", ...(seg.action ? { action: seg.action } : {}), ...(seg.truncate ? { truncate: true } : {}) },
     )
   }
   return parts

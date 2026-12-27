@@ -24,6 +24,7 @@ function sessionState() {
     onNotice,
     onConnectionState: (state: ConnectionState) => { states.push(state) },
     notices: () => notices.map((notice) => notice.title),
+    current: () => notices[0],
     states,
     resolves: () => operations.filter((operation) => operation.type === "resolve-scope").length,
   }
@@ -88,7 +89,12 @@ describe("runtime stream events: notices and connection state change on transiti
     expect({ resolves: session.resolves(), states: session.states.length }).toEqual(settled)
   })
 
-  test("retry notices survive preparation until the provider starts responding", async () => {
+  test.each([
+    text,
+    { kind: "thinking_delta", blockKey: "r", text: "" },
+    { kind: "tool_input_start", toolUseId: "t", name: "read" },
+    { kind: "done", stopReason: "end_turn" },
+  ] as const)("retry notices survive acknowledgement until output or settlement: %o", async (output) => {
     const session = sessionState()
     const stream = await runStream(session)
     stream.onEvent(retry)
@@ -100,6 +106,11 @@ describe("runtime stream events: notices and connection state change on transiti
     expect(session.resolves()).toBe(0)
 
     stream.onEvent({ kind: "provider_response_started" })
+    stream.onEvent({ kind: "usage", final: false, inputTokens: 1, outputTokens: 0, cacheReadTokens: null, cacheCreateTokens: 0, reasoningTokens: 0 })
+    stream.onEvent({ kind: "text_delta", blockKey: "a", text: "" })
+    expect(session.current()).toMatchObject({ message: "overloaded", retry: { count: 1, maxRetries: 3 } })
+    expect(session.states).toEqual(["retrying"])
+    stream.onEvent(output)
     expect(session.notices()).toEqual([])
     expect(session.states).toEqual(["retrying", "connected"])
   })

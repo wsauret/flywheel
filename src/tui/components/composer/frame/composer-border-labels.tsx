@@ -2,6 +2,7 @@ import { RGBA, fg as stFg, type TextChunk } from "@opentui/core"
 import { useSpinnerFrame } from "@tui/components/activity/use-spinner-frame"
 import type { TuiTheme } from "@tui/context/theme/tui-theme"
 import { chunksLength } from "@tui/terminal/text-attributes.js"
+import { displayWidth, truncateToWidth } from "@tui/terminal/text.js"
 import type { Accessor } from "solid-js"
 import { createMemo } from "solid-js"
 import { keyHintText, PROMPT_LABEL_SEPARATOR } from "./key-hint-row-state.js"
@@ -69,7 +70,17 @@ function createPromptStatusDisplay(props: PromptStatusChunksProps) {
     let parts = statusLineParts(status)
     // Drop each separator with its metadata, then the optional rule fill
     // after a short verb. A narrow prompt still shows the spinner.
-    while (parts.length > 1 && 2 + parts.reduce((sum, part) => sum + part.text.length, 0) > maxWidth) {
+    while (parts.length > 1) {
+      const overflow = 2 + parts.reduce((sum, part) => sum + (part.truncate ? displayWidth(part.text) : part.text.length), 0) - maxWidth
+      if (overflow <= 0) break
+      const last = parts.at(-1)
+      if (last?.truncate) {
+        const room = displayWidth(last.text) - overflow - 2
+        if (room > 1) {
+          last.text = ` ${truncateToWidth(last.text.trim(), room, "…")} `
+          break
+        }
+      }
       parts = parts.slice(0, parts.length === 2 ? -1 : -2)
     }
 

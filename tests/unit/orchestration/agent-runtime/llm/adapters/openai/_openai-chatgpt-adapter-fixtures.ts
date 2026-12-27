@@ -78,7 +78,7 @@ export const COST_INFO: ModelInfo = {
 interface AdapterState {
   streamEvents: UnknownRecord[];
   /** Null simulates a handshake failure after dispatch; undefined skips WebSocket. */
-  webSocketStreamEvents: UnknownRecord[] | null | undefined;
+  webSocketStreamEvents: UnknownRecord[] | AsyncIterable<UnknownRecord> | null | undefined;
   lastResponsesCreateParams: UnknownRecord | undefined;
   invocationOrder: string[];
   ensureFreshCalls: Array<{ signal?: AbortSignal }>;
@@ -94,8 +94,8 @@ export const state: AdapterState = {
   ensureFreshImpl: undefined,
 };
 
-async function* emitFrames(frames: Array<UnknownRecord>): AsyncGenerator<UnknownRecord> {
-  for (const frame of frames) yield frame;
+async function* emitFrames(frames: UnknownRecord[] | AsyncIterable<UnknownRecord>): AsyncGenerator<UnknownRecord> {
+  yield* frames;
 }
 
 /** Installs faithful SDK transport and credential seams for one test file, then restores them when the file finishes. */

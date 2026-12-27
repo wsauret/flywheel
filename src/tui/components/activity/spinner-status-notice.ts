@@ -11,15 +11,18 @@ export function noticeSpinnerStatus(notice: SessionNotice, width: number, nowMs 
     : notice.severity === "error"
       ? "Disconnected"
       : "Waiting"
-  // A capacity wait states its title and details in CapacityWaitNotice above the prompt.
-  const segments: MetadataSegment[] = notice.wait ? [] : [{ text: notice.title, colored: notice.severity !== "info" }]
+  // Only in-place retries have both a limit and a delay. Resamples and
+  // unattended restarts state their own titles instead.
+  const reconnect = retry?.maxRetries !== undefined && retry.delayMs !== undefined
+  const segments: MetadataSegment[] = notice.wait || reconnect ? [] : [{ text: notice.title, colored: notice.severity !== "info" }]
   if (retry) {
     const attempt = retry.maxRetries ? `${retry.count}/${retry.maxRetries}` : `${retry.count}`
     segments.push({ text: `retry ${attempt}`, colored: false })
+    if (reconnect) segments.push({ text: notice.message, colored: true, truncate: true })
     const remainingMs = retry.nextAttemptAt !== undefined
-      ? Math.max(0, retry.nextAttemptAt - nowMs)
+      ? retry.nextAttemptAt - nowMs
       : retry.delayMs
-    if (remainingMs !== undefined) segments.push({ text: formatNoticeDelay(remainingMs), colored: true })
+    if (remainingMs !== undefined && remainingMs > 0) segments.push({ text: formatNoticeDelay(remainingMs), colored: true })
   }
   if (notice.action) {
     segments.push({ text: notice.action.command ?? notice.action.label, colored: true })
@@ -28,7 +31,8 @@ export function noticeSpinnerStatus(notice: SessionNotice, width: number, nowMs 
   const neutral = notice.wait !== undefined || notice.severity === "info"
   return {
     verb,
-    segments: composeSegments(verb, segments, width),
+    // Only the prompt border knows the width left beside the shortcut hints.
+    segments: reconnect ? segments : composeSegments(verb, segments, width),
     colorMode: neutral ? "normal" : "stalled",
     intensity: neutral ? 0 : notice.severity === "error" ? 1 : 0.5,
     indicator: "spinner",
@@ -36,6 +40,6 @@ export function noticeSpinnerStatus(notice: SessionNotice, width: number, nowMs 
 }
 
 function formatNoticeDelay(delayMs: number): string {
-  if (delayMs < 1000) return `${Math.max(0, Math.round(delayMs))}ms`
+  if (delayMs < 1000) return `${Math.ceil(delayMs)}ms`
   return `${Math.ceil(delayMs / 1000)}s`
 }

@@ -13,10 +13,9 @@ import type { StreamTelemetrySink } from "../types.js";
  * Stream idle deadline profiles. The deadline runs two clocks:
  *
  *   Frame clock (FAST or PATIENT base): time since the last frame of any
- *              kind, heartbeats included. Silence here means the connection
- *              or server is dead. FAST covers steady token-stream providers
- *              (OpenAI Responses), which stream tool-call arguments in
- *              chunks. PATIENT covers Anthropic, whose SDK drops its ping
+ *              kind, heartbeats included. FAST covers OpenAI Responses
+ *              after output starts. PATIENT covers the wait between its
+ *              acknowledgement and first output, Anthropic, whose SDK drops its ping
  *              heartbeats before they reach the adapter, so extended-thinking
  *              gaps arrive as total frame silence, and Gemini, which composes
  *              a functionCall silently and sends it whole, so a large tool
@@ -83,7 +82,8 @@ export interface StreamLivenessOptions {
   idleTimeoutMs?: number;
   /** Silences shorter than the deadline that each report one partial stall. */
   stallThresholds?: readonly number[];
-  timeoutMessage?: (event: StreamTimeoutEvent) => string;
+  /** Active time since progress can exceed the frame deadline when heartbeats arrive. */
+  timeoutMessage?: (event: StreamTimeoutEvent, elapsedMs: number) => string;
   clock?: LivenessClock;
 }
 
@@ -91,6 +91,8 @@ export interface StreamLivenessOptions {
 export interface StreamLiveness {
   /** The request is sent: the first frame gets the TTFT deadline. */
   preStream(): void;
+  /** The provider acknowledged the request but has not produced output yet. */
+  acknowledge(): void;
   /** A real frame arrived: both clocks re-arm. */
   frame(): void;
   /** A heartbeat frame arrived: only the frame clock re-arms. */
@@ -191,7 +193,7 @@ export function createStreamLiveness(options: StreamLivenessOptions, hooks: Atte
       ? new ThinkingStallError({ ...(thinking.blockKey === undefined ? {} : { blockKey: thinking.blockKey }), elapsedMs: reasoningIdleTimeoutMs })
       : undefined;
     const error = thinkingStall ?? new StreamIdleTimeoutError(
-      options.timeoutMessage?.(event) ?? `Provider stream ${event.phase === "pre-stream" ? "pre-stream timeout" : "idle timeout"}`,
+      options.timeoutMessage?.(event, activeNow() - lastResetAt) ?? `Provider stream ${event.phase === "pre-stream" ? "pre-stream timeout" : "idle timeout"}`,
       event.phase,
     );
     failure = { error: normalizeProviderAttemptFailure(error) };
@@ -245,6 +247,9 @@ export function createStreamLiveness(options: StreamLivenessOptions, hooks: Atte
   return {
     preStream() {
       reset(STREAM_TTFT_TIMEOUT_MS, "pre-stream");
+    },
+    acknowledge() {
+      reset(STREAM_IDLE_TIMEOUT_PATIENT_MS, "idle");
     },
     frame: resetForCurrentState,
     keepalive() {

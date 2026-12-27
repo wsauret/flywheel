@@ -322,6 +322,31 @@ describe("computeComposerBorderLayout", () => {
     }
   })
 
+  it("keeps the retry count and timeout reason after backoff without a stale countdown", async () => {
+    const notice: SessionNotice = {
+      id: "retry", scope: "provider", presentation: "provider.reconnect_progress", severity: "warning",
+      title: "Reconnecting to model provider", message: "Flywheel timeout: 300s without output (gpt-5.4)",
+      startedAt: 100, updatedAt: 100, retry: { count: 2, maxRetries: 3, delayMs: 1000, nextAttemptAt: 1100 },
+    }
+    const status = noticeSpinnerStatus(notice, 80, 1100)
+    expect(status.segments).toMatchObject([{ text: "retry 2/3", colored: false }, { text: notice.message, colored: true }])
+    const frame = await renderStatusFrame({ theme: resolvedTheme, status, maxWidth: 80 })
+    try {
+      await frame.renderOnce()
+      expect(frame.captureCharFrame()).toContain("retry 2/3 ── Flywheel timeout: 300s without output (gpt-5.4)")
+    } finally {
+      frame.renderer.destroy()
+    }
+    const busy = noticeSpinnerStatus({ ...notice, message: `HTTP 503, ${"busy ".repeat(50)}` }, 80, 1200)
+    const narrow = await renderStatusFrame({ theme: resolvedTheme, status: busy, maxWidth: 50 })
+    try {
+      await narrow.renderOnce()
+      expect(narrow.captureCharFrame()).toMatch(/retry 2\/3 ── HTTP 503, busy.*…/)
+    } finally {
+      narrow.renderer.destroy()
+    }
+  })
+
   it("uses border separators between plain and colored segments", () => {
     const parts = statusLineParts({
       verb: "Thinking",

@@ -12,6 +12,7 @@ export type StatusAction = "background" | "watch"
 export interface MetadataSegment {
   text: string
   colored: boolean
+  truncate?: true
   action?: StatusAction
 }
 

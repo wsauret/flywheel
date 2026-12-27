@@ -311,6 +311,24 @@ export interface AssistantOutputIdentity {
 
 export type StreamEvent = (ProviderStreamEvent | RuntimeEvent) & { readonly outputIdentity?: AssistantOutputIdentity };
 
+/** Whether this event proves that the model started generating, even before a block settles. */
+export function isGeneratedOutput(event: StreamEvent): boolean {
+  switch (event.kind) {
+    case "text_delta": return event.text.length > 0;
+    case "text_terminal": return event.content.length > 0;
+    case "thinking_complete": return event.thinking.length > 0 || Boolean(event.signature);
+    case "tool_input_delta": return (event.generationText ?? event.partialJson).length > 0;
+    // A reasoning item opens with an empty delta before it produces any text.
+    case "thinking_delta":
+    case "reasoning":
+    case "tool_input_start":
+    case "tool_use":
+      return true;
+    default:
+      return false;
+  }
+}
+
 export type CacheRetention = Exclude<CacheRetentionPolicy, "provider"> | "none";
 
 /** Cross-provider tool-choice constraint. `auto` (default) lets the model

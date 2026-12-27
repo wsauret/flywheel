@@ -9,7 +9,7 @@
  * "stream closed before response.completed" transient error.
  */
 
-import { describe, it, expect, beforeEach, spyOn } from "bun:test";
+import { describe, it, expect, beforeEach, jest, spyOn } from "bun:test";
 import { DebugLog } from "../../../../../../../src/infra/diagnostics/debug-log.js";
 import { Redacted } from "effect";
 import type { OpenAIAuth } from "../../../../../../../src/infra/providers/auth/openai/openai-auth-types.js";
@@ -73,6 +73,38 @@ describe("OpenAI Responses terminal frames", () => {
     state.ensureFreshImpl = undefined;
     const mod = await import("../../../../../../../src/orchestration/agent-runtime/llm/adapters/openai/openai.js");
     createOpenAIAdapter = mod.createOpenAIAdapter;
+  });
+
+  it.each([
+    ["acknowledgement", undefined, 300],
+    ["text", { type: "response.output_text.delta", output_index: 0, delta: "Hello" }, 45],
+    ["tool", { type: "response.output_item.added", output_index: 0, item: { type: "function_call", call_id: "call_1", name: "read" } }, 45],
+  ] as const)("times silence after %s from the last real progress, not metadata", async (_label, output, seconds) => {
+    const client = await createOpenAIAdapter(CHATGPT_AUTH, "gpt-5.4", REASONING_INFO);
+    const expired: number[] = [];
+    jest.useFakeTimers();
+    try {
+      using _clock = spyOn(performance, "now").mockImplementation(() => Date.now());
+      const start = Date.now();
+      state.webSocketStreamEvents = (async function* () {
+        yield { type: "response.created", response: { id: "resp" } };
+        yield { type: "response.in_progress" };
+        yield { type: "codex.response.metadata" };
+        yield { type: "codex.rate_limits" };
+        jest.advanceTimersByTime(60_000);
+        if (output) yield output;
+        else yield { type: "codex.rate_limits" };
+        jest.advanceTimersByTime(seconds * 1000 - (output ? 0 : 60_000));
+      })();
+      const result = collectStreamEvents(client, { telemetry: { observe(event) {
+        if (event.source === "watchdog" && event.kind === "timeout") expired.push(Date.now() - start);
+      } } });
+      await expect(result).rejects.toThrow();
+      expect(expired).toEqual([output ? 105_000 : 300_000]);
+      await expect(result).rejects.toThrow(`Flywheel timeout: ${seconds}s without output (gpt-5.4)`);
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   // Only a stated minimum lifetime is retention evidence; the echoed retention policy bounds only the maximum.

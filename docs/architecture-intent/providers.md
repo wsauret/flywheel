@@ -255,9 +255,9 @@ Not: A local stream semaphore, or a provider-wide pause driven by one request's 
 
 Provider liveness deadlines count only the time during which the provider adapter is being consumed. The caller's processing of a yielded event, including local backpressure, pauses a deadline without losing its remaining network wait, and a paused deadline never suppresses cancellation or terminal usage settlement.
 
-## ARCH-PROVIDERS-093: Silent tool-call composition gets the patient deadline
+## ARCH-PROVIDERS-093: Silent composition gets the patient deadline
 
-A provider route that composes a tool call silently and delivers it whole uses the patient idle deadline, because a long silence there is the model writing, not a dead connection.
+A provider route that composes a tool call silently and delivers it whole uses the patient idle deadline. OpenAI Responses uses the same deadline from acknowledgement until the first text, reasoning or tool output. Metadata and heartbeats do not extend this wait. Once output starts, the normal streaming and reasoning deadlines apply.
 
 Not: The fast idle deadline on such a route, which cuts every large tool call at the same point and retries it without end.
 

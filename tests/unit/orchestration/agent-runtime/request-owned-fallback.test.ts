@@ -371,6 +371,9 @@ describe("request-owned fallback through SDK adapters and runtime settlement", (
     expect(await f.run()).toEqual({ kind: "completed" })
     expect(f.wires.map((wire) => wire.account)).toEqual(["account-0", "account-0", "account-0", "account-0", "anthropic_api"])
     assertReconnectingSuccess(f, 3)
+    expect(f.notices).toContainEqual(expect.objectContaining({
+      type: "upsert", notice: expect.objectContaining({ message: "HTTP 429, rate limit exceeded." }),
+    }))
     assertAccounting(f, false)
     expect(f.availability.genericEntryCount()).toBe(0)
     // The throttle is the account's own, never an outage of the provider.

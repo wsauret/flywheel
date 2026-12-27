@@ -34,6 +34,23 @@ const log = Log.create({ service: "llm-openai" });
 interface UnknownFields { [key: string]: unknown }
 interface StringFields { [key: string]: string }
 
+/** A message shell and service metadata can precede the first generated token. */
+function startsOutput(event: ResponseStreamEvent): boolean {
+  switch (event.type) {
+    case "response.output_text.delta":
+    case "response.refusal.delta":
+      return event.delta.length > 0;
+    case "response.reasoning_summary_text.delta":
+    case "response.reasoning_text.delta":
+    case "response.output_item.done":
+      return true;
+    case "response.output_item.added":
+      return event.item.type === "reasoning" || event.item.type === "function_call" || event.item.type === "custom_tool_call";
+    default:
+      return false;
+  }
+}
+
 export async function createOpenAIAdapter(
   auth: OpenAIAuth,
   defaultModel: string,
@@ -110,7 +127,11 @@ export async function createOpenAIAdapter(
         // oxlint-disable-next-line eslint/complexity -- boundary: one generator owns the ordered Responses stream state machine.
         yield* withStreamAttempt<ProviderStreamEvent>(async function* (attempt) {
           const runId = crypto.randomUUID();
-          const streamLiveness = attempt.armLiveness({ label: "llm-openai", provider: "OpenAI", telemetry: options.telemetry });
+          const streamLiveness = attempt.armLiveness({
+            label: "llm-openai", provider: "OpenAI", telemetry: options.telemetry,
+            timeoutMessage: ({ phase }, elapsedMs) =>
+              `Flywheel timeout: ${Math.round(elapsedMs / 1000)}s without ${phase === "pre-stream" ? "a response" : "output"} (${model})`,
+          });
 
           const params = descriptor.params;
 
@@ -212,7 +233,7 @@ export async function createOpenAIAdapter(
             let currentReasoningBlockKey = "";
             let receivedCompleted = false;
             let earlyResponseId: string | undefined;
-            let responseStarted = false;
+            let responsePhase: "pending" | "acknowledged" | "streaming" = "pending";
             const capturedReasoningIds = new Set<string>();
             // The key each reasoning item streamed under, by item id, so that a
             // refold at a different array position (see terminalOutputItems)
@@ -301,11 +322,13 @@ export async function createOpenAIAdapter(
                 streamLiveness.keepalive();
                 continue;
               }
-              streamLiveness.frame();
-              if (!responseStarted) {
-                responseStarted = true;
+              if (responsePhase === "pending") {
+                responsePhase = "acknowledged";
+                streamLiveness.acknowledge();
                 yield { kind: "provider_response_started" } as const;
               }
+              if (responsePhase === "acknowledged" && startsOutput(event)) responsePhase = "streaming";
+              if (responsePhase === "streaming") streamLiveness.frame();
 
               switch (event.type) {
                 case "response.created":

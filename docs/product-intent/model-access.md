@@ -16,7 +16,11 @@ Except for content refusals (PI-MODEL-031), Flywheel reports request failures su
 
 ## PI-MODEL-060: A failing candidate is retried in place before failover
 
-Flywheel retries a candidate that drops the connection, throttles, or reports overload in place with bounded backoff, and moves on only when those retries are spent. When the provider states a wait, the next try comes after it. A stated wait over a minute ends the retries at once and, without another route, becomes that agent's own wait (PI-MODEL-063). A rate limit that names no spent usage window, such as too many concurrent requests, is throttling that clears as other requests finish, never spent quota, whatever its text says. The session status shows the reconnect progress while it waits.
+Flywheel retries a candidate that drops the connection, throttles, or reports overload in place with bounded backoff, and moves on only when those retries are spent. When the provider states a wait, the next try comes after it. A stated wait over a minute ends the retries at once and, without another route, becomes that agent's own wait (PI-MODEL-063). A rate limit that names no spent usage window, such as too many concurrent requests, is throttling that clears as other requests finish, never spent quota, whatever its text says.
+
+## PI-MODEL-115: Retry progress stays visible until output resumes
+
+The session status shows reconnect progress while the request waits. The terminal shows the retry count and reason until the model produces text, reasoning or a tool call, or the request ends. Acknowledgement alone does not clear the reason. When Flywheel times out waiting for OpenAI output, the status names the model and the time spent waiting. It distinguishes this local timeout from a failure the provider reported.
 
 ## PI-MODEL-111: Trouble in one session never stops another session
 

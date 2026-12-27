@@ -45,7 +45,7 @@ type RunFn = (attempt: RetryState) => Promise<AgentRunResult>
 /** The one notice scope for provider trouble on this runner. Stream-level
  *  retries (runtime-assembly), resilience-level reconnects, and terminal
  *  blocked notices all publish into it, so a tier transition is a replacement
- *  and any forward path (turn start, first stream event, success, dismissal)
+ *  and any forward path (turn start, first model output, success, dismissal)
  *  clears the whole failure domain with one resolve. */
 export const PROVIDER_NOTICE_SCOPE = "runner:provider"
 
