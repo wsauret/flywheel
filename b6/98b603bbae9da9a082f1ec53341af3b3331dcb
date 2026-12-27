@@ -1,0 +1,38 @@
+docs/product-intent/interaction.md
+  h_4b47e9e4a8b456 771,791,799
+src/tui/hooks/overlays/modals/session/use-session-modal-types.ts
+  h_4b47e9e4a8b456 22
+src/tui/hooks/overlays/modals/session/use-session-modal.ts
+  h_4b47e9e4a8b456 156,487-488,497,532
+src/tui/modals/session-picker/picker-types.ts
+  h_4b47e9e4a8b456 88
+src/tui/modals/session-picker/session-picker-list.tsx
+  h_4b47e9e4a8b456 84,192
+src/tui/modals/session-picker/session-reading-pane.tsx
+  h_4b47e9e4a8b456 68,130-131,134-136
+src/tui/shell/terminal/session-drawer.tsx
+  h_4b47e9e4a8b456 283
+src/tui/terminal/keymap/session-list-keys.ts
+  h_4b47e9e4a8b456 33
+src/workflows/docs/keys.md
+  h_4b47e9e4a8b456 97-98
+tests/unit/tui/components/modal/help/modal-help.test.ts
+  h_4b47e9e4a8b456 94-95
+tests/unit/tui/hooks/overlays/modals/session/use-session-modal-projects.test.ts
+  h_4b47e9e4a8b456 393,417,419,431-438
+tests/unit/tui/modals/session-picker/session-preview-pane.test.tsx
+  h_4b47e9e4a8b456 377-380,395
+tests/unit/tui/shell/terminal/session-drawer.test.tsx
+  h_4b47e9e4a8b456 69-79,99,110,196,209-214,233
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "b698b603bbae9da9a082f1ec53341af3b3331dcb",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
