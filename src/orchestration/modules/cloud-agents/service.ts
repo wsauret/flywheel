@@ -19,6 +19,8 @@ export interface CloudAgentsService extends ModuleServiceInstance {
   view(): CloudAgentsView
   /** The model that writes the setup script, or undefined while the executor has not told it. */
   scriptModel(): string | undefined
+  /** Checks for guidance edits while an interactive client has the project open. */
+  followGuidance(connection: AbortSignal): void
   /** Shows the machines to the client behind `connection`, which hears each change of them until it says otherwise or
    *  ends. */
   watch(open: boolean, connection: AbortSignal): void
@@ -48,6 +50,8 @@ function noticesOf({ image, identityProblem, setup }: CloudAgentsState, usesMach
 export function createCloudAgentsService(services: Pick<AccountProjectModuleServices, "accountModules" | "chatDefault" | "directories" | "enabled" | "notify" | "onSelectionChanged" | "publish">): CloudAgentsService {
   const { projectRoot } = services.directories
   const watching = new Set<AbortSignal>()
+  const clients = new Set<AbortSignal>()
+  let guidanceTimer: ReturnType<typeof setInterval> | undefined
   const stated = new Map<string, string>()
   let stopControl: (() => void) | undefined
   let followed: CloudAgentsControl | undefined
@@ -57,7 +61,7 @@ export function createCloudAgentsService(services: Pick<AccountProjectModuleServ
 
   const control = (): CloudAgentsControl | undefined => services.enabled() ? services.accountModules?.service(cloudAgentsAccount)?.control : undefined
 
-  const readState = (): CloudAgentsState => control()?.view(projectRoot) ?? EMPTY_CLOUD_AGENTS_VIEW
+  const readState = (): CloudAgentsState => control()?.view(projectRoot, watching.size > 0) ?? EMPTY_CLOUD_AGENTS_VIEW
   const withMachines = (of: CloudAgentsState): CloudAgentsView => ({ ...of, machines: watching.size > 0 ? control()?.machines(projectRoot) ?? null : null })
 
   function publish(): void {
@@ -119,6 +123,17 @@ export function createCloudAgentsService(services: Pick<AccountProjectModuleServ
       return fault === undefined ? undefined : `Cloud agents could not start: ${fault}`
     },
     start: follow,
+    followGuidance(connection) {
+      if (connection.aborted || clients.has(connection)) return
+      clients.add(connection)
+      guidanceTimer ??= setInterval(() => control()?.checkGuidance(projectRoot), 5 * 60_000)
+      connection.addEventListener("abort", () => {
+        clients.delete(connection)
+        if (clients.size > 0) return
+        clearInterval(guidanceTimer)
+        guidanceTimer = undefined
+      }, { once: true })
+    },
     watch(open, connection) {
       if (!open || connection.aborted) {
         unwatch(connection)
@@ -126,11 +141,13 @@ export function createCloudAgentsService(services: Pick<AccountProjectModuleServ
       }
       if (watching.has(connection)) return
       watching.add(connection)
+      if (watching.size === 1) state = readState()
       connection.addEventListener("abort", () => unwatch(connection), { once: true })
       void control()?.readPrice(projectRoot)
       publish()
     },
     async dispose() {
+      clearInterval(guidanceTimer)
       stopControl?.()
       for (const stop of stops) await stop?.()
     },

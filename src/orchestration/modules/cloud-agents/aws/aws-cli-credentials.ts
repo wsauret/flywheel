@@ -14,24 +14,32 @@ const decodeExported = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.S
   Expiration: Schema.optionalKey(Schema.String),
 })))
 
-/** The credentials of one AWS profile, borrowed from the AWS CLI, which owns the person's sign-in. Only account setup
- *  and removal use them (ARCH-BOUNDARIES-019). */
+/** One export from a named profile. Never opens a browser or asks the CLI to run a model-supplied command. */
+export async function exportProfile(cli: Pick<AwsCli, "run">, profile: string, signal?: AbortSignal): Promise<AwsCredentials | "unknown" | "expired" | "unavailable"> {
+  const result = await cli.run(["configure", "export-credentials", "--format", "process", `--profile=${profile}`], signal ? { signal } : {})
+  const exported = result.exitCode === 0 && !result.timedOut && !result.stdoutTruncated ? Option.getOrUndefined(decodeExported(result.stdout)) : undefined
+  if (!exported) {
+    // A credential helper of the profile writes its own diagnosis here, so the text only selects the failure.
+    if (PROFILE_UNKNOWN.test(result.stderr)) return "unknown"
+    if (SIGN_IN_EXPIRED.test(result.stderr)) return "expired"
+    return "unavailable"
+  }
+  const expiresAt = exported.Expiration === undefined ? Number.NaN : Date.parse(exported.Expiration)
+  return {
+    keys: Redacted.make({ accessKeyId: exported.AccessKeyId, secretAccessKey: exported.SecretAccessKey, ...(exported.SessionToken === undefined ? {} : { sessionToken: exported.SessionToken }) }),
+    ...(Number.isNaN(expiresAt) ? {} : { expiresAt }),
+  }
+}
+
+/** The cached credentials used by account setup and removal (ARCH-BOUNDARIES-019). */
 export function createAwsCliCredentials(cli: Pick<AwsCli, "run" | "signInOf">, profile: string, now?: () => number): AwsCredentialSource {
   const signInExpired = async (): Promise<AwsError> => new AwsError({ kind: "sign-in-expired", profile, signIn: await cli.signInOf(profile) })
 
   async function ask(): Promise<AwsCredentials> {
-    const { exitCode, stdout, stderr } = await cli.run(["configure", "export-credentials", "--format", "process", `--profile=${profile}`])
-    const exported = exitCode === 0 ? Option.getOrUndefined(decodeExported(stdout)) : undefined
-    if (exported !== undefined) {
-      const expiresAt = exported.Expiration === undefined ? Number.NaN : Date.parse(exported.Expiration)
-      return {
-        keys: Redacted.make({ accessKeyId: exported.AccessKeyId, secretAccessKey: exported.SecretAccessKey, ...(exported.SessionToken === undefined ? {} : { sessionToken: exported.SessionToken }) }),
-        ...(Number.isNaN(expiresAt) ? {} : { expiresAt }),
-      }
-    }
-    // A credential helper of the profile writes its own diagnosis here, so the text only selects the failure.
-    if (PROFILE_UNKNOWN.test(stderr)) throw new AwsError({ kind: "profile-unknown", profile })
-    if (SIGN_IN_EXPIRED.test(stderr)) throw await signInExpired()
+    const result = await exportProfile(cli, profile)
+    if (typeof result !== "string") return result
+    if (result === "unknown") throw new AwsError({ kind: "profile-unknown", profile })
+    if (result === "expired") throw await signInExpired()
     throw new AwsError({ kind: "credentials-unavailable", profile })
   }
 

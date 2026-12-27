@@ -4,7 +4,7 @@ This document states the current intended experience for the setup, placement, f
 
 ## PI-CLOUD-001: One question sets up an AWS account
 
-Choose an AWS profile and region once. Flywheel shows the account number, resources, hourly price, and scope before creating anything. Global is selected initially. Project covers only this project. One confirmation covers account and image setup. Until the person confirms Global, no other project is enrolled. If permissions are missing, Flywheel creates nothing and shows the required policy. Only account setup and removal need AWS sign-in.
+Choose an AWS profile and region once. Flywheel shows the account number, resources, hourly price, and scope before creating anything. Global is selected initially. Project covers only this project. One confirmation covers account and image setup. Until the person confirms Global, no other project is enrolled. If permissions are missing, Flywheel creates nothing and shows the required policy. Only account setup and removal need AWS sign-in to manage cloud machines.
 
 ## PI-CLOUD-002: Each project gets one machine image
 
@@ -12,7 +12,7 @@ Global prepares new and existing projects as the person opens them, never by sca
 
 ## PI-CLOUD-003: An outdated image is rebuilt in the background
 
-Flywheel rebuilds the image automatically only when the project's setup script, dependency files, or Flywheel build recipe changes, or when AWS loses the image. Image age, file sizes, and commit counts do not trigger a build. Each machine gets the latest files at launch. Until a replacement is ready, agents use the current image if available and repeat setup only for different setup scripts or dependency files. A failed rebuild leaves an available image in use and shows one notice.
+Flywheel rebuilds the image automatically only when the setup script, dependency files, or build recipe changes, or when AWS loses the image. Changed instructions or skills trigger a setup assessment, not a rebuild by themselves. Image age, file sizes, and commit counts do not trigger a build. Each machine gets the latest files at launch. Until a replacement is ready, agents use the current image if available and repeat setup only for different setup scripts or dependency files. A failed rebuild leaves an available image in use and shows one notice.
 
 ## PI-CLOUD-004: One project setting says where agents run
 
@@ -36,7 +36,7 @@ Computer use, local MCP servers, claude.ai connectors, and image generation run 
 
 ## PI-CLOUD-009: Commands on a cloud machine find the project's programs
 
-An agent's commands on a cloud machine find the programs that the project's setup script installed and the search programs that Flywheel bounds. They do not see the environment variables or programs of the project's computer.
+An agent's commands on a cloud machine find the programs that the project's setup script installed and the search programs that Flywheel bounds. They receive the project credentials that setup identifies, not the rest of the project's computer environment.
 
 ## PI-CLOUD-010: File changes land before the handoff is accepted
 
@@ -66,9 +66,9 @@ When the connection to a cloud machine drops, or Flywheel restarts, updates, or 
 
 When the project's computer sleeps, stops, or loses its connection for five minutes, its cloud machines suspend with their commands. The machine of an interrupted agent suspends too. A suspended machine ends after one hour. The agent later continues on the same machine, or on a new one from the last capture. No machine runs longer than eight hours: an agent that still works continues on a new one.
 
-## PI-CLOUD-017: Cloud machines never depend on the person's AWS sign-in
+## PI-CLOUD-017: Running cloud machines does not require a personal AWS sign-in
 
-Cloud machines work while nobody is present. At setup, Flywheel creates an AWS identity for this computer that can only run cloud machines and build their images. It renews its access by itself, so an expired AWS sign-in stops nothing. When AWS refuses that identity, for example because an administrator removed it, the agents that need it fail with the reason. Their captured work is kept, and one notice says how to repair the setup.
+Cloud machines work while nobody is present. At setup, Flywheel creates an AWS identity for this computer that can only run cloud machines and build their images. It renews its access by itself. An expired personal sign-in affects only commands that use it. When AWS refuses the machine management identity, the agents that need it fail with the reason. Their captured work is kept, and one notice says how to repair the setup.
 
 ## PI-CLOUD-018: A machine that cannot start fails its agent with the reason
 
@@ -90,18 +90,22 @@ One command on every client shows the AWS account, each project's image and its 
 
 A subagent that works in the directory of a parent on a cloud machine uses that machine, so each sees the other's file changes at once. Their changes land together, with the parent's. Before any other child starts, the parent's changes land, so that the child sees them.
 
-## PI-CLOUD-023: A cloud machine holds no login of the person
+## PI-CLOUD-023: A cloud machine receives the project credentials its tools need
 
-A cloud machine holds no model login, no AWS credential, and no login to the project's Git host. Flywheel keeps the project's files only on the person's computers and in the person's own AWS account, and never pushes unfinished work to a Git remote.
+Each new machine automatically receives current credentials for the project tools that setup identifies. Credential delivery happens after setup, outside the image. It gets no model, MCP, Flywheel infrastructure or Git login. Flywheel keeps the project's files only on the person's computers and in the person's own AWS account, and never pushes unfinished work to a Git remote.
 
 ## PI-CLOUD-024: One confirmation runs the whole setup in the background
 
-Confirmation shows the AWS account, cost, uploads, and model edits to the setup script. Global extends these permissions to other projects the person opens. Untracked environment files need separate permission per project. Setup runs without a chat and continues after clients close or Flywheel restarts. It builds an existing script directly. A model corrects build failures from the log, with four builds at most. Only the Cloud agents panel shows progress, failure details, logs, and retry.
+Confirmation explains the AWS account, cost, uploads, model edits to the setup script and automatic delivery of project credentials. Global extends these permissions to other projects the person opens. Untracked environment files need separate permission per project. Setup runs without a chat and continues after clients close or Flywheel restarts. At setup and explicit rebuild, a model checks which programs and access the project needs, even with an existing script. It corrects build failures from the log, with four builds at most. Only the Cloud agents panel shows progress, failure details, logs, and retry.
 
 ## PI-CLOUD-025: The model of a setup changes only the setup script
 
-The model that writes or corrects the setup script runs on the project's computer and reads the project's files, but no environment file. If a private file has changed or disappeared since a failed build, Flywheel withholds that log from the model and builds again within the same limit. It changes only the script and commits nothing. A version that the person saves meanwhile stays, and Flywheel builds that one. When only a person can go on, for example because a secret or a right is missing, setup stops and says so.
+The setup model runs on the project's computer. It uses working agents' project and global instructions, skills, project memory and MCP descriptions, without their conversations, roles or tasks. It reads project files but no environment file, installs and checks required tools through the script, and identifies credentials by name without seeing values. If private files changed or disappeared since a failed build, Flywheel withholds that log and builds again within the same limit. The model changes only the script, keeps concurrent saves and commits nothing. Setup reports unmet needs.
 
 ## PI-CLOUD-026: A cloud machine that runs out of memory says so
 
 When commands use up the memory of a cloud machine, Linux ends some of their processes, and the machine continues with the agent's files. The agent learns it with its next result, with the memory that the machine has. When a machine is lost, the agent also learns the highest memory use that the machine had reported. The Cloud agents command shows the highest memory use of each machine, and whether it ran out of memory.
+
+## PI-CLOUD-027: Cloud agents use project tools without extra permissions
+
+Cloud setup covers the tools and credentials a project needs, including new needs found later. The person maintains no list and grants no extra permission. Flywheel reports unavailable access. The person can inspect sources and purpose without seeing values. A change applies to new machines. Existing machines keep what they received until they end.

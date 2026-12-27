@@ -4,12 +4,13 @@ import type { CloudAgentsAccountPlan, CloudAgentsDone, CloudAgentsImage, CloudAg
 import type { AccountChoice, CloudMachinesAccountService } from "./account-service.js"
 import type { AccountObject } from "../account/foreign-object.js"
 import { AwsError } from "../aws/aws-error.js"
-import type { CloudAgentsProject } from "../config.js"
+import { sameDestination, type CloudAgentsProject } from "../config.js"
 import type { ImageArchive } from "../image/image-build.js"
 import { mayRetry, type ImageInputs, type RefreshReason } from "../image/refresh-rule.js"
 import type { LiveMachines, PrepareImage } from "./ports.js"
 import { accountChanged, problemOf, setupProblem, unsupportedRegion } from "./problems.js"
 import { type ConfirmedSetup, createSetupJobs, type WriteScript } from "./setup-jobs.js"
+import type { AccessStore } from "./access-store.js"
 import type { SetupStore } from "./setup-store.js"
 
 const log = Log.create({ service: "cloud-agents" })
@@ -33,8 +34,10 @@ export interface CloudAgentsControl {
   openProject(projectRoot: string): void
   /** Change the default only in the account and region that the person confirmed. */
   setAutomatic(projectRoot: string, choice: Parameters<CloudMachinesAccountService["setAutomatic"]>[1]): Promise<CloudAgentsDone>
-  /** Reads what this computer knows, and asks AWS nothing. */
-  view(projectRoot: string): CloudAgentsState
+  /** Reassess only the guidance of a project that already uses cloud machines. */
+  checkGuidance(projectRoot: string): void
+  /** Reads what this computer knows. Passive views skip the first disk read until the panel opens. */
+  view(projectRoot: string, loadAccess?: boolean): CloudAgentsState
   /** The machines of the project from memory, cheap enough for each change of one. */
   machines(projectRoot: string): CloudAgentsMachines
   /** Hears each change of any view until the returned function runs. `machines` tells that only the machines changed. */
@@ -100,13 +103,14 @@ async function orProblem<T>(read: () => Promise<Problematic<T>>): Promise<Proble
   try { return await read() } catch (error) { return { kind: "problem", problem: problemOf(error) } }
 }
 
-export function createCloudAgentsControl({ account, prepareImage, machines, buildRole, setups, writeScript, now = Date.now }: {
+export function createCloudAgentsControl({ account, prepareImage, machines, buildRole, setups, access, writeScript, now = Date.now }: {
   readonly account: CloudMachinesAccountService
   readonly prepareImage: PrepareImage
   readonly machines: LiveMachines
   /** The name of the role that only image builds use. */
   readonly buildRole: string
   readonly setups: SetupStore
+  readonly access: AccessStore
   /** Lets a model write or correct the setup script in the project. */
   readonly writeScript: WriteScript
   readonly now?: () => number
@@ -252,8 +256,31 @@ export function createCloudAgentsControl({ account, prepareImage, machines, buil
     }
   }
 
+  // Only setup changes the assessment. Machine updates and other projects' state changes need no store read.
+  const assessments = new Map<string, { destination: Pick<CloudAgentsProject, "account" | "region">; assessment: CloudAgentsView["access"] }>()
+
+  function assessmentOf(projectRoot: string, destination: Pick<CloudAgentsProject, "account" | "region">, load: boolean) {
+    const known = assessments.get(projectRoot)
+    if (known && sameDestination(destination, known.destination)) return known.assessment
+    if (!load) return undefined
+    let assessment: CloudAgentsView["access"]
+    try { assessment = access.read(projectRoot, destination) } catch {
+      log.warn("cloud agents project access could not be read")
+    }
+    assessments.set(projectRoot, { destination, assessment })
+    return assessment
+  }
+
   const jobs = createSetupJobs({
     store: setups, account, prepareImage, image, writeScript, now, signal: stop.signal, changed: () => changed(),
+    access: {
+      read: (root, destination) => access.read(root, destination),
+      async assess(root, destination, assessment) {
+        await access.assess(root, destination, assessment)
+        assessments.set(root, { destination, assessment })
+        log.info("cloud agents project access assessed", { proposals: assessment.proposals.length, gaps: assessment.gaps.length })
+      },
+    },
     async setUpAccount(projectRoot, choice) {
       const { problem } = await setUpAccount(projectRoot, choice)
       if (problem === undefined) {
@@ -270,11 +297,18 @@ export function createCloudAgentsControl({ account, prepareImage, machines, buil
   })
 
   /** Whether work or a build runs that a new build would meet. */
-  const isBusy = (projectRoot: string): boolean => jobs.running(projectRoot) || working.has(projectRoot) || building.has(projectRoot) || account.image(projectRoot)?.state === "building"
+  const isBusy = (projectRoot: string): boolean => working.has(projectRoot) || building.has(projectRoot) || account.image(projectRoot)?.state === "building"
+
+  function checkGuidance(projectRoot: string): void {
+    const project = account.project(projectRoot)
+    if (project?.agents !== "cloud-machines" || stop.signal.aborted || removing.has(project.account) || refreshing.has(projectRoot) || jobs.running(projectRoot) || isBusy(projectRoot)) return
+    if (account.image(projectRoot)?.active !== undefined) jobs.check(projectRoot, project)
+  }
 
   function openProject(projectRoot: string): void {
+    checkGuidance(projectRoot)
     const destination = account.automatic()
-    if (!destination || stop.signal.aborted || removing.has(destination.account) || isBusy(projectRoot)) return
+    if (!destination || stop.signal.aborted || removing.has(destination.account) || jobs.running(projectRoot) || isBusy(projectRoot)) return
     const last = endedOf(projectRoot)
     if (last?.kind === "setup" && last.problem !== undefined) return
     const status = image(projectRoot)
@@ -293,14 +327,6 @@ export function createCloudAgentsControl({ account, prepareImage, machines, buil
     changed()
   }
 
-  function startBuild(projectRoot: string, project: CloudAgentsProject, reason: "refresh" | "manual"): void {
-    jobs.forgetFailure(projectRoot)
-    beginBuild(projectRoot)
-    const { account: number, region, environment_files } = project
-    const confirmed = reason === "refresh" ? project : { account: number, region, environment_files }
-    void track(runBuild(projectRoot, confirmed, () => pack(projectRoot, project)))
-  }
-
   /** What an image of the project would be made from now, or undefined for a project that cannot have one. */
   async function readInputs(projectRoot: string, project: CloudAgentsProject): Promise<ImageInputs | undefined> {
     refreshReads.set(projectRoot, now())
@@ -313,7 +339,15 @@ export function createCloudAgentsControl({ account, prepareImage, machines, buil
   async function refreshImage(projectRoot: string, reasons: readonly RefreshReason[]): Promise<void> {
     const project = account.project(projectRoot)
     const place = placeOf(projectRoot)
-    if (project === undefined || account.image(projectRoot)?.arn === undefined || isBusy(projectRoot)) return
+    const previous = account.image(projectRoot)
+    if (project === undefined || previous?.arn === undefined || isBusy(projectRoot)) return
+    const checking = jobs.checking(projectRoot)
+    if (checking) {
+      await checking
+      if (stop.signal.aborted || removing.has(project.account) || placeOf(projectRoot) !== place || isBusy(projectRoot)) return
+      if (account.project(projectRoot)?.agents !== "cloud-machines" || account.image(projectRoot)?.active?.version !== previous.active?.version) return
+    }
+    if (jobs.running(projectRoot)) return
     // An earlier failure says nothing about an image that AWS lost, and the account service forgets its own.
     if (reasons.includes("missing") && await account.checkImage(projectRoot)) buildProblems.delete(projectRoot)
     const failure = unrecordedProblem(projectRoot) ?? account.image(projectRoot)?.failure
@@ -324,10 +358,11 @@ export function createCloudAgentsControl({ account, prepareImage, machines, buil
     // The person can have started a build meanwhile, allowed other files, or chosen another account or region, where nobody
     // built an image yet.
     const current = account.project(projectRoot)
-    if (stop.signal.aborted || current === undefined || placeOf(projectRoot) !== place || isBusy(projectRoot)) return
+    if (stop.signal.aborted || current === undefined || placeOf(projectRoot) !== place || jobs.running(projectRoot) || isBusy(projectRoot)) return
     if (project.inherited && (!current.inherited || current.agents !== "cloud-machines")) return
     log.info("machine image refresh started", { reasons })
-    startBuild(projectRoot, current, "refresh")
+    beginBuild(projectRoot)
+    void track(runBuild(projectRoot, current, () => pack(projectRoot, current)))
   }
 
   /** The region that the AWS CLI has for a profile. */
@@ -348,19 +383,21 @@ export function createCloudAgentsControl({ account, prepareImage, machines, buil
   }
 
   return {
-    openProject,
+    openProject, checkGuidance,
     async setAutomatic(projectRoot, choice) {
       try { await account.setAutomatic(projectRoot, choice) } catch (error) { return refused(problemOf(error).message) }
       await jobs.withdrawInactive()
       if (choice.enabled) openProject(projectRoot)
       return DONE
     },
-    view(projectRoot) {
+    view(projectRoot, loadAccess = true) {
       const project = account.project(projectRoot)
       const automatic = account.automatic()
       const refusal = account.identityRefusal(projectRoot)
       const setup = jobs.view(projectRoot)
+      const assessment = project && assessmentOf(projectRoot, project, loadAccess)
       return {
+        ...(assessment === undefined ? {} : { access: assessment }),
         ...(automatic === undefined ? {} : { automatic }),
         project: project === undefined ? null : { profile: project.profile, region: project.region, account: project.account, agents: project.agents, environmentFiles: project.environment_files, ...(project.inherited ? { inherited: true } : {}) },
         usdPerMachineHour: prices.get(project?.region ?? COMMON_REGION) ?? null,
@@ -434,14 +471,15 @@ export function createCloudAgentsControl({ account, prepareImage, machines, buil
       return failure === undefined ? {} : { problem: { ...failure, signIn: profile } }
     }),
     setUp(projectRoot, choice) {
-      if (jobs.running(projectRoot)) return refused(SETUP_RUNS)
+      if (jobs.running(projectRoot) && !jobs.checking(projectRoot)) return refused(SETUP_RUNS)
       const started = start(projectRoot, "setup", () => setUpAccount(projectRoot, choice))
+      if (started.ok) jobs.interruptCheck(projectRoot)
       // This attempt replaces a setup that stopped at the account.
       if (started.ok && jobs.accountWork(projectRoot) !== undefined) jobs.forgetFailure(projectRoot)
       return started
     },
     startSetup(projectRoot, { confirmedAccount, region, environmentFiles, profile, automatic }) {
-      if (jobs.running(projectRoot)) return DONE
+      if (jobs.running(projectRoot) && !jobs.checking(projectRoot)) return DONE
       if (working.has(projectRoot)) return refused("Work in the AWS account runs for this project. Wait until it ends.")
       const confirmed: ConfirmedSetup = { account: confirmedAccount, region, environmentFiles }
       if (profile === undefined) {
@@ -462,9 +500,9 @@ export function createCloudAgentsControl({ account, prepareImage, machines, buil
       if (project === undefined) return refused(NOT_SET_UP.message)
       if (project.account !== confirmedAccount) return refused(otherAccount(project.account))
       if (working.has(projectRoot)) return refused("Work in the AWS account runs for this project. Wait until it ends.")
-      if (jobs.running(projectRoot)) return refused(SETUP_RUNS)
+      if (jobs.running(projectRoot) && !jobs.checking(projectRoot)) return refused(SETUP_RUNS)
       if (isBusy(projectRoot)) return refused(BUILD_RUNS)
-      startBuild(projectRoot, project, "manual")
+      jobs.start(projectRoot, { account: confirmedAccount, region: project.region, environmentFiles: project.environment_files })
       return DONE
     },
     refresh(projectRoot, reasons) {
@@ -474,21 +512,32 @@ export function createCloudAgentsControl({ account, prepareImage, machines, buil
         .catch((error: unknown) => { if (!stop.signal.aborted) log.warn("machine image refresh did not start", { error: problemOf(error).message }) })
         .finally(() => { refreshing.delete(projectRoot) }))
     },
-    builds: (projectRoot) => building.has(projectRoot),
+    builds: (projectRoot) => building.has(projectRoot) || jobs.running(projectRoot),
     remove(projectRoot, { confirmedAccount, everyone }, typed) {
       return start(projectRoot, "removal", async () => {
         const choice = await removalChoice(projectRoot, typed)
         if ("problem" in choice) return choice
         // Another project can open while the account is being emptied.
-        const interrupt = (number: string) => {
+        let localAssessmentsRemain = false
+        const interrupt = async (number: string) => {
           removing.add(number)
-          return jobs.withdraw(number)
+          await jobs.withdraw(number)
+          // Local storage failure must not keep paid machines and their credentials alive.
+          try { await access.remove(number) } catch {
+            localAssessmentsRemain = true
+            log.warn("cloud agents could not clear project access during removal")
+          }
+          for (const [root, { destination }] of assessments) if (destination.account === number) assessments.delete(root)
+          changed()
         }
         const result = await account.remove({ ...choice, confirmedAccount, interrupt, ...(everyone === true ? { everyone } : {}) })
           .finally(() => { removing.delete(confirmedAccount) })
         if (result.kind === "account-changed") return { problem: accountChanged(choice.profile, result.account) }
         for (const root of buildProblems.keys()) if (account.project(root) === undefined) buildProblems.delete(root)
-        return { remaining: result.remaining }
+        if (!localAssessmentsRemain) return { remaining: result.remaining }
+        return { remaining: [...result.remaining, {
+          object: "local access assessments", reason: "Flywheel could not clear saved access assessments on this computer. Check local storage and repeat removal before setting up again.",
+        }] }
       })
     },
     async place(projectRoot, agents) {

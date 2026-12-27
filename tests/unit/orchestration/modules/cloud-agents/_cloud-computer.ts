@@ -6,6 +6,7 @@ import { type AccountChoice, createCloudMachinesAccountService } from "../../../
 import { type CloudAgentsControl, createCloudAgentsControl } from "../../../../../src/orchestration/modules/cloud-agents/control/cloud-agents-control.js"
 import type { LiveMachines, PrepareImage } from "../../../../../src/orchestration/modules/cloud-agents/control/ports.js"
 import type { WriteScript } from "../../../../../src/orchestration/modules/cloud-agents/control/setup-jobs.js"
+import { createAccessStore } from "../../../../../src/orchestration/modules/cloud-agents/control/access-store.js"
 import { createSetupStore } from "../../../../../src/orchestration/modules/cloud-agents/control/setup-store.js"
 import { createRuntimeConfigOwner } from "../../../../../src/orchestration/config/runtime-config-owner.js"
 import { temporaryDirectories } from "../../../../helpers/directories.js"
@@ -78,7 +79,8 @@ export function cloudComputers() {
     /** What a control needs beside the account service. */
     const ports = {
       prepareImage, machines: options.machines ?? NO_MACHINES, buildRole: BUILD_ROLE, setups: createSetupStore(userDataRoot, "installed"),
-      writeScript: options.writeScript ?? (async () => { throw new Error("no model runs") }), ...(options.now === undefined ? {} : { now: options.now }),
+      access: createAccessStore(userDataRoot, "installed"),
+      writeScript: options.writeScript ?? (async (_root: string, request: Parameters<WriteScript>[1]) => request.failedBuild ? { kind: "blocked" as const, reason: "Correct the script." } : { kind: "kept" as const }), ...(options.now === undefined ? {} : { now: options.now }),
     }
     /** Starts the account service of one process of Flywheel over what the earlier ones stored. */
     function start() {
@@ -91,7 +93,7 @@ export function cloudComputers() {
       running.push(account)
       return { service, control, account }
     }
-    return { aws, root, config, packed, ports, start, ...start() }
+    return { aws, root, userDataRoot, config, packed, ports, start, ...start() }
   }
   return { computer, running }
 }

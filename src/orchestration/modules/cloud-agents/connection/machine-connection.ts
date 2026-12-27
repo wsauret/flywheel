@@ -106,6 +106,8 @@ export interface MachineConnection {
   clockOffsetMs(): number
   /** The current host accepts contained, create-only command file requests. */
   supportsCommandFiles(): boolean
+  /** Only a new host on its opening socket accepts project credentials. */
+  acceptsAccess(): boolean
   /** Sends a message, now or once a socket is open again. */
   send(message: HomeMessage, bytes?: Uint8Array): void
   /** Expects another tool host in place of this one, which is then no loss. Settles once it answered, or rejects as
@@ -150,6 +152,7 @@ export function connectMachine(input: MachineConnectionInput): MachineConnection
   let ended = false
   let offsetMs = 0
   let commandFiles = false
+  let access = false
   let retryMs = timings.retryMs
   let retryTimer: ReturnType<typeof setTimeout> | undefined
   let asking = false
@@ -216,6 +219,8 @@ export function connectMachine(input: MachineConnectionInput): MachineConnection
     own.open = true
     offsetMs = Date.now() - answer.nowMs
     commandFiles = answer.commandFiles === true
+    // A reconnect may preserve an unused first delivery, never restore a consumed one.
+    access = answer.access === true && (answer.state === "new" || access)
     retryMs = timings.retryMs
     if (droppedAtMs !== undefined) log.info("cloud machine connected again", { machine, afterMs: Date.now() - droppedAtMs })
     droppedAtMs = undefined
@@ -320,7 +325,14 @@ export function connectMachine(input: MachineConnectionInput): MachineConnection
     connected: () => current?.open === true,
     clockOffsetMs: () => offsetMs,
     supportsCommandFiles: () => commandFiles,
-    send(message, bytes) { if (!ended) stream.send(message, bytes) },
+    acceptsAccess: () => access && current?.open === true,
+    send(message, bytes) {
+      if (ended) return
+      if (message.kind === "request" && message.request.kind === "access") {
+        stream.send(message, access && current?.open ? bytes : undefined, { once: true })
+        access = false
+      } else stream.send(message, bytes)
+    },
     restarts(asked) {
       const own = Promise.withResolvers<OpenedMachine>()
       restart = own

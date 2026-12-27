@@ -1,4 +1,6 @@
 import { describe, expect, test } from "bun:test"
+import { createAccessStore } from "../../../../../src/orchestration/modules/cloud-agents/control/access-store.js"
+import { createProjectAccess } from "../../../../../src/orchestration/modules/cloud-agents/agents/project-access.js"
 import type { CloudAgentsControl } from "../../../../../src/orchestration/modules/cloud-agents/control/cloud-agents-control.js"
 import type { PrepareImage } from "../../../../../src/orchestration/modules/cloud-agents/control/ports.js"
 import type { ScriptAnswer, ScriptRequest } from "../../../../../src/orchestration/modules/cloud-agents/setup/script-request.js"
@@ -26,6 +28,7 @@ async function project({ script, write }: { readonly script?: string; readonly w
     prepareImage,
     async writeScript(...request) {
       asked.push(request[1])
+      if (files.script !== undefined && request[1].failedBuild === undefined) return { kind: "kept" }
       if (write !== undefined) return await write(...request)
       files.script = `script ${asked.length}`
       return { kind: "written" }
@@ -49,6 +52,159 @@ const DEFAULT = { confirmedAccount: ACCOUNT, region: CHOICE.region, enabled: tru
 const OTHER = "/work/other"
 
 describe("setup when an interactive client opens a project", () => {
+  test("checks one digest across clients, publishes access without a rebuild, and builds only a changed script", async () => {
+    const digest = "a".repeat(64)
+    const need = (name: string) => ({ source: { kind: "env" as const, name }, purpose: "Read reports" })
+    const next = { digest: "b".repeat(64), proposals: [need("REPORTS_TOKEN")], gaps: ["Needs browser login."] }
+    const answers: ScriptAnswer[] = [{ kind: "kept", assessment: { ...next, digest, proposals: [need("WAREHOUSE_TOKEN")], gaps: [] } }, { kind: "kept", assessment: next }, { kind: "written" }]
+    const requests: ScriptRequest[] = []
+    const { control, aws, packed, ports, userDataRoot } = await computer({ writeScript: async (_root, request) => {
+      requests.push(request)
+      if (request.inspect) return { kind: "guidance", digest: requests.length === 2 ? next.digest : "new" }
+      return answers.shift() ?? { kind: "blocked", reason: "Unexpected request." }
+    } })
+    await setUp(control)
+    control.build(PROJECT, ACCOUNT)
+    await endBuild(aws, "SUCCESSFUL")
+    while (control.builds(PROJECT)) await Bun.sleep(0)
+    const destination = { account: ACCOUNT, region: CHOICE.region }
+    const launch = async () => {
+      const deliver = createProjectAccess({
+        projectRoot: PROJECT, userDataRoot, destination: () => destination,
+        read: createAccessStore(userDataRoot, "installed").read,
+        environment: { REPORTS_TOKEN: "dummy-two", WAREHOUSE_TOKEN: "dummy-one" },
+        cli: { run: async () => { throw new Error("Unexpected profile") } },
+      })
+      const names: string[] = []
+      const guidance = await deliver(destination, async ({ environment }) => {
+        names.push(...Object.keys(environment))
+        return true
+      }, new AbortController().signal)
+      return { names, guidance }
+    }
+    expect(await launch()).toEqual({ names: ["WAREHOUSE_TOKEN"], guidance: undefined })
+    expect(control.view(PROJECT).access?.digest).toBe(digest)
+    control.openProject(PROJECT)
+    control.openProject(PROJECT)
+    while (control.builds(PROJECT)) await Bun.sleep(0)
+    expect(requests).toEqual([{ assess: true }, { inspect: true }, { assess: true, knownDigest: digest }])
+    expect(ports.access.read(PROJECT, { account: ACCOUNT, region: CHOICE.region })).toMatchObject(next)
+    expect(control.view(PROJECT).access).toEqual(next)
+    expect(await launch()).toEqual({ names: ["REPORTS_TOKEN"], guidance: expect.stringContaining("Needs browser login") })
+    expect(packed).toHaveLength(1)
+    control.checkGuidance(PROJECT)
+    await endBuild(aws, "SUCCESSFUL")
+    while (control.builds(PROJECT)) await Bun.sleep(0)
+    expect(requests.at(-1)).toEqual({ assess: true, knownDigest: next.digest })
+    expect(packed).toHaveLength(2)
+  })
+
+  test("a failed guidance request leaves the image in use and does not loop on later opens", async () => {
+    const requests: ScriptRequest[] = []
+    let revision = "unavailable"
+    const { control, aws, packed, account, start } = await computer({ writeScript: async (_root, request) => {
+      if (request.inspect) {
+        if (revision === "unavailable") throw new Error("No executor.")
+        return { kind: "guidance", digest: revision }
+      }
+      requests.push(request)
+      if (requests.length === 2) throw new Error("No model.")
+      return { kind: "kept", assessment: { digest: requests.length === 1 ? "original" : revision, proposals: [], gaps: [] } }
+    } })
+    await setUp(control)
+    control.build(PROJECT, ACCOUNT)
+    await endBuild(aws, "SUCCESSFUL")
+    while (control.builds(PROJECT)) await Bun.sleep(0)
+    control.openProject(PROJECT)
+    while (control.builds(PROJECT)) await Bun.sleep(0)
+    expect(control.view(PROJECT).setup?.state).toBe("failed")
+    revision = "first"
+    control.openProject(PROJECT)
+    while (control.builds(PROJECT)) await Bun.sleep(0)
+    expect(control.view(PROJECT)).toMatchObject({ image: { state: "ready" }, setup: { state: "failed", problem: { message: "No model." } } })
+    await account.dispose()
+    const next = start().control
+    next.openProject(PROJECT)
+    next.checkGuidance(PROJECT)
+    while (next.builds(PROJECT)) await Bun.sleep(0)
+    expect(next.view(PROJECT).setup?.state).toBe("failed")
+    expect([packed.length, requests.length]).toEqual([1, 2])
+    revision = "second"
+    next.checkGuidance(PROJECT)
+    while (next.builds(PROJECT)) await Bun.sleep(0)
+    expect(next.view(PROJECT).access?.digest).toBe(revision)
+    expect(next.view(PROJECT).setup).toBeUndefined()
+    expect([packed.length, requests.length]).toEqual([1, 3])
+  })
+
+  test.each(["manual", "dependency"] as const)("a passive check yields to a %s build", async (reason) => {
+    const checking = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    let calls = 0
+    const { control, aws, packed } = await computer({ writeScript: async (_root, request, signal) => {
+      if (request.inspect) return { kind: "guidance", digest: "change" }
+      if (++calls === 2) {
+        checking.resolve()
+        signal.addEventListener("abort", () => release.resolve(), { once: true })
+        await release.promise
+      }
+      return { kind: "kept" }
+    } })
+    await setUp(control)
+    control.build(PROJECT, ACCOUNT)
+    await endBuild(aws, "SUCCESSFUL")
+    while (control.builds(PROJECT)) await Bun.sleep(0)
+    control.openProject(PROJECT)
+    await checking.promise
+    try {
+      if (reason === "manual") expect(control.build(PROJECT, ACCOUNT)).toEqual({ ok: true })
+      else control.refresh(PROJECT, ["dependency-files"])
+    } finally { release.resolve() }
+    while (control.builds(PROJECT) && packed.length < 2) await Bun.sleep(0)
+    expect(packed).toHaveLength(2)
+    await endBuild(aws, "SUCCESSFUL")
+    while (control.builds(PROJECT)) await Bun.sleep(0)
+    expect(calls).toBe(reason === "manual" ? 3 : 2)
+  })
+
+  test("restart during capture resumes a changed plan without another model call", async () => {
+    let calls = 0
+    const capturing = Promise.withResolvers<void>()
+    let hold = false
+    const { control, aws, ports, account, start } = await computer({
+      writeScript: async (_root, request) => {
+        if (request.inspect) return { kind: "guidance", digest: "changed" }
+        return ++calls === 1 ? { kind: "kept" } : { kind: "written", assessment: { digest: "changed", proposals: [], gaps: [] } }
+      },
+      prepareImage: async (...args) => {
+        if (hold) {
+          capturing.resolve()
+          const signal = args[2]
+          await new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }))
+          signal.throwIfAborted()
+        }
+        return prepared(...args)
+      },
+    })
+    await setUp(control)
+    control.build(PROJECT, ACCOUNT)
+    await endBuild(aws, "SUCCESSFUL")
+    while (control.builds(PROJECT)) await Bun.sleep(0)
+    hold = true
+    control.openProject(PROJECT)
+    await capturing.promise
+    await account.dispose()
+    expect(ports.setups.read().has(PROJECT)).toBe(true)
+    hold = false
+    const next = start().control
+    await buildRuns(aws)
+    expect(next.view(PROJECT).setup?.builds).toBe(1)
+    await endBuild(aws, "SUCCESSFUL")
+    while (next.builds(PROJECT)) await Bun.sleep(0)
+    expect(calls).toBe(2)
+    expect(next.view(PROJECT).access?.digest).toBe("changed")
+  })
+
   test("an unsupported project is not enrolled or packed", async () => {
     const { control, packed } = await computer({ prepareImage: async () => ({ kind: "refused", reason: "No Git history." }) })
     await setUp(control)
@@ -140,7 +296,7 @@ describe("setup when an interactive client opens a project", () => {
 })
 
 describe("the unattended setup", () => {
-  test("builds the script that is there at once, with only the files that the person chose, and asks no model", async () => {
+  test("assesses an existing script and builds only the files the person chose", async () => {
     const { aws, control, service, packed, asked, watch, ended } = await project({ script: "own" })
     const states = watch(control)
     expect(control.startSetup(PROJECT, { ...CONFIRMED, environmentFiles: [".env"] })).toEqual({ ok: true })
@@ -149,7 +305,7 @@ describe("the unattended setup", () => {
     await ended()
     expect(control.view(PROJECT)).toMatchObject({ project: { environmentFiles: [".env"] }, image: { state: "ready" } })
     expect(control.view(PROJECT).setup).toBeUndefined()
-    expect([packed, asked]).toEqual([[[".env"]], []])
+    expect([packed, asked]).toEqual([[[".env"]], [{ assess: true }]])
     expect(states).toEqual(["none", "preparing", "building", "none"])
     // A client that saw no image yet can confirm after it became ready. The image stays.
     control.startSetup(PROJECT, { ...CONFIRMED, environmentFiles: [".env"] })
@@ -165,7 +321,7 @@ describe("the unattended setup", () => {
     await endBuildAfter(control, aws, 2, "SUCCESSFUL")
     await ended()
     expect(control.view(PROJECT).image?.state).toBe("ready")
-    expect(asked).toEqual([{}, { failedBuild: { setupScript: "script 1", privateFiles: { ".env": "env 1" }, reason: expect.any(String), log: expect.stringContaining("missing-tool: not found") } }])
+    expect(asked).toEqual([{ assess: true }, { assess: true, failedBuild: { setupScript: "script 1", privateFiles: { ".env": "env 1" }, reason: expect.any(String), log: expect.stringContaining("missing-tool: not found") } }])
     expect(packed).toEqual([[], []])
     expect(states).toEqual(["none", "preparing", "building", "repairing", "building", "none"])
   })
@@ -175,23 +331,23 @@ describe("the unattended setup", () => {
     control.startSetup(PROJECT, CONFIRMED)
     for (let build = 1; build <= CLOUD_AGENTS_SETUP_BUILDS; build += 1) await endBuildAfter(control, aws, build, "FAILED", [`error ${build}`])
     await ended()
-    expect([builds(), asked.length]).toEqual([4, 3])
+    expect([builds(), asked.length]).toEqual([4, 4])
     expect(control.view(PROJECT).setup).toMatchObject({ state: "failed", builds: 4, hasLog: true, problem: { message: expect.stringContaining("still fails after 4 builds") } })
     expect(control.buildLog(PROJECT)).toContain("error 4")
     expect(control.startSetup(PROJECT, AGAIN)).toEqual({ ok: true })
     expect(control.view(PROJECT).setup).toMatchObject({ state: "preparing", builds: 0 })
     await endBuildAfter(control, aws, 1, "SUCCESSFUL")
     await ended()
-    expect([builds(), asked.length]).toEqual([5, 4])
+    expect([builds(), asked.length]).toEqual([5, 5])
     expect(asked.at(-1)?.failedBuild?.log).toContain("error 4")
     expect(control.view(PROJECT).setup).toBeUndefined()
   })
 
   test("builds again when the log fits the private files no more, and asks with the files and the log of the new build", async () => {
     const { aws, account, asked, builds, control, files, start, ended } = await project({ script: "own", write: async (_root, request) => {
-      if (asked.length === 1) return { kind: "outdated" }
-      if (asked.length === 2) return { kind: "blocked", reason: "It needs a person." }
-      if (asked.length === 3) return { kind: "outdated" }
+      if (asked.length === 2) return { kind: "outdated" }
+      if (asked.length === 3) return { kind: "blocked", reason: "It needs a person." }
+      if (asked.length === 4) return { kind: "outdated" }
       files.script = `corrected with ${request.failedBuild?.log}`
       return { kind: "written" }
     } })
@@ -210,7 +366,7 @@ describe("the unattended setup", () => {
     await endBuildAfter(next, aws, 1, "FAILED", ["error 3"])
     await endBuildAfter(next, aws, 2, "SUCCESSFUL")
     await ended(next)
-    expect(asked.map(({ failedBuild }) => [failedBuild?.privateFiles?.[".env"], failedBuild?.log.match(/error \d/)?.[0]])).toEqual([["env 1", "error 1"], ["env 2", "error 2"], ["env 2", "error 2"], ["env 3", "error 3"]])
+    expect(asked.slice(1).map(({ failedBuild }) => [failedBuild?.privateFiles?.[".env"], failedBuild?.log.match(/error \d/)?.[0]])).toEqual([["env 1", "error 1"], ["env 2", "error 2"], ["env 2", "error 2"], [undefined, undefined], ["env 3", "error 3"]])
     expect([builds(), next.view(PROJECT).image?.state]).toEqual([4, "ready"])
   })
 
@@ -219,11 +375,11 @@ describe("the unattended setup", () => {
     control.startSetup(PROJECT, CONFIRMED)
     for (let build = 1; build <= CLOUD_AGENTS_SETUP_BUILDS; build += 1) await endBuildAfter(control, aws, build, "FAILED", [`error ${build}`])
     await ended()
-    expect([builds(), asked.length]).toEqual([4, 3])
+    expect([builds(), asked.length]).toEqual([4, 4])
     expect(control.view(PROJECT).setup).toMatchObject({ state: "failed", builds: 4, hasLog: true })
   })
 
-  test("a script that the person corrected by hand is built without a model", async () => {
+  test("a script corrected by hand is assessed without the earlier failure log", async () => {
     const { aws, control, files, asked, ended } = await project({ script: "own", write: async () => ({ kind: "blocked", reason: "The project needs a private registry." }) })
     control.startSetup(PROJECT, CONFIRMED)
     await endBuild(aws, "FAILED", ["401"])
@@ -233,7 +389,8 @@ describe("the unattended setup", () => {
     control.startSetup(PROJECT, AGAIN)
     await endBuildAfter(control, aws, 1, "SUCCESSFUL")
     await ended()
-    expect(asked).toHaveLength(1)
+    expect(asked).toHaveLength(3)
+    expect(asked.at(-1)).toEqual({ assess: true })
     expect(control.view(PROJECT).image?.state).toBe("ready")
   })
 
@@ -247,7 +404,8 @@ describe("the unattended setup", () => {
     if (end !== undefined) await endBuild(aws, end)
     await ended()
     expect(control.view(PROJECT).setup).toMatchObject({ state: "failed", hasLog: false, problem: { message: expect.any(String) } })
-    expect(builds() + asked.length).toBe(1)
+    expect(asked).toHaveLength(1)
+    expect(builds()).toBe(end === undefined ? 0 : 1)
   })
 
   test("a second start joins the one that runs, and no other work of the project starts beside it", async () => {
@@ -440,7 +598,7 @@ describe("the unattended setup", () => {
     } })
     control.startSetup(PROJECT, CONFIRMED)
     await endBuildAfter(control, aws, 1, "FAILED", ["error 1"])
-    if (cut === "model") while (asked.length === 0) await Bun.sleep(0)
+    if (cut === "model") while (asked.length < 2) await Bun.sleep(0)
     else await buildRunsAfter(control, aws, 2)
     await account.dispose()
     holds.now = false
@@ -466,7 +624,7 @@ describe("the unattended setup", () => {
     await endBuild(aws, "FAILED", ["no network"])
     while (control.builds(PROJECT)) await Bun.sleep(0)
     for (let turns = 0; turns < 50; turns += 1) await Bun.sleep(0)
-    expect(asked).toEqual([])
+    expect(asked).toEqual([{ assess: true }])
     expect(control.view(PROJECT).setup).toBeUndefined()
     expect(control.view(PROJECT).image).toMatchObject({ state: "failed", builtAt: expect.any(Number) })
   })

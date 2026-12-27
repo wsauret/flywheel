@@ -7,6 +7,7 @@ import { SESSIONS_DIR } from "../../../../infra/platform/files/paths.js"
 import type { RuntimePlatform } from "../../../agent-runtime/tools/bash/bash-script.js"
 import { MAX_CALL_DATA_BYTES } from "../../../agent-runtime/tools/types.js"
 import { MalformedMessage } from "../messages/envelope.js"
+import { toAccessBytes, type MachineAccess } from "../messages/access.js"
 import type { Answer, HostMessage, Request } from "../messages/messages.js"
 import type { WireEvent } from "../messages/values.js"
 import type { StartFiles } from "../messages/work-values.js"
@@ -58,6 +59,8 @@ export interface Machine {
   /** Settles when the machine answered first. Rejects with the loss when it never does. */
   readonly opened: Promise<OpenedMachine>
   connected(): boolean
+  /** Available only on the original connection, once setup is complete. */
+  readonly installAccess: ((access: MachineAccess, signal: AbortSignal) => Promise<boolean>) | undefined
   readonly directories: MachineDirectories
   readonly work: MachineWork
   readonly scratch: MachineScratch
@@ -138,6 +141,16 @@ export function openMachine(input: MachineInput): Machine {
     lost(loss)
   } })
   const calls = createMachineCalls(connection)
+  let started = false
+  const installAccess = async (access: MachineAccess, signal: AbortSignal): Promise<boolean> => {
+    try { return (await calls.ask({ kind: "access" }, toAccessBytes(access), { signal })).value.installed }
+    catch (error) {
+      signal.throwIfAborted()
+      if (error instanceof MachineLost) throw error
+      // The machine can quote a credential in a failure. Only its verdict may enter the launch record.
+      return false
+    }
+  }
   const ask = async <Kind extends "directory" | "canonicalPath">(request: Extract<Request, { kind: Kind }>) => (await calls.ask(request)).value
   const files = createMachineFiles({ ask: calls.ask, paths, projectRoot, workTree, skillPackages })
   const folders = { workTree, sessions: join(projectRoot, SESSIONS_DIR) }
@@ -146,6 +159,7 @@ export function openMachine(input: MachineInput): Machine {
   return {
     opened: connection.opened,
     connected: connection.connected,
+    get installAccess() { return started && connection.acceptsAccess() ? installAccess : undefined },
     directories: {
       read: files.read,
       save: files.save,
@@ -160,9 +174,11 @@ export function openMachine(input: MachineInput): Machine {
       },
     },
     work: {
-      start: ({ files: { workTree: directory, ...wanted }, objects }, signal) => {
+      start: async ({ files: { workTree: directory, ...wanted }, objects }, signal) => {
         const request = { kind: "start", files: { ...wanted, workTree: paths.toMachine(directory) } } as const
-        return objects.kind === "bytes" ? calls.ask(request, objects.pack, { signal }) : calls.ask({ ...request, objects: { address: objects.address, sha256: objects.sha256 } }, undefined, { signal })
+        const answer = objects.kind === "bytes" ? await calls.ask(request, objects.pack, { signal }) : await calls.ask({ ...request, objects: { address: objects.address, sha256: objects.sha256 } }, undefined, { signal })
+        started = true
+        return answer
       },
       capture: (request, signal) => calls.ask({ kind: "capture", ...request }, undefined, { signal }),
       merge: (request, pack) => calls.ask({ kind: "merge", ...request }, pack),

@@ -43,6 +43,8 @@ export interface MachineProject {
   readonly live: LiveRecorder
   readonly reader: AsyncEventStateReadSurface
   awsOf(place: CloudPlace): AwsClient
+  /** Resolves the project access of a new machine. Returns only guidance for the agent. */
+  access(place: CloudPlace, install: Machine["installAccess"], signal: AbortSignal): Promise<string | undefined>
   /** The image that serves now. Undefined when the project has none any more. */
   imageOf(place: CloudPlace): ServingImage | undefined
   share(image: ServingImage, file: Blob): Promise<SharedFile>
@@ -85,7 +87,7 @@ export interface MachineLauncher {
    *  the agent's files. */
   launch<Placed>(input: {
     readonly source: Promise<StartSource>
-    readonly place: (machine: Machine, hold: MachineHold, start: MachineStart) => Promise<Placed>
+    readonly place: (machine: Machine, hold: MachineHold, start: MachineStart, fresh: boolean) => Promise<Placed>
     readonly events: MachineEvents
     readonly used: string | undefined
     readonly onThrottled: (waits: boolean) => void
@@ -220,7 +222,9 @@ export function createMachineLauncher({ project, sessionId, place: at, workTree,
           },
           async prepare({ hold: request, opened: machine }) {
             try {
-              placed = { value: await place(machine, request, await (await source).start(image)) }
+              // A request without a machine id never reached the socket: naming precedes opening.
+              const fresh = held?.machineId === undefined || request.clientToken !== held.clientToken
+              placed = { value: await place(machine, request, await (await source).start(image), fresh) }
               step("files")
             } catch (error) {
               machine.close()

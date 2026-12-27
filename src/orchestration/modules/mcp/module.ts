@@ -41,6 +41,7 @@ export const mcpModule = {
     { domain: "config", id: mcpConfigSection.key, value: mcpConfigSection },
     { domain: "codeTools", id: "mcp", value: {
       create: ({ modules }) => modules.get(mcpRuntime)?.nestedTools() ?? [],
+      projectNamespaces: (services) => services.get(mcpService)?.ports.namespaces() ?? [],
       namespaces: ({ modules }) => modules.get(mcpRuntime)?.namespaces() ?? [],
       generation: ({ modules }) => modules.get(mcpRuntime)?.toolsGeneration() ?? 0,
       started: async ({ modules }) => { await modules.get(mcpRuntime)?.started() },

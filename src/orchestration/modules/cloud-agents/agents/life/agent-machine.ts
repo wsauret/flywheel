@@ -369,13 +369,15 @@ export function createAgentMachine({ project, sessionId, place, workTree, onWait
       const placed = await launcher.launch<Placed>({
         source, events, used: state?.placedOn?.request, signal: over.signal,
         onThrottled: (throttled) => { onWait(throttled ? "Waiting for AWS" : text) },
-        async place(machine, hold, files) {
+        async place(machine, hold, files, fresh) {
           await identify()
           const work = workOn(machine)
           const { setupFailure } = await work.start(files, sessionScratchDir(resolveSessionDir(sessionId, project.projectRoot)), unneeded)
+          const access = await project.access(place, fresh ? machine.installAccess : undefined, unneeded)
           const { from } = await source
           running.clear()
           await save(() => ({ ...own(), placedOn: { request: hold.clientToken, from, phase: "works", commands: {} } }))
+          if (access) story.push({ refuses: false, text: () => access })
           if (setupFailure !== undefined) story.push({ refuses: false, text: () => setupFailureText(setupFailure) })
           return { machine, hold, work }
         },

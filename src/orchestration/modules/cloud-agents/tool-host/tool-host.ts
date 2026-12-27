@@ -1,7 +1,9 @@
 /** The tool host of a cloud machine: Flywheel's own workspace tools on the machine's disk, for one agent and the children
- *  that share its directory (ARCH-TOOLS-093). It holds no store, no login, and no model access. The project's computer
+ *  that share its directory (ARCH-TOOLS-093). It holds no store, no Flywheel login, and no model access. The project's computer
  *  opens every connection. */
 
+import { homedir } from "node:os"
+import { Redacted } from "effect"
 import { uniqueId, seedUniqueIds } from "../../../../infra/substrate/facts/unique-id.js"
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
 import { parseBashResultDetails } from "../../../agent-runtime/tools/bash/bash.js"
@@ -15,6 +17,7 @@ import type { WireEvent } from "../messages/values.js"
 import { createHostCalls, type AnsweredCommand, type HostCalls } from "./host-calls.js"
 import type { hostDirectories } from "./files/host-directories.js"
 import { download } from "./download.js"
+import { installHostAccess, maskCredentials } from "./files/host-access.js"
 import { createHostFiles } from "./files/host-files.js"
 import { changedScratch } from "./files/host-scratch.js"
 import { createHostSession, type HostSession } from "./host-session.js"
@@ -53,6 +56,7 @@ export interface ToolHostDependencies {
   readonly identity?: () => string | undefined
   /** Puts another build in place. The process then ends, and its starter runs that build. */
   readonly replace: (request: Extract<Request, { kind: "replace" }>) => Promise<{ readonly restart: () => void }>
+  readonly userHome?: string
   readonly readProc?: (path: string) => string
   readonly suspended?: SuspendedTime
 }
@@ -87,12 +91,14 @@ export interface ToolHost {
   sampleMemory(): void
 }
 
-export function createToolHost({ build, spawnOwned, directories, shellReady, work, identity = () => undefined, replace, readProc, suspended = createSuspendedTime() }: ToolHostDependencies): ToolHost {
+export function createToolHost({ build, userHome = homedir(), spawnOwned, directories, shellReady, work, identity = () => undefined, replace, readProc, suspended = createSuspendedTime() }: ToolHostDependencies): ToolHost {
   let machine: string | undefined
   let home: HomeRuntime | undefined
   let socket: HostSocket | undefined
   /** Whether the files of the agent were brought here, after which nothing replaces this build. */
-  let placed = false
+  let placed: string | undefined
+  let access: ReturnType<typeof installHostAccess> | undefined
+  const mask = (text: string) => maskCredentials(text, access?.values)
   /** Whether a call ran, after which nothing replaces the files. */
   let used = false
   const replacedRuntimes = new Set<string>()
@@ -135,7 +141,7 @@ export function createToolHost({ build, spawnOwned, directories, shellReady, wor
     const scored = Promise.withResolvers<readonly number[] | undefined>()
     ranking.set(id, scored.resolve)
     const timer = setTimeout(() => { scored.resolve(undefined) }, RANK_MS)
-    home.stream.send({ kind: "rank", id, sessionId, command, ...(summary === undefined ? {} : { summary }), lines })
+    home.stream.send({ kind: "rank", id, sessionId, command, ...(summary === undefined ? {} : { summary }), lines: lines.map(mask) })
     try { return await scored.promise } finally {
       clearTimeout(timer)
       ranking.delete(id)
@@ -144,7 +150,10 @@ export function createToolHost({ build, spawnOwned, directories, shellReady, wor
 
   const sessionOf = (sessionId: string): HostSession => {
     const known = sessions.get(sessionId) ?? createHostSession({
-      sessionId, spawnOwned, suspended, post, rankLines: rankLines(sessionId),
+      sessionId, suspended, post, mask, rankLines: rankLines(sessionId),
+      spawnOwned: (command, options) => access?.environment
+        ? spawnOwned(command, { ...options, env: { ...(options?.env ?? process.env), ...Redacted.value(access.environment) } })
+        : spawnOwned(command, options),
       tail: (toolUseId, text, { parentToolUseId, modelRequestId } = {}) => {
         tails.set(`${sessionId}\0${toolUseId}`, { kind: "tail", sessionId, toolUseId, text, ...(parentToolUseId === undefined ? {} : { parentToolUseId }), ...(modelRequestId === undefined ? {} : { modelRequestId }) })
         tailTimer ??= setTimeout(sendTails, TAIL_MS)
@@ -165,9 +174,16 @@ export function createToolHost({ build, spawnOwned, directories, shellReady, wor
     switch (request.kind) {
       case "start": {
         if (used) throw new Error("The files of an agent that works here are not replaced.")
-        placed = true
+        placed = request.files.workTree
         const { files: wanted, objects } = request
         return { value: await work.start(wanted, objects ? download(objects, "The files of the project") : bytes.byteLength > 0 ? bytes : undefined) }
+      }
+      case "access": {
+        if (!placed || used) return { value: { installed: false } }
+        // No later start can run setup with these files, even after a crash of the project runtime.
+        used = true
+        access = installHostAccess(bytes, userHome, placed)
+        return { value: { installed: access.installed } }
       }
       case "capture": {
         const captured = await work.capture(request)
@@ -230,7 +246,7 @@ export function createToolHost({ build, spawnOwned, directories, shellReady, wor
         void answerTo(calls, id, request, bytes).then(({ value, bytes: data, after }) => {
           stream.send({ kind: "answer", id, value }, data)
           after?.()
-        }).catch((error: unknown) => { stream.send({ kind: "failure", id, error: errorMessage(error) }) })
+        }).catch((error: unknown) => { stream.send({ kind: "failure", id, error: mask(errorMessage(error)) }) })
         return
       }
       case "abort": calls.abort(message.of); return
@@ -286,7 +302,7 @@ export function createToolHost({ build, spawnOwned, directories, shellReady, wor
 
   const runtimeOf = (name: string): HomeRuntime => {
     const stream = new MessageStream<HostMessage>((document, bytes) => { receive(runtime, decodeHomeMessage(document), bytes) })
-    const runtime = { name, stream, calls: createHostCalls({ session: sessionOf, shellReady, send: (message, bytes) => { stream.send(message, bytes) } }) }
+    const runtime = { name, stream, calls: createHostCalls({ session: sessionOf, shellReady, mask, send: (message, bytes) => { stream.send(message, bytes) } }) }
     return runtime
   }
 
@@ -304,7 +320,7 @@ export function createToolHost({ build, spawnOwned, directories, shellReady, wor
     const earlier = home
     const runtime = earlier?.name === opening.runtime ? earlier : runtimeOf(opening.runtime)
     const version = SPOKEN_VERSIONS.find((spoken) => opening.versions.includes(spoken)) ?? 0
-    const answer = { kind: "opened" as const, version, state: isNew ? "new" as const : "kept" as const, build, commandFiles: true as const, received: runtime.stream.received, nowMs: Date.now() }
+    const answer = { kind: "opened" as const, version, state: isNew ? "new" as const : "kept" as const, build, commandFiles: true as const, access: true as const, received: runtime.stream.received, nowMs: Date.now() }
     return { answer, attach: () => {
       const before = socket
       socket = from

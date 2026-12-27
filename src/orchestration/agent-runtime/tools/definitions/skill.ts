@@ -142,13 +142,19 @@ const CATALOG_HEADING = `Installed skills. The text after each id tells you when
 
 const catalogLine = ({ id, source, trigger }: SkillDefinition): string => `- ${id}: ${source.authority === "bundled" ? "" : `${THIRD_PARTY_MARK} `}${trigger}`;
 
+/** One selection and attribution for readers of the installed skill list, with or without permission to invoke. */
+export function skillCatalog(revision: SkillRegistryRevision, has: CapabilityCheck) {
+  const catalog = revision.modelInvocable.filter((skill) => has(`skill:${skill.id}`));
+  return { catalog, lines: catalog.map(catalogLine).join("\n") };
+}
+
 export function createSkillTool(deps: SkillToolDeps): RuntimeTool {
-  const catalog = deps.revision.modelInvocable.filter((skill) => deps.treeCapabilities(`skill:${skill.id}`));
+  const { catalog, lines } = skillCatalog(deps.revision, deps.treeCapabilities);
   // A package that a person wrote or installed is no built-in instruction, so no section takes its line away.
   const sections = catalog.flatMap((skill) => skill.source.authority === "bundled" && skill.section !== undefined ? [[skill.id, skill.section] as const] : []);
   return {
     ...SKILL_TOOL_DEFINITION,
-    ...(catalog.length > 0 ? { promptCatalog: `${CATALOG_HEADING}\n${catalog.map(catalogLine).join("\n")}` } : {}),
+    ...(catalog.length > 0 ? { promptCatalog: `${CATALOG_HEADING}\n${lines}` } : {}),
     ...(sections.length > 0 ? { promptCatalogSections: Object.fromEntries(sections) } : {}),
     promptGuidelines: [SCAN_THEN_LOAD_GUIDANCE],
     execute: async (input, context) => executeSkill(deps, catalog, input, context),

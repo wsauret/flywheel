@@ -1,9 +1,10 @@
 import { Result, Schema } from "effect";
 import { Log } from "../../../diagnostics/log.js";
 import { apiKeyHint } from "./api-key-hint.js";
-import { accountSecretFile } from "../../../platform/files/paths.js";
+import { apiKeyReference } from "./api-key-reference.js";
+import { accountSecretFile, authDir } from "../../../platform/files/paths.js";
 import { isRecord } from "../../../guards/record.js";
-import type { AuthProfileAccess } from "./auth-profile-store.js";
+import { AuthProfileStore, type AuthProfileAccess } from "./auth-profile-store.js";
 import { AccountStorageAccessError, lockedJsonRevision, lockedJsonStorePath, readLockedJsonStore, readLockedJsonStoreRevision, type LockedJsonStoreOptions } from "./locked-json-store.js";
 import { AUTH_STORE_FILE, PersistedAuthStoreSchema, createAuthStoreSchema, CredentialInstanceSchema, CredentialSchema, isCredentialCollection, MAX_AUTH_STORE_BYTES, MeteredCredentialRecordSchema, type AuthStore, type Credential, type CredentialInstance, type CredentialLineages, type CredentialSlotClassifier, type PersistedAuthStore } from "./auth-store-types.js";
 
@@ -109,6 +110,29 @@ export function storedApiKeyHint(store: AuthStore, providerId: string): string |
   const entry = store[providerId];
   if (entry === undefined || isCredentialCollection(entry) || entry.type !== "api_key") return undefined;
   return apiKeyHint(entry.key);
+}
+
+/** Variable references across all profiles, without resolving keys or running helpers. An unreadable catalog or
+ *  store gives no assurance that a variable is free for another use. Windows folds environment names. */
+export function modelKeyVariables(userDataRoot: string): ReadonlySet<string> | undefined {
+  const names = new Set<string>();
+  try {
+    for (const { id } of new AuthProfileStore(userDataRoot).inspect().profiles) {
+      const { store, conditions } = observeAuthStore(authDir(userDataRoot, id));
+      if (conditions.length) return undefined;
+      for (const entry of Object.values(store)) {
+        const credentials = isCredentialCollection(entry) ? entry.map(({ credential }) => credential) : [entry];
+        for (const credential of credentials) {
+          if (credential.type !== "api_key") continue;
+          const reference = apiKeyReference(credential.key);
+          if (reference?.kind === "variable") names.add(process.platform === "win32" ? reference.name.toUpperCase() : reference.name);
+        }
+      }
+    }
+    return names;
+  } catch {
+    return undefined;
+  }
 }
 
 export function authStoreRevision(access: AuthProfileAccess): string {

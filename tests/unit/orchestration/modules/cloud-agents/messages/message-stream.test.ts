@@ -53,6 +53,15 @@ describe("the ordered messages of a cloud machine", () => {
     expect(arrived.at(-1)).toBe(arrival("last"))
   })
 
+  it("never replays a private payload when the socket drops before delivery", () => {
+    const { arrived, left, connect, move } = twoSides()
+    left.send({ kind: "access" }, bytes("temporary"), { once: true })
+    connect()
+    left.send({ kind: "next" })
+    move()
+    expect(arrived).toEqual([arrival("access"), arrival("next")])
+  })
+
   it("takes a frame that arrives again for nothing", () => {
     const arrived: string[] = []
     const frames: Uint8Array<ArrayBuffer>[] = []

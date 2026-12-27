@@ -15,6 +15,10 @@ const SetupSchema = Schema.Struct({
   automatic: Schema.optionalKey(Schema.Literal(true)),
   /** This setup started on project open and requires the same active default until it ends. */
   inherited: Schema.optionalKey(Schema.Literal(true)),
+  // Compatibility: last written by v0.1.7.
+  // Older entries have no guidance check. They resume as ordinary confirmed setups.
+  /** A passive assessment's revision. Null means inspection failed before any model request. */
+  guidance: Schema.optionalKey(Schema.NullOr(Schema.String)),
   startedAt: Schema.Number,
   /** How many builds it started, counted before each one starts, so that no restart gives it more. */
   builds: Schema.Number,

@@ -363,6 +363,8 @@ interface PromptRosterContribution {
  *  code catalog when code is selected, and they are admitted through the code
  *  registration. A module that owns no such tools that request returns none. */
 interface CodeToolsContribution {
+  /** The same catalog before a runner exists. Reading it never starts a connection. */
+  readonly projectNamespaces?: (services: ModuleServices) => readonly CodeNamespace[]
   readonly create: (deps: { readonly kernel: KernelToolDeps; readonly modules: ModuleRuntimes }) => readonly RuntimeTool[]
   /** The namespaces the contribution serves, known before their tools arrive. Each code-only tool belongs to one. The
    *  system prompt lists them, so tools that arrive later leave it unchanged (ARCH-CONTEXT-050). */

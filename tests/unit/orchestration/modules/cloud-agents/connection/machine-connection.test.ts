@@ -37,12 +37,21 @@ function setup(input: Partial<MachineConnectionInput> = {}, onOpening: (events: 
 
 describe("the connection to a cloud machine", () => {
   it("opens another socket with new headers when one drops", async () => {
-    const { connection, sockets } = setup({}, (events, opening) => { events.received(JSON.stringify({ ...opened, state: JSON.parse(opening).received === 0 && sockets.length === 1 ? "new" : "kept" })) })
+    const { connection, sockets } = setup({}, (events, opening) => { events.received(JSON.stringify({ ...opened, access: true, state: JSON.parse(opening).received === 0 && sockets.length === 1 ? "new" : "kept" })) })
     expect(await connection.opened).toEqual({ build: "b1", state: "new" })
+    expect(connection.acceptsAccess()).toBeTrue()
     sockets[0]?.events.closed()
     expect(connection.connected()).toBe(false)
     await eventually("the second socket", () => connection.connected())
+    // Nothing was sent on the first socket. The first delivery is still available.
+    expect(connection.acceptsAccess()).toBeTrue()
     expect(sockets.map(({ headers }) => headers["authorization"])).toEqual(["token 1", "token 2"])
+  })
+
+  it("does not offer credentials to a host that predates delivery", async () => {
+    const { connection } = setup()
+    await connection.opened
+    expect(connection.acceptsAccess()).toBeFalse()
   })
 
   it("replaces a silent socket and asks its caller whether the machine lives, and never decides that itself", async () => {

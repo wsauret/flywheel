@@ -133,6 +133,7 @@ export function agentProject(root: string) {
     const project: MachineProject = {
       projectRoot: root, landings: work, turns: createConflictTurns(), holds, ends, states, live: recorder, reader, now, sleep, share,
       groups: createStartGroups({ landings: work, share, gatherMs: 1, now }),
+      access: async () => undefined,
       awsOf: () => guarded, imageOf: () => image, bundle: async () => ({ digest: "0123456789abcdef", sha256: "0".repeat(64), bytes: 1, runtime: "1", path: "/bundle" }), sharedToolHost: async () => { throw new Error("the image has this build") },
       silentMs: 100, skillPackages: () => [], nameOf: async (id) => id, conversationOf: async () => "conversation", judge: () => {}, imageGone: () => {},
       addressOf: (client, { microvmId }) => async () => {

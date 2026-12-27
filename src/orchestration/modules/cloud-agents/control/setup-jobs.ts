@@ -1,22 +1,30 @@
 import { randomUUID } from "node:crypto"
+import { setImmediate } from "node:timers/promises"
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
 import { Log } from "../../../../infra/diagnostics/log.js"
 import { awaitWithAbortSignal } from "../../../../infra/timing/abort.js"
 import { CLOUD_AGENTS_SETUP_BUILDS, type CloudAgentsImage, type CloudAgentsProblem, type CloudAgentsView } from "../../../../protocol/modules/cloud-agents.js"
-import type { CloudAgentsProject } from "../config.js"
+import { sameDestination, type CloudAgentsProject } from "../config.js"
 import type { ImageArchive } from "../image/image-build.js"
 import type { AccountChoice, CloudMachinesAccountService } from "./account-service.js"
 import type { PrepareImage } from "./ports.js"
 import { problemOf } from "./problems.js"
 import type { ScriptAnswer, ScriptRequest } from "../setup/script-request.js"
+import type { AccessStore } from "./access-store.js"
 import type { SetupStore, StoredSetup } from "./setup-store.js"
 
 const log = Log.create({ service: "cloud-agents" })
 
 type SetupView = NonNullable<CloudAgentsView["setup"]>
 /** How a setup ended. `withdrawn` is one whose project was removed from AWS or moved to another account meanwhile. */
-type Outcome = { readonly kind: "ready" } | { readonly kind: "withdrawn" } | { readonly kind: "failed"; readonly problem: CloudAgentsProblem; readonly hasLog: boolean }
-interface Run { state: Exclude<SetupView["state"], "failed">; readonly cut: AbortController; readonly ended: Promise<void> }
+type Outcome = { readonly kind: "ready" | "unchanged" | "withdrawn" } | { readonly kind: "failed"; readonly problem: CloudAgentsProblem; readonly hasLog: boolean }
+interface Run {
+  setup: StoredSetup
+  checking: boolean
+  state: Exclude<SetupView["state"], "failed">
+  readonly cut: AbortController
+  readonly ended: Promise<void>
+}
 
 const failed = (problem: CloudAgentsProblem, hasLog = false): Outcome => ({ kind: "failed", problem, hasLog })
 
@@ -41,10 +49,15 @@ export interface SetupJobs {
   /** The part of a setup that sets up the AWS account: since when it runs, or why it failed. */
   accountWork(projectRoot: string): { readonly startedAt: number; readonly failure?: { readonly at: number; readonly problem: CloudAgentsProblem } } | undefined
   running(projectRoot: string): boolean
+  /** Passive checks yield to explicit work. Refreshes can wait for the result. */
+  checking(projectRoot: string): Promise<void> | undefined
+  interruptCheck(projectRoot: string): void
   /** Starts the one setup of the project. The caller made sure that none runs and that no build does. */
   start(projectRoot: string, confirmed: ConfirmedSetup): void
   /** Joins pending work and never retries a failed setup. Only a project following this default can start. */
   openProject(projectRoot: string, destination: Pick<ConfirmedSetup, "account" | "region">): void
+  /** Checks guidance for an active project without packing it or starting a build unless the script changes. */
+  check(projectRoot: string, project: CloudAgentsProject): void
   /** Cancels only the automatic setups whose authority the person withdrew. */
   withdrawInactive(): Promise<void>
   /** Ends each setup in the AWS account, waits for their ends, and forgets them. It waits for no other work in the
@@ -57,10 +70,10 @@ export interface SetupJobs {
 }
 
 /** Owns the unattended setups (ARCH-RUNTIME-107). Each one sets up the AWS account when the person chose one, builds the
- *  image from the project's script, lets a model write a missing one, and lets it correct one that made a build fail. Only
+ *  image from the script that the model checked, and lets it correct one that made a build fail. Only
  *  a confirmation of the person starts one, and each start allows `CLOUD_AGENTS_SETUP_BUILDS` builds. The confirmation is
  *  on the disk before anything else happens, so a setup that an exit of Flywheel cut goes on where it was. */
-export function createSetupJobs({ store, account, prepareImage, setUpAccount, build, image, writeScript, changed, now, signal }: {
+export function createSetupJobs({ store, account, prepareImage, setUpAccount, build, image, writeScript, access, changed, now, signal }: {
   readonly store: SetupStore
   readonly account: Pick<CloudMachinesAccountService, "project" | "image" | "followBuild" | "automatic" | "enroll">
   readonly prepareImage: PrepareImage
@@ -71,6 +84,7 @@ export function createSetupJobs({ store, account, prepareImage, setUpAccount, bu
   readonly build: (projectRoot: string, build: SetupBuild) => Promise<void>
   readonly image: (projectRoot: string) => CloudAgentsImage | null
   readonly writeScript: WriteScript
+  readonly access: Pick<AccessStore, "read" | "assess">
   readonly changed: () => void
   readonly now: () => number
   /** Ends every setup when Flywheel stops. Their records stay. */
@@ -92,7 +106,16 @@ export function createSetupJobs({ store, account, prepareImage, setUpAccount, bu
     return project === undefined || (project.inherited === true && project.agents === "cloud-machines" && project.account === destination.account && project.region === destination.region)
   }
 
-  async function work(projectRoot: string, { profile, automatic, ...started }: StoredSetup, run: Pick<Run, "state" | "cut">): Promise<Outcome> {
+  /** A log says something about the script only when that script made it. */
+  function failureFor(projectRoot: string, script: string): ScriptRequest["failedBuild"] {
+    const failure = account.image(projectRoot)?.failure
+    if (failure?.log === undefined || failure.inputs?.setupScript !== script) return undefined
+    const { setupScript, privateFiles } = failure.inputs
+    return { setupScript, ...(privateFiles === undefined ? {} : { privateFiles }), reason: failure.reason, log: failure.log }
+  }
+
+  async function work(projectRoot: string, run: Run): Promise<Outcome> {
+    const { setup: { profile, automatic, ...started }, checking } = run
     const ends = AbortSignal.any([signal, run.cut.signal])
     // A removal of the account waits for this setup, and the account does one thing at a time. So a wait for the account
     // ends with the setup, and the account then does not start what it was asked for.
@@ -108,8 +131,23 @@ export function createSetupJobs({ store, account, prepareImage, setUpAccount, bu
     const stays = (): boolean => {
       ends.throwIfAborted()
       const project = account.project(projectRoot)
+      if (started.guidance !== undefined && project?.agents !== "cloud-machines") return false
       if (started.inherited) return (enrolling || project !== undefined) && follows(project, started)
       return project?.account === number && project.region === region
+    }
+    const assess = async (request: ScriptRequest): Promise<ScriptAnswer> => {
+      const answer = await unlessCut(writeScript(projectRoot, { assess: true, ...request }, ends))
+      if (answer.kind === "written" && run.checking && stays()) {
+        // A restart must find the build duty before it can find the new access digest.
+        run.checking = false
+        await save(projectRoot, run.setup)
+        changed()
+      }
+      if ((answer.kind === "kept" || answer.kind === "written") && answer.assessment && stays()) {
+        await access.assess(projectRoot, { account: number, region }, answer.assessment)
+        changed()
+      }
+      return answer
     }
     /** How the build `name` ended the setup, or undefined for one that failed with a log, which a correction can follow. */
     const endOf = (name: string): Outcome | undefined => {
@@ -125,6 +163,7 @@ export function createSetupJobs({ store, account, prepareImage, setUpAccount, bu
     if (profile !== undefined) {
       const problem = await unlessCut(setUpAccount(projectRoot, { profile, region, confirmedAccount: number, environmentFiles, signal: ends, ...(automatic ? { automatic } : {}) }))
       if (problem !== undefined) return failed(problem)
+      run.setup = started
       await save(projectRoot, started)
       changed()
     }
@@ -136,17 +175,47 @@ export function createSetupJobs({ store, account, prepareImage, setUpAccount, bu
     }
     /** An exit of Flywheel kept the last counted build from AWS. It is done again and not counted twice. */
     let again = false
-    if (attempt === undefined) {
-      if (image(projectRoot)?.state === "ready") return { kind: "ready" }
-    } else {
+    if (attempt !== undefined) {
       const { active, failure } = account.image(projectRoot) ?? {}
       again = active?.attempt !== attempt && (failure?.attempt !== attempt || failure.interrupted === true)
       const end = again ? undefined : endOf(attempt)
       if (end !== undefined) return end
     }
+    async function assessBeforeCapture(): Promise<Outcome | { kind: "capture"; assessed: boolean }> {
+      if (checking) {
+        await setImmediate()
+        if (!stays()) return { kind: "withdrawn" }
+        const identity = await unlessCut(writeScript(projectRoot, { inspect: true }, ends))
+        if (!stays()) return { kind: "withdrawn" }
+        if (identity.kind !== "guidance") throw new Error("The project did not report its guidance revision.")
+        const previous = setups.get(projectRoot)
+        if (identity.digest === previous?.guidance && sameDestination(started, previous)) return { kind: "unchanged" }
+        run.setup = { ...started, guidance: identity.digest }
+        const digest = access.read(projectRoot, { account: number, region })?.digest
+        if (digest === identity.digest) return { kind: "ready" }
+        const answer = await assess(digest === undefined ? {} : { knownDigest: digest })
+        if (!stays()) return { kind: "withdrawn" }
+        if (answer.kind === "blocked") return failed({ message: answer.reason })
+        if (answer.kind !== "written") return { kind: "ready" }
+        return { kind: "capture", assessed: true }
+      }
+      const resumed = typeof started.guidance === "string" && builds === 0
+      if (!enrolling && !resumed && builds === 0 && account.image(projectRoot)?.failure?.log === undefined) {
+        // The executor checks eligibility and reads the script. Capture only the files we will build.
+        const answer = await assess({})
+        if (answer.kind === "blocked") return failed({ message: answer.reason })
+        if (profile !== undefined && image(projectRoot)?.state === "ready" && answer.kind === "kept") return { kind: "ready" }
+        return { kind: "capture", assessed: true }
+      }
+      return { kind: "capture", assessed: resumed }
+    }
+
+    const initial = await assessBeforeCapture()
+    if (initial.kind !== "capture") return initial
+    let { assessed } = initial
     /** No model can get the log of the last build, so only another build can say what the script did. */
     let outdated = false
-    for (let wrote = false; ;) {
+    for (;;) {
       if (!stays()) return { kind: "withdrawn" }
       const prepared = await prepareImage(projectRoot, environmentFiles, ends)
       if (prepared.kind === "refused") return enrolling ? { kind: "withdrawn" } : failed({ message: prepared.reason })
@@ -156,23 +225,24 @@ export function createSetupJobs({ store, account, prepareImage, setUpAccount, bu
         if (!stays() || !await unlessCut(account.enroll(projectRoot, { account: number, region }))) return { kind: "withdrawn" }
         enrolling = false
       }
-      const inputs = await prepared.inputs()
+      const failedBuild = !assessed && prepared.setupScript ? failureFor(projectRoot, (await prepared.inputs()).setupScript) : undefined
       if (!stays()) return { kind: "withdrawn" }
-      const failure = account.image(projectRoot)?.failure
-      // A log says something about the script only when that script made it.
-      const failedBuild = prepared.setupScript && failure?.log !== undefined && failure.inputs?.setupScript === inputs.setupScript ? { setupScript: inputs.setupScript, ...(failure.inputs.privateFiles === undefined ? {} : { privateFiles: failure.inputs.privateFiles }), reason: failure.reason, log: failure.log } : undefined
       if (failedBuild !== undefined && builds >= CLOUD_AGENTS_SETUP_BUILDS) {
         return failed({ message: `The machine image still fails after ${CLOUD_AGENTS_SETUP_BUILDS} builds. ${failedBuild.reason}`, advice: "Correct .agents/setup by hand, or try again for more builds." }, true)
       }
-      if (!prepared.setupScript || (failedBuild !== undefined && !outdated)) {
-        if (wrote) return failed({ message: "The setup script did not stay in the project, so there is nothing to build from.", advice: "Check .agents/setup, then try again." })
+      if (!prepared.setupScript || (!assessed && !outdated && (failedBuild !== undefined || builds === 0))) {
+        if (assessed) return failed({ message: "The setup script did not stay in the project, so there is nothing to build from.", advice: "Check .agents/setup, then try again." })
         // The model takes minutes, and the project is read again after it.
         await reading.disposeAsync()
         show(failedBuild === undefined ? "preparing" : "repairing")
         if (!stays()) return { kind: "withdrawn" }
         let answer: ScriptAnswer
         try {
-          answer = await unlessCut(writeScript(projectRoot, failedBuild === undefined ? {} : { failedBuild }, ends))
+          answer = await assess(failedBuild === undefined ? {} : { failedBuild })
+          if (answer.kind === "outdated" && builds === 0 && stays()) {
+            show("preparing")
+            answer = await assess({})
+          }
         } catch (error) {
           ends.throwIfAborted()
           return failed(problemOf(error), failedBuild !== undefined)
@@ -181,10 +251,13 @@ export function createSetupJobs({ store, account, prepareImage, setUpAccount, bu
         if (answer.kind === "outdated") {
           log.info("cloud agents setup builds again, because the failed build had other private files", { builds })
           outdated = true
-        } else wrote = true
+        } else {
+          if (profile !== undefined && image(projectRoot)?.state === "ready" && answer.kind === "kept") return { kind: "ready" }
+          assessed = true
+        }
         continue
       }
-      wrote = false
+      assessed = false
       outdated = false
       if (!again) {
         if (builds >= CLOUD_AGENTS_SETUP_BUILDS) return failed({ message: `Setup used its ${CLOUD_AGENTS_SETUP_BUILDS} builds.`, advice: "Try again for more builds." })
@@ -192,7 +265,7 @@ export function createSetupJobs({ store, account, prepareImage, setUpAccount, bu
       }
       again = false
       attempt = randomUUID()
-      await save(projectRoot, { ...started, builds, attempt })
+      await save(projectRoot, { ...run.setup, builds, attempt })
       // The count of builds changed, also when the state did not.
       run.state = "building"
       changed()
@@ -212,30 +285,36 @@ export function createSetupJobs({ store, account, prepareImage, setUpAccount, bu
     }
   }
 
-  function begin(projectRoot: string, setup: StoredSetup): void {
+  function begin(projectRoot: string, setup: StoredSetup, checking = false): void {
     const { promise: ended, resolve } = Promise.withResolvers<void>()
-    const run: Run = { state: setup.builds === 0 ? "preparing" : "building", cut: new AbortController(), ended }
+    const run: Run = { setup, checking, state: setup.builds === 0 ? "preparing" : "building", cut: new AbortController(), ended }
     runs.set(projectRoot, run)
-    setups.set(projectRoot, setup)
-    changed()
+    if (!checking) {
+      setups.set(projectRoot, setup)
+      changed()
+    }
     void (async () => {
       let outcome: Outcome
       try {
-        await store.write(projectRoot, setup)
-        outcome = await work(projectRoot, setup, run)
+        if (!checking) await store.write(projectRoot, setup)
+        outcome = await work(projectRoot, run)
       } catch (error) {
         // The record of a setup that a stop cut stays, and the next start goes on from it.
         if (signal.aborted) return
+        // An inspection failure cannot replace the revision that already failed a model call.
+        if (run.setup.guidance === null && setups.has(projectRoot)) return
         outcome = run.cut.signal.aborted ? { kind: "withdrawn" } : failed(problemOf(error))
       }
-      const last = setups.get(projectRoot) ?? setup
+      if (outcome.kind === "unchanged" || runs.get(projectRoot) !== run) return
+      if (run.checking && outcome.kind !== "failed" && !setups.has(projectRoot)) return
+      const last = run.checking ? run.setup : setups.get(projectRoot) ?? setup
       log.info("cloud agents setup ended", { outcome: outcome.kind, accountReady: last.profile === undefined, builds: last.builds, durationMs: now() - setup.startedAt })
       const record = outcome.kind === "failed" ? { ...last, failure: { at: now(), problem: outcome.problem, hasLog: outcome.hasLog } } : undefined
       await save(projectRoot, record).catch((error: unknown) => { log.warn("cloud agents setup was not recorded", { error: errorMessage(error) }) })
     })().finally(() => {
-      runs.delete(projectRoot)
+      if (runs.get(projectRoot) === run) runs.delete(projectRoot)
       resolve()
-      changed()
+      if (!checking || run.state !== "preparing" || setups.has(projectRoot)) changed()
     })
   }
 
@@ -250,7 +329,7 @@ export function createSetupJobs({ store, account, prepareImage, setUpAccount, bu
       const run = runs.get(projectRoot)
       if (setup === undefined || setup.profile !== undefined) return undefined
       const { startedAt, builds, failure } = setup
-      if (run !== undefined) return { state: run.state, startedAt, builds }
+      if (run !== undefined && !run.checking) return { state: run.state, startedAt, builds }
       const project = account.project(projectRoot)
       if (project === undefined) {
         if (!setup.inherited || !follows(project, setup)) return undefined
@@ -264,7 +343,16 @@ export function createSetupJobs({ store, account, prepareImage, setUpAccount, bu
       return { startedAt, ...(failure === undefined ? {} : { failure: { at: failure.at, problem: failure.problem } }) }
     },
     running: (projectRoot) => runs.has(projectRoot),
+    checking(projectRoot) {
+      const run = runs.get(projectRoot)
+      return run?.checking ? run.ended : undefined
+    },
+    interruptCheck(projectRoot) {
+      const run = runs.get(projectRoot)
+      if (run?.checking) run.cut.abort(new Error("Explicit setup replaced the guidance check."))
+    },
     start(projectRoot, confirmed) {
+      this.interruptCheck(projectRoot)
       log.info("cloud agents setup started", { region: confirmed.region, setsUpAccount: confirmed.profile !== undefined, inherited: confirmed.inherited === true })
       begin(projectRoot, { ...confirmed, startedAt: now(), builds: 0 })
     },
@@ -273,18 +361,26 @@ export function createSetupJobs({ store, account, prepareImage, setUpAccount, bu
       if (setups.has(projectRoot) || !follows(project, { account: number, region })) return
       this.start(projectRoot, { account: number, region, inherited: true, environmentFiles: project?.environment_files ?? [] })
     },
+    check(projectRoot, project) {
+      const previous = setups.get(projectRoot)
+      if (runs.has(projectRoot) || (previous && previous.guidance === undefined)) return
+      const { account: number, region, inherited, environment_files: environmentFiles } = project
+      begin(projectRoot, { account: number, region, environmentFiles, ...(inherited ? { inherited } : {}), guidance: null, builds: 0, startedAt: now() }, true)
+    },
     async withdrawInactive() {
       const ending: Promise<void>[] = []
       for (const [root, run] of runs) {
-        const setup = setups.get(root)
-        if (!setup?.inherited || follows(account.project(root), setup)) continue
+        const project = account.project(root)
+        if (run.setup.inherited ? follows(project, run.setup) : run.setup.guidance === undefined || project?.agents === "cloud-machines") continue
         run.cut.abort(new Error("Automatic setup is off for this project."))
         ending.push(run.ended)
       }
       await Promise.all(ending)
     },
     async withdraw(number) {
-      await Promise.all([...setups].filter(([, setup]) => setup.account === number).map(async ([projectRoot]) => {
+      const pending = new Map(setups)
+      for (const [root, run] of runs) if (run.checking) pending.set(root, run.setup)
+      await Promise.all([...pending].filter(([, setup]) => setup.account === number).map(async ([projectRoot]) => {
         const run = runs.get(projectRoot)
         run?.cut.abort(new Error("Cloud agents are being removed."))
         await run?.ended

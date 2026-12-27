@@ -105,6 +105,9 @@ test("one confirmation names the account, the price, the files, and the model, a
   expect(surface.text()).toContain(".env off Stays on this computer api/.env.local on Goes to your AWS account with the image")
   expect(surface.sent()).toEqual([])
   await surface.goTo("Set up account")
+  expect(surface.text()).toContain("gpt-6 checks the project's tools and access")
+  expect(surface.text()).toContain("automatically receives")
+  expect(surface.text()).toContain("can edit .agents/setup before that build")
   expect(surface.text()).toContain("gpt-6 gets the log and corrects the script.")
   expect(surface.text()).toContain("Scope [Global] / Project")
   expect(surface.text()).toContain(`Set up account ${CLOUD_AGENTS_ACCOUNT} globally`)
@@ -116,7 +119,7 @@ test("one confirmation names the account, the price, the files, and the model, a
   await surface.publish({ ...newProjectView, work: { kind: "setup", startedAt: CLOUD_AGENTS_NOW - 5_000 } })
   expect(surface.text()).toContain("Setting up the AWS account 05s You can close this. The work goes on.")
   await surface.publish({ ...setupView({ state: "preparing", builds: 0 }), ended: { kind: "setup", at: CLOUD_AGENTS_NOW } })
-  expect(surface.text()).toContain("Machine image preparing the setup script, 1m 05s")
+  expect(surface.text()).toContain("Machine image checking the project's tools and access, 1m 05s")
   expect(surface.text()).not.toContain("What goes to your AWS account")
 })
 
@@ -146,7 +149,8 @@ test("a file chosen for one account is not chosen for another", async () => {
 test("the confirmation says when a model first writes the script, and is not there for a project that cannot have an image", async () => {
   using scriptless = await open(newProjectView, { files: { kind: "files", files: 3, bytes: 10, setupScript: false, environmentFiles: [], model: "gpt-6" } })
   await scriptless.press("return")
-  expect(scriptless.text()).toContain("First gpt-6 writes .agents/setup, the script that installs what the project needs.")
+  expect(scriptless.text()).toContain("Before the first build, gpt-6 checks the project's tools and access.")
+  expect(scriptless.text()).toContain("It writes .agents/setup, the script that installs what the project needs.")
   using refused = await open(newProjectView, { files: { kind: "problem", problem: { message: "This project is not a Git repository." } } })
   await refused.press("return")
   expect(refused.text()).toContain("This project is not a Git repository.")
@@ -165,7 +169,7 @@ test("a repair of the account of a project whose image serves asks about no file
 })
 
 test.each([
-  ["preparing", setupView({ state: "preparing", builds: 0 }), "preparing the setup script, 1m 05s This takes some minutes. You can close this."],
+  ["preparing", setupView({ state: "preparing", builds: 0 }), "checking the project's tools and access, 1m 05s This takes some minutes. You can close this."],
   ["uploading", setupView({ state: "building", builds: 1 }, { state: "uploading", startedAt: CLOUD_AGENTS_NOW }), "uploading, 1m 05s Build 1 of at most 4. This takes some minutes."],
   ["building", setupView({ state: "building", builds: 1 }, { state: "building", startedAt: CLOUD_AGENTS_NOW }), "building, 1m 05s Build 1 of at most 4."],
   ["repairing", setupView({ state: "repairing", builds: 1 }, failedBuildView.image), "correcting the setup script, 1m 05s Build 1 of at most 4."],
@@ -193,7 +197,7 @@ test("the setup argument opens the confirmation of a new project or the setup of
   using fresh = await open(newProjectView, {}, undefined, "setup")
   await fresh.goTo("Set up account")
   using running = await open(setupView({ state: "preparing", builds: 0 }), {}, undefined, "setup")
-  expect(running.text()).toContain("preparing the setup script")
+  expect(running.text()).toContain("checking the project's tools and access")
   expect([...fresh.sent(), ...running.sent()]).toEqual([])
 })
 
@@ -209,7 +213,7 @@ test("a client that still asks for the confirmation shows the setup that another
   await surface.press("return")
   await surface.goTo("Set up account")
   await surface.publish(setupView({ state: "preparing", builds: 0 }))
-  expect(surface.text()).toContain("preparing the setup script")
+  expect(surface.text()).toContain("checking the project's tools and access")
   expect(surface.text()).not.toContain("Set up account")
   await surface.publish(setupView({ state: "failed", builds: 1, problem: { message: "The project needs a private registry." }, hasLog: true }, failedBuildView.image))
   for (const shown of ["The project needs a private registry.", "Show the log", "Try again"]) expect(surface.text()).toContain(shown)
@@ -293,6 +297,23 @@ test("the set-up view shows each machine with its time and estimate, and saves t
   expect(surface.spans().find((span) => span.text === "on")?.fg.equals(theme.success)).toBe(true)
   await surface.press("return")
   expect(surface.sent()).toEqual([{ type: "cloud_agents.place", agents: "this-computer" }])
+})
+
+test("the overview shows unmet needs and credential sources are read-only", async () => {
+  const source = { kind: "env", name: "KAFKA_TOKEN", file: "api/.env.local" } as const
+  const access = {
+    digest: "guidance", gaps: ["Browser login required"],
+    proposals: [{ source, purpose: "Read Kafka topics" }, { source: { kind: "aws" as const, profile: "sandbox" }, purpose: "Inspect tables" }],
+  }
+  using surface = await open({ ...runningView, access })
+  expect(surface.text()).toContain("Unmet need: Browser login required")
+  expect(surface.spans().find(({ text }) => text.includes("Unmet need:"))?.fg.equals(theme.warning)).toBe(true)
+  expect(surface.text()).not.toMatch(/KAFKA_TOKEN|of 2 allowed|Review credentials/)
+  await surface.goTo("Credential sources")
+  await surface.press("return")
+  for (const shown of ["KAFKA_TOKEN", "api/.env.local", "Read Kafka topics", "AWS profile sandbox", CLOUD_AGENTS_ACCOUNT, "us-west-2"]) expect(surface.text()).toContain(shown)
+  expect(surface.text()).not.toMatch(/KAFKA_TOKEN (on|off)|Select all|Save selection|Decline all/)
+  expect(surface.sent()).toEqual([])
 })
 
 test("existing projects can enable global setup and disable it while a setup runs", async () => {
@@ -382,11 +403,29 @@ test("a refused act says why, and the control works again", async () => {
   expect(surface.sent()).toHaveLength(2)
 })
 
-test("machines that arrive, start, and end move no action", async () => {
+test("both rebuild actions disclose the model check, script edits and charges", async () => {
+  using surface = await open(runningView)
+  for (const model of ["your default model", "gpt-6"]) {
+    if (model === "gpt-6") {
+      await surface.goTo("What goes to AWS")
+      await surface.press("return")
+    }
+    expect(surface.text()).toContain("Rebuild the image")
+    expect(surface.text()).toContain(`When you rebuild, ${model} checks the project's tools and access`)
+    expect(surface.text()).toContain("can edit .agents/setup before that build")
+    expect(surface.text()).toContain("It uses your plan or API key. AWS charges for each build, and at most 4 run.")
+  }
+})
+
+test("loading credentials and changing machines move no AWS action", async () => {
   using surface = await open({ ...runningView, machines: null }, {}, { width: 80, height: 34 })
   const lines = () => ["Rebuild the image", "Change the account", "Remove from AWS"].map((label) => surface.lines().findIndex((line) => line.includes(label)))
   const first = lines()
   expect(first).not.toContain(-1)
+  const access = { digest: "setup", proposals: [], gaps: ["Browser login required"] }
+  await surface.publish({ ...runningView, access })
+  expect(surface.text()).toContain("Browser login required")
+  expect(lines()).toEqual(first)
   const rows = runningView.machines?.rows ?? []
   for (const count of [2, 0, 1, 40]) {
     await surface.publish(machinesView(Array.from({ length: count }, (_, index) => ({ id: `m${index}`, agent: `Agent ${index}`, state: "running", ranMs: 0, ...rows[index] }))))

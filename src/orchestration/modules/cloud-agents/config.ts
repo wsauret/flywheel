@@ -12,7 +12,7 @@ const destination = {
 }
 const DestinationSchema = Schema.Struct({
   ...destination,
-  account: described(destination.account, "Automatically set up opened projects in this AWS account. Setup can edit the setup script, upload files and history, and incur AWS charges."),
+  account: described(destination.account, "Automatically set up opened projects in this AWS account. Setup can edit the setup script, upload files and history, send project credentials to new machines, and incur AWS charges."),
 })
 type Destination = typeof DestinationSchema.Type
 

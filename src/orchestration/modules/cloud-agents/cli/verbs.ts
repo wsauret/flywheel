@@ -3,7 +3,7 @@ import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
 import { formatClock, formatDateTime } from "../../../../protocol/client/format.js"
 import type { CloudAgentsProblem, CloudAgentsView } from "../../../../protocol/modules/cloud-agents.js"
 import { decodeCloudAgentsAnswer, type CloudAgentsAccountAnswer, type CloudAgentsAccountRequest } from "../../../../protocol/modules/cloud-agents/account-requests.js"
-import { cloudAgentsPlanItems, cloudAgentsProblemItems, cloudAgentsRead, cloudAgentsScreen, type CloudAgentsItem, type CloudAgentsSurfaceState } from "../../../../protocol/modules/cloud-agents/surface.js"
+import { cloudAgentsAccessDisclosure, cloudAgentsGaps, cloudAgentsPlanItems, cloudAgentsProblemItems, cloudAgentsRead, cloudAgentsScreen, type CloudAgentsItem, type CloudAgentsSurfaceState } from "../../../../protocol/modules/cloud-agents/surface.js"
 import type { CliCommandContext } from "../../../module-contract/cli-contribution.js"
 import { CLOUD_AGENTS_USAGE } from "./usage.js"
 
@@ -69,14 +69,15 @@ export async function runCloudAgentsVerb(verb: Verb, args: readonly string[], co
     return undefined
   }
 
-  const screen = (view: CloudAgentsView, state: CloudAgentsSurfaceState): void => printItems(print, cloudAgentsScreen(view, state, { now: Date.now(), formatClock, formatDateTime, opensBrowser: false }).items)
+  const screen = (view: CloudAgentsView, state: CloudAgentsSurfaceState): void => printItems(print, cloudAgentsScreen(view, state, { now: Date.now(), formatClock, formatDateTime, opensBrowser: false }).items, state.page === "files")
   const status = async (): Promise<CloudAgentsView> => (await ask({ type: "status", projectRoot }, "view")).view
 
   switch (verb) {
     case "status": {
       const view = await status()
       const reads = cloudAgentsRead(view, { page: "overview" })?.type === "cloud_agents.project_files"
-      return screen(view, { page: "overview", ...(reads ? { files: (await ask({ type: "files", projectRoot }, "files")).files } : {}) })
+      screen(view, { page: "overview", ...(reads ? { files: (await ask({ type: "files", projectRoot }, "files")).files } : {}) })
+      return
     }
     case "log": {
       const { log } = await ask({ type: "log", projectRoot }, "log")
@@ -89,7 +90,7 @@ export async function runCloudAgentsVerb(verb: Verb, args: readonly string[], co
       if (account === undefined) {
         printItems(print, [
           { kind: "fact", id: "profile", label: "AWS profile", value: chosen }, { kind: "fact", id: "region", label: "Region", value: plan.region },
-          ...cloudAgentsPlanItems(await status(), plan),
+          ...cloudAgentsPlanItems(await status(), plan), cloudAgentsAccessDisclosure,
         ])
         print(`\nNothing was changed. To set up this account, run the command again with --account ${plan.account}.`)
         return
@@ -111,13 +112,13 @@ export async function runCloudAgentsVerb(verb: Verb, args: readonly string[], co
       }
       const view = await follow({ type: "build", projectRoot, confirmedAccount: account })
       if (view === undefined) return
-      const { image, identityProblem } = view
-      if (image?.state === "ready") {
+      const { image, identityProblem, setup } = view
+      if (setup?.problem !== undefined) problem(identityProblem ?? setup.problem)
+      else if (image?.state === "ready") {
         print("The machine image is ready. Agents that start from now on use it.")
-        return
-      }
-      problem(image?.failure ?? identityProblem ?? { message: "Flywheel does not follow this build any more.", advice: "The status verb shows the machine image." })
-      if (image?.failure?.hasLog !== true) return
+        return printItems(print, cloudAgentsGaps(view))
+      } else problem(image?.failure ?? identityProblem ?? { message: "Flywheel does not follow this build any more.", advice: "The status verb shows the machine image." })
+      if ((setup?.hasLog ?? image?.failure?.hasLog) !== true) return
       const { log } = await ask({ type: "log", projectRoot }, "log")
       if (log !== null) print(`\nThe end of the build log:\n${log}`)
       return
@@ -148,7 +149,9 @@ async function removalView(status: () => Promise<CloudAgentsView>): Promise<Clou
 }
 
 /** The step of the work that runs, in a few words, or nothing when none runs. */
-function stepOf({ work, image }: CloudAgentsView): string | undefined {
+function stepOf({ work, image, setup }: CloudAgentsView): string | undefined {
+  if (setup?.state === "preparing") return "Checking the project's tools and access..."
+  if (setup?.state === "repairing") return "Correcting the setup script..."
   if (work !== null) return { "sign-in": "Waiting for the sign-in...", setup: "Setting up the AWS account...", removal: "Removing... This takes a few minutes." }[work.kind]
   switch (image?.state) {
     case "packing": return "Packing the project's files..."
@@ -158,12 +161,12 @@ function stepOf({ work, image }: CloudAgentsView): string | undefined {
   }
 }
 
-/** The surface as plain text. Its actions are the verbs, so they stay out. */
-function printItems(print: (line: string) => void, items: readonly CloudAgentsItem[]): void {
+/** The build preview asks for confirmation, so it includes the same cost and edit notices as the panel. */
+function printItems(print: (line: string) => void, items: readonly CloudAgentsItem[], previewBuild = false): void {
   for (const item of items) {
     switch (item.kind) {
       case "heading": print(`\n${item.text}`); break
-      case "text": if (item.ofAction !== true) print(item.text); break
+      case "text": if (previewBuild || item.ofAction !== true) print(item.text); break
       case "block": print(item.text); break
       case "choice": print(`${item.label}: ${item.value ?? ""}`); break
       case "fact": print([item.label, item.value].filter((part) => part !== "").join(": ")); if (item.detail !== undefined) print(`  ${item.detail}`); break

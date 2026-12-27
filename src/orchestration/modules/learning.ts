@@ -207,7 +207,7 @@ export const learningModule = {
       order: 0,
       render: ({ tools, memorySnapshot }) => memorySnapshot === null ? undefined : renderMemoryPromptFragment(memorySnapshot, tools.has("memory")),
     } },
-    { domain: "memory", id: "learning-memory", value: { snapshot: ({ projectRoot, accountHome }) => renderMemorySnapshot(createMemoryStoreConfig(projectRoot, accountHome)) } },
+    { domain: "memory", id: "learning-memory", value: { snapshot: ({ projectRoot, accountHome }, scope) => renderMemorySnapshot(createMemoryStoreConfig(projectRoot, accountHome), scope) } },
     { domain: "settings", id: "learning", value: { control: "binary", topic: "Agents & workflows", shortcutRank: 160, label: "Learning", description: "Enable durable memory and learning tools" } },
     { domain: "commands", id: "memory", value: {
       id: "memory",

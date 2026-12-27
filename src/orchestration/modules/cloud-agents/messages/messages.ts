@@ -30,6 +30,8 @@ const RequestSchema = Schema.Union([
   /** `missingTail`: the part of the path that does not exist yet stays as named, instead of a failure. */
   Schema.Struct({ kind: Schema.Literal("canonicalPath"), path: Path, missingTail: Schema.optionalKey(Schema.Literal(true)) }),
   ...WORK_REQUESTS,
+  /** Only the bytes hold credentials. Empty bytes mean delivery was interrupted. */
+  Schema.Struct({ kind: Schema.Literal("access") }),
   /** The session ended, so its commands end. */
   Schema.Struct({ kind: Schema.Literal("endSession"), sessionId: SessionIdSchema }),
   /** Replaces the tool host by the bundle at an address, before the first call (ARCH-TOOLS-093). */
@@ -55,6 +57,7 @@ const ANSWERS = {
   directory: Schema.Struct({ path: Path }),
   canonicalPath: Schema.Struct({ path: Path }),
   ...WORK_ANSWERS,
+  access: Schema.Struct({ installed: Schema.Boolean }),
   endSession: Nothing,
   replace: Nothing,
 } as const satisfies { readonly [Kind in RequestKind]: Schema.Top }

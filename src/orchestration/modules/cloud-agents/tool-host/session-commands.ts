@@ -9,7 +9,7 @@ import type { CommandRegistry } from "../../../session/control/background-work/b
 import type { TrackedCommand } from "../../../agent-runtime/tools/bash/execution/managed-command.js"
 import { heldCallResult } from "../../../agent-runtime/tools/bash/execution/shell-execution.js"
 import type { WireCommand, WireCommandResult, WireEvent } from "../messages/values.js"
-import { toWireResult } from "./wire-result.js"
+import { maskResult, toWireResult } from "./wire-result.js"
 
 /** How many ended commands keep their output readable, as in the session registry. */
 const ENDED_COMMANDS = 100
@@ -47,8 +47,9 @@ export function createSessionCommands(input: {
   readonly sessionId: string
   readonly post: (event: WireEvent) => void
   readonly tail: CommandRegistry["streamExecutionOutput"]
+  readonly mask?: (text: string) => string
 }): SessionCommands {
-  const { sessionId, post, tail } = input
+  const { sessionId, post, tail, mask = (text) => text } = input
   const live = new Map<string, Held>()
   const ended = new Map<string, Held>()
   const find = (processId: string): Held | undefined => live.get(processId) ?? ended.get(processId)
@@ -69,7 +70,11 @@ export function createSessionCommands(input: {
     ended.set(command.meta.id, held)
     const oldest = ended.size > ENDED_COMMANDS ? ended.keys().next().value : undefined
     if (oldest !== undefined) ended.delete(oldest)
-    post({ kind: "settled", command: wire(held), result: toWireCommandResult(result), ...(callResult ? { callResult: toWireResult(callResult).result } : {}) })
+    const settled = toWireCommandResult({
+      ...result, content: mask(result.content),
+      ...(result.executionOutputTail === undefined ? {} : { executionOutputTail: mask(result.executionOutputTail) }),
+    })
+    post({ kind: "settled", command: wire(held), result: settled, ...(callResult ? { callResult: toWireResult(maskResult(callResult, mask)).result } : {}) })
   }
 
   const stop = (processId: string, source: BackgroundKillSource) => {
@@ -84,7 +89,7 @@ export function createSessionCommands(input: {
   const output = async (processId: string, request: BackgroundOutputRequest): Promise<string> => {
     const read = find(processId)?.args.readOutput
     if (!read) throw new Error(`The cloud machine holds no output of process ${processId}.`)
-    return await read(request)
+    return mask(await read(request))
   }
 
   return {
@@ -107,13 +112,13 @@ export function createSessionCommands(input: {
       liveCommands: () => new Map([...live].map(([id, { command }]) => [id, command])),
       processCommand: (processId) => find(processId)?.command,
       readProcessOutput: async (processId, request) => ({ ok: true, text: await output(processId, request) }),
-      streamExecutionOutput: tail,
+      streamExecutionOutput: (id, text, identity) => { tail(id, mask(text), identity) },
       // The project's computer records each settlement from its event.
       recordSettlement: () => {},
       deliverWatchEvent(meta, event) {
         const held = live.get(meta.id)
         if (!held) return false
-        post({ kind: "watch", command: wire(held), event })
+        post({ kind: "watch", command: wire(held), event: { ...event, text: mask(event.text) } })
         return true
       },
       holdsWatchEvents: () => false,

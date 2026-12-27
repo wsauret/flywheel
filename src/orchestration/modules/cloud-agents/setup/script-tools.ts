@@ -1,16 +1,18 @@
+import { Option, Schema } from "effect"
 import { join } from "node:path"
 import { parseEnv } from "node:util"
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
 import { ContainedPathError } from "../../../../infra/platform/files/descriptor-directory/descriptor-directory-contract.js"
 import type { OwnedCommandRunner } from "../../../../infra/owned-command.js"
 import { containsSecret, redactSecrets, SECRET_REPLACEMENT } from "../../../../infra/redact-secrets.js"
+import { AccessAssessmentSchema } from "../../../../protocol/modules/cloud-agents/access.js"
 import { observeFileState } from "../../../agent-runtime/tools/file-edits/file-state.js"
 import { RetainedFileEditAuthority } from "../../../agent-runtime/tools/file-edits/retained-file-edit-host.js"
+import type { ProjectGuidance } from "../../../module-contract/module-project-task.js"
 import type { RuntimeTool, ToolResult } from "../../../agent-runtime/tools/types.js"
 import { cleanEnvironment, firstLine, GIT_TIMEOUT_MS } from "../landing/git-directory.js"
 import { blobId } from "../landing/private-repository.js"
-import { isEnvironmentFile, SETUP_SCRIPT } from "../landing/project-files.js"
-import { isPrivateFile } from "./script-request.js"
+import { isEnvironmentFile, isForeign, isPrivateFile, SETUP_SCRIPT } from "../landing/project-files.js"
 
 /** The only tools of the model that writes the setup script. They read the project's own files, start no command of the
  *  model's, and hand in one script. */
@@ -22,8 +24,11 @@ const MAX_SCRIPT_CHARS = 64_000
 /** The file list of a project with some hundred thousand files. */
 const MAX_LIST_BYTES = 64 * 1_024 * 1_024
 
+const discovery = Schema.Struct({ proposals: AccessAssessmentSchema.fields.proposals, gaps: AccessAssessmentSchema.fields.gaps })
+const decodeDiscovery = Schema.decodeUnknownOption(discovery, { onExcessProperty: "error" })
+
 /** What the model handed in. */
-export type Submission = { readonly kind: "script"; readonly script: string } | { readonly kind: "blocked"; readonly reason: string }
+export type Submission = { readonly kind: "script"; readonly script: string; readonly discovery?: typeof discovery.Type } | { readonly kind: "blocked"; readonly reason: string }
 
 const ok = (content: string): ToolResult => ({ outcome: "ok", content })
 const failed = (content: string): ToolResult => ({ outcome: "error", content })
@@ -35,7 +40,7 @@ export async function listProjectFiles(projectRoot: string, run: OwnedCommandRun
   const { exitCode, stdout, stderr } = await run(["git", "--no-optional-locks", "-C", projectRoot, "ls-files", "-z", "--cached", "--others", "--exclude-standard"], { env: cleanEnvironment(true), timeoutMs: GIT_TIMEOUT_MS, maxOutputBytes: MAX_LIST_BYTES, signal })
   signal.throwIfAborted()
   if (exitCode !== 0) throw new Error(`Git could not list the project's files: ${firstLine(stderr)}`)
-  const paths = stdout.split("\0").filter((path) => path !== "")
+  const paths = stdout.split("\0").filter((path) => path !== "" && !isForeign(path))
   return { files: new Set(paths.filter((path) => !isPrivateFile(path))), withheld: paths.filter(isPrivateFile) }
 }
 
@@ -166,15 +171,22 @@ const ASSIGNED_CREDENTIAL = new RegExp(String.raw`(${CREDENTIAL_NAME}["']?\s*(?:
 
 /** Masks what looks like a login by the words around it: the rest of a line after a name such as `_password` or `token`,
  *  and the user of an address. */
-const maskLogins = (text: string): string => redactSecrets(text)
-  .replace(ASSIGNED_CREDENTIAL, `$1${SECRET_REPLACEMENT}`)
-  .replace(/([a-z][a-z0-9+.-]*:\/\/)[^\s/@]+@/gi, `$1${SECRET_REPLACEMENT}@`)
+export function maskEvidence(text: string): string {
+  return redactSecrets(text).replace(/(?:[^\r\n]*\\\r?\n)*[^\r\n]+/g, (command) => {
+    // Masking the first line alone could remove the continuation and leave its value on the next line.
+    if (command.includes("\n") && holdsCredential(command)) return SECRET_REPLACEMENT
+    const masked = command
+      .replace(ASSIGNED_CREDENTIAL, `$1${SECRET_REPLACEMENT}`)
+      .replace(/([a-z][a-z0-9+.-]*:\/\/)[^\s/@]+@/gi, `$1${SECRET_REPLACEMENT}@`)
+    return holdsCredential(masked.replaceAll(SECRET_REPLACEMENT, "")) ? SECRET_REPLACEMENT : masked
+  })
+}
 
 /** The part of a build's output that a model can get, or undefined when nothing readable is left of it. It holds no value
  *  of `values`, of an environment variable, or of what looks like a login or a key. */
 export function safeDiagnostic(output: string, values: readonly string[]): string | undefined {
   const cut = cutValue(output, values)
-  const text = maskLogins(maskValues(cut === undefined ? output : `${SECRET_REPLACEMENT}${output.slice(cut.length)}`, values))
+  const text = maskEvidence(maskValues(cut === undefined ? output : `${SECRET_REPLACEMENT}${output.slice(cut.length)}`, values))
     .replace(/\b([A-Z][A-Z0-9_]*=)[^\s][^\r\n]*/g, `$1${SECRET_REPLACEMENT}`)
     .replace(/[A-Za-z0-9+_=-]{32,}/g, (run) => /\d/.test(run) && /[A-Za-z]/.test(run) ? SECRET_REPLACEMENT : run)
   return /[A-Za-z]{3}/.test(text.replaceAll(SECRET_REPLACEMENT, "").replace(/\b[A-Z][A-Z0-9_]*=/g, "")) ? text : undefined
@@ -270,7 +282,7 @@ function readFile(projectRoot: string, files: ReadonlySet<string>, path: string,
   if (!("bytes" in read)) return failed(read.refusal)
   if (read.bytes.includes(0)) return failed(`${path} is not a text file.`)
   // The whole text is masked before it is cut, so no cut leaves a part of a secret.
-  const lines = maskLogins(read.bytes.toString("utf8")).split("\n").slice(from - 1)
+  const lines = maskEvidence(read.bytes.toString("utf8")).split("\n").slice(from - 1)
   let length = 0
   const shown = lines.slice(0, lines.findIndex((line) => (length += line.length + 1) > MAX_READ_CHARS) + 1 || lines.length)
   const rest = lines.length - shown.length
@@ -295,7 +307,10 @@ async function scriptProblem(script: string, before: string | undefined, run: Ow
   return exitCode === 0 || exitCode === null ? undefined : `bash -n refuses the script:\n${stderr.trim().slice(0, 2_000)}`
 }
 
-export function createScriptTools({ projectRoot, files, before, run, signal, submit, platform = process.platform }: {
+export function createScriptTools({ projectRoot, files, before, run, signal, submit, assess, allowKeep, readSkill, platform = process.platform }: {
+  readonly assess: boolean
+  readonly allowKeep: boolean
+  readonly readSkill: ProjectGuidance["readSkill"]
   readonly projectRoot: string
   readonly files: ReadonlySet<string>
   /** The script that is there now. */
@@ -331,21 +346,50 @@ export function createScriptTools({ projectRoot, files, before, run, signal, sub
       },
     },
     {
+      name: "read_skill", action: "file_read", isConcurrencySafe: true, uncappedOutput: true,
+      description: "Read an installed skill and its dependencies as evidence of needed programs. Supply path for one listed resource and offset to continue reading. Nothing runs.",
+      inputSchema: { type: "object", properties: { id: { type: "string" }, path: { type: "string", minLength: 1 }, offset: { type: "integer", minimum: 0 } }, required: ["id"], additionalProperties: false },
+      async execute(input) {
+        const body = readSkill(textOf(input["id"]) ?? "", textOf(input["path"]))
+        if (body === undefined || body.includes("\0")) return failed("Skill or resource unavailable. Choose a listed id and text resource.")
+        const offset = typeof input["offset"] === "number" ? input["offset"] : 0
+        const masked = maskEvidence(body)
+        const end = offset + MAX_READ_CHARS
+        return ok(masked.slice(offset, end) + (end < masked.length ? "\n[Read on with offset " + end + ".]" : ""))
+      },
+    },
+    {
       name: "submit", action: "ui_meta", isConcurrencySafe: false,
-      description: `Ends your work. Give either \`script\`, the complete text of ${SETUP_SCRIPT}, or \`blocked\`, when only a person can go on: one or two plain sentences that name the cause and what they can do. A script is checked first, and a refusal says what to correct.`,
-      inputSchema: { type: "object", properties: { script: { type: "string" }, blocked: { type: "string" } }, additionalProperties: false },
+      description: `Ends your work. Give ${allowKeep ? "`keep: true` for an unchanged plan, " : ""}\`script\`, the complete text of ${SETUP_SCRIPT}, or \`blocked\`, when only a person can go on: one or two plain sentences that name the cause and what they can do. A script is checked first, and a refusal says what to correct.`,
+      inputSchema: {
+        type: "object", additionalProperties: false,
+        properties: {
+          script: { type: "string" }, blocked: { type: "string" },
+          ...(allowKeep ? { keep: { type: "boolean" } } : {}),
+          ...(assess ? {
+            proposals: Schema.toJsonSchemaDocument(discovery.fields.proposals).schema,
+            gaps: Schema.toJsonSchemaDocument(discovery.fields.gaps).schema,
+          } : {}),
+        },
+      },
       async execute(input) {
         const script = textOf(input["script"])
         const reason = textOf(input["blocked"])?.trim()
-        if ((script === undefined) === (reason === undefined)) return failed("Give exactly one of script and blocked.")
-        if (script === undefined) {
-          submit({ kind: "blocked", reason: redactSecrets(reason ?? "").slice(0, 600) })
+        const keep = allowKeep && input["keep"] === true
+        if ([keep, script !== undefined, reason !== undefined].filter(Boolean).length !== 1) return failed("Choose exactly one result.")
+        if (reason !== undefined) {
+          submit({ kind: "blocked", reason: maskEvidence(reason).slice(0, 600) })
           return { ...ok("Taken."), terminate: true }
         }
-        const complete = script.endsWith("\n") ? script : `${script}\n`
-        const problem = await scriptProblem(complete, before, run, signal, platform)
-        if (problem !== undefined) return failed(problem)
-        submit({ kind: "script", script: complete })
+        const result = assess ? Option.getOrUndefined(decodeDiscovery({ proposals: input["proposals"], gaps: input["gaps"] })) : undefined
+        if (assess && !result) return failed("Supply proposals and gaps, even if empty. Check names, sources, unique destinations and label limits. Report unsupported access as a gap.")
+        const complete = script === undefined ? before : script.endsWith("\n") ? script : `${script}\n`
+        if (complete === undefined) return failed("This project needs a script.")
+        if (!allowKeep || complete !== before) {
+          const problem = await scriptProblem(complete, before, run, signal, platform)
+          if (problem !== undefined) return failed(problem)
+        }
+        submit({ kind: "script", script: complete, ...(result ? { discovery: result } : {}) })
         return { ...ok("Taken."), terminate: true }
       },
     },

@@ -78,8 +78,20 @@ export class MessageStream<Sent extends { readonly kind: string }> {
 
   /** Sends `document` and the bytes that it speaks of, as one message.
    *  @throws {Error} When the message is over the limit. Nothing of it was sent then. */
-  send(document: Sent, bytes?: Uint8Array): void {
+  send(document: Sent, bytes?: Uint8Array, options?: { readonly once: true }): void {
     const message = encodeEnvelope(document, bytes)
+    // A private payload never enters the replay queue. After a drop the same request without its bytes tells the
+    // receiver to refuse delivery. One frame makes the choice atomic.
+    if (options?.once) {
+      if (!this.idle || message.byteLength > PIECE_BYTES) return this.send(document)
+      const number = ++this.#made
+      const frame = frameOf(FRAME.lastPiece, number, encodeEnvelope(document))
+      this.#unconfirmed.push({ number, frame })
+      this.#given = 1
+      this.#givenBytes = frame.byteLength
+      this.#wire?.send(frameOf(FRAME.lastPiece, number, message))
+      return
+    }
     for (let offset = 0; offset < message.byteLength; offset += PIECE_BYTES) {
       const end = Math.min(message.byteLength, offset + PIECE_BYTES)
       this.#made += 1

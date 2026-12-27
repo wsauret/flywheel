@@ -1,7 +1,9 @@
 import type { Schema } from "effect"
 import { Log } from "../../../infra/diagnostics/log.js"
+import type { ProjectGuidanceSources } from "../../agent-runtime/request/prompt/project-guidance.js"
 import type { FirstPartyModuleSnapshot } from "../../module-contract/module-catalog.js"
 import type { ProjectTaskRequest, ProjectTaskServices } from "../../module-contract/module-project-task.js"
+import type { DefinitionRootWatch } from "../definitions/definition-root-watcher.js"
 import { ProjectExecutionStopping } from "./project-execution-channel.js"
 
 const log = Log.create({ service: "project-tasks" })
@@ -10,7 +12,9 @@ const log = Log.create({ service: "project-tasks" })
 const TASK_LIMIT_MINUTES = 30
 
 /** What the executor gives its tasks. A task's own signal also ends the preparation of its model access. */
-interface ProjectTaskHost extends Omit<ProjectTaskServices, "models"> {
+interface ProjectTaskHost extends Omit<ProjectTaskServices, "models" | "guidance"> {
+  readonly reload: DefinitionRootWatch["reloadNow"]
+  readonly context: () => ProjectGuidanceSources
   readonly models: (signal: AbortSignal) => ReturnType<ProjectTaskServices["models"]>
 }
 
@@ -41,7 +45,16 @@ export function createProjectTasks(moduleSelection: FirstPartyModuleSnapshot, ho
         limit.abort(new Error(`The work did not finish within ${TASK_LIMIT_MINUTES} minutes, so Flywheel stopped it.`))
       }, TASK_LIMIT_MINUTES * 60_000)
       const ends = AbortSignal.any([stop.signal, signal, limit.signal])
-      const run = found.value.run(input, { ...host, models: () => host.models(ends) }, ends)
+      const run = found.value.run(input, {
+        directories: host.directories, launcher: host.launcher, models: () => host.models(ends),
+        async guidance(withhold, mode = "refresh") {
+          const { projectGuidance } = await import("../../agent-runtime/request/prompt/project-guidance.js")
+          // An explicit build can beat the file watcher after a skill installation.
+          if (mode === "refresh") await host.reload()
+          ends.throwIfAborted()
+          return projectGuidance(host.directories, moduleSelection(), host.context(), withhold)
+        },
+      }, ends)
       runs.add(run)
       try {
         return await run

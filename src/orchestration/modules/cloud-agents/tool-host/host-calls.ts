@@ -8,7 +8,7 @@ import type { ReplyCancel, RuntimeToolInput, ToolPathReader, ToolResult } from "
 import type { Answer, HostMessage } from "../messages/messages.js"
 import { asCrossed, type WireCall } from "../messages/values.js"
 import type { HostSession } from "./host-session.js"
-import { toWireResult, type CrossingResult } from "./wire-result.js"
+import { maskResult, toWireResult, type CrossingResult } from "./wire-result.js"
 
 /** How many calls keep what their preparation found. A call that a gate refused never executes, so its part leaves here. */
 const PREPARED_CALLS = 256
@@ -57,10 +57,11 @@ export interface HostCalls {
 export function createHostCalls(dependencies: {
   readonly session: (sessionId: string) => HostSession
   readonly send: (message: HostMessage, bytes?: Uint8Array) => void
+  readonly mask?: (text: string) => string
   /** Settles once this machine can start commands. */
   readonly shellReady: () => Promise<void>
 }): HostCalls {
-  const { session, send, shellReady } = dependencies
+  const { session, send, shellReady, mask = (text) => text } = dependencies
   const prepared = new Map<string, Prepared>()
   const running = new Map<string, Running>()
   const whenTaken = new Map<string, () => void>()
@@ -103,12 +104,12 @@ export function createHostCalls(dependencies: {
       const agent = session(call.context.sessionId)
       const context = agent.context(call, {
         readToolPath: parts.readToolPath, signal: own.abort.signal, bytes,
-        onOutput: (text) => { send({ kind: "output", id, text }) },
+        onOutput: (text) => { send({ kind: "output", id, text: mask(text) }) },
         stream: {
           canceled: own.canceled.signal,
           open: (head, next) => {
             own.next = next
-            const { result, bytes: data } = toWireResult(head)
+            const { result, bytes: data } = toWireResult(maskResult(head, mask))
             send({ kind: "head", id, value: result }, data)
           },
         },
@@ -131,7 +132,7 @@ export function createHostCalls(dependencies: {
       if (call.tool === "bash") await shellReady()
       const input = await preparedInput(tool, call.input, context, parts)
       const refusal = await refusalOf(tool, input, context, parts)
-      return refusal === undefined ? await tool.execute(input, context) : { content: refusal, outcome: "error" as const }
+      return refusal === undefined ? maskResult(await tool.execute(input, context), mask) : { content: refusal, outcome: "error" as const }
     })
     prepared.delete(call.call)
     if (result.whenTaken) whenTaken.set(call.call, result.whenTaken)
@@ -155,7 +156,7 @@ export function createHostCalls(dependencies: {
     async pull(of) {
       const next = running.get(of)?.next
       if (!next) throw new Error("The request has ended.")
-      return toWireResult(await next())
+      return toWireResult(maskResult(await next(), mask))
     },
     abort: (of) => { running.get(of)?.abort.abort() },
     cancel: (of, reason) => { running.get(of)?.canceled.abort(reason) },

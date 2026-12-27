@@ -135,7 +135,7 @@ openai_api = "provider"
 - Default: unset
 - Application: `next-use`. Applies the next time Flywheel reads this setting.
 
-Automatically set up opened projects in this AWS account. Setup can edit the setup script, upload files and history, and incur AWS charges.
+Automatically set up opened projects in this AWS account. Setup can edit the setup script, upload files and history, send project credentials to new machines, and incur AWS charges.
 
 ```toml
 [cloud_agents.projects."/workspace/project"]

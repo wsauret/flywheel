@@ -43,6 +43,7 @@ export interface HostSessionDependencies {
   readonly post: (event: WireEvent) => void
   readonly tail: (toolUseId: string, text: string, identity?: { readonly parentToolUseId?: string; readonly modelRequestId?: string }) => void
   readonly rankLines: LineRanker
+  readonly mask?: (text: string) => string
 }
 
 /** What a running call gives its tool besides the message of the call. */
@@ -69,8 +70,9 @@ export interface HostSession {
   end(): Promise<void>
 }
 
-export function createHostSession({ sessionId, spawnOwned, suspended, post, tail, rankLines }: HostSessionDependencies): HostSession {
-  const commands = createSessionCommands({ sessionId, post, tail })
+export function createHostSession(dependencies: HostSessionDependencies): HostSession {
+  const { sessionId, spawnOwned, suspended, post, rankLines } = dependencies
+  const commands = createSessionCommands(dependencies)
   const claims = { ...sharedProcessorClaims(), heldTime: () => suspended.ofCommand() }
   // Only the account service of a person's computer shares its processors between commands, so none is held here.
   const shell = createShellRuntime(commands.registry, { processorExempt: true, processorClaims: claims })

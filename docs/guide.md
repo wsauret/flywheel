@@ -106,16 +106,26 @@ flywheel remote machines setup --clone my-app --copy-env --no-open ssh -i ~/keys
 
 ## Cloud agents
 
-Many agents at once can slow your computer. With `/cloud-agents`, subagents and workflow agents run their commands and edit their files on small machines in your own AWS account. Your session, your sign-ins, and the history stay on your computer.
+Many agents at once can slow your computer. With `/cloud-agents`, subagents and workflow agents run their commands and edit their files on small machines in your own AWS account. Your session, Flywheel sign-ins, and history stay on your computer.
 
 1. Run `/cloud-agents` and choose an AWS profile and a region. Flywheel shows the account, what it creates there, the price, and the files that go there before it changes anything. An untracked environment file stays on your computer unless you turn it on. If the profile lacks a right, it shows the policy that an administrator can grant. Setup needs the AWS CLI.
 2. Choose a scope and confirm once. **Global** is selected by default. It also prepares other eligible Git projects when you open them on this computer. This lets Flywheel upload their files and history, use your model to write or repair their setup scripts, and incur AWS charges without asking again. Choose **Project** to limit setup to this project. Permission to upload untracked environment files applies only to the current project.
-3. Keep working. Agents start on this computer until the image is ready. You can close the window. Unrelated projects share a prebuilt public Flywheel base image that contains no project files. Flywheel builds one private Docker image for your project in your AWS account. The build runs `.agents/setup` to install what your project needs, even if Git does not track the script. Your default model writes a missing script and corrects one that makes a build fail, with four builds at most. The script stays an uncommitted change for you to review.
+3. Keep working. Agents start on this computer until the image is ready. You can close the window. Unrelated projects share a prebuilt public Flywheel base image that contains no project files. Flywheel builds one private Docker image for your project in your AWS account. The build runs `.agents/setup` even if Git does not track it. Your default model checks an existing script or writes a missing one. It can correct a failed build, with four builds at most. Script edits stay uncommitted for you to review.
 4. Once ready, each new eligible agent gets its own machine with the current files of its directory. When the agent finishes, its file changes arrive in that directory as uncommitted changes.
 
-If a cloud agent needs a program, login, or network on the project's computer, it can run one command there. The command shows **Project computer**. There is no list of programs to maintain. For example, an agent can write a query in the cloud, use your signed-in Snowflake CLI to run it, then analyze the results in the cloud.
+### Programs and access
 
-The command runs with the same permissions as other agent commands on the project's computer. It starts in a temporary folder with only the input files the agent names. Only named new output files go back, up to 50 MiB in each direction. Flywheel does not copy your login or automatically repeat a failed command. If a server runs the project, the command uses the server's programs and logins, not those of the laptop you use to view it.
+Describe how to work in your project as usual. Setup uses the same project and global instructions, skills, project memory and MCP descriptions as your agents. It identifies the programs and credentials those tasks need. There is no separate list of programs to maintain. Flywheel checks for changed guidance when you open the project and every five minutes while a client stays connected. A change to an instruction or skill can start another model assessment. It does not by itself require a new image. Editing memory alone does not start an assessment.
+
+Cloud setup includes access to the project credentials it identifies, including when you use Global setup. You do not need to approve individual programs or credentials. For example, if a skill uses a named AWS profile, workers can use temporary credentials for that profile without your other profiles or your browser sign-in. Flywheel also supports service variables, individual keys from project environment files, and portable files that hold one credential. Allowing an entire environment file in the image is a separate choice.
+
+Flywheel reads current values on the project computer and sends them to a new machine after setup, outside the image. Any command on that machine can read or copy them, including commands of agents that share it. Changes to your credentials or project requirements apply to new machines. To end access on a running machine, stop it. A credential that a program already copied can remain valid until you revoke it at its source.
+
+If a login needs a browser, or a program or network is available only on the project's computer, a cloud agent can run one command there. The command shows **Project computer**. For example, an agent can write a query in the cloud, use your signed-in Snowflake CLI to run it, then analyze the results in the cloud.
+
+The command runs with the same permissions as other agent commands on the project's computer. It starts in a temporary folder with only the input files the agent names. Only named new output files go back, up to 50 MiB in each direction. This option does not copy your login or automatically repeat a failed command. If a server runs the project, the command uses the server's programs and logins, not those of the laptop you use to view it.
+
+### Managing machines
 
 In `/cloud-agents`, you can change the global setting or choose where agents run for just this project. Turning off Global returns projects that follow it to local execution. It keeps their images and leaves explicit project choices alone.
 

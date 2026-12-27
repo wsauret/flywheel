@@ -192,6 +192,32 @@ test("a build that starts keeps the other actions, and machines that arrive, sta
   } finally { sheet.dispose() }
 })
 
+test("credential sources stay read-only and current as setup changes", async () => {
+  const source = { kind: "file", path: ".config/service/token" } as const
+  const access = { digest: "context", proposals: [{ source, purpose: "Read reports" }], gaps: ["Browser login required"] }
+  const sheet = mountCloudAgents({ ...runningView, access })
+  try {
+    await sheet.settle()
+    assert.match(sheet.text(), /Browser login required/)
+    assert.doesNotMatch(sheet.text(), /Read reports|of 1 allowed|Review credentials/)
+    await sheet.click("Credential sources")
+    const row = sheet.row("~/.config/service/token")
+    assert.ok(row)
+    assert.equal(sheet.named("~/.config/service/token"), undefined)
+    assert.match(sheet.text(), /Read reports/)
+    sheet.publish({ ...runningView, access: { ...access, proposals: [{ source, purpose: "List reports" }] } })
+    await sheet.settle()
+    assert.equal(sheet.row("~/.config/service/token"), row)
+    assert.match(sheet.text(), /List reports/)
+    sheet.publish({ ...runningView, access: { ...access, proposals: [] } })
+    await sheet.settle()
+    assert.doesNotMatch(sheet.text(), /List reports|Revoke all|Save selection/)
+    await sheet.click("Back")
+    assert.equal(sheet.named("Credential sources"), undefined)
+    assert.deepEqual(sheet.sent(), [])
+  } finally { sheet.dispose() }
+})
+
 test("a switched environment file keeps its control, and the build names the account", async () => {
   const sheet = mountCloudAgents(accountReadyView)
   try {

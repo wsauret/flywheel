@@ -4,6 +4,7 @@ import { join } from "node:path"
 import { createKeyedLanes } from "../../../../infra/async/ordered-lane.js"
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
 import { Log } from "../../../../infra/diagnostics/log.js"
+import { processLoginShellPath } from "../../../../infra/environment/login-shell-path.js"
 import { ownedCommandRunner } from "../../../../infra/owned-command.js"
 import type { ServeLane } from "../../../../infra/platform/cli-subprocess.js"
 import { unlandedText } from "../../../../infra/substrate/file-mutations/unlanded-work.js"
@@ -15,6 +16,7 @@ import { readSessionMetadata } from "../../../session/metadata/catalog/session-m
 import { sessionDisplayName } from "../../../session/metadata/schemas.js"
 import { createSessionFactWriter, type SessionFactWriter } from "../../../session/persistence/session-fact-writer.js"
 import { bucketName } from "../account/account-objects.js"
+import { createAwsCli } from "../aws/aws-cli.js"
 import type { AwsClient } from "../aws/aws-client.js"
 import { createAwsClient } from "../aws/aws-client.js"
 import { createCloudIdentityCredentials } from "../aws/identity/identity-credentials.js"
@@ -23,6 +25,7 @@ import { sweepMachines } from "../aws/machines.js"
 import { shareFile } from "../aws/shared-file.js"
 import { cloudAgentsProject } from "../config.js"
 import { toolHostBundle, type ToolHostBundle } from "../connection/tool-host-bundle.js"
+import { createAccessStore } from "../control/access-store.js"
 import { recipeOf } from "../image/image-archive.js"
 import { createImageStore } from "../image/image-store.js"
 import { refreshReasons } from "../image/refresh-rule.js"
@@ -41,6 +44,7 @@ import { createSharedToolHost } from "./life/shared-tool-host.js"
 import { createStartGroups } from "./life/start-groups.js"
 import { createLiveRecorder } from "./live/live-recorder.js"
 import { createLiveStore } from "./live/live-store.js"
+import { createProjectAccess } from "./project-access.js"
 import { placeOf, recordedPlace, servingImage, type AgentPlace } from "./placement.js"
 
 const log = Log.create({ service: "cloud-agents" })
@@ -126,6 +130,11 @@ export function createProjectAgents(served: ServedProject, lane: ServeLane, { aw
 
   const project: MachineProject = {
     projectRoot, landings, turns: createConflictTurns(), holds, ends, states, reader, awsOf, imageOf: (place) => servingImage(images.images(), projectRoot, place), share, now, sleep, connection,
+    access: createProjectAccess({
+      projectRoot, userDataRoot, destination: () => cloudAgentsProject(served.config, projectRoot),
+      read: createAccessStore(userDataRoot, lane).read,
+      cli: createAwsCli({ run, loginShellPath: processLoginShellPath.current }),
+    }),
     groups: createStartGroups({ landings, share, now }),
     live: { ...recorder, get refusal() { return recorder.refusal }, refused(place, message) {
       recorder.refused(place, message)

@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, spyOn, test } from "bun:test"
+import { afterEach, describe, expect, jest, spyOn, test } from "bun:test"
 import { Rpc } from "effect/rpc"
 import { composeModuleServices } from "../../../../../src/infra/definitions/modules/module-service.js"
 import type { NotificationEpisodeInput } from "../../../../../src/infra/substrate/events/notification-episode.js"
@@ -36,12 +36,18 @@ function noun(account: CloudAgentsAccount, projectRoot = PROJECT) {
 
 describe("flywheel cloud-agents", () => {
   test("sets up, builds, and removes only with the account number that its plan showed", async () => {
-    const { aws, account, service } = await computer()
+    const checks: unknown[] = []
+    const { aws, account, service } = await computer({ writeScript: async (_root, request) => {
+      checks.push(request)
+      if (request.failedBuild && checks.length === 2) return { kind: "blocked", reason: "Correct the script." }
+      return { kind: "kept", assessment: { digest: "setup", proposals: [{ source: { kind: "env", name: "KAFKA_TOKEN" }, purpose: "Read topics" }], gaps: ["Browser login required"] } }
+    } })
     const run = noun(account)
     expect((await run("status")).text).toContain("Agents work on small machines in your own AWS account")
 
     const plan = await run("setup", "--profile", "work")
     expect(plan.text).toContain(`AWS account: ${ACCOUNT}`)
+    expect(plan.text).toContain("automatically receives")
     expect(plan.text).toContain("This computer must stay on and connected while agents work.")
     expect(plan.text).toContain(`run the command again with --account ${ACCOUNT}.`)
     expect(aws.roles.size).toBe(0)
@@ -57,6 +63,8 @@ describe("flywheel cloud-agents", () => {
 
     const files = await run("build")
     expect(files.text).toContain("Project files: 12 files, 2.0 KiB")
+    expect(files.text).toContain("can edit .agents/setup")
+    expect(files.text).toContain("plan or API key")
     expect(files.text).toContain(".env: no\n  Stays on this computer")
     expect(await run("build", "--account", "999999999999")).toMatchObject({ exitCode: 1, text: expect.stringContaining(`This project uses AWS account ${ACCOUNT} now.`) })
     expect(aws.images.size).toBe(0)
@@ -64,12 +72,19 @@ describe("flywheel cloud-agents", () => {
     const failing = run("build", "--account", ACCOUNT)
     await endBuild(aws, "FAILED", ["step 1", "missing-tool: not found"])
     const failed = await failing
+    expect(checks[0]).toEqual({ assess: true })
     expect(failed.text.match(/Packing/g)).toHaveLength(1)
     expect(failed).toMatchObject({ exitCode: 1, text: expect.stringContaining("missing-tool: not found") })
     expect((await run("log")).text).toContain("missing-tool: not found")
     const building = run("build", "--account", ACCOUNT)
     await endBuild(aws, "SUCCESSFUL")
-    expect(await building).toMatchObject({ exitCode: 0, text: expect.stringContaining("The machine image is ready.") })
+    const built = await building
+    expect(built.exitCode).toBe(0)
+    expect(built.text).toContain("The machine image is ready.")
+    for (const result of [built, await run("status")]) {
+      expect(result.text).toContain("Browser login required")
+      expect(result.text).not.toMatch(/unapproved|Review credentials|KAFKA_TOKEN/)
+    }
 
     const removal = await run("remove")
     expect(removal.text).toContain("Machine images: 1")
@@ -123,7 +138,7 @@ describe("flywheel cloud-agents", () => {
     await rebuilt
     expect(control.view(PROJECT).image).toEqual({ state: "ready", builtAt: expect.any(Number) })
     await noun(account)("build", "--account", ACCOUNT)
-    expect(control.view(PROJECT).image).toMatchObject({ state: "failed", failure: { message: refusal } })
+    expect(control.view(PROJECT).setup).toMatchObject({ state: "failed", problem: { message: refusal } })
     await setUp(control, { ...CHOICE, region: "eu-west-1" })
     expect(control.view(PROJECT).image).toEqual({ state: "none" })
   })
@@ -137,6 +152,17 @@ describe("flywheel cloud-agents", () => {
     const restarted = createCloudAgentsControl({ ...ports, account: service, prepareImage: prepared, machines: { ...NO_MACHINES, today: () => [{ region: REGION, ranMs: 7_200_000, running: 0 }] }, buildRole: BUILD_ROLE })
     expect(restarted.machines(PROJECT).today).toBeNull()
     expect((await noun(createCloudAgentsAccount(service, restarted))("status")).text).toContain("Today: ~$0.25")
+  })
+
+  test("a broken local assessment store does not prevent AWS cleanup", async () => {
+    const { aws, account, ports, control } = await computer()
+    await setUp(control)
+    using remove = spyOn(ports.access, "remove").mockRejectedValue(new Error("unreadable"))
+    const outcome = await noun(account)("remove", "--account", ACCOUNT)
+    expect(remove).toHaveBeenCalledWith(ACCOUNT)
+    expect([aws.buckets.size, aws.anchors.length]).toEqual([0, 0])
+    expect(outcome.exitCode).toBe(1)
+    expect(outcome.text).toContain("local access assessments")
   })
 
   test("a removal takes the region of the profile, also for a project that is not set up", async () => {
@@ -164,6 +190,25 @@ describe("flywheel cloud-agents", () => {
 })
 
 describe("the control", () => {
+  test("a changed destination hides the assessment and only confirmed removal clears it", async () => {
+    const { control, ports } = await computer()
+    using remove = spyOn(ports.access, "remove")
+    const destination = { account: ACCOUNT, region: REGION }
+    const assessment = { digest: "context", proposals: [], gaps: ["Browser login required"] }
+    await ports.access.assess(PROJECT, destination, assessment)
+    await setUp(control)
+    expect(control.view(PROJECT).access).toEqual(assessment)
+    await setUp(control, { ...CHOICE, region: "eu-west-1" })
+    expect(control.view(PROJECT).access).toBeUndefined()
+    control.remove(PROJECT, { confirmedAccount: "999999999999" })
+    while (control.view(PROJECT).work !== null) await Bun.sleep(0)
+    expect(remove).not.toHaveBeenCalled()
+    control.remove(PROJECT, { confirmedAccount: ACCOUNT })
+    while (control.view(PROJECT).work !== null) await Bun.sleep(0)
+    expect(remove).toHaveBeenCalledWith(ACCOUNT)
+    expect(ports.access.read(PROJECT, destination)).toBeUndefined()
+  })
+
   test("a failed sign-in gives the command it ran without looking up the profile again", async () => {
     const { run, calls } = fakeOwnedCommandRunner(async ([, verb, , setting, profile]) =>
       verb === "configure" && setting === "source_profile" && profile === "--profile=work" ? ownedCommandResult("source\n") : ownedCommandResult("", 1))
@@ -188,7 +233,7 @@ describe("the control", () => {
     await control.allowFile(PROJECT, ".env", true)
     expect(control.view(PROJECT).project?.environmentFiles).toEqual([".env"])
     expect(control.build(PROJECT, ACCOUNT)).toEqual({ ok: true })
-    expect(control.build(PROJECT, ACCOUNT)).toMatchObject({ ok: false, error: "A build of this project's machine image runs already." })
+    expect(control.build(PROJECT, ACCOUNT)).toMatchObject({ ok: false, error: expect.stringContaining("runs already") })
     await endBuild(aws, "SUCCESSFUL")
     while (control.view(PROJECT).image?.state !== "ready") await Bun.sleep(0)
     expect(packed).toEqual([[".env"]])
@@ -212,17 +257,23 @@ describe("the control", () => {
     await setUp(control)
     expect(await control.projectFiles(PROJECT)).toEqual({ kind: "problem", problem: { message: "This project has no Git history." } })
     control.build(PROJECT, ACCOUNT)
-    while (control.view(PROJECT).image?.state === "packing") await Bun.sleep(0)
-    expect(control.view(PROJECT).image).toMatchObject({ state: "failed", failure: { message: "This project has no Git history.", hasLog: false } })
+    while (control.builds(PROJECT)) await Bun.sleep(0)
+    expect(control.view(PROJECT).setup).toMatchObject({ state: "failed", problem: { message: "This project has no Git history." }, hasLog: false })
     expect(aws.images.size).toBe(0)
   })
 
   test("a build sends nothing when the project's region changed while its files were packed, and says so", async () => {
     const packing = Promise.withResolvers<void>()
-    const { aws, control } = await computer({ prepareImage: async (...asked) => { await packing.promise; return prepared(...asked) } })
+    const started = Promise.withResolvers<void>()
+    const { aws, control, service } = await computer({ prepareImage: async (...asked) => {
+      const files = await prepared(...asked)
+      if (files.kind === "refused") return files
+      return { ...files, async archive() { started.resolve(); await packing.promise; return await files.archive() } }
+    } })
     await setUp(control)
     control.build(PROJECT, ACCOUNT)
-    await setUp(control, { ...CHOICE, region: "eu-west-1" })
+    await started.promise
+    await service.setUp({ projectRoot: PROJECT, ...CHOICE, confirmedAccount: ACCOUNT, region: "eu-west-1" })
     packing.resolve()
     while (control.builds(PROJECT)) await Bun.sleep(0)
     expect(control.view(PROJECT).image).toMatchObject({ state: "failed", failure: { message: expect.stringContaining("in eu-west-1 now") } })
@@ -397,11 +448,12 @@ describe("the project's service", () => {
   /** The service over a scripted view. */
   function service(first: CloudAgentsView) {
     let view = first
-    const reads = { state: 0, machines: 0 }
+    const reads = { state: 0, machines: 0, guidance: 0 }
     const listeners = new Set<(change: "state" | "machines") => void>()
     const published: CloudAgentsView[] = []
     const notices: NotificationEpisodeInput[] = []
     const control = {
+      checkGuidance: () => { reads.guidance++ },
       view: () => { reads.state++; return view }, machines: () => { reads.machines++; return view.machines },
       readPrice: async () => {}, subscribe: (listener: (change: "state" | "machines") => void) => { listeners.add(listener); return () => { listeners.delete(listener) } },
     }
@@ -424,7 +476,7 @@ describe("the project's service", () => {
       return await prepared(...args)
     } })
     const routes = (projectRoot: string) => {
-      const modules = composeModuleServices([["cloud-agents", { projectRoot, control: () => control }]])
+      const modules = composeModuleServices([["cloud-agents", { projectRoot, control: () => control, followGuidance: () => {} }]])
       const made = composeAccountModuleProtocolRuntimes([cloudAgentsModule], { modules, publish: () => undefined, snapshotPosition: () => 0 }, () => ["cloud-agents"])
       running.push(made)
       return made
@@ -448,7 +500,27 @@ describe("the project's service", () => {
     await opened.mutate({ type: "cloud_agents.open_project" })
     expect(control.view(other).setup).toBeUndefined()
     expect(aws.calls.slice(before).some(({ keyId }) => keyId === "AKIDPERSON")).toBe(false)
-    expect([reads, packed]).toEqual([[other], [[]]])
+    expect([reads, packed]).toEqual([[other, other], [[]]])
+  })
+
+  test("checks guidance once for all connected clients until the last disconnects", () => {
+    jest.useFakeTimers()
+    try {
+      const { made, reads } = service(runningView)
+      const first = new AbortController()
+      const second = new AbortController()
+      made.followGuidance(first.signal)
+      made.followGuidance(second.signal)
+      expect(reads.guidance).toBe(0)
+      jest.advanceTimersByTime(5 * 60_000)
+      expect(reads.guidance).toBe(1)
+      first.abort()
+      jest.advanceTimersByTime(5 * 60_000)
+      expect(reads.guidance).toBe(2)
+      second.abort()
+      jest.advanceTimersByTime(5 * 60_000)
+      expect(reads.guidance).toBe(2)
+    } finally { jest.useRealTimers() }
   })
 
   test("sends the machines only while a client watches, also when its connection ends without a word", async () => {
@@ -484,7 +556,7 @@ describe("the project's service", () => {
     if (machines === null) throw new Error("The view has machines")
     const later = { ...runningView, machines: { ...machines, rows: machines.rows.slice(1) } }
     for (let changes = 0; changes < 20; changes++) change(later, "machines")
-    expect(reads).toEqual({ state: before.state, machines: before.machines + 20 })
+    expect(reads).toEqual({ ...before, machines: before.machines + 20 })
     expect(published.at(-1)).toEqual(later)
   })
 

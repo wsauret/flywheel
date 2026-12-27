@@ -34,6 +34,7 @@ const OpeningAnswerSchema = Schema.Union([
     build: Name,
     /** Older tool hosts reject unknown fields on file requests. */
     commandFiles: Schema.optionalKey(Schema.Literal(true)),
+    access: Schema.optionalKey(Schema.Literal(true)),
     received: Count,
     /** The clock of the machine, in epoch milliseconds. */
     nowMs: Schema.Finite,

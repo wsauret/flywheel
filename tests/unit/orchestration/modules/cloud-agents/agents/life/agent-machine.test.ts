@@ -63,9 +63,18 @@ describe("an agent's machine", () => {
   test("starts with the directory's files while the agent thinks, and only a call waits for it", async () => {
     const home = project()
     const runtime = runtimeOf(home)
+    const order: string[] = []
+    home.answers.start = async () => { order.push("setup") }
+    runtime.project.access = async (place, install) => {
+      expect(place).toEqual(PLACE)
+      if (install) order.push("access")
+      return "A project credential is unavailable."
+    }
     const agent = await agentOf(runtime)
     agent.begin()
     expect(await agent.read()).toBe("start")
+    expect(order).toEqual(["setup", "access"])
+    expect(agent.news(AGENT)).toContain("project credential is unavailable")
     expect(home.cloud.machines).toHaveLength(1)
     expect(runtime.waits).toEqual(["Starting machine", undefined])
     expect(await runtime.holds.of(AGENT)).toMatchObject([{ machineId: home.running()[0] }])
@@ -428,8 +437,13 @@ describe("the next runtime", () => {
     const before = runtimeOf(home)
     const hold = await before.holds.write({ sessionId: AGENT, imageArn: home.cloud.arnOf("flywheel-project"), imageVersion: "3.0" })
     const after = runtimeOf(home)
+    after.project.access = async (_place, install) => {
+      expect(install).toBeFunction()
+      return "First delivery available"
+    }
     const agent = await agentOf(after)
     expect(await agent.read()).toBe("start")
+    expect(agent.news(AGENT)).toContain("First delivery available")
     expect(home.cloud.machines).toHaveLength(1)
     expect(await after.holds.of(AGENT)).toMatchObject([{ clientToken: hold.clientToken }])
   })

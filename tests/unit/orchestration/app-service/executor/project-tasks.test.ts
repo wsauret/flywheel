@@ -55,6 +55,13 @@ test("a refused login fails the model request of a task and asks nobody, also in
       observations.answerLogin(question.id, "declined")
     }
   }))
+  const executor = await startTasks(paths, cleanup)
+
+  expect(await executor.client.runTask(TASK, new AbortController().signal)).toBe("refused")
+  expect(questions).toEqual([])
+}, 60_000)
+
+async function startTasks(paths: ReturnType<typeof testDirectories>, cleanup: AsyncDisposableStack) {
   const served = servedProjectState(paths)
   cleanup.defer(() => served.close())
   const persistent = createPersistentProcessManager()
@@ -71,9 +78,25 @@ test("a refused login fails the model request of a task and asks nobody, also in
     persistentProcesses: persistent.client(), allowPersistentProcesses: false,
   })
   cleanup.defer(async () => { await executor.dispose({ clientsHold: false }) })
+  return executor
+}
 
-  expect(await executor.client.runTask(TASK, new AbortController().signal)).toBe("refused")
-  expect(questions).toEqual([])
+test("a setup assessment can use a skill installed since the last published revision", async () => {
+  const base = realpathSync(temporaryDirectory("project-task-guidance-"))
+  const paths = { ...testDirectories(join(base, "project")), accountHome: join(base, "home"), userDataRoot: join(base, "home", ".flywheel") }
+  mkdirSync(paths.projectRoot, { recursive: true })
+  mkdirSync(paths.accountHome, { recursive: true })
+  using _metadata = spyOn(getSharedModelsClient(paths.userDataRoot), "refresh").mockResolvedValue(undefined)
+  using _task = spyOn(writeScriptTask, "run").mockImplementation(async (_input, services) => {
+    const guidance = await services.guidance(() => false)
+    return guidance.readSkill("inventory-check") ?? null
+  })
+  await using cleanup = new AsyncDisposableStack()
+  const executor = await startTasks(paths, cleanup)
+  const run = () => executor.client.runTask(TASK, new AbortController().signal)
+  expect(await run()).toBeNull()
+  await Bun.write(join(paths.projectRoot, ".flywheel/skills/inventory-check/SKILL.md"), "---\ndescription: Inventory checks\n---\nRequires inventory-cli.\n")
+  expect(await run()).toContain("Requires inventory-cli.")
 }, 60_000)
 
 /** The tasks of an executor whose model access never becomes ready. */
@@ -81,6 +104,8 @@ function waitingForModels() {
   const waits: AbortSignal[] = []
   const tasks = createProjectTasks(composeFirstPartyModules, {
     directories: testDirectories("/scratch"),
+    reload: async () => { throw new Error("Waiting for model access needs no reload") },
+    context: () => { throw new Error("Waiting for model access needs no guidance") },
     launcher: { spawnOwned: async () => { throw new Error("No process may start during this test") } },
     models: (signal) => new Promise((_resolve, reject) => {
       waits.push(signal)

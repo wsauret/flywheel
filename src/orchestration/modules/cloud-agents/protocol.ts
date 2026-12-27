@@ -28,8 +28,9 @@ export function createCloudAgentsProtocol(services: AccountModuleProtocolService
         if (connection !== undefined) service()?.watch(open, connection)
         return { ok: true }
       },
-      "cloud_agents.open_project": () => ask<CloudAgentsDone>((control, projectRoot) => {
+      "cloud_agents.open_project": (_, connection) => ask<CloudAgentsDone>((control, projectRoot) => {
         control.openProject(projectRoot)
+        if (connection !== undefined) service()?.followGuidance(connection)
         return { ok: true }
       }, refused),
       "cloud_agents.automatic": (choice) => ask<CloudAgentsDone>((control, projectRoot) => control.setAutomatic(projectRoot, choice), refused),

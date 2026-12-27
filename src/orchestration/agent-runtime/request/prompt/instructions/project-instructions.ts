@@ -78,6 +78,8 @@ interface AgentInstructionsInput {
   /** Asks git whether a missing import is ignored, so that its omission is
    *  not reported. Without it, every missing import is reported. */
   runCommand?: OwnedCommandRunner;
+  /** A restricted reader can withhold additional files, including the physical targets of links. */
+  withhold?: (path: string) => boolean;
 }
 
 /** The loaded sections in order, and the section of the user-global
@@ -112,7 +114,7 @@ function instructionBoundaries(projectRoot: string, accountHome: string, userDat
 function collectInstructionSections(input: AgentInstructionsInput): CollectedInstructions {
   const projectRoot = resolve(input.projectRoot);
   const accountHome = resolve(input.accountHome);
-  const boundaries = instructionBoundaries(projectRoot, accountHome, input.userDataRoot);
+  const boundaries = { ...instructionBoundaries(projectRoot, accountHome, input.userDataRoot), withhold: input.withhold };
   const omissions: InstructionOmission[] = [];
   const projectFiles = walkForInstructionFiles(
     startDir(input.executionCwd, projectRoot),
@@ -159,6 +161,7 @@ function startDir(executionCwd: string, projectRoot: string): string {
 type InstructionScope = "global" | "project";
 
 interface InstructionBoundaries {
+  withhold?: ((path: string) => boolean) | undefined;
   projectRoots: readonly string[];
   homeRoots: readonly string[];
   protectedRoots: readonly string[];
@@ -338,7 +341,7 @@ function readMentionedFile(path: string, parent: InstructionFile, context: Menti
     recordOmission(context.omissions, logicalPath, "outside-authorized-roots");
     return null;
   }
-  if (isCredentialPath(logicalPath)) {
+  if (isCredentialPath(logicalPath) || context.boundaries.withhold?.(logicalPath)) {
     recordOmission(context.omissions, logicalPath, "credential-file");
     return null;
   }
@@ -488,7 +491,7 @@ function rejectedTargetReason(
   scope: InstructionScope,
   boundaries: InstructionBoundaries,
 ): "account-home" | "credential-file" | "protected-root" | undefined {
-  if (isCredentialPath(path)) return "credential-file";
+  if (isCredentialPath(path) || boundaries.withhold?.(path)) return "credential-file";
   if (isProtected(path, boundaries.protectedRoots)) return "protected-root";
   if (
     scope === "project"

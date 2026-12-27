@@ -5,7 +5,7 @@ import type { ToolHostBundle } from "../connection/tool-host-bundle.js"
 import type { PrepareImage } from "../control/ports.js"
 import { cleanEnvironment, firstLine, GIT_TIMEOUT_MS } from "../landing/git-directory.js"
 import { createWorkLandings } from "../landing/work-landings.js"
-import { isPrivateFile } from "../setup/script-request.js"
+import { isPrivateFile } from "../landing/project-files.js"
 import { createImageArchive, imageInputsOf } from "./image-archive.js"
 import type { ImageInputs } from "./refresh-rule.js"
 
@@ -35,7 +35,7 @@ export function createPrepareImage({ run, bundle }: { readonly run: OwnedCommand
       const capture = await landings.capture(projectRoot, [])
       if (capture.submodules.length > 0) {
         await dispose()
-        return { kind: "refused", reason: `This project has Git submodules (${capture.submodules.join(", ")}). A cloud machine has no login with which it could get their content, so cloud agents do not support them.` }
+        return { kind: "refused", reason: submoduleRefusal(capture.submodules) }
       }
       const inputs = async (): Promise<ImageInputs> => ({ ...imageInputsOf(capture, await bundle()), privateFiles: await landings.fileIds(projectRoot, capture.commit, isPrivateFile) })
       return {
@@ -52,6 +52,23 @@ export function createPrepareImage({ run, bundle }: { readonly run: OwnedCommand
       throw error
     }
   }
+}
+
+const submoduleRefusal = (paths: readonly string[]) => `This project has Git submodules (${paths.join(", ")}). A cloud machine has no login with which it could get their content, so cloud agents do not support them.`
+
+/** Check eligibility before a model can change the script, without capturing the project for a build. */
+export async function assessmentRefusal(projectRoot: string, run: OwnedCommandRunner, signal: AbortSignal): Promise<string | undefined> {
+  const reason = await unsupported(projectRoot, (command, options) => run(command, { ...options, signal }))
+  signal.throwIfAborted()
+  if (reason) return reason
+  const { exitCode, stdout, stderr, stdoutTruncated } = await run(["git", "--no-optional-locks", "-C", projectRoot, "ls-files", "--stage", "-z"], {
+    env: cleanEnvironment(true), timeoutMs: GIT_TIMEOUT_MS, maxOutputBytes: 64 * 1024 * 1024, signal,
+  })
+  signal.throwIfAborted()
+  if (exitCode !== 0) return `Git could not list the project's files: ${firstLine(stderr)}`
+  if (stdoutTruncated) return "This project's Git index is too large to check for submodules."
+  const submodules = stdout.split("\0").filter(row => row.startsWith("160000 ")).map(row => row.slice(row.indexOf("\t") + 1))
+  return submodules.length ? submoduleRefusal(submodules) : undefined
 }
 
 /** Why the folder cannot become a machine image, as a sentence for the person, or undefined. */

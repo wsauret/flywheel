@@ -1,6 +1,7 @@
 import { Schema } from "effect"
 import type { StartupDirectories } from "../../infra/platform/files/directory-authorities.js"
 import type { LauncherScope } from "../../infra/process-supervisor.js"
+import type { CodeNamespace } from "./module-seams.js"
 import type { WorkflowDeps } from "../agent-runtime/runner/workflow-deps.js"
 
 /** Work that an account service of a module needs done where a project's models are, which is its executor
@@ -8,10 +9,23 @@ import type { WorkflowDeps } from "../agent-runtime/runner/workflow-deps.js"
 export const ProjectTaskRequestSchema = Schema.Struct({ module: Schema.NonEmptyString, task: Schema.NonEmptyString, input: Schema.Json })
 export type ProjectTaskRequest = typeof ProjectTaskRequestSchema.Type
 
+/** Read-only evidence. A task has no access to the services that supply it. */
+export interface ProjectGuidance {
+  readonly instructions: string | undefined
+  readonly skills: string
+  readonly packages: readonly (readonly [id: string, digest: string])[]
+  readonly namespaces: readonly Pick<CodeNamespace, "name" | "description">[]
+  memory(): string | null
+  /** Reads a listed skill or one declared text resource. A withheld or unreadable resource returns undefined. */
+  readSkill(id: string, path?: string): string | undefined
+}
+
 /** What a task may use of the executor that runs it. */
 export interface ProjectTaskServices {
   readonly directories: StartupDirectories
   readonly launcher: Pick<LauncherScope, "spawnOwned">
+  /** Refresh definitions before a decision. A background comparison can use the last published revision. */
+  readonly guidance: (withhold: (path: string) => boolean, mode?: "refresh" | "published") => Promise<ProjectGuidance>
   /** The model access of the project's default auth profile, as it is at the call. No person watches a task, so a
    *  refused login fails the request and asks nobody. Rejects when the task's signal aborts. */
   readonly models: () => Promise<Pick<WorkflowDeps, "createAgent" | "captureProviderConnection" | "moduleSelection">>

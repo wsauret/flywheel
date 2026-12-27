@@ -80,15 +80,15 @@ Not: Placing server instructions in the system prompt.
 Everything that a cloud machine returns is external input, because an agent's commands run beside the tool host. One adapter on the project's computer decodes each message with a versioned schema. It accepts files only for the agent's work tree and session scratch folders. It refuses Git metadata, Flywheel state, and a path that leaves these folders through a link.
 Not: Trusting the tool host because it runs Flywheel's own code.
 
-## ARCH-BOUNDARIES-019: Cloud work runs on an identity of its own
+## ARCH-BOUNDARIES-019: Cloud infrastructure runs on an identity of its own
 
-Only account setup and removal use the person's cloud sign-in, through short-lived credentials from the provider's own command-line program. All other work uses one narrow identity for each installation, account, and region. Its private key is made on the project's computer, kept in owner-only account state, and never sent anywhere, a cloud machine and a copied project included. Flywheel proves the key to get short-lived credentials, holds them redacted, and never writes them.
+For cloud infrastructure, only account setup and removal use the person's cloud sign-in, through short-lived credentials from the provider's own command-line program. All other infrastructure work uses one narrow identity for each installation, account, and region. Its private key is made on the project's computer, kept in owner-only account state, and never sent anywhere, a cloud machine and a copied project included. Flywheel proves the key to get short-lived credentials, holds them redacted, and never writes them.
 Because: A person's sign-in ends after a fixed time, also while it is in use.
 Not: Work that waits for the person's sign-in, or a stored access key.
 
-## ARCH-BOUNDARIES-020: A cloud machine holds no authority of the person
+## ARCH-BOUNDARIES-020: Cloud machines receive only the project access identified by setup
 
-A cloud machine holds no model login, cloud role, cloud credential, Git credential, or project store. It reaches bulk data only through addresses that expire. In each cloud account and region Flywheel makes one private store whose content expires and one role that only image builds use. Each upload has an address that cannot be guessed and is deleted after its use.
+The project runtime validates setup's named sources for this project and destination. It resolves credentials and sends them directly to each new machine after setup. No delivered value enters the image, project store or diagnostics. The machine receives no Flywheel identity, model, MCP or Git login, or project store. It reaches bulk data only through addresses that expire. In each cloud account and region Flywheel makes one private store whose content expires and one role that only image builds use. Each upload has an address that cannot be guessed and is deleted after its use.
 Because: An agent's commands and a project's setup script can read everything that a machine holds.
 
 ## ARCH-BOUNDARIES-021: A cloud machine makes no trusted identity

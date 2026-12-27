@@ -236,7 +236,7 @@ async function composeRuntime(options: RuntimeCompositionOptions, scope: Runtime
   startupTrace("runtime composition start")
   const executionCwd = resolve(options.executionCwd)
   const projectRoot = resolve(options.projectRoot)
-  const { userDataRoot, accountHome } = options
+  const { userDataRoot, accountHome, served } = options
   const directories = { projectRoot, userDataRoot, accountHome } satisfies ProjectDirectories
   log.debug("runtime composition start", { projectRoot, executionCwd })
   scope.own("event-loop-lag-sampler", ensureEventLoopLagSampler({ observeStallsFromMs: RUNTIME_LOOP_STALL_OBSERVE_MS, warnOnStallMs: RUNTIME_LOOP_STALL_WARN_MS }), (sampler) => { sampler[Symbol.dispose]() })
@@ -502,7 +502,6 @@ async function composeRuntime(options: RuntimeCompositionOptions, scope: Runtime
     },
   })
   startupTrace("runtime workflow proxy created")
-  const { served } = options
   if (served) {
     scope.own("startup-recovery", queueStartupRecovery(served.recoverOrphanedRuns, log), (cancel) => { cancel() })
     scope.own("execution-environments", serveExecutionEnvironments({
@@ -690,6 +689,7 @@ async function composeRuntime(options: RuntimeCompositionOptions, scope: Runtime
   })
   const tasks = createProjectTasks(moduleSelection, {
     directories: { ...directories, executionCwd }, launcher: options.launcher, models: authRuntime.prepareUnattendedDeps,
+    reload: definitionWatch.reloadNow, context: () => ({ availability: availability.snapshot(), services: moduleServices.services, disabledPromptSections: runtimeConfig.snapshot().config.disabled_prompt_sections }),
   })
   const replacement = createReplacementReport({
     projectRoot, projectLabel: options.projectLabel, client, sessionStore, runningWorkflows: workflowHosts.allIds,

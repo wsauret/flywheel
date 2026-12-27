@@ -488,7 +488,7 @@ Not: A check for cloud machines at each caller.
 
 ## ARCH-RUNTIME-098: A cloud machine runs only workspace tools
 
-The runner host, model requests, logins, store, and session control of every agent stay on the project's computer. A cloud machine runs only workspace tools and their processes, for one agent and the children that share its directory (ARCH-SESSIONS-058).
+The runner host, model requests, Flywheel logins, store, and session control of every agent stay on the project's computer. A cloud machine runs only workspace tools and their processes, for one agent and the children that share its directory (ARCH-SESSIONS-058).
 Because: Builds, tests, and searches saturate a computer, while an agent loop mostly waits for its model.
 Not: A whole Flywheel on each machine, which puts a login beside the agent's commands and needs a second writer of history.
 
@@ -529,4 +529,4 @@ Because: The account placement invokes no provider and no tool (ARCH-RUNTIME-010
 
 ## ARCH-RUNTIME-107: The account service owns each unattended setup
 
-Interactive clients report project opens. The account service checks global consent and enrolls eligible projects with the existing identity without blocking startup. Background wakes, headless commands and project tasks do not enroll projects. One durable job per project records the destination, failures and build count before each attempt. Repeated starts join it. Restarts keep the limit. Removal cancels the job. Background refresh starts no setup and asks no model (ARCH-RUNTIME-103).
+Interactive clients report project opens. The account service checks global consent and enrolls eligible projects with the existing identity without blocking startup. Background wakes, headless commands and project tasks do not enroll projects. One durable job per project records the destination, failures and build count before each attempt. Repeated starts join it. Restarts keep the limit. Removal cancels the job. Changed instructions or skills start a background assessment using the project executor's agent context sources. Ordinary image refresh asks no model (ARCH-RUNTIME-103).

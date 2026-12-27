@@ -273,7 +273,7 @@ export interface SkillChildGrantContribution {
 }
 
 export interface MemoryContribution {
-  readonly snapshot: (directories: Pick<ProjectDirectories, "projectRoot" | "accountHome">) => string | null
+  readonly snapshot: (directories: Pick<ProjectDirectories, "projectRoot" | "accountHome">, scope?: "project") => string | null
 }
 
 export interface QuestionDecisionContribution {

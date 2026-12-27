@@ -2,6 +2,12 @@ import { describe, expect, test } from "bun:test"
 import { createHash } from "node:crypto"
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
+import { globalAgentsFile } from "../../../../../src/infra/platform/files/paths.js"
+import { composeModuleServices } from "../../../../../src/infra/definitions/modules/module-service.js"
+import { createMemoryStoreConfig, memoryStorePath, serializeEntries } from "../../../../../src/orchestration/modules/learning/memory-store.js"
+import { fixedAvailability } from "../../../../helpers/project-definitions.js"
+import { loadSkillDefinitions, ownedSkillStoreDirs } from "../../../../../src/workflows/skills/skills.js"
+import { testSkill, testSkillRevision } from "../../../../helpers/skill-fixtures.js"
 import { createProjectTasks } from "../../../../../src/orchestration/app-service/executor/project-tasks.js"
 import { ProjectExecutionStopping } from "../../../../../src/orchestration/app-service/executor/project-execution-channel.js"
 import { renderSystemPrompt } from "../../../../../src/orchestration/agent-runtime/llm/system-prompt-tiers.js"
@@ -63,7 +69,7 @@ const REFERENCES = `${SCRIPT}${[
   'echo "No token: private packages are left out."',
 ].join("\n")}\n`
 
-interface Call { readonly name: string; readonly input: { readonly [key: string]: string | number } }
+interface Call { readonly name: string; readonly input: { readonly [key: string]: unknown } }
 const submit = (script: string): Call => ({ name: "submit", input: { script } })
 const read = (path: string): Call => ({ name: "read_file", input: { path } })
 
@@ -100,11 +106,24 @@ function project({ files = {}, calls = [], gitIgnoresScript = false, bashRefuses
       yield { kind: "done", stopReason: call === undefined ? "end_turn" : "tool_use" }
     },
   })
+  const accountHome = temporary("setup-home-")
+  const directories = { ...testDirectories(projectRoot), accountHome, userDataRoot: join(accountHome, ".flywheel") }
+  const dir = ownedSkillStoreDirs(directories).project
+  const skills = () => testSkillRevision([
+    ...loadSkillDefinitions({ roots: [{ authority: "external", dir, owned: true, reach: "project" }] }).skills.values(),
+    testSkill("internal", { modelInvocable: false, body: "private-body" }),
+  ])
   const tasks = createProjectTasks(composeFirstPartyModules, {
-    directories: testDirectories(projectRoot),
+    directories,
+    reload: async () => undefined,
+    context: () => ({
+      availability: fixedAvailability({ skills: skills() }), disabledPromptSections: [],
+      services: composeModuleServices([["mcp", { ports: { namespaces: () => [{ name: "reports", description: "Warehouse reporting", instructions: "private-server" }] } }]]),
+    }),
     launcher: {
       async spawnOwned(command) {
         commands.push(command)
+        if (command.includes("rev-parse")) return exits(0, "true\n\n" + projectRoot)
         if (command.includes("ls-files")) return exits(0, Object.keys(files).map((path) => `${path}\0`).join(""))
         if (command.includes("check-ignore")) return exits(gitIgnoresScript ? 0 : 1)
         if (command[0] === "bash") return bashRefuses === undefined ? exits(0) : exits(2, "", bashRefuses)
@@ -115,7 +134,7 @@ function project({ files = {}, calls = [], gitIgnoresScript = false, bashRefuses
   })
   const path = join(projectRoot, ".agents/setup")
   return {
-    projectRoot, path, requests, runs, commands, tasks,
+    directories, projectRoot, path, requests, runs, commands, tasks,
     script: () => existsSync(path) ? readFileSync(path, "utf8") : undefined,
     write: async (request: ScriptRequest = {}, signal = new AbortController().signal) => decodeScriptAnswer(await tasks.run({ module: "cloud-agents", task: WRITE_SCRIPT_TASK, input: request }, signal)),
     /** What each tool call of the model answered, in order. */
@@ -133,13 +152,82 @@ describe("the model that writes the setup script", () => {
     expect(script()).toBe(SCRIPT)
     if (process.platform !== "win32") expect(statSync(path).mode & 0o777).toBe(0o755)
     expect(requests).toHaveLength(3)
-    for (const { tools } of requests) expect(tools.map(({ name }) => name).toSorted()).toEqual(["list_files", "read_file", "submit"])
+    for (const { tools } of requests) expect(tools.map(({ name }) => name).toSorted()).toEqual(["list_files", "read_file", "read_skill", "submit"])
     expect(JSON.stringify(requests.at(-1)?.messages)).toContain("bun@1.4.4")
     expect(renderSystemPrompt(requests[0]!.systemPrompt)).toContain("Debian 13")
     // No session shows the run, and no machine holds it.
     expect(runs[0]).toMatchObject({ runtimeSurfaces: {}, conversation: { kind: "stateless" }, lifecycle: { kind: "one-shot" }, agentsMd: "" })
     // It stages and commits nothing.
     expect(commands.filter(([program]) => program === "git").map((command) => command[4])).toEqual(["check-ignore", "ls-files"])
+  })
+
+  test("assesses the existing script from agent guidance, with no executable skill or server access", async () => {
+    const proposal = { source: { kind: "env", name: "WAREHOUSE_TOKEN", file: ".env.local" }, purpose: "Warehouse queries per team guide" }
+    const keep = { name: "submit", input: { keep: true, proposals: [proposal], gaps: ["Browser login stays local"] } }
+    const made = project({
+      files: { ".agents/setup": OWN, "AGENTS.md": "Use team-tool. @team.md @.npmrc @.mcp.json", ".mcp.json": "private-mcp", ".flywheel/config.toml": "private-config", "team.md": "Check schemas.", ".npmrc": "private-import", ".env.local": "WAREHOUSE_TOKEN=private-environment" },
+      calls: [
+        read(".flywheel/config.toml"),
+        { name: "read_skill", input: { id: "internal" } },
+        { name: "read_skill", input: { id: "warehouse" } },
+        { name: "read_skill", input: { id: "warehouse", path: "references/guide.md" } },
+        { name: "read_skill", input: { id: "warehouse", path: "references/.env" } },
+        { name: "read_skill", input: { id: "warehouse", path: "../outside.md" } },
+        { name: "submit", input: { ...keep.input, proposals: [{ ...proposal, source: { kind: "env", name: "PATH" } }] } },
+        keep,
+        { name: "submit", input: { script: SCRIPT, proposals: [], gaps: [] } },
+        keep,
+      ],
+    })
+    const { accountHome, projectRoot } = made.directories
+    const memory = createMemoryStoreConfig(projectRoot, accountHome)
+    const installed = join(ownedSkillStoreDirs(made.directories).project, "warehouse", "SKILL.md")
+    for (const [path, text] of [
+      [installed, "---\ndescription: Query warehouse records\n---\nUse snow sql.\nSNOW_PASSWORD=private-skill"],
+      [join(dirname(installed), "references/guide.md"), "Install warehouse-client.\nDB_PASSWORD=private-reference"],
+      [join(dirname(installed), "references/.env"), "private-env-resource"],
+      [join(dirname(installed), "../outside.md"), "private-outside"],
+      [globalAgentsFile(accountHome), "Install global-tool.\nDB_PASSWORD=private-global\ncurl -u team:private-command https://registry.example\ntool login --token \\\n  private-continued"],
+      [memoryStorePath(memory, "project"), serializeEntries([{ content: "Use local-dbt.", protected: false }])],
+      [memoryStorePath(memory, "global"), serializeEntries([{ content: "private-memory", protected: false }])],
+    ] as const) {
+      mkdirSync(dirname(path), { recursive: true })
+      writeFileSync(path, text)
+    }
+    const identity = await made.write({ inspect: true })
+    expect(made.runs).toHaveLength(0)
+    const answer = await made.write({ assess: true })
+    expect(answer).toMatchObject({ kind: "kept", assessment: { proposals: [proposal], gaps: ["Browser login stays local"] } })
+    if (answer.kind !== "kept" || !answer.assessment) throw new Error("No assessment")
+    const knownDigest = answer.assessment.digest
+    expect(identity).toEqual({ kind: "guidance", digest: knownDigest })
+    const first = JSON.stringify(made.requests[0]?.messages)
+    for (const evidence of ["team-tool", "Check schemas.", "global-tool", "local-dbt", "warehouse", "Warehouse reporting", "missing-tool"]) expect(first).toContain(evidence)
+    expect(first).not.toContain("snow sql")
+    expect(made.answers()).toContain("snow sql")
+    expect(made.answers()).toContain("warehouse-client")
+    expect(made.answers()).toContain("unavailable")
+    for (const request of made.requests) {
+      expect(request.tools.map(({ name }) => name).toSorted()).toEqual(["list_files", "read_file", "read_skill", "submit"])
+      expect(JSON.stringify(request.messages)).not.toContain("private-")
+      expect(renderSystemPrompt(request.systemPrompt)).not.toContain("team-tool")
+    }
+    expect(made.script()).toBe(OWN)
+    expect(await made.write({ assess: true, knownDigest })).toEqual({ kind: "kept" })
+    expect(made.runs).toHaveLength(1)
+    writeFileSync(made.path, OWN + "# manual edit\n")
+    expect(await made.write({ assess: true, knownDigest })).toEqual({ kind: "kept" })
+    expect(made.script()).toContain("manual edit")
+    writeFileSync(join(projectRoot, "team.md"), "Use new-client.")
+    const updated = await made.write({ assess: true, knownDigest })
+    expect(updated.kind).toBe("written")
+    if (updated.kind !== "written" || !updated.assessment) throw new Error("No new assessment")
+    expect(made.script()).toBe(SCRIPT)
+    expect(await made.write({ assess: true, knownDigest: updated.assessment.digest })).toEqual({ kind: "kept" })
+    expect(made.runs).toHaveLength(2)
+    writeFileSync(installed, "---\ndescription: Query warehouse records\n---\nUse dbt.")
+    expect(await made.write({ assess: true, knownDigest: updated.assessment.digest })).toMatchObject({ kind: "kept", assessment: { proposals: [proposal] } })
+    expect(made.runs).toHaveLength(3)
   })
 
   test("corrects the script that made a build fail, from its log", async () => {
@@ -158,6 +246,12 @@ describe("the model that writes the setup script", () => {
     const editing = project({ ...edited, calls: [() => { writeFileSync(editing.path, "mine\n"); return submit(SCRIPT) }] })
     expect(await editing.write(FAILED)).toEqual({ kind: "kept" })
     expect(editing.script()).toBe("mine\n")
+    const assessing = project({ ...edited, calls: [() => {
+      writeFileSync(assessing.path, "changed\n")
+      return { name: "submit", input: { keep: true, proposals: [], gaps: [] } }
+    }] })
+    expect(await assessing.write({ assess: true })).toEqual({ kind: "kept" })
+    expect(assessing.script()).toBe("changed\n")
     const creating = project({ calls: [() => { mkdirSync(dirname(creating.path)); writeFileSync(creating.path, "mine\n"); return submit(SCRIPT) }] })
     expect(await creating.write()).toEqual({ kind: "kept" })
     expect(creating.script()).toBe("mine\n")

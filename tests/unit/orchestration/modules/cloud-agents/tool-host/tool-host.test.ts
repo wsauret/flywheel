@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, it, jest, spyOn } from "bun:test"
 import { appendFileSync, realpathSync } from "node:fs"
+import { Redacted } from "effect"
 import { temporaryDirectories } from "../../../../../helpers/directories.js"
 import { makeMockOwnedProcess, ownedSpawnProbe, streamOf, type OwnedExit } from "../../../agent-runtime/tools/bash/_bash-fixtures.js"
-import { eventually, homeRuntime, inMemorySockets, onSharedDisk, toolHost } from "../_in-memory-machine.js"
+import { eventually, homeRuntime, inMemorySockets, oneMachine, onSharedDisk, toolHost } from "../_in-memory-machine.js"
 
 const directory = temporaryDirectories()
 const closing: (() => void)[] = []
@@ -116,6 +117,45 @@ describe("a bash call whose command has not started", () => {
     expect((await call).content).toContain("managed process")
     expect(registry.activeBackgroundCommands().map(({ toolUseId }) => toolUseId)).toEqual(["call-1"])
   })
+})
+
+onSharedDisk("masks echoed credentials in command results, background notices and recovered answers", async () => {
+  const worker = oneMachine(realpathSync(directory("tool-host-")))
+  closing.push(worker.close)
+  const unused = async (): Promise<never> => { throw new Error("unused") }
+  worker.useHost({
+    userHome: realpathSync(directory("tool-home-")),
+    work: { ready: async () => {}, start: async () => ({}), capture: unused, merge: unused, leftovers: unused },
+  })
+  const { machine, bash, stored } = worker.home()
+  await machine.opened
+  await machine.work.start({
+    files: { commit: "a".repeat(40), workTree: worker.root, format: "sha1", shallow: "", lineEndings: {}, ignoreRules: { excludes: "", pathspecs: [] }, runsSetup: true },
+    objects: { kind: "bytes", pack: new Uint8Array() },
+  })
+  expect(await machine.installAccess?.({
+    environment: { SERVICE_TOKEN: Redacted.make("opaque-token"), OTHER_KEY: Redacted.make("token-suffix") },
+    files: { ".service/auth.json": Redacted.make('{"user":"a","token":"file-value"}') },
+    sections: [Redacted.make("[demo]\naws_session_token = temporary-value\n")],
+  }, new AbortController().signal)).toBe(true)
+  const diagnostic = "data is valid: opaque-token-suffix file-value temporary-value"
+  const finish = async (index: number) => {
+    await eventually("the command", () => worker.launched() > index)
+    appendFileSync((worker.probe.launches[index]?.cmd.at(-1) ?? "").replace(/\.sh$/, ".log"), `${diagnostic}\n`)
+    worker.exit(index)
+  }
+  const result = bash({ command: "service" }, { toolUseId: "fg" })
+  await finish(0)
+  const masked = "data is valid: [redacted secret] [redacted secret] [redacted secret]"
+  const foreground = await result
+  for (const text of [foreground.content, foreground.commandOutput?.output, foreground.executionOutputTail]) expect(text).toContain(masked)
+  await bash({ command: "service", background: true }, { toolUseId: "bg" })
+  await finish(1)
+  await eventually("the background notice", () => stored.notices.size === 1)
+  machine.close()
+  await worker.home({ name: "runtime-2", stored }).session.takenOver
+  await eventually("the recovered answer", () => stored.notices.size === 2)
+  for (const notice of stored.notices.values()) expect(notice).toContain(masked)
 })
 
 describe("the output of a command while no connection is open", () => {

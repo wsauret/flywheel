@@ -29,6 +29,13 @@ function isDependencyFile(path: string): boolean {
  *  or the person allowed it. */
 export const isEnvironmentFile = (path: string): boolean => /(?:^|[\\/])\.env(?:\.[^\\/]*)?$/i.test(path)
 
+/** Files in which tools keep a login, by name. Git can list them, which says nothing about what they hold. */
+const CREDENTIAL_NAMES = /^(?:\.envrc|\.mcp\.json|.+\.env|\.npmrc|\.yarnrc|\.yarnrc\.yml|\.netrc|_netrc|\.pypirc|pip\.(?:conf|ini)|\.git-credentials|\.dockercfg|\.dockerconfigjson|auth\.json|(?:.*[-_.])?(?:credentials?|secrets?)(?:\.(?:json|ya?ml|toml|ini|xml|properties|txt|conf|cfg))?|nuget\.config|settings\.xml|gradle\.properties|\.terraformrc|terraform\.rc|.+\.tfvars(?:\.json)?|\.pgpass|\.my\.cnf|\.htpasswd|\.vault-token|kubeconfig|service[-_]?account.*\.json|id_(?:rsa|dsa|ecdsa|ed25519)|.+\.(?:pem|key|p8|p12|pfx|jks|keystore|ppk|kdbx))$/i
+const CREDENTIAL_PATHS = /(?:^|\/)(?:\.docker\/config\.json|\.bundle\/config|\.aws\/config|\.kube\/config)$/i
+
+/** Whether no model gets the content of the file. */
+export const isPrivateFile = (path: string): boolean => isEnvironmentFile(path) || CREDENTIAL_NAMES.test(path.slice(path.lastIndexOf("/") + 1)) || CREDENTIAL_PATHS.test(path)
+
 /** Whether a path belongs to Flywheel's state. Git itself refuses a pack with a name that leaves the directory or that
  *  a file system reads as Git metadata, and applies the same rules as here to `.git`: letter case, characters that
  *  macOS leaves out of a name, and the forms and short names of Windows. */

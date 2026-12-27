@@ -654,7 +654,8 @@ export function memoryUsageText(config: MemoryStoreConfig, reach: LearningScope,
  *  would hide the loss of memory from the agent and the user alike. Scanning
  *  is deterministic over disk bytes, so the snapshot is stable for the whole
  *  session. */
-export function renderMemorySnapshot(config: MemoryStoreConfig): string {
+export function renderMemorySnapshot(config: MemoryStoreConfig, scope?: "project"): string {
+  if (scope) return renderSnapshotBlock(config, scope, readStoreByPath(config.locations[scope]));
   const stores = (["project", "global"] as const).map((reach) => ({ reach, read: readStoreByPath(config.locations[reach]) }));
   if (stores.every(({ read }) => read.ok && read.entries.length === 0)) {
     const limit = (reach: LearningScope): string => `${reach} reach ${limitFor(config, reach).toLocaleString("en-US")} chars`;

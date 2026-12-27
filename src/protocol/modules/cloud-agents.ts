@@ -1,4 +1,5 @@
 import { Schema } from "effect"
+import { AccessAssessmentSchema } from "./cloud-agents/access.js"
 import { defineProtocolDomain, defineProtocolModule, defineProtocolMutation, defineProtocolQuery } from "../protocol-module.js"
 import type { RuntimeCursorIdentity } from "../runtime/runtime-ui-protocol-types.js"
 
@@ -85,6 +86,7 @@ const RemainingSchema = Schema.Array(Schema.Struct({ object: Schema.String, reas
 const Destination = { profile: Schema.String, region: Schema.String, account: Schema.String }
 
 export const ViewSchema = Schema.Struct({
+  access: Schema.optionalKey(AccessAssessmentSchema),
   /** The default for projects opened on this computer. Absent when automatic setup is off. */
   automatic: Schema.optionalKey(Schema.Struct(Destination)),
   /** Null until the project is set up. */
@@ -103,7 +105,7 @@ export const ViewSchema = Schema.Struct({
   /** The unattended setup of the project's image, from its confirmation until the image is ready (PI-CLOUD-024). Absent
    *  when none runs and the last one did not fail. It goes on when every client leaves. */
   setup: Schema.optionalKey(Schema.Struct({
-    /** `preparing` reads the project and writes the setup script when it has none, `building` follows `image`, and
+    /** `preparing` checks the project and identifies credentials, `building` follows `image`, and
      *  `repairing` corrects the script after a build failed. */
     state: Schema.Literals(["preparing", "building", "repairing", "failed"]),
     startedAt: Time,

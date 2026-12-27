@@ -17,6 +17,7 @@ import { createCloudAgentsAccount } from "./control/account-server.js"
 import { createCloudAgentsControl } from "./control/cloud-agents-control.js"
 import { createPrepareImage } from "./image/prepare-image.js"
 import { decodeScriptAnswer, WRITE_SCRIPT_TASK } from "./setup/script-request.js"
+import { createAccessStore } from "./control/access-store.js"
 import { createSetupStore } from "./control/setup-store.js"
 import { toolHostBundle } from "./connection/tool-host-bundle.js"
 import { createCloudAgentsProtocol } from "./protocol.js"
@@ -58,6 +59,7 @@ export const cloudAgentsModule = {
           const control = createCloudAgentsControl({
             account, prepareImage: createPrepareImage({ run, bundle: () => toolHostBundle(run) }), machines, buildRole: BUILD_ROLE,
             setups: createSetupStore(place.userDataRoot, place.lane),
+            access: createAccessStore(place.userDataRoot, place.lane),
             writeScript: async (projectRoot, request, signal) => decodeScriptAnswer(await options.runProjectTask(projectRoot, { module: "cloud-agents", task: WRITE_SCRIPT_TASK, input: request }, signal)),
           })
           followOutdated(control.refresh)
