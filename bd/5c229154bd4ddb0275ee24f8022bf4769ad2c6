@@ -1,0 +1,18 @@
+docs/product-intent/model-access.md
+  h_4b47e9e4a8b456 27
+src/orchestration/session/control/messaging/model-payer-notices.ts
+  h_4b47e9e4a8b456 2-3,79-80,83-84,162-163,169-170
+tests/unit/orchestration/session/control/messaging/model-payer-notices.test.ts
+  h_4b47e9e4a8b456 116,120-121,132-139,144-157,159-160,195,197,201-202,207
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "bd5c229154bd4ddb0275ee24f8022bf4769ad2c6",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
