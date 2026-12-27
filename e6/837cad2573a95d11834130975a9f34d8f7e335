@@ -1,0 +1,18 @@
+src/protocol/client/session/account-feed-reader.ts
+  h_4b47e9e4a8b456 57
+src/tui/terminal/terminal-reports.ts
+  h_4b47e9e4a8b456 157-172,174-177
+tests/unit/tui/shell/terminal/terminal-shell.test.tsx
+  h_4b47e9e4a8b456 28-32,68-69,72,279,377,394,490-495,497,500,502,510
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "e6837cad2573a95d11834130975a9f34d8f7e335",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
