@@ -40,33 +40,35 @@ test("Stats keeps every row in place through a refresh but clears the readings w
   try {
     await mounted.settle()
     assert.deepEqual(requested, ["session-a"])
-    assert.match(mounted.text(), /This session, including descendant work/)
+    assert.match(mounted.text(), /This session with its subagents and workflows/)
     assert.equal(mounted.rowText("comparison-model · medium"), "comparison-model · medium18.2 avg tok/s")
     assert.equal(mounted.rowText("comparison-model · high"), "comparison-model · high24.6 avg tok/s")
-    assert.match(mounted.text(), /2 measured requests · 1 known unmeasured requests · 1 excluded output blocks/)
-    assert.match(mounted.text(), /Some output has no measurement\. Historical request coverage can be unknown\./)
-    assert.match(mounted.text(), /O200kBase local comparison tokens\. Assistant text and streamed tool arguments only\. Not billed provider tokens\./)
-    assert.match(mounted.text(), /Reported usage/)
-    assert.match(mounted.text(), /Cost by agent/)
+    assert.match(mounted.text(), /2 measured requests · 1 unmeasured request · 1 excluded output block/)
+    assert.match(mounted.text(), /Older requests may have no measurements\./)
+    assert.match(mounted.text(), /O200kBase comparison tokens for streamed text and tool arguments, not billed tokens\./)
+    assert.match(mounted.text(), /Money spent/)
+    assert.match(mounted.text(), /Subagents and workflows/)
     assert.match(mounted.text(), /Sent by Flywheel/)
-    assert.match(mounted.text(), /Requests that Flywheel sent by itself\. The totals include them\./)
-    assert.equal(mounted.rowText("Titles"), "Titles100 requests · $0.25 billed · $0.00 subscription-equivalent value")
+    assert.match(mounted.text(), /Sent by Flywheel, included above/)
+    assert.equal(mounted.rowText("Titles"), "Titles100 requests · $0.25")
     const titles = mounted.row("Titles")
     const details = mounted.elements().find(node => node.tag === "details")
     const speed = mounted.row("comparison-model · medium")
-    const input = mounted.row("Input tokens")
+    const input = mounted.row("Input")
     const text = (node: ReturnType<typeof mounted.elements>[number]): string => `${node.text ?? ""}${node.children.map(text).join("")}`
     const model = mounted.elements().find(node => node.properties.class === "usage-detail-group" && text(node).startsWith("reported-model"))
     const tool = mounted.row("Calls")?.parent
-    const modelInput = model?.children.find(node => node.properties.class === "sheet-row" && text(node).startsWith("Input tokens"))
+    const modelInput = model?.children.find(node => node.properties.class === "sheet-row" && text(node).startsWith("Input"))
     const calls = mounted.row("Calls")
+    assert.deepEqual(mounted.elements().filter(node => node.tag === "summary").map(text), ["Models1", "Tools1"])
     assert.ok(details && titles && speed && input && model && tool && modelInput && calls)
     details.properties.open = true
     fail = true
-    mounted.refresh()
+    jest.advanceTimersByTime(5_000)
     await mounted.settle()
     assert.match(mounted.text(), /Could not read stats: Stats read failed/)
     assert.match(mounted.text(), /Retry/)
+    assert.ok(mounted.text().includes(new Date(1).toLocaleTimeString()))
     assert.equal(mounted.rowText("comparison-model · medium"), "comparison-model · medium18.2 avg tok/s")
     fail = false
     speedValue = 30
@@ -80,32 +82,21 @@ test("Stats keeps every row in place through a refresh but clears the readings w
     assert.equal(mounted.rowText("comparison-model · medium"), "comparison-model · medium30.0 avg tok/s")
     assert.equal(details.properties.open, true)
     for (const node of [titles, input, model, tool, modelInput, calls]) assert.ok(mounted.elements().includes(node))
-    assert.equal(mounted.rowText("Titles"), "Titles250 requests · $0.25 billed · $0.00 subscription-equivalent value")
-    assert.equal(mounted.rowText("Input tokens"), "Input tokens250")
+    assert.equal(mounted.rowText("Titles"), "Titles250 requests · $0.25")
+    assert.equal(mounted.rowText("Input"), "Input250 tokens, 0.0% from cache")
     assert.equal(mounted.rowText("Calls"), "Calls250")
     assert.match(text(modelInput), /250/)
 
-    // The sheet reads again every five seconds. No read adds a line, which would move the rows, and only a tap shows its work.
     const shown = mounted.elements()
-    const button = shown.find(node => node.tag === "button" && text(node) === "Refresh")
-    assert.ok(button)
-    const busyDuring = async (read: () => void) => {
-      const release = Promise.withResolvers<void>()
-      held = release.promise
-      read()
-      await mounted.settle()
-      const during = mounted.elements()
-      assert.equal(during.length, shown.length)
-      assert.ok(during.every((node, index) => node === shown[index]))
-      const busy = button.properties["aria-busy"]
-      release.resolve()
-      await mounted.settle()
-      assert.equal(button.properties["aria-busy"], undefined)
-      return busy
-    }
-    assert.equal(await busyDuring(() => { jest.advanceTimersByTime(5_000) }), undefined)
-    assert.equal(await busyDuring(mounted.refresh), true)
-    assert.equal(requested.length, 5)
+    assert.doesNotMatch(mounted.text(), /Refresh|Retry|Last reading/)
+    const release = Promise.withResolvers<void>()
+    held = release.promise
+    jest.advanceTimersByTime(5_000)
+    await mounted.settle()
+    assert.ok(mounted.elements().every((node, index) => node === shown[index]))
+    release.resolve()
+    await mounted.settle()
+    assert.equal(requested.length, 4)
 
     mounted.setSession("session-b")
     assert.doesNotMatch(mounted.text(), /comparison-model|30\.0 avg tok\/s/)
@@ -115,8 +106,8 @@ test("Stats keeps every row in place through a refresh but clears the readings w
     } })
     await mounted.settle()
     assert.doesNotMatch(mounted.text(), /Sent by Flywheel/)
-    assert.equal(mounted.rowText("Generation speed"), "Generation speedNot measured")
-    assert.match(mounted.text(), /Single-chunk output has no measurable streaming duration\. Historical requests are not backfilled\./)
+    assert.equal(mounted.rowText("Token speed"), "Token speednot measured")
+    assert.doesNotMatch(mounted.text(), /O200kBase/)
     assert.doesNotMatch(mounted.text(), /0\.0 avg tok\/s|comparison-model/)
   } finally { mounted.dispose(); jest.useRealTimers() }
 })

@@ -52,7 +52,7 @@ test("workflow Models confirms a run-only reset, reports a refusal and refreshes
     await settle()
     const row = mounted.button("build")
     assert.ok(row)
-    assert.match(mounted.text(), /Set by you/)
+    assert.match(mounted.text(), /set by you/)
     const reset = mounted.button("Reset all")?.properties.onClick
     assert.ok(typeof reset === "function", "missing Reset all")
     reset()
@@ -67,7 +67,7 @@ test("workflow Models confirms a run-only reset, reports a refusal and refreshes
     reviewExplicit = true
     mounted.confirmations[1]!.answer(true)
     await settle()
-    assert.equal(mounted.text().match(/Set by you/g)?.length, 2)
+    assert.equal(mounted.text().match(/set by you/g)?.length, 2)
     const resetAll = { type: "model.reset_assignments", scope: { kind: "workflow", workflowId: "run-42" }, slots: [slot, inherited], expected: { [slot.roleId]: configured, [inherited.roleId]: configured } }
     assert.deepEqual(writes, [resetAll])
     assert.equal(mounted.reports[0]?.severity, "warning")
@@ -78,7 +78,7 @@ test("workflow Models confirms a run-only reset, reports a refusal and refreshes
     assert.deepEqual(writes, [resetAll, resetAll])
     assert.ok(mounted.button("build") === row, "the model row was replaced")
     assert.equal(mounted.button("Reset all"), undefined)
-    assert.doesNotMatch(mounted.text(), /Set by you/)
+    assert.doesNotMatch(mounted.text(), /set by you/)
     assert.doesNotMatch(mounted.text(), /Set by the workflow/)
     assert.equal(mounted.reports[1]?.severity, "info")
   } finally { mounted.dispose() }

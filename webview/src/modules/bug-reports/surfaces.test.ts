@@ -71,10 +71,10 @@ test("a dropped submission produces a copyable failure rather than an unhandled 
   const mounted = mountReports({ kind: "crash", response: Promise.reject(new Error("EPIPE")) })
   try {
     await mounted.settle()
-    assert.match(mounted.text(), /Could not send report: the connection to the runtime dropped/)
+    assert.match(mounted.text(), /Could not send report: the connection to Flywheel dropped/)
     mounted.click("Copy report")
     await mounted.settle()
-    assert.match(mounted.copied[0]!, /EPIPE|connection to the runtime dropped/)
+    assert.match(mounted.copied[0]!, /EPIPE|connection to Flywheel dropped/)
   } finally { mounted.dispose() }
 })
 

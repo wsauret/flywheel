@@ -9,6 +9,7 @@ import type { ModuleRowAction } from "../../../../../src/protocol/protocol-modul
 import type { WebModule } from "../../../web-module.js"
 import { describeFailure } from "../../../client/format/failure-message.js"
 import type { BudgetSummary } from "../../../../../src/protocol/client/host/host-contract.js"
+import { MONEY_SPENT, SUBSCRIPTION_VALUE } from "../../../../../src/protocol/session/budget-protocol-types.js"
 import { formatCost } from "../../../../../src/protocol/client/format.js"
 import type { RuntimeHealth, RuntimeRestartReadiness } from "../../../../../src/protocol/runtime/app-service-types.js"
 import { restartReadinessUnknownReason } from "../../../../../src/protocol/client/runtime/copy/service-restart-copy.js"
@@ -260,11 +261,14 @@ function contextReading(budget: BudgetSummary): string {
 function spendReading(budget: BudgetSummary | null | undefined): { readonly value: string; readonly detail?: string; readonly busy?: true } | undefined {
   if (budget === null || budget === undefined) return undefined
   if (budget.totalsLoading) return { value: "totals loading", busy: true }
-  const cost = formatCost(budget.cost)
   const billed = formatCost(budget.billedCost)
-  const amounts = budget.priceUnavailable ? [cost && `${cost} known`, "price unavailable"] : [budget.totalTokens === 0 ? "no usage" : cost]
+  const covered = formatCost(budget.cost - budget.billedCost)
+  const amounts = [
+    billed && `${MONEY_SPENT.label} ${billed}`,
+    covered && `${SUBSCRIPTION_VALUE.label} ${SUBSCRIPTION_VALUE.mark}${covered}`,
+    budget.priceUnavailable ? "price unavailable" : budget.totalTokens === 0 ? "no usage" : "",
+  ]
   return {
     value: [`${budget.totalTokens.toLocaleString()} tokens`, ...amounts].filter(Boolean).join(" · "),
-    detail: billed ? `${billed} billed${budget.cost > budget.billedCost ? ", the rest covered by a subscription" : ""}` : undefined,
   }
 }

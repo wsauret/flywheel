@@ -111,6 +111,16 @@ test("creating a profile selects only the chosen scope and preserves refusals an
     const mounted = mountProfileDeletion(preview, { profile, sessionId: "chat", dispatch: async () => result })
     try {
       mounted.click("New profile")
+      const input = mounted.elements().find(node => node.properties["aria-label"] === "New profile")
+      assert.ok(input)
+      assert.equal(mounted.disabled("Continue"), true)
+      assert.doesNotMatch(mounted.text(), /A profile needs a name/)
+      const type = input.properties.onInput
+      if (typeof type === "function") type({ currentTarget: { value: " " } })
+      assert.match(mounted.text(), /A profile needs a name/)
+      if (typeof type === "function") type({ currentTarget: { value: "Created" } })
+      assert.equal(mounted.disabled("Continue"), false)
+      mounted.click("Continue")
       await mounted.ready()
       assert.deepEqual(mounted.mutations(), [])
       mounted.click("This session")

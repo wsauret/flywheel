@@ -33,8 +33,8 @@ test("subagent controls use child admission and dispatch its interrupt, resume, 
     mounted.click("Actions")
     mounted.click("Cancel", true)
     await settle()
-    assert.deepEqual(mounted.confirmations.map(({ request }) => [request.title, request.detail, request.confirmLabel, request.destructive]),
-      [["Cancel Explorer?", "Canceled work is final and cannot resume. Use Interrupt to pause it.", "Cancel it", true]])
+    assert.deepEqual(mounted.confirmations.map(({ request }) => [request.title, request.detail, request.confirmLabel, request.cancelLabel, request.destructive]),
+      [["Cancel Explorer?", "Canceled work is final and cannot resume. Use Interrupt to pause it.", "Cancel agent", "Keep agent", true]])
     assert.deepEqual(mounted.terminated, [])
     mounted.confirmations[0]!.answer(false)
     await settle()
@@ -90,6 +90,9 @@ test("without child admission a linked group still opens its session and offers 
     await settle()
     assert.doesNotMatch(mounted.text(), /Interrupt|Resume/)
     assert.match(mounted.text(), /Cancel/)
+    mounted.click("Cancel")
+    assert.doesNotMatch(mounted.confirmations[0]!.request.detail ?? "", /Interrupt/)
+    mounted.confirmations[0]!.answer(false)
   } finally { mounted.dispose() }
 })
 

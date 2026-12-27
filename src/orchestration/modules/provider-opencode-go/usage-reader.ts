@@ -1,5 +1,5 @@
 import { Redacted } from "effect";
-import { unsupportedSubscriptionUsageOutcome, type SubscriptionUsageJson, type SubscriptionUsageMetric, type SubscriptionUsageReader } from "../../../infra/providers/llm/usage/subscription-usage.js";
+import { usageLimitLabel, unsupportedSubscriptionUsageOutcome, type SubscriptionUsageJson, type SubscriptionUsageMetric, type SubscriptionUsageReader } from "../../../infra/providers/llm/usage/subscription-usage.js";
 import { malformed, percent, readerIdentity, requiredRecord, requiredString, usageJson, usageReport, usageRequest, type FetchLike } from "../../../infra/providers/llm/usage/subscription-usage-reader.js";
 import { OPENCODE_GO_V1_BASE } from "./wire.js";
 
@@ -20,7 +20,7 @@ function openCodeGoMetrics(raw: SubscriptionUsageJson) {
     if (!Number.isSafeInteger(resetAtMs) || resetAtMs < 0) throw malformed("OpenCode Go", `usage.${name}.resetsAt is invalid`);
     const metricStatus = status === "rate-limited" ? "exhausted" : "ok";
     if (metricStatus === "exhausted") providerStatus = "exhausted";
-    metrics.push({ metricKey: name, label: name.charAt(0).toUpperCase() + name.slice(1), scope: { kind: "account" }, rank, usedFraction, timing: { kind: "unavailable", resetId: reset, resetAtMs }, providerStatus: metricStatus });
+    metrics.push({ metricKey: name, label: usageLimitLabel(name), scope: { kind: "account" }, rank, usedFraction, timing: { kind: "unavailable", resetId: reset, resetAtMs }, providerStatus: metricStatus });
   }
   return { metrics, status: providerStatus };
 }

@@ -245,7 +245,8 @@ export function createSessionStatsReader(reader: AsyncEventReadSurface): (sessio
       read: () => lane.run(async (): Promise<UsageSessionStats> => {
         await advance()
         published ??= summarize(sessionId, descendantCount, [...members.values()])
-        return { ...published, asOf: Date.now() }
+        const kind = ancestry?.kinds.get(sessionId)
+        return { ...published, agent: kind === "subagent" || kind === "workflow-agent", asOf: Date.now() }
       }),
     }
   })

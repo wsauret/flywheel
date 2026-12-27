@@ -19,6 +19,56 @@ function auth(id: string, label?: string): RuntimeAuthView {
 describe("auth modal profile capture", () => {
   beforeEach(clearMocks)
 
+  it("pins action order from the first inventory of each profile", async () => {
+    await createRoot(async (dispose) => {
+      try {
+        const inventory = (id: string, source: "unconfigured" | "invalid") => {
+          const view = auth(id)
+          setAuthStatuses({ providerId: "openai_api", source: "stored_key" }, { providerId: "google_api", source })
+          return { ...view, providers: currentAuthStatuses() }
+        }
+        const [published, publish] = createSignal(inventory("Personal", "unconfigured"))
+        const { modal } = createModal("default", published)
+        modal.openAuthModal()
+        await flush()
+        publish(inventory("Personal", "invalid"))
+        expect(rowIndexOf(modal, "openai_api")).toBeLessThan(rowIndexOf(modal, "google_api"))
+        publish(inventory("Work", "invalid"))
+        expect(rowIndexOf(modal, "google_api")).toBeLessThan(rowIndexOf(modal, "openai_api"))
+      } finally { dispose() }
+    })
+  })
+
+  it("returns from settings to the same account as siblings come and go", async () => {
+    await createRoot(async (dispose) => {
+      try {
+        const single = auth("Personal", "Home")
+        const grouped = { ...single, providers: single.providers.map(provider => {
+          const [account] = provider.accounts
+          return account ? { ...provider, accounts: [account, { ...account, instanceId: "two", accountCorrelationId: "Personal-two" }] } : provider
+        }) }
+        const [published, publish] = createSignal(single)
+        const { modal, modals } = createModal("default", published)
+        modal.openAuthModal()
+        await flush()
+        const selected = () => modal.authRows()[modal.authModalCursor()]
+        modal.selectProvider(rowIndexOf(modal, "opencode_go"))
+        expect(modal.authView().kind).toBe("provider-settings")
+        publish(grouped)
+        modals.input({ name: "left" })
+        expect(selected()).toMatchObject({ kind: "account", account: { instanceId: "one" } })
+        modals.input({ name: "return" })
+        publish(single)
+        modals.input({ name: "backspace" })
+        expect(selected()).toMatchObject({ kind: "provider", option: { id: "opencode_go" } })
+        modals.input({ name: "return" })
+        publish(auth("Personal"))
+        expect(modal.authView().kind).toBe("list")
+        expect(selected()?.kind).toBe("provider")
+      } finally { dispose() }
+    })
+  })
+
   it("reads and edits the New chats account after setup, not the chat account", async () => {
     await createRoot(async (dispose) => {
       const personal = auth("Personal", "Home")
@@ -156,7 +206,7 @@ describe("auth modal profile capture", () => {
       publish({ ...after, settlement: { kind: "completed", operationId: "chatgpt-operation", providerId: "chatgpt" } })
       await flush()
       expect(sent("auth.login.cancel")).toEqual([])
-      expect(showToast.mock.calls).toEqual([[{ message: "ChatGPT Subscription auth active", variant: "success" }]])
+      expect(showToast.mock.calls).toEqual([[{ message: "Connected to ChatGPT Subscription.", variant: "success" }]])
       expect(modal.authView().kind).toBe("list")
       dispose()
     })
@@ -167,6 +217,7 @@ describe("auth modal profile capture", () => {
       const openProfileSwitcher = mock(() => {})
       const { modal, modals, sent } = createModal("default", undefined, { openProfileSwitcher })
       modal.openAuthModal()
+      modals.input({ name: "up" })
       modals.input({ name: "g" })
       modals.input({ name: "right" })
       expect(openProfileSwitcher).toHaveBeenCalledTimes(1)

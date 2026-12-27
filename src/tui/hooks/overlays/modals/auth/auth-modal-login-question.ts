@@ -82,7 +82,7 @@ export function createAuthModalLoginQuestion(deps: LoginQuestionDeps) {
     if (owned.operationId === undefined || settlement?.operationId !== owned.operationId || settlement.providerId !== owned.question.providerId) return
     if (settlement.kind === "failed") finish(owned, settlement.message)
     else {
-      deps.showToast({ message: `${owned.question.providerDisplayName} auth active`, variant: "success" })
+      deps.showToast({ message: `Connected to ${owned.question.providerDisplayName}.`, variant: "success" })
       finish(owned)
     }
   }
@@ -126,7 +126,7 @@ export function createAuthModalLoginQuestion(deps: LoginQuestionDeps) {
         deps.openSignInPage(result.verificationUri)
         observe(deps.auth())
       } else if (result.kind === "completed") {
-        deps.showToast({ message: `${question.providerDisplayName} auth active`, variant: "success" })
+        deps.showToast({ message: `Connected to ${question.providerDisplayName}.`, variant: "success" })
         finish(owned)
       } else {
         finish(owned, result.kind === "failed" ? result.message : result.kind === "unsupported" ? result.detail : "This account requires a different login method.")

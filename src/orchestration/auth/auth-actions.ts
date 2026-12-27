@@ -563,6 +563,7 @@ interface ProviderAuthAccountStatus {
   readonly label?: string;
   readonly plan?: string;
   readonly expired: boolean;
+  readonly renewable?: true;
   readonly source: Extract<AuthStatusSource, "stored_key" | "oauth">;
   readonly enterpriseDomain?: string;
   readonly attention?: AuthAccountAttention;
@@ -572,6 +573,7 @@ export interface ProviderAuthStatus {
   readonly providerId: CredentialProviderId;
   readonly source: AuthStatusSource;
   readonly expired?: boolean;
+  readonly renewable?: true;
   readonly accounts: readonly ProviderAuthAccountStatus[];
   /** For a misconfigured [custom_providers] or [local_providers] entry: the loader's rejection reason. */
   readonly detail?: string;
@@ -585,13 +587,18 @@ export interface ProviderAuthStatus {
   readonly attention?: AuthProviderAttention;
 }
 
+function credentialExpiry(credential: Credential) {
+  const expired = credential.type === "oauth" && Date.now() >= credential.expires;
+  return expired && credential.refresh !== undefined ? { expired, renewable: true as const } : { expired };
+}
+
 function accountStatus(instance: CredentialInstance): ProviderAuthAccountStatus {
   const source = instance.credential.type === "oauth" ? "oauth" : "stored_key";
   return {
     instanceId: instance.id,
     identity: instance.identity,
     ...(instance.label === undefined ? {} : { label: instance.label }),
-    expired: instance.credential.type === "oauth" && Date.now() >= instance.credential.expires,
+    ...credentialExpiry(instance.credential),
     source,
     ...(instance.credential.type === "oauth" && instance.credential.enterpriseDomain !== undefined ? { enterpriseDomain: instance.credential.enterpriseDomain } : {}),
   };
@@ -613,7 +620,7 @@ function providerStatus(
     };
   }
   if (entry?.type === "api_key") { const keyHint = storedApiKeyHint(store, providerId); return { providerId, source: "stored_key", accounts: [], ...(keyHint === undefined ? {} : { keyHint }) }; }
-  if (entry?.type === "oauth") return { providerId, source: "oauth", expired: Date.now() >= entry.expires, accounts: [] };
+  if (entry?.type === "oauth") return { providerId, source: "oauth", ...credentialExpiry(entry), accounts: [] };
   if (dropped.includes(providerId)) return { providerId, source: "invalid", accounts: [] };
   return { providerId, source: "unconfigured", accounts: [] };
 }

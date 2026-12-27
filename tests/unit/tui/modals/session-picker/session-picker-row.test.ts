@@ -283,9 +283,22 @@ describe("SessionPickerRow", () => {
     expect(unreadable.fg).toEqual(theme.error)
     expect((unreadable.attributes ?? 0) & createTextAttributes({ dim: true })).toBe(0)
 
+    for (const [title, rowWidth, expected] of [
+      ["Session", 30, "ctrl+d delete Session"],
+      ["界面测试", 31, "ctrl+d delete 界面测试"],
+      ["A", 30, "Press ctrl+d again to delete A"],
+      ["界面测试", 32, "Press ctrl+d again to delete 界…"],
+    ] as const) {
+      const row = pickerRow(session({ title }))
+      expect((await plain(row, { rowWidth, confirmDeleteSessionId: row.id })).trimEnd()).toBe(expected)
+    }
+    const long = pickerRow(session({ title: "界".repeat(20) }))
+    const prompt = await plain(long, { rowWidth: 38, foregroundId: long.id, confirmDeleteSessionId: long.id })
+    expect(prompt.trim()).toBe("Press ctrl+d again to delete 界界界界…")
+    expect(await plain(long, { rowWidth: 19, confirmDeleteSessionId: long.id })).toContain("ctrl+d")
     for (const row of [corrupt, pickerRow(session({ id: "broken" }))]) {
       const confirming = await rowChunks({ ...base, row, confirmDeleteSessionId: "broken" })
-      expect(confirming.map(chunk => chunk.text).join("")).toContain("Press ctrl+d again to confirm")
+      expect(confirming.map(chunk => chunk.text).join("")).toContain(`Press ctrl+d again to delete ${row.kind === "corrupt" ? "broken" : "Session"}`)
       expect(confirming.every(chunk => chunk.fg?.equals(theme.background))).toBe(true)
     }
   })

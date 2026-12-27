@@ -45,6 +45,9 @@ describe("AuthModal list scrolling", () => {
     let viewportHeight: number | undefined
     const expectSelectionVisible = () => {
       const scroll = list()
+      const overflow = scroll.scrollHeight > scroll.viewport.height
+      expect(scroll.verticalScrollBar.visible).toBe(overflow)
+      if (!overflow) expect(scroll.viewport.width).toBe(scroll.width)
       // The footer keeps its height as its rows follow the cursor, so the
       // list viewport never moves (PI-INTERACTION-062).
       expect(scroll.viewport.height).toBe(viewportHeight ??= scroll.viewport.height)
@@ -66,6 +69,8 @@ describe("AuthModal list scrolling", () => {
     }
     try {
       await result.renderOnce()
+      expect(result.captureCharFrame()).toContain("Your providers")
+      harness.modals.input({ name: "up" })
       let maximumScroll = 0
       const selectableCount = harness.modal.authRows().filter((row) => row.kind === "profile" || row.kind === "provider" || row.kind === "account").length
       for (const direction of ["down", "up"]) {
@@ -90,8 +95,7 @@ describe("AuthModal list scrolling", () => {
             expect(harness.modal.authModalCursor()).toBe(cursor)
             expectSelectionVisible()
             const frame = result.captureCharFrame()
-            expect(frame).toContain("Web Search")
-            expect(frame).toContain("> Exa API Key")
+            expect(frame).toMatch(/> Exa API Key (· )?Search/)
             expect(frame).toContain("d disconnect")
             expect(frame).toContain("← back")
           }
@@ -99,7 +103,7 @@ describe("AuthModal list scrolling", () => {
       }
       expect(list().scrollTop).toBe(0)
       expect(maximumScroll).toBeGreaterThan(0)
-      harness.modals.input({ name: "up" })
+      harness.modal.focusProvider("exa")
       harness.modals.input({ name: "return" })
       await result.renderOnce()
       harness.modals.input({ name: "left" })
@@ -199,7 +203,7 @@ describe("AuthModal provider settings", () => {
       await result.renderOnce()
       const frame = result.captureCharFrame()
       expect(frame).toContain("Anthropic API Key")
-      expect(frame).toContain("needs attention")
+      expect(frame).toContain("Needs attention")
       expect(frame).not.toContain(" invalid")
     } finally {
       result.renderer.destroy()
@@ -225,11 +229,11 @@ describe("AuthModal provider settings", () => {
       const frame = result.captureCharFrame()
       expect(frame).toContain("Authentication › Anthropic API Key")
       expect(frame).toContain("Account")
-      expect(frame).toContain("Status   Active")
+      expect(frame).toContain("Status   Connected")
       expect(frame).toContain("API key  ••••wxyz")
       expect(frame).not.toContain("Catalog")
       expect(frame).toContain("Available models enter")
-      expect(frame).toContain("r reconnect · d disconnect · ← back")
+      expect(frame).toContain("r replace key · d disconnect · ← back")
       expect(frame).not.toContain("enter/m models")
       expect(frame).not.toContain("Paid use")
       expect(frame).not.toContain("Include and prefer free routes")
@@ -267,7 +271,7 @@ describe("AuthModal provider settings", () => {
       const frame = result.captureCharFrame()
       expect(frame).toContain("Routing")
       expect(frame).toContain("[x] Include and prefer free routes")
-      expect(frame).toContain("f free routes · r reconnect")
+      expect(frame).toContain("f free routes · r replace key")
     } finally {
       result.renderer.destroy()
     }
@@ -294,7 +298,7 @@ describe("AuthModal provider settings", () => {
       const frame = result.captureCharFrame()
       expect(frame).toContain("Status   Needs attention · reconnect to continue")
       expect(frame).toContain("Catalog  Authentication invalid · Discovery timed out")
-      expect(frame).not.toContain("Status   Active")
+      expect(frame).not.toContain("Status   Connected")
     } finally {
       result.renderer.destroy()
     }
@@ -322,8 +326,9 @@ describe("AuthModal provider settings", () => {
     }), { width: 80, height: 20 })
     try {
       await list.renderOnce()
-      expect(list.captureCharFrame()).toContain("needs attention · usage Exhausted")
-      const status = list.captureSpans().lines.flatMap((line) => line.spans).find((span) => span.text.includes("needs attention · usage Exhausted"))
+      expect(list.captureCharFrame()).toContain("Needs attention")
+      expect(list.captureCharFrame()).not.toContain("Usage exhausted")
+      const status = list.captureSpans().lines.flatMap((line) => line.spans).find((span) => span.text.includes("Needs attention"))
       expect(status?.fg.equals(resolveTheme(flywheelTheme, "dark").warning)).toBe(true)
       await settings.renderOnce()
       const settingsFrame = settings.captureCharFrame()
@@ -360,8 +365,8 @@ describe("AuthModal provider settings", () => {
     try {
       await list.renderOnce()
       const lines = list.captureCharFrame().split("\n")
-      expect(lines.find((line) => line.includes("person@example.com"))).toMatch(/└ person@example\.com · Claude Max\s+needs attention/)
-      expect(lines.find((line) => line.includes("other@example.com"))).toMatch(/└ other@example\.com · Claude Pro\s+active/)
+      expect(lines.find((line) => line.includes("person@example.com"))).toMatch(/└ person@example\.com · Claude Max\s+Needs attention/)
+      expect(lines.find((line) => line.includes("other@example.com"))).toMatch(/└ other@example\.com · Claude Pro\s+Connected/)
       await settings.renderOnce()
       const frame = settings.captureCharFrame().replace(/[│\s]+/g, " ")
       expect(frame).toContain("Status Needs attention")
@@ -416,7 +421,7 @@ describe("AuthModal attention footers", () => {
     try {
       await result.renderOnce()
       const frame = result.captureCharFrame()
-      expect(frame).toContain("enter provider settings")
+      expect(frame).toContain("enter settings  r replace key")
       expect(frame).toContain("d disconnect")
       expect(frame).not.toContain("r rename")
       expect(frame).not.toContain("a add")
@@ -473,11 +478,15 @@ describe("AuthModal subscription rows", () => {
     group: "model" as const,
   })
 
-  it.each([1, 2])("warns about exhausted usage even with a valid login (%i accounts)", async (count) => {
+  it.each([
+    [1, "exhausted", "Usage exhausted"],
+    [2, "exhausted", "Usage exhausted"],
+    [1, "warning", "Usage low"],
+  ] as const)("warns about usage with a valid login (%i accounts, %s)", async (count, providerStatus, label) => {
     const provider = option([account("one", "personal"), account("two", "work")].slice(0, count))
     const rows = buildAuthRows([provider], undefined, "New sessions", false, {
       kind: "available", profileId: "p", usageGeneration: 1, authorityIncarnation: "a", authorityRevision: 1,
-      accounts: [{ providerId: provider.id, providerDisplayName: provider.label, accountCorrelationId: "opaque-one", providerStatus: "exhausted", modes: [] }],
+      accounts: [{ providerId: provider.id, providerDisplayName: provider.label, accountCorrelationId: "opaque-one", providerStatus, modes: [] }],
     })
     const result = await testRender(() => createComponent(ThemeProvider, {
       mode: "dark",
@@ -485,7 +494,7 @@ describe("AuthModal subscription rows", () => {
     }), { width: 80, height: 20 })
     try {
       await result.renderOnce()
-      const status = result.captureSpans().lines.flatMap((line) => line.spans).find((span) => span.text.includes("active · usage Exhausted"))
+      const status = result.captureSpans().lines.flatMap((line) => line.spans).find((span) => span.text.includes(label))
       expect(status?.fg.equals(resolveTheme(flywheelTheme, "dark").warning)).toBe(true)
       expect(status?.text).not.toContain("✓")
     } finally {
@@ -561,7 +570,7 @@ describe("AuthModal subscription rows", () => {
     try {
       await result.renderOnce()
       const frame = result.captureCharFrame()
-      expect(frame).toContain("active")
+      expect(frame).toContain("Connected")
       expect(frame).not.toContain("extremely long personal account label")
     } finally {
       result.renderer.destroy()
@@ -582,6 +591,8 @@ describe("AuthModal controlled input", () => {
     }), { width: 60, height: 16 })
     try {
       await result.renderOnce()
+      expect(result.captureCharFrame()).toContain("Authentication › Anthropic")
+      expect(result.captureCharFrame()).toContain("Paste the API key:")
       const inputLine = result.captureCharFrame().split("\n").find((line) => line.includes("****"))
       expect(inputLine?.match(/│/g)?.length).toBe(4)
       expect(result.captureCharFrame().replace(/[│\s]+/g, " ")).toContain("such as $CORP_KEY, to read the key from your environment")

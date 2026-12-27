@@ -1,21 +1,22 @@
 /** @jsxImportSource @opentui/solid */
-import { expect, it } from "bun:test"
+import { expect, it, spyOn } from "bun:test"
 import { TextRenderable, type Renderable } from "@opentui/core"
 import { runtimeDispatch, runtimeQuery } from "../../../../helpers/runtime-dispatch.js"
 import { fakeLanes } from "../../../../helpers/fake-lanes.js"
 import type { UsageSessionStats } from "../../../../../src/protocol/modules/subscription-usage.js"
-const [{ testRender }, { createComponent }, { ThemeProvider }, { createStatsSurface }, { createModalStack }] = await Promise.all([
-  import("../../../../helpers/tui-render.js"), import("solid-js/web"), import("../../../../../src/tui/context/theme.js"),
+const [{ testRender }, { createComponent, createSignal }, { ThemeProvider }, { createStatsSurface }, { createModalStack }] = await Promise.all([
+  import("../../../../helpers/tui-render.js"), import("solid-js"), import("../../../../../src/tui/context/theme.js"),
   import("../../../../../src/tui/modules/subscription-usage/stats-surface.js"), import("../../../../../src/tui/components/modal-stack.js"),
 ])
 
 async function renderStats(read: () => UsageSessionStats, size: { width: number; height: number }) {
-  const query = runtimeQuery({ "usage.stats": async () => read() })
+  const [foregroundId, setForegroundId] = createSignal("session-a")
+  const query = runtimeQuery({ "usage.stats": async ({ sessionId }) => ({ ...read(), sessionId }) })
   const modal = createModalStack()
   function Surface() {
     createStatsSurface({
       modal, client: { query, dispatch: runtimeDispatch({}) }, onLane: fakeLanes().onLane,
-      foregroundId: () => "session-a", contextTokens: () => 0, auth: () => undefined, projectRoot: () => "/scratch", runtimeOpensBrowser: true, appVersion: "0.0.0-test", enabled: () => true,
+      foregroundId, contextTokens: () => 0, auth: () => undefined, projectRoot: () => "/scratch", runtimeOpensBrowser: true, appVersion: "0.0.0-test", enabled: () => true,
       read: () => undefined, clipboard: { copy: async () => "clipboard" }, navigate: { openSettings: async () => {}, openSurface: () => {}, navigateSession: () => {} }, showToast: () => {},
     })()
     const entry = modal.stack[0]
@@ -28,7 +29,7 @@ async function renderStats(read: () => UsageSessionStats, size: { width: number;
   await rendered.renderOnce()
   await Promise.resolve()
   await rendered.renderOnce()
-  return { rendered, modal }
+  return { rendered, modal, setForegroundId }
 }
 
 it("keeps long model labels, rates, missing measurements and coverage readable at 80 columns", async () => {
@@ -44,7 +45,12 @@ it("keeps long model labels, rates, missing measurements and coverage readable a
       { ...measured, model: "unmeasured-model", reasoningEffort: "medium", averageTokensPerSecond: null },
     ] },
   }
-  const { rendered, modal } = await renderStats(() => stats, { width: 80, height: 72 })
+  let failed = false
+  using start = spyOn(globalThis, "setInterval")
+  const { rendered, modal, setForegroundId } = await renderStats(() => {
+    if (failed) throw new Error("Statistics unavailable")
+    return stats
+  }, { width: 80, height: 72 })
   try {
     const frame = rendered.captureCharFrame()
     const lines = frame.split("\n")
@@ -54,24 +60,36 @@ it("keeps long model labels, rates, missing measurements and coverage readable a
     const unmeasuredLine = lines.findIndex((line) => line.includes("unmeasured-model · medium"))
     expect(unmeasuredLine).toBeGreaterThanOrEqual(0)
     expect(lines[unmeasuredLine + 1]).toContain("Not measured")
-    expect(frame).toContain("This session, including descendant work")
+    expect(frame).toContain("This session with its subagents and workflows")
     const readable = lines.map((line) => line.replace(/[│┃]/g, "").trim()).join(" ")
-    expect(readable).toContain("2 measured requests · 1 known unmeasured requests · 1 excluded")
-    expect(readable).toContain("output blocks")
-    expect(readable).toContain("Historical request coverage can be unknown.")
-    expect(readable).toContain("O200kBase local comparison tokens.")
+    expect(readable).toContain("2 measured requests · 1 unmeasured request · 1 excluded output block")
+    expect(readable).toContain("Older requests may have no measurements.")
+    expect(readable).toContain("O200kBase comparison tokens")
     // Totals: coverage beside the measured count, and unreported cache reads never read as zero.
     expect(readable).toContain("3 measured requests (1 partial) · 2 unmeasured")
-    expect(readable).toContain("Reported cache hit rate  Unavailable (not reported for every request)")
-    expect(readable).toContain("Cached Unavailable · Uncached Unavailable")
-    expect(readable).toContain("Not billed provider tokens.")
-    const own = lines.findIndex((line) => line.includes("Sent by Flywheel"))
-    expect(lines.slice(own, own + 6).map((line) => line.replace(/[│┃]/g, "").trim())).toEqual([
-      "Sent by Flywheel",
-      "Titles", "1 request · $0.25 billed · $0.00 subscription-equivalent value",
-      "Learning reviews", "3 requests · $0.25 billed · $0.00 subscription-equivalent value",
-      "Requests that Flywheel sent by itself. The totals include them.",
-    ])
+    expect(readable).toContain("cache use unavailable")
+    expect(readable).not.toContain("Cache writes")
+    expect(readable).toContain("not billed tokens.")
+    expect(frame).toContain("Money spent")
+    expect(frame).toContain("Subscription value")
+    expect(frame).toContain("Sent by Flywheel, included above")
+    expect(frame).toContain("Titles, 1 request · $0.25")
+    expect(frame).not.toContain("Refresh")
+    expect(frame).not.toContain("As of")
+    const refresh = start.mock.calls.find(call => call[1] === 2_000)?.[0]
+    if (typeof refresh !== "function") throw new TypeError("Missing two-second Stats timer")
+    failed = true
+    refresh()
+    await Promise.resolve(); await rendered.renderOnce()
+    const heldReading = rendered.captureCharFrame()
+    expect(heldReading).toContain("Statistics unavailable")
+    expect(heldReading).toContain(new Date(stats.asOf).toLocaleTimeString())
+    expect(heldReading).toContain("Retry")
+    expect(heldReading).toContain("20.0 avg tok/s")
+    failed = false
+    modal.stack[0]?.onKey?.({ name: "r" })
+    await Promise.resolve(); await rendered.renderOnce()
+    expect(rendered.captureCharFrame()).not.toContain("Retry")
     modal.stack[0]?.onKey?.({ name: "m" })
     modal.stack[0]?.onKey?.({ name: "t" })
     await rendered.renderOnce()
@@ -91,22 +109,38 @@ it("keeps long model labels, rates, missing measurements and coverage readable a
     await rendered.renderOnce()
     expect(rendered.captureCharFrame()).not.toContain("Sent by Flywheel")
     expect(rendered.captureCharFrame()).toContain("30.0 avg tok/s")
+    rendered.resize(44, 40)
+    await rendered.renderOnce()
+    const narrow = rendered.captureCharFrame().split("\n")
+    for (const label of ["Total", "This session", "Subagents and workflows"]) {
+      const index = narrow.findIndex(line => line.includes(label) && !line.includes("with its"))
+      const column = narrow[index]!.indexOf(label)
+      expect(narrow[index + 1]!.indexOf("Money spent")).toBe(column + 2)
+      expect(narrow[index + 2]!.indexOf("Subscription value")).toBe(column + 2)
+    }
+    failed = true
+    setForegroundId("session-b")
+    await Promise.resolve(); await rendered.renderOnce()
+    expect(rendered.captureCharFrame()).not.toContain("30.0 avg tok/s")
+    expect(rendered.captureCharFrame()).not.toContain("Last reading")
   } finally {
     modal.clear()
     rendered.renderer.destroy()
   }
 })
 
-it.each([[40, 24], [80, 24]])("keeps every key whole and the frame on a %sx%s screen (PI-INTERACTION-192)", async (width, height) => {
+it.each([[40, 24], [44, 24], [60, 24], [80, 24]])("keeps every key whole and the frame on a %sx%s screen (PI-INTERACTION-192)", async (width, height) => {
   const summary = { attempts: 1, unmeasuredAttempts: 0, partialAttempts: 0, cacheComplete: true, tokens: { input: 100, output: 50, cacheRead: 0, cacheWrite: 0, reasoning: 0, total: 150 }, estimatedBilledUsd: 0.25, includedValueUsd: 0, priceUnavailable: false }
   const stats: UsageSessionStats = {
-    sessionId: "session-a", asOf: 1, partial: false, descendantCount: 0, direct: summary, descendants: summary, totals: summary, models: [{ ...summary, model: "model" }], tools: [], ownRequests: [],
+    sessionId: "session-a", asOf: 1, partial: false, agent: true, descendantCount: 0, direct: summary, descendants: { ...summary, attempts: 0, estimatedBilledUsd: 0 }, totals: summary, models: [{ ...summary, model: "model" }], tools: [], ownRequests: [],
     generation: { basis: "O200kBase", totals: { outputTokens: 0, durationMs: 0, measuredRequests: 0, unmeasuredRequests: 0, measuredBlocks: 0, excludedBlocks: 0, averageTokensPerSecond: null }, coverageComplete: true, models: [] },
   }
   const { rendered, modal } = await renderStats(() => stats, { width, height })
   try {
     const frame = rendered.captureCharFrame()
-    for (const shown of ["↑/↓ scroll", "PgUp/PgDn page", "esc close", "Overall usage", "╰"]) expect(frame).toContain(shown)
+    expect(frame).toContain("This agent with its subagents")
+    expect(frame).not.toContain("Subagents and workflows")
+    for (const shown of ["↑/↓ scroll", "PgUp/PgDn page", "esc close", "All usage", "╰"]) expect(frame).toContain(shown)
   } finally {
     modal.clear()
     rendered.renderer.destroy()

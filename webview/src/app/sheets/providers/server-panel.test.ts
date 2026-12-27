@@ -5,7 +5,7 @@ import { mountProviderBrowserLogin } from "./providers-sheet-loader-fixture.js"
 const OLLAMA_ROW = { providerId: "ollama", kind: "singleton", source: "keyless", expired: false, modelCapable: true, loginMethod: "none", statusRank: 50, group: "model", displayName: "ollama", accounts: [], server: { id: "ollama", section: "local_providers", api: "chat-completions", removable: true } } as const
 const REJECTED_BOX_ROW = { providerId: "rejected-local:box", kind: "singleton", source: "misconfigured", expired: false, modelCapable: false, loginMethod: "none", statusRank: 50, group: "model", displayName: "[local_providers.box] (rejected)", accounts: [], detail: "base_url must be an http(s) URL.", server: { id: "box", section: "local_providers", removable: true } } as const
 
-const ADD_SERVER = "Add serverOllama, LM Studio, llama.cpp, vLLM, or another OpenAI-compatible server, with or without an API key"
+const ADD_SERVER = "Add server"
 const CORP_ROW = { providerId: "corp", kind: "singleton", source: "stored_key", expired: false, modelCapable: true, loginMethod: "api-key", statusRank: 50, group: "model", displayName: "corp", accounts: [], server: { id: "corp", section: "custom_providers", api: "responses", removable: false } } as const
 
 test("Add server prefills the suggested address, adds it, and shows its models until Done", async () => {
@@ -168,7 +168,12 @@ test("a server's card offers Disconnect while the profile holds its key, then Re
   try {
     await mounted.ready()
     assert.match(mounted.text(), /Connected · Responses API/)
-    assert.deepEqual(mounted.cards().find((card) => card.text.startsWith("corp"))?.buttons, ["Disconnect", "Connect", "Available models"])
+    const header = mounted.elements().find(node => node.tag === "button" && node.textContent.startsWith("corp"))
+    assert.ok(header)
+    assert.equal(header.properties["aria-expanded"], false)
+    mounted.clickButton(header.textContent)
+    assert.equal(header.properties["aria-expanded"], true)
+    assert.deepEqual(mounted.cards().find((card) => card.text.startsWith("corp"))?.buttons, [header.textContent, "Available models", "Replace key", "Disconnect"])
     const button = mounted.elements().find((node) => node.tag === "button" && node.textContent === "Disconnect")
     mounted.clickButton("Disconnect")
     await mounted.ready()
@@ -176,7 +181,7 @@ test("a server's card offers Disconnect while the profile holds its key, then Re
     assert.deepEqual(mounted.mutations().at(-1), { type: "auth.account.disconnect", providerId: "corp", profileId: "personal" })
 
     mounted.publishProviders([{ ...CORP_ROW, source: "unconfigured", server: { ...CORP_ROW.server, removable: true } }])
-    assert.deepEqual(mounted.cards().find((card) => card.text.startsWith("corp"))?.buttons, ["Remove", "Connect"])
+    assert.deepEqual(mounted.cards().find((card) => card.text.startsWith("corp"))?.buttons, [header.textContent, "Connect", "Remove"])
     assert.equal(mounted.elements().find((node) => node.tag === "button" && node.textContent === "Remove"), button)
     mounted.clickButton("Remove")
     await mounted.ready()

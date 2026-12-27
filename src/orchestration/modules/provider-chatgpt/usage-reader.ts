@@ -1,7 +1,7 @@
 import { Redacted } from "effect";
 import type { StoredTokens } from "../../../infra/providers/auth/openai/openai-auth-types.js";
 import type { UnknownRecord } from "../../../infra/guards/record.js";
-import { boundedProviderText, readBoundedSubscriptionUsageJson, unsupportedSubscriptionUsageOutcome, type SubscriptionUsageMetric, type SubscriptionUsageReader, type SubscriptionUsageReaderContext, type SubscriptionUsageResetConsumer, type SubscriptionUsageResetCredits, type SubscriptionUsageJson, type SubscriptionUsageSpendSource } from "../../../infra/providers/llm/usage/subscription-usage.js";
+import { boundedProviderText, usageLimitLabel, readBoundedSubscriptionUsageJson, unsupportedSubscriptionUsageOutcome, type SubscriptionUsageMetric, type SubscriptionUsageReader, type SubscriptionUsageReaderContext, type SubscriptionUsageResetConsumer, type SubscriptionUsageResetCredits, type SubscriptionUsageJson, type SubscriptionUsageSpendSource } from "../../../infra/providers/llm/usage/subscription-usage.js";
 import { malformed, oauthTokens, percent, prepaidBalance, readerIdentity, requiredNumber, requiredRecord, requiredString, usageJson, usageReport, usageRequest, type FetchLike } from "../../../infra/providers/llm/usage/subscription-usage-reader.js";
 import { ensureFreshChatGPTTokens } from "../../agent-runtime/llm/adapters/openai/openai-chatgpt.js";
 import { ChatGPTTokenRefreshError } from "../../../infra/providers/llm/access/openai-oauth.js";
@@ -27,18 +27,20 @@ export function isModelWindowMetric(metricKey: string): boolean {
   return MODEL_WINDOW_FEATURE_TOKEN.test(metricKey);
 }
 
-function chatGptWindow(raw: unknown, metricKey: string, label: string, scope: SubscriptionUsageMetric["scope"], rank: number): SubscriptionUsageMetric | undefined {
+function chatGptWindow(raw: unknown, metricKey: string, feature: string | undefined, scope: SubscriptionUsageMetric["scope"], rank: number): SubscriptionUsageMetric | undefined {
   if (raw === null || raw === undefined) return undefined;
-  const window = requiredRecord(raw, "ChatGPT", label);
+  const window = requiredRecord(raw, "ChatGPT", metricKey);
   const usedFraction = percent(window, "used_percent", "ChatGPT");
   const resetAt = requiredNumber(window, "reset_at", "ChatGPT");
   requiredNumber(window, "reset_after_seconds", "ChatGPT");
   const durationSeconds = requiredNumber(window, "limit_window_seconds", "ChatGPT");
-  if (!Number.isSafeInteger(resetAt) || !Number.isSafeInteger(durationSeconds) || durationSeconds <= 0) throw malformed("ChatGPT", `${label} timing is invalid`);
+  if (!Number.isSafeInteger(resetAt) || !Number.isSafeInteger(durationSeconds) || durationSeconds <= 0) throw malformed("ChatGPT", `${metricKey} timing is invalid`);
   const endMs = resetAt * 1_000;
   const durationMs = durationSeconds * 1_000;
   const startMs = endMs - durationMs;
-  if (!Number.isSafeInteger(endMs) || !Number.isSafeInteger(durationMs) || !Number.isSafeInteger(startMs) || startMs < 0) throw malformed("ChatGPT", `${label} timing is invalid`);
+  if (!Number.isSafeInteger(endMs) || !Number.isSafeInteger(durationMs) || !Number.isSafeInteger(startMs) || startMs < 0) throw malformed("ChatGPT", `${metricKey} timing is invalid`);
+  const limit = usageLimitLabel(durationSeconds);
+  const label = feature === undefined ? limit : `${feature} · ${limit}`;
   return { metricKey, label, scope, rank, usedFraction, timing: { kind: "exact", startMs, endMs } };
 }
 
@@ -93,8 +95,8 @@ function chatGptMetrics(raw: SubscriptionUsageJson) {
   const rateLimit = payload.rate_limit === undefined || payload.rate_limit === null ? undefined : requiredRecord(payload.rate_limit, "ChatGPT", "rate_limit");
   const accountScope = { kind: "account" } as const;
   const metrics = rateLimit === undefined ? [] : [
-    chatGptWindow(rateLimit.primary_window, "primary_window", "Primary window", accountScope, 0),
-    chatGptWindow(rateLimit.secondary_window, "secondary_window", "Secondary window", accountScope, 1),
+    chatGptWindow(rateLimit.primary_window, "primary_window", undefined, accountScope, 0),
+    chatGptWindow(rateLimit.secondary_window, "secondary_window", undefined, accountScope, 1),
   ].filter((metric): metric is SubscriptionUsageMetric => metric !== undefined);
   const additional = payload.additional_rate_limits;
   if (additional !== undefined && additional !== null) {
@@ -105,8 +107,8 @@ function chatGptMetrics(raw: SubscriptionUsageJson) {
       const feature = requiredString(item, "metered_feature", "ChatGPT");
       const limit = requiredRecord(item.rate_limit, "ChatGPT", `additional_rate_limits.${feature}`);
       const scope = { kind: "feature", featureKey: feature } as const;
-      const primary = chatGptWindow(limit.primary_window, `${feature}:primary_window`, `${label} primary window`, scope, 100 + index * 2);
-      const secondary = chatGptWindow(limit.secondary_window, `${feature}:secondary_window`, `${label} secondary window`, scope, 101 + index * 2);
+      const primary = chatGptWindow(limit.primary_window, `${feature}:primary_window`, label, scope, 100 + index * 2);
+      const secondary = chatGptWindow(limit.secondary_window, `${feature}:secondary_window`, label, scope, 101 + index * 2);
       if (primary) metrics.push(primary);
       if (secondary) metrics.push(secondary);
     }

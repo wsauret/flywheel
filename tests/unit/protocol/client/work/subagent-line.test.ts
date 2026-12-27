@@ -31,7 +31,7 @@ describe("subagent agent line", () => {
   })
 
   it.each([
-    ["person", "Interrupted by you"], ["agent", "Interrupted by the parent"], ["runtime", "Interrupted by the runtime"],
+    ["person", "Interrupted by you"], ["agent", "Interrupted by the parent"], ["runtime", "Interrupted by Flywheel"],
   ] as const)("names the %s who interrupted the child", (pausedBy, text) => {
     expect(subagentLine({ ...base, status: "paused", pausedBy }, undefined, 8000)).toMatchObject({
       state: "parked", glyph: "‖", tone: "warning", detail: { kind: "state", text }, time: "2s",

@@ -7,6 +7,10 @@ describe("runtime notice copy", () => {
   // The connection keeps reattaching while the fault shows, so the notice
   // says so first and names the reset only for a notice that stays.
   test("a lost runtime says that Flywheel keeps trying, then names the remedy for its lane", () => {
+    expect(runtimeFaultCopy({ kind: "faulted", since: 1 })).toMatchObject({
+      title: "Flywheel stopped answering.",
+      remedy: "Flywheel is reconnecting. If this message stays, run `flywheel kill` in a terminal, then open the project again.",
+    })
     expect(runtimeFaultCopy({ kind: "faulted", since: 1, cause: "Module services failed to settle" }, "installed")).toMatchObject({
       tone: "fault",
       title: "Flywheel's background service failed: Module services failed to settle",

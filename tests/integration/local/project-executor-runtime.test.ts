@@ -613,7 +613,7 @@ test(process.platform === "win32" ? "a message sent after a forced Windows exit 
         if (window.range.kind !== "ok") throw new Error("recovered transcript was unavailable")
         const messages = window.range.blocks.flatMap((block) => block.kind === "system" ? [block.message] : [])
         expect(messages).toContain("Interrupted by an unexpected exit")
-        expect(messages).not.toContain("Interrupted by the runtime")
+        expect(messages).not.toContain("Interrupted by Flywheel")
       }, { listen: executorPid.listen, providerPort: provider.port })
     } finally {
       provider.stop()

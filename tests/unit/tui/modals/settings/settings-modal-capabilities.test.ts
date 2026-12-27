@@ -37,7 +37,7 @@ describe("Settings capability rows", () => {
       await flush()
       expect(modal.settingsView()).not.toMatchObject({ kind: "confirmation" })
       expect(runtime.capabilities.setModule).toHaveBeenLastCalledWith(id, false, true)
-      expect(valueOf(modal, id)).toBe("On - not configured")
+      expect(valueOf(modal, id)).toBe("On - Not connected")
       activate(modal, id)
       await flush()
       expect(runtime.capabilities.setModule).toHaveBeenLastCalledWith(id, true, false)
@@ -201,7 +201,7 @@ describe("Settings capability rows", () => {
       await flush()
 
       for (const feature of BINARY_MODULE_IDS) {
-        expect(["YES", "On", "On - active", "On - not configured"]).toContain(valueOf(modal, feature))
+        expect(["YES", "On", "On - Connected", "On - Not connected"]).toContain(valueOf(modal, feature))
         const row = rowOf(modal, feature)
         const unavailable = (row.unavailableReason?.() ?? row.lockedReason?.()) !== undefined
         activate(modal, feature)
@@ -284,7 +284,7 @@ describe("Settings capability rows", () => {
       expect(runtime.capabilities.setModules).toHaveBeenLastCalledWith("full", { moduleIds: ["skills"], requireWorkflowConfirmation: true, descriptorIdentity: moduleDescriptorIdentity(["skills"], true) })
       expect(valueOf(modal, PRESET_ROW_ID)).toBe("Full")
       for (const id of BINARY_MODULE_IDS) {
-        if (DEFAULT_MODULE_IDS.includes(id)) expect(["YES", "On", "On - active", "On - not configured"]).toContain(valueOf(modal, id))
+        if (DEFAULT_MODULE_IDS.includes(id)) expect(["YES", "On", "On - Connected", "On - Not connected"]).toContain(valueOf(modal, id))
         else expect(valueOf(modal, id)).toBe("Off")
       }
 

@@ -2,7 +2,7 @@ import { createEffect, createMemo, createResource, createSignal, on, onCleanup, 
 import { Key } from "@solid-primitives/keyed"
 
 import type { EffortOptionRow, ModelOptionRow, RuntimeSaveModelEffortMutation } from "../../../../../src/protocol/auth/model-assignment-protocol-types.js"
-import { chatScopeChoices, modelScopeRestriction } from "../../../../../src/protocol/client/format.js"
+import { chatScopeChoices, modelProfileMark, modelScopeNote, modelScopeRestriction } from "../../../../../src/protocol/client/format.js"
 import { summaryOf } from "../../../client/session/view-state.js"
 import { actionKey } from "../../../client/action-key.js"
 import { isProfileModelRole } from "../../../../../src/protocol/auth/brief-role-id.js"
@@ -10,8 +10,7 @@ import { describeFailure } from "../../../client/format/failure-message.js"
 import { roleGroups, type ModelScope, type SeatGroup, type SeatRow } from "./model-roles.js"
 import { useClient } from "../../client-context.js"
 import { createModelCatalog } from "./model-catalog.js"
-import { ModelOptionDetail } from "./model-option-detail.js"
-import { EffortOptionList, effortWithoutPage, offersEffortPage } from "./model-option-list.js"
+import { EffortOptionList, ModelOptionList, effortWithoutPage, offersEffortPage } from "./model-option-list.js"
 import { SettingRow, SheetSegment } from "../controls.js"
 import { Sheet, SheetEmpty, SheetLoading, SheetRow } from "../sheet.js"
 import { KERNEL_COMMAND_NAMES } from "../../../../../src/protocol/commands/command-names.js"
@@ -55,7 +54,8 @@ export function ModelsSheet() {
     if (profileId) client.openSheet("provider-models", { kind: "provider-models", scope, profileId })
   }
   const profileRole = (seat: SeatRow) => isProfileModelRole(seat.roleId) && !(scopeOwner().scope.kind === "session" && sessionKind() === "workflow-agent")
-  const target = (seat?: SeatRow) => `${seat && profileRole(seat) ? "Auth profile" : selected().label} · ${profile()?.displayName ?? "Reading profile…"}`
+  const target = (seat?: SeatRow) => seat && profileRole(seat) ? "This profile" : selected().label
+  const appliesTo = (seat: SeatRow) => modelScopeNote(profileRole(seat) ? "profile" : selected().scope.kind, profile())
   const [page, setPage] = createSignal<Page>({ kind: "roles" })
   const seeded = () => scopeOwner().profileId !== undefined
   const [generation, setGeneration] = createSignal(0)
@@ -232,13 +232,6 @@ export function ModelsSheet() {
   const optionsPage = () => { const current = page(); return current.kind === "options" ? current : undefined }
   const effortPage = () => { const current = page(); return current.kind === "effort" ? current : undefined }
 
-  const describeOption = (option: Accessor<ModelOptionRow>) => (
-    <ModelOptionDetail
-      providers={option().providers}
-      parts={[option().tier, option().roleDefault === true ? "default" : undefined, option().inherit === true ? "inherit" : undefined, option().selectable ? undefined : option().reason ?? "unavailable"]}
-    />
-  )
-
   const title = () => {
     const current = page()
     switch (current.kind) {
@@ -266,14 +259,14 @@ export function ModelsSheet() {
     <Key each={groups()} by={(group) => group.title}>
       {(group) => (
         <>
-          <div class="sheet-section">{group().title}</div>
+          <Show when={group().title !== "Core"}><div class="sheet-section">{group().title}</div></Show>
           <Key each={group().rows} by={(row) => row.roleId}>
             {(row) => {
               const restricted = () => profileRole(row()) && selected().scope.kind === "defaults-and-session"
               return (
                 <SheetRow
                   label={row().label}
-                  mark={profileRole(row()) ? profile()?.displayName : undefined}
+                  mark={row().mark}
                   detail={restricted() ? "Choose New sessions to edit this profile default." : row().detail}
                   value={row().value}
                   disabled={restricted()}
@@ -289,11 +282,11 @@ export function ModelsSheet() {
   )
 
   return (
-    <Sheet title={title()} place={place()} onClose={client.closeSheet} onBack={page().kind === "roles" ? undefined : back}>
+    <Sheet title={title()} mark={page().kind === "roles" ? modelProfileMark(profile()) : undefined} place={place()} onClose={client.closeSheet} onBack={page().kind === "roles" ? undefined : back}>
       <Show when={page().kind === "roles"}>
-        <SheetRow label={KERNEL_COMMAND_NAMES.available} mark={profile()?.displayName} disabled={!profile()} onClick={openAvailable} />
+        <SheetRow label={KERNEL_COMMAND_NAMES.available} disabled={!profile()} onClick={openAvailable} />
         <Show when={sessionId() !== undefined} fallback={<div class="sheet-section">{target()}</div>}>
-          <SettingRow label="Apply to" mark={profile()?.displayName} detail={bothRestriction()}>
+          <SettingRow label="Apply to" detail={bothRestriction()}>
             <SheetSegment
               label="Apply to"
               options={choices().map(({ scope, label }) => ({ value: scope.kind, label }))}
@@ -308,7 +301,7 @@ export function ModelsSheet() {
           <Show when={page().kind === "roles" ? visibleTable() : undefined}>
             {(current) => (
               <>
-                {seatGroups(() => current().groups)}
+                <div class="model-roles">{seatGroups(() => current().groups)}</div>
                 <div class="sheet-section">Reset</div>
                 <SheetRow label="Reset every role to its default…" mark={target()} tone="warn" working={client.actions.working(scopedKey("model-reset"))} onClick={resetAll} />
               </>
@@ -317,30 +310,20 @@ export function ModelsSheet() {
           <Show when={optionsPage()}>
             {(current) => (
               <>
-              <div class="sheet-section">{target(current().seat)}</div>
-              <Show when={current().seat.savedModel}>{(saved) => <div class="sheet-section">Saved: {saved()}</div>}</Show>
-              <Key each={current().options} by={(option) => option.model}>
-                {(option) => {
-                  const detail = describeOption(option)
-                  return (
-                    <SheetRow
-                      label={<>{option().current === true ? "✓ " : ""}{option().label}</>}
-                      detail={detail}
-                      tone={option().selectable ? undefined : "warn"}
-                      working={client.actions.working(optionKey(current().seat, option()))}
-                      disabled={!option().selectable}
-                      onClick={() => choose(current(), current().seat, option())}
-                    />
-                  )
-                }}
-              </Key>
+                <Show when={current().seat.savedModel}>{(saved) => <div class="sheet-section">Saved: {saved()}</div>}</Show>
+                <ModelOptionList
+                  options={current().options}
+                  scope={appliesTo(current().seat)}
+                  working={(option) => client.actions.working(optionKey(current().seat, option))}
+                  onChoose={(option) => choose(current(), current().seat, option)}
+                />
               </>
             )}
           </Show>
           <Show when={effortPage()}>
             {(current) => (
               <>
-                <div class="sheet-section">{target(current().seat)}</div>
+                <div class="sheet-section">{appliesTo(current().seat)}</div>
                 <EffortOptionList
                   option={current().option}
                   efforts={current().efforts}

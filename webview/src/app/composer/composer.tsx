@@ -225,7 +225,7 @@ export function Composer(props: {
     const known = command && builtIn(command.name)
     return known !== undefined && commandHeld(known.opens)
   })
-  const heldReason = () => attachments.preparing() ? "Wait for the files to load, then send again." : "Waiting for the runtime and a connected provider. Your draft is kept."
+  const heldReason = () => attachments.preparing() ? "Wait for the files to load, then send again." : "Waiting for Flywheel and a connected provider. Your draft is kept."
 
   /** Attachments make the draft a message. A known catalog token followed by
    *  whitespace starts command arguments. Other single-line slash text stays
@@ -688,7 +688,7 @@ export function Composer(props: {
                 <button data-input-focus={focusKey("stop")} class="composer-stop" title="Cancel this run for good. It cannot resume." aria-label="Cancel" aria-busy={working("stop")} onClick={() => {
                   const sessionId = state().sessionId
                   if (sessionId === undefined) return
-                  void client.confirm(childCancelRequest(selectedRow()?.title || "this run")).then((confirmed) => { if (confirmed) client.actions.stop(sessionId) })
+                  void client.confirm(childCancelRequest(selectedRow()?.title || "this run", { kind: "subagent", interruptible: controls().interrupt })).then((confirmed) => { if (confirmed) client.actions.stop(sessionId) })
                 }}>
                   <Icon path={ICONS.stop} size={16} />
                 </button>

@@ -1,3 +1,4 @@
+import { modelAssignmentMark } from "../../../../../src/protocol/client/format.js"
 import { modelSeatPace } from "../../../../../src/protocol/auth/role-protocol-types.js"
 import type { ModelAssignmentExpected, ModelAssignmentRow } from "../../../../../src/protocol/auth/model-assignment-protocol-types.js"
 
@@ -26,6 +27,7 @@ export interface SeatRow {
   readonly detail?: string
   /** The model, effort, and speed in force, or "not assigned". */
   readonly value: string
+  readonly mark?: string | undefined
   readonly savedModel?: string
   /** The role's profile entry as the runtime read it, which a write of the
    *  seat expects. A seat that the runtime sent no row for has none. */
@@ -46,17 +48,6 @@ function groupLabel(group: string): string {
   }
 }
 
-/** `model · effort`, without the effort for a model that takes none, with `fast` while the seat runs fast (PI-MODEL-106), and
- *  with the inheritance glyph only when the seat matches what it inherits
- *  (PI-MODEL-008). */
-function modelAssignmentDescription(row: Pick<ModelAssignmentRow, "model" | "effort" | "runsFast" | "matchesInheritedPair">): string {
-  return `${[row.model, modelSeatPace(row)].filter(Boolean).join(" · ")}${row.matchesInheritedPair ? " ↳" : ""}`
-}
-
-function describeSeat(assigned: ModelAssignmentRow | undefined): string {
-  return assigned === undefined ? "not assigned" : modelAssignmentDescription(assigned)
-}
-
 /** The roles in the runtime's order, grouped under the runtime's group names. */
 export function roleGroups(roles: readonly RoleDescriptor[], assignments: readonly ModelAssignmentRow[]): readonly SeatGroup[] {
   const groups: SeatGroup[] = []
@@ -66,7 +57,9 @@ export function roleGroups(roles: readonly RoleDescriptor[], assignments: readon
     const row: SeatRow = {
       roleId: role.id, label: role.label,
       detail: [role.description, assigned?.savedModel ? `Saved: ${assigned.savedModel}` : undefined].filter(Boolean).join(" · "),
-      value: describeSeat(assigned), savedModel: assigned?.savedModel,
+      value: assigned ? [assigned.model, modelSeatPace(assigned)].filter(Boolean).join(" · ") : "not assigned",
+      mark: assigned && modelAssignmentMark(assigned),
+      savedModel: assigned?.savedModel,
       configured: assigned?.configured,
     }
     const last = groups[groups.length - 1]

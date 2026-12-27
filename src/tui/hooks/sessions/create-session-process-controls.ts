@@ -1,3 +1,4 @@
+import type { ChildCancelOptions } from "../../../protocol/client/work/session-controls.js"
 import { errorMessage } from "../../../infra/diagnostics/error-message.js"
 import type { RuntimeClient } from "../../../protocol/runtime/app-service-types.js"
 import { toolProcess } from "../../../protocol/client/chat/transcript/transcript-model.js"
@@ -9,7 +10,7 @@ interface SessionProcessControlDeps {
   readonly signals: Pick<ShellSignals, "statusView">
   readonly showToast: ShellServices["showToast"]
   /** Asks the person to confirm the Cancel of the child that `name` names. */
-  readonly confirmCancel: (name: string) => Promise<boolean>
+  readonly confirmCancel: (name: string, options?: ChildCancelOptions) => Promise<boolean>
 }
 
 /** The process controls of one session's transcript rows. The controls hold
@@ -31,8 +32,8 @@ export function createSessionProcessControls(deps: SessionProcessControlDeps): (
       // A child's Cancel ends the parent's tool call it answers: the parent is
       // this transcript's session, and the call is the card's. A Cancel is
       // final, so it waits for the person's confirmation.
-      onStopChild: (toolUseId, name) => {
-        void deps.confirmCancel(name)
+      onStopChild: (toolUseId, name, options) => {
+        void deps.confirmCancel(name, options)
           .then((confirmed) => confirmed ? terminateBackgroundWork(deps, sessionId, toolUseId) : undefined)
           .catch((cause: unknown) => deps.showToast({ message: errorMessage(cause), variant: "error" }))
       },

@@ -1,6 +1,6 @@
 /** @jsxImportSource @opentui/solid */
 import { describe, expect, it, mock } from "bun:test"
-import { Renderable, ScrollBoxRenderable } from "@opentui/core"
+import { Renderable, ScrollBoxRenderable, TextAttributes } from "@opentui/core"
 import flywheelTheme from "../../../../../src/protocol/settings/themes/flywheel.json" with { type: "json" }
 import { resolveTheme } from "../../../../../src/tui/context/theme/resolve.js"
 const [{ testRender }, { createComponent }, { createStore }, { ThemeProvider }, { UsageModal }, { createModalScrollController }, fixtures] = await Promise.all([import("../../../../helpers/tui-render.js"), import("solid-js/web"), import("solid-js/store"), import("../../../../../src/tui/context/theme.js"), import("../../../../../src/tui/modules/subscription-usage/modal.js"), import("../../../../../src/tui/components/modal/scroll/modal-scroll-controller.js"), import("../../usage-fixtures.js")])
@@ -35,7 +35,7 @@ describe("Usage account browser", () => {
   it("colors only the full window, and keeps a stale rail reading a warning", async () => {
     const source = fixtures.usageAccounts.sources[0]
     if (source?.kind !== "subscription" || source.observation.state !== "supported") throw new Error("Expected a supported subscription")
-    const observation = { ...source.observation, metrics: [fixtures.usageMetric("primary_window", "Primary Window", 1)] }
+    const observation = { ...source.observation, metrics: [fixtures.usageMetric("primary_window", "5-hour limit", 1)] }
     const accounts = { ...fixtures.usageAccounts, sources: [{ ...source, observation }] }
     const { result, setProps } = await renderUsage({ accounts })
     const theme = resolveTheme(flywheelTheme, "dark")
@@ -45,13 +45,13 @@ describe("Usage account browser", () => {
       setProps("accounts", { ...accounts, sources: [{
         ...source,
         observation: { ...observation, providerStatus: "exhausted", metrics: [
-          fixtures.usageMetric("primary_window", "Primary Window", 0.21),
-          fixtures.usageMetric("secondary_window", "Secondary Window", 1, 1),
+          fixtures.usageMetric("primary_window", "5-hour limit", 0.21),
+          fixtures.usageMetric("secondary_window", "Weekly limit", 1, 1),
         ] },
       }] })
       await result.renderOnce()
       expect(span("21% used")?.fg.equals(theme.textMuted)).toBe(true)
-      expect(span("Secondary Window  100% used")?.fg.equals(theme.error)).toBe(true)
+      expect(span("Weekly limit  100% used")?.fg.equals(theme.error)).toBe(true)
       setProps("accounts", { ...accounts, sources: [{ ...source, observation: { ...observation, providerStatus: "exhausted", state: "stale", message: "Provider data is stale" } }] })
       await result.renderOnce()
       expect(span("100% used")?.fg.equals(theme.warning)).toBe(true)
@@ -83,41 +83,102 @@ describe("Usage account browser", () => {
       const tabsLine = rendered.split("\n").find((line) => line.includes("[Accounts]  Spend  History"))!
       expect(tabsLine.lastIndexOf("│") - tabsLine.indexOf("│") + 1).toBe(98)
       expect(rendered).toContain("ChatGPT Work  work@example.com")
-      expect(rendered).toContain("Provider allowance")
-      expect(rendered.indexOf("Provider allowance")).toBeLessThan(rendered.indexOf("Banked reset"))
+      expect(rendered).not.toContain("Provider allowance")
+      expect(rendered.indexOf("5-hour limit")).toBeLessThan(rendered.indexOf("Banked reset"))
       expect(rendered.indexOf("Banked reset")).toBeLessThan(rendered.indexOf("This month"))
-      expect(rendered).toContain("Estimated billed $0.00")
-      expect(rendered).toContain("Included $42.00")
+      const month = result.captureSpans().lines.find(line => line.spans.some(span => span.text.includes("This month")))
+      expect((month?.spans.find(span => span.text.includes("This month"))?.attributes ?? 0) & TextAttributes.BOLD).toBe(TextAttributes.BOLD)
+      const dates = month?.spans.find(span => span.text.includes("counted since"))
+      expect((dates?.attributes ?? 0) & TextAttributes.BOLD).toBe(0)
+      expect(dates?.fg.equals(resolveTheme(flywheelTheme, "dark").textMuted)).toBe(true)
+      expect(rendered).toMatch(/Money spent +\$0\.00/)
+      expect(rendered).toMatch(/Subscription value +~\$42\.00/)
       expect(rendered).toContain("Apply reset")
       currentScroll.pageBy(1)
       await result.renderOnce()
       const scrolled = result.captureCharFrame()
-      expect(scrolled).toContain("Current usage windows")
-      expect(scrolled).toContain("Included $21.00")
+      expect(scrolled).not.toContain("Current usage windows")
+      expect(rendered).toContain("Through Flywheel: 950 tokens, ~$21.00 at API prices")
+      expect(rendered.match(/5-hour limit/g)).toHaveLength(1)
       setProps("accounts", structuredClone(fixtures.usageAccounts))
       await result.renderOnce(); await Promise.resolve(); await result.renderOnce()
       expect(result.captureCharFrame()).toBe(scrolled)
     } finally { result.renderer.destroy() }
+  })
+  it.each([60, 80, 120])("fits long Spend labels and flags unselected prices at %s columns", async width => {
+    const account = fixtures.usageSpend.sources[1]!
+    const model = "long-model-name-that-extends-beyond-the-entire-table-and-must-not-wrap"
+    const spend = { ...fixtures.usageSpend, sources: [{ ...account, label: "OpenAI API account", identity: "robin@example.com", models: [fixtures.usageModel(model, 500, 2.5, 0, true)] }] }
+    const { result } = await renderUsage({ view: "spend", spend, spendScroll: createModalScrollController(), selectedSourceId: account.sourceId }, width)
+    try {
+      const rendered = result.captureCharFrame()
+      expect(rendered).toMatch(/> Open.* · rob/)
+      expect(rendered).toContain("    long-model")
+      expect(rendered).not.toContain("must-not-wrap")
+      const warnings = result.captureSpans().lines.flatMap(line => line.spans).filter(span => span.text.includes("Price unavailable"))
+      expect(warnings).toHaveLength(3)
+      expect(warnings.every(span => span.fg.equals(resolveTheme(flywheelTheme, "dark").warning))).toBe(true)
+      expect(rendered).toContain("$2.50")
+      expect(rendered).toContain("500")
+    } finally { result.renderer.destroy() }
+  })
+  it.each([44, 60, 80, 100])("keeps Spend detail fixed as selection scrolls through models at %s columns", async width => {
+    const { result, setProps } = await renderUsage({ view: "spend", spend: fixtures.usageSpend, spendScroll: createModalScrollController() }, width, 24)
+    try {
+      const before = result.captureCharFrame()
+      expect(before).toContain("~$21.00")
+      if (width < 80) expect(before).toContain("$0.00 spent · 2,100 tokens")
+      else expect(before).toContain("Money spent")
+      const detail = (screen: string) => screen.split("\n").findIndex(line => line.includes("input"))
+      expect(before).toContain("[Month]")
+      expect(before.replace(/[│\s]+/g, " ")).toContain("Some ended requests are not counted yet")
+      expect(detail(before)).toBeGreaterThan(0)
+      setProps({ selectedSourceId: "api:openai", selectedModel: "o3" })
+      await result.renderOnce(); await result.renderOnce()
+      const after = result.captureCharFrame()
+      expect(after).toContain(">   o3")
+      if (width < 80) expect(after).toMatch(/>   o3 +\$2\.50[^\n]*\n[^\n]* 500 tokens/)
+      expect(after).toContain("30 cache writes")
+      expect(after).toContain("[Month]")
+      expect(after.replace(/[│\s]+/g, " ")).toContain("price unavailable")
+      expect(detail(after)).toBe(detail(before))
+      expect(after).toContain("esc close")
+    } finally { result.renderer.destroy() }
+  })
+  it.each([54, 72])("fits both limits above the website capture boundary at %s columns", async width => {
+    const source = fixtures.usageAccounts.sources[0]
+    if (source?.kind !== "subscription" || source.observation.state !== "supported") throw new Error("Expected a supported subscription")
+    const { bankedResets: _resets, ...account } = source
+    const observation = { ...source.observation, metrics: [fixtures.usageMetric("primary_window", "5-hour limit", 0.1), fixtures.usageMetric("secondary_window", "Weekly limit", 0.5, 1)] }
+    const rendered = await frame({ accounts: { ...fixtures.usageAccounts, sources: [{ ...account, observation }] } }, width, 34)
+    expect(rendered).toContain("Weekly limit")
+    expect(rendered.indexOf("This month")).toBeGreaterThan(rendered.indexOf("Weekly limit"))
+  })
+  it("does not report zero spend when History has no ledger", async () => {
+    const history = { ...fixtures.usageHistory, authorityIncarnation: "unavailable", sources: fixtures.usageHistory.sources.map(source => ({ ...source, kind: "metered" as const, latest: [], peak: [] })) }
+    const rendered = await frame({ view: "history", history })
+    expect(rendered).toContain("Usage ledger unavailable")
+    expect(rendered).not.toContain("No spend")
   })
   it("shows partial month coverage without an unsettled-ledger warning", async () => {
     const source = fixtures.usageAccounts.sources[0]
     if (!source || source.activity.state !== "available") throw new Error("Expected activity fixture")
     const accounts = { ...fixtures.usageAccounts, sources: [{ ...source, activity: { ...source.activity, partial: true, incomplete: false, trackingStartMs: new Date(2026, 8, 5).getTime() } }] }
     const rendered = await frame({ accounts })
-    expect(rendered).toContain("Tracked from Sep 5 · partial month")
+    expect(rendered).toContain("counted since Sep 5")
     expect(rendered).not.toContain("Some ended requests are not counted yet")
   })
   it("names an account window whose exact dates are unavailable", async () => {
     const source = fixtures.usageAccounts.sources[0]
     if (source?.kind !== "subscription") throw new Error("Expected subscription fixture")
-    const accounts = { ...fixtures.usageAccounts, sources: [{ ...source, quotaAccounting: { state: "available", windows: [{ state: "window-unavailable", metricKey: "unknown_window" }] } as const }] }
-    expect(await frame({ accounts })).toContain("unknown_window  Window unavailable")
+    const accounts = { ...fixtures.usageAccounts, sources: [{ ...source, quotaAccounting: { state: "available", windows: [{ state: "window-unavailable", metricKey: "primary_window" }] } as const }] }
+    expect(await frame({ accounts })).toContain("Window usage unavailable")
   })
   it("uses a bounded narrow account indicator without hiding detail", async () => {
     const rendered = await frame({}, 36)
     expect(rendered).toContain("1/4 ChatGPT Work")
     expect(rendered).toContain("↓ next")
-    expect(rendered).toContain("Provider allowance")
+    expect(rendered).toContain("5-hour limit")
     expect(rendered.split("\n").every((line) => line.length <= 36)).toBe(true)
   })
   it("reads a metered key's reported balance in its rail row, or that none is left", async () => {
@@ -130,7 +191,7 @@ describe("Usage account browser", () => {
     expect(rail(await frame({ accounts: { ...fixtures.usageAccounts, sources: [empty] }, selectedSourceId: "api:openai" }))).toContain("No balance left")
     const rendered = await frame({ selectedSourceId: "api:openai" })
     expect(rail(rendered)).toContain("Metered")
-    expect(rendered).toContain("Estimated billed $4.60")
+    expect(rendered).toMatch(/Money spent +\$4\.60/)
     expect(rendered).not.toContain("Current usage windows")
   })
   it("lists a metered key's balance in its detail, where a narrow layout without a rail still shows it", async () => {
@@ -177,7 +238,7 @@ describe("Usage account browser", () => {
       expect(statusSpan(result)?.fg.equals(resolveTheme(flywheelTheme, "dark").textMuted)).toBe(true)
       setProps("failure", { kind: "failed", cause: "provider check failed" }); await result.renderOnce()
       expect(result.captureCharFrame()).toContain(`As of ${time} · refresh failed`)
-      expect(result.captureCharFrame()).toContain("Provider allowance")
+      expect(result.captureCharFrame()).toContain("5-hour limit")
       expect(result.captureCharFrame()).not.toContain("provider check failed")
       expect(statusSpan(result)?.fg.equals(resolveTheme(flywheelTheme, "dark").warning)).toBe(true)
     } finally { result.renderer.destroy() }
@@ -196,7 +257,7 @@ describe("Usage account browser", () => {
     const onConfirmReset = mock(noop); const onCancelReset = mock(noop); const onClose = mock(noop)
     const { result, setProps } = await renderUsage({ resetAttempt: reviewing, onConfirmReset, onCancelReset, onClose })
     try {
-      expect(result.captureCharFrame()).not.toContain("Provider allowance")
+      expect(result.captureCharFrame()).not.toContain("5-hour limit")
       await clickText(result, "Keep reset")
       await clickText(result, "Apply reset")
       expect(onConfirmReset).toHaveBeenCalledTimes(1)
@@ -215,7 +276,7 @@ describe("Usage account browser", () => {
   it("shows only the selected account's reset outcome, metrics and sign-in guidance", async () => {
     const { result, setProps } = await renderUsage({ resetAttempt: { kind: "idle", outcome: { sourceId: "chatgpt:work", message: "Banked reset applied · usage refreshed", applied: true } } })
     try {
-      expect(result.captureCharFrame()).toContain("Primary Window")
+      expect(result.captureCharFrame()).toContain("5-hour limit")
       expect(result.captureCharFrame()).toContain("Banked reset applied")
       setProps("selectedSourceId", "copilot:personal")
       await result.renderOnce(); await Promise.resolve(); await result.renderOnce()
@@ -228,7 +289,7 @@ describe("Usage account browser", () => {
       await result.renderOnce(); await Promise.resolve(); await result.renderOnce()
       const rendered = result.captureCharFrame()
       const rail = rendered.split("\n").map((line) => line.slice(0, 32)).join("\n")
-      expect(rail).toContain("Sign-in expired")
+      expect(rail).toContain("Expired")
       expect(rendered).toContain("Sign in again")
     } finally { result.renderer.destroy() }
   })
@@ -239,39 +300,39 @@ describe("Usage account browser", () => {
     const descendants = (node: Renderable): Renderable[] => [node, ...node.getChildren().flatMap(descendants)]
     try {
       const rail = descendants(result.renderer.root).find((node): node is ScrollBoxRenderable => node instanceof ScrollBoxRenderable)!
-      rail.scrollTo(18)
+      rail.scrollTo(25)
       await result.renderOnce()
       const row = () => result.captureCharFrame().split("\n").findIndex((line) => line.slice(0, rail.x + rail.width).includes("Account 08"))
       const before = row()
       await clickText(result, "Account 08")
       await result.renderOnce()
-      expect(rail.scrollTop).toBe(18)
+      expect(rail.scrollTop).toBe(25)
       expect(row()).toBe(before)
       expect(result.captureCharFrame().split("\n")[before]).toContain("▌ Account 08")
-      rail.scrollTo(19)
+      rail.scrollTo(29)
       await result.renderOnce()
       await clickText(result, "Account 10")
       await result.renderOnce()
-      expect(rail.scrollTop).toBe(19)
+      expect(rail.scrollTop).toBe(29)
       expect(result.captureCharFrame()).toContain("▌ Account 10")
       setProps("accounts", { ...accounts, sources: accounts.sources.map((account) => ({ ...account })) })
       await result.renderOnce()
-      expect(rail.scrollTop).toBe(19)
+      expect(rail.scrollTop).toBe(29)
       setProps("selectedSourceId", "account:12")
       await result.renderOnce()
       expect(result.captureCharFrame()).toContain("▌ Account 12")
-      expect(rail.scrollTop).toBeGreaterThan(18)
+      expect(rail.scrollTop).toBeGreaterThan(29)
       setProps("selectedSourceId", "account:5")
       await result.renderOnce()
       expect(result.captureCharFrame()).toContain("▌ Account 05")
-      expect(rail.scrollTop).toBeLessThan(18)
+      expect(rail.scrollTop).toBeLessThan(25)
     } finally { result.renderer.destroy() }
   })
   it("stacks metric fields whenever their rendered text cannot fit", async () => {
     const accounts = { ...fixtures.usageAccounts, asOf: fixtures.usageNow - 3 * 86_400_000 }
     for (const width of [60, 66]) {
       const rendered = await frame({ accounts }, width)
-      const metricLine = rendered.split("\n").find((line) => line.includes("Primary Window"))
+      const metricLine = rendered.split("\n").find((line) => line.includes("5-hour limit"))
       expect(metricLine).toBeDefined()
       expect(metricLine).not.toContain("Reset")
     }

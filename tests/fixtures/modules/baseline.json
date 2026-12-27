@@ -1437,7 +1437,7 @@
       {
         "id": "profile",
         "title": "Active profile",
-        "description": "Pick or name an auth profile for this session, new sessions or both",
+        "description": "Pick or name a profile for this session, new sessions or both",
         "aliases": [],
         "keybinding": null
       },
@@ -1715,7 +1715,7 @@
       {
         "id": "profile",
         "title": "Active profile",
-        "description": "Pick or name an auth profile for this session, new sessions or both",
+        "description": "Pick or name a profile for this session, new sessions or both",
         "aliases": [],
         "keybinding": null
       },

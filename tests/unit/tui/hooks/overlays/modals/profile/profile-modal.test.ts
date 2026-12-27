@@ -167,7 +167,7 @@ describe("useProfileModal", () => {
       expect(dispatch).not.toHaveBeenCalled()
       expect(modals.stack.length).toBe(0)
       expect(showToast).toHaveBeenCalledWith({
-        message: "Auth profiles are unavailable until the runtime publishes its auth view",
+        message: "Profiles are unavailable until Flywheel finishes loading them.",
         variant: "error",
       })
     })

@@ -7,7 +7,8 @@ test("equivalent frames keep the model table but changing session or scope inval
   const mounted = mountModelsSheet()
   try {
     await mounted.ready()
-    assert.match(mounted.text(), /Main agent/)
+    assert.match(mounted.text(), /Main agentset by you/)
+    assert.doesNotMatch(mounted.text(), /Personal|↳/)
     assert.match(mounted.text(), /gpt-5/)
     const initialQueries = mounted.queryCount()
 
@@ -42,14 +43,15 @@ test("Models opens availability for the displayed profile and explains conflicti
     assert.equal(mounted.row("This session")?.properties["aria-checked"], true)
     const available = mounted.row("Available models")
     assert.ok(available)
-    assert.match(mounted.text(), /Available models.*Personal.*Role description/)
+    assert.match(mounted.text(), /ModelsPersonal.*Available models.*Role description/)
+    assert.equal(mounted.text().match(/Personal/g)?.length, 1)
     assert.equal(mounted.row("Both"), undefined)
     assert.match(mounted.text(), /different profiles/)
     mounted.click("Available models")
     mounted.click("New sessions")
     await mounted.ready()
     assert.equal(mounted.row("Available models"), available)
-    assert.match(mounted.text(), /Available models.*Work/)
+    assert.match(mounted.text(), /ModelsWork.*Available models/)
     const reads = mounted.queryCount()
     await mounted.publishAuth(2)
     assert.equal(mounted.queryCount(), reads)
@@ -64,10 +66,12 @@ test("Models opens availability for the displayed profile and explains conflicti
     await mounted.selectSession(undefined)
     assert.equal(mounted.row("This session"), undefined)
     assert.equal(mounted.row("Both"), undefined)
-    assert.match(mounted.text(), /New sessions · Work/)
+    assert.match(mounted.text(), /ModelsWork.*New sessions/)
     mounted.click("Main agent")
     mounted.resolveOptions("new-model")
     await mounted.ready()
+    assert.match(mounted.text(), /Applies to new sessions in the Work profile/)
+    assert.equal(mounted.text().match(/Work/g)?.length, 1)
     mounted.click("new-model")
     mounted.resolveEfforts(1)
     await mounted.ready()
@@ -89,11 +93,12 @@ for (const [label, scope] of [
       mounted.click("reviewer")
       mounted.resolveOptions("new-model")
       await mounted.ready()
-      assert.ok(mounted.text().includes(label))
+      const note = `Applies to ${label === "Both" ? "this session and new sessions" : label.toLowerCase()}`
+      assert.ok(mounted.text().includes(note))
       mounted.click("new-model")
       mounted.resolveEfforts(2, true)
       await mounted.ready()
-      assert.ok(mounted.text().includes(label))
+      assert.ok(mounted.text().includes(note))
       assert.equal(Boolean(mounted.row("Inherit effort")), label === "New sessions")
       mounted.click("High")
       await mounted.ready()
@@ -123,6 +128,27 @@ test("both model sheets save a model that takes no effort at once, with the role
       assert.deepEqual(mounted.mutations().map(({ type, model, effort }) => [type, model, effort]), [["model.save_effort", "plain-model", "high"]])
     } finally { mounted.dispose() }
   }
+})
+
+test("a blocked role choice gives its reason and Inherit clears the model without an effort prompt", async () => {
+  const mounted = mountModelsSheet("models", { roleId: "reviewer-design" })
+  try {
+    await mounted.ready()
+    mounted.click("reviewer-design")
+    mounted.resolveOptions("blocked", false)
+    await mounted.ready()
+    assert.equal(mounted.row("blocked")?.properties["aria-disabled"], true)
+    assert.match(mounted.text(), /Account cannot use this model/)
+    mounted.click("blocked")
+    assert.equal(mounted.queries.some(query => query.type === "effortOptions"), false)
+    await mounted.publishAuth(2)
+    mounted.resolveOptions("Inherit Reviewer", true, [], { model: null, tier: "default", inherit: true, inheritModel: "gpt-5" })
+    await mounted.ready()
+    assert.match(mounted.text(), /Inherit Reviewer.*gpt-5/)
+    mounted.click("Inherit Reviewer")
+    await mounted.ready()
+    assert.deepEqual(mounted.mutations().map(({ model, effort }) => [model, effort]), [[null, null]])
+  } finally { mounted.dispose() }
 })
 
 test("Models does not promise a compound change for workflow agents or profile-only roles", async () => {
@@ -205,37 +231,41 @@ test("both model sheets name providers up to the one that serves now and patch t
   const chain = (serving: string | undefined) => [["ChatGPT Subscription", "ChatGPT"], ["OpenAI API Key", "OpenAI"], ["OpenRouter", "OpenRouter"]]
     .map(([name, shortName]) => ({ name: name!, shortName: shortName!, serving: name === serving }))
   for (const kind of ["models", "model"] as const) {
-    const tier = kind === "models" ? " · mid" : ""
     const mounted = mountModelsSheet(kind)
     try {
       await mounted.ready()
       if (kind === "models") mounted.click("Main agent")
-      mounted.resolveOptions("gpt-5", true, chain("ChatGPT Subscription"))
+      mounted.resolveOptions("gpt-5", true, chain("ChatGPT Subscription"), { roleDefault: true, cost: { input: 2, output: 10 } })
       await mounted.ready()
       const first = mounted.detail("gpt-5")
-      assert.equal(first.text, `ChatGPT +2${tier}`)
+      assert.equal(first.text, "ChatGPT +2 · default")
+      assert.match(mounted.text(), /Input price per million tokensMid✓ gpt-5.*\$2/)
+      assert.doesNotMatch(mounted.text(), /\/M in|currently|role default/)
       assert.deepEqual(first.serving, ["ChatGPT"])
 
       await mounted.publishAuth(2)
-      mounted.resolveOptions("gpt-5", true, chain("ChatGPT Subscription"))
+      mounted.resolveOptions("gpt-5", true, chain("ChatGPT Subscription"), { roleDefault: true, cost: { input: 2, output: 10 } })
       await mounted.ready()
       const equal = mounted.detail("gpt-5")
       assert.equal(equal.text, first.text)
       assert.equal(equal.elements.length, first.elements.length)
       assert.ok(equal.elements.every((element, index) => element === first.elements[index]), "an equal refresh keeps every detail element")
 
+      const row = mounted.row("gpt-5")
       await mounted.publishAuth(3)
-      mounted.resolveOptions("gpt-5", true, chain("OpenAI API Key"))
+      mounted.resolveOptions("gpt-5", true, chain("OpenAI API Key"), { tier: "powerful" })
       await mounted.ready()
+      assert.match(mounted.text(), /Powerful✓ gpt-5/)
+      assert.ok(mounted.row("gpt-5") === row, "a new tier keeps the model row")
       const moved = mounted.detail("gpt-5")
-      assert.equal(moved.text, `ChatGPT → OpenAI +1${tier}`)
+      assert.equal(moved.text, "ChatGPT → OpenAI +1")
       assert.deepEqual(moved.serving, ["OpenAI"])
       assert.ok(first.elements.every((element, index) => element === moved.elements[index]), "a moved serving provider keeps the elements already shown")
 
       await mounted.publishAuth(4)
       mounted.resolveOptions("gpt-5", true, chain(undefined))
       await mounted.ready()
-      assert.equal(mounted.detail("gpt-5").text, `ChatGPT → OpenAI → OpenRouter${tier}`)
+      assert.equal(mounted.detail("gpt-5").text, "ChatGPT → OpenAI → OpenRouter")
       assert.deepEqual(mounted.detail("gpt-5").serving, [])
     } finally {
       mounted.dispose()
@@ -386,7 +416,8 @@ for (const kind of ["models", "model"] as const) {
       }
       mounted.resolveOptions("work-option")
       await mounted.ready()
-      assert.match(mounted.text(), /Work.*work-option/)
+      assert.match(mounted.text(), /work-option/)
+      assert.doesNotMatch(mounted.text(), /Work/)
       assert.equal(mounted.refreshes().length, 2)
     } finally { mounted.dispose() }
   })
@@ -434,7 +465,7 @@ test("Back during a held chat model save keeps the sheet open", async () => {
     assert.equal(mounted.mutations().length, 1)
     assert.equal(mounted.closed(), 0)
     assert.match(mounted.text(), /Effort: Session A/)
-    assert.match(mounted.text(), /This session · Personal/)
+    assert.doesNotMatch(mounted.text(), /Personal|currently/)
   } finally {
     mounted.dispose()
   }
@@ -496,7 +527,7 @@ for (const kind of ["model", "models"] as const) {
         if (kind === "models") mounted.click(roleId)
         mounted.resolveOptions("replacement-model")
         await mounted.ready()
-        assert.match(mounted.text(), roleId === "workflow-agent" ? /Auth profile · Personal/ : /This session · Personal/)
+        if (kind === "models" || roleId === "workflow-agent") assert.match(mounted.text(), roleId === "workflow-agent" ? /Applies to this profile/ : /Applies to this session/)
         mounted.click("replacement-model")
         mounted.resolveEfforts(1)
         await mounted.ready()

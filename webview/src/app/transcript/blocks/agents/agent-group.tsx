@@ -84,7 +84,7 @@ export function AgentGroup(props: {
         // Another chat can open before the person answers.
         const parentSessionId = props.sessionId
         const toolUseId = props.block.toolUseId
-        void client.confirm(childCancelRequest(props.block.label)).then(confirmed => { if (confirmed) props.onTerminateBackground(parentSessionId, toolUseId) })
+        void client.confirm(childCancelRequest(props.block.label, { kind: "subagent", interruptible: admitted.primary === "interrupt" })).then(confirmed => { if (confirmed) props.onTerminateBackground(parentSessionId, toolUseId) })
       } })
     return result
   }

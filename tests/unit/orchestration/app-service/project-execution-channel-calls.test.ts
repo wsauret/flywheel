@@ -232,7 +232,7 @@ describe("project execution call deadlines and capacity", () => {
     await capacityReached.promise
     timer.expireAll()
     const failures = await Promise.all(expired)
-    expect(failures[0]).toMatchObject({ name: "RuntimeCallTimeout", message: expect.stringContaining("didn't respond") })
+    expect(failures[0]).toMatchObject({ name: "RuntimeCallTimeout", message: expect.stringContaining("did not respond") })
 
     const admitted = client.query({ type: "commandUsageSnapshot" })
     client.watchOutput([])

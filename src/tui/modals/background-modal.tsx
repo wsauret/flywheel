@@ -10,12 +10,12 @@ import { backgroundStopWord, canStopBackgroundRow, type BackgroundIndexEntry, ty
 import type { FilteredResult } from "../components/modal/select/modal-select-types.js"
 import { Button } from "../components/controls/button.js"
 import { MODAL_FRAME_HORIZONTAL_INSET, ModalFrame } from "../components/modal/modal-frame.js"
-import { useWrappedLineCount } from "../terminal/text.js"
+import { displayWidth, useWrappedLineCount } from "../terminal/text.js"
 import { MODAL_CONTROL_COPY, MODAL_FRAME_WIDTHS } from "../components/modal/modal-copy.js"
 import { ModalFooter } from "../components/modal/modal-footer.js"
 import { useHoverHighlight } from "../components/controls/use-hover-highlight.js"
 import { KERNEL_COMMAND_NAMES } from "../../protocol/commands/command-names.js"
-import { childCancelConfirmation } from "../../protocol/client/work/session-controls.js"
+import { childCancelConfirmation, type ChildCancelOptions } from "../../protocol/client/work/session-controls.js"
 import { ChildCancelQuestion } from "./child-cancel-confirmation.js"
 import { BOLD } from "../terminal/text-attributes.js"
 
@@ -33,7 +33,7 @@ interface BackgroundModalProps {
   onFilter: (filter: BackgroundIndexFilter) => void
   /** The child whose Cancel the list asks about, by name. The question
    *  takes the place of the footer, so the list stays as it was. */
-  cancelQuestion?: string | undefined
+  cancelQuestion?: (ChildCancelOptions & { readonly name: string }) | undefined
   onCancelAnswer: (confirmed: boolean) => void
 }
 
@@ -79,11 +79,12 @@ export function BackgroundModal(props: BackgroundModalProps) {
   // gives up what the question takes beyond the footer and the frame stays
   // on screen.
   const listHeight = () => {
-    const name = props.cancelQuestion
-    if (name === undefined) return listMaxHeight()
-    const copy = childCancelConfirmation(name)
+    const question = props.cancelQuestion
+    if (question === undefined) return listMaxHeight()
+    const copy = childCancelConfirmation(question.name, question)
     const width = modalWidth() - MODAL_FRAME_HORIZONTAL_INSET
-    const questionLines = wrappedLineCount(copy.title, width) + wrappedLineCount(copy.detail, width) + 3
+    const buttons = displayWidth(` ${copy.confirmLabel} y   ${copy.keepLabel} esc `) > width ? 2 : 1
+    const questionLines = wrappedLineCount(copy.title, width) + wrappedLineCount(copy.detail, width) + 2 + buttons
     return Math.max(1, listMaxHeight() - (questionLines - footerLines()))
   }
   const [viewport, setViewport] = createSignal<ScrollBoxRenderable>()
@@ -186,10 +187,10 @@ export function BackgroundModal(props: BackgroundModalProps) {
           </box>
         </Show>
       </Show>
-      <Show when={props.cancelQuestion}>{(name) => (
+      <Show when={props.cancelQuestion}>{(question) => (
         <box flexDirection="column" paddingTop={1} gap={1}>
-          <text fg={theme.warning} wrapMode="word">{childCancelConfirmation(name()).title}</text>
-          <ChildCancelQuestion name={name()} onAnswer={(confirmed) => props.onCancelAnswer(confirmed)} />
+          <text fg={theme.warning} wrapMode="word">{childCancelConfirmation(question().name, question()).title}</text>
+          <ChildCancelQuestion name={question().name} options={question()} onAnswer={(confirmed) => props.onCancelAnswer(confirmed)} />
         </box>
       )}</Show>
     </ModalFrame>

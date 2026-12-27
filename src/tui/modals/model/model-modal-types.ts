@@ -11,7 +11,7 @@ import type { WorkflowModelSettings } from "../../../protocol/client/work/workfl
 import type { ModalDisclosureItem } from "../../components/modal/modal-disclosure.js"
 
 export type ModelAssignmentContent =
-  | { kind: "available"; target: string }
+  | { kind: "available" }
   | { kind: "assignment"; row: ModelAssignmentRow }
   | { kind: "spacer" }
   | { kind: "heading"; title: string }

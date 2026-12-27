@@ -336,7 +336,7 @@ describe("Write syntax settings actions", () => {
         errors: ["A runtime component could not apply the configuration change."],
         ...(durabilityWarning === undefined ? {} : { durabilityWarning }),
       }, { ...nordSettings, writeSyntaxTheme: "vesper" })
-      const message = `Saved, but not fully in effect: A runtime component could not apply the configuration change. Restarting the runtime should apply it.${durabilityWarning === undefined ? "" : ` ${durabilityWarning}`}`
+      const message = `Flywheel saved the change but could not apply it everywhere. Restart Flywheel to apply it.${durabilityWarning === undefined ? "" : ` ${durabilityWarning}`}`
 
       assert.deepEqual(await fixture.actions.applySetting({ kind: "set-write-syntax-theme", theme: "vesper" }), {
         kind: "notice",

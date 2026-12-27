@@ -44,8 +44,10 @@ export interface AuthProviderAccountStatus {
   readonly displayLabel: string
   /** The account's plan as its provider names it, such as "Claude Max". */
   readonly plan?: string
-  /** True when the account must log in again before it serves. */
+  /** Raw token expiry. Profile transfer needs a current token even when the login can renew. */
   readonly expired: boolean
+  /** The expired token can renew on the next request. Older runtimes omit this evidence. */
+  readonly renewable?: true
   readonly source: Extract<AuthProviderSource, "stored_key" | "oauth">
   readonly configured?: true
   readonly catalog?: ProviderCatalogDiscovery
@@ -58,7 +60,10 @@ export interface AuthProviderStatus {
   readonly providerId: AuthProviderId
   readonly kind: "subscription" | "singleton" | "connect"
   readonly source: AuthProviderSource
+  /** Raw expiry of the single credential or all accounts. */
   readonly expired: boolean
+  /** For a single credential. Subscriptions report renewal per account. */
+  readonly renewable?: true
   readonly configured?: boolean
   readonly catalog?: ProviderCatalogDiscovery
   readonly servingCandidate?: AccessProviderCandidate

@@ -8,8 +8,7 @@ import type { ModelModalState } from "../../../../../src/tui/modals/model/model-
 import { authStatusCursor, type RuntimeAuthStatusScope, type RuntimeAuthView } from "../../../../../src/protocol/auth/auth-status-protocol-types.js"
 import { SUBSCRIPTION_SPEND_DETECTION_FAILURE_MESSAGE } from "../../../../../src/protocol/auth/subscription-spend-consent-protocol-types.js"
 import { useModelModal } from "../../../../../src/tui/hooks/overlays/modals/model/use-model-modal.js"
-import { scopeChromeColor } from "../../../../../src/tui/modals/model/model-modal-scope.js"
-import { fakeRow, theme } from "./_model-modal-fixtures"
+import { fakeRow } from "./_model-modal-fixtures"
 import { fakeLanes } from "../../../../helpers/fake-lanes.js"
 import { runtimeDispatch, runtimeQuery } from "../../../../helpers/runtime-dispatch.js"
 
@@ -61,7 +60,7 @@ async function withModal(foreground: string | undefined, run: (harness: ModalHar
       const listeners = new Set<(event: FrontendEvent) => void>()
       const scopes: RuntimeAuthStatusScope[] = []
       const auth: RuntimeAuthView = {
-        profile: { id: "Work", displayName: "Work", source: "default", availableProfiles: [] },
+        profile: { id: "Work", displayName: "Work", source: "default", availableProfiles: opts.separateProfiles ? ["Home", "Work"].map(id => ({ id, displayName: id })) : [] },
         eligibilityRevision: 1,
         providers: [], warnings: [],
         subscriptionSpendConsent: { kind: "unavailable", profileId: "Work", message: SUBSCRIPTION_SPEND_DETECTION_FAILURE_MESSAGE },
@@ -215,10 +214,11 @@ describe("model modal scopes", () => {
       const view = modelModal.modelModalState()
       expect(view.assignmentItems[0]?.kind).toBe("available")
       expect(view.assignmentItems[view.cursor]?.kind).toBe("assignment")
-      expect(contextLine(view)).toContain("Home (project)")
+      expect(contextLine(view)).not.toContain("Home")
+      expect(contextLine({ ...view, view: { kind: "models" } })).toContain("Applies to new sessions in the Home profile")
       expect(view.scopeChoices?.map(choice => choice.label)).toEqual(["This session", "New sessions"])
       modals.input({ name: "up" })
-      expect(descriptionLine(modelModal.modelModalState())).toContain("New sessions: Home (project)")
+      expect(descriptionLine(modelModal.modelModalState())).toBe("Choose models for an account.")
       modals.input({ name: "return" })
       modelModal.selectModelItem(0)
       expect(opened).toEqual(["Home", "Home"])
@@ -380,7 +380,7 @@ describe("model modal scopes", () => {
       modelModal.selectModelItem(index)
       modals.input({ name: "return" })
       await settle()
-      expect(contextLine(modelModal.modelModalState())).toContain("Work")
+      expect(modalTitle(modelModal.modelModalState())).toContain("Profile")
       modals.input({ name: "return" })
       await settle()
       expect(saves.map((save) => save.scope)).toEqual([{ kind: "session", sessionId: "session-1" }])
@@ -517,14 +517,12 @@ describe("model modal scopes", () => {
       modelOptions: [{ slot: roleSlot("chat"), model: "gpt-5.5", label: "gpt-5.5", selectable: true, efforts: ["medium"], effort: "medium", providers: [] }],
     })
 
-    expect(modalTitle(sessionModelState)).toBe("Models › This session › Main agent › Model")
-    expect(modalTitle(defaultsModelState)).toBe("Models › New sessions › Main agent › Model")
+    expect(modalTitle(sessionModelState)).toBe("Models › This session › Main agent")
+    expect(modalTitle(defaultsModelState)).toBe("Models › New sessions › Main agent")
     expect(contextLine(state())).toBe("This session only.")
     expect(contextLine(state({ scope: "defaults", scopeToggleAvailable: false }))).toBe("New sessions only.")
     expect(contextLine(state({ scope: "defaults-and-session" }))).toBe("This session and new sessions.")
-    expect(scopeChromeColor("session", theme)).toBe(theme.primary)
-    expect(scopeChromeColor("defaults", theme)).toBe(theme.warning)
-    expect(modalHelpRows(state(), 66).join(" ")).toContain("g scope")
+    expect(modalHelpRows(state(), 66)).toEqual(["enter edit · ctrl+r reset · g scope · esc close"])
     expect(modalHelpRows(state({ scopeToggleAvailable: false }), 66).join(" ")).not.toContain("g scope")
     const collapsedReviewer = state({
       assignmentItems: [{ kind: "assignment", row: fakeRow("reviewer", "Reviewer"), depth: 0, disclosure: { id: "reviewer", interaction: "primary-and-disclosure", expanded: false } }],

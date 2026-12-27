@@ -52,11 +52,12 @@ describe("provider view model", () => {
     const state = buildProviderViewState(snapshot().auth)
 
     assert.equal(state.pendingCount, 2)
+    assert.deepEqual(state.providers.map(provider => provider.accounts[0]?.status), ["Connected", "Usage low"])
     assert.equal(state.profile.displayName, "Personal")
     assert.deepEqual(state.providers.map((provider) => provider.name), ["SuperGrok", "ChatGPT"])
     assert.deepEqual(state.providers[0]?.accounts[0]?.modes.map((mode) => [mode.label, mode.status, mode.checked]), [
-      ["Prepaid", "Funded", false],
-      ["Automatic billing", "Provider billing: off", true],
+      ["Use prepaid credits", "Funded", false],
+      ["Allow automatic billing", "Provider billing: off", true],
     ])
     assert.deepEqual(state.providers[1]?.accounts[0]?.modes.map((mode) => mode.status), ["Balance: empty", "Provider billing: on"])
     assert.deepEqual(state.providers[0]?.accounts[0]?.modes[0]?.details, ["Remaining 12.5 USD"])
@@ -107,6 +108,7 @@ describe("provider view model", () => {
     assert.equal(supergrok?.accounts[0]?.disconnectDetail, "Its stored credential is removed from this profile. Sign in again to reconnect.")
     // An account whose credential only expired offers Reconnect, and a healthy account offers no repair.
     const expired = { ...auth, providers: auth.providers.map((provider) => provider.providerId === "chatgpt" ? { ...provider, accounts: provider.accounts.map((account) => ({ ...account, expired: true })) } : provider) }
+    assert.equal(buildProviderViewState(expired).providers.find((provider) => provider.id === "chatgpt")?.accounts[0]?.status, "Expired")
     assert.equal(buildProviderViewState(expired).providers.find((provider) => provider.id === "chatgpt")?.accounts[0]?.repair, "Reconnect")
     assert.equal(supergrok?.accounts[0]?.repair, undefined)
   })
@@ -124,6 +126,7 @@ describe("provider view model", () => {
 
     const providers = buildProviderViewState(auth).providers
     assert.equal(providers.find((provider) => provider.id === "supergrok")?.status, "Needs attention")
+    assert.equal(providers.find((provider) => provider.id === "supergrok")?.accounts[0]?.status, "Needs attention")
     assert.deepEqual(providers.find((provider) => provider.id === "claude_agent_sdk")?.accounts.map(({ status, problem }) => ({ status, problem })), [{ status: "Needs attention", problem: undefined }])
   })
 

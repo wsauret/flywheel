@@ -35,7 +35,7 @@ export async function openChat(client: Pick<AttachedRuntimeClient, "dispatch" | 
         continue
       }
       if (!result.ok) throw new Error(result.error)
-      if (!result.sessionId) throw new Error("The runtime did not return the created session ID")
+      if (!result.sessionId) throw new Error("Flywheel did not return the new session ID")
       return result.sessionId
     }
   } finally {

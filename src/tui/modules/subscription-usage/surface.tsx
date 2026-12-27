@@ -16,7 +16,10 @@ export function createUsageSurface(host: TuiControllerHost, initialView: UsageMo
       <UsageModal
         onBack={back}
         view={usageModal.usageView()}
+        auth={host.auth()}
         accounts={usageModal.usageAccounts()}
+        selectedModel={usageModal.selectedModel()}
+        onSpendSelect={usageModal.selectSpendRow}
         spend={usageModal.usageSpend()}
         history={usageModal.usageHistory()}
         loading={usageModal.usageLoading()}

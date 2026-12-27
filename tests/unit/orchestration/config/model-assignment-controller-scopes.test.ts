@@ -259,10 +259,15 @@ describe("session assignment settings", () => {
     const { manager, configPath } = setup()
     const id = await manager.createChat({ name: "review", initialRoles: { reviewer: { model: "gpt-6-astra", effort: "high" } } })
     const api = controller(manager, id, configPath)
+    const seats = [roleSlot("reviewer"), roleSlot("reviewer-design"), roleSlot("reviewer-security")]
     await api.saveEffort(roleSlot("reviewer-design"), "gpt-6-luna", "low", ABSENT)
-    expect((await api.loadAssignments([roleSlot("reviewer-design")]))[0]).toMatchObject({ model: "gpt-6-luna", effort: "low" })
+    expect(await api.loadAssignments(seats)).toMatchObject([
+      { model: "gpt-6-astra", matchesInheritedPair: false },
+      { model: "gpt-6-luna", effort: "low", matchesInheritedPair: false },
+      { model: "gpt-6-astra", matchesInheritedPair: true },
+    ])
     await api.saveEffort(roleSlot("reviewer-design"), null, null, ABSENT)
-    expect((await api.loadAssignments([roleSlot("reviewer-design")]))[0]).toMatchObject({ model: "gpt-6-astra", effort: "high" })
+    expect((await api.loadAssignments([roleSlot("reviewer-design")]))[0]).toMatchObject({ model: "gpt-6-astra", effort: "high", matchesInheritedPair: true })
   })
 
   it.each([

@@ -1,3 +1,4 @@
+import type { ChildCancelOptions } from "../../../protocol/client/work/session-controls.js"
 import { bg as stBg, fg as stFg, type MouseEvent, type TextChunk } from "@opentui/core"
 import { useRenderer } from "@opentui/solid"
 import { batch, createSignal } from "solid-js"
@@ -34,7 +35,7 @@ export interface RowProcessControls {
   /** Cancels a linked child (a durable subagent or a workflow) by ending the
    *  parent's tool call it answers, the same Cancel every surface offers.
    *  It asks the person to confirm first, naming the child by `name`. */
-  onStopChild?: (toolUseId: string, name: string) => void
+  onStopChild?: (toolUseId: string, name: string, options?: ChildCancelOptions) => void
 }
 
 export interface RowProcessControl {
@@ -67,10 +68,11 @@ export function childProcessControl(
   name: string,
   linked: boolean,
   offered: boolean,
+  options?: ChildCancelOptions,
 ): RowProcessControl | undefined {
   const onStopChild = controls?.onStopChild
   if (!offered || !linked || onStopChild === undefined) return undefined
-  return { label: CANCEL_TEXT, dispatch: () => onStopChild(toolUseId, name) }
+  return { label: CANCEL_TEXT, dispatch: () => onStopChild(toolUseId, name, options) }
 }
 
 /** Only the button under the pointer takes the full accent. */

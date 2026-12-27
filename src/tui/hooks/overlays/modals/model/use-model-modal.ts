@@ -21,7 +21,7 @@ import { createModalDisclosureState, modalDisclosureAction } from "../../../../c
 import { createListModalKeys } from "../../../../components/modal/select/modal-list-keys.js"
 import type { ModalContext, ModalHandle } from "../../../../components/modal-stack.js"
 import type { ShellServices } from "../../../state/shell-state.js"
-import { profileLabel, scopeBreadcrumbRoot, scopeSaveToast, type ModelModalScope } from "../../../../modals/model/model-modal-scope.js"
+import { scopeBreadcrumbRoot, scopeSaveToast, type ModelModalScope } from "../../../../modals/model/model-modal-scope.js"
 import { readWorkflowModelSettings, workflowModelSettingsEmptyText } from "../../../../../protocol/client/work/workflow/workflow-model-settings.js"
 import { createControlledTextEditor, SINGLE_LINE_TEXT_ENTRY_POLICY } from "../../../../terminal/keymap/text-entry.js"
 
@@ -155,10 +155,7 @@ export function useModelModal(deps: ModelModalDeps): ModelModalHook {
     if (state.workflow) return buildWorkflowModelItems(state.workflow.phases, state.assignments)
     const roles = buildModelModalItems(state.assignments, new Set(state.expandedGroups))
     if (!hasAvailableModels()) return roles
-    const profile = catalog.auth()?.profile
-    const owner = scopeBreadcrumbRoot(state.scope)
-    const target = profile ? `${owner}: ${profileLabel(profile)}` : owner
-    return [{ kind: "available", depth: 0, target }, ...roles]
+    return [{ kind: "available", depth: 0 }, ...roles]
   })
   const filteredModelOptions = createMemo(() => filterModelOptions(state.modelOptions))
   const highestInputPrice = createMemo(() => Math.max(0, ...state.modelOptions.map((option) => shownPrice(option, state.pendingSpeed)?.input ?? 0)))
@@ -474,7 +471,7 @@ export function useModelModal(deps: ModelModalDeps): ModelModalHook {
       if (!settleOperation(op)) return
       deps.showToast({
         message: result.warning ?? (isProfileModelRole(slot.roleId)
-          ? `Updated ${displayLabel ?? result.label} for this auth profile`
+          ? `Updated ${displayLabel ?? result.label} for this profile`
           : state.nested && scope !== "workflow" ? `Updated ${displayLabel ?? result.label} for this subagent` : scopeSaveToast(scope, displayLabel ?? result.label, mirrored)),
         variant: result.warning ? "warning" : "success",
         duration: result.warning ? 8000 : undefined,

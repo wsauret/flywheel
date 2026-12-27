@@ -108,7 +108,7 @@ export function WorkflowCardScreen(props: {
     if (stop) result.push({ kind: "stop", ...CARD_ACTION_COPY.stop, title: WORKFLOW_CONTROL_TITLES.stop, busyKey: actionKey("stop", sessionId()), run: () => {
       // The card can show another workflow before the person answers.
       const workflowId = sessionId()
-      void client.host.confirm(childCancelRequest(name())).then(confirmed => { if (confirmed) client.control(workflowId, "stop") })
+      void client.host.confirm(childCancelRequest(name(), { kind: "workflow", interruptible: controls().primary === "interrupt" })).then(confirmed => { if (confirmed) client.control(workflowId, "stop") })
     } })
     if (workflowRunConfigurable(status())) result.push({ kind: "models", word: "Models", meaning: "Choose each agent's model.",
       title: "Choose the model and effort of each agent of this workflow", run: () => client.configure(sessionId()) })

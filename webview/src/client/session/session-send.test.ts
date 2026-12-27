@@ -144,7 +144,7 @@ test("a message sent with no model provider set up starts no chat and keeps the 
   try {
     await settle()
     base.clearDispatched()
-    await assert.rejects(session.send("hello"), /No model provider is ready/)
+    await assert.rejects(session.send("hello"), /Message not sent\. Connect a model provider first\./)
     assert.deepEqual(base.dispatched.filter((command) => command.type === "session.send" || command.type === "chat.open"), [])
     assert.equal(session.localSubmissions[0]?.delivery.kind, "failed")
     assert.deepEqual(session.recallLocal(), { kind: "input", input: { text: "hello" } })

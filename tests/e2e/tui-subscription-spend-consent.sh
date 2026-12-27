@@ -209,7 +209,7 @@ expect_pane_absent() {
 }
 
 trigger_review() {
-  expect_pane_text "Paid Use" "paid-use-question-ready"
+  expect_pane_text "Paid use" "paid-use-question-ready"
 }
 
 assert_modal_pair() {
@@ -230,7 +230,7 @@ start_installed_app
 send_text "/auth"
 expect_pane_text "SuperGrok Subscription" "S01-startup-auth-ready"
 send_keys Escape
-expect_pane_absent "Settings › Auth" "S01-startup-auth-closed"
+expect_pane_absent "Authentication" "S01-startup-auth-closed"
 sleep 1
 # The provider now reports automatic billing. A usage refresh brings the evidence in, and the
 # question asks itself once the usage sheet is closed and nothing else is on screen.
@@ -246,22 +246,22 @@ for _ in $(seq 1 150); do
 done
 sleep 2
 send_keys Escape
-expect_pane_text "Paid Use" "S01-question-asks-itself"
+expect_pane_text "Paid use" "S01-question-asks-itself"
 capture_geometries "S01-question"
-assert_contains "S01-question-normal.log" "Settings › Auth › SuperGrok Subscription › Paid Use" "S01-question-navigation"
+assert_contains "S01-question-normal.log" "Authentication › SuperGrok Subscription › Paid use" "S01-question-navigation"
 # The narrow capture's top rows sit under the notification toast, so the first sentence is asserted at normal width only.
 assert_contains "S01-question-normal.log" "is connected as" "S01-question-explains-account"
-assert_modal_pair "S01-question" "keep paid use off" "S01-question-explains-closing"
-assert_contains "S01-question-normal.log" "Automatic billing  Enabled" "S01-automatic-capability"
+assert_modal_pair "S01-question" "unticked stay off" "S01-question-explains-closing"
+assert_contains "S01-question-normal.log" "Automatic billing  Provider billing: on" "S01-automatic-capability"
 assert_contains "S01-question-normal.log" "> [ ] " "S01-focused-unreviewed-capability"
-assert_contains "S01-question-normal.log" "esc keep off" "S01-question-footer"
+assert_contains "S01-question-normal.log" "esc continue" "S01-question-footer"
 assert_not_contains "S01-question-normal.log" "exit Flywheel" "S01-no-exit-path"
 assert_not_contains "S01-question-normal.log" "SuperGrok Subscription · Sibling" "S01-account-isolation"
 send_keys Escape
-expect_pane_absent "Paid Use" "S01-escape-closes-question"
+expect_pane_absent "Paid use" "S01-escape-closes-question"
 send_text "/auth"
 expect_pane_text "SuperGrok Subscription" "S01-auth-reopens"
-expect_pane_absent "Paid Use" "S01-question-answered-once"
+expect_pane_absent "Paid use" "S01-question-answered-once"
 exit_app
 
 new_scenario question-per-account
@@ -270,8 +270,8 @@ seed --append-sibling
 start_installed_app
 trigger_review
 capture_geometries "S02-question"
-assert_contains "S02-question-normal.log" "Settings › Auth › SuperGrok Subscription › Paid Use" "S02-question-navigation"
-assert_modal_pair "S02-question" "keep paid use off" "S02-question-explains-closing"
+assert_contains "S02-question-normal.log" "Authentication › SuperGrok Subscription › Paid use" "S02-question-navigation"
+assert_modal_pair "S02-question" "unticked stay off" "S02-question-explains-closing"
 assert_modal_pair "S02-question" "Exact" "S02-first-account-target"
 assert_contains "S02-question-normal.log" "> [ ] " "S02-first-account-consent"
 assert_not_contains "S02-question-normal.log" "SuperGrok Subscription · Sibling" "S02-first-account-isolation"
@@ -282,7 +282,7 @@ assert_modal_pair "S02-question-next" "Sibling" "S02-next-account-target"
 assert_contains "S02-question-next-normal.log" "> [ ] " "S02-next-account-consent"
 assert_not_contains "S02-question-next-normal.log" "SuperGrok Subscription · Exact" "S02-next-account-isolation"
 send_keys Escape
-expect_pane_absent "Paid Use" "S02-second-escape-closes"
+expect_pane_absent "Paid use" "S02-second-escape-closes"
 exit_app
 
 new_scenario accepted-unavailable
@@ -290,18 +290,18 @@ seed --accepted-unavailable --consent=accepted
 start_installed_app
 send_text "/auth"
 sleep 2
-send_keys Down Down Enter
+send_keys Enter
 sleep 2
 capture_geometries "S03-accepted-unavailable"
-assert_modal_pair "S03-accepted-unavailable" "Settings › Auth › SuperGrok" "S03-auth-detail"
-assert_contains "S03-accepted-unavailable-normal.log" "Empty · on, currently unavailable" "S03-prepaid-unavailable"
-assert_contains "S03-accepted-unavailable-normal.log" "Automatic billing  Disabled" "S03-automatic-unavailable"
+assert_modal_pair "S03-accepted-unavailable" "Authentication › SuperGrok" "S03-auth-detail"
+assert_contains "S03-accepted-unavailable-normal.log" "Prepaid            Empty" "S03-prepaid-unavailable"
+assert_contains "S03-accepted-unavailable-normal.log" "Automatic billing  Provider billing: off" "S03-automatic-unavailable"
 assert_contains "S03-accepted-unavailable-normal.log" "[x] Prepaid" "S03-accepted-revoked"
 send_keys Escape Escape
 send_text "/usage"
 sleep 2
 capture_geometries "S03-unavailable-usage"
-assert_modal_pair "S03-unavailable-usage" "Primary Window" "S03-included-quota-remains"
+assert_modal_pair "S03-unavailable-usage" "Credit limit" "S03-included-quota-remains"
 assert_not_contains "S03-unavailable-usage-normal.log" "Prepaid Credits" "S03-hide-unavailable-prepaid"
 assert_not_contains "S03-unavailable-usage-normal.log" "Automatic Billing" "S03-hide-unavailable-automatic"
 exit_app
@@ -312,7 +312,7 @@ start_installed_app
 send_text "/settings"
 sleep 2
 capture_geometries "S04-settings"
-assert_modal_pair "S04-settings" "Auth" "S04-auth-management-center"
+assert_modal_pair "S04-settings" "Authentication" "S04-auth-management-center"
 assert_not_contains "S04-settings-normal.log" "Models & spend" "S04-models-spend-action-removed"
 assert_not_contains "S04-settings-normal.log" "Paid capacity" "S04-paid-capacity-action-removed"
 exit_app

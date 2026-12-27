@@ -97,7 +97,7 @@ export function ProfilesSheet() {
   const renameKey = (id: string) => actionKey("profile-rename", id)
   const create = async () => {
     const owner = sessionId()
-    const name = await client.prompt({ title: "New auth profile", detail: "Choose where to use the new profile next.", placeholder: "Name", confirmLabel: "Continue", validate: value => value.trim() ? undefined : "A profile needs a name." })
+    const name = await client.prompt({ title: "New profile", detail: "Choose where to use the new profile next.", placeholder: "Name", confirmLabel: "Continue", validate: value => value.trim() ? undefined : "A profile needs a name." })
     if (name !== undefined && owner === sessionId()) setChoice({ kind: "create", displayName: name.trim() })
   }
   const working = (scope: RuntimeAuthProfileWriteScope) => {

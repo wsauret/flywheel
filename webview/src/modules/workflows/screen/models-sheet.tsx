@@ -2,6 +2,7 @@ import { createMemo, createResource, createSignal, onCleanup, Show } from "solid
 import { Key } from "@solid-primitives/keyed"
 
 import type { EffortOptionRow, ModelAssignmentRow, ModelOptionRow, RuntimeSaveModelEffortMutation } from "../../../../../src/protocol/auth/model-assignment-protocol-types.js"
+import { modelAssignmentMark } from "../../../../../src/protocol/client/format.js"
 import { modelSeatLabel } from "../../../../../src/protocol/auth/role-protocol-types.js"
 import { catalogRevision, readWorkflowModelSettings, WORKFLOW_MODEL_CONTEXT, workflowModelRowLabel, workflowModelSettingsEmptyText } from "../../../../../src/protocol/client/work/workflow/workflow-model-settings.js"
 import { workflowRunConfigurable, workflowRunState } from "../../../../../src/protocol/client/work/workflow/workflow-card.js"
@@ -176,7 +177,7 @@ export function WorkflowModelsSheet(props: {
                 {(phase) => <div class="workflow-model-phase">
                   <Show when={phase().rows.length > 1}><div class="sheet-section">{phase().phaseId}</div></Show>
                   <Key each={phase().rows} by={(row) => row.slot.roleId}>
-                    {(row) => <SheetRow label={workflowModelRowLabel(phase(), row())} value={modelSeatLabel(row())} detail={row().modelSource === "explicit" ? "Set by you" : undefined}
+                    {(row) => <SheetRow label={workflowModelRowLabel(phase(), row())} value={modelSeatLabel(row())} mark={modelAssignmentMark(row(), true)}
                       rowRef={element => focusRow(row(), element)} disabled={props.host.actions.working(resetKey())} working={props.host.actions.working(recordKey(row()))} onClick={() => openRecord(row())} />}
                   </Key>
                 </div>}

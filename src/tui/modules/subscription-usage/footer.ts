@@ -3,7 +3,7 @@ export interface UsageFooterVariant {
 }
 
 export function usageFooterRows(variant: UsageFooterVariant): readonly [string, string] {
-  if (variant.view === "accounts") return ["PgUp/PgDn · wheel · c detail", "↑↓/jk source · a/s/h ·"]
-  if (variant.view === "spend") return ["↑↓/jk source · ←→ range", "enter acct · a/s/h ·"]
-  return ["↑↓/jk source · ←→ range", "a/s/h views · esc ·"]
+  if (variant.view === "accounts") return ["↑↓ account  pgup/pgdn scroll", "c details  tab view"]
+  if (variant.view === "spend") return ["↑↓ select  ←→ range", "enter open account  tab view"]
+  return ["↑↓ account  ←→ range", "c details  tab view"]
 }

@@ -11,7 +11,6 @@ describe("auth modal provider model read and mutation ordering", () => {
     await createRoot(async (dispose) => {
       const { modal, modals, dispatch, query, setProviderModelQueryRows, setProviderModelQueryRevision, publishCatalog, holdNextProviderModelQuery } = createModal()
       modal.openAuthModal()
-      modals.input({ name: "down" })
       modals.input({ name: "return" })
       modals.input({ name: "return" })
       await settle()
@@ -101,7 +100,6 @@ describe("auth modal provider model read and mutation ordering", () => {
     await createRoot(async (dispose) => {
       const { modal, modals, dispatch, query, failNextProviderModelMutation, setProviderModelQueryRevision, setProviderModelQueryRows } = createModal()
       modal.openAuthModal()
-      modals.input({ name: "down" })
       modals.input({ name: "return" })
       modals.input({ name: "return" })
       await settle()
@@ -132,7 +130,6 @@ describe("auth modal provider model read and mutation ordering", () => {
     await createRoot(async (dispose) => {
       const { modal, modals, dispatch, holdNextProviderModelMutation } = createModal()
       modal.openAuthModal()
-      modals.input({ name: "down" })
       modals.input({ name: "return" })
       modals.input({ name: "return" })
       await settle()
@@ -159,7 +156,6 @@ describe("auth modal provider model read and mutation ordering", () => {
     await createRoot(async (dispose) => {
       const { modal, modals, dispatch, holdNextProviderModelMutation } = createModal()
       modal.openAuthModal()
-      modals.input({ name: "down" })
       modals.input({ name: "return" })
       modals.input({ name: "return" })
       await settle()
@@ -215,7 +211,6 @@ describe("auth modal provider model read and mutation ordering", () => {
     await createRoot(async (dispose) => {
       const { modal, modals, dispatch, query, failNextProviderModelMutation, setProviderModelQueryRevision, setProviderModelQueryRows } = createModal()
       modal.openAuthModal()
-      modals.input({ name: "down" })
       modals.input({ name: "return" })
       modals.input({ name: "return" })
       await settle()
@@ -239,7 +234,6 @@ describe("auth modal provider model read and mutation ordering", () => {
     await createRoot(async (dispose) => {
       const { modal, modals, dispatch, query, failNextProviderModelMutation, setProviderModelQueryRevision, setProviderModelQueryRows } = createModal()
       modal.openAuthModal()
-      modals.input({ name: "down" })
       modals.input({ name: "return" })
       modals.input({ name: "return" })
       await settle()

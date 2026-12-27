@@ -173,6 +173,7 @@ describe("session statistics", () => {
       descendants: { attempts: 3, estimatedBilledUsd: 25, includedValueUsd: 3, tokens: { input: 28 } },
       generation: { totals: { measuredRequests: 0 } },
     })
+    expect((await f.stats("agent")).agent).toBe(true)
     expect(await f.stats("fork")).toMatchObject({ descendantCount: 1, descendants: { tokens: { input: 9 } } })
     // Adoption appends the ownership fact on the workflow and the adopter's link in one batch.
     f.append("workflow", "session.ownership.adopted", 1, "flywheel", {

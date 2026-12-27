@@ -5,7 +5,8 @@ import type { FrontendMutation, MutationResult } from "../../../../../src/protoc
 import type { AuthProviderStatus, RuntimeAuthLoginQuestion, RuntimeAuthProfileView, RuntimeAuthView } from "../../../../../src/protocol/auth/auth-status-protocol-types.js"
 import type { RuntimeAuthLoginPrompt, RuntimeAuthLoginResult } from "../../../../../src/protocol/auth/auth-login-protocol-types.js"
 import type { SheetFocus } from "../../../../../src/protocol/client/host/host-contract.js"
-import type { ConfirmRequest, WebSheetFocus } from "../../client-context.js"
+import { PromptDialog } from "../../dialogs/dialogs.js"
+import type { ConfirmRequest, PromptRequest, WebSheetFocus } from "../../client-context.js"
 import type { InlineSettingAction } from "../../../client/settings-actions.js"
 import { fakeClient, fakeClientActions, fakeViewState } from "../../client-context-fixture.js"
 import { fakeRuntimeConnection } from "../../../test-support/runtime-connection-fixture.js"
@@ -60,6 +61,7 @@ export function mountProfileDeletion(preview: RuntimeAuthProfileDeletionPreview,
     let previewFailure = false
     const [profile, setProfile] = createSignal<RuntimeAuthProfileView>(options.profile ?? { ...initialAuth.profile, ...preview.source, availableProfiles: [preview.source] })
     const settings: InlineSettingAction[] = []
+    const [prompt, setPrompt] = createSignal<{ request: PromptRequest; resolve: (value: string | undefined) => void }>()
     Reflect.set(globalThis, "__flywheelProvidersSheetTestClient", {
       state: () => ({
         sessionId: options.sessionId,
@@ -80,13 +82,19 @@ export function mountProfileDeletion(preview: RuntimeAuthProfileDeletionPreview,
           return { id: preview.source.id }
         },
       },
-      prompt: async () => "Created",
+      prompt: (request: PromptRequest) => new Promise<string | undefined>(resolve => { setPrompt({ request, resolve }) }),
       report: (severity: "info" | "warning", message: string) => { reports.push({ severity, message }); reported.resolve() },
       closeSheet() {},
       sheetFocus: () => options.focus,
       actions: { ...actionOwner(), applySetting: async (action: InlineSettingAction) => { settings.push(action); return { kind: "applied" } } },
     })
     insert(root, createComponent(ProfilesSheet, {}))
+    const dialogs = createElement("div")
+    insert(root, dialogs)
+    insert(dialogs, () => {
+      const pending = prompt()
+      return pending && createComponent(PromptDialog, { request: pending.request, onSettle: value => { pending.resolve(value); setPrompt(undefined) } })
+    })
     const button = (label: string) => {
       const found = nodes(root).find((node) => node.tag === "button" && textContent(node).startsWith(label))
       if (!found) throw new Error(`Missing ${label}`)
@@ -235,10 +243,10 @@ export function mountProviderBrowserLogin(deviceCode?: { readonly userCode?: str
       publishDefaults: (rows: readonly AuthProviderStatus[], subscriptionSpendConsent: SubscriptionSpendConsentView) =>
         setDefaults({ ...initialAuth, profile: { ...initialAuth.profile, id: "work", displayName: "Work" }, providers: rows, subscriptionSpendConsent }),
       publishProviders: (rows: readonly AuthProviderStatus[]) => setAuth(current => ({ ...current, providers: rows })),
-      switchToEmptyProfile: () => setAuth((current) => ({
+      switchToEmptyProfile: (rows?: readonly AuthProviderStatus[]) => setAuth((current) => ({
         ...current,
         profile: { ...current.profile, id: "work", displayName: "Work" },
-        providers: current.providers.map((entry) => ({ ...entry, accounts: [] })),
+        providers: rows ?? current.providers.map((entry) => ({ ...entry, accounts: [] })),
       })),
       consentSettled: async () => { await consentAction },
       publishConsent: (consent: SubscriptionSpendConsentView) => setAuth((current) => ({ ...current, subscriptionSpendConsent: consent })),

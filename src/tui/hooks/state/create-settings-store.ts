@@ -111,8 +111,8 @@ function resultOf(result: RuntimeConfigMutationResult): SettingsMutationResult {
     case "committed-with-degraded-application": return {
       ok: true,
       notice: result.durabilityWarning === undefined
-        ? "The configuration was saved, but a runtime component did not apply the change."
-        : `A runtime component did not apply the change. ${result.durabilityWarning}`,
+        ? "Flywheel saved the change but could not apply it everywhere."
+        : `Flywheel could not apply the change everywhere. ${result.durabilityWarning}`,
     }
     default: return { ok: false, error: new Error(result.message) }
   }

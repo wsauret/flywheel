@@ -5,7 +5,8 @@
 
 import type { FrontendActivity } from "../runtime/app-service-types.js"
 import type { RuntimeAuthProfileWriteScope } from "../auth/auth-profile-selection-protocol-types.js"
-import type { ModelOptionRow } from "../auth/model-assignment-protocol-types.js"
+import type { RuntimeAuthProfileView } from "../auth/auth-status-protocol-types.js"
+import type { ModelAssignmentRow, ModelOptionRow } from "../auth/model-assignment-protocol-types.js"
 import type { SettingScope } from "../settings/setting-catalog.js"
 
 const CHAT_SCOPE_LABELS = {
@@ -21,6 +22,29 @@ export function chatScopeChoices(sessionId: string | undefined) {
     ? [{ kind: "defaults" }]
     : [{ kind: "session", sessionId }, { kind: "defaults" }, { kind: "defaults-and-session", sessionId }]
   return scopes.map((scope) => ({ scope, label: CHAT_SCOPE_LABELS[scope.kind] }))
+}
+
+/** A role compares its own model and effort with inheritance. A workflow record instead reports who chose it for this run. */
+export function modelAssignmentMark(row: ModelAssignmentRow, workflow = false): string | undefined {
+  const changed = workflow ? row.modelSource === "explicit" : !row.matchesInheritedPair
+  return changed ? "set by you" : undefined
+}
+
+/** The profile beside the Models title, only when there is a choice of profiles. */
+export function modelProfileMark(profile: RuntimeAuthProfileView | undefined): string | undefined {
+  if (!profile || profile.availableProfiles.length < 2) return undefined
+  return profile.source === "environment" || profile.source === "project"
+    ? `${profile.displayName} (${profile.source})`
+    : profile.displayName
+}
+
+/** A picker names the profile only for a write that changes its defaults. */
+export function modelScopeNote(scope: RuntimeAuthProfileWriteScope["kind"] | "profile", profile: RuntimeAuthProfileView | undefined): string {
+  if (scope === "session") return "Applies to this session"
+  const name = profile && profile.availableProfiles.length > 1 ? profile.displayName : undefined
+  if (scope === "profile") return name ? `Applies to the ${name} profile` : "Applies to this profile"
+  const target = scope === "defaults" ? "new sessions" : "this session and new sessions"
+  return `Applies to ${target}${name ? ` in the ${name} profile` : ""}`
 }
 
 /** A compound model write uses the chat profile, not a second profile's defaults. */
@@ -145,6 +169,8 @@ export function formatCost(usd: number): string {
 export function formatTokenPrice(usd: number): string {
   return Number.isInteger(usd) ? `$${usd}` : `$${usd.toFixed(usd < 0.01 ? 4 : 2)}`
 }
+
+export const FAST_UNAVAILABLE = "Not available for this model"
 
 /** What Fast does for a model that offers it: the provider's own words, or the fast price against the standard price
  *  when the provider gives none (PI-MODEL-106). */

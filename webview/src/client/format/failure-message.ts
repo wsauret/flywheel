@@ -7,13 +7,13 @@
  *  as such. */
 export function describeFailure(cause: unknown): string {
   const message = readMessage(cause)
-  if (message === undefined) return "the runtime did not answer"
+  if (message === undefined) return "Flywheel did not answer"
   // The transport's own errors all mean the same thing from here: the
   // connection went away mid-call. The client reconnects on its own. Every
   // name the RPC and socket layers give an error counts, so none of those
   // names reaches the screen.
   if (/\bRpcClient|Socket[A-Za-z]*Error|socket error|ECONNREFUSED|EPIPE|closed/i.test(message)) {
-    return "the connection to the runtime dropped. It reconnects on its own; try that again in a moment"
+    return "the connection to Flywheel dropped. It reconnects on its own; try that again in a moment"
   }
   return message
 }

@@ -165,7 +165,7 @@ describe("running work reads as running", () => {
       [{ status: "partial" }, "◐", "Partial: Found the cause"],
       [{ status: "paused", pausedBy: "person" }, "‖", "Interrupted by you"],
       [{ status: "paused", pausedBy: "agent" }, "‖", "Interrupted by the parent"],
-      [{ status: "paused", pausedBy: "runtime" }, "‖", "Interrupted by the runtime"],
+      [{ status: "paused", pausedBy: "runtime" }, "‖", "Interrupted by Flywheel"],
       [{ status: "interrupted" }, "‖", "Interrupted"],
       [{ status: "stopped" }, "–", "Canceled"],
       [{ status: "cancelled" }, "–", "Canceled by the parent"],

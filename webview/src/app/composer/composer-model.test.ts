@@ -1,6 +1,7 @@
 import { strict as assert } from "node:assert"
 import { test } from "node:test"
 
+import { authView, provider } from "../../test-support/session-connection-fixture.js"
 import { mountComposerSubmission } from "./composer-submission-loader-fixture.js"
 
 test("the model button names the effort that the model takes, says fast while the seat runs fast, and stays the same button when either changes", () => {
@@ -17,6 +18,29 @@ test("the model button names the effort that the model takes, says fast while th
     assert.equal(mounted.modelText(), "plain-model")
     assert.equal(button?.properties.title, "plain-model. Change the model.")
     assert.equal(mounted.modelButton(), button)
+  } finally { mounted.dispose() }
+})
+
+test("the same prompt button opens Authentication when no provider can serve, then returns to the model", () => {
+  const mounted = mountComposerSubmission()
+  try {
+    const button = mounted.modelButton()
+    assert.ok(button)
+    assert.equal(button.properties.disabled, true)
+    mounted.publish({ stage: "needs_provider", authStatus: { snapshotPosition: 1, auth: authView([]) } })
+    assert.equal(mounted.modelText(), "Connect a model provider")
+    const click = button.properties.onClick
+    assert.ok(typeof click === "function")
+    click()
+    mounted.publish({ authStatus: { snapshotPosition: 2, auth: authView([provider({ source: "oauth", expired: true })]) } })
+    assert.equal(mounted.model(), "Reconnect Anthropic")
+    mounted.publish({ authStatus: { snapshotPosition: 3, auth: authView([provider({ catalog: { kind: "unavailable", reason: "authentication-invalid" } })]) } })
+    assert.equal(mounted.model(), "Reconnect Anthropic")
+    mounted.publish({ stage: "ready", authStatus: { snapshotPosition: 4, auth: authView([provider()]) }, activeModel: { model: "new-model" } })
+    assert.equal(mounted.modelButton(), button)
+    assert.equal(mounted.modelText(), "new-model")
+    click()
+    assert.deepEqual(mounted.opened, ["providers", "model"])
   } finally { mounted.dispose() }
 })
 

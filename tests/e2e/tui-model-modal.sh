@@ -100,26 +100,26 @@ sleep 2
 echo "T-01: /model opens role assignments"
 send_text "/model"
 wait_and_capture 1 "T-01a-session-scope.log"
-assert_contains "T-01a-session-scope.log" "Models › This session" "T-01a-session-title" || true
-assert_contains "T-01a-session-scope.log" "Profile: Model Modal Fixture" "T-01a-session-profile" || true
+assert_contains "T-01a-session-scope.log" "This session" "T-01a-session-title" || true
+assert_contains "T-01a-session-scope.log" "Models  Model Modal Fixture" "T-01a-session-profile" || true
 assert_contains "T-01a-session-scope.log" "g scope" "T-01a-session-help" || true
 send_keys "g"
 wait_and_capture 2 "T-01a-models-open.log"
-assert_contains "T-01a-models-open.log" "Models › New sessions" "T-01a-title" || true
-assert_contains "T-01a-models-open.log" "Profile: Model Modal Fixture" "T-01a-defaults-profile" || true
+assert_contains "T-01a-models-open.log" "New sessions" "T-01a-title" || true
+assert_contains "T-01a-models-open.log" "Models  Model Modal Fixture" "T-01a-defaults-profile" || true
 assert_contains "T-01a-models-open.log" "g scope" "T-01a-defaults-help" || true
-assert_contains "T-01a-models-open.log" "Chat" "T-01a-chat" || true
+assert_contains "T-01a-models-open.log" "Main agent" "T-01a-chat" || true
 assert_contains "T-01a-models-open.log" "Agents" "T-01a-agents" || true
 assert_contains "T-01a-models-open.log" "Reviewer" "T-01a-reviewer" || true
 assert_not_contains "T-01a-models-open.log" "Workflows" "T-01a-no-workflows-group" || true
 assert_not_contains "T-01a-models-open.log" "Subagents" "T-01a-no-subagents-group" || true
-assert_contains "T-01a-models-open.log" "ctrl+r reset New sessions" "T-01a-reset-help" || true
+assert_contains "T-01a-models-open.log" "ctrl+r reset" "T-01a-reset-help" || true
 
 echo "T-02: Workflow effort edit persists"
 nav_down 1
 send_keys Enter
 wait_and_capture 2 "T-02a-worker-model.log"
-assert_contains "T-02a-worker-model.log" "Models › Auth profile › Workflow › Model" "T-02a-model-view" || true
+assert_contains "T-02a-worker-model.log" "Models › Profile › Workflow" "T-02a-model-view" || true
 assert_not_contains "T-02a-worker-model.log" "Choose the model for this assignment" "T-02a-no-generic-helper" || true
 assert_contains "T-02a-worker-model.log" "Powerful" "T-02a-tier-heading" || true
 assert_not_contains "T-02a-worker-model.log" "Powerful newest first" "T-02a-no-redundant-tier-sort-copy" || true
@@ -129,7 +129,7 @@ assert_not_contains "T-02a-worker-model.log" "high cost" "T-02a-no-high-cost-pre
 assert_not_contains "T-02a-worker-model.log" "chat-latest" "T-02a-no-chat-latest" || true
 assert_not_contains "T-02a-worker-model.log" "o3" "T-02a-no-legacy-o-series" || true
 assert_not_contains "T-02a-worker-model.log" "gpt-4" "T-02a-no-legacy-gpt4" || true
-assert_contains_regex "T-02a-worker-model.log" "gpt-5\.5 +■+ +Medium +current" "T-02a-inline-effort-meter" || true
+assert_contains_regex "T-02a-worker-model.log" "gpt-5\.5 +■+□* +Medium +[›»★ ]*●" "T-02a-inline-effort-meter" || true
 assert_contains "T-02a-worker-model.log" "●" "T-02a-price-marker" || true
 assert_contains "T-02a-worker-model.log" "Input" "T-02a-price-input-heading" || true
 assert_contains "T-02a-worker-model.log" "Cached input" "T-02a-price-cached-heading" || true
@@ -144,8 +144,8 @@ assert_not_contains "T-02a-worker-model.log" "more below" "T-02a-no-more-below" 
 
 send_keys Left
 wait_and_capture 1 "T-02b-worker-effort-inline.log"
-assert_contains_regex "T-02b-worker-effort-inline.log" "gpt-5\.5 +■+ +Low +current" "T-02b-low-inline" || true
-assert_contains "T-02b-worker-effort-inline.log" "Models › Auth profile › Workflow › Model" "T-02b-remains-model-view" || true
+assert_contains_regex "T-02b-worker-effort-inline.log" "gpt-5\.5 +■+□* +Low +[›»★ ]*●" "T-02b-low-inline" || true
+assert_contains "T-02b-worker-effort-inline.log" "Models › Profile › Workflow" "T-02b-remains-model-view" || true
 send_keys Enter
 wait_and_capture 2 "T-02c-worker-saved.log"
 assert_contains "T-02c-worker-saved.log" "Workflow" "T-02c-back-to-assignments" || true
@@ -155,10 +155,10 @@ assert_section_field "profiles.$AUTH_PROFILE.roles.chat" "effort" "medium" "T-02
 
 send_keys Enter
 wait_and_capture 2 "T-02d-worker-reopened.log"
-assert_contains_regex "T-02d-worker-reopened.log" "gpt-5\.5 +■+ +Low +current" "T-02d-role-effort-reopened" || true
+assert_contains_regex "T-02d-worker-reopened.log" "gpt-5\.5 +■+□* +Low +[›»★ ]*●" "T-02d-role-effort-reopened" || true
 send_keys Backspace
 wait_and_capture 1 "T-02e-worker-back.log"
-assert_contains "T-02e-worker-back.log" "Models › New sessions" "T-02e-back-to-assignments" || true
+assert_contains "T-02e-worker-back.log" "New sessions" "T-02e-back-to-assignments" || true
 
 echo "T-03: Ctrl+R reset restores role defaults and clears step overrides"
 send_keys C-r
@@ -176,11 +176,11 @@ assert_section_field_absent "profiles.$AUTH_PROFILE.roles.\"brief.plan\"" "effor
 echo "T-04: Cycle through Both and back to this chat"
 send_keys g
 wait_and_capture 2 "T-04a-scope-both.log"
-assert_contains "T-04a-scope-both.log" "Models › Both" "T-04a-both-title" || true
-assert_contains "T-04a-scope-both.log" "This session and new sessions using Model Modal Fixture" "T-04a-both-context" || true
+assert_contains "T-04a-scope-both.log" "Both" "T-04a-both-title" || true
+assert_contains "T-04a-scope-both.log" "Models  Model Modal Fixture" "T-04a-both-context" || true
 send_keys g
 wait_and_capture 2 "T-04b-scope-session.log"
-assert_contains "T-04b-scope-session.log" "Models › This session" "T-04b-session-title" || true
+assert_contains "T-04b-scope-session.log" "This session" "T-04b-session-title" || true
 send_keys Escape
 sleep 0.5
 
@@ -204,34 +204,35 @@ open_models_modal
 wait_and_capture 2 "T-05c-open-session-scope.log"
 send_keys Enter
 wait_and_capture 2 "T-05d-chat-model-list.log"
-assert_contains "T-05d-chat-model-list.log" "Models › This session › Main agent › Model" "T-05d-chat-model-title" || true
+assert_contains "T-05d-chat-model-list.log" "Models › This session › Main agent" "T-05d-chat-model-title" || true
 nav_down 1
 send_keys Left
 wait_and_capture 1 "T-05e-chat-effort-inline.log"
-assert_contains_regex "T-05e-chat-effort-inline.log" "gpt-5\.4 +■+ +Low" "T-05e-chat-low-inline" || true
+assert_contains_regex "T-05e-chat-effort-inline.log" "gpt-5\.4 +■+□* +Low" "T-05e-chat-low-inline" || true
 send_keys Enter
 wait_and_capture 1 "T-05f-chat-session-saved.log"
 assert_contains "T-05f-chat-session-saved.log" "Updated Main agent for this session" "T-05f-session-save-toast" || true
 assert_not_contains "T-05f-chat-session-saved.log" "Updated Main agent for new sessions" "T-05f-no-default-save-toast" || true
 assert_section_field_absent "profiles.$AUTH_PROFILE.roles.chat" "model" "T-05f-chat-model-default-unchanged" || true
 
-echo "T-06: Footer marks chat model divergence and other open chat stays unchanged"
+echo "T-06: Prompt shows the session model without a star and the other session stays unchanged"
 send_keys Escape
 wait_and_capture 2 "T-06a-footer-divergence.log"
-assert_contains "T-06a-footer-divergence.log" "gpt-5.4 low*" "T-06a-footer-divergence-marker" || true
+assert_contains "T-06a-footer-divergence.log" "gpt-5.4 low" "T-06a-session-model" || true
+assert_not_contains "T-06a-footer-divergence.log" "gpt-5.4 low*" "T-06a-no-star" || true
 send_keys M-2
 wait_and_capture "$WAIT_SHORT" "T-06b-second-chat-foregrounded.log"
 assert_contains "T-06b-second-chat-foregrounded.log" "gpt-5.5 medium" "T-06b-second-chat-unchanged-by-session-edit" || true
-assert_not_contains "T-06b-second-chat-foregrounded.log" "gpt-5.4 low*" "T-06b-second-chat-no-session-leak" || true
+assert_not_contains "T-06b-second-chat-foregrounded.log" "gpt-5.4 low" "T-06b-second-chat-no-session-leak" || true
 echo "T-07: The model for new chats persists in TOML"
 open_models_modal
 wait_and_capture 2 "T-07a-open-session-scope.log"
 send_keys "g"
 wait_and_capture 2 "T-07b-defaults-scope.log"
-assert_contains "T-07b-defaults-scope.log" "Models › New sessions" "T-07b-defaults-title-root" || true
+assert_contains "T-07b-defaults-scope.log" "New sessions" "T-07b-defaults-title-root" || true
 send_keys Enter
 wait_and_capture 2 "T-07c-default-chat-model-list.log"
-assert_contains "T-07c-default-chat-model-list.log" "Models › New sessions › Main agent › Model" "T-07c-default-chat-model-title" || true
+assert_contains "T-07c-default-chat-model-list.log" "Models › New sessions › Main agent" "T-07c-default-chat-model-title" || true
 nav_down 3
 send_keys Left
 wait_and_capture 1 "T-07d-default-chat-effort-inline.log"
@@ -244,14 +245,14 @@ assert_section_field "profiles.$AUTH_PROFILE.roles.chat" "model" "gpt-5-mini" "T
 assert_section_field "profiles.$AUTH_PROFILE.roles.chat" "effort" "low" "T-07e-chat-effort-default-persisted" || true
 send_keys Escape
 wait_and_capture 1 "T-07f-defaults-closed.log"
-assert_not_contains "T-07f-defaults-closed.log" "Models › New sessions" "T-07f-defaults-modal-closed" || true
+assert_not_contains "T-07f-defaults-closed.log" "New sessions" "T-07f-defaults-modal-closed" || true
 echo "T-07g: Global defaults do not rewrite open chat snapshots"
 wait_and_capture 2 "T-07g-second-chat-after-default-change.log"
 assert_contains "T-07g-second-chat-after-default-change.log" "gpt-5.5 medium" "T-07g-second-chat-still-original-snapshot" || true
 assert_not_contains "T-07g-second-chat-after-default-change.log" "gpt-5-mini low" "T-07g-second-chat-not-global-default" || true
 send_keys M-1
 wait_and_capture "$WAIT_SHORT" "T-07h-original-chat-after-default-change.log"
-assert_contains "T-07h-original-chat-after-default-change.log" "gpt-5.4 low*" "T-07h-original-chat-still-session-snapshot" || true
+assert_contains "T-07h-original-chat-after-default-change.log" "gpt-5.4 low" "T-07h-original-chat-still-session-snapshot" || true
 # Seed a durable turn without hitting a provider; blank chat shells are pruned on restart.
 (cd "$PROJECT_DIR" && bun --conditions=browser -e '
   import { createSqliteEventStore } from "./src/infra/substrate/store/sqlite-event-store.js";
@@ -307,11 +308,11 @@ open_models_modal
 wait_and_capture 2 "T-08d-open-after-restart.log"
 send_keys Enter
 wait_and_capture 2 "T-08e-chat-model-after-restart.log"
-assert_contains "T-08e-chat-model-after-restart.log" "Models › This session › Main agent › Model" "T-08e-chat-model-title" || true
-assert_contains_regex "T-08e-chat-model-after-restart.log" "gpt-5\.4 +■+ +[A-Za-z-]+ +current" "T-08e-session-model-current-after-restart" || true
+assert_contains "T-08e-chat-model-after-restart.log" "Models › This session › Main agent" "T-08e-chat-model-title" || true
+assert_contains_regex "T-08e-chat-model-after-restart.log" "gpt-5\.4 +■+□* +[A-Za-z-]+ +[›»★ ]*●" "T-08e-session-model-current-after-restart" || true
 assert_not_contains "T-08e-chat-model-after-restart.log" "gpt-5.4 OpenAI" "T-08e-current-model-provider-free-after-restart" || true
-assert_not_contains_regex "T-08e-chat-model-after-restart.log" "gpt-5\.5 +■+ +[A-Za-z-]+ +current" "T-08e-boot-model-not-current-after-restart" || true
-assert_not_contains_regex "T-08e-chat-model-after-restart.log" "gpt-5-mini +■+ +[A-Za-z-]+ +current" "T-08e-default-model-not-current-after-restart" || true
+assert_not_contains_regex "T-08e-chat-model-after-restart.log" "gpt-5\.5 +■+□* +[A-Za-z-]+ +[›»★ ]*●" "T-08e-boot-model-not-current-after-restart" || true
+assert_not_contains_regex "T-08e-chat-model-after-restart.log" "gpt-5-mini +■+□* +[A-Za-z-]+ +[›»★ ]*●" "T-08e-default-model-not-current-after-restart" || true
 send_keys Escape
 sleep 0.5
 

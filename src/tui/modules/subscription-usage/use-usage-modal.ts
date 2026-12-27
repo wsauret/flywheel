@@ -1,8 +1,8 @@
-import { createEffect, createSignal, on, onCleanup, type Accessor, type JSX } from "solid-js"
+import { createEffect, createMemo, createSignal, on, onCleanup, type Accessor, type JSX } from "solid-js"
 import { errorMessage } from "../../../infra/diagnostics/error-message.js"
 import { explainedByConnection } from "../../../protocol/client/runtime/connection-failures.js"
 import type { RuntimeAuthStatusScope, RuntimeAuthView } from "../../../protocol/auth/auth-status-protocol-types.js"
-import { type UsageMetadataResult, type UsageAccountsQuery, type UsageAccountsResult, type UsageHistoryQuery, type UsageHistoryRange, type UsageHistoryResult, type UsageApplyResetMutation, type UsageApplyResetResult, type UsageMutationResult, type UsageOpenMutation, type UsageReadFailure, type UsageSpendQuery, type UsageSpendResult, USAGE_HISTORY_RANGES } from "../../../protocol/modules/subscription-usage.js"
+import { spendRows, type SpendRow, type UsageMetadataResult, type UsageAccountsQuery, type UsageAccountsResult, type UsageHistoryQuery, type UsageHistoryRange, type UsageHistoryResult, type UsageApplyResetMutation, type UsageApplyResetResult, type UsageMutationResult, type UsageOpenMutation, type UsageReadFailure, type UsageSpendQuery, type UsageSpendResult, USAGE_HISTORY_RANGES } from "../../../protocol/modules/subscription-usage.js"
 
 import type { ListModalKeyEvent } from "../../components/modal/select/modal-list-keys.js"
 import type { ModalContext, ModalHandle } from "../../components/modal-stack.js"
@@ -56,6 +56,8 @@ export interface UsageModalHook {
   usageHistory: Accessor<UsageHistoryResult | undefined>
   usageLoading: Accessor<boolean>
   usageFailure: Accessor<UsageReadFailure | undefined>
+  selectedModel: Accessor<string | undefined>
+  selectSpendRow: (row: SpendRow) => void
   selectedSourceId: Accessor<string | undefined>
   usageSpendRange: Accessor<UsageHistoryRange>
   usageHistoryRange: Accessor<UsageHistoryRange>
@@ -98,10 +100,17 @@ export function useUsageModal(deps: UsageModalDeps): UsageModalHook {
   const [view, setView] = createSignal<UsageModalView>("accounts")
   const [accounts, setAccounts] = createSignal<UsageAccountsResult>()
   const [spend, setSpend] = createSignal<UsageSpendResult>()
+  const spendItems = createMemo(() => {
+    const result = spend()
+    return result ? spendRows(result) : []
+  })
   const [history, setHistory] = createSignal<UsageHistoryResult>()
   const [loading, setLoading] = createSignal(false)
   const [failure, setFailure] = createSignal<UsageReadFailure>()
-  const [selectedSourceId, setSelectedSourceIdSignal] = createSignal<string>()
+  const [selection, setSelection] = createSignal<{ sourceId?: string; model?: string }>({})
+  const selectedSourceId = () => selection().sourceId
+  const selectedModel = () => selection().model
+  const selectSpendRow = ({ sourceId, model }: SpendRow) => setSelection({ sourceId, model })
   const [historyRange, setHistoryRangeSignal] = createSignal<UsageHistoryRange>("24h")
   const [spendRange, setSpendRangeSignal] = createSignal<UsageHistoryRange>("Month")
   const [showDetailMetrics, setShowDetailMetrics] = createSignal(false)
@@ -133,15 +142,15 @@ export function useUsageModal(deps: UsageModalDeps): UsageModalHook {
   const reset = (): void => {
     currentScroll.reset(); spendScroll.reset()
     setAccounts(undefined); setSpend(undefined); setHistory(undefined)
-    setSelectedSourceIdSignal(undefined); setShowDetailMetrics(false); setFailure(undefined); setResetAttempt({ kind: "idle" })
+    setSelection({}); setShowDetailMetrics(false); setFailure(undefined); setResetAttempt({ kind: "idle" })
   }
   const selectAvailable = (ids: readonly string[], preferred = selectedSourceId()): void => {
-    setSelectedSourceIdSignal(preferred && ids.includes(preferred) ? preferred : ids[0])
+    setSelection({ sourceId: preferred && ids.includes(preferred) ? preferred : ids[0] })
   }
 
   /** Shows the view's recorded result. A preview only displays it: the request that started it still owns `loading` and the
    *  failure. A background check settles as a check (`settleCheck`). */
-  async function queryView(next: UsageModalView, request: UsageRequest, { preserveScroll = false, preview = false, background = false } = {}): Promise<void> {
+  async function queryView(next: UsageModalView, request: UsageRequest, { preview = false, background = false } = {}): Promise<void> {
     const { scope, profileId } = request
     let failed: UsageReadFailure | undefined
     try {
@@ -153,7 +162,13 @@ export function useUsageModal(deps: UsageModalDeps): UsageModalHook {
       if (!isLive(request)) return
       if (result.profileId !== profileId) { if (!preview) setLoading(false); return }
       if (next === "accounts" && isKind(result, "usage.accounts")) { setAccounts(result); selectAvailable(result.sources.map((source) => source.sourceId)) }
-      else if (next === "spend" && isKind(result, "usage.spend")) { setSpend(result); selectAvailable(result.sources.map((source) => source.sourceId)); if (!preserveScroll) spendScroll.reset() }
+      else if (next === "spend" && isKind(result, "usage.spend")) {
+        const previous = spend()
+        const source = result.sources.find(item => item.sourceId === selectedSourceId())
+        if (!source && (selectedSourceId() !== undefined || !previous)) selectAvailable(result.sources.map(item => item.sourceId))
+        else if (source && selectedModel() && !source.models.some(model => model.model === selectedModel())) setSelection({ sourceId: source.sourceId })
+        setSpend(result)
+      }
       else if (next === "history" && isKind(result, "usage.history")) { setHistory(result); selectAvailable(result.sources.map((source) => source.sourceId)) }
       else failed = readFailure(`Invalid usage ${next} response fields: ${invalidUsageFields(result)}`)
     } catch (cause) { failed = readFailure(cause) }
@@ -182,7 +197,7 @@ export function useUsageModal(deps: UsageModalDeps): UsageModalHook {
       // A new request id retires the preview, so a late recorded reading never replaces the checked one.
       const checked = nextRequest()
       setLoading(true)
-      await queryView(view(), checked, { preserveScroll: true })
+      await queryView(view(), checked)
     })()
   }
   function closeUsageModal(): void { if (resetAttempt().kind === "busy") return; entry?.close(); currentScroll.reset(); spendScroll.reset() }
@@ -195,7 +210,7 @@ export function useUsageModal(deps: UsageModalDeps): UsageModalHook {
       if (!isLive(request) || metadata.profileId !== request.profileId) return
       const displayed = view() === "accounts" ? accounts() : view() === "spend" ? spend() : history()
       if (displayed?.revision === metadata.revision && displayed.authorityIncarnation === metadata.authorityIncarnation && displayed.generation === metadata.generation) { settleCheck(request, false); return }
-      await queryView(view(), request, { preserveScroll: true, background: true })
+      await queryView(view(), request, { background: true })
     } catch { settleCheck(request, true) }
     finally { refreshing = false }
   }
@@ -220,7 +235,7 @@ export function useUsageModal(deps: UsageModalDeps): UsageModalHook {
   function setSelectedSourceId(sourceId: string): void {
     if (!sourceIds().includes(sourceId) || sourceId === selectedSourceId() || resetAttempt().kind === "busy") return
     currentScroll.reset()
-    setSelectedSourceIdSignal(sourceId)
+    setSelection({ sourceId })
   }
   function moveSelection(delta: -1 | 1): void {
     const ids = sourceIds(); const index = selectedSourceId() ? ids.indexOf(selectedSourceId() ?? "") : -1
@@ -288,7 +303,14 @@ export function useUsageModal(deps: UsageModalDeps): UsageModalHook {
     return false
   }
   function handleSpendKey(key: string): boolean {
-    if (key === "up" || key === "down" || key === "k" || key === "j") { moveSelection(key === "up" || key === "k" ? -1 : 1); return true }
+    if (key === "pageup" || key === "pagedown") { spendScroll.pageBy(key === "pageup" ? -1 : 1); return true }
+    if (key === "up" || key === "down" || key === "k" || key === "j") {
+      const rows = spendItems()
+      const index = rows.findIndex(row => row.sourceId === selectedSourceId() && row.model === selectedModel())
+      const row = rows[index + (key === "up" || key === "k" ? -1 : 1)]
+      if (row) selectSpendRow(row)
+      return true
+    }
     if (USAGE_SUBMIT_KEYS.has(key)) {
       if (spend()?.sources.find((source) => source.sourceId === selectedSourceId())?.active) setUsageView("accounts")
       return true
@@ -297,6 +319,8 @@ export function useUsageModal(deps: UsageModalDeps): UsageModalHook {
     return false
   }
   function handleHistoryKey(key: string): boolean {
+    if (key === "c") { setShowDetailMetrics(visible => !visible); return true }
+    if (key === "pageup" || key === "pagedown") { currentScroll.pageBy(key === "pageup" ? -1 : 1); return true }
     if (key === "up" || key === "down" || key === "k" || key === "j") { moveSelection(key === "up" || key === "k" ? -1 : 1); return true }
     if (key === "left" || key === "right") { setHistoryRange(moveRange(historyRange(), key === "left" ? -1 : 1)); return true }
     return false
@@ -345,7 +369,7 @@ export function useUsageModal(deps: UsageModalDeps): UsageModalHook {
     openUsageModal, loadUsage, closeUsageModal, refreshUsage, setUsageView,
     setSelectedSourceId, setSpendRange, setHistoryRange, beginApplyReset, confirmApplyReset, cancelApplyReset,
     usageView: view, usageAccounts: accounts, usageSpend: spend, usageHistory: history,
-    usageLoading: loading, usageFailure: failure, selectedSourceId,
+    usageLoading: loading, usageFailure: failure, selectedSourceId, selectedModel, selectSpendRow,
     usageSpendRange: spendRange, usageHistoryRange: historyRange, usageShowDetailMetrics: showDetailMetrics,
     resetAttempt, currentScroll, spendScroll,
   }

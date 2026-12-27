@@ -83,6 +83,15 @@ describe("oauth login abort", () => {
     expect(storedAccounts(authDir, "github_copilot")).toEqual([]);
   });
 
+  it("refuses adding the same ChatGPT identity twice without replacing its login", async () => {
+    const authDir = makeAuthDir("login-duplicate-");
+    const flow = flowOf(chatgptModule, async () => chatgptResult);
+    await flow.login(optionsFor(authDir));
+    const original = storedAccounts(authDir, "chatgpt");
+    await expect(flow.login(optionsFor(authDir))).rejects.toThrow("already exists");
+    expect(storedAccounts(authDir, "chatgpt")).toEqual(original);
+  });
+
   it("returns the committed login when cancellation arrives after the credential is stored", async () => {
     const authDir = makeAuthDir("login-abort-");
     const controller = new AbortController();

@@ -58,6 +58,7 @@ import { createSessionSurface, type SessionSurface } from "./sessions/create-ses
 import { createSessionDetailCache, type SessionDetailCache } from "../../adapters/session-detail-cache.js"
 import { isEmptyNewChat } from "./session-empty-state.js"
 import type { SpinnerStatusSource } from "../../components/activity/create-spinner-status.js"
+import { providerSetup } from "../../../protocol/client/providers/provider-setup.js"
 import { sessionModelLabel } from "./active-model-label.js"
 
 // The terminal-title prefix is a TUI concern with exactly one consumer.
@@ -494,6 +495,7 @@ export function createShellState(deps: {
   const { output: transcriptCache, status: statusCache, budget: budgetCache, question: questionCache, roles: roleCache, runtime: transportHealth, auth: authCache, updates: updateCache, modules: moduleCache, config, commands: commandCatalog, gitAiAttribution, git, commandUsage } = intake
   const sessionRow = (sessionId: string): SessionRow | undefined => sessionCatalog.row(sessionId) ?? intake.session_detail.view(sessionId)?.row
   const activeModelLabel = createMemo(() => {
+    if (providerSetup(authCache.view()) === "none") return "no model"
     const id = foregroundId()
     return sessionModelLabel(id === undefined ? undefined : roleCache.view(id), sessionCatalog.chatDefault())
   })

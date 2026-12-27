@@ -98,7 +98,7 @@ export interface SettingsModalHook {
 
 type RuntimePolicyResult = { ok: true } | { ok: false; error: { message: string } }
 
-const UPDATE_POLICY_PENDING = "Automatic updates are unavailable until the runtime publishes its update status"
+const UPDATE_POLICY_PENDING = "Automatic updates are unavailable until Flywheel checks the update status."
 
 
 export function useSettingsModal(deps: SettingsModalDeps): SettingsModalHook {
@@ -109,9 +109,9 @@ export function useSettingsModal(deps: SettingsModalDeps): SettingsModalHook {
 
   function dispatchProfile(command: Parameters<SettingsModalDeps["appService"]["dispatch"]>[0], success: string): void {
     void deps.appService.dispatch(command).then((result) => {
-      if (result === undefined) deps.showToast({ message: "Auth profile command returned no result", variant: "error" })
+      if (result === undefined) deps.showToast({ message: "Profile command returned no result", variant: "error" })
       else if ("ok" in result && result.ok === false) {
-        const message = "error" in result && typeof result.error === "string" ? result.error : "Auth profile command failed"
+        const message = "error" in result && typeof result.error === "string" ? result.error : "Profile command failed"
         deps.showToast({ message, variant: "error" })
       }
       else if ("warning" in result && typeof result.warning === "string") deps.showToast({ message: result.warning, variant: "warning", duration: 8000 })

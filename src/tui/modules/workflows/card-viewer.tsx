@@ -7,7 +7,7 @@ import { Key } from "@solid-primitives/keyed"
 import { createKeyedListSelection } from "../../hooks/overlays/modals/create-keyed-list-selection.js"
 import { useListSelectionReveal } from "../../components/modal/scroll/use-list-selection-reveal.js"
 import type { RuntimeClient } from "../../../protocol/runtime/app-service-types.js"
-import { childCardFinal, dispatchInterrupt, resumeMutation, resumeNotice, workflowCardControls, type ControlRefusal } from "../../../protocol/client/work/session-controls.js"
+import { childCardFinal, dispatchInterrupt, resumeMutation, resumeNotice, workflowCardControls, type ChildCancelOptions, type ControlRefusal } from "../../../protocol/client/work/session-controls.js"
 import { errorMessage } from "../../../infra/diagnostics/error-message.js"
 import { workflowCard, workflowCardChoice, workflowCardNotice, workflowCardSettled, workflowRunConfigurable, workflowRunName, workflowRunState, type WorkflowCardChoices } from "../../../protocol/client/work/workflow/workflow-card.js"
 import { workflowOutline } from "../../../protocol/client/work/workflow/workflow-outline.js"
@@ -71,7 +71,7 @@ export interface WorkflowCardViewerProps extends WorkflowRoleReadings {
   readonly models: WorkflowModelSettingsCache
   readonly showToast: (opts: { message: string; variant: "info" | "warning" | "error" | "success" }) => void
   /** Asks the person to confirm the Cancel of the workflow that `name` names. */
-  readonly confirmCancel: (name: string) => Promise<boolean>
+  readonly confirmCancel: (name: string, options?: ChildCancelOptions) => Promise<boolean>
 }
 
 /** The full-size card of a workflow: its whole plan, which replaces the
@@ -170,7 +170,7 @@ export function WorkflowCardViewer(props: WorkflowCardViewerProps) {
       }]),
       ...(current === undefined || resumeBeside === undefined ? [] : [{ label: "Resume", press: () => { void props.appService.dispatch(resumeMutation(current)).then(report) } }]),
       ...(stop === undefined ? [] : [{ label: "Cancel", press: () => {
-        void props.confirmCancel(label())
+        void props.confirmCancel(label(), { kind: "workflow", interruptible: admitted().primary === "interrupt" })
           .then((confirmed) => confirmed ? props.appService.dispatch(stop) : undefined)
           .then((result) => { if (result !== undefined) report(result) })
           .catch((cause: unknown) => report({ ok: false, error: errorMessage(cause) }))

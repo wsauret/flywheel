@@ -272,7 +272,7 @@ function displayValue(row: SettingsVisibleRow): string {
  *  a CLI-forced policy are effective capabilities, so they read as enabled;
  *  None is a disabled numeric limit, so it reads as off. */
 function valueColor(value: string, active: boolean, theme: ReturnType<typeof useTheme>["theme"]) {
-  if (value === "YES" || value === WORKFLOWS_MODE_LABELS.ask || value === "On" || value === "On - active" || value === "On - not configured" || value === "On for this run via CLI") return theme.primary
+  if (value === "YES" || value === WORKFLOWS_MODE_LABELS.ask || value === "On" || value.startsWith("On - ") || value === "On for this run via CLI") return theme.primary
   if (value === "NO" || value === "Off" || value === "None" || value === "N/A") return theme.textMuted
   return active ? theme.primary : theme.textMuted
 }

@@ -86,13 +86,21 @@ When a recoverable authentication or provider-configuration condition blocks aut
 
 Provider requests identify Flywheel consistently wherever the provider permits application attribution, while required provider compatibility identities remain intact.
 
-## PI-MODEL-008: Model assignment inheritance indicator
+## PI-MODEL-008: Model lists mark only what the person changed
 
-Model assignment lists show only the ↳ glyph when the effective model and effort both match the inherited pair, and show no indicator when either value differs.
+A list of model assignments says set by you beside a role whose own setting gives it another model or effort than it would inherit. Every other role shows its model and effort without a mark.
 
 ## PI-MODEL-009: Provider controls target exact accounts
 
 Provider and account rows open Provider Settings, whose subscription model controls apply to the exact account being edited. Extra billing is account status, not a model-selection target. New credentials replace rejected credential data rather than preserving its rejection. Account settings distinguish usage status from model access and recommend recovery actions for the reported condition.
+
+## PI-MODEL-116: Authentication lists the person's providers before those to add
+
+Authentication first lists each provider that has an account, a key, a server, or a problem, those that need action first. Each account shows one state, in the same words on every client. Below, a list to add from holds every provider that can take an account, also one that already has accounts, so a second account is added like the first. A provider that takes one key leaves that list while it holds a key, and its row offers to replace it. Rows keep their order while the view is open.
+
+## PI-MODEL-117: A login reads expired only when it needs the person
+
+An account reads Expired only when its login cannot renew itself. A login that Flywheel renews with its next request reads Connected, and a login that the provider refused reads as needing attention. No client shows a usage state in place of a login problem.
 
 ## PI-MODEL-061: Authentication list navigation keeps the selected row in view
 
@@ -156,11 +164,11 @@ A picture spends an account as a session's model request does: included use firs
 
 ## PI-MODEL-053: Usage reports each account's tracked activity
 
-Each account's Flywheel activity reports the current local calendar month and each current account-wide provider usage window separately, with explicit date ranges. While Usage is open, tracked activity updates as model requests are recorded. Missing or partial accounting is explicit, and an unknown price is flagged on its account and model and adds no money. A period reads incomplete only while an ended request's usage is not yet in the ledger; a request in progress does not make it incomplete. An unavailable ledger reads unavailable, never zero.
+Each account's Flywheel activity reports the current local calendar month with its dates, and each current account-wide usage window beside its reading and reset time. When tracking began inside a period, the account states that date once. While Usage is open, activity updates as requests are recorded. Missing or partial accounting is explicit. An unknown price is flagged on its account and model and adds no money. A period reads incomplete only while an ended request's usage is not yet in the ledger; a request in progress does not make it incomplete. An unavailable ledger reads unavailable, never zero.
 
-## PI-MODEL-054: Spend keeps measured usage apart from billed spend
+## PI-MODEL-054: Spend keeps measured usage apart from money
 
-Spend reads over a chosen range as totals and then each source with its models, and it shows all tracked activity. It shows reported cache reuse, token breakdowns, and measured model-request counts, overall and by account and model, apart from billed spend and subscription-equivalent value. Requests that a provider served without a usage report, or whose report ended early, show beside the measured count as unmeasured or partially measured. An unmeasured request adds no tokens or money, and a partially measured request adds the lower bounds it reported.
+Spend reads over a chosen range as one table: the total, then each account with its models, each with money spent, subscription value, and tokens. It shows all tracked activity. Opening or selecting a row shows its reported cache reuse, token breakdown, and measured request count. Requests that a provider served without a usage report, or whose report ended early, show as unmeasured or partially measured. An unmeasured request adds no tokens or money, and a partially measured request adds the lower bounds it reported.
 
 ## PI-MODEL-055: History charts each account's use over the range
 
@@ -188,7 +196,7 @@ Adaptive is an experimental effort choice for OpenAI models on routes that suppo
 
 ## PI-MODEL-106: Fast mode is a choice beside effort
 
-Each session and each model role has a Fast switch beside its effort, and it is off until the person turns it on. The Fast command switches it for the conversation in view. The model controls on every client show the switch with the provider's own words on speed and usage. The model label says fast while the model in use serves it. The choice applies from the next request and stays when the model changes.
+Each session and each model role has a Fast switch beside its effort, and it is off until the person turns it on. The Fast command switches it for the conversation in view. The model controls on every client show the switch, with the provider's own words on speed and usage, when a listed model offers Fast or Fast is on. The model label says fast while the model in use serves it. The choice applies from the next request and stays when the model changes.
 
 ## PI-MODEL-107: Fast mode never changes where a request goes
 

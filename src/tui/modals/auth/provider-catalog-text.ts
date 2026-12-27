@@ -42,9 +42,3 @@ function discoveryFailureText(reason: Extract<ProviderCatalogDiscovery, { readon
   if (reason === "http") return "Provider request failed"
   return undefined
 }
-
-export function providerCatalogRequiresReconnect(catalog: ProviderCatalogDiscovery | undefined): boolean {
-  return catalog?.kind === "unavailable"
-    ? catalog.reason === "authentication-invalid"
-    : catalog?.liveOutcome === "authentication-invalid"
-}

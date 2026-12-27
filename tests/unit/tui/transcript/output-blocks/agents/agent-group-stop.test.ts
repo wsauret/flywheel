@@ -82,7 +82,7 @@ it("cancels a linked durable child through its parent's tool call", async () => 
     expect(cancelColumn).toBeGreaterThanOrEqual(0)
 
     await result.mockMouse.click(cancelColumn + 1, cancelRow)
-    expect(stopChild).toHaveBeenCalledWith("subagent-call", "Explorer with a deliberately long display name")
+    expect(stopChild).toHaveBeenCalledWith("subagent-call", "Explorer with a deliberately long display name", { kind: "subagent", interruptible: false })
     await result.mockMouse.click(cancelColumn + "Cancel".length, cancelRow)
     expect(stopChild).toHaveBeenCalledTimes(2)
     expect(stop).not.toHaveBeenCalled()
@@ -210,7 +210,7 @@ it("keeps the Cancel of a workflow card that the chat reads from its history", a
     expect(frame).toMatch(/Resume\s+Cancel/)
     const cancelRow = frame.split("\n").findIndex((line) => line.includes("Cancel"))
     await result.mockMouse.click((frame.split("\n")[cancelRow]?.lastIndexOf("Cancel") ?? 0) + 1, cancelRow)
-    expect(stopChild).toHaveBeenCalledWith("workflow-call", "Fanout Ui")
+    expect(stopChild).toHaveBeenCalledWith("workflow-call", "Fanout Ui", { kind: "workflow", interruptible: false })
   } finally {
     result.renderer.destroy()
   }

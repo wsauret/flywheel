@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
+import { jest } from "bun:test"
 
 import type { UsageAccountsResult, UsageMutationResult, UsageSpendResult } from "../../../../src/protocol/modules/subscription-usage.js"
 import { usageAccounts, usageMetric, usageSpend } from "../../../../tests/unit/tui/usage-fixtures.js"
@@ -14,14 +15,22 @@ test("Usage updates the rendered allowance and its color in place", async () => 
   if (account?.kind !== "subscription" || account.observation.state !== "supported") throw new Error("Expected a supported subscription")
   const observation = account.observation
   const reading = (fraction: number): UsageAccountsResult => ({ ...usageAccounts, sources: [{
-    ...account, observation: { ...observation, metrics: [usageMetric("primary_window", "Primary Window", fraction)] },
+    ...account, observation: { ...observation, metrics: [usageMetric("primary_window", "5-hour limit", fraction)] },
   }] })
   let current = reading(0.999)
-  const mounted = mountUsageSheet({ accounts: async () => current })
+  jest.useFakeTimers()
+  let reads = 0
+  let spendReads = 0
+  const mounted = mountUsageSheet({
+    accounts: async () => { reads++; return current },
+    spend: async () => { spendReads++; return { ...usageSpend, revision: current.revision } },
+    metadata: async () => ({ ...current, kind: "usage.metadata" as const }),
+  })
   try {
     await mounted.settle()
     const row = mounted.row("ChatGPT Work")
     assert.ok(row)
+    assert.doesNotMatch(row.textContent, /work@example\.com/)
     const click = row.properties.onClick
     if (typeof click !== "function") throw new TypeError("Expected the account to open")
     click()
@@ -31,20 +40,36 @@ test("Usage updates the rendered allowance and its color in place", async () => 
     const metric = detail()
     const progress = bar()
     assert.ok(metric && progress)
+    assert.match(mounted.text(), /Through Flywheel: 950 tokens, ~\$21\.00 at API prices/)
+    assert.doesNotMatch(mounted.text(), /Provider allowance|Current usage windows/)
     assert.equal(metric.textContent, "<100% used")
     assert.deepEqual(metric.properties.classList, { "tone-plain": true })
     assert.equal(progress.properties["aria-valuenow"], 99.9)
 
-    current = reading(1)
-    mounted.refresh(); await mounted.settle()
+    const before = reads
+    jest.advanceTimersByTime(5_000); await mounted.settle()
+    assert.equal(reads, before)
+    current = { ...reading(1), revision: current.revision + 1, sources: [...reading(1).sources, { ...account, sourceId: "second", label: "Personal", identity: "home@example.com" }] }
+    jest.advanceTimersByTime(5_000); await mounted.settle()
+    assert.equal(reads, before + 1)
     assert.equal(mounted.row("ChatGPT Work"), row)
     assert.equal(detail(), metric)
     assert.equal(bar(), progress)
     assert.match(row.textContent, /100% used/)
+    assert.match(row.textContent, /work@example\.com/)
     assert.equal(metric.textContent, "100% used")
     assert.deepEqual(metric.properties.classList, { "tone-error": true })
     assert.equal(progress.properties["aria-valuenow"], 100)
-  } finally { mounted.dispose() }
+    mounted.choose("Usage view", "Spend"); await mounted.settle()
+    const beforeRefresh = spendReads
+    current = { ...reading(0.5), revision: current.revision + 1 }
+    jest.advanceTimersByTime(5_000); await mounted.settle()
+    assert.equal(reads, before + 1)
+    assert.equal(spendReads, beforeRefresh + 1)
+    mounted.choose("Usage view", "Accounts"); await mounted.settle()
+    assert.equal(reads, before + 2)
+    assert.match(mounted.row("ChatGPT Work")!.textContent, /50% used/)
+  } finally { mounted.dispose(); jest.useRealTimers() }
 })
 
 test("Usage waits for the next lane for its first reading and keeps that reading through failed or delayed refreshes", async () => {
@@ -106,16 +131,23 @@ test("Usage keeps the spend reading of the earlier range when a new range fails,
     await mounted.settle()
     mounted.choose("Usage view", "Spend"); await mounted.settle()
     assert.match(mounted.text(), /\$5\.85/)
+    const model = mounted.elements().find(node => node.tag === "summary" && node.textContent.includes("gpt-5-mini"))
+    assert.ok(model?.parent)
+    model.parent.properties.open = true
+    assert.match(model.parent.textContent, /700 input, 0.0% from cache, 0 cached, 700 uncached/)
     spend = async () => { throw new Error("Usage ledger is locked") }
     mounted.choose("Spend range", "7d"); await mounted.settle()
     assert.deepEqual(mounted.status(), { text: `As of ${time} · refresh failed`, warn: true })
     assert.match(mounted.text(), /\$5\.85/)
     assert.equal(mounted.chosen("Spend range"), "Month")
     // The range on screen is a choice again while the chosen range failed: a tap on it reads it.
-    spend = async () => usageSpend
+    spend = async () => ({ ...structuredClone(usageSpend), sources: usageSpend.sources.map(source => ({ ...source, models: source.models.map(row => ({ ...row, attempts: 9 })) })) })
     const before = reads
     mounted.choose("Spend range", "Month"); await mounted.settle()
     assert.equal(reads, before + 1)
+    assert.ok(mounted.elements().includes(model))
+    assert.equal(model.parent.properties.open, true)
+    assert.match(model.parent.textContent, /9 requests/)
     assert.deepEqual(mounted.status(), { text: `As of ${time}`, warn: false })
     assert.equal(mounted.chosen("Spend range"), "Month")
     spend = async () => { throw new Error("Usage ledger is locked") }

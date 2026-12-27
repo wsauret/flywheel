@@ -1,4 +1,4 @@
-import { createSignal, For, onCleanup, Show } from "solid-js"
+import { createSignal, For, Index, onCleanup, Show } from "solid-js"
 import { Dynamic } from "solid-js/web"
 import { webModuleEnabled, type WebModule } from "../../web-module.js"
 
@@ -25,7 +25,8 @@ export function RuntimeFaultNotice(props: { readonly reach?: FaultReach | undefi
   return <Show when={(() => { const health = client.state().health; return health.kind === "healthy" ? null : runtimeFaultCopy(health, props.reach) })()} fallback={
     <Show when={failing()}><p class="runtime-fault" role="status">Some views could not load. Flywheel keeps trying.</p></Show>
   }>
-    {(fault) => <p class={`runtime-fault runtime-fault-${fault().tone}`} role="status" title={fault().detail}>{fault().title} {fault().remedy}
+    {(fault) => <p class={`runtime-fault runtime-fault-${fault().tone}`} role="status" title={fault().detail}>{fault().title}
+      <span class="runtime-remedy"><Index each={fault().remedy.split("`")}>{(part, index) => index % 2 === 0 ? part() : <code>{part()}</code>}</Index></span>
       <For each={props.modules ?? []}>{(module) => <Show when={webModuleEnabled(module.id, client.state().settings?.moduleIds) && module.runtimeFaultDetail}>{(Detail) => <Dynamic component={Detail()} health={client.state().health} />}</Show>}</For>
     </p>}
   </Show>

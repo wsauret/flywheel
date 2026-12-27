@@ -16,7 +16,7 @@ test("a transport failure reads as a dropped connection, never by an internal na
   ]
   for (const cause of causes) {
     const words = describeFailure(cause)
-    assert.match(words, /the connection to the runtime dropped/)
+    assert.match(words, /the connection to Flywheel dropped/)
     assert.doesNotMatch(words, /Rpc|Socket[A-Z]|Defect/)
   }
 })

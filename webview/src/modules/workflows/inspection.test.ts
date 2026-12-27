@@ -271,9 +271,9 @@ test("inline workflow menus keep admitted controls and dispatch the selected act
     status: "active" as const, label: "Review", description: "Review files", children: [], totalToolCount: 1,
     timestamp: 0, linkUri: "flywheel://workflow/run",
   }
-  const questions: { readonly title: string; readonly answer: (confirmed: boolean) => void }[] = []
+  const questions: { readonly title: string; readonly label: string; readonly answer: (confirmed: boolean) => void }[] = []
   const mounted = mountWorkflowActivity(block, {
-    confirm: (request) => new Promise(answer => { questions.push({ title: request.title, answer }) }),
+    confirm: (request) => new Promise(answer => { questions.push({ title: request.title, label: request.confirmLabel, answer }) }),
     control: (id, kind) => { sent.push(`${id}:${kind}`) },
     subscribe: (_id, notify) => {
       publish = notify
@@ -291,6 +291,7 @@ test("inline workflow menus keep admitted controls and dispatch the selected act
     mounted.click("Actions")
     mounted.click("Cancel", true)
     assert.deepEqual(questions.map(({ title }) => title), ["Cancel Review?"])
+    assert.equal(questions[0]!.label, "Cancel workflow")
     assert.deepEqual(mounted.terminated, [], "a Cancel waits for its confirmation")
     questions[0]!.answer(true)
     await Promise.resolve()

@@ -97,7 +97,7 @@ export function mountClient(root: HTMLElement, host: ClientHost): ClientHandle {
 function mountLoadedClient(root: HTMLElement, host: ClientHost, scope: () => string, storage: InputReloadStorage, checkpoint: InputReloadCheckpoint | undefined, exit: (saved: InputReloadCheckpoint) => void): ClientHandle {
   const diagnostic = host.onDiagnostic ?? (() => {})
   if (host.hostContract !== undefined && !(host.hostContract >= HOST_CONTRACT_VERSION)) {
-    root.textContent = "This Flywheel host is older than the client the runtime serves. Update it to continue."
+    root.textContent = "This host is older than the client Flywheel serves. Update the host to continue."
     diagnostic(`the host offers contract ${host.hostContract}; this client needs ${HOST_CONTRACT_VERSION}`)
     return { command() {}, dispose() { root.textContent = "" } }
   }

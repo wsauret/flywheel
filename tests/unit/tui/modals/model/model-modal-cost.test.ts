@@ -1,5 +1,4 @@
 import { describe, expect, test } from "bun:test"
-import { RGBA } from "@opentui/core"
 import { costBarText, priceHeaderText, priceValueText } from "../../../../../src/tui/modals/model/model-modal-cost.js"
 import { styledTextContent, theme } from "./_model-modal-fixtures.js"
 import { resolveTheme } from "../../../../../src/tui/context/theme/resolve.js"
@@ -7,7 +6,7 @@ import flywheelTheme from "../../../../../src/protocol/settings/themes/flywheel.
 
 /** The marker's column in the picker's full-width bar, or -1 with no marker. */
 function markerColumn(value: number | undefined, highest: number): number {
-  return styledTextContent(costBarText(value, highest, theme, 52)).indexOf("●")
+  return styledTextContent(costBarText(value, highest, theme, 52 + `free  $${highest}`.length)).replace(/^free /, "").indexOf("●")
 }
 
 describe("model modal cost presentation", () => {
@@ -17,21 +16,13 @@ describe("model modal cost presentation", () => {
     expect(markerColumn(undefined, 8)).toBe(-1)
   })
 
-  test("draws a white marker without losing the gradient", () => {
-    const white = RGBA.fromInts(255, 255, 255)
-    const bar = costBarText(1, 4, theme, 9)
-    expect(styledTextContent(bar)).toBe("━━━━●━━━━")
-    expect(bar.chunks.find((chunk) => chunk.text === "●")?.fg).toEqual(white)
-    expect(bar.chunks[0]?.fg).toEqual(theme.success)
-    expect(bar.chunks.at(-1)?.fg).toEqual(theme.error)
-  })
-
-  test("uses resolved semantic colors in dark and light themes", () => {
+  test("labels both ends and uses one muted rail in dark and light themes", () => {
     for (const mode of ["dark", "light"] as const) {
       const resolved = resolveTheme(flywheelTheme, mode)
-      const colors = costBarText(undefined, 1, resolved, 7).chunks.map((chunk) => chunk.fg)
-      expect(colors).toHaveLength(7)
-      expect([colors[0], colors[2], colors[4], colors[6]]).toEqual([resolved.success, resolved.info, resolved.primary, resolved.error])
+      const bar = costBarText(1, 4, resolved, 17)
+      expect(styledTextContent(bar)).toBe("free ━━━━●━━━━ $4")
+      for (const chunk of bar.chunks) expect(chunk.fg).toEqual(chunk.text === "●" ? resolved.text : resolved.textMuted)
+      expect(styledTextContent(costBarText(undefined, 4, resolved, 17))).toBe("free ━━━━━━━━━ $4")
     }
   })
 

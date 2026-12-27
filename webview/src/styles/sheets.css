@@ -186,8 +186,11 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* --fw-accent is a background role and is too dim as small text; weight keeps the emphasis when colour alone is not seen. */
-.model-option-serving { color: var(--fw-link); font-weight: 600; }
+.sheet:has(.model-roles) .sheet-title .sheet-row-mark,
+.model-roles .sheet-row-mark { padding: 0; border: 0; }
+.model-price-heading { display: flex; flex-wrap: wrap; gap: var(--fw-s1) var(--fw-s3); font-weight: 400; }
+.model-price-heading > :last-child { margin-left: auto; }
+.model-option-serving { color: var(--fw-fg); font-weight: 600; }
 .sheet-row-value {
   flex: 0 0 auto;
   min-width: 0;

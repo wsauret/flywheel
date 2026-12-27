@@ -306,7 +306,7 @@ export function ChildSessionViewer(props: ChildSessionViewerProps) {
   const stop = createMemo(() => stopMutation(summary() ?? undefined))
   const stopControl = (mutation: ReturnType<typeof stopMutation>) => {
     const cancel = mutation === undefined ? undefined : props.createProcessControls(mutation.sessionId).onStopChild
-    return mutation === undefined || cancel === undefined ? {} : { stop: () => cancel(mutation.toolUseId, summary()?.title || "this subagent") }
+    return mutation === undefined || cancel === undefined ? {} : { stop: () => cancel(mutation.toolUseId, summary()?.title || "this subagent", { kind: "subagent", interruptible: offered().primary === "interrupt" }) }
   }
   const messageable = createMemo(() => controls().message)
   createEffect(() => {

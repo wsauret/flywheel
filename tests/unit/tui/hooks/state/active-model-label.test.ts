@@ -17,25 +17,25 @@ describe("sessionModelLabel", () => {
     expect(sessionModelLabel(reading("powerful", "medium"), { kind: "pending" })).toBeUndefined()
   })
 
-  it("marks concrete assignments that diverge from the default", () => {
+  it("shows concrete assignments that diverge from the default", () => {
     const globalDefault = { kind: "model", model: "gpt-5.5", effort: "medium" } as const
-    expect(sessionModelLabel(reading("gpt-5-mini", "medium"), globalDefault)).toBe("gpt-5-mini medium*")
-    expect(sessionModelLabel(reading("gpt-5.5", "high"), globalDefault)).toBe("gpt-5.5 high*")
+    expect(sessionModelLabel(reading("gpt-5-mini", "medium"), globalDefault)).toBe("gpt-5-mini medium")
+    expect(sessionModelLabel(reading("gpt-5.5", "high"), globalDefault)).toBe("gpt-5.5 high")
   })
 
-  it("says fast only while the serving route runs fast, and marks a speed that differs from the default", () => {
+  it("says fast only while the serving route runs fast", () => {
     const standard = { kind: "model", model: "gpt-5.5", effort: "medium" } as const
     const fast = { ...standard, speed: "fast", runsFast: true } as const
     expect(sessionModelLabel(undefined, fast)).toBe("gpt-5.5 medium fast")
     expect(sessionModelLabel(reading("gpt-5.5", "medium", { speed: "fast", runsFast: true }), fast)).toBe("gpt-5.5 medium fast")
-    expect(sessionModelLabel(reading("gpt-5.5", "medium", { speed: "fast", runsFast: true }), standard)).toBe("gpt-5.5 medium fast*")
-    expect(sessionModelLabel(reading("gpt-5.5", "medium"), fast)).toBe("gpt-5.5 medium*")
+    expect(sessionModelLabel(reading("gpt-5.5", "medium", { speed: "fast", runsFast: true }), standard)).toBe("gpt-5.5 medium fast")
+    expect(sessionModelLabel(reading("gpt-5.5", "medium"), fast)).toBe("gpt-5.5 medium")
     // The choice is saved, but the serving route answers at standard speed.
-    expect(sessionModelLabel(reading("gpt-5.5", "medium", { speed: "fast" }), standard)).toBe("gpt-5.5 medium*")
+    expect(sessionModelLabel(reading("gpt-5.5", "medium", { speed: "fast" }), standard)).toBe("gpt-5.5 medium")
   })
 
   it("shows absent configuration without discarding a concrete session assignment", () => {
-    expect(sessionModelLabel(undefined, { kind: "none" })).toBe("not configured")
+    expect(sessionModelLabel(undefined, { kind: "none" })).toBe("no model")
     expect(sessionModelLabel(reading("claude-sonnet-4-5", "high"), { kind: "none" })).toBe("claude-sonnet-4-5 high")
   })
 

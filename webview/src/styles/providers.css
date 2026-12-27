@@ -5,11 +5,7 @@
   display: flex;
   flex-direction: column;
   gap: var(--fw-s2);
-  margin: var(--fw-s1) var(--fw-s2) var(--fw-s3);
-  padding: var(--fw-s3);
-  border: 1px solid var(--fw-hairline);
-  border-radius: var(--fw-radius-lg);
-  background: var(--fw-bg-raised);
+  margin: var(--fw-s2) var(--fw-s2) var(--fw-s3);
 }
 .provider-card-head {
   display: flex;
@@ -38,20 +34,31 @@
   overflow-wrap: anywhere;
 }
 
-.account-card {
+.provider-card [data-tone="healthy"] { color: var(--fw-success); }
+.provider-card [data-tone="warning"] { color: var(--fw-warning); }
+.account-card { border-radius: var(--fw-radius-sm); }
+.account-card:has(> [aria-expanded="true"]) { background: var(--fw-bg-raised-strong); }
+.account-card-head {
   display: flex;
-  flex-direction: column;
+  width: 100%;
+  align-items: baseline;
+  justify-content: space-between;
   gap: var(--fw-s2);
   padding: var(--fw-s2) var(--fw-s3);
-  border: 1px solid var(--fw-hairline);
-  border-radius: var(--fw-radius);
-  background: var(--fw-input-bg);
+  color: var(--fw-fg);
+  background: transparent;
+  border-radius: inherit;
+  text-align: left;
 }
-.account-card-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--fw-s2); min-width: 0; }
-.account-card-label { font-weight: 500; font-size: var(--fw-text-sm); }
-.account-card-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--fw-s1) var(--fw-s2); }
-.account-card-actions > button { white-space: nowrap; }
-.account-card-actions:empty { display: none; }
+.account-card-head:hover { background: var(--fw-list-hover); }
+.account-card-label { font-weight: 500; font-size: var(--fw-text-sm); overflow-wrap: anywhere; }
+.account-card-status { overflow-wrap: anywhere; text-align: right; }
+.account-detail { padding: 0 var(--fw-s3) var(--fw-s2); }
+.account-detail .sheet-row { padding-inline: 0; }
+.account-detail .account-note { padding-block: var(--fw-s2) var(--fw-s1); }
+.account-card-actions:not([hidden]) { display: flex; flex-wrap: wrap; gap: var(--fw-s1) var(--fw-s2); padding-top: var(--fw-s1); }
+.account-card-actions > button { padding-inline: var(--fw-s1); white-space: nowrap; }
+.account-detail.account-card-actions { column-gap: var(--fw-s1); padding-inline: var(--fw-s2); }
 
 .mode-row {
   display: flex;

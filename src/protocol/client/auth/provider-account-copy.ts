@@ -1,7 +1,8 @@
 import type { AuthProviderAccountStatus, AuthProviderStatus, RuntimeAuthLoginQuestion } from "../../auth/auth-status-protocol-types.js"
 import type { ProviderModelTarget } from "../../auth/provider-model-preference-protocol-types.js"
 import type { SubscriptionUsageSpendSource } from "../../../infra/providers/llm/usage/subscription-usage.js"
-import { accountStatusInput, type AuthStatusInput } from "./auth-status-state.js"
+import { loginExpired } from "../auth-login.js"
+import type { AuthStatusInput } from "./auth-status-state.js"
 
 /** What every client says about one provider login and one account, so the terminal, the web client, and the
  *  phone name a problem and its repair in the same words. */
@@ -34,16 +35,16 @@ export function providerModelChoices(providers: readonly AuthProviderStatus[]): 
 }
 
 /** Provider readings describe capacity, not the person's saved paid-use choice. Only exact values are displayed. */
-export function paidUseEvidence(evidence: SubscriptionUsageSpendSource) {
+export function paidUseEvidence(evidence: SubscriptionUsageSpendSource, unknown = "No reading yet") {
   const status = evidence.kind === "automatic-billing"
-    ? { enabled: "Provider billing: on", disabled: "Provider billing: off", unknown: "No reading yet" }[evidence.enablement]
+    ? { enabled: "Provider billing: on", disabled: "Provider billing: off", unknown }[evidence.enablement]
     : {
       funded: "Funded",
       available: "Balance: not reported",
       unlimited: "Balance: unlimited",
       empty: "Balance: empty",
       "balance-unavailable": "Balance: not reported",
-      unknown: "No reading yet",
+      unknown,
     }[evidence.availability]
   if (evidence.kind === "prepaid" && evidence.availability !== "funded") return { status, details: [] }
   const values = [["Used", evidence.used], ["Limit", evidence.limit], ["Remaining", evidence.remaining]] as const
@@ -87,7 +88,7 @@ export const LOGIN_QUESTION_COPY = {
 export interface AccountReading {
   /** The account's name: its label, then its plan when the provider names one. */
   readonly title: string
-  /** The status input of its row (`accountStatusInput`). */
+  /** The account’s problem takes precedence over one that affects its whole provider. */
   readonly status: AuthStatusInput
   /** What disconnecting this one account does (`disconnectConsequence`). */
   readonly disconnect: string
@@ -95,10 +96,12 @@ export interface AccountReading {
   readonly repair: "Log in again" | "Reconnect" | undefined
 }
 
-export function accountReading(provider: Pick<AuthProviderStatus, "attention" | "loginProgram">, account: AuthProviderAccountStatus): AccountReading {
+export function accountReading(provider: Pick<AuthProviderStatus, "attention" | "catalog" | "loginProgram">, account: AuthProviderAccountStatus): AccountReading {
+  const attention = account.attention ?? provider.attention
+  const catalog = account.catalog ?? provider.catalog
   return {
     title: accountTitle(account),
-    status: accountStatusInput(provider, account),
+    status: { source: account.source, expired: loginExpired(account), ...(attention === undefined ? {} : { attention }), ...(catalog === undefined ? {} : { catalog }) },
     disconnect: disconnectConsequence(provider, account),
     repair: accountRepairLabel(account),
   }
@@ -122,7 +125,7 @@ export function disconnectConsequence(provider: Pick<AuthProviderStatus, "loginP
 
 /** The repair that an account's login needs before it serves again: "Log in again" for a login that the provider
  *  refused, else "Reconnect" for an expired credential, else nothing. */
-function accountRepairLabel(account: Pick<AuthProviderAccountStatus, "expired" | "attention">): "Log in again" | "Reconnect" | undefined {
+function accountRepairLabel(account: AuthProviderAccountStatus): "Log in again" | "Reconnect" | undefined {
   if (account.attention?.kind === "login-rejected") return "Log in again"
-  return account.expired ? "Reconnect" : undefined
+  return loginExpired(account) ? "Reconnect" : undefined
 }

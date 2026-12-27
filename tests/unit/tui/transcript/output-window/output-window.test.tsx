@@ -544,7 +544,7 @@ describe("OutputWindow", () => {
     const fake = fakeRuntimeClient({ s1: [card("finished", "Reviewer", "completed"), card("running", "Explorer", "active")] })
     const { cache, dispose } = createRoot((disposeRoot) => ({ cache: createOutputTranscriptCache({ appService: fake.client }), dispose: disposeRoot }))
     await cache.open("s1")
-    const stopChild = mock((_toolUseId: string, _name: string) => {})
+    const stopChild = mock<NonNullable<RowProcessControls["onStopChild"]>>(() => {})
     const result = await mountOutputWindow([], 20, undefined, "chat", undefined, cache.bindSession(() => "s1"), true, {
       status: () => undefined, onDetach: () => {}, onStop: () => {}, onStopChild: stopChild,
     })
@@ -556,7 +556,7 @@ describe("OutputWindow", () => {
       const row = lines.findIndex((line) => line.includes("Explorer"))
       expect(lines[row]).toContain("Cancel")
       await result.mockMouse.click(lines[row]!.indexOf("Cancel") + 1, row)
-      expect(stopChild.mock.calls).toEqual([["running-call", "Explorer"]])
+      expect(stopChild.mock.calls).toEqual([["running-call", "Explorer", { kind: "subagent", interruptible: false }]])
     } finally {
       result.renderer.destroy()
       dispose()

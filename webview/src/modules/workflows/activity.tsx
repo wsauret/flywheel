@@ -83,7 +83,7 @@ export function WorkflowActivity(props: BlockProps) {
         // Another chat can open before the person answers.
         const current = block()
         const parentSessionId = props.sessionId
-        if (current) void client.host.confirm(childCancelRequest(current.label)).then(confirmed => { if (confirmed) props.onTerminateBackground(parentSessionId, current.toolUseId) })
+        if (current) void client.host.confirm(childCancelRequest(current.label, { kind: "workflow", interruptible: admitted.primary === "interrupt" })).then(confirmed => { if (confirmed) props.onTerminateBackground(parentSessionId, current.toolUseId) })
       } })
     return result
   }

@@ -1,8 +1,8 @@
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
 
-import type { UsageAccountSource, UsageHistorySource, UsageSpendResult } from "../../../../src/protocol/modules/subscription-usage.js"
-import { accountStatus, accountSubtitle, activityLines, consentStatus, detailMetricCount, describeMetric, metricBars, prepaidBalanceLines, providerNotice, spendGroups, tokenLines } from "./usage-format.js"
+import { activityLines, consentStatus, spendRows, spendDetail, windowActivity, type UsageAccountSource, type UsageHistorySource, type UsageSpendResult } from "../../../../src/protocol/modules/subscription-usage.js"
+import { accountStatus, accountSubtitle, detailMetricCount, describeMetric, metricBars, prepaidBalanceLines, providerNotice } from "./usage-format.js"
 
 /** Usage is rendered in the provider's own terms. These hold the projection to
  *  that rule: a pair reads as a fraction, a fraction as a percentage, a bare
@@ -59,7 +59,7 @@ describe("accountStatus", () => {
   })
 
   test("sign-out warns, but a failed reading reports the provider's error", () => {
-    assert.deepEqual(accountStatus(subscription({ state: "expired-auth" })), { text: "Signed out", tone: "warn" })
+    assert.deepEqual(accountStatus(subscription({ state: "expired-auth" })), { text: "Expired", tone: "warn" })
     const failed = subscription({ state: "failure", message: "request failed" })
     assert.deepEqual(accountStatus(failed), { text: "Reading failed", tone: "error" })
     assert.deepEqual(providerNotice(failed), { label: "Reading failed", detail: "request failed", tone: "error" })
@@ -128,10 +128,9 @@ describe("activityLines", () => {
     const source = subscription({ state: "pending" })
     if (source.activity.state !== "available") throw new Error("Expected activity fixture")
     const lines = activityLines({ ...source, activity: { ...source.activity, partial: true, incomplete: false, trackingStartMs: new Date(2026, 8, 5).getTime() } })
-    assert.ok(lines.some((line) => line.label === "Tracked from Sep 5 · partial month" && line.tone === "warn"))
+    assert.ok(lines[0]?.value?.includes("counted since Sep 5"))
     assert.ok(lines.every((line) => line.label !== "Some ended requests are not counted yet"))
-    assert.deepEqual(lines.slice(-2), [
-      { label: "Current usage windows" },
+    assert.deepEqual(lines.slice(-1), [
       { label: "Usage ledger unavailable", tone: "warn" },
     ])
   })
@@ -140,31 +139,44 @@ describe("activityLines", () => {
     assert.equal(lines[0]?.label, "This month")
     assert.equal(lines[1]?.label, "Usage ledger unavailable")
   })
-  test("keeps distinct current-window subtotals below this month", () => {
+  test("keeps each limit subtotal separate from the month", () => {
     const source = subscription({ state: "pending" })
-    const lines = activityLines({ ...source, quotaAccounting: { state: "available", windows: [
+    const withWindows: Subscription = { ...source, quotaAccounting: { state: "available", windows: [
       { state: "available", metricKey: "weekly", startMs: 1, endMs: 2, trackingStartMs: 1, partial: false, attempts: 2, unmeasuredAttempts: 1, partialAttempts: 0, cacheComplete: true, tokens: { input: 2, output: 1, cacheRead: 0, cacheWrite: 0, reasoning: 0, total: 3 }, includedValueUsd: 3, priceUnavailable: false },
       { state: "window-unavailable", metricKey: "monthly" },
-    ] } })
-    assert.equal(lines[0]?.label, "This month")
-    assert.deepEqual(lines.slice(1, 7), [
-      { label: "Estimated billed", value: "$4.00" },
-      { label: "Included value", value: "$12.00", detail: "8 measured requests" },
-      { label: "Tokens", value: "18", detail: "cache read 2 · cache write 1 · reasoning 3" },
-      { label: "Some ended requests are not counted yet", tone: "warn" },
-      { label: "Some model prices are unavailable", tone: "warn" },
-      { label: "Current usage windows" },
+    ] } }
+    const first = withWindows.quotaAccounting
+    if (first.state !== "available" || first.windows[0]?.state !== "available" || source.activity.state !== "available") throw new Error("Expected measured activity")
+    const partial = { ...first.windows[0], trackingStartMs: new Date(2026, 8, 30).getTime(), partial: true }
+    const rollover: Subscription = { ...source, activity: { ...source.activity, trackingStartMs: partial.trackingStartMs, estimatedBilledUsd: 0, includedValueUsd: 0, tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0, total: 0 } }, quotaAccounting: { state: "available", windows: [partial, { ...partial, metricKey: "monthly" }] } }
+    const month = activityLines(rollover)
+    assert.deepEqual(month.slice(2, 5), [
+      { label: "Money spent", value: "$0.00" },
+      { label: "Subscription value", value: "~$0.00" },
+      { label: "Tokens", value: "0" },
     ])
-    // An unmeasured request is a counted coverage gap, not a warning or a tracking gap: the window stays fully tracked.
-    assert.ok(lines.some((line) => line.label === "weekly included" && line.value === "$3.00" && line.detail === "2 measured requests · 1 unmeasured" && line.tone === undefined))
-    assert.ok(lines.every((line) => !line.label.endsWith("partial window")))
-    assert.ok(lines.some((line) => line.label === "monthly" && line.value === "Window unavailable"))
+    assert.ok(!month.find(line => line.label === "This month")?.value?.includes("counted since"))
+    const limits = ["weekly", "monthly"].map(key => windowActivity(rollover, key))
+    assert.ok(limits.every(line => line && !line.includes("partial window")))
+    assert.deepEqual(month[0], { label: "Partial windows counted since Sep 30" })
+    assert.ok(limits.every(line => !line?.includes("counted since")))
+    const lines = activityLines(withWindows)
+    assert.equal(lines[0]?.label, "This month")
+    assert.deepEqual(lines.slice(1), [
+      { label: "Money spent", value: "$4.00" },
+      { label: "Subscription value", value: "~$12.00" },
+      { label: "Tokens", value: "18" },
+      { label: "price unavailable", tone: "warn" },
+      { label: "Some ended requests are not counted yet", tone: "warn" },
+    ])
+    assert.equal(windowActivity(withWindows, "weekly"), "Through Flywheel: 3 tokens, ~$3.00 at API prices · 1 unmeasured")
+    assert.equal(windowActivity(withWindows, "monthly"), "Window usage unavailable")
   })
 })
 
 describe("consentStatus", () => {
   test("only a pending paid-use question outranks an accepted mode on the same account", () => {
-    const auth = (enablement: "enabled" | "disabled") => ({
+    const auth = (enablement: "enabled" | "disabled", decision: "accepted" | "declined" = "accepted") => ({
       providers: [],
       warnings: [],
       profile: { id: "p", displayName: "Personal", source: "default" as const, availableProfiles: [] },
@@ -180,21 +192,22 @@ describe("consentStatus", () => {
           providerDisplayName: "Copilot",
           providerStatus: "ok" as const,
           modes: [
-            { mode: "prepaid" as const, envelopeId: "e1", evidence: { kind: "prepaid" as const, availability: "funded" as const }, decision: "accepted" as const },
+            { mode: "prepaid" as const, envelopeId: "e1", evidence: { kind: "prepaid" as const, availability: "funded" as const }, decision },
             { mode: "automatic" as const, envelopeId: "e2", evidence: { kind: "automatic-billing" as const, enablement }, decision: "unreviewed" as const },
           ],
         }],
       },
     })
     const source = subscription({ state: "supported", plan: "Pro", tier: "individual", providerStatus: "ok", observedAtMs: 0, metrics: [], spendSources: [] })
-    assert.equal(accountSubtitle(source, auth("enabled")), "Pro individual · octocat · Review required")
+    assert.equal(accountSubtitle(source, auth("enabled")), "Pro individual · octocat · Paid use needs your answer")
     assert.equal(accountSubtitle(source, auth("disabled")), "Pro individual · octocat · Paid use allowed")
+    assert.equal(accountSubtitle(source, auth("disabled", "declined")), "Pro individual · octocat · Paid use off")
     assert.equal(accountSubtitle(source, undefined), "Pro individual · octocat")
     assert.equal(consentStatus(auth("enabled"), "copilot", "other"), undefined)
   })
 })
 
-describe("spendGroups", () => {
+describe("spendRows", () => {
   test("leads with the total and lists each source's models", () => {
     const spend: UsageSpendResult = {
       kind: "usage.spend",
@@ -226,30 +239,13 @@ describe("spendGroups", () => {
         models: [{ model: "gpt", attempts: 2, unmeasuredAttempts: 0, partialAttempts: 0, cacheComplete: true, tokens: { input: 10, output: 5, cacheRead: 0, cacheWrite: 0, reasoning: 0, total: 15 }, estimatedBilledUsd: 0, includedValueUsd: 3, priceUnavailable: false }],
       }],
     }
-    const groups = spendGroups(spend)
-    assert.equal(groups[0]?.title, "Totals")
-    assert.deepEqual(groups[0]?.lines[0], { label: "Estimated billed spend", value: "$1.50" })
-    assert.equal(groups[1]?.title, "Copilot")
-    assert.match(groups[1]?.summary ?? "", /\$3\.00 subscription-equivalent value · 15 tokens/)
-    assert.deepEqual(groups[1]?.lines.at(-1), { label: "gpt", value: "15 tokens", detail: "2 measured requests · $0.00 billed · $3.00 subscription-equivalent value · 0.0% reported cache hit · 10 input (0 cached, 10 uncached, 0 writes) · 5 output" })
-    // A model whose provider did not report cache reads states that, never a computed hit rate or zero cached input.
-    const [source] = spend.sources
-    if (source === undefined) throw new Error("Expected a spend source")
-    const unreported = spendGroups({ ...spend, sources: [{ ...source, cacheComplete: false, models: source.models.map((model) => ({ ...model, cacheComplete: false })) }] })
-    const totals = unreported[0]?.lines
-    assert.deepEqual(totals?.find(line => line.label === "Reported cache hit rate"), { label: "Reported cache hit rate", value: "Unavailable", detail: "not reported for every request" })
-    assert.equal(totals?.find(line => line.label === "Input tokens")?.value, "10")
-    assert.equal(totals?.find(line => line.label === "Cached input")?.value, "Unavailable")
-    assert.equal(totals?.find(line => line.label === "Uncached input")?.value, "Unavailable")
-    assert.equal(totals?.find(line => line.label === "Cache writes")?.value, "Unavailable")
-    assert.equal(unreported[1]?.lines.at(-1)?.detail, "2 measured requests · $0.00 billed · $3.00 subscription-equivalent value · cache detail not reported for every request · 10 input · 5 output")
-  })
-  test("weights cache hit rate by reported tokens and marks empty input", () => {
-    const tokens = { input: 20, output: 6, cacheRead: 70, cacheWrite: 10, reasoning: 3, total: 106 }
-    const measured = { attempts: 12, unmeasuredAttempts: 2, partialAttempts: 1, cacheComplete: true }
-    const lines = tokenLines(tokens, measured)
-    assert.deepEqual(lines.slice(0, -1).map(line => line.value), ["70.0%", "100", "70", "30", "10", "6"])
-    assert.deepEqual(lines.at(-1), { label: "Requests", value: "14", detail: "12 measured requests (1 partial) · 2 unmeasured" })
-    assert.equal(tokenLines({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0, total: 0 }, { attempts: 0, partialAttempts: 0, unmeasuredAttempts: 0, cacheComplete: true })[0]?.value, "No usage yet")
+    const rows = spendRows(spend)
+    assert.deepEqual(rows.map(row => row.label), ["Total", "Copilot", "gpt"])
+    assert.equal(rows[0]?.summary.estimatedBilledUsd, 1.5)
+    assert.equal(spendDetail(rows[2]!.summary), "2 requests, 10 input, 0.0% from cache, 0 cached, 10 uncached, 5 output")
+    const unreported = spendRows({ ...spend, sources: spend.sources.map(source => ({ ...source, cacheComplete: false, models: source.models.map(model => ({ ...model, cacheComplete: false })) })) })
+    for (const row of unreported) assert.equal(spendDetail(row.summary), "2 requests, 10 input, cache use unavailable, 5 output")
+    assert.equal(spendDetail({ ...unreported[0]!.summary, tokens: { ...unreported[0]!.summary.tokens, input: 7, cacheWrite: 3 } }), "2 requests, 10 input, cache use unavailable, 3 cache writes, 5 output")
+    assert.equal(spendDetail({ ...rows[0]!.summary, attempts: 12, partialAttempts: 1, unmeasuredAttempts: 2, priceUnavailable: true, tokens: { input: 20, output: 6, cacheRead: 70, cacheWrite: 10, reasoning: 3, total: 106 } }), "12 measured requests, 100 input, 70.0% from cache, 70 cached, 30 uncached (10 cache writes), 6 output, 1 partial, 2 unmeasured, price unavailable")
   })
 })

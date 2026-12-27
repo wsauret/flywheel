@@ -68,7 +68,7 @@ describe("BackgroundModal", () => {
     const [output, setOutput] = createSignal<readonly string[]>(["initial output"])
     const [cursor, setCursor] = createSignal(0)
     const [revision, setRevision] = createSignal(0)
-    const [question, setQuestion] = createSignal<string>()
+    const [question, setQuestion] = createSignal<{ name: string; kind: "workflow" }>()
     const answers: boolean[] = []
     const rendered = await testRender(() => <ThemeProvider mode="dark">
       <BackgroundModal {...MODAL_ACTIONS} result={result()} cursor={cursor()} navigationRevision={revision()} tail={(id) => id === "tool-0" ? output() : undefined}
@@ -85,15 +85,17 @@ describe("BackgroundModal", () => {
       await rendered.flush()
       expect(visible()[0]).toEqual(anchor)
       // A child-Cancel question shows inside the list, which keeps its scroll.
-      setQuestion("Process 9")
+      setQuestion({ name: "Process 9", kind: "workflow" })
       await rendered.flush()
       const asking = rendered.captureCharFrame()
       expect(asking).toContain("Cancel Process 9?")
       expect(asking).toContain("Canceled work is final and cannot resume.")
+      expect(asking).toContain("Keep workflow")
+      expect(asking).not.toContain("Use Interrupt")
       expect(visible()[0]?.text.trim()).toBe(anchor!.text.trim())
       const rows = asking.split("\n")
-      const buttons = rows.findIndex((line) => line.includes("Cancel it"))
-      await rendered.mockMouse.click(rows[buttons]!.indexOf("Cancel it") + 1, buttons)
+      const buttons = rows.findIndex((line) => line.includes("Cancel workflow"))
+      await rendered.mockMouse.click(rows[buttons]!.indexOf("Cancel workflow") + 1, buttons)
       expect(answers).toEqual([true])
       setQuestion(undefined)
       await rendered.flush()

@@ -102,7 +102,6 @@ describe("auth modal provider model selection", () => {
     await createRoot(async (dispose) => {
       const { modal, modals, query, setProviderModelQueryRows, setProviderModelQueryRevision, publishCatalog, holdNextProviderModelQuery } = createModal()
       modal.openAuthModal()
-      modals.input({ name: "down" })
       modals.input({ name: "return" })
       await settle()
       modals.input({ name: "return" })
@@ -130,7 +129,6 @@ describe("auth modal provider model selection", () => {
       const { modal, modals, dispatch, query, catalogRequests, failProviderCatalog, setProviderModelQueryRows, setProviderModelQueryRevision, publishCatalog } = createModal()
       failProviderCatalog()
       modal.openAuthModal()
-      modals.input({ name: "down" })
       modals.input({ name: "return" })
       await settle()
       modals.input({ name: "return" })
@@ -161,7 +159,6 @@ describe("auth modal provider model selection", () => {
       failProviderCatalog()
       keepCatalogUnavailable()
       modal.openAuthModal()
-      modals.input({ name: "down" })
       modals.input({ name: "return" })
       await settle()
       modals.input({ name: "return" })
@@ -188,7 +185,6 @@ describe("auth modal provider model selection", () => {
       const { modal, modals, query, dispatch } = createModal()
       const disconnects = () => dispatch.mock.calls.filter(([request]) => request.type === "auth.account.disconnect")
       modal.openAuthModal()
-      modals.input({ name: "down" })
       modals.input({ name: "return" })
       await settle()
       expect(modal.authView()).toMatchObject({ kind: "provider-settings", option: { id: "anthropic_api" } })
@@ -290,7 +286,6 @@ describe("auth modal provider model selection", () => {
     await createRoot(async (dispose) => {
       const { modal, modals } = createModal()
       modal.openAuthModal()
-      modals.input({ name: "down" })
       modals.input({ name: "return" })
       modals.input({ name: "return" })
       await settle()
@@ -312,7 +307,6 @@ describe("auth modal provider model selection", () => {
         const { modal, modals, dispatch, setProviderModelQueryRows, holdNextProviderModelQuery } = createModal()
         setProviderModelQueryRows(providerModelView.rows.map((row) => ({ ...row, checked: true })))
         modal.openAuthModal()
-        modals.input({ name: "down" })
         modals.input({ name: "return" })
         const release = holdNextProviderModelQuery()
         try {
@@ -350,7 +344,6 @@ describe("auth modal provider model selection", () => {
       const haiku = { modelId: "claude-haiku-4", checked: false, optInAvailable: true, configured: true, accessState: "pending" } as const
       setProviderModelQueryRows([opus, sonnet, haiku])
       modal.openAuthModal()
-      modals.input({ name: "down" })
       modals.input({ name: "return" })
       modals.input({ name: "return" })
       await settle()
@@ -432,7 +425,6 @@ describe("auth modal provider model selection", () => {
         { modelId: "gpt-4.1", checked: false, optInAvailable: false, configured: true },
       ])
       modal.openAuthModal()
-      modals.input({ name: "down" })
       modals.input({ name: "return" })
       modals.input({ name: "return" })
       await settle()

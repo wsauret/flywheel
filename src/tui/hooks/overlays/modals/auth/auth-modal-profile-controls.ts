@@ -103,8 +103,8 @@ export function createAuthModalProfileControls(deps: AuthModalProfileControlDeps
       if (!deps.attemptCurrent(attempt.id)) return
       if (result === undefined) {
         deps.settleAttempt(attempt.id)
-        deps.showToast({ message: "Auth profile deletion returned no result", variant: "error" })
-        deps.setDeleteConfirmation({ ...view, error: "Auth profile deletion returned no result" })
+        deps.showToast({ message: "Profile deletion returned no result", variant: "error" })
+        deps.setDeleteConfirmation({ ...view, error: "Profile deletion returned no result" })
         return
       }
       if ("ok" in result && result.ok === false) {

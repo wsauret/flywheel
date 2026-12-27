@@ -1,6 +1,7 @@
 import { Show } from "solid-js"
 import { Key } from "@solid-primitives/keyed"
 
+import { AUTH_READINGS } from "../../../../src/protocol/client/auth/auth-status-state.js"
 import { everyProviderOff } from "../../../../src/protocol/client/capabilities.js"
 import type { ProviderSummary } from "../../../../src/protocol/client/providers/provider-summary.js"
 import { useClient } from "../client-context.js"
@@ -16,10 +17,10 @@ import type { PlacementLabels } from "./screen-stack.js"
  *  true. "Not connected" is not enough: a rejected key, a lapsed sign-in and a
  *  broken config entry each need a different action. */
 function describeProvider(provider: ProviderSummary): string {
-  if (provider.source === "misconfigured") return provider.detail ?? "check your Flywheel config"
-  if (provider.source === "invalid") return "credential rejected, sign in again"
-  if (provider.source === "keyless") return "no key needed"
-  if (provider.expired) return "signed out, sign in again"
+  if (provider.source === "misconfigured") return `${AUTH_READINGS.misconfigured.text} · ${provider.detail ?? "check your Flywheel config"}`
+  if (provider.source === "invalid") return `${AUTH_READINGS["needs-attention"].text} · credential rejected, sign in again`
+  if (provider.source === "keyless") return AUTH_READINGS.keyless.text
+  if (provider.expired) return `${AUTH_READINGS.expired.text} · sign in again`
   if (provider.loginMethod === "api-key") return "paste an API key"
   if (provider.loginMethod === "device-code") return "sign in with a code"
   return "sign in with your browser"

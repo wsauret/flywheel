@@ -211,7 +211,7 @@ describe("createChatControls", () => {
     expect(calls).toEqual([
       "runnerAbortRunningTurn",
       "endTurn:paused",
-      "system:Interrupted by the runtime",
+      "system:Interrupted by Flywheel",
       "recordInterruption:close",
       "flush",
     ])

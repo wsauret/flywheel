@@ -57,7 +57,8 @@ export function ConfirmDialog(props: { readonly request: ConfirmRequest; readonl
         <Show when={props.request.detail}><p class="dialog-detail">{props.request.detail}</p></Show>
         <div class="dialog-actions">
           <button class="ghost-text" data-autofocus={startsOnCancel() ? "" : undefined} onClick={() => props.onSettle(false)}>{props.request.cancelLabel ?? "Cancel"}</button>
-          <button class={props.request.destructive === true ? "danger" : "primary"} data-autofocus={startsOnCancel() ? undefined : ""} onClick={() => props.onSettle(true)}>{props.request.confirmLabel}</button>
+          <button class={props.request.destructive === true ? "danger" : "primary"} data-autofocus={startsOnCancel() ? undefined : ""}
+            onClick={() => props.onSettle(true)}>{props.request.confirmLabel}</button>
         </div>
       </div>
     </div>
@@ -67,7 +68,9 @@ export function ConfirmDialog(props: { readonly request: ConfirmRequest; readonl
 export function PromptDialog(props: { readonly request: PromptRequest; readonly onSettle: (value: string | undefined) => void }) {
   let root: HTMLDivElement | undefined
   const [value, setValue] = createSignal(props.request.initialValue ?? "")
+  const [edited, setEdited] = createSignal(props.request.initialValue !== undefined)
   const problem = () => props.request.validate?.(value())
+  const shownProblem = () => edited() ? problem() : undefined
   const secondaryProblem = () => props.request.secondaryField?.validate?.()
   const invalid = () => problem() !== undefined || secondaryProblem() !== undefined
   const submit = () => {
@@ -115,12 +118,12 @@ export function PromptDialog(props: { readonly request: PromptRequest; readonly 
             value={value()}
             placeholder={props.request.placeholder}
             aria-label={props.request.label === undefined ? props.request.title : undefined}
-            aria-invalid={problem() !== undefined}
-            aria-describedby={problem() !== undefined ? "dialog-problem" : undefined}
-            onInput={(event) => setValue(event.currentTarget.value)}
+            aria-invalid={shownProblem() !== undefined}
+            aria-describedby={shownProblem() !== undefined ? "dialog-problem" : undefined}
+            onInput={(event) => { setValue(event.currentTarget.value); setEdited(true) }}
             onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); submit() } }}
           />
-          <Show when={problem()}><p id="dialog-problem" class="dialog-problem" role="alert">{problem()}</p></Show>
+          <Show when={shownProblem()}><p id="dialog-problem" class="dialog-problem" role="alert">{problem()}</p></Show>
         </div>
         <div class="dialog-actions">
           <button class="ghost-text" onClick={() => props.onSettle(undefined)}>Cancel</button>

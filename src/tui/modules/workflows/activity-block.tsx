@@ -153,7 +153,7 @@ export function WorkflowActivityBlock(props: AgentGroupBlockProps) {
   const headerControls = createMemo((): readonly RowProcessControl[] => {
     const row = childCardFinal(props.block.status) ? undefined : workflowRow()
     const admitted = workflowCardControls(row, isActive(), props.block.status === "paused", workflowView())
-    const stop = childProcessControl(props.processControls, props.block.toolUseId, props.block.label, workflowId() !== undefined, admitted.stop)
+    const stop = childProcessControl(props.processControls, props.block.toolUseId, props.block.label, workflowId() !== undefined, admitted.stop, { kind: "workflow", interruptible: admitted.primary === "interrupt" })
     const primary = admitted.primary === undefined || row === undefined || cards === undefined ? undefined : primaryProcessControl(admitted.primary, () => cards[admitted.primary ?? "resume"](row))
     const resumeBeside = admitted.resumeBeside === undefined || row === undefined || cards === undefined ? undefined : primaryProcessControl("resume", () => cards.resume(row))
     return [

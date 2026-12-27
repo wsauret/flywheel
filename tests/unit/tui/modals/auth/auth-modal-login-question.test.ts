@@ -49,7 +49,7 @@ test.each(["0", "1"])("automatic provider setup preserves an occupied API-key ed
       try {
         publish(usable)
         modal.openAuthModal()
-        modal.selectProvider(modal.authRows().findIndex(row => row.kind === "provider"))
+        modal.selectProvider(modal.authRows().findIndex(row => row.kind === "provider" && row.add))
         modals.input({ name: "x", sequence: "x" })
         const draft = modal.authInputPresentation()
         expect(modal.authView().kind).toBe("api-key-input")
@@ -80,7 +80,7 @@ test.each(["0", "1"])("automatic provider setup preserves an occupied API-key ed
         await tick()
         expect(shown).toBe(suppression === "1" ? 0 : 1)
         modal.openAuthModal()
-        modal.selectProvider(modal.authRows().findIndex(row => row.kind === "provider"))
+        modal.selectProvider(modal.authRows().findIndex(row => row.kind === "provider" && row.add))
         expect(modal.authView().kind).toBe("api-key-input")
         modal.openAuthModal()
         expect(modal.authView().kind).toBe("list")

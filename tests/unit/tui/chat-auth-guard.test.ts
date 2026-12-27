@@ -62,7 +62,7 @@ describe("chat input — auth guard", () => {
     expect(openAuthModal).toHaveBeenCalledTimes(1)
     expect(showToast).toHaveBeenCalledTimes(1)
     expect(showToast.mock.calls[0]?.[0].variant).toBe("warning")
-    expect(showToast.mock.calls[0]?.[0].message).toContain("/auth")
+    expect(showToast.mock.calls[0]?.[0].message).toBe("Message not sent. Connect a model provider first.")
 
     setProviderSetup("usable")
     expect(handleComposerSubmit("hello there")).toBe(true)
@@ -84,7 +84,7 @@ describe("chat input — auth guard", () => {
     setSetup("none")
     expect(await result.accepted).toBe(false)
     expect(sendMessage).not.toHaveBeenCalled()
-    expect(showToast.mock.calls[0]?.[0].message).toBe("No model provider is ready; use /auth")
+    expect(showToast.mock.calls[0]?.[0].message).toBe("Message not sent. Connect a model provider first.")
   })
 
   it("sends a message made before the provider list is known once a provider is known", async () => {
@@ -132,7 +132,7 @@ describe("chat input — auth guard", () => {
     expect(handleComposerSubmit("hello there")).toBe(false)
     expect(sendMessage).not.toHaveBeenCalled()
     expect(openAuthModal).not.toHaveBeenCalled()
-    expect(showToast.mock.calls[0]?.[0].message).toContain("/auth")
+    expect(showToast.mock.calls[0]?.[0].message).toBe("Message not sent. Connect a model provider first.")
     expect(showToast.mock.calls[0]?.[0].message).not.toContain("opening")
   })
 

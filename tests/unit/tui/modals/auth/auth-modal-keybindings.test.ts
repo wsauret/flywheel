@@ -121,7 +121,6 @@ describe("auth modal list keybindings", () => {
     createRoot((dispose) => {
       const { modal, modals, sent } = createModal([{ providerId: "anthropic_api", kind: "singleton", source: "unconfigured", expired: false, modelCapable: true, loginMethod: "api-key", statusRank: 10, group: "model", displayName: "Anthropic", accounts: [] }])
       modal.openAuthModal()
-      modals.input({ name: "down" })
       const providerRow = modal.authModalCursor()
       expect(modal.authRows()[providerRow]).toMatchObject({ kind: "provider", option: { id: "anthropic_api" } })
       modals.input({ name: "d" })
@@ -152,7 +151,6 @@ describe("auth modal list keybindings", () => {
     await createRoot(async (dispose) => {
       const { modal, modals, sent } = createModal([{ providerId: "anthropic_api", kind: "singleton", source: "stored_key", expired: false, modelCapable: false, loginMethod: "api-key", statusRank: 10, group: "model", displayName: "Anthropic", accounts: [] }])
       modal.openAuthModal()
-      modals.input({ name: "down" })
       modals.input({ name: "return" })
       expect(modal.authView().kind).toBe("provider-settings")
       expect(sent("auth.account.disconnect")).toEqual([])
@@ -173,6 +171,7 @@ describe("auth modal list keybindings", () => {
     await createRoot(async (dispose) => {
       const { modal, modals, dispatch } = createModal([], "work", false)
       modal.openAuthModal()
+      modals.input({ name: "up" })
       modals.input({ name: "d" })
       expect(modal.authView()).toEqual({ kind: "list" })
       expect(dispatch).not.toHaveBeenCalled()
@@ -183,6 +182,7 @@ describe("auth modal list keybindings", () => {
     await createRoot(async (dispose) => {
       const { modal, modals, dispatch } = createModal([], "default", false, { kind: "fresh-default", source: { id: "default", displayName: "Default" } })
       modal.openAuthModal()
+      modals.input({ name: "up" })
       modals.input({ name: "d" })
       modals.input({ name: "escape" })
       await Bun.sleep(0)
@@ -203,6 +203,7 @@ describe("auth modal list keybindings", () => {
     await createRoot(async (dispose) => {
       const { modal, modals, dispatch, profileDelete } = createModal([], "work", true, { kind: "choose", source: { id: "work", displayName: "Work" }, candidates: [{ id: "personal", displayName: "Personal" }, { id: "other", displayName: "Other" }] })
       modal.openAuthModal()
+      modals.input({ name: "up" })
       modals.input({ name: "d" })
       await Bun.sleep(0)
       modals.input({ name: "tab" })
@@ -227,6 +228,7 @@ describe("auth modal list keybindings", () => {
         const { modal, modals, dispatch, deletionQuery, showToast } = createModal([], "work")
         deletionQuery.mockRejectedValueOnce(new Error("preview unavailable"))
         modal.openAuthModal()
+        modals.input({ name: "up" })
         modals.input({ name: "d" })
         expect(modal.authView()).toMatchObject({ kind: "profile-delete-confirmation", choice: "cancel" })
         await Bun.sleep(0)

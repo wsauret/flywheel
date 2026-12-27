@@ -91,6 +91,11 @@ function resetRemedy(reach: FaultReach | undefined): string {
  *  the relay reports it so, or what the machine list says of the chosen
  *  project when the awake machine lists it as not open. */
 function unansweredCopy(cause: string | undefined, reach: FaultReach | undefined): Pick<RuntimeFaultCopy, "tone" | "title" | "remedy"> {
+  if (reach === undefined && cause === undefined) return {
+    tone: "fault",
+    title: "Flywheel stopped answering.",
+    remedy: "Flywheel is reconnecting. If this message stays, run `flywheel kill` in a terminal, then open the project again.",
+  }
   const trying = "Flywheel keeps trying to reach it. If this notice stays,"
   if (typeof reach !== "object") {
     const remedy = resetRemedy(reach)
@@ -189,7 +194,7 @@ export function startRefusalCopy(refusal: ServeStartRefusal, reach?: FaultReach)
  *  runtime runs its release. The refusal ends no work in the project, so the
  *  detail says so instead of naming interrupted turns. */
 function protocolRefusalCopy(refusal: RuntimeProtocolRefusal, reach: FaultReach | undefined): RuntimeFaultCopy {
-  const detail = `This client speaks protocol ${RUNTIME_PROTOCOL_VERSION}, and the project's runtime speaks protocol ${refusal.protocolVersion}. Work that runs in the project continues.`
+  const detail = `This client speaks protocol ${RUNTIME_PROTOCOL_VERSION}, and Flywheel in this project speaks protocol ${refusal.protocolVersion}. Work that runs in the project continues.`
   if (refusal.protocolVersion <= RUNTIME_PROTOCOL_VERSION) {
     return {
       tone: "warning",

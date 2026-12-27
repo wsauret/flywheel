@@ -30,7 +30,7 @@ describe("turn-end records in the transcript", () => {
   it("shows who interrupted each Resume and hides the continuation prompts", () => {
     const resume = () => entry({ kind: "user", content: CONTINUATION_MESSAGES.resumed, origin: "system" })
     const blocks = project([entry({ kind: "user", content: "fix it" }), pausedRecord("runtime"), resume(), pausedRecord("person"), resume(), entry({ kind: "assistant", content: "Continuing." })])
-    expect(blocks.map((block) => block.kind === "system" ? block.message : block.kind)).toEqual(["userMessage", "Interrupted by the runtime", "Resumed", "Interrupted", "Resumed", "text"])
+    expect(blocks.map((block) => block.kind === "system" ? block.message : block.kind)).toEqual(["userMessage", "Interrupted by Flywheel", "Resumed", "Interrupted", "Resumed", "text"])
   })
 
   it("names an unexpected exit and the continuation that follows a record", () => {

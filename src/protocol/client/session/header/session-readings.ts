@@ -1,5 +1,5 @@
 import type { HeaderReading, HeaderReadingAction, HeaderReadingValue, HeaderStatistics, HeaderViews } from "../../../protocol-module.js"
-import type { BudgetView } from "../../../session/budget-protocol-types.js"
+import { MONEY_SPENT, SUBSCRIPTION_VALUE, SUBSCRIPTION_VALUE_NOTE, type BudgetView } from "../../../session/budget-protocol-types.js"
 import { compactionTrigger, contextGaugeCopy } from "../../chat/context-compaction.js"
 import { formatClock, formatCost } from "../../format.js"
 
@@ -87,12 +87,12 @@ interface CostAmount {
   readonly estimate: (statistics: HeaderStatistics) => "" | "~"
 }
 
-const MONEY_SPENT: CostAmount = { label: "Money spent", mark: "", usd: ({ billedCost }) => billedCost, estimate: () => "" }
-const SUBSCRIPTION_VALUE: CostAmount = { label: "Subscription value", mark: "~", usd: ({ cost, billedCost }) => cost - billedCost, estimate: () => "~" }
+const spent: CostAmount = { ...MONEY_SPENT, usd: ({ billedCost }) => billedCost, estimate: () => MONEY_SPENT.mark }
+const included: CostAmount = { ...SUBSCRIPTION_VALUE, usd: ({ cost, billedCost }) => cost - billedCost, estimate: () => SUBSCRIPTION_VALUE.mark }
 /** An estimate only when part of it is one, so real money alone reads without a mark. */
 const TOTAL_VALUE: CostAmount = {
   label: "Total value", mark: "", usd: ({ cost }) => cost,
-  estimate: (statistics) => SUBSCRIPTION_VALUE.usd(statistics) > 0 ? "~" : "",
+  estimate: (statistics) => included.usd(statistics) > 0 ? SUBSCRIPTION_VALUE.mark : MONEY_SPENT.mark,
 }
 
 /** Empty for an amount that rounds to no cent. */
@@ -115,9 +115,9 @@ export function totalValueCopy(statistics: HeaderStatistics | undefined): TotalV
   if (statistics === undefined || statistics.loading || costText(TOTAL_VALUE, statistics) === "") return null
   return {
     title: TOTAL_VALUE.label,
-    amounts: [MONEY_SPENT, SUBSCRIPTION_VALUE].map((cost) => ({ label: cost.label, amount: costText(cost, statistics) || zeroText(cost) })),
+    amounts: [spent, included].map((cost) => ({ label: cost.label, amount: costText(cost, statistics) || zeroText(cost) })),
     notes: [
-      "Subscription value is what that usage would cost at API prices.",
+      SUBSCRIPTION_VALUE_NOTE,
       ...(statistics.priceUnavailable ? ["Some usage has no known price, so the real total can be higher."] : []),
     ],
   }
@@ -144,8 +144,8 @@ function costValue(statistics: HeaderStatistics | undefined, cost: CostAmount, n
 /** The session readings that the kernel contributes to every client's header. */
 export const KERNEL_HEADER_READINGS = [
   { id: "context", label: "Context", select: contextValue },
-  { id: "money-spent", label: MONEY_SPENT.label, select: ({ statistics, hostCommand }) => costValue(statistics, MONEY_SPENT, "nothing spent yet", hostCommand("sessionStatistics")) },
-  { id: "subscription-value", label: SUBSCRIPTION_VALUE.label, select: ({ statistics, hostCommand }) => costValue(statistics, SUBSCRIPTION_VALUE, "nothing used yet", hostCommand("sessionStatistics")) },
+  { id: "money-spent", label: MONEY_SPENT.label, select: ({ statistics, hostCommand }) => costValue(statistics, spent, "nothing spent yet", hostCommand("sessionStatistics")) },
+  { id: "subscription-value", label: SUBSCRIPTION_VALUE.label, select: ({ statistics, hostCommand }) => costValue(statistics, included, "nothing used yet", hostCommand("sessionStatistics")) },
   {
     id: "total-value", label: TOTAL_VALUE.label,
     select: ({ statistics }) => costValue(statistics, TOTAL_VALUE, "nothing used yet", totalValueCopy(statistics) === null ? undefined : { kind: "total-value" }),

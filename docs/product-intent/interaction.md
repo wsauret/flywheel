@@ -302,7 +302,7 @@ Notification toasts and the notification list stay consistent. Condition recover
 
 ## PI-INTERACTION-016: A new session's card names the commands that change it
 
-The terminal's welcome card shows the model with its command, the project and the current branch when there is one. The web card omits these facts because the header and prompt show them. Both clients show the profile with the profile command when more than one exists. On the web card, tapping a command opens the matching sheet.
+The terminal's welcome card shows the model with its command, or how to connect a provider when none can serve, the project and the current branch when there is one. The web card omits these facts because the header and prompt show them. Both clients show the profile with the profile command when more than one exists. On the web card, tapping a command opens the matching sheet. While no provider can serve, the web prompt offers to connect or reconnect one where it otherwise names the model.
 
 ## PI-INTERACTION-113: A session's card shows the backend's version and optional build
 
@@ -556,7 +556,7 @@ A running turn of a session has one way to stop, which is interrupt, and a sessi
 
 ## PI-INTERACTION-101: Interrupted work says who interrupted it
 
-An interrupted session shows whether a person, its parent, the runtime, or an unexpected exit interrupted it. It reads Interrupted, Interrupted by the parent, Interrupted by the runtime, or Interrupted by an unexpected exit. Continued work reads Resumed, and no surface calls interrupted work paused.
+An interrupted session shows whether a person, its parent, Flywheel, or an unexpected exit interrupted it. It reads Interrupted, Interrupted by the parent, Interrupted by Flywheel, or Interrupted by an unexpected exit. Continued work reads Resumed, and no surface calls interrupted work paused.
 
 ## PI-INTERACTION-102: Running work resumes after an exit, deliberate interruptions wait
 
@@ -856,7 +856,7 @@ Each settings control shows the saved value, and while a change is being saved t
 
 ## PI-INTERACTION-199: Settings show what each setting applies to
 
-Settings marks changes to this session, new sessions, both, one named project or one named auth profile. The project is that of the session in front. Unmarked settings apply to all projects. A change affects only its stated scope.
+Settings marks changes to this session, new sessions, both, one named project or one named auth profile. The project is that of the session in front. Unmarked settings apply to all projects. A change affects only its stated scope. A view whose settings belong to one profile names it once, and only when more than one profile exists.
 
 ## PI-INTERACTION-204: Settings groups controls by task
 

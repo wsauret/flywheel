@@ -1,7 +1,7 @@
 import { Redacted } from "effect";
 import type { StoredTokens } from "../../../infra/providers/auth/openai/openai-auth-types.js";
 import { isRecord, type UnknownRecord } from "../../../infra/guards/record.js";
-import { unsupportedSubscriptionUsageOutcome, type SubscriptionUsageJson, type SubscriptionUsageMetric, type SubscriptionUsageReader, type SubscriptionUsageReaderContext, type SubscriptionUsageSpendSource } from "../../../infra/providers/llm/usage/subscription-usage.js";
+import { usageLimitLabel, unsupportedSubscriptionUsageOutcome, type SubscriptionUsageJson, type SubscriptionUsageMetric, type SubscriptionUsageReader, type SubscriptionUsageReaderContext, type SubscriptionUsageSpendSource } from "../../../infra/providers/llm/usage/subscription-usage.js";
 import { malformed, oauthTokens, percent, prepaidBalance, readerIdentity, requiredNumber, requiredRecord, requiredString, usageJson, usageReport, usageRequest, type FetchLike } from "../../../infra/providers/llm/usage/subscription-usage-reader.js";
 import { ensureFreshXaiTokens, XaiTokenRefreshError } from "./token-refresh.js";
 
@@ -66,13 +66,15 @@ function superGrokMetrics(raw: SubscriptionUsageJson) {
     } else {
       usedFraction = percent(payload, "creditUsagePercent", "SuperGrok");
     }
-    metrics.push({ metricKey: "credits", label: "Credits", scope: { kind: "account" }, rank: 0, usedFraction, timing });
+    const weekly = period.type === "USAGE_PERIOD_TYPE_WEEKLY" || (timing.kind === "exact" && endMs - timing.startMs === 7 * 86_400_000);
+    const label = weekly ? usageLimitLabel("weekly") : "Credit limit";
+    metrics.push({ metricKey: "credits", label, scope: { kind: "account" }, rank: 0, usedFraction, timing });
     if (payload.productUsage !== undefined) {
       if (!Array.isArray(payload.productUsage)) throw malformed("SuperGrok", "productUsage is invalid");
       for (const [index, rawProduct] of payload.productUsage.entries()) {
         const product = requiredRecord(rawProduct, "SuperGrok", "productUsage entry");
         const productKey = requiredString(product, "product", "SuperGrok");
-        metrics.push({ metricKey: `product:${productKey}`, label: productKey, scope: { kind: "feature", featureKey: productKey }, rank: 100 + index, usedFraction: percent(product, "usagePercent", "SuperGrok"), timing });
+        metrics.push({ metricKey: `product:${productKey}`, label: `${productKey} · ${label}`, scope: { kind: "feature", featureKey: productKey }, rank: 100 + index, usedFraction: percent(product, "usagePercent", "SuperGrok"), timing });
       }
     }
   }
@@ -83,7 +85,7 @@ function superGrokMetrics(raw: SubscriptionUsageJson) {
     const reset = requiredString(payload, "billingPeriodEnd", "SuperGrok");
     const resetAtMs = Date.parse(reset);
     if (!Number.isSafeInteger(resetAtMs) || resetAtMs < 0) throw malformed("SuperGrok", "billingPeriodEnd is invalid");
-    metrics.push({ metricKey: "monthly", label: "Monthly", scope: { kind: "account" }, rank: 1, used, limit, timing: { kind: "unavailable", resetId: reset, resetAtMs } });
+    metrics.push({ metricKey: "monthly", label: usageLimitLabel("monthly"), scope: { kind: "account" }, rank: 1, used, limit, timing: { kind: "unavailable", resetId: reset, resetAtMs } });
   }
   if (metrics.length === 0) throw malformed("SuperGrok", "no supported usage fields are present");
   return { metrics, payload };

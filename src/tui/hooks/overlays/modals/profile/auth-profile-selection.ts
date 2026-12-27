@@ -4,7 +4,7 @@ import type { RuntimeClient } from "../../../../../protocol/runtime/app-service-
 import type { RuntimeAuthProfileScope, RuntimeAuthProfileWriteScope } from "../../../../../protocol/auth/auth-profile-selection-protocol-types.js"
 import type { ShellServices } from "../../../state/shell-state.js"
 
-export const AUTH_PROFILE_PENDING = "Auth profiles are unavailable until the runtime publishes its auth view"
+export const AUTH_PROFILE_PENDING = "Profiles are unavailable until Flywheel finishes loading them."
 
 export type AuthProfileScopeLabel = "This session" | "New sessions"
 
@@ -35,11 +35,11 @@ export function createAuthProfileSelection(deps: {
     try {
       const selected = await deps.appService.dispatch({ type: "auth.profile.select", scope: selectionScope, id })
       if (selected === undefined) {
-        deps.showToast({ message: "Auth profile selection returned no result", variant: "error" })
+        deps.showToast({ message: "Profile selection returned no result", variant: "error" })
         return
       }
       if ("ok" in selected && selected.ok === false) {
-        const message = "error" in selected && typeof selected.error === "string" ? selected.error : "Auth profile selection failed"
+        const message = "error" in selected && typeof selected.error === "string" ? selected.error : "Profile selection failed"
         deps.showToast({ message, variant: "error" })
         return
       }

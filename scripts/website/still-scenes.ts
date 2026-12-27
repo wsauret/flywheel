@@ -54,9 +54,9 @@ const SCREENS: readonly Screen[] = [
     },
   },
   {
-    name: "usage", crop: { dialog: "Usage", before: "THIS MONTH" },
+    name: "usage", crop: { dialog: "Usage", before: "This month" },
     wide: { columns: 72, rows: 34 }, narrow: { columns: PHONE_COLUMNS, rows: 34 },
-    open: command("/usage", "Secondary window"), close: escape(1),
+    open: command("/usage", "Weekly limit"), close: escape(1),
   },
   {
     name: "model", crop: { dialog: "Models", before: "Background" },

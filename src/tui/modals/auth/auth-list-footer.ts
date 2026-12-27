@@ -24,22 +24,21 @@ export function listFooter(rows: AuthRow[], cursor: number): readonly [string, s
     return [AUTH_LIST_ACTION_COPY[row.option.modelSelectionAvailable ? 3 : 4], navigation]
   }
   if (row?.kind === "add-server") return [AUTH_LIST_ACTION_COPY[16], navigation]
-  if (row?.kind !== "provider") return [AUTH_LIST_ACTION_COPY[5], navigation]
+  if (row?.kind !== "provider" || row.add) return [AUTH_LIST_ACTION_COPY[5], navigation]
   const selected = row.option
   if (selected.source === "keyless") return [AUTH_LIST_ACTION_COPY[selected.server?.removable ? 15 : 14], navigation]
   if (selected.attention !== undefined) {
     if (selected.kind === "subscription" && soleAccount(selected) !== undefined) return [AUTH_LIST_ACTION_COPY[selected.modelSelectionAvailable ? 8 : 9], navigation]
-    if (authStatusPresentation(selected).configured) return [AUTH_LIST_ACTION_COPY[selected.modelSelectionAvailable ? 12 : 13], navigation]
+    if (authStatusPresentation(selected).configured) return [AUTH_LIST_ACTION_COPY[selected.loginMethod === "api-key" ? 12 : 13], navigation]
     return [AUTH_LIST_ACTION_COPY[14], navigation]
   }
   if (selected.source === "misconfigured") return [AUTH_LIST_ACTION_COPY[selected.server?.removable ? 17 : 6], navigation]
   if (selected.loginMethod === "none") return [AUTH_LIST_ACTION_COPY[14], navigation]
   if (selected.kind === "subscription") {
     const account = soleAccount(selected)
-    if (account?.expired) return [AUTH_LIST_ACTION_COPY[selected.modelSelectionAvailable ? 8 : 9], navigation]
     if (account) return [AUTH_LIST_ACTION_COPY[selected.modelSelectionAvailable ? 8 : 9], navigation]
     return [AUTH_LIST_ACTION_COPY[selected.accounts.length > 0 && selected.modelSelectionAvailable ? 10 : 11], navigation]
   }
-  if (authStatusPresentation(selected).configured) return [AUTH_LIST_ACTION_COPY[selected.modelSelectionAvailable ? 12 : 13], navigation]
+  if (authStatusPresentation(selected).configured) return [AUTH_LIST_ACTION_COPY[selected.loginMethod === "api-key" ? 12 : 13], navigation]
   return [AUTH_LIST_ACTION_COPY[selected.server?.removable ? 18 : 5], navigation]
 }

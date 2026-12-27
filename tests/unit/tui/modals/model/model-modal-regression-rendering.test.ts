@@ -120,6 +120,7 @@ test("catalog publication keeps model renderables and the top visible model afte
     const wrappedFrame = result.captureCharFrame();
     expect(wrappedFrame).toMatch(/> model-283\s+Low/);
     expect(wrappedFrame).not.toContain("★");
+    expect(wrappedFrame).not.toContain("home/end");
     expect(wrappedFrame).toContain("Providers: ChatGPT Subscription");
     expect(wrappedFrame).toContain("DeepSeek API");
     expect(wrappedFrame).toContain("Input");
@@ -143,7 +144,7 @@ test("catalog publication keeps model renderables and the top visible model afte
     const emptyFrame = result.captureCharFrame();
     expect(emptyFrame).toContain("No matching models.");
     for (const frame of [wrappedFrame, emptyFrame]) {
-      for (const shortcut of ["ctrl+g scope", "enter confirm", "←→ effort", "↑↓", "home/end ends", "pgup/pgdn page", "bksp edit", "esc close"]) {
+      for (const shortcut of ["ctrl+g scope", "enter confirm", "←→ effort", "↑↓", "bksp edit", "esc close"]) {
         expect(frame).toContain(shortcut);
       }
     }
@@ -155,7 +156,7 @@ test("catalog publication keeps model renderables and the top visible model afte
       scopeChoices: ["This session", "New sessions", "Both"].map((label) => ({
         label, selected: label === "This session", select: () => { targets.push(label); },
       })),
-      assignmentItems: [{ kind: "available", depth: 0, target: "This session: Work" }, { kind: "assignment", row: fakeRow("reviewer", "Reviewer"), depth: 0, disclosure: { id: "reviewer", interaction: "primary-and-disclosure", expanded: true } }],
+      assignmentItems: [{ kind: "available", depth: 0 }, { kind: "assignment", row: fakeRow("reviewer", "Reviewer"), depth: 0, disclosure: { id: "reviewer", interaction: "primary-and-disclosure", expanded: true } }],
     }));
     await result.renderOnce();
     const assignmentFrame = result.captureCharFrame();
@@ -200,7 +201,7 @@ test("the picker says it is loading, then opens with the current row in view", a
     expect(result.captureCharFrame()).not.toContain("model-159");
   } finally { result.renderer.destroy(); }
 });
-test.each([100, 60, 40])("the Fast line shows only for a model that offers Fast and keeps the layout at %d columns", async (width) => {
+test.each([100, 60, 40])("the Fast line explains availability and keeps the layout at %d columns", async (width) => {
   const [{ testRender }, { createComponent }, { ThemeProvider }, { ModelModal }] = await Promise.all([
     import("../../../../helpers/tui-render.js"), import("solid-js/web"),
     import("../../../../../src/tui/context/theme.js"), import("../../../../../src/tui/modals/model/model-modal.js"),
@@ -236,7 +237,20 @@ test.each([100, 60, 40])("the Fast line shows only for a model that offers Fast 
   const words = (content: string) => content.replaceAll("│", " ").replace(/\s+/g, " ");
   try {
     await result.renderOnce();
-    const plain = await frame({ cursor: 0 });
+    const profiles = [{ id: "default", displayName: "Home" }, { id: "work", displayName: "Work" }];
+    const auth = {
+      providers: [], warnings: [],
+      profile: { ...profiles[0]!, source: "environment" as const, availableProfiles: profiles },
+      subscriptionSpendConsent: { kind: "available" as const, profileId: "default", usageGeneration: 0, authorityIncarnation: "test-authority", authorityRevision: 0, accounts: [] },
+    };
+    const named = await frame({ auth });
+    expect(text("Effort: build").plainText).toBe("Effort: build");
+    expect(named).not.toContain("Home");
+    const spans = result.captureSpans().lines.flatMap(line => line.spans);
+    expect(spans.find(span => span.text.includes("Effort: build"))?.fg).toEqual(text("> plain").content.chunks[0]?.fg);
+    const plain = await frame({ cursor: 0, auth: { ...auth, profile: { ...auth.profile, availableProfiles: profiles.slice(0, 1) } } });
+    expect(plain).not.toContain("Home");
+    expect(words(plain)).toContain("Fast: Not available for this model");
     expect(plain).not.toContain("Fast o");
     expect(plain).not.toContain("tab fast");
     expect(plain).toContain("$4 / 1M");
@@ -265,11 +279,13 @@ test.each([100, 60, 40])("the Fast line shows only for a model that offers Fast 
     expect(words(await frame({ pendingSpeed: "standard" }))).toContain("› Fast off · faster at $8 in, $50 out");
     expect(places(priced)).toEqual(places(plain));
 
-    // The saved speed alone turns the switch on, and a model without Fast keeps its own price and no line.
+    // A model without Fast keeps its standard price even with a saved Fast preference.
     expect(await frame({ cursor: 1, pendingSpeed: undefined, modelOptions: options.map((row) => ({ ...row, speed: "fast" as const })) })).toContain("» Fast on");
     const without = await frame({ cursor: 0 });
     expect(without).not.toContain("Fast o");
     expect(without).toContain("$4 / 1M");
+    expect(words(await frame({ modelOptions: [{ ...options[0]!, speed: "fast" }] }))).toContain("Fast: Not available for this model");
+    expect(await frame({ modelOptions: [options[0]!] })).not.toContain("Fast:");
 
     // On a short terminal the list and the Fast text give up lines, never the heading, the scope, the prices, or a hint.
     result.resize(width, 24);
@@ -281,15 +297,15 @@ test.each([100, 60, 40])("the Fast line shows only for a model that offers Fast 
   } finally { result.renderer.destroy(); }
 });
 describe("model modal rendering structure", () => {
-  test("workflow picker context names the profile scope and the saved model", () => {
+  test("profile picker context only states the skipped model", () => {
     expect(contextLine({
       view: { kind: "models" }, scope: "session", profileOwned: true, savedModel: "lost-model",
       scopeToggleAvailable: false, assignmentItems: [], modelOptions: [], highestInputPrice: 0,
       query: "", pendingEfforts: new Map(), cursor: 0, loading: false, confirmReset: false,
-    })).toBe("Changes apply to this auth profile. · Saved: lost-model");
+    })).toBe("Saved: lost-model");
   });
 
-  test("assignments show only the glyph when their pair matches inheritance", () => {
+  test("an explicit pair matching inheritance stays unmarked", () => {
     const matchingPair = {
       slot: roleSlot("reviewer-design"),
       label: "Design",
@@ -301,13 +317,13 @@ describe("model modal rendering structure", () => {
     } as const;
     const content = styledTextContent(modelAssignmentText(matchingPair, false, theme, 12, 32));
 
-    expect(content).toContain("gpt-6.1-sol Low ↳");
+    expect(content).toEndWith("gpt-6.1-sol Low");
     expect(content).not.toContain("inherited");
     expect(displayWidth(content)).toBeLessThanOrEqual(32);
   });
 
   test("an assignment says fast after its effort only while the serving route runs fast", () => {
-    const row = { ...fakeRow("chat", "Chat"), model: "gpt-6.3-astra", effort: "medium", speed: "fast" } as const;
+    const row = { ...fakeRow("chat", "Chat"), matchesInheritedPair: true, model: "gpt-6.3-astra", effort: "medium", speed: "fast" } as const;
     const text = modelAssignmentText({ ...row, runsFast: true }, false, theme, 12, 52);
     expect(styledTextContent(text)).toEndWith("gpt-6.3-astra Medium fast");
     expect(text.chunks.find((chunk) => chunk.text.includes("fast"))?.fg).toEqual(theme.textSubtle);
@@ -316,7 +332,7 @@ describe("model modal rendering structure", () => {
     expect(styledTextContent(modelAssignmentText({ ...row, runsFast: true }, false, theme, 12, 30))).toEndWith("gpt-6.3-astra Medium fast");
   });
 
-  test("assignments show no indicator when either value differs", () => {
+  test("an effort change alone gets a muted mark", () => {
     const differentPair = {
       slot: roleSlot("reviewer-design"),
       label: "Design",
@@ -326,9 +342,10 @@ describe("model modal rendering structure", () => {
       matchesInheritedPair: false,
       configured: { kind: "absent" },
     } as const;
-    const content = styledTextContent(modelAssignmentText(differentPair, false, theme, 12, 32));
-
-    expect(content).toEndWith("gpt-6.1-sol Low");
+    const text = modelAssignmentText(differentPair, false, theme, 12, 46);
+    const content = styledTextContent(text);
+    expect(content).toEndWith("gpt-6.1-sol Low  set by you");
+    expect(text.chunks.at(-1)?.fg).toEqual(theme.textMuted);
     expect(content).not.toContain("↳");
     expect(content).not.toContain("pinned");
     expect(content).not.toContain("default");
@@ -533,7 +550,7 @@ describe("model modal rendering structure", () => {
     } finally { result.renderer.destroy(); }
   }
 
-  test.each([["session", 80], ["session", 54], ["session", 50], ["session", 47], ["workflow", 100], ["workflow", 70]] as const)("every %s assignment starts its model in one column at %i terminal columns", async (scope, width) => {
+  test.each([["session", 80], ["session", 60], ["session", 54], ["session", 50], ["session", 47], ["workflow", 100], ["workflow", 70]] as const)("every %s assignment starts its model in one column at %i terminal columns", async (scope, width) => {
     const models = new Map([["reviewer", "gpt-6.2-sol"], ["reviewer-design", "gpt-6.2-sol"], ["explorer", "gpt-6-luna"]]);
     const columns = await assignmentColumns(models, width, scope);
     expect(columns).toHaveLength(5);
@@ -557,10 +574,10 @@ describe("model modal rendering structure", () => {
       modelSource: "inherited",
       matchesInheritedPair: true,
       configured: { kind: "absent" },
-    }, false, theme, 26, 48));
+    }, false, theme, 26, 46));
 
-    expect(content).toBe("  審査🚀 Implementation ... gpt-6.1-sol Medium ↳");
-    expect(displayWidth(content)).toBe(48);
+    expect(content).toBe("  審査🚀 Implementation ... gpt-6.1-sol Medium");
+    expect(displayWidth(content)).toBe(46);
   });
 
   test("unresolved assignment rows wait for scoped auth before naming a missing provider", () => {

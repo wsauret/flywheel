@@ -25,5 +25,6 @@ describe("runtimeCallPolicies", () => {
     ))
 
     await expect(result).rejects.toBeInstanceOf(RuntimeCallTimeout)
+    await expect(result).rejects.toThrow("Flywheel did not respond")
   })
 })

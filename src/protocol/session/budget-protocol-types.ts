@@ -1,5 +1,9 @@
 import type { RuntimeSessionCursorIdentity, RuntimeSessionViewsResult, RuntimeUiPatchPayload } from "../runtime/runtime-ui-protocol-types.js"
 
+export const MONEY_SPENT = { label: "Money spent", mark: "" } as const
+export const SUBSCRIPTION_VALUE = { label: "Subscription value", mark: "~" } as const
+export const SUBSCRIPTION_VALUE_NOTE = "Subscription value is what that usage would cost at API prices."
+
 export type BudgetView =
   | {
     readonly totalsLoading: true

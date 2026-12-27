@@ -347,7 +347,7 @@ describe("sending a profile to a paired machine", () => {
 
   test("refuses to guess a target when the new sign-in leaves multiple accounts", async () => {
     const existing = provider("chatgpt", "ChatGPT", 1)
-    const remote = fakeRuntime({ profiles: [], providers: [{ ...existing, accounts: existing.accounts.map((account) => ({ ...account, expired: true })) }], manualProviders: ["chatgpt"] })
+    const remote = fakeRuntime({ profiles: [], providers: [{ ...existing, expired: true, accounts: existing.accounts.map((account) => ({ ...account, expired: true, renewable: true })) }], manualProviders: ["chatgpt"] })
     const providers: ProfileProvider[] = [{ providerId: "chatgpt", displayName: "ChatGPT", credential: { kind: "sign-in" } }]
     const { io, printed } = terminal(["the-code"])
     expect(await sendProfile(remote.runtime, { displayName: "Work", providers, models: noModels }, { machine: "box", project: "tool" }, io)).toBe(false)

@@ -89,8 +89,14 @@ describe("auth status projection", () => {
       persistedId: "work",
       retirements: {},
     }
+    const credential = { type: "oauth" as const, access: "access-secret", refresh: "refresh-secret", expires: 1 }
+    await appendCredentialInstanceWithReceipt("chatgpt", { id: crypto.randomUUID(), identity: "me", credential }, directory, installedCredentialSlotClassifier())
     await loginWithApiKey("opencode_go", "!security find-generic-password -w -s go-api-key", directory, async () => Redacted.make("resolved-secret-1234"), undefined, async () => {})
     const view = await createAuthStatusProjection({ initialProfile: profile, moduleSelection: completeModuleSelection, subscriptionSpendConsent: emptyConsent }).snapshot()
+    const snapshot = Schema.encodeSync(RuntimeAuthStatusSnapshotResultSchema)({ snapshotPosition: 1, auth: view })
+    expect(JSON.stringify(snapshot)).not.toContain("refresh-secret")
+    const decoded = Schema.decodeUnknownSync(RuntimeAuthStatusSnapshotResultSchema)(snapshot)
+    expect(decoded.auth.providers.find(provider => provider.providerId === "chatgpt")).toMatchObject({ expired: true, accounts: [{ expired: true, renewable: true }] })
     const openCodeGo = view.providers.find((provider) => provider.providerId === "opencode_go")
     const anthropic = view.providers.find((provider) => provider.providerId === "anthropic_api")
 

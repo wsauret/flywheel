@@ -14,7 +14,7 @@ import { useKeyedListScroll } from "../../components/modal/scroll/use-keyed-list
 import type { TextEditorPresentation } from "../../terminal/keymap/text-entry.js"
 import { displayWidth, truncateToWidth, useWrappedLineCount } from "../../terminal/text.js"
 import { filterProviderModelRows, providerModelsCanDeselect, type AuthView } from "./auth-modal-options.js"
-import { providerCatalogRequiresReconnect } from "./provider-catalog-text.js"
+import { providerCatalogRequiresReconnect } from "../../../protocol/client/auth-login.js"
 
 export function ModelAccountsView(props: { view: Extract<AuthView, { kind: "model-accounts" }>; maxHeight: number; onSelect: (index: number) => void }) {
   const { theme } = useTheme()

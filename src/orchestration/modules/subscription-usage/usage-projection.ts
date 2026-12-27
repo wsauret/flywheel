@@ -3,6 +3,7 @@ import { availableSubscriptionUsageResetCredits } from "../../../infra/providers
 import type { SubscriptionUsageHistoryEntry } from "../../../infra/providers/llm/usage/subscription-usage-store-codec.js"
 import { subscriptionSpendAccountCorrelationId } from "../../../protocol/auth/subscription-spend-consent-protocol-types.js"
 import type { SubscriptionUsageMetric, SubscriptionUsageSpendSource } from "../../../infra/providers/llm/usage/subscription-usage.js"
+import { accountLogins } from "../../../protocol/modules/subscription-usage.js"
 import type { UsageAccountSource, UsageAccountsResult, UsageHistoryResult, UsageHistorySource, UsageModelSummary, UsageProtocolMetadata, UsageQuotaAccounting, UsageSpendPoint, UsageSpendResult, UsageSpendSource, UsageSubscriptionObservation, UsageTokens } from "../../../protocol/modules/subscription-usage.js"
 
 interface CurrentUsageAccountBase {
@@ -66,6 +67,7 @@ interface ActiveSubscriptionSource {
   readonly providerId: string
   readonly instanceId: string
   readonly label: string
+  readonly identity?: string
   readonly account: CurrentUsageAccount
 }
 
@@ -150,6 +152,7 @@ function activeSources(profileId: string, { current, metered, providerDisplayNam
     providerId: account.providerId,
     instanceId: account.instanceId,
     label: account.label || providerDisplayName(account.providerId),
+    ...(account.identity === undefined ? {} : { identity: account.identity }),
     account,
   }))
   // Number before filtering by spend range so the same account keeps its number in all three views.
@@ -196,6 +199,7 @@ export function projectUsageSpend(input: UsageSourceInputs & {
   readonly incomplete: boolean
 }): UsageSpendResult {
   const active = activeSources(input.metadata.profileId, input)
+  const logins = accountLogins(active.values())
   const summaries = new Map<string, MutableSourceSummary>()
   for (const entry of input.entries.groups) {
     const source = entrySource(entry, input.metadata.profileId, active, input.providerDisplayName)
@@ -214,6 +218,7 @@ export function projectUsageSpend(input: UsageSourceInputs & {
   const inactive = namedSources(sorted.filter((summary) => !summary.active))
   const sources = sorted.map((summary): UsageSpendSource => {
     return {
+      ...logins.get(summary.sourceId),
       kind: summary.kind, providerId: summary.providerId, sourceId: summary.sourceId, label: inactive.get(summary.sourceId)?.label ?? summary.label, active: summary.active, spendModes: [...summary.spendModes].toSorted(), attempts: summary.attempts,
       unmeasuredAttempts: summary.unmeasuredAttempts, partialAttempts: summary.partialAttempts, cacheComplete: summary.cacheComplete,
       tokens: tokens(summary), estimatedBilledUsd: summary.estimatedBilledUsd, includedValueUsd: summary.includedValueUsd,
@@ -314,18 +319,22 @@ function spendPointsBySource(spend: UsageHourlySpend, profileId: string, active:
 export function projectUsageHistory(input: UsageSourceInputs & { readonly metadata: UsageProtocolMetadata; readonly history: UsageHistoryObservation; readonly spend: UsageHourlySpend | undefined; readonly metricDetail: MetricDetail }): UsageHistoryResult {
   const profileId = input.metadata.profileId
   const active = activeSources(profileId, input)
+  const logins = accountLogins(active.values())
   const spend = input.spend === undefined ? new Map<string, readonly UsageSpendPoint[]>() : spendPointsBySource(input.spend, profileId, active, input.providerDisplayName)
   const subscriptions = input.history.accounts.filter((account) => !isMeteredAccount(account, input.metered)).map(({ providerId, instanceId, identity: _identity, label, samples, latest, peak, ...account }): UsageHistorySource => {
     const sourceId = subscriptionSpendAccountCorrelationId(profileId, providerId, instanceId)
+    const source = active.get(sourceId)
+    const current = source?.kind === "subscription" && "metrics" in source.account ? source.account.metrics : []
+    const names = new Map(current.map(metric => [metric.metricKey, metric.label]))
     return {
-      ...account, sourceId, kind: "subscription", providerId,
-      label: active.get(sourceId)?.label ?? (label || input.providerDisplayName(providerId)),
+      ...account, ...logins.get(sourceId), sourceId, kind: "subscription", providerId,
+      label: source?.label ?? (label || input.providerDisplayName(providerId)),
       samples: samples.map(({ providerId: _providerId, instanceId: _instanceId, readerGeneration: _readerGeneration, ...sample }) => ({ ...sample, metrics: withDetail(sample.metrics, providerId, input.metricDetail) })),
-      latest: withDetail(latest, providerId, input.metricDetail),
+      latest: withDetail(latest, providerId, input.metricDetail).map(metric => ({ ...metric, label: names.get(metric.metricKey) ?? metric.label })),
       peak: withDetail(peak, providerId, input.metricDetail),
       spend: spend.get(sourceId) ?? [],
     }
   })
-  const metered = [...active.values()].filter(source => source.kind === "metered").map(({ sourceId, providerId, label }): UsageHistorySource => ({ sourceId, kind: "metered", providerId, label, spendSources: [], count: 0, samples: [], latest: [], peak: [], resetMarkers: [], spend: spend.get(sourceId) ?? [] }))
+  const metered = [...active.values()].filter(source => source.kind === "metered").map(({ sourceId, providerId, label }): UsageHistorySource => ({ ...logins.get(sourceId), sourceId, kind: "metered", providerId, label, spendSources: [], count: 0, samples: [], latest: [], peak: [], resetMarkers: [], spend: spend.get(sourceId) ?? [] }))
   return { kind: "usage.history", ...input.metadata, range: input.history.range, startMs: input.history.startMs, endMs: input.history.endMs, sources: [...subscriptions, ...metered] }
 }

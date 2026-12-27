@@ -241,15 +241,21 @@ export function childCardFinal(status: AgentGroupBlock["status"]): boolean {
   return status === "completed" || status === "stopped" || status === "cancelled"
 }
 
+export interface ChildCancelOptions {
+  readonly kind: "workflow" | "subagent"
+  readonly interruptible?: boolean
+}
+
 /** The question every client asks before it cancels a child (PI-INTERACTION-095),
  *  because a canceled child is final. `name` is the child's title as the
  *  control's surface shows it. Command Stop asks nothing. */
-export function childCancelConfirmation(name: string) {
+export function childCancelConfirmation(name: string, options?: ChildCancelOptions) {
+  const noun = options?.kind === "workflow" ? "workflow" : "agent"
   return {
     title: `Cancel ${name}?`,
-    detail: "Canceled work is final and cannot resume. Use Interrupt to pause it.",
-    confirmLabel: "Cancel it",
-    keepLabel: "Keep it",
+    detail: `Canceled work is final and cannot resume.${options?.interruptible ? " Use Interrupt to pause it." : ""}`,
+    confirmLabel: `Cancel ${noun}`,
+    keepLabel: `Keep ${noun}`,
   } as const
 }
 

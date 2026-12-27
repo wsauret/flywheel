@@ -31,8 +31,8 @@ test("reads the OMP Pass windows that the reply states and rejects a malformed o
   expect(used.report).toMatchObject({ plan: "OMP Pass Core", providerStatus: "warning", spendSources: [] });
   // Both windows opened at the first request, 1797918390.
   expect(used.report.metrics).toEqual([
-    { metricKey: "rolling5h", label: "5 hours", scope: { kind: "account" }, rank: 0, usedFraction: 0.25, providerStatus: "ok", timing: { kind: "exact", startMs: 1_797_918_390_000, endMs: 1_797_936_390_000 } },
-    { metricKey: "weekly7d", label: "Weekly", scope: { kind: "account" }, rank: 1, usedFraction: 0.9, providerStatus: "warning", timing: { kind: "exact", startMs: 1_797_918_390_000, endMs: 1_798_523_190_000 } },
+    { metricKey: "rolling5h", label: "5-hour limit", scope: { kind: "account" }, rank: 0, usedFraction: 0.25, providerStatus: "ok", timing: { kind: "exact", startMs: 1_797_918_390_000, endMs: 1_797_936_390_000 } },
+    { metricKey: "weekly7d", label: "Weekly limit", scope: { kind: "account" }, rank: 1, usedFraction: 0.9, providerStatus: "warning", timing: { kind: "exact", startMs: 1_797_918_390_000, endMs: 1_798_523_190_000 } },
   ]);
 
   const fresh = await read({ rolling5h: unused, weekly7d: unused }, null);

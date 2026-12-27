@@ -1,8 +1,8 @@
-import { createSignal, For, Show, type Accessor } from "solid-js"
+import { createMemo, createSignal, For, Show } from "solid-js"
 import { Key } from "@solid-primitives/keyed"
 
 import type { EffortOptionRow, ModelOptionRow, ModelTier, RuntimeSaveModelEffortMutation } from "../../../../../src/protocol/auth/model-assignment-protocol-types.js"
-import { fastOfferText, formatTokenPrice } from "../../../../../src/protocol/client/format.js"
+import { fastOfferText, formatTokenPrice, FAST_UNAVAILABLE } from "../../../../../src/protocol/client/format.js"
 import { ModelOptionDetail } from "./model-option-detail.js"
 import { SettingRow, SheetSwitch } from "../controls.js"
 import { SheetEmpty, SheetRow } from "../sheet.js"
@@ -26,45 +26,43 @@ function servedCost(option: ModelOptionRow, fast: boolean): ModelOptionRow["cost
  *  client lists a seat's models with it. */
 export function ModelOptionList(props: {
   readonly options: readonly ModelOptionRow[]
-  /** The seat asks for Fast, so each model that offers it shows its fast price. */
-  readonly fast: boolean
+  /** A live seat reading takes precedence over the speed of the option snapshot. */
+  readonly fast?: boolean
+  readonly scope?: string
   readonly working: (option: ModelOptionRow) => boolean
   readonly onChoose: (option: ModelOptionRow) => void
 }) {
-  const grouped = () => TIERS
-    .map((group) => ({ ...group, options: props.options.filter((option) => (option.tier ?? undefined) === group.tier) }))
-    .filter((group) => group.options.length > 0)
-  const describe = (option: Accessor<ModelOptionRow>) => (
-    <ModelOptionDetail
-      providers={option().providers}
-      parts={[option().inheritModel !== undefined ? `inherits ${option().inheritModel}` : undefined, option().roleDefault === true ? "role default" : undefined, option().reason]}
-    />
-  )
+  // A catalog update can move a model to a different tier. The model, not the tier, owns its button.
+  const rows = createMemo(() => TIERS.flatMap(group => props.options
+    .filter(option => option.tier === group.tier)
+    .map((option, index) => ({ option, heading: index === 0 ? group.title : undefined }))))
   const cost = (option: ModelOptionRow) => {
-    const served = servedCost(option, props.fast)
-    return served === undefined ? undefined : `${formatTokenPrice(served.input)}/M in`
+    const served = servedCost(option, props.fast ?? option.speed === "fast")
+    return served === undefined ? undefined : formatTokenPrice(served.input)
   }
   return (
-    <Show when={grouped().length > 0} fallback={<SheetEmpty>No models are available. Connect a provider first.</SheetEmpty>}>
-      <Key each={grouped()} by={(group) => group.title}>
-        {(group) => (
-          <>
-            <div class="sheet-section">{group().title}</div>
-            <Key each={group().options} by={(option) => option.model}>
-              {(option) => (
-                <SheetRow
-                  label={<>{option().current === true ? "✓ " : ""}{option().label}</>}
-                  detail={describe(option)}
-                  value={cost(option())}
-                  tone={option().reason === undefined ? undefined : "warn"}
-                  working={props.working(option())}
-                  disabled={!option().selectable}
-                  onClick={() => props.onChoose(option())}
-                />
-              )}
-            </Key>
+    <Show when={rows().length > 0} fallback={<SheetEmpty>No models are available. Connect a provider first.</SheetEmpty>}>
+      <div class="sheet-section model-price-heading"><span>{props.scope}</span><span>Input price per million tokens</span></div>
+      <Key each={rows()} by={(row) => row.option.model}>
+        {(row) => {
+          const option = () => row().option
+          return <>
+            <Show when={row().heading}>{heading => <div class="sheet-section">{heading()}</div>}</Show>
+            <SheetRow
+              label={<>{option().current === true ? "✓ " : ""}{option().label}</>}
+              detail={<ModelOptionDetail providers={option().providers} parts={[
+                option().inheritModel !== undefined ? `inherits ${option().inheritModel}` : undefined,
+                option().roleDefault ? "default" : undefined,
+                option().selectable ? undefined : option().reason ?? "unavailable",
+              ]} />}
+              value={cost(option())}
+              tone={option().selectable ? undefined : "warn"}
+              working={props.working(option())}
+              disabled={!option().selectable}
+              onClick={() => props.onChoose(option())}
+            />
           </>
-        )}
+        }}
       </Key>
     </Show>
   )
@@ -82,7 +80,7 @@ export function FastRow(props: {
   const detail = () => {
     const fast = props.option?.fast
     if (fast !== undefined) return fastOfferText({ fast, cost: props.option?.cost })
-    return props.on ? "Your choice stays saved. This model answers at standard speed." : "This model answers at standard speed."
+    return FAST_UNAVAILABLE
   }
   return (
     <div class="fast-row">
@@ -137,8 +135,8 @@ export function EffortOptionList(props: {
           <SheetRow label={<>{effort.current === true ? "✓ " : ""}{effort.label}</>} working={props.working(effort)} onClick={() => props.onChoose(effort, speed())} />
         )}
       </For>
-      <Show when={props.option.fast !== undefined}>
-        <div class="sheet-section">Speed · saved with the effort you pick</div>
+      <Show when={props.option.fast !== undefined || fast()}>
+        <Show when={props.option.fast !== undefined}><div class="sheet-section">Speed · saved with the effort you pick</div></Show>
         <FastRow option={props.option} on={fast()} onChange={setPicked} />
         <SheetRow label="Price" detail="Per million tokens" value={price()} />
       </Show>

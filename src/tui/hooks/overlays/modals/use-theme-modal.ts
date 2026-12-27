@@ -88,7 +88,7 @@ export function useThemeModal(deps: ThemeModalDeps): ThemeModalHook {
         })
         if (result.kind !== "committed" && result.kind !== "committed-with-durability-warning" && result.kind !== "committed-with-degraded-application") throw new Error(result.message)
         if (result.kind === "committed-with-durability-warning") deps.showToast({ message: result.warning, variant: "warning" })
-        else if (result.kind === "committed-with-degraded-application") deps.showToast({ message: result.durabilityWarning === undefined ? "Theme saved, but it was not applied by every runtime component." : `Theme was not applied by every runtime component. ${result.durabilityWarning}`, variant: "warning" })
+        else if (result.kind === "committed-with-degraded-application") deps.showToast({ message: result.durabilityWarning === undefined ? "Flywheel saved the theme but could not apply it everywhere." : `Flywheel could not apply the theme everywhere. ${result.durabilityWarning}`, variant: "warning" })
       } catch (error) {
         deps.showToast({ message: `Theme selection failed: ${errorMessage(error)}`, variant: "error" })
         if (pendingName === undefined) setCursor(currentResult().rows.find((row) => row.kind === "option" && row.option.value === themeCtx.themeName)?.rowIndex ?? 0)

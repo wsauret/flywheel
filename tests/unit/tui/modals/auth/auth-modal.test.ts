@@ -41,12 +41,14 @@ describe("useAuthModal", () => {
         const { modal, modals } = createModal()
         modal.openAuthModal()
         expect(modals.stack).toHaveLength(1)
+        expect(modal.authRows()[modal.authModalCursor()]).toMatchObject({ kind: "provider", option: { id: "anthropic_api" } })
+        modals.input({ name: "up" })
         expect(modal.authRows()[modal.authModalCursor()]?.kind).toBe("profile")
 
         // Up from the profile row wraps to the last provider, skipping headings.
         modals.input({ name: "up" })
         let row = modal.authRows()[modal.authModalCursor()]
-        expect(row?.kind === "provider" && row.option.id).toBe("exa")
+        expect(row?.kind).toBe("add-server")
 
         // Down from the last provider wraps to the profile row, then the first provider.
         modals.input({ name: "down" })
@@ -67,7 +69,7 @@ describe("useAuthModal", () => {
       const { modal } = createModal()
       modal.openAuthModal()
       const anthropic = providerOptions(modal)[0]!
-      expect(statusText(anthropic)).toBe("needs attention")
+      expect(statusText(anthropic)).toBe("Needs attention")
       expect(isConfigured(anthropic)).toBe(false)
       dispose()
     })
@@ -109,7 +111,7 @@ describe("useAuthModal", () => {
       const { modal, modals, sent } = createModal()
       modal.openAuthModal()
       const chatgpt = providerOptions(modal).find((option) => option.id === "chatgpt")!
-      expect(statusText(chatgpt)).toBe("expired")
+      expect(statusText(chatgpt)).toBe("Expired")
       expect(isConfigured(chatgpt)).toBe(true)
       modal.selectProvider(rowIndexOf(modal, "chatgpt"))
       expect(modal.authView().kind).toBe("provider-settings")
@@ -166,7 +168,7 @@ describe("useAuthModal", () => {
       settle({ kind: "completed", operationId: "login", providerId: "chatgpt" })
       await flush()
       expect(modal.authView().kind).toBe("list")
-      expect(showToast.mock.calls).toEqual([[{ message: "ChatGPT Subscription auth active", variant: "success" }]])
+      expect(showToast.mock.calls).toEqual([[{ message: "Connected to ChatGPT Subscription.", variant: "success" }]])
       dispose()
     })
   })
@@ -261,7 +263,7 @@ describe("useAuthModal", () => {
       settle({ kind: "completed", operationId: "copilot-operation", providerId: "github_copilot" })
       await flush()
       expect(modal.authView().kind).toBe("list")
-      expect(showToast).toHaveBeenLastCalledWith({ message: "Copilot Subscription auth active", variant: "success" })
+      expect(showToast).toHaveBeenLastCalledWith({ message: "Connected to Copilot Subscription.", variant: "success" })
       dispose()
     })
   })
@@ -276,7 +278,7 @@ describe("useAuthModal", () => {
       await flush()
 
       expect(showToast).toHaveBeenCalledWith(expect.objectContaining({ message: "Copilot Subscription login failed: refresh failed", variant: "error" }))
-      expect(showToast.mock.calls.some(([toast]) => toast.message === "Copilot Subscription auth active")).toBe(false)
+      expect(showToast.mock.calls.some(([toast]) => toast.message === "Connected to Copilot Subscription.")).toBe(false)
       dispose()
     })
   })
@@ -303,7 +305,7 @@ describe("useAuthModal", () => {
       await flush()
       expect(sent("auth.login.answer").filter(({ answer }) => answer === "confirm")).toHaveLength(1)
       expect(modal.authView().kind).toBe("list")
-      expect(showToast).toHaveBeenLastCalledWith({ message: "Copilot Subscription auth active", variant: "success" })
+      expect(showToast).toHaveBeenLastCalledWith({ message: "Connected to Copilot Subscription.", variant: "success" })
       dispose()
     })
     await createRoot(async (dispose) => {
@@ -346,7 +348,7 @@ describe("useAuthModal", () => {
       const { modal, modals, sent, showToast } = createModal("work")
       modal.openAuthModal()
       const anthropic = providerOptions(modal)[0]!
-      expect(statusText(anthropic)).toBe("unconfigured")
+      expect(statusText(anthropic)).toBe("Not connected")
       expect(isConfigured(anthropic)).toBe(false)
 
       modal.selectProvider(rowIndexOf(modal, "anthropic_api"))
@@ -438,6 +440,7 @@ describe("useAuthModal", () => {
     await createRoot(async (dispose) => {
       const { modal, modals, runtime, showToast } = createModal()
       modal.openAuthModal()
+      modals.input({ name: "up" })
       modals.input({ name: "r" })
       modals.paste("New name")
       runtime["auth.profile.rename"].mockRejectedValueOnce(new Error("disk unavailable"))
@@ -558,7 +561,7 @@ describe("useAuthModal attempt correlation", () => {
 
       settle(completed("chatgpt-2"))
       await flush()
-      expect(showToast).toHaveBeenCalledWith({ message: "ChatGPT Subscription auth active", variant: "success" })
+      expect(showToast).toHaveBeenCalledWith({ message: "Connected to ChatGPT Subscription.", variant: "success" })
       expect(modal.authView().kind).toBe("list")
       dispose()
     })
@@ -613,7 +616,6 @@ describe("useAuthModal attempt correlation", () => {
       const { modal, modals, showToast, runtime, sent } = createModal()
       runtime["auth.account.disconnect"].mockImplementationOnce(async () => ({ ok: false, error: "file locked" }))
       modal.openAuthModal()
-      modals.input({ name: "down" })
       modals.input({ name: "d" })
       modals.input({ name: "y" })
       for (let i = 0; i < 10 && showToast.mock.calls.length === 0; i++) await Bun.sleep(0)

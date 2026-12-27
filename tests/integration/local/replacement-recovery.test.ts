@@ -343,7 +343,7 @@ describe("process recovery across two projects", () => {
         expect(recovered.admittedActions).toContain("chat.interrupt")
         const rows = await until(`project ${key} exit row in the transcript`, () => systemRows(client, chat), (candidate) => candidate.includes("Interrupted by an unexpected exit"))
         expect(rows).not.toContain("Interrupted")
-        expect(rows).not.toContain("Interrupted by the runtime")
+        expect(rows).not.toContain("Interrupted by Flywheel")
       }
       provider.release("a")
       provider.release("b")

@@ -487,7 +487,7 @@ function settingOutcome(result: RuntimeConfigMutationResult): SettingOutcome {
       // The file changed and something in the runtime did not follow. A
       // setting that reads as set while behaving as unset is the worst of the
       // outcomes here, so it is the loudest.
-      return { kind: "notice", severity: "warning", message: `Saved, but not fully in effect: ${result.errors.join(" ")} Restarting the runtime should apply it.${result.durabilityWarning === undefined ? "" : ` ${result.durabilityWarning}`}` }
+      return { kind: "notice", severity: "warning", message: `Flywheel saved the change but could not apply it everywhere. Restart Flywheel to apply it.${result.durabilityWarning === undefined ? "" : ` ${result.durabilityWarning}`}` }
     default:
       return { kind: "notice", severity: "warning", message: `The setting did not change. ${result.message}` }
   }

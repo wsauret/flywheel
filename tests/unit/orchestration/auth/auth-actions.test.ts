@@ -306,6 +306,16 @@ describe("auth-actions", () => {
   });
 
   describe("getAuthStatus", () => {
+    it.each(["chatgpt", "github_copilot", "supergrok"])("reports %s token expiry separately from renewal", (providerId) => {
+      const account = (id: string, refresh?: string) => ({
+        id, identity: id, lineageId: crypto.randomUUID(), credential: { type: "oauth", access: "access", expires: 1, refresh },
+      });
+      const status = () => getAuthStatus(AUTH_DIR).find((row) => row.providerId === providerId);
+      writeStore(AUTH_DIR, { [providerId]: [account("one", "renew"), account("two")] });
+      expect(status()).toMatchObject({ expired: true, accounts: [{ expired: true, renewable: true }, { expired: true }] });
+      writeStore(AUTH_DIR, { [providerId]: [account("two")] });
+      expect(status()?.accounts[0]?.renewable).toBeUndefined();
+    });
     it("names a stored key by its masked tail and a helper by its indirection", () => {
       writeStore(AUTH_DIR, { anthropic_api: { type: "api_key", key: "sk-ant-abcd1234wxyz" }, openrouter: { type: "api_key", key: "!op read op://vault/openrouter" } });
       const statuses = getAuthStatus(AUTH_DIR);

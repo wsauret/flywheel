@@ -1,6 +1,7 @@
 /** @jsxImportSource @opentui/solid */
 import type { TerminalAttach } from "../terminal-attach.js"
 import { cardProfileName } from "../../protocol/client/chat/new-chat-card.js"
+import { providerSetupAction } from "../../protocol/client/providers/provider-summary.js"
 import { providerSetup } from "../../protocol/client/providers/provider-setup.js"
 import { usePaste, useRenderer } from "@opentui/solid"
 import { useTerminalSize } from "@tui/context/terminal-size.js"
@@ -144,7 +145,7 @@ function ShellLayout(props: FlywheelShellProps) {
   const ready = () => firstFrame() && signals.startupStatus() === null
   // eslint-disable-next-line solid/reactivity -- the helper tracks readiness in its owned effect
   startWhenReady(ready, services.startDeferredReadings)
-  const processControls = createSessionProcessControls({ appService, signals, showToast: services.showToast, confirmCancel: (name) => confirmChildCancel(overlay.dialog, name) })
+  const processControls = createSessionProcessControls({ appService, signals, showToast: services.showToast, confirmCancel: (name, options) => confirmChildCancel(overlay.dialog, name, options) })
   const transcriptLayout = createTranscriptLayoutCache(() => signals.sessionCatalogRows().filter((row) => row.lifecycleState === "active").length)
   const setup = createMemo(() => providerSetup(signals.auth()))
 
@@ -261,6 +262,7 @@ function ShellLayout(props: FlywheelShellProps) {
                 modelLabel: signals.activeModelLabel,
                 availableWidth: () => Math.max(1, dimensions().width - 4),
                 noProviderReady: () => setup() === "none",
+                setupAction: () => providerSetupAction(signals.auth()),
                 releaseNotice: { notice: releaseNotice, dismiss: () => { void releaseNoticeActions.dismiss() }}
               }}
             />

@@ -18,7 +18,7 @@ const theme = resolveTheme(flywheelTheme, "dark")
  *  rendered card never depends on the developer's own account state. */
 const ACCOUNT_HOME = "/Users/test"
 
-interface RenderOptions { onOpenProfile?: () => void; runtimeIdentity?: Accessor<RuntimeIdentity | undefined>; showBuild?: Accessor<boolean>; availableWidth?: number; frameWidth?: number; frameHeight?: number; projectRoot?: string; accountHome?: string; fontTipDismissed?: Accessor<boolean>; moduleRows?: readonly ModuleRow[]; branchName?: Accessor<string | undefined>; modelLabel?: Accessor<string | undefined>; profileName?: Accessor<string | undefined>; noProviderReady?: boolean; afterFirstRender?: (result: Awaited<ReturnType<typeof testRender>>) => void | Promise<void>; releaseNotice?: Accessor<UpdateStatusView["releaseNotice"]>; onDismissReleaseNotice?: () => void }
+interface RenderOptions { onOpenProfile?: () => void; runtimeIdentity?: Accessor<RuntimeIdentity | undefined>; showBuild?: Accessor<boolean>; availableWidth?: number; frameWidth?: number; frameHeight?: number; projectRoot?: string; accountHome?: string; fontTipDismissed?: Accessor<boolean>; moduleRows?: readonly ModuleRow[]; branchName?: Accessor<string | undefined>; modelLabel?: Accessor<string | undefined>; profileName?: Accessor<string | undefined>; noProviderReady?: boolean; setupAction?: Accessor<string>; afterFirstRender?: (result: Awaited<ReturnType<typeof testRender>>) => void | Promise<void>; releaseNotice?: Accessor<UpdateStatusView["releaseNotice"]>; onDismissReleaseNotice?: () => void }
 
 interface RenderedSpan { readonly text: string; readonly fg: { equals(other: RGBA): boolean }; readonly attributes: number }
 
@@ -45,6 +45,7 @@ async function renderSessionIntroSpans(options: RenderOptions = {}): Promise<{ f
           moduleRows: () => options.moduleRows ?? [],
           availableWidth: () => options.availableWidth ?? 90,
           noProviderReady: () => options.noProviderReady ?? false,
+          ...(options.setupAction === undefined ? {} : { setupAction: options.setupAction }),
           branchName: options.branchName ?? (() => "main"),
           fontTipDismissed: options.fontTipDismissed ?? (() => false),
           releaseNotice: options.releaseNotice === undefined ? undefined : { notice: options.releaseNotice, dismiss: options.onDismissReleaseNotice ?? (() => {}) },
@@ -124,18 +125,17 @@ describe("SessionIntroBlock", () => {
       expect(result.captureCharFrame()).toContain("/review")
     } finally { result.renderer.destroy() }
   })
-  it("distinguishes pending account details from an unconfigured model and names the /auth remedy", async () => {
-    const [modelLabel, setModelLabel] = createSignal<string>()
-    const frame = await renderSessionIntro({
-      modelLabel, profileName: () => undefined, noProviderReady: true, frameHeight: 20,
-      afterFirstRender: (result) => {
-        expect(result.captureCharFrame()).not.toContain("model:")
-        setModelLabel("not configured")
-      },
-    })
+  it("replaces even a stale model and the tip with the connect or reconnect command", async () => {
+    const pending = await renderSessionIntro({ modelLabel: () => undefined })
+    expect(pending).not.toContain("model:")
+    const frame = await renderSessionIntro({ profileName: () => undefined, noProviderReady: true, frameHeight: 20 })
     expect(frame).not.toContain("profile:")
-    expect(frame).toContain("model:     not configured   /model to change")
-    expect(frame.replace(/[│\s]+/g, " ")).toContain("No model provider is ready; run `/auth` to set one up.")
+    expect(frame).toContain("model:     none   /auth to connect one")
+    expect(frame).toContain("Connect a model provider with /auth to start.")
+    expect(frame).not.toContain("Tip:")
+    expect(frame).not.toContain("/model")
+    const expired = await renderSessionIntro({ noProviderReady: true, setupAction: () => "Reconnect ChatGPT Subscription" })
+    expect(expired).toContain("Reconnect ChatGPT Subscription with /auth to start.")
   })
 
   it("updates the branch when Git HEAD changes", async () => {

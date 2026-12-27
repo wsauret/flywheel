@@ -4,7 +4,8 @@ import { createChatSubmissions, type ChatSubmissionResult, type ChatSubmissions,
 import type { RuntimeConnection } from "../../../../src/protocol/client/runtime/connection.js"
 import { lostWithLane } from "../../../../src/protocol/client/runtime/connection-failures.js"
 import { dispatchInterrupt, resumeMutation, resumeNotice, sessionControls, stopMutation } from "../../../../src/protocol/client/work/session-controls.js"
-import { NO_PROVIDER_READY, settledProviderSetup, type ProviderSetup } from "../../../../src/protocol/client/providers/provider-setup.js"
+import { NO_PROVIDER_REFUSAL } from "../../../../src/protocol/client/providers/provider-summary.js"
+import { settledProviderSetup, type ProviderSetup } from "../../../../src/protocol/client/providers/provider-setup.js"
 import { describeFailure } from "../format/failure-message.js"
 import type { HoldOutcome } from "../../../../src/protocol/client/session/held-session-details.js"
 
@@ -20,8 +21,6 @@ type ChatInput = LocalChatSubmission["input"]
  *  of the new chat they create, and move to it once the runtime creates it.
  *  No session id is empty, so the key never names a session. */
 export const NEW_CHAT_ENTRIES = ""
-
-const NO_PROVIDER_REFUSAL = `${NO_PROVIDER_READY}. Connect one, then send the message again`
 
 /** A refused child send leaves its draft in place and needs only the runtime's warning. */
 export class DraftKeptRefusal extends Error {}

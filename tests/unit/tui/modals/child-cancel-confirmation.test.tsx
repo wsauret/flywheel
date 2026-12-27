@@ -10,15 +10,15 @@ import { confirmChildCancel } from "../../../../src/tui/modals/child-cancel-conf
 const renders: Awaited<ReturnType<typeof testRender>>[] = []
 afterEach(() => { for (const render of renders.splice(0)) render.renderer.destroy() })
 
-async function renderDialog(name: string) {
+async function renderDialog(name: string, width = 80, kind: "subagent" | "workflow" = "subagent") {
   const dialog = createModalStack()
-  const answer = confirmChildCancel(dialog, name)
+  const answer = confirmChildCancel(dialog, name, { kind, interruptible: true })
   let colors: ReturnType<typeof useTheme>["theme"] | undefined
   function Top() {
     colors = useTheme().theme
     return <Show when={dialog.stack.at(-1)} keyed>{(entry) => typeof entry.element === "function" ? entry.element() : entry.element}</Show>
   }
-  const render = await testRender(() => <ThemeProvider mode="dark"><Top /></ThemeProvider>, { width: 80, height: 12 })
+  const render = await testRender(() => <ThemeProvider mode="dark"><Top /></ThemeProvider>, { width, height: 16 })
   renders.push(render)
   await render.flush()
   const press = async (label: string) => {
@@ -40,21 +40,24 @@ it("asks before a child Cancel, says it is final, and answers only the person's 
   const frame = declined.render.captureCharFrame()
   expect(frame).toContain("Cancel Explorer?")
   expect(frame).toContain("Canceled work is final and cannot resume. Use Interrupt to pause it.")
-  expect(frame).toMatch(/Cancel it y\s+Keep it esc/)
+  expect(frame).toMatch(/Cancel agent y\s+Keep agent esc/)
   // The terminal's convention for a question that a key answers, such as
   // Disconnect or Remove local server: the confirming action is the primary
   // bold button with its key, and the keeping action is muted on esc.
   const theme = declined.colors()
-  expect(declined.span("Cancel it").fg.equals(theme.primary)).toBe(true)
-  expect(declined.span("Cancel it").attributes & BOLD).toBe(BOLD)
-  expect(declined.span("Keep it").fg.equals(theme.textMuted)).toBe(true)
-  expect(declined.span("Keep it").attributes & BOLD).toBe(0)
-  await declined.press("Keep it")
+  expect(declined.span("Cancel agent").fg.equals(theme.primary)).toBe(true)
+  expect(declined.span("Cancel agent").attributes & BOLD).toBe(BOLD)
+  expect(declined.span("Keep agent").fg.equals(theme.textMuted)).toBe(true)
+  expect(declined.span("Keep agent").attributes & BOLD).toBe(0)
+  declined.dialog.stack.at(-1)?.onKey?.({ name: "return" })
+  expect(declined.dialog.stack).toHaveLength(1)
+  await declined.press("Keep agent")
   expect(await declined.answer).toBe(false)
   expect(declined.dialog.stack).toHaveLength(0)
 
-  const confirmed = await renderDialog("Explorer")
-  await confirmed.press("Cancel it")
+  const confirmed = await renderDialog("Review", 40, "workflow")
+  expect(confirmed.render.captureCharFrame()).toContain("Keep workflow esc")
+  await confirmed.press("Cancel workflow")
   expect(await confirmed.answer).toBe(true)
   expect(confirmed.dialog.stack).toHaveLength(0)
 

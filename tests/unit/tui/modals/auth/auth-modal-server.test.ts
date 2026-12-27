@@ -273,7 +273,10 @@ describe("auth modal Add server", () => {
     await createRoot(async (dispose) => {
       const keyed = createModal([corp(true)], Promise.resolve({ address: null }))
       keyed.moveTo("provider")
-      expect(listFooter(keyed.modal.authRows(), keyed.modal.authModalCursor())[0]).toBe("enter provider settings  d disconnect")
+      expect(listFooter(keyed.modal.authRows(), keyed.modal.authModalCursor())[0]).toBe("enter settings  r replace key  d disconnect")
+      keyed.modals.input({ name: "r" })
+      expect(keyed.modal.authView()).toMatchObject({ kind: "api-key-input", providerId: "corp" })
+      keyed.modals.input({ name: "escape" })
       keyed.modals.input({ name: "d" })
       expect(keyed.modal.serverDialog()).toBeUndefined()
       expect(keyed.modal.disconnectConfirmation()).toMatchObject({ option: { id: "corp" } })

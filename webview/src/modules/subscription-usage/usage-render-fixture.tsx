@@ -1,7 +1,7 @@
 import { createComponent } from "solid-js"
 
 import { RuntimeLaneLost } from "../../../../src/protocol/client/runtime/connection-failures.js"
-import type { UsageAccountsResult, UsageMutationResult, UsageSpendResult } from "../../../../src/protocol/modules/subscription-usage.js"
+import type { UsageAccountsResult, UsageMetadataResult, UsageMutationResult, UsageSpendResult } from "../../../../src/protocol/modules/subscription-usage.js"
 import { fakeLanes } from "../../../../tests/helpers/fake-lanes.js"
 import { mountClientSheet } from "../../test-support/budget-render-fixture.js"
 import { nodes, textContent } from "../../test-support/render-ownership-host-fixture.js"
@@ -19,6 +19,7 @@ export const checked: UsageMutationResult = { ok: true, usage: { profileId: "pro
  *  hold, reject, or refuse. */
 export interface UsageAnswers {
   readonly accounts: () => Promise<UsageAccountsResult>
+  readonly metadata?: () => Promise<UsageMetadataResult>
   readonly spend?: () => Promise<UsageSpendResult>
   readonly check?: (type: "usage.open" | "usage.refresh") => Promise<UsageMutationResult>
 }
@@ -29,7 +30,7 @@ export function mountUsageSheet(answers: UsageAnswers) {
   const check = answers.check ?? (async () => checked)
   const unscripted = async (): Promise<never> => { throw new Error("No scripted spend reading") }
   const mounted = mountClientSheet(() => createComponent(UsageSheet, {}), {
-    queries: { "usage.accounts": () => answers.accounts(), "usage.spend": () => (answers.spend ?? unscripted)() },
+    queries: { "usage.metadata": () => (answers.metadata ?? unscripted)(), "usage.accounts": () => answers.accounts(), "usage.spend": () => (answers.spend ?? unscripted)() },
     mutations: { "usage.open": () => check("usage.open"), "usage.refresh": () => check("usage.refresh") },
   }, lanes.client)
   const options = (label: string) => {

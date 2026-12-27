@@ -17,9 +17,9 @@ async function submitProfileEdit(
 ): Promise<SettingsEditResult> {
   try {
     const result = await deps.appService.dispatch(command)
-    if (result === undefined) return { ok: false, error: "Auth profile command returned no result" }
+    if (result === undefined) return { ok: false, error: "Profile command returned no result" }
     if ("ok" in result && result.ok === false) {
-      const message = "error" in result && typeof result.error === "string" ? result.error : "Auth profile command failed"
+      const message = "error" in result && typeof result.error === "string" ? result.error : "Profile command failed"
       return { ok: false, error: message }
     }
     if ("warning" in result && typeof result.warning === "string") deps.onWarning?.(result.warning)
@@ -31,7 +31,7 @@ async function submitProfileEdit(
 
 export function createProfileEdit(deps: AuthProfileEditDeps, scope: RuntimeAuthProfileWriteScope = { kind: "defaults" }): SettingsEditSpec {
   return {
-    hint: "Enter a display name for the new auth profile.",
+    hint: "Enter a display name for the new profile.",
     current: () => deps.auth()?.profile.displayName ?? "",
     initialDraft: () => "",
     submit: (draft: string): SettingsEditResult | Promise<SettingsEditResult> => {
@@ -44,7 +44,7 @@ export function createProfileEdit(deps: AuthProfileEditDeps, scope: RuntimeAuthP
 
 export function renameProfileEdit(deps: AuthProfileEditDeps, id: string, currentDisplayName: string): SettingsEditSpec {
   return {
-    hint: `Enter a new display name for the ${currentDisplayName} auth profile.`,
+    hint: `Enter a new display name for the ${currentDisplayName} profile.`,
     current: () => currentDisplayName,
     initialDraft: () => currentDisplayName,
     submit: (draft: string): SettingsEditResult | Promise<SettingsEditResult> => {

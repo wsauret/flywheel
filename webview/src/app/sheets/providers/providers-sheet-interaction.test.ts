@@ -93,7 +93,7 @@ const firstParty = {
 test("a chat profile change discards the API key draft and requires a new login", async () => {
   const mounted = mountProviderBrowserLogin(undefined, [firstParty])
   try {
-    mounted.clickButton("Connect")
+    mounted.clickButton("Replace key")
     await mounted.ready()
     mounted.typeKey("old draft")
     const input = mounted.elements().find(node => node.properties["aria-label"] === "API key")
@@ -107,7 +107,7 @@ test("a chat profile change discards the API key draft and requires a new login"
     assert.match(lead, /Personal/)
     assert.ok(!mounted.elements().includes(input))
     assert.match(mounted.reports().at(-1)!.message, /Reopen/)
-    mounted.clickButton("Connect")
+    mounted.clickButton("Replace key")
     await mounted.ready()
     assert.match(mounted.text(), /Work/)
     assert.equal(mounted.buttonDisabled("Save key"), true)
@@ -146,6 +146,7 @@ test("Disconnect of a Claude login asks before it logs the account out of the Fl
   }])
   try {
     await mounted.ready()
+    mounted.clickButton("person@example.comConnected")
     mounted.clickButton("Disconnect")
     await mounted.ready()
     assert.deepEqual(mounted.confirmations().map(({ title, detail }) => ({ title, detail })), [{
@@ -169,10 +170,25 @@ test("a new auth snapshot keeps the provider cards the sheet already shows", asy
     const card = mounted.card("Google API Key")
     assert.ok(card)
     await mounted.republishAuth()
+    mounted.publishProviders([{ ...google, source: "stored_key" }, { ...google, providerId: "openai_api", displayName: "OpenAI API Key" }])
+    assert.equal(mounted.card("Google API Key"), card)
+    assert.match(mounted.text(), /Google API KeyConnected.*OpenAI API KeyNeeds attention/s)
+    mounted.switchToEmptyProfile([{ ...google, source: "stored_key" }, { ...firstParty, providerId: "anthropic_api", displayName: "Anthropic API Key", source: "invalid" }])
+    assert.match(mounted.text(), /Anthropic API KeyNeeds attention.*Google API KeyConnected.*Add a provider/s)
     assert.equal(mounted.card("Google API Key"), card)
   } finally {
     mounted.dispose()
   }
+})
+
+test("a search key states its purpose before and after connection", () => {
+  const search = { ...firstParty, providerId: "exa", displayName: "Exa API Key", kind: "connect", group: "web", modelCapable: false } as const
+  const mounted = mountProviderBrowserLogin(undefined, [{ ...search, source: "unconfigured" }])
+  try {
+    assert.match(mounted.text(), /Add a provider.*Exa API Key · Search/s)
+    mounted.publishProviders([search])
+    assert.match(mounted.text(), /Your providers.*Exa API Key · SearchConnected/s)
+  } finally { mounted.dispose() }
 })
 
 test("Authentication opens the exact account's available models in the chat profile", () => {
@@ -182,6 +198,7 @@ test("Authentication opens the exact account's available models in the chat prof
     accounts: ["first", "second"].map(id => ({ instanceId: id, accountCorrelationId: `opaque:${id}`, identity: id, displayLabel: id, expired: false, source: "oauth" })),
   }])
   try {
+    mounted.clickButton("secondConnected")
     mounted.clickButton("Available models", 1)
     assert.deepEqual(mounted.sheets(), [["provider-models", {
       kind: "provider-models", profileId: "personal", scope: { kind: "session", sessionId: "chat" },
@@ -201,12 +218,13 @@ test("account names save inline on blur, Enter, close, and a profile switch, and
     const mounted = mountProviderBrowserLogin(undefined, [provider], undefined, undefined, undefined, () => pending.promise)
     let disposed = false
     try {
-      const edit = mounted.elements().find(node => String(node.properties["aria-label"]).startsWith("Account name:"))
+      mounted.clickButton("PersonalConnected")
+      const edit = mounted.elements().find(node => String(node.properties["aria-label"]).startsWith("Name:"))
       assert.ok(edit)
       const open = edit.properties.onClick
       if (typeof open === "function") open()
       await mounted.ready()
-      const input = mounted.elements().find(node => node.properties["aria-label"] === "Account name")
+      const input = mounted.elements().find(node => node.properties["aria-label"] === "Name")
       assert.ok(input)
       const change = input.properties.onInput
       if (typeof change === "function") change({ currentTarget: { value: finish === "Enter" ? "" : "Work" } })
@@ -245,10 +263,28 @@ const consent: Extract<SubscriptionSpendConsentView, { kind: "available" }> = {
   ] }],
 }
 
+test("Add a provider starts a new login even with an expired account", async () => {
+  const mounted = mountProviderBrowserLogin(undefined, [{ ...provider, accounts: [{ ...provider.accounts[0], expired: true }] }, firstParty])
+  try {
+    assert.match(mounted.text(), /Your providers.*ChatGPT.*PersonalExpired.*OpenAI.*Add a provider.*ChatGPT.*Add server.*Manage profiles/s)
+    assert.doesNotMatch(mounted.text(), /Active profile|ProfileThis session|Which account|Add or reconnect/)
+    assert.equal(mounted.buttonLabels().includes("OpenAI"), false)
+    mounted.clickButton("PersonalExpired")
+    const header = mounted.elements().find(node => node.properties.class === "account-card-head")
+    assert.equal(header?.properties["aria-expanded"], true)
+    mounted.clickButton("ChatGPT")
+    await mounted.ready()
+    assert.deepEqual(mounted.mutations(), [{ type: "auth.login", providerId: "chatgpt", profileId: "personal" }])
+    mounted.clickButton("Cancel")
+    assert.equal(mounted.elements().find(node => node.properties.class === "account-card-head") === header, true)
+    assert.equal(header?.properties["aria-expanded"], true)
+  } finally { mounted.dispose() }
+})
+
 test("a removed account cannot be chosen from an open manual login", () => {
   const mounted = mountProviderBrowserLogin(undefined, [provider])
   try {
-    mounted.clickButton("Add or reconnect")
+    mounted.focus({ kind: "connect-provider", providerId: "chatgpt" })
     assert.match(mounted.text(), /Which account/)
     mounted.publishProviders([{ ...provider, accounts: [] }])
     assert.doesNotMatch(mounted.text(), /Which account/)
@@ -261,7 +297,8 @@ test("a resumed manual login names the selected account and closes if that accou
   const account = { ...provider.accounts[0], displayLabel: "Alice", expired: true }
   const mounted = mountProviderBrowserLogin({}, [{ ...provider, accounts: [account] }], undefined, prompt)
   try {
-    mounted.clickButton("Add or reconnect")
+    mounted.clickButton("AliceExpired")
+    mounted.clickButton("Sign in again")
     await mounted.ready()
     assert.deepEqual(mounted.mutations()[0], { type: "auth.login", providerId: "chatgpt", profileId: "personal", instanceId: "account" })
     mounted.typePromptAnswer("example.com")
@@ -279,7 +316,8 @@ test("a resumed manual login names the selected account and closes if that accou
 test("a login that puts another account in the place of the one that logs in again finishes", async () => {
   const mounted = mountProviderBrowserLogin(undefined, [{ ...provider, accounts: [{ ...provider.accounts[0], expired: true }] }])
   try {
-    mounted.clickButton("Add or reconnect")
+    mounted.clickButton("PersonalExpired")
+    mounted.clickButton("Sign in again")
     await mounted.ready()
     mounted.typeCompletion("page-code")
     mounted.submit()
@@ -305,10 +343,11 @@ test("paid-use review waits for defaults and focuses only the named account and 
     assert.equal(mounted.checkboxes().length, 0)
     assert.deepEqual(mounted.reports(), [])
     mounted.publishDefaults([work], defaults)
+    assert.equal(mounted.elements().find(node => node.properties.class === "account-card-head")?.properties["aria-expanded"], true)
     const [first, second] = mounted.checkboxes()
     assert.ok(first && second)
     assert.equal(second.ownerDocument.activeElement, second)
-    assert.match(mounted.text(), /Accounts and paid use · Work/)
+    assert.match(mounted.text(), /Office/)
     first.focus()
     mounted.publishDefaults([work], structuredClone(defaults))
     assert.equal(first.ownerDocument.activeElement, first)
@@ -329,6 +368,12 @@ test("paid-use ticks write one saved decision, keep their checkbox through publi
   const mounted = mountProviderBrowserLogin(undefined, [provider], undefined, undefined, { consent, response: () => response })
   try {
     await mounted.ready()
+    assert.doesNotMatch(mounted.text(), /No reading yet/)
+    assert.match(mounted.text(), /Name.*When included usage runs out.*Use prepaid credits.*Allow automatic billing.*Available models.*Sign in again.*Disconnect/s)
+    const header = mounted.elements().find(node => node.properties.class === "account-card-head")
+    assert.equal(header?.properties["aria-expanded"], false)
+    mounted.clickButton("PersonalConnected")
+    assert.equal(header?.properties["aria-expanded"], true)
     const checkbox = mounted.checkboxes()[0]!
     assert.equal(checkbox.properties.checked, false)
     assert.notEqual(checkbox.properties.disabled, true, "unknown evidence must not prevent consent")
@@ -352,6 +397,7 @@ test("paid-use ticks write one saved decision, keep their checkbox through publi
     await mounted.consentSettled()
     assert.equal(mounted.checkboxes()[0], checkbox)
     assert.equal(checkbox.properties.checked, true)
+    assert.equal(header?.properties["aria-expanded"], true)
     assert.equal(checkbox.properties["aria-busy"], undefined)
     assert.equal(checkbox.ownerDocument.activeElement, checkbox)
 
@@ -366,6 +412,17 @@ test("paid-use ticks write one saved decision, keep their checkbox through publi
     })
     assert.equal(mounted.reports().at(-1)?.severity, "warning")
     assert.match(mounted.reports().at(-1)!.message, /could not save paid-use settings/)
+    mounted.clickButton("PersonalConnected")
+    const pendingConsent = { ...consent, accounts: consent.accounts.map(account => ({ ...account, providerStatus: "warning" as const, modes: [
+      { mode: "prepaid" as const, envelopeId: "prepaid", decision: "unreviewed" as const, evidence: { kind: "prepaid" as const, availability: "available" as const } },
+    ] })) }
+    mounted.publishConsent(pendingConsent)
+    assert.equal(header?.properties["aria-expanded"], true)
+    assert.equal(mounted.checkboxes()[0], checkbox)
+    assert.match(mounted.text(), /PersonalUsage low/)
+    mounted.clickButton("PersonalUsage low")
+    await mounted.republishAuth()
+    assert.equal(header?.properties["aria-expanded"], false)
   } finally { mounted.dispose() }
 })
 

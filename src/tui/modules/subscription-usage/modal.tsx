@@ -1,13 +1,13 @@
 /** @jsxImportSource @opentui/solid */
 
-import type { Renderable, ScrollBoxRenderable } from "@opentui/core"
+import { StyledText, bold, fg, type Renderable, type ScrollBoxRenderable, type TextRenderable } from "@opentui/core"
 import { useTheme } from "@tui/context/theme"
 import { useModalDimensions } from "@tui/components/modal/use-modal-dimensions"
-import { displayWidth, truncateToWidth } from "@tui/terminal/text"
+import { displayWidth, shareWidth, truncateToWidth } from "@tui/terminal/text"
 import { BOLD } from "@tui/terminal/text-attributes"
-import { createEffect, createMemo, For, type JSX, on, onCleanup, Show } from "solid-js"
+import { createEffect, createMemo, For, type JSX, on, onCleanup, Show, untrack } from "solid-js"
 import type { SubscriptionUsageMetric } from "../../../infra/providers/llm/usage/subscription-usage.js"
-import { USAGE_HISTORY_RANGES, type UsageAccountSource, type UsageAccountsResult, type UsageHistoryRange, type UsageHistoryResult, type UsageModelSummary, type UsageSpendResult, type UsageSpendSource, type UsageSubscriptionObservation, formatUsagePercent, historySeries, prepaidBalances, spendSeries, type HistorySeries, isDetailWindow, sumUsageCoverage, sumUsageTokens, usageCountTotal, usageCoverageText, usageFraction, USAGE_COMMAND_NAME, type UsageReadFailure, type UsageStatusLine, usageStatusLine, usageResetText, usageWindowTone } from "../../../protocol/modules/subscription-usage.js"
+import { INCOMPLETE_USAGE, capFor, capNote, activityLines, consentStatus, shortDate, spendDetail, spendRows, windowActivity, type SpendRow, USAGE_HISTORY_RANGES, accountLogins, type UsageAccountSource, type UsageAccountsResult, type UsageHistoryRange, type UsageHistoryResult, type UsageSpendResult, type UsageSubscriptionObservation, formatUsageValue, formatUsagePercent, historySeries, prepaidBalances, spendSeries, type HistorySeries, isDetailWindow, spendAmounts, usageCountTotal, usageFraction, USAGE_COMMAND_NAME, type UsageReadFailure, type UsageStatusLine, usageStatusLine, usageResetText, usageWindowTone } from "../../../protocol/modules/subscription-usage.js"
 
 import { progressBar } from "../../components/charts/progress-bar.js"
 import { sparkline } from "../../components/charts/sparkline.js"
@@ -19,7 +19,11 @@ import { Section } from "../../components/modal/modal-section.js"
 import { Button } from "../../components/controls/button.js"
 import type { UsageModalView, UsageResetAttempt, UsageResetOutcome } from "./use-usage-modal.js"
 import type { ModalScrollController } from "../../components/modal/scroll/modal-scroll-controller.js"
-import { UsageTokenLines } from "./token-lines.js"
+import { Key } from "@solid-primitives/keyed"
+import type { RuntimeAuthView } from "../../../protocol/auth/auth-status-protocol-types.js"
+import { AUTH_READINGS } from "../../../protocol/client/auth/auth-status-state.js"
+import { MONEY_SPENT, SUBSCRIPTION_VALUE } from "../../../protocol/session/budget-protocol-types.js"
+import { wrapHints } from "../../terminal/hint-lines.js"
 
 interface UsageModalProps {
   view: UsageModalView
@@ -28,6 +32,9 @@ interface UsageModalProps {
   history?: UsageHistoryResult
   loading: boolean
   failure?: UsageReadFailure
+  auth?: RuntimeAuthView
+  selectedModel?: string
+  onSpendSelect?: (row: SpendRow) => void
   selectedSourceId?: string
   historyRange: UsageHistoryRange
   spendRange: UsageHistoryRange
@@ -75,32 +82,6 @@ function usageReservedRows(view: UsageModalView, accountCount: number): number {
   return 1
 }
 
-function money(value: number): string { return value.toLocaleString("en-US", { style: "currency", currency: "USD" }) }
-function tokens(value: number): string { return value.toLocaleString("en-US") }
-function shortDate(value: number): string { return new Date(value).toLocaleDateString("en-US", { month: "short", day: "numeric" }) }
-function shortTime(value: number): string { return new Date(value).toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit", hour12: false }) }
-function shortDateRange(startMs: number, endMs: number): string {
-  const start = new Date(startMs)
-  const end = new Date(endMs)
-  const sameDate = start.getFullYear() === end.getFullYear() && start.getMonth() === end.getMonth() && start.getDate() === end.getDate()
-  if (endMs - startMs < 86_400_000 || sameDate) {
-    return `${shortDate(startMs)} ${shortTime(startMs)}–${sameDate ? shortTime(endMs) : `${shortDate(endMs)} ${shortTime(endMs)}`}`
-  }
-  const sameMonth = start.getFullYear() === end.getFullYear() && start.getMonth() === end.getMonth()
-  return `${shortDate(startMs)}–${sameMonth ? end.getDate() : shortDate(endMs)}`
-}
-function valueText(value: SubscriptionUsageMetric["used"]): string | undefined {
-  if (!value) return undefined
-  switch (value.kind) {
-    case "percentage": return formatUsagePercent(value.value)
-    case "money": return `${value.currency} ${value.value}`
-    case "count": return `${value.value.toLocaleString("en-US")} ${value.unit}`
-    default: return value satisfies never
-  }
-}
-function capFor(source: UsageAccountSource, metric: SubscriptionUsageMetric): number | undefined {
-  return source.kind === "subscription" && source.allowanceCap?.metricKey === metric.metricKey ? source.allowanceCap.value : undefined
-}
 function metricText(metric: SubscriptionUsageMetric, cap?: number): string {
   const fraction = usageFraction(metric, undefined)
   if (fraction !== undefined) return `${formatUsagePercent(fraction)} used`
@@ -110,8 +91,7 @@ function metricText(metric: SubscriptionUsageMetric, cap?: number): string {
     const counts = `${metric.used.value.toLocaleString("en-US")} of ${total.toLocaleString("en-US")}${metric.used.unit === metric.label ? "" : ` ${metric.used.unit}`}`
     return usageFraction(metric, cap) === 1 ? `${counts} · 100% used` : `${counts} used`
   }
-  const used = valueText(metric.used)
-  return used === undefined ? "Usage unavailable" : `${used} used`
+  return metric.used === undefined ? "Usage unavailable" : `${formatUsageValue(metric.used)} used`
 }
 function visibleAccountMetrics(metrics: readonly SubscriptionUsageMetric[], showDetailMetrics: boolean): readonly SubscriptionUsageMetric[] {
   const visible = showDetailMetrics ? metrics : metrics.filter((metric) => !isDetailWindow(metric))
@@ -124,7 +104,7 @@ function metricColumns(source: UsageAccountSource, metrics: readonly Subscriptio
 function Metric(props: { metric: SubscriptionUsageMetric; width: number; now: number; columns: MetricColumns; cap: number | undefined }) {
   const { theme } = useTheme(); const fraction = () => usageFraction(props.metric, props.cap); const reset = () => usageResetText(props.metric, props.now)
   const text = () => metricText(props.metric, props.cap)
-  const capNote = () => props.cap !== undefined && usageCountTotal(props.metric, undefined) === undefined && props.metric.used?.kind === "count" ? "Flywheel cap" : undefined
+  const note = () => capNote(props.metric, props.cap)
   const lead = () => `${props.metric.label.padEnd(props.columns.label)}  ${text().padEnd(props.columns.used)}`
   const color = () => {
     const tone = usageWindowTone(props.metric, fraction())
@@ -134,39 +114,16 @@ function Metric(props: { metric: SubscriptionUsageMetric; width: number; now: nu
   const inline = () => {
     const lengths = [lead().length]
     if (fraction() !== undefined && props.width >= 4) lengths.push(inlineBarWidth())
-    const resetValue = reset(); const note = capNote()
+    const resetValue = reset(); const capLabel = note()
     if (resetValue !== undefined) lengths.push(resetValue.length)
-    if (note !== undefined) lengths.push(note.length)
+    if (capLabel !== undefined) lengths.push(capLabel.length)
     return lengths.reduce((total, length) => total + length, 0) + lengths.length - 1 <= props.width
   }
   return <box flexDirection={inline() ? "row" : "column"} gap={inline() ? 1 : 0}>
     <text fg={color()}>{inline() ? lead() : `${props.metric.label}  ${text()}`}</text>
     <Show when={fraction() !== undefined && props.width >= 4}><text fg={color()} overflow="hidden" wrapMode="none">{progressBar(fraction() ?? 0, inline() ? inlineBarWidth() : props.width)}</text></Show>
     <Show when={reset()}>{(value) => <text fg={theme.textMuted}>{value()}</text>}</Show>
-    <Show when={capNote()}>{(note) => <text fg={theme.textMuted}>{note()}</text>}</Show>
-  </box>
-}
-function QuotaAccounting(props: { source: Extract<UsageAccountSource, { kind: "subscription" }> }) {
-  const { theme } = useTheme(); const available = () => props.source.quotaAccounting.state === "available" ? props.source.quotaAccounting.windows : undefined
-  const metricLabel = (metricKey: string) => accountObservation(props.source)?.metrics.find((metric) => metric.metricKey === metricKey)?.label ?? metricKey
-  return <box flexDirection="column">
-    <Show when={props.source.quotaAccounting.state === "window-unavailable"}><text fg={theme.textMuted}>Window usage unavailable</text></Show>
-    <Show when={props.source.quotaAccounting.state === "ledger-unavailable"}><text fg={theme.warning} attributes={BOLD}>Usage ledger unavailable</text></Show>
-    <For each={available()}>{(usage) => <Show when={usage.state === "available" ? usage : undefined} fallback={<text fg={theme.textMuted}>{`${metricLabel(usage.metricKey)}  Window unavailable`}</text>}>{(value) => <box flexDirection="column"><text fg={theme.text}>{`${metricLabel(value().metricKey)}  ${shortDateRange(value().startMs, value().endMs)}`}</text><Show when={value().partial}><text fg={theme.warning}>{`Tracked from ${shortDate(value().trackingStartMs)} · partial window`}</text></Show><text fg={theme.text}>{`Included ${money(value().includedValueUsd)} · ${usageCoverageText(value())}`}</text><text fg={theme.textMuted}>{`${tokens(value().tokens.total)} tokens · cache read ${value().cacheComplete ? tokens(value().tokens.cacheRead) : "unavailable"} · cache write ${tokens(value().tokens.cacheWrite)} · reasoning ${tokens(value().tokens.reasoning)}`}</text><Show when={value().priceUnavailable}><text fg={theme.warning}>Some model prices are unavailable</text></Show></box>}</Show>}</For>
-  </box>
-}
-function AccountActivity(props: { activity: UsageAccountSource["activity"] }) {
-  const { theme } = useTheme()
-  return <box flexDirection="column">
-    <Show when={props.activity.state === "ledger-unavailable"}><text fg={theme.warning} attributes={BOLD}>Usage ledger unavailable</text></Show>
-    <Show when={props.activity.state === "available" ? props.activity : undefined}>{(activity) => <>
-      <text fg={theme.text}>{`Tracked range  ${shortDateRange(activity().startMs, activity().endMs)}`}</text>
-      <Show when={activity().partial}><text fg={theme.warning}>{`Tracked from ${shortDate(activity().trackingStartMs)} · partial month`}</text></Show>
-      <text fg={theme.text}>{`Estimated billed ${money(activity().estimatedBilledUsd)} · Included ${money(activity().includedValueUsd)} · ${usageCoverageText(activity())}`}</text>
-      <text fg={theme.textMuted}>{`${tokens(activity().tokens.total)} tokens · cache read ${activity().cacheComplete ? tokens(activity().tokens.cacheRead) : "unavailable"} · cache write ${tokens(activity().tokens.cacheWrite)} · reasoning ${tokens(activity().tokens.reasoning)}`}</text>
-      <Show when={activity().incomplete}><text fg={theme.warning}>Some ended requests are not counted yet</text></Show>
-      <Show when={activity().priceUnavailable}><text fg={theme.warning}>Some model prices are unavailable</text></Show>
-    </>}</Show>
+    <Show when={note()}>{(label) => <text fg={theme.textMuted}>{label()}</text>}</Show>
   </box>
 }
 function accountObservation(source: UsageAccountSource) { return source.kind === "subscription" && "metrics" in source.observation ? source.observation : undefined }
@@ -194,7 +151,7 @@ function Choices<T extends string>(props: { items: readonly T[]; active: T | und
 /** A metered key has no allowance: its reading is the balance its provider reports, else why there is none. */
 function meteredStatus(observation: UsageSubscriptionObservation | undefined): string { return observation === undefined ? "Metered" : "metrics" in observation ? prepaidBalances(observation)[0] ?? "No reading" : observationStatus(observation) }
 /** The rail uses the short sign-in status. The detail pane shows the recovery step. */
-function observationStatus(observation: UsageSubscriptionObservation): string { return observation.state === "expired-auth" ? "Sign-in expired" : accountStateMessage(observation) }
+function observationStatus(observation: UsageSubscriptionObservation): string { return observation.state === "expired-auth" ? AUTH_READINGS.expired.text : accountStateMessage(observation) }
 /** An observation's colour: a failed or expired reading is an error, a stale one a warning, else the provider's own status. */
 function observationColor(theme: ReturnType<typeof useTheme>["theme"], observation: UsageSubscriptionObservation | undefined) {
   if (observation === undefined) return theme.textMuted
@@ -225,13 +182,56 @@ function BankedReset(props: { source: Extract<UsageAccountSource, { kind: "subsc
     </Show>
   </Section>}</Show>
 }
-function AccountDetail(props: { source: () => UsageAccountSource; width: number; maxHeight: number; now: number; showDetailMetrics: boolean; currentScroll: ModalScrollController; onApply: () => void; busy: boolean; outcome?: UsageResetOutcome }) {
-  const { theme } = useTheme(); const observed = () => accountObservation(props.source()); const subscription = () => { const source = props.source(); return source.kind === "subscription" ? source : undefined }; let scrollbox: ScrollBoxRenderable | undefined
-  const sync = () => { if (scrollbox) props.currentScroll.attach(scrollbox) }; createEffect(sync); onCleanup(() => props.currentScroll.detach())
+function AccountDetail(props: { auth?: RuntimeAuthView; source: () => UsageAccountSource; width: number; maxHeight: number; now: number; showDetailMetrics: boolean; currentScroll: ModalScrollController; onApply: () => void; busy: boolean; outcome?: UsageResetOutcome }) {
+  const { theme } = useTheme()
+  const observed = () => accountObservation(props.source())
+  const subscription = () => { const source = props.source(); return source.kind === "subscription" ? source : undefined }
+  onCleanup(() => props.currentScroll.detach())
   const meteredObservation = () => { const source = props.source(); return source.kind === "metered" ? source.observation : undefined }
-  return <scrollbox ref={(element: ScrollBoxRenderable) => { scrollbox = element; sync() }} maxHeight={props.maxHeight} contentOptions={{ minHeight: 0 }} viewportCulling={true}><box flexDirection="column"><box flexDirection="row" gap={2}><text fg={theme.primary} attributes={BOLD}>{props.source().label}</text><Show when={props.source().identity}>{(identity) => <text fg={theme.textMuted} overflow="hidden" wrapMode="none" truncate>{identity()}</text>}</Show></box><Show when={meteredObservation()} fallback={<Section title="Provider allowance"><Show when={subscription()} fallback={<text fg={theme.textMuted}>Metered account · no provider quota</text>}>{(source) => <><Show when={source().observation.state !== "supported"}><text fg={observationColor(theme, source().observation)}>{accountStateMessage(source().observation)}</text></Show><Show when={observed()}>{(current) => { const visible = () => visibleAccountMetrics(current().metrics, props.showDetailMetrics); return <box flexDirection="column" gap={1}><For each={visible()} fallback={<text fg={theme.textMuted}>Provider allowance unavailable</text>}>{(metric) => <Metric metric={metric} width={props.width} now={props.now} columns={metricColumns(props.source(), visible())} cap={capFor(props.source(), metric)} />}</For></box> }}</Show></>}</Show></Section>}>{(observation) => <Section title="Prepaid balance"><PrepaidBalance observation={observation()} /></Section>}</Show><Show when={subscription()}>{(source) => <BankedReset source={source()} now={props.now} onApply={props.onApply} busy={props.busy} outcome={props.outcome} />}</Show><Section title="This month"><AccountActivity activity={props.source().activity} /></Section><Show when={subscription()}>{(source) => <Section title="Current usage windows"><QuotaAccounting source={source()} /></Section>}</Show></box></scrollbox>
+  const metrics = createMemo(() => visibleAccountMetrics(observed()?.metrics ?? [], props.showDetailMetrics))
+  const columns = createMemo(() => metricColumns(props.source(), metrics()))
+  const paid = () => consentStatus(props.auth, props.source().providerId, props.source().sourceId)
+  const plan = () => [observed()?.plan, observed()?.tier].filter(Boolean).join(" ")
+  return <scrollbox ref={props.currentScroll.attach} maxHeight={props.maxHeight} contentOptions={{ minHeight: 0 }} viewportCulling={true}>
+    <box flexDirection="column">
+      <box flexDirection="row" gap={2} flexWrap="wrap">
+        <text fg={theme.primary} attributes={BOLD}>{props.source().label}</text>
+        <Show when={props.source().identity}>{identity => <text fg={theme.textMuted}>{identity()}</text>}</Show>
+      </box>
+      <Show when={plan() || paid()}><text fg={theme.textMuted}>{[plan(), paid()].filter(Boolean).join(" · ")}</text></Show>
+      <Show when={props.source().kind === "metered" && !meteredObservation()}><text fg={theme.textMuted}>Metered account</text></Show>
+      <Show when={meteredObservation()}>{observation => <Section title="Prepaid balance"><PrepaidBalance observation={observation()} /></Section>}</Show>
+      <Show when={subscription()}>{source => <>
+        <Show when={source().observation.state !== "supported"}><text fg={observationColor(theme, source().observation)}>{accountStateMessage(source().observation)}</text></Show>
+        <Show when={observed()}>
+          <box flexDirection="column" gap={1} marginTop={1}>
+            <Key each={metrics()} by="metricKey" fallback={<text fg={theme.textMuted}>Limit unavailable</text>}>{metric =>
+              <box flexDirection="column">
+                <Metric metric={metric()} width={props.width} now={props.now} columns={columns()} cap={capFor(source(), metric())} />
+                <Show when={windowActivity(source(), metric().metricKey)}>{line => <text fg={theme.textMuted}>{line()}</text>}</Show>
+              </box>
+            }</Key>
+          </box>
+        </Show>
+        <BankedReset source={source()} now={props.now} onApply={props.onApply} busy={props.busy} outcome={props.outcome} />
+      </>}</Show>
+      <box flexDirection="column" marginTop={1}>
+        <Key each={activityLines(props.source())} by="label">{line =>
+          <Show when={line().label === "This month"} fallback={
+            <text fg={line().tone === "warn" ? theme.warning : theme.text}>
+              {line().value === undefined ? line().label : `${line().label.padEnd(18)}  ${line().value}`}
+            </text>
+          }>
+            <text ref={(element: TextRenderable) => createEffect(() => {
+              element.content = new StyledText([bold(fg(theme.text)(line().label)), fg(theme.textMuted)(line().value ? `  ${line().value}` : "")])
+            })} />
+          </Show>
+        }</Key>
+      </box>
+    </box>
+  </scrollbox>
 }
-function AccountsView(props: Pick<UsageModalProps, "accounts" | "selectedSourceId" | "showDetailMetrics" | "currentScroll" | "onSourceChange" | "onBeginReset" | "resetAttempt"> & { width: number; maxHeight: number; split: boolean }) {
+function AccountsView(props: Pick<UsageModalProps, "accounts" | "auth" | "selectedSourceId" | "showDetailMetrics" | "currentScroll" | "onSourceChange" | "onBeginReset" | "resetAttempt"> & { width: number; maxHeight: number; split: boolean }) {
   const { theme } = useTheme()
   const sources = () => props.accounts?.sources ?? []
   const selectedIndex = () => Math.max(0, sources().findIndex((source) => source.sourceId === props.selectedSourceId))
@@ -249,7 +249,17 @@ function AccountsView(props: Pick<UsageModalProps, "accounts" | "selectedSourceI
   }))
   const selectPrevious = (): void => { const source = previous(); if (source) props.onSourceChange(source.sourceId) }
   const selectNext = (): void => { const source = nextSource(); if (source) props.onSourceChange(source.sourceId) }
-  const Detail = () => <Show when={selected()}>{(source) => <AccountDetail source={source} width={props.split ? Math.max(1, props.width - MIN_ACCOUNT_RAIL_WIDTH - ACCOUNT_PANE_GAP) : props.width} maxHeight={props.split ? props.maxHeight : Math.max(1, props.maxHeight - 1)} now={now()} showDetailMetrics={props.showDetailMetrics} currentScroll={props.currentScroll} onApply={() => props.onBeginReset?.()} busy={props.resetAttempt?.kind === "busy"} outcome={props.resetAttempt?.kind === "idle" ? props.resetAttempt.outcome : undefined} />}</Show>
+  const Detail = () => <Show when={selected()}>{(source) => <AccountDetail auth={props.auth} source={source} width={props.split ? Math.max(1, props.width - MIN_ACCOUNT_RAIL_WIDTH - ACCOUNT_PANE_GAP) : props.width} maxHeight={props.split ? props.maxHeight : Math.max(1, props.maxHeight - 1)} now={now()} showDetailMetrics={props.showDetailMetrics} currentScroll={props.currentScroll} onApply={() => props.onBeginReset?.()} busy={props.resetAttempt?.kind === "busy"} outcome={props.resetAttempt?.kind === "idle" ? props.resetAttempt.outcome : undefined} />}</Show>
+  const logins = createMemo(() => accountLogins(sources()))
+  const attachRail = (element: ScrollBoxRenderable) => {
+    rail = element
+    // Only set the initial offset. Selection changes scroll the mounted row into view.
+    untrack(() => {
+      const preceding = sources().slice(0, selectedIndex())
+      const accounts = logins()
+      element.scrollTo(preceding.reduce((rows, source) => rows + RAIL_ITEM_ROWS + Number(accounts.has(source.sourceId)), 0))
+    })
+  }
   // The first window is the headline, even if a different window has exhausted included quota.
   const RailItem = (item: { source: UsageAccountSource }) => {
     const current = () => item.source.sourceId === selected()?.sourceId
@@ -276,6 +286,7 @@ function AccountsView(props: Pick<UsageModalProps, "accounts" | "selectedSourceI
       <text fg={theme.primary}>{current() ? "▌ " : "  "}</text>
       <box flexDirection="column" width={MIN_ACCOUNT_RAIL_WIDTH - 2}>
         <text fg={current() ? theme.primary : theme.text} attributes={current() ? BOLD : undefined} overflow="hidden" wrapMode="none" truncate>{item.source.label}</text>
+        <Show when={logins().get(item.source.sourceId)?.identity}>{login => <text fg={theme.textMuted} wrapMode="none" truncate>{login()}</text>}</Show>
         <text fg={reading().color} overflow="hidden" wrapMode="none" truncate>{reading().text}</text>
       </box>
     </box>
@@ -283,7 +294,7 @@ function AccountsView(props: Pick<UsageModalProps, "accounts" | "selectedSourceI
   return <box flexDirection="column">
     <Show when={selected()} fallback={<Show when={props.accounts !== undefined}><text fg={theme.textMuted}>No active usage sources</text></Show>}>
       <Show when={!props.split} fallback={<box flexDirection="row" gap={ACCOUNT_PANE_GAP}>
-        <scrollbox ref={(element: ScrollBoxRenderable) => { rail = element; element.scrollTo(selectedIndex() * RAIL_ITEM_ROWS) }} width={MIN_ACCOUNT_RAIL_WIDTH} maxHeight={props.maxHeight} viewportCulling={true}><box width={MIN_ACCOUNT_RAIL_WIDTH} flexDirection="column" gap={1}><For each={sources()}>{(source) => <RailItem source={source} />}</For></box></scrollbox>
+        <scrollbox ref={attachRail} width={MIN_ACCOUNT_RAIL_WIDTH} maxHeight={props.maxHeight} viewportCulling={true}><box width={MIN_ACCOUNT_RAIL_WIDTH} flexDirection="column" gap={1}><Key each={sources()} by="sourceId">{(source) => <RailItem source={source()} />}</Key></box></scrollbox>
         <Detail />
       </box>}>
         <box flexDirection="column"><box flexDirection="row" justifyContent="space-between"><box onMouseDown={selectPrevious}><text fg={theme.textMuted} overflow="hidden" wrapMode="none" truncate>{previous() ? "↑ previous" : ""}</text></box><text fg={theme.primary} attributes={BOLD} overflow="hidden" wrapMode="none" truncate>{`${selectedIndex() + 1}/${sources().length} ${selected()?.label ?? ""}`}</text><box onMouseDown={selectNext}><text fg={theme.textMuted} overflow="hidden" wrapMode="none" truncate>{nextSource() ? "↓ next" : ""}</text></box></box><Detail /></box>
@@ -292,53 +303,65 @@ function AccountsView(props: Pick<UsageModalProps, "accounts" | "selectedSourceI
   </box>
 }
 
-function ModelLine(props: { model: UsageModelSummary }) {
+function SpendView(props: Pick<UsageModalProps, "spend" | "spendRange" | "selectedSourceId" | "selectedModel" | "spendScroll" | "onSpendRangeChange" | "onSpendSelect"> & { maxHeight: number; width: number }) {
   const { theme } = useTheme()
-  return <box flexDirection="column">
-    <text fg={theme.text}>{props.model.model}</text>
-    <text fg={theme.textMuted}>{`${money(props.model.estimatedBilledUsd)} billed · ${money(props.model.includedValueUsd)} subscription-equivalent value`}</text>
-    <UsageTokenLines tokens={props.model.tokens} coverage={props.model} />
-    <Show when={props.model.priceUnavailable}><text fg={theme.warning}>price unavailable</text></Show>
-  </box>
-}
-function SpendGroup(props: { source: UsageSpendSource; selected: boolean; onSelect: () => void; onElement: (element: Renderable) => void }) {
-  const { theme } = useTheme()
-  return <box ref={props.onElement} flexDirection="column" border={["left"]} borderColor={props.selected ? theme.primary : theme.borderSubtle} paddingLeft={1} marginBottom={1} onMouseDown={() => props.onSelect()}>
-    <text fg={props.selected ? theme.primary : props.source.active ? theme.text : theme.textMuted} attributes={props.selected ? BOLD : undefined} overflow="hidden" wrapMode="none">{`${props.source.label}${props.source.active ? "" : " · inactive"}`}</text>
-    <text fg={theme.textMuted}>{`${money(props.source.estimatedBilledUsd)} billed · ${money(props.source.includedValueUsd)} subscription-equivalent value · ${tokens(props.source.tokens.total)} tokens`}</text>
-    <UsageTokenLines tokens={props.source.tokens} coverage={props.source} />
-    <Show when={props.source.priceUnavailable}><text fg={theme.warning} overflow="hidden" wrapMode="none">Price unavailable for some models</text></Show>
-    <For each={props.source.models}>{(model) => <ModelLine model={model} />}</For>
-  </box>
-}
-
-function SpendView(props: Pick<UsageModalProps, "spend" | "spendRange" | "selectedSourceId" | "spendScroll" | "onSpendRangeChange" | "onSourceChange"> & { maxHeight: number }) {
-  const { theme } = useTheme()
-  const sources = () => props.spend?.sources ?? []
-  const sourceElements = new Map<string, Renderable>()
-  let scrollbox: ScrollBoxRenderable | undefined
+  const rows = createMemo(() => props.spend ? spendRows(props.spend) : [])
+  const selected = createMemo(() => rows().find(row => row.sourceId === props.selectedSourceId && row.model === props.selectedModel) ?? rows()[0])
+  const selectedKey = createMemo(() => selected()?.key)
+  // Reserve the tallest detail once per reading, not per selection. Narrow terminals wrap whole readings.
+  const detail = (row: SpendRow) => wrapHints(spendDetail(row.summary).split(", "), props.width, ", ")
+  const detailHeight = createMemo(() => Math.max(1, ...rows().map(row => detail(row).length)))
+  const narrow = () => props.width < 70
+  const notice = createMemo(() => props.spend?.incomplete ? wrapHints([INCOMPLETE_USAGE], props.width) : [])
+  const tableRoom = () => props.maxHeight - detailHeight() - Number(!narrow()) - notice().length
+  // Keep the total and first account visible before spending two rows on gaps.
+  const spaced = createMemo(() => {
+    const first = rows().slice(0, 2)
+    const warnings = first.filter(row => row.summary.priceUnavailable).length
+    return tableRoom() >= 2 + first.length * (narrow() ? 2 : 1) + warnings
+  })
+  const columns = (spent: string, value: string, tokens: string) => `${spent.padStart(14)}  ${value.padStart(18)}  ${tokens.padStart(14)}`
+  const heading = columns(MONEY_SPENT.label, SUBSCRIPTION_VALUE.label, "Tokens")
+  const elements = new Map<string, Renderable>()
   onCleanup(() => props.spendScroll.detach())
-  createEffect(on(() => props.selectedSourceId, (id) => {
-    const element = id === undefined ? undefined : sourceElements.get(id)
+  createEffect(on(selectedKey, key => {
+    const element = key && elements.get(key)
     if (element) props.spendScroll.scrollIntoView(element)
   }))
-  return <box flexDirection="column">
+  return <box flexDirection="column" height={props.maxHeight + 1}>
     <Choices items={USAGE_HISTORY_RANGES} active={props.spendRange} onSelect={props.onSpendRangeChange} />
-    <Show when={props.spend}>{(result) => <scrollbox ref={(element: ScrollBoxRenderable) => { scrollbox = element; props.spendScroll.attach(element) }} onSizeChange={() => { if (scrollbox) props.spendScroll.attach(scrollbox) }} maxHeight={props.maxHeight} contentOptions={{ minHeight: 0 }} viewportCulling={true} verticalScrollbarOptions={{ visible: props.spendScroll.hasOverflow(), trackOptions: { foregroundColor: theme.primary, backgroundColor: theme.backgroundElement } }}>
-      <Section title="Totals">
-        <text fg={theme.text} overflow="hidden" wrapMode="none">{`Estimated billed  ${money(result().estimatedBilledUsd)}`}</text>
-        <text fg={theme.text}>{`Subscription-equivalent value  ${money(result().includedValueUsd)}`}</text>
-        <UsageTokenLines tokens={sumUsageTokens(sources().map((source) => source.tokens))} coverage={sumUsageCoverage(sources())} />
-        <text fg={theme.textMuted}>Cache hit rate is the share of reported input tokens served from cache.</text>
-        <text fg={theme.textMuted} overflow="hidden" wrapMode="none">{`Tracking since ${shortDate(result().trackingStartMs)}${result().partial ? " · partial range" : ""}`}</text>
-        <Show when={result().incomplete}><text fg={theme.warning}>Some ended requests are not counted yet</text></Show>
-      </Section>
-      <Section title="By source">
-        <Show when={sources().length > 0} fallback={<text fg={theme.textMuted}>No spend recorded</text>}>
-          <For each={sources()}>{(source) => <SpendGroup source={source} selected={source.sourceId === props.selectedSourceId} onSelect={() => props.onSourceChange(source.sourceId)} onElement={(element) => sourceElements.set(source.sourceId, element)} />}</For>
-        </Show>
-      </Section>
-    </scrollbox>}</Show>
+    <Show when={props.spend}>{result => <Show when={result().authorityIncarnation !== "unavailable"} fallback={<text fg={theme.warning}>Usage ledger unavailable</text>}>
+      <Show when={result().incomplete}><text fg={theme.warning}>{notice().join("\n")}</text></Show>
+      <box height={spaced() ? 1 : 0} />
+      <Show when={!narrow()}><text fg={theme.textMuted}>{heading.padStart(props.width - 1)}</text></Show>
+      <scrollbox ref={props.spendScroll.attach} height={Math.max(1, tableRoom() - Number(spaced()))} contentOptions={{ minHeight: 0 }} viewportCulling={true}>
+        <Key each={rows()} by="key">{(row, index) => {
+          const key = row().key
+          const current = () => key === selectedKey()
+          const amounts = createMemo(() => spendAmounts(row()))
+          const prefix = () => `${current() ? "> " : "  "}${row().model ? "  " : ""}`
+          const label = createMemo(() => {
+            const { label: name, identity } = row()
+            const room = props.width - 1 - prefix().length - (narrow() ? amounts().primary.length + 1 : heading.length)
+            if (!identity) return prefix() + truncateToWidth(name, room)
+            const [nameWidth = 0, identityWidth = 0] = shareWidth([displayWidth(name), displayWidth(identity)], room - 3)
+            return `${prefix()}${truncateToWidth(name, nameWidth)} · ${truncateToWidth(identity, identityWidth)}`
+          })
+          const color = () => current() ? theme.primary : row().model ? theme.textMuted : theme.text
+          onCleanup(() => elements.delete(key))
+          return <box marginTop={index() === 1 && spaced() ? 1 : 0} ref={(element: Renderable) => elements.set(key, element)} onMouseDown={() => props.onSpendSelect?.(row())} flexDirection="column" backgroundColor={current() ? theme.backgroundElement : undefined}>
+            <box flexDirection="row" width={props.width - 1}>
+              <text fg={color()} attributes={row().sourceId ? undefined : BOLD} flexGrow={1} flexShrink={1}>{label()}</text>
+              <text fg={color()} flexShrink={0}>{narrow() ? amounts().primary : columns(amounts().spent, amounts().value, amounts().tokens)}</text>
+            </box>
+            <Show when={narrow()}><text fg={theme.textMuted} paddingLeft={prefix().length}>{amounts().secondary}</text></Show>
+            <Show when={row().summary.priceUnavailable}><text fg={theme.warning} paddingLeft={prefix().length}>Price unavailable</text></Show>
+          </box>
+        }}</Key>
+        <Show when={!result().sources.length}><text fg={theme.textMuted}>No spend recorded</text></Show>
+      </scrollbox>
+      <Show when={selected()}>{row => <text height={detailHeight()} flexShrink={0} fg={row().summary.priceUnavailable ? theme.warning : theme.text}>{detail(row()).join("\n")}</text>}</Show>
+    </Show>}</Show>
   </box>
 }
 
@@ -360,33 +383,50 @@ function HistoryLine(props: { series: HistorySeries; startMs: number; endMs: num
     <text fg={theme.textMuted} overflow="hidden" wrapMode="none" truncate>{axis()}</text>
   </box>
 }
-function HistoryView(props: Pick<UsageModalProps, "history" | "historyRange" | "selectedSourceId" | "showDetailMetrics" | "onHistoryRangeChange" | "onSourceChange"> & { width: number; maxHeight: number }) {
+function HistoryView(props: Pick<UsageModalProps, "history" | "currentScroll" | "historyRange" | "selectedSourceId" | "showDetailMetrics" | "onHistoryRangeChange" | "onSourceChange"> & { width: number; maxHeight: number }) {
   const { theme } = useTheme()
   const sources = () => props.history?.sources ?? []
   const selected = () => sources().find((source) => source.sourceId === props.selectedSourceId) ?? sources()[0]
   const labelOf = (sourceId: string) => sources().find((source) => source.sourceId === sourceId)?.label ?? sourceId
   const startMs = () => props.history?.startMs ?? 0
   const endMs = () => props.history?.endMs ?? Date.now()
+  onCleanup(() => props.currentScroll.detach())
   const series = (source: UsageHistoryResult["sources"][number]) => [...historySeries(source, props.showDetailMetrics), ...spendSeries(source, startMs())]
   return <box flexDirection="column">
     <Choices items={USAGE_HISTORY_RANGES} active={props.historyRange} onSelect={props.onHistoryRangeChange} />
+    <Show when={props.history?.authorityIncarnation !== "unavailable"} fallback={<text fg={theme.warning}>Usage ledger unavailable</text>}>
     <Show when={sources().length > 0} fallback={<Show when={props.history !== undefined}><text fg={theme.textMuted}>No provider observations</text></Show>}>
       <Section title="Source"><Choices items={sources().map((source) => source.sourceId)} active={selected()?.sourceId} label={labelOf} onSelect={props.onSourceChange} /></Section>
       <Show when={selected()}>{(source) => <Section title={source().kind === "metered" ? "Spend over time" : `Use over time · ${source().count} in range`}>
-        <scrollbox maxHeight={Math.max(1, props.maxHeight - 6)} contentOptions={{ minHeight: 0 }} viewportCulling={true}><box flexDirection="column" gap={1}>
-          <For each={series(source())} fallback={<text fg={theme.textMuted}>{source().kind === "metered" ? "No spend in this range" : "No readings in this range"}</text>}>{(line) => <HistoryLine series={line} startMs={startMs()} endMs={endMs()} width={props.width} />}</For>
+        <Show when={source().identity}>{login => <text fg={theme.textMuted}>{login()}</text>}</Show>
+        <scrollbox ref={props.currentScroll.attach} maxHeight={Math.max(1, props.maxHeight - 6 - Number(Boolean(source().identity)))} contentOptions={{ minHeight: 0 }} viewportCulling={true}><box flexDirection="column" gap={1}>
+          <Key each={series(source())} by="metricKey" fallback={<text fg={theme.textMuted}>{source().kind === "metered" ? "No spend in this range" : "No readings in this range"}</text>}>{(line) => <HistoryLine series={line()} startMs={startMs()} endMs={endMs()} width={props.width} />}</Key>
         </box></scrollbox>
       </Section>}</Show>
+    </Show>
     </Show>
   </box>
 }
 
-function UsageFooter(props: Pick<UsageModalProps, "view" | "onRefresh">) {
+function footerLines(view: UsageModalView, width: number) {
+  const hints = usageFooterRows({ view }).flatMap(row => row.split("  "))
+  if (view !== "accounts") hints.push("pgup/pgdn scroll")
+  return wrapHints([...hints, "r refresh", "esc close"], width, "  ")
+}
+
+function UsageFooter(props: Pick<UsageModalProps, "view" | "onRefresh"> & { width: number; height: number }) {
   const { theme } = useTheme()
-  const rows = () => usageFooterRows({ view: props.view })
-  return <box flexDirection="column" height={2} alignItems="flex-start">
-    <text fg={theme.textMuted} overflow="hidden" wrapMode="none" truncate>{rows()[0]}</text>
-    <box flexDirection="row" gap={1}><text fg={theme.textMuted} overflow="hidden" wrapMode="none" truncate>{rows()[1]}</text><box onMouseDown={() => props.onRefresh()}><text fg={theme.primary}>r refresh</text></box></box>
+  return <box flexDirection="column" height={props.height}>
+    <For each={footerLines(props.view, props.width)}>{line => {
+      const [before, after] = line.split("r refresh")
+      return <box flexDirection="row">
+        <text fg={theme.textMuted}>{before}</text>
+        <Show when={after !== undefined}>
+          <box onMouseDown={props.onRefresh}><text fg={theme.primary}>r refresh</text></box>
+          <text fg={theme.textMuted}>{after}</text>
+        </Show>
+      </box>
+    }}</For>
   </box>
 }
 
@@ -399,13 +439,14 @@ export function UsageModal(props: UsageModalProps) {
   const { theme } = useTheme()
   const { termWidth, termHeight } = useModalDimensions(MAX_USAGE_MODAL_WIDTH, { reservedRows: MODAL_CHROME_ROWS, maxHeight: Number.MAX_SAFE_INTEGER })
   const layout = createMemo(() => computeUsageModalLayout(termWidth()))
-  const bodyHeight = createMemo(() => usageBodyHeight(termHeight()))
+  const footerHeight = createMemo(() => Math.max(...USAGE_TABS.map(view => footerLines(view, layout().contentWidth).length)))
+  const bodyHeight = createMemo(() => usageBodyHeight(termHeight() + 2 - footerHeight()))
   const contentMaxHeight = createMemo(() => Math.max(1, bodyHeight() - usageReservedRows(props.view, props.accounts?.sources.length ?? 0)))
   const confirming = () => props.resetAttempt?.kind === "reviewing" || props.resetAttempt?.kind === "busy"
   const reading = () => props.view === "accounts" ? props.accounts : props.view === "spend" ? props.spend : props.history
   const status = () => usageStatusLine({ loading: props.loading, asOf: reading()?.asOf, failure: props.failure, waiting: USAGE_WAITING[props.view], ellipsis: "..." })
   return <ModalFrame title={USAGE_COMMAND_NAME} width={layout().modalWidth} onClose={props.onClose} closeDisabled={props.resetAttempt?.kind === "busy"} gap={1}
     back={!confirming() && props.onBack ? { label: "Back", onPress: props.onBack } : undefined}>
-    <Show when={confirming()} fallback={<><TabsRow status={status()} width={layout().contentWidth}><Choices items={USAGE_TABS} active={props.view} label={tabLabel} disabled={props.resetAttempt?.kind === "busy"} onSelect={props.onViewChange} /></TabsRow><box flexDirection="column" height={bodyHeight()}><Show when={status().detail}>{(detail) => <text fg={theme.warning}>{detail()}</text>}</Show><Show when={props.view === "accounts"}><AccountsView {...props} width={layout().contentWidth} maxHeight={contentMaxHeight()} split={layout().splitAccounts} /></Show><Show when={props.view === "spend"}><SpendView {...props} maxHeight={contentMaxHeight()} /></Show><Show when={props.view === "history"}><HistoryView {...props} width={layout().contentWidth} maxHeight={contentMaxHeight()} /></Show></box><UsageFooter {...props} /></>}><ResetConfirmation {...props} /></Show>
+    <Show when={confirming()} fallback={<><TabsRow status={status()} width={layout().contentWidth}><Choices items={USAGE_TABS} active={props.view} label={tabLabel} disabled={props.resetAttempt?.kind === "busy"} onSelect={props.onViewChange} /></TabsRow><box flexDirection="column" height={bodyHeight()}><Show when={status().detail}>{(detail) => <text fg={theme.warning}>{detail()}</text>}</Show><Show when={props.view === "accounts"}><AccountsView {...props} width={layout().contentWidth} maxHeight={contentMaxHeight()} split={layout().splitAccounts} /></Show><Show when={props.view === "spend"}><SpendView {...props} width={layout().contentWidth} maxHeight={contentMaxHeight()} /></Show><Show when={props.view === "history"}><HistoryView {...props} width={layout().contentWidth} maxHeight={contentMaxHeight()} /></Show></box><UsageFooter {...props} width={layout().contentWidth} height={footerHeight()} /></>}><ResetConfirmation {...props} /></Show>
   </ModalFrame>
 }

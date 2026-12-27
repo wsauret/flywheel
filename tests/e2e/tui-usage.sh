@@ -67,23 +67,23 @@ send_text "/usage"
 capture_when "Alpha Exact" "T-01-accounts-standard.log"
 assert_contains "T-01-accounts-standard.log" "[Accounts]" "T-01-accounts-default"
 assert_not_contains "T-01-accounts-standard.log" "24h" "T-01-accounts-no-ranges"
-assert_contains "T-01-accounts-standard.log" "Provider allowance" "T-01-provider-allowance"
-assert_contains "T-01-accounts-standard.log" "Weekly quota" "T-01-exact-provider-window"
-assert_not_contains "T-01-accounts-standard.log" "Spark weekly" "T-01-detail-hidden"
+assert_not_contains "T-01-accounts-standard.log" "Provider allowance" "T-01-no-repeated-heading"
+assert_contains "T-01-accounts-standard.log" "Weekly limit" "T-01-exact-provider-window"
+assert_not_contains "T-01-accounts-standard.log" "Spark · Weekly limit" "T-01-detail-hidden"
 
 resize_terminal 58 36
 capture_when "Alpha Exact" "T-02-accounts-narrow.log"
 assert_contains "T-02-accounts-narrow.log" "Alpha Exact" "T-02-narrow-card"
-send_keys PageDown PageDown
-capture_when "Current usage windows" "T-02-detail-scroll.log"
+capture_when "Through Flywheel:" "T-02-detail-scroll.log"
 assert_contains "T-02-detail-scroll.log" "15,080 tokens" "T-02-exact-flywheel-tokens"
-assert_contains "T-02-detail-scroll.log" "cache read 345" "T-02-exact-cache-read"
-assert_contains "T-02-detail-scroll.log" "reasoning 678" "T-02-exact-reasoning"
+assert_contains "T-02-detail-scroll.log" '~$0.90' "T-02-exact-included-value"
+send_keys PageDown
+capture_when "This month" "T-02-month.log"
 
 send_keys c
 send_keys PageDown
-capture_when "Spark weekly" "T-03-detail.log"
-assert_contains "T-03-detail.log" "Spark weekly" "T-03-detail-toggle"
+capture_when "Spark · Weekly limit" "T-03-detail.log"
+assert_contains "T-03-detail.log" "Spark · Weekly limit" "T-03-detail-toggle"
 
 resize_terminal 160 36
 capture_when "Charlie Paid Boundary" "T-04-accounts-wide.log"
@@ -92,17 +92,20 @@ assert_contains "T-04-accounts-wide.log" "Bravo Inc" "T-04-wide-second-card"
 assert_contains "T-04-accounts-wide.log" "Charlie Paid Boundary" "T-04-wide-third-card"
 send_keys Down Down Down Down Down Down Down Down
 capture_when "Copilot Timing" "T-05-unavailable-source.log"
-assert_contains "T-05-unavailable-source.log" "Window unavailable" "T-05-unavailable-window"
+assert_contains "T-05-unavailable-source.log" "Window usage unavailable" "T-05-unavailable-window"
 assert_contains "T-05-unavailable-source.log" "Resets in" "T-05-relative-reset"
 
 send_keys s
-capture_when "Estimated billed" "T-06-spend-month.log"
+wait_for_marker "Total since" 15
+send_keys Up
+capture_when "14 requests" "T-06-spend-month.log"
 assert_contains "T-06-spend-month.log" "[Month]" "T-06-spend-default-month"
-assert_contains "T-06-spend-month.log" "Subscription-equivalent value" "T-06-included-total"
-assert_contains "T-06-spend-month.log" "partial range" "T-06-partial-tracking"
+assert_contains "T-06-spend-month.log" "Subscription value" "T-06-included-total"
+assert_contains "T-06-spend-month.log" "Total since" "T-06-partial-tracking"
 # The seed leaves one settlement in flight. The project settles it when it opens, so it counts beside the 13 settled requests.
-assert_contains "T-06-spend-month.log" "14 measured requests" "T-06-recovered-settlement"
-assert_contains "T-06-spend-month.log" "billed" "T-06-phase6-billed-copy"
+assert_contains "T-06-spend-month.log" "14 requests" "T-06-recovered-settlement"
+assert_contains "T-06-spend-month.log" "Money spent" "T-06-money-spent"
+send_keys Down
 send_keys Left Left
 capture_when "[24h]" "T-06-spend-24h.log"
 assert_contains "T-06-spend-24h.log" "[24h]" "T-06-spend-24h"
@@ -144,7 +147,7 @@ if ! wait_for_absence "Use Usage Isolated for:" 10; then
 fi
 # The choice returns to Settings.
 send_keys Escape
-capture_when "Usage Isolated   /settings" "T-09-profile.log"
+capture_when "Usage Isolated   /profile" "T-09-profile.log"
 send_text "/usage"
 capture_when "Isolated Account" "T-09-isolation.log"
 assert_not_contains "T-09-isolation.log" "Alpha Exact" "T-09-profile-isolation"

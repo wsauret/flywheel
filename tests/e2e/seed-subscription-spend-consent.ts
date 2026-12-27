@@ -50,9 +50,9 @@ const report = (label: string): SubscriptionUsageReport => ({
   observedAtMs: now,
   spendSources: spendSources(label),
   metrics: [
-    { metricKey: "primary_window", label: "Primary Window", scope: { kind: "account" }, rank: 0, timing: { kind: "unavailable", resetId: "acceptance-cycle", resetAtMs: now + 12 * 60 * 60_000 }, usedFraction: label === "Sibling" ? 0.3 : 0.45, providerStatus: "ok" },
-    { metricKey: "weekly_window", label: "Weekly Window", scope: { kind: "account" }, rank: 1, timing: { kind: "unavailable" }, usedFraction: 0.25, providerStatus: "ok" },
-    { metricKey: "monthly_window", label: "Monthly Window", scope: { kind: "account" }, rank: 2, timing: { kind: "unavailable" }, usedFraction: 0.4, providerStatus: "ok" },
+    { metricKey: "primary_window", label: "Credit limit", scope: { kind: "account" }, rank: 0, timing: { kind: "unavailable", resetId: "acceptance-cycle", resetAtMs: now + 12 * 60 * 60_000 }, usedFraction: label === "Sibling" ? 0.3 : 0.45, providerStatus: "ok" },
+    { metricKey: "weekly_window", label: "Weekly limit", scope: { kind: "account" }, rank: 1, timing: { kind: "unavailable" }, usedFraction: 0.25, providerStatus: "ok" },
+    { metricKey: "monthly_window", label: "Monthly limit", scope: { kind: "account" }, rank: 2, timing: { kind: "unavailable" }, usedFraction: 0.4, providerStatus: "ok" },
   ],
 })
 

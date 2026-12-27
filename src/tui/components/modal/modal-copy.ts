@@ -18,8 +18,6 @@ export const MODAL_FRAME_WIDTHS = {
 
 export const modalCopyLimit = (frameWidth: number): number => frameWidth - MODAL_FRAME_CHROME_WIDTH
 
-
-
 export const SUBSCRIPTION_SPEND_CONSENT_COPY = {
   prepaidWarning: "Prepaid credits can run out. Auto-reload may buy more.",
   questionTitle: "Allow paid use in Flywheel",
@@ -39,7 +37,7 @@ export const SUBSCRIPTION_SPEND_CONSENT_COPY = {
 
 /** The hint for the left arrow that returns to the previous view. Every
  *  modal names it in these words, so one action has one glyph. */
-export const MODAL_BACK_HINT = "← back"
+const MODAL_BACK_HINT = "← back"
 
 export const MODAL_CONTROL_COPY = {
   background: ["space output · enter open · x end · g agents · a all · ↑↓ navigate · esc close", "g agents · a all · esc close"],
@@ -84,6 +82,7 @@ export const AUTH_CONTROL_COPY = {
   deviceCode: `c copy code  ${MODAL_BACK_HINT}  esc cancel`,
   browser: `${MODAL_BACK_HINT}  esc cancel`,
   browserCode: `enter finish login  ${MODAL_BACK_HINT}  esc cancel`,
+  replaceKeyActions: `r replace key · d disconnect · ${MODAL_BACK_HINT}`,
   providerSettingsActions: `r reconnect · d disconnect · ${MODAL_BACK_HINT}`,
   keylessProviderSettingsActions: MODAL_BACK_HINT,
 } as const
@@ -101,7 +100,7 @@ export const AUTH_LIST_ACTION_COPY = [
   "d disconnect  a add",
   "enter provider settings  a add",
   "enter connect  a add",
-  "enter provider settings  d disconnect",
+  "enter settings  r replace key  d disconnect",
   "d disconnect",
   "enter provider settings",
   "enter provider settings  d remove",

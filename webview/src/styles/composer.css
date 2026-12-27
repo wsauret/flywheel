@@ -186,6 +186,8 @@
   border-radius: var(--fw-radius-pill);
   white-space: nowrap;
 }
+.composer-model:disabled { visibility: hidden; }
+.composer-model[data-setup] { color: var(--fw-link); max-width: none; }
 .composer-model-name { flex: 0 1000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .composer-model-effort { flex: 0 1 auto; overflow: hidden; opacity: 0.7; }
 /* Fast can cost more, so the word stays whole where the name and the effort give way. */

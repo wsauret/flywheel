@@ -111,7 +111,7 @@ describe("AuthModal server rows", () => {
     const wide = await render({ width: 80, height: 20, providers })
     try {
       const lines = wide.frame().split("\n")
-      expect(lines.find((line) => line.includes("corp"))).toMatch(/corp · Responses API +✓ stored/)
+      expect(lines.find((line) => line.includes("corp"))).toMatch(/corp · Responses API +Connected/)
       expect(wide.color(" · Responses API")?.equals(wide.theme.textMuted)).toBe(true)
       expect(lines.find((line) => line.includes("groq"))).not.toContain("API")
     } finally {
@@ -119,7 +119,7 @@ describe("AuthModal server rows", () => {
     }
     const narrow = await render({ width: 30, height: 20, providers })
     try {
-      expect(narrow.frame().split("\n").find((line) => line.includes("corp"))).toMatch(/corp +✓ stored/)
+      expect(narrow.frame().split("\n").find((line) => line.includes("corp"))).toMatch(/corp +Connected/)
     } finally {
       narrow.result.renderer.destroy()
     }

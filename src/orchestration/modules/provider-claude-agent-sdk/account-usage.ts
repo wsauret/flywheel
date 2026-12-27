@@ -1,6 +1,6 @@
 import type { Redacted } from "effect";
 import { tokenFingerprint } from "../../../infra/providers/auth/token-fingerprint.js";
-import { boundedProviderText, type SubscriptionUsageMetric } from "../../../infra/providers/llm/usage/subscription-usage.js";
+import { boundedProviderText, usageLimitLabel, type SubscriptionUsageMetric } from "../../../infra/providers/llm/usage/subscription-usage.js";
 
 /** One plan window of a Claude account: the share of it used, and when it resets in epoch ms when the source says. */
 interface UsageWindow {
@@ -30,8 +30,8 @@ export const SEVEN_DAY_METRIC = "seven_day";
 
 /** The two windows that cover every model, by the field names of both CLI sources, in display order. */
 const WINDOWS = [
-  { key: "sevenDay", field: SEVEN_DAY_METRIC, label: "Seven days (all models)" },
-  { key: "fiveHour", field: "five_hour", label: "Five hours" },
+  { key: "sevenDay", field: SEVEN_DAY_METRIC, label: usageLimitLabel("weekly") },
+  { key: "fiveHour", field: "five_hour", label: usageLimitLabel(5 * 3_600) },
 ] as const;
 
 /** The metric key of an account's one model window, which is also the window's field name in a rate-limit event. The
@@ -141,7 +141,7 @@ export function usageMetrics(windows: UsageWindows | undefined): SubscriptionUsa
   });
   return [...account, ...(windows?.models ?? []).map((window, index) => {
     const model = window.model ?? UNNAMED_MODEL;
-    return usageMetric(window, window.metricKey, `Seven days (${model})`, WINDOWS.length + index, { kind: "feature", featureKey: model });
+    return usageMetric(window, window.metricKey, `${usageLimitLabel("weekly")} (${model})`, WINDOWS.length + index, { kind: "feature", featureKey: model });
   })];
 }
 

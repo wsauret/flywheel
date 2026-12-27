@@ -1,14 +1,15 @@
 import "./sheet.css"
-import { createResource, createSignal, For, onCleanup, Show } from "solid-js"
+import { createMemo, createResource, createSignal, For, Index, onCleanup, Show } from "solid-js"
 import { Key } from "@solid-primitives/keyed"
 
 import { explainedByConnection } from "../../../../src/protocol/client/runtime/connection-failures.js"
 import { readRetainedQuery, type QueryReading } from "../../../../src/protocol/client/modules/retained-query.js"
-import { USAGE_HISTORY_RANGES, type UsageAccountSource, type UsageAccountsResult, type UsageHistoryRange, type UsageHistoryResult, type UsageMutationResult, type UsageReadFailure, type UsageSpendResult, historySeries, spendSeries, type HistorySeries, USAGE_COMMAND_NAME, usageStatusLine } from "../../../../src/protocol/modules/subscription-usage.js"
+import { INCOMPLETE_USAGE, activityLines, shortDate, spendDetail, spendRows, windowActivity, USAGE_HISTORY_RANGES, accountLogins, spendAmounts, type UsageAccountSource, type UsageAccountsResult, type UsageHistoryRange, type UsageHistoryResult, type UsageMutationResult, type UsageReadFailure, type UsageSpendResult, historySeries, spendSeries, type HistorySeries, USAGE_COMMAND_NAME, usageStatusLine } from "../../../../src/protocol/modules/subscription-usage.js"
 import { actionKey } from "../../client/action-key.js"
 import { describeFailure } from "../../client/format/failure-message.js"
 
-import { accountStatus, accountSubtitle, activityLines, detailMetricCount, detailWindowCount, metricBars, prepaidBalanceLines, providerNotice, shortDate, spendGroups, type MetricBar, type UsageLine } from "./usage-format.js"
+import { accountStatus, accountSubtitle, detailMetricCount, detailWindowCount, metricBars, prepaidBalanceLines, providerNotice, type MetricBar, type UsageLine } from "./usage-format.js"
+import { MONEY_SPENT, SUBSCRIPTION_VALUE } from "../../../../src/protocol/session/budget-protocol-types.js"
 import { useClient } from "../../app/client-context.js"
 import { SheetSegment } from "../../app/sheets/controls.js"
 import { Sheet, SheetEmpty, SheetLoading, SheetRow } from "../../app/sheets/sheet.js"
@@ -49,7 +50,7 @@ export function UsageSheet(props: { readonly initialView?: "accounts" | "spend" 
   const [historySourceId, setHistorySourceId] = createSignal<string | undefined>()
 
   // A failed read keeps the last reading on screen, of any range, beside why it failed.
-  const [usage] = createResource(generation, (_, { value }): Promise<UsageReading<UsageAccountsResult>> => readRetainedQuery(SCOPE.kind, () => client.connection.query({ type: "usage.accounts", scope: SCOPE }), value, readFailure))
+  const [usage] = createResource(() => view() === "accounts" ? generation() : undefined, (_, { value }): Promise<UsageReading<UsageAccountsResult>> => readRetainedQuery(SCOPE.kind, () => client.connection.query({ type: "usage.accounts", scope: SCOPE }), value, readFailure))
   const [spend] = createResource(() => (view() === "spend" ? { range: spendRange(), generation: generation() } : undefined), (key, { value }): Promise<UsageReading<UsageSpendResult>> => readRetainedQuery(SCOPE.kind, () => client.connection.query({ type: "usage.spend", scope: SCOPE, range: key.range }), value, readFailure))
   const [history] = createResource(() => (view() === "history" ? { range: historyRange(), generation: generation() } : undefined), (key, { value }): Promise<UsageReading<UsageHistoryResult>> => readRetainedQuery(SCOPE.kind, () => client.connection.query({ type: "usage.history", scope: SCOPE, range: key.range }), value, readFailure))
   const accounts = () => usage.latest?.value
@@ -82,15 +83,37 @@ export function UsageSheet(props: { readonly initialView?: "accounts" | "spend" 
   onCleanup(client.connection.onLane(() => check(() => client.connection.dispatch({ type: "usage.open", scope: SCOPE }))))
   const resetKey = (source: UsageAccountSource) => actionKey("subscription-usage.reset", source.sourceId)
 
+  // Only the ledger revision is polled. Opening the sheet and Refresh own provider checks.
+  const activeRead = () => view() === "accounts" ? usage : view() === "spend" ? spend : history
+  let checking = false
+  let closed = false
+  const checkRecorded = async () => {
+    const read = activeRead()
+    const current = read.latest?.value
+    if (!current || checking || read.loading || client.actions.working(checkKey)) return
+    checking = true
+    try {
+      const next = await client.connection.query({ type: "usage.metadata", scope: SCOPE })
+      if (closed || activeRead().latest?.value !== current || read.loading) return
+      if (checkFailure()?.kind === "delayed") setCheckFailure(undefined)
+      if (next.profileId !== current.profileId || next.authorityIncarnation !== current.authorityIncarnation || next.generation !== current.generation || next.revision !== current.revision) reread()
+    } catch {
+      if (!closed && activeRead().latest?.value === current && !checkFailure()) setCheckFailure({ kind: "delayed" })
+    } finally { checking = false }
+  }
+  const timer = setInterval(() => { void checkRecorded() }, 5_000)
+  onCleanup(() => { closed = true; clearInterval(timer) })
+
   // The status beside the view switch, as the terminal's tab row says it.
   // One line that changes in place, so the sheet never grows a row for it.
   const status = () => {
-    const read = view() === "accounts" ? usage : view() === "spend" ? spend : history
+    const read = activeRead()
     return usageStatusLine({ loading: client.actions.working(checkKey) || read.loading, asOf: read.latest?.value?.asOf, failure: read.latest?.error ?? checkFailure(), waiting: "Reading…", ellipsis: "…" })
   }
   const unreadable = () => status().detail
 
   const sources = () => accounts()?.sources ?? []
+  const logins = createMemo(() => accountLogins(sources()))
   const now = () => accounts()?.asOf ?? Date.now()
   // Every account starts closed, so the list reads as a list of readings; a
   // tap opens one and a second tap on it closes it, one open at a time.
@@ -131,7 +154,7 @@ export function UsageSheet(props: { readonly initialView?: "accounts" | "spend" 
   const historySource = () => historySources().find((source) => source.sourceId === historySourceId()) ?? historySources()[0]
 
   return (
-    <Sheet title={USAGE_COMMAND_NAME} onClose={client.closeSheet} tools={<button class="ghost-text" aria-busy={client.actions.working(checkKey) || undefined} onClick={refresh}>Refresh</button>}>
+    <Sheet fill title={USAGE_COMMAND_NAME} onClose={client.closeSheet} tools={<button class="ghost-text" aria-busy={client.actions.working(checkKey) || undefined} onClick={refresh}>Refresh</button>}>
       <div class="usage-bar usage-head">
         <SheetSegment value={view()} options={VIEWS} label="Usage view" onChange={setView} />
         <span class="usage-status" classList={{ warn: status().tone === "warning" }} aria-live="polite">{status().text}</span>
@@ -146,7 +169,7 @@ export function UsageSheet(props: { readonly initialView?: "accounts" | "spend" 
                 const reading = () => accountStatus(source())
                 return (
                   <div class="usage-account" classList={{ open: open() }}>
-                    <SheetRow label={source().label} detail={accountSubtitle(source(), auth())} value={<span classList={{ [`tone-${reading().tone ?? "plain"}`]: true }}>{reading().text}</span>} onClick={() => toggle(source().sourceId)} />
+                    <SheetRow label={source().label} detail={accountSubtitle(source(), auth(), logins().has(source().sourceId))} value={<span classList={{ [`tone-${reading().tone ?? "plain"}`]: true }}>{reading().text}</span>} onClick={() => toggle(source().sourceId)} />
                     <Show when={open()}>
                       <AccountDetail source={source()} now={now()} showDetail={showDetail()} onToggleDetail={() => setShowDetail((current) => !current)} applyingReset={client.actions.working(resetKey(source()))} onApplyReset={() => applyReset(source())} />
                     </Show>
@@ -161,28 +184,17 @@ export function UsageSheet(props: { readonly initialView?: "accounts" | "spend" 
       <Show when={view() === "spend"}>
         <div class="usage-bar"><SheetSegment value={spendShown()} working={spendShown() !== spendRange()} options={RANGES} label="Spend range" onChange={setSpendRange} /></div>
         <Show when={spendResult()} fallback={<Show when={unreadable()}>{(detail) => <SheetEmpty>{detail()}</SheetEmpty>}</Show>}>
-          {(result) => (
-            <For each={spendGroups(result())}>
-              {(group) => (
-                <>
-                  <div class="sheet-section">{group.title}</div>
-                  <Show when={group.summary}>{(summary) => <div class="usage-summary" classList={{ [`tone-${group.tone ?? "plain"}`]: true }}>{summary()}</div>}</Show>
-                  <Show when={group.lines.length > 0} fallback={<Show when={group.title !== "Totals"}><div class="usage-summary">No models recorded</div></Show>}>
-                    <For each={group.lines}>{(line) => <LineRow line={line} />}</For>
-                  </Show>
-                </>
-              )}
-            </For>
-          )}
+          {(result) => <SpendTable result={result()} />}
         </Show>
-        <Show when={spendResult()?.sources.length === 0}><div class="sheet-section">By source</div><div class="usage-summary">No spend recorded</div></Show>
       </Show>
 
       <Show when={view() === "history"}>
         <div class="usage-bar"><SheetSegment value={historyShown()} working={historyShown() !== historyRange()} options={RANGES} label="History range" onChange={setHistoryRange} /></div>
         <Show when={historyResult()} fallback={<Show when={unreadable()}>{(detail) => <SheetEmpty>{detail()}</SheetEmpty>}</Show>}>
+          <Show when={historyResult()?.authorityIncarnation !== "unavailable"} fallback={<SheetEmpty>Usage ledger unavailable</SheetEmpty>}>
           <Show when={historySources().length > 0} fallback={<SheetEmpty>No provider readings in this range.</SheetEmpty>}>
             <div class="usage-bar usage-sources"><SheetSegment value={historySource()?.sourceId ?? ""} options={historySources().map((source) => ({ value: source.sourceId, label: source.label }))} label="History source" onChange={setHistorySourceId} /></div>
+            <Show when={historySource()?.identity}>{login => <div class="usage-summary">{login()}</div>}</Show>
             <Show when={historySource()}>
               {(source) => {
                 const range = () => ({ startMs: historyResult()?.startMs ?? 0, endMs: historyResult()?.endMs ?? now() })
@@ -191,7 +203,7 @@ export function UsageSheet(props: { readonly initialView?: "accounts" | "spend" 
                   <>
                     <div class="sheet-section">{source().kind === "metered" ? "Spend over time" : `Use over time · ${source().count} reading${source().count === 1 ? "" : "s"}`}</div>
                     <Show when={series().length > 0} fallback={<div class="usage-summary">{source().kind === "metered" ? "No spend in this range." : "No readings in this range."}</div>}>
-                      <div class="usage-charts"><For each={series()}>{(line) => <HistoryChart series={line} startMs={range().startMs} endMs={range().endMs} />}</For></div>
+                      <div class="usage-charts"><Key each={series()} by="metricKey">{(line) => <HistoryChart series={line()} startMs={range().startMs} endMs={range().endMs} />}</Key></div>
                     </Show>
                     <Show when={detailWindowCount(source().latest) > 0}>
                       <button class="ghost-text usage-toggle" onClick={() => setShowDetail((current) => !current)}>{showDetail() ? "Hide detail windows" : "Show detail windows"}</button>
@@ -201,12 +213,39 @@ export function UsageSheet(props: { readonly initialView?: "accounts" | "spend" 
               }}
             </Show>
           </Show>
+          </Show>
         </Show>
       </Show>
     </Sheet>
   )
 }
 
+/** Native disclosures keep their open state across readings of the same account or model. */
+function SpendTable(props: { result: UsageSpendResult }) {
+  return <Show when={props.result.authorityIncarnation !== "unavailable"} fallback={<SheetEmpty>Usage ledger unavailable</SheetEmpty>}>
+    <div class="usage-spend">
+      <div class="usage-columns usage-columns-head"><span /><span>{MONEY_SPENT.label}</span><span>{SUBSCRIPTION_VALUE.label}</span><span>Tokens</span></div>
+      <Key each={spendRows(props.result)} by="key">{row => {
+        const amounts = createMemo(() => spendAmounts(row()))
+        return <details class="usage-spend-row" classList={{ "usage-model": row().model !== undefined }}>
+          <summary class="usage-columns">
+            <span>{row().label}<Show when={row().identity}>{login => <span class="usage-login">{login()}</span>}</Show>
+              <Show when={row().summary.priceUnavailable}><span class="usage-price-note">Price unavailable</span></Show>
+            </span>
+            <span class="usage-wide">{amounts().spent}</span>
+            <span class="usage-wide">{amounts().value}</span>
+            <span class="usage-wide">{amounts().tokens}</span>
+            <span class="usage-compact">{amounts().primary}</span>
+            <span class="usage-compact usage-secondary">{amounts().secondary}</span>
+          </summary>
+          <div class="usage-summary">{spendDetail(row().summary)}</div>
+        </details>
+      }}</Key>
+    </div>
+    <Show when={props.result.incomplete}><div class="usage-summary tone-warn">{INCOMPLETE_USAGE}</div></Show>
+    <Show when={!props.result.sources.length}><div class="usage-summary">No spend recorded</div></Show>
+  </Show>
+}
 /** The open account: its provider allowance as one bar per window, the banked
  *  reset with the action to apply it, and what Flywheel did in the window. */
 function AccountDetail(props: { readonly source: UsageAccountSource; readonly now: number; readonly showDetail: boolean; readonly onToggleDetail: () => void; readonly applyingReset: boolean; readonly onApplyReset: () => void }) {
@@ -219,10 +258,9 @@ function AccountDetail(props: { readonly source: UsageAccountSource; readonly no
   return (
     <div class="usage-detail">
       <Show when={props.source.kind === "subscription"}>
-        <div class="sheet-section">Provider allowance</div>
         <Show when={notice()}>{(line) => <LineRow line={line()} />}</Show>
-        <Show when={bars().length > 0} fallback={<Show when={!notice()}><div class="usage-summary">Provider allowance unavailable</div></Show>}>
-          <div class="usage-metrics"><Key each={bars()} by="metricKey">{(bar) => <MetricLine bar={bar()} />}</Key></div>
+        <Show when={bars().length > 0} fallback={<Show when={!notice()}><div class="usage-summary">Limit unavailable</div></Show>}>
+          <div class="usage-metrics"><Key each={bars()} by="metricKey">{(bar) => <MetricLine bar={bar()} activity={windowActivity(props.source, bar().metricKey)} />}</Key></div>
         </Show>
         <Show when={detail() > 0}>
           <button class="ghost-text usage-toggle" onClick={props.onToggleDetail}>{props.showDetail ? "Hide detail windows" : `Show ${detail()} detail window${detail() === 1 ? "" : "s"}`}</button>
@@ -231,7 +269,7 @@ function AccountDetail(props: { readonly source: UsageAccountSource; readonly no
       <Show when={props.source.kind === "metered" && props.source.observation !== undefined}>
         <div class="sheet-section">Prepaid balance</div>
         <Show when={notice()}>{(line) => <LineRow line={line()} />}</Show>
-        <For each={prepaidBalanceLines(props.source)} fallback={<Show when={!notice()}><div class="usage-summary">Prepaid balance unavailable</div></Show>}>{(line) => <LineRow line={line} />}</For>
+        <Index each={prepaidBalanceLines(props.source)} fallback={<Show when={!notice()}><div class="usage-summary">Prepaid balance unavailable</div></Show>}>{(line) => <LineRow line={line()} />}</Index>
       </Show>
       <Show when={resets()}>
         {(credit) => (
@@ -240,7 +278,7 @@ function AccountDetail(props: { readonly source: UsageAccountSource; readonly no
             <div class="usage-reset">
               <Show when={credit().credits[0]} fallback={<span class="usage-reset-text">{credit().availableCount} available · details unavailable</span>}>{(first) => <>
                 <Show when={credit().credits.length > 1} fallback={<span class="usage-reset-text">{resetText(first())}</span>}>
-                  <ul class="usage-reset-list"><For each={credit().credits}>{(item) => <li>{resetText(item)}</li>}</For></ul>
+                  <ul class="usage-reset-list"><Index each={credit().credits}>{(item) => <li>{resetText(item())}</li>}</Index></ul>
                 </Show>
               </>}</Show>
               <button class="primary" aria-busy={props.applyingReset || undefined} onClick={props.onApplyReset}>Apply reset</button>
@@ -248,7 +286,7 @@ function AccountDetail(props: { readonly source: UsageAccountSource; readonly no
           </>
         )}
       </Show>
-      <For each={activityLines(props.source)}>{(line) => <LineRow line={line} />}</For>
+      <Key each={activityLines(props.source)} by="label">{(line) => <LineRow line={line()} />}</Key>
     </div>
   )
 }
@@ -305,7 +343,7 @@ function LineRow(props: { readonly line: UsageLine }) {
 }
 
 /** One window: its name and reading on a line, the bar beneath, then when it resets. */
-function MetricLine(props: { readonly bar: MetricBar }) {
+function MetricLine(props: { readonly bar: MetricBar; readonly activity: string | undefined }) {
   const percent = () => (props.bar.fraction ?? 0) * 100
   return (
     <div class="usage-metric">
@@ -319,6 +357,7 @@ function MetricLine(props: { readonly bar: MetricBar }) {
         </span>
       </Show>
       <Show when={props.bar.note}>{(note) => <span class="usage-metric-note">{note()}</span>}</Show>
+      <Show when={props.activity}>{line => <span class="usage-metric-note">{line()}</span>}</Show>
     </div>
   )
 }

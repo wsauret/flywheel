@@ -18,6 +18,17 @@ describe("providerSetup", () => {
   it("counts an expired or rejected credential as none, since both need the person in /auth", () => {
     expect(providerSetup(view({ group: "model", source: "oauth", expired: true }))).toBe("none")
     expect(providerSetup(view({ group: "model", source: "invalid" }))).toBe("none")
+    const catalog = { kind: "unavailable", reason: "authentication-invalid" } as const
+    const key = { group: "model", source: "stored_key", expired: false, catalog } as const
+    expect(providerSetup({ providers: [key] })).toBe("none")
+    const account = { source: "oauth", expired: false } as const
+    const renewable = { ...account, expired: true, renewable: true } as const
+    const lapsed = { group: "model", ...account, expired: true } as const
+    expect(providerSetup({ providers: [{ ...lapsed, accounts: [{ ...renewable, catalog }] }] })).toBe("none")
+    expect(providerSetup({ providers: [{ ...lapsed, accounts: [{ ...renewable, catalog }, renewable] }] })).toBe("usable")
+    const subscription = { group: "model", ...account, accounts: [{ ...account, catalog }] } as const
+    expect(providerSetup({ providers: [subscription] })).toBe("none")
+    expect(providerSetup({ providers: [{ ...subscription, accounts: [...subscription.accounts, account] }] })).toBe("usable")
   })
 
   it("ignores web providers and providers with no usable configuration", () => {

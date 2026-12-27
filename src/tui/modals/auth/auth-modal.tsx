@@ -1,21 +1,21 @@
 /** @jsxImportSource @opentui/solid */
 
+import { Key } from "@solid-primitives/keyed"
 import { type ScrollBoxRenderable, StyledText, bold as stBold, fg as stFg, link as stLink, type TextRenderable } from "@opentui/core"
 import { useTheme } from "@tui/context/theme"
 import type { TuiTheme } from "@tui/context/theme/tui-theme"
 import { useModalDimensions } from "@tui/components/modal/use-modal-dimensions"
 import { ModalFrame } from "@tui/components/modal/modal-frame"
-import { createEffect, createMemo, createSignal, For, Index, Match, on, onCleanup, Show, Switch, type Accessor, type JSX } from "solid-js"
+import { createEffect, createMemo, createSignal, For, Index, Match, on, onCleanup, Show, Switch, type Accessor } from "solid-js"
 import { ControlledTextField } from "../../components/controls/controlled-text-field.js"
 import type { TextEditorPresentation } from "../../terminal/keymap/text-entry.js"
-import type { AuthRow, AuthView, DisconnectConfirmation, ServerDialog } from "./auth-modal-options.js"
+import { authRowKey, type AuthRow, type AuthView, type DisconnectConfirmation, type ServerDialog } from "./auth-modal-options.js"
 import type { RuntimeAuthLoginPrompt } from "../../../protocol/auth/auth-login-protocol-types.js"
-import type { AuthAccountAttention, AuthProviderAttention, AuthProviderSource, RuntimeAuthLoginQuestion } from "../../../protocol/auth/auth-status-protocol-types.js"
-import { REPLACING_FREE_PLAN } from "../../../protocol/client/auth-login.js"
+import type { RuntimeAuthLoginQuestion } from "../../../protocol/auth/auth-status-protocol-types.js"
+import { providerCatalogRequiresReconnect, REPLACING_FREE_PLAN } from "../../../protocol/client/auth-login.js"
 import { accountReading, API_KEY_VARIABLE_NOTE, BROWSER_LOGIN_COPY, disconnectConsequence, LOGIN_QUESTION_COPY, paidUseEvidence } from "../../../protocol/client/auth/provider-account-copy.js"
 import type { ProviderCatalogDiscovery } from "../../../protocol/auth/provider-model-preference-protocol-types.js"
-import { authStatusPresentation } from "./auth-status-presentation.js"
-import type { AuthStatusInput } from "../../../protocol/client/auth/auth-status-state.js"
+import { authStatusReading, type AuthStatusInput } from "../../../protocol/client/auth/auth-status-state.js"
 import { ModalFooter } from "../../components/modal/modal-footer.js"
 import { AUTH_LIST_FOOTERS, listFooter } from "./auth-list-footer.js"
 import { ModelAccountsView, ProviderModelsView, providerModelsFooterRows } from "./available-models.js"
@@ -28,7 +28,7 @@ import { AUTH_CONTROL_COPY, MODAL_FRAME_WIDTHS, SUBSCRIPTION_SPEND_CONSENT_COPY 
 import { CONSENT_ACTION_CURSOR, type SubscriptionSpendConsentControlState } from "./subscription-spend-consent-types.js"
 import { paidUseQuestionFooterRows, paidUseQuestionLines, subscriptionSpendConsentDetail, subscriptionSpendFooterRows, subscriptionSpendWarnsPrepaid } from "./subscription-spend-consent-modal.js"
 import { displayWidth, truncateToWidth } from "../../terminal/text.js"
-import { providerCatalogRequiresReconnect, providerCatalogStatusText } from "./provider-catalog-text.js"
+import { providerCatalogStatusText } from "./provider-catalog-text.js"
 import { useKeyedListScroll } from "../../components/modal/scroll/use-keyed-list-scroll.js"
 import { BOLD } from "../../terminal/text-attributes.js"
 import { KERNEL_COMMAND_NAMES } from "../../../protocol/commands/command-names.js"
@@ -108,19 +108,19 @@ export function AuthModal(props: AuthModalProps) {
           {(v) => <PaidUseQuestionView view={v()} consent={props.consent?.()} onToggle={props.onToggleConsent ?? (() => {})} onContinue={props.onContinueConsent ?? (() => {})} />}
         </Match>
         <Match when={props.view.kind === "api-key-input" ? props.view : undefined}>
-          {(v) => <ApiKeyInputView presentation={props.inputPresentation} keyPrefix={v().keyPrefix} label={v().label} width={Math.max(1, modalWidth() - 10)} />}
+          {(v) => <ApiKeyInputView presentation={props.inputPresentation} keyPrefix={v().keyPrefix} width={Math.max(1, modalWidth() - 10)} />}
         </Match>
         <Match when={props.view.kind === "login-prompt" ? props.view : undefined}>
           {(v) => <LoginPromptView presentation={props.inputPresentation} prompt={v().prompt} width={Math.max(1, modalWidth() - 10)} />}
         </Match>
         <Match when={props.view.kind === "rename-input" ? props.view : undefined}>
-          {(v) => <RenameInputView presentation={props.inputPresentation} label={v().label} saving={v().saving} width={Math.max(1, modalWidth() - 10)} />}
+          {(v) => <RenameInputView presentation={props.inputPresentation} saving={v().saving} width={Math.max(1, modalWidth() - 10)} />}
         </Match>
         <Match when={props.view.kind === "profile-create-input" ? props.view : undefined}>
-          {(v) => <ProfileInputView presentation={props.inputPresentation} label="Create Profile" error={v().error} saving={v().saving} width={Math.max(1, modalWidth() - 10)} />}
+          {(v) => <ProfileInputView presentation={props.inputPresentation} error={v().error} saving={v().saving} width={Math.max(1, modalWidth() - 10)} />}
         </Match>
         <Match when={props.view.kind === "profile-rename-input" ? props.view : undefined}>
-          {(v) => <ProfileInputView presentation={props.inputPresentation} label={`Rename ${v().label}`} renaming error={v().error} saving={v().saving} width={Math.max(1, modalWidth() - 10)} />}
+          {(v) => <ProfileInputView presentation={props.inputPresentation} renaming error={v().error} saving={v().saving} width={Math.max(1, modalWidth() - 10)} />}
         </Match>
         <Match when={props.view.kind === "profile-delete-confirmation" ? props.view : undefined}>
           {(v) => <ProfileDeleteConfirmationView view={v()} pending={props.profileAttemptPending === true} maxHeight={listMaxHeight()} />}
@@ -142,6 +142,9 @@ export function AuthModal(props: AuthModalProps) {
 
 
 function ProviderList(props: { rows: AuthRow[]; cursor: number; maxHeight: number; rowWidth: number; onSelect: (index: number) => void }) {
+  const { theme } = useTheme()
+  const [viewportWidth, setViewportWidth] = createSignal(0)
+  const rowWidth = () => viewportWidth() ? viewportWidth() - 3 : props.rowWidth
   let scroll: ScrollBoxRenderable | undefined
   function revealSelection(): void {
     if (!scroll) return
@@ -162,27 +165,29 @@ function ProviderList(props: { rows: AuthRow[]; cursor: number; maxHeight: numbe
   }
   onCleanup(() => clearTimeout(revealTimer))
   createEffect(on(() => props.cursor, revealSelection))
-  const rowView = (row: AuthRow, index: Accessor<number>): JSX.Element => {
-    switch (row.kind) {
-      case "profile": return <ProfileRow row={row} index={index()} cursor={props.cursor} rowWidth={props.rowWidth} onSelect={props.onSelect} />
-      case "file-attention": return <FileAttentionRow row={row} />
-      case "heading": return <HeadingRow label={row.label} first={index() === 0} />
-      case "provider-group": return <ProviderGroupRow row={row} />
-      case "provider": return <ProviderRow row={row} index={index()} cursor={props.cursor} rowWidth={props.rowWidth} onSelect={props.onSelect} />
-      case "add-server": return <AddServerRow active={props.cursor === index()} onSelect={() => props.onSelect(index())} />
-      default: return <AccountRow row={row} index={index()} cursor={props.cursor} rowWidth={props.rowWidth} onSelect={props.onSelect} />
-    }
+  function rowOf<K extends AuthRow["kind"]>(row: AuthRow, kind: K): Extract<AuthRow, { kind: K }> | undefined {
+    const matches = (candidate: AuthRow): candidate is Extract<AuthRow, { kind: K }> => candidate.kind === kind
+    return matches(row) ? row : undefined
   }
   return (
     <scrollbox
       ref={(element: ScrollBoxRenderable) => { scroll = element }}
       maxHeight={props.maxHeight}
-      scrollbarOptions={{ visible: false }}
+      viewportOptions={{ onSizeChange() { setViewportWidth(this.width) } }}
+      verticalScrollbarOptions={{ trackOptions: { foregroundColor: theme.border, backgroundColor: theme.backgroundElement } }}
       onSizeChange={revealAfterLayout}
     >
-      <For each={props.rows}>
-        {rowView}
-      </For>
+      <Key each={props.rows} by={authRowKey}>
+        {(row, index) => <Switch>
+          <Match when={rowOf(row(), "profile")}>{item => <ProfileRow row={item()} index={index()} cursor={props.cursor} rowWidth={rowWidth()} onSelect={props.onSelect} />}</Match>
+          <Match when={rowOf(row(), "file-attention")}>{item => <FileAttentionRow row={item()} />}</Match>
+          <Match when={rowOf(row(), "heading")}>{item => <HeadingRow label={item().label} first={index() === 0} />}</Match>
+          <Match when={rowOf(row(), "provider-group")}>{item => <ProviderGroupRow row={item()} />}</Match>
+          <Match when={rowOf(row(), "provider")}>{item => <ProviderRow row={item()} index={index()} cursor={props.cursor} rowWidth={rowWidth()} onSelect={props.onSelect} />}</Match>
+          <Match when={row().kind === "add-server"}><AddServerRow active={props.cursor === index()} onSelect={() => props.onSelect(index())} /></Match>
+          <Match when={rowOf(row(), "account")}>{item => <AccountRow row={item()} index={index()} cursor={props.cursor} rowWidth={rowWidth()} onSelect={props.onSelect} />}</Match>
+        </Switch>}
+      </Key>
     </scrollbox>
   )
 }
@@ -237,13 +242,9 @@ function ProviderRow(props: { row: Extract<AuthRow, { kind: "provider" }>; index
 }
 
 function rowStatus(row: Extract<AuthRow, { kind: "account" | "provider" }>, theme: TuiTheme, status: AuthStatusInput) {
-  const login = authStatusPresentation(status)
-  const usage = row.capabilityAccount?.providerStatus
-  const tone = usage === "exhausted" ? "warning" : login.tone
-  const prefix = row.kind === "provider" && tone === "healthy" ? "✓ " : ""
-  const suffix = usage === undefined ? "" : ` · usage ${usageStatusLabel(usage)}`
+  const { text, tone } = authStatusReading(status, row.capabilityAccount?.providerStatus)
   return {
-    text: row.saving ? "Saving..." : `${prefix}${login.text}${suffix}`,
+    text: row.saving ? "Saving..." : text,
     color: tone === "healthy" ? theme.success : tone === "warning" ? theme.warning : theme.textMuted,
   }
 }
@@ -264,12 +265,15 @@ function AccountRow(props: { row: Extract<AuthRow, { kind: "account" }>; index: 
 function providerRowContent(row: Extract<AuthRow, { kind: "provider" }>, active: boolean, theme: TuiTheme, rowWidth: number): StyledText {
   const cursor = active ? ">" : " "
   const rawLabel = ` ${row.option.label}`
-  const { text: statusDisplay, color: statusColor } = rowStatus(row, theme, row.option)
+  const account = row.option.accounts[0]
+  const { text: statusDisplay, color: statusColor } = row.add ? { text: "", color: theme.textMuted }
+    : rowStatus(row, theme, account ? accountReading(row.option, account).status : row.option)
   const labelSpace = Math.max(0, rowWidth - displayWidth(cursor) - displayWidth(statusDisplay) - 1)
-  const label = truncateToWidth(rawLabel, labelSpace)
-  const api = serverApiNote(row.option.server)
-  // The server's settings name its API too, so a narrow row gives up the note before the name.
-  const note = api !== undefined && displayWidth(`${rawLabel} · ${api}`) <= labelSpace ? ` · ${api}` : ""
+  const purpose = row.option.group === "web" ? "Search" : serverApiNote(row.option.server)
+  // Settings also name the server API. Only the list distinguishes a search key from a model key.
+  const note = purpose !== undefined && displayWidth(`${rawLabel} · ${purpose}`) <= labelSpace ? ` · ${purpose}`
+    : row.option.group === "web" && labelSpace >= displayWidth(" ... Search") ? " Search" : ""
+  const label = truncateToWidth(rawLabel, labelSpace - displayWidth(note))
   const pad = Math.max(1, rowWidth - displayWidth(cursor) - displayWidth(label) - displayWidth(note) - displayWidth(statusDisplay))
 
   return new StyledText([
@@ -298,15 +302,10 @@ function catalogText(catalog: ProviderCatalogDiscovery | undefined): Fact | unde
   const value = providerCatalogStatusText(catalog)
   return value === undefined ? undefined : { label: "Catalog", value, tone: catalog.kind === "unavailable" || catalog.liveOutcome !== "valid" ? "warning" : "muted" }
 }
-function connectionFact(status: { readonly source: AuthProviderSource; readonly expired: boolean; readonly attention?: AuthProviderAttention | AuthAccountAttention; readonly catalog?: ProviderCatalogDiscovery }): Fact {
-  const presentation = authStatusPresentation(status)
-  // Reconnect fixes only rejected or invalid credentials; storage attention names its own file and message.
-  if (presentation.text === "needs attention") {
-    const reconnect = status.attention === undefined && (status.source === "invalid" || providerCatalogRequiresReconnect(status.catalog))
-    return { label: "Status", value: reconnect ? "Needs attention · reconnect to continue" : "Needs attention", tone: "warning" }
-  }
-  if (presentation.text === "no key needed") return { label: "Status", value: "Active · no key needed", tone: "success" }
-  return presentation.text === "expired" ? { label: "Status", value: "Expired · reconnect to continue", tone: "warning" } : { label: "Status", value: "Active", tone: "success" }
+function connectionFact(status: AuthStatusInput, usage?: SettingsCapability["providerStatus"]): Fact {
+  const { text, tone } = authStatusReading(status, usage)
+  const reconnect = status.attention === undefined && (status.expired || status.source === "invalid" || providerCatalogRequiresReconnect(status.catalog))
+  return { label: "Status", value: reconnect ? `${text} · reconnect to continue` : text, tone: tone === "healthy" ? "success" : tone }
 }
 
 function ProviderSettingsView(props: { view: Extract<AuthView, { kind: "provider-settings" }>; consent?: SubscriptionSpendConsentControlState; onOpenModels: () => void; onToggleFreeRoutes: () => void; onToggle: (envelopeId: string) => void }) {
@@ -320,7 +319,7 @@ function ProviderSettingsView(props: { view: Extract<AuthView, { kind: "provider
     const target = accountTarget()
     const cap = capability()
     const rows: (Fact | undefined)[] = [
-      connectionFact({ source: target?.account.source ?? props.view.option.source, expired: target?.account.expired ?? props.view.option.expired, attention: target?.account.attention ?? props.view.option.attention, catalog: target?.account.catalog ?? props.view.option.catalog }),
+      connectionFact(target ? accountReading(props.view.option, target.account).status : props.view.option, cap?.providerStatus),
       ...[props.view.option.attention, target?.account.attention].map((attention) => attention === undefined ? undefined : { label: "Attention", value: attention.message, tone: "warning" as const, wrap: true }),
       props.view.attentionPath === undefined ? undefined : { label: "Authentication file", value: props.view.attentionPath, wrap: true },
     ]
@@ -333,7 +332,6 @@ function ProviderSettingsView(props: { view: Extract<AuthView, { kind: "provider
       if (target.account.enterpriseDomain !== undefined) rows.push({ label: "Enterprise", value: target.account.enterpriseDomain })
       const plan = [cap?.plan ?? target.account.plan, cap?.tier].filter((value): value is string => value !== undefined && value.length > 0).join(" · ")
       if (plan !== "") rows.push({ label: "Plan", value: plan })
-      if (cap !== undefined) rows.push({ label: "Usage", value: usageStatusLabel(cap.providerStatus), tone: cap.providerStatus === "ok" ? "success" : cap.providerStatus === "unknown" ? "muted" : "warning" })
     }
     rows.push(catalogText(target?.account.catalog ?? props.view.option.catalog))
     return rows.filter((row): row is Fact => row !== undefined)
@@ -341,7 +339,7 @@ function ProviderSettingsView(props: { view: Extract<AuthView, { kind: "provider
   // The Available models button names its own key, so the footer lists only the actions without a button.
   const footer = () => {
     const rows = accountTarget() !== undefined ? subscriptionSpendFooterRows(detail(), capability()?.billingUrl !== undefined)
-      : props.view.option.loginMethod === "none" ? [AUTH_CONTROL_COPY.keylessProviderSettingsActions] : [AUTH_CONTROL_COPY.providerSettingsActions]
+      : props.view.option.loginMethod === "none" ? [AUTH_CONTROL_COPY.keylessProviderSettingsActions] : props.view.option.loginMethod === "api-key" ? [AUTH_CONTROL_COPY.replaceKeyActions] : [AUTH_CONTROL_COPY.providerSettingsActions]
     return props.view.freeRoutes === undefined ? rows : [`f free routes · ${rows[0]}`, ...rows.slice(1)]
   }
   return <box flexDirection="column">
@@ -406,22 +404,13 @@ function PaidUse(props: { title: string; capability: SettingsCapability; detail:
   </Section>
 }
 
-function usageStatusLabel(status: SettingsCapability["providerStatus"]): string {
-  if (status === "ok") return "Healthy"
-  if (status === "warning") return "Warning"
-  if (status === "exhausted") return "Exhausted"
-  return "Unknown"
-}
-
-
-function ApiKeyInputView(props: { presentation: TextEditorPresentation; keyPrefix: string | undefined; label: string; width: number }) {
+function ApiKeyInputView(props: { presentation: TextEditorPresentation; keyPrefix: string | undefined; width: number }) {
   const { theme } = useTheme()
   const placeholder = createMemo(() => apiKeyPlaceholder(props.keyPrefix))
-  const promptText = createMemo(() => `Paste the API key for ${props.label}:`)
 
   return (
     <box flexDirection="column" gap={1}>
-      <text fg={theme.textMuted} overflow="hidden" wrapMode="none">{promptText()}</text>
+      <text fg={theme.textMuted} overflow="hidden" wrapMode="none">Paste the API key:</text>
       <box border={["top", "bottom", "left", "right"]} borderStyle="rounded" borderColor={theme.primary} paddingLeft={1} paddingRight={1}>
         <ControlledTextField presentation={props.presentation} focused selectionForeground={theme.selectionForeground} selectionBackground={theme.selectionBackground} placeholder={placeholder()} width={props.width} textColor={theme.text} placeholderColor={theme.textMuted} />
       </box>
@@ -431,19 +420,19 @@ function ApiKeyInputView(props: { presentation: TextEditorPresentation; keyPrefi
   )
 }
 
-function RenameInputView(props: { presentation: TextEditorPresentation; label: string; width: number; saving?: boolean }) {
+function RenameInputView(props: { presentation: TextEditorPresentation; width: number; saving?: boolean }) {
   const { theme } = useTheme()
   return <box flexDirection="column" gap={1}>
-    <text fg={theme.textMuted}>Rename {props.label}. Leave blank to clear:</text>
+    <text fg={theme.textMuted}>Name: (leave blank to clear)</text>
     <box border={["top", "bottom", "left", "right"]} borderStyle="rounded" borderColor={theme.primary} paddingLeft={1} paddingRight={1} onMouseDown={(event) => event.stopPropagation()}><ControlledTextField presentation={props.presentation} focused selectionForeground={theme.selectionForeground} selectionBackground={theme.selectionBackground} width={props.width} textColor={theme.text} /></box>
     <ModalFooter rows={[props.saving ? "Saving..." : AUTH_CONTROL_COPY.done]} align="left" />
   </box>
 }
 
-function ProfileInputView(props: { presentation: TextEditorPresentation; label: string; width: number; renaming?: boolean; error?: string; saving?: boolean }) {
+function ProfileInputView(props: { presentation: TextEditorPresentation; width: number; renaming?: boolean; error?: string; saving?: boolean }) {
   const { theme } = useTheme()
   return <box flexDirection="column" gap={1}>
-    <text fg={theme.textMuted}>{props.label}. Enter a display name:</text>
+    <text fg={theme.textMuted}>Name:</text>
     <box border={["top", "bottom", "left", "right"]} borderStyle="rounded" borderColor={theme.primary} paddingLeft={1} paddingRight={1} onMouseDown={(event) => event.stopPropagation()}><ControlledTextField presentation={props.presentation} focused selectionForeground={theme.selectionForeground} selectionBackground={theme.selectionBackground} width={props.width} textColor={theme.text} /></box>
     <Show when={props.error}>{(error) => <text fg={theme.error}>{error()}</text>}</Show>
     <ModalFooter rows={[props.saving ? "Saving..." : props.renaming ? AUTH_CONTROL_COPY.done : AUTH_CONTROL_COPY.save]} align="left" />
@@ -601,12 +590,12 @@ function viewTitle(view: AuthView): string {
     case "provider-models": return KERNEL_COMMAND_NAMES.available
     case "provider-settings": return `${AUTH} › ${view.option.label}`
     case "paid-use-question": return `${AUTH} › ${view.option.label} › Paid use`
-    case "api-key-input": return `${AUTH} › API key`
+    case "api-key-input": return `${AUTH} › ${view.label}`
     case "login-prompt":
     case "login-confirmation": return `${AUTH} › ${view.label}`
-    case "rename-input": return `${AUTH} › Rename account`
+    case "rename-input": return `${AUTH} › Rename ${view.label}`
     case "profile-create-input": return `${AUTH} › Create profile`
-    case "profile-rename-input": return `${AUTH} › Rename profile`
+    case "profile-rename-input": return `${AUTH} › Rename ${view.label}`
     case "profile-delete-confirmation": return `${AUTH} › Delete profile`
     case "device-code":
     case "browser-auth": return view.question ? LOGIN_QUESTION_COPY.title : `${AUTH} › ${view.label}`

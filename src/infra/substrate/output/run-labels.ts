@@ -10,7 +10,7 @@ export function interruptedLabel(by: PausedBy): string {
   switch (by) {
     case "person": return "Interrupted"
     case "agent": return "Interrupted by the parent"
-    case "runtime": return "Interrupted by the runtime"
+    case "runtime": return "Interrupted by Flywheel"
   }
 }
 

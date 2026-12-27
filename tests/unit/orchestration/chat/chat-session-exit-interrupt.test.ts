@@ -236,7 +236,7 @@ describe("a streaming chat turn", () => {
 
   const stops: { by: RuntimeInterruption; turnEnds: string[]; shown: string[] }[] = [
     { by: "exit", turnEnds: ["turn-end:exit"], shown: [] },
-    { by: "runtime", turnEnds: ["turn-end:runtime"], shown: ["Interrupted by the runtime"] },
+    { by: "runtime", turnEnds: ["turn-end:runtime"], shown: ["Interrupted by Flywheel"] },
   ]
   it.each(stops)("records a stop as $by and displays only $shown", async ({ by, turnEnds, shown }) => {
     const log: string[] = []

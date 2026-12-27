@@ -16,7 +16,7 @@ The `<id>` is a short name you choose. It must be lowercase, start with a letter
 The easiest way to add a server is from Flywheel itself. You do not edit a file.
 
 1. Start the server, for example `ollama serve`, or get the address and the API key of the endpoint.
-2. Open `/auth` and select **Add server** at the end of **Model Providers**. In the web client, select **Add server** in the Authentication sheet.
+2. Open `/auth` and select **Add server** at the end of **Add a provider**. In the web client, select **Add server** in the Authentication sheet.
 3. Flywheel looks for a server on the usual ports of this machine (11434 for Ollama, 1234 for LM Studio, 8080 for llama.cpp, and 8000 for vLLM) and fills in the first one that answers. You can type any other address, such as `192.168.1.20:11434` or `https://llm.corp.example/v1`.
 4. Press Enter. Flywheel asks the server for its model list. When the server asks for an API key, Flywheel asks you for it and tries again with the key. You can type `$` and the name of an environment variable instead, as "Store the API key" below describes.
 5. Flywheel finds out which API the server speaks. It sends an empty request to the Chat Completions route and, when that route does not exist, to the Responses route. An empty request names no model, so no model runs.
@@ -24,7 +24,7 @@ The easiest way to add a server is from Flywheel itself. You do not edit a file.
 
 Flywheel saves the entry and the key only after the server answers with its models. When the server does not answer or refuses the key, Flywheel saves nothing and tells you why. When Flywheel cannot store the key, it removes the new entry again.
 
-A server without a key becomes a `[local_providers.<id>]` table in `flywheel.toml`. A server with a key becomes a `[custom_providers.<id>]` table, and its key goes into the auth profile that you use, never into `flywheel.toml`. The table states `api = "responses"` only when the server speaks the Responses API and not Chat Completions. Flywheel does not look for the API again later.
+A server without a key becomes a `[local_providers.<id>]` table in `flywheel.toml`. A server with a key becomes a `[custom_providers.<id>]` table, and its key goes into the profile that you use, never into `flywheel.toml`. The table states `api = "responses"` only when the server speaks the Responses API and not Chat Completions. Flywheel does not look for the API again later.
 
 Flywheel adds `http://` when the address has no scheme. When the address has no path, Flywheel tries `<address>/v1` first and then the address itself. The id of a server without a key comes from a usual port (`ollama`, `lmstudio`, `llamacpp`, or `vllm`), else from the host name. The id of a server with a key comes from the host name first, so `https://llm.corp.example` gives `corp`, and then from a usual port. When neither gives a name, such as for an IP address on another port, the id is `local`, or `custom` for a server with a key. When that id is in use, Flywheel adds `-2`, `-3`, and so on. Flywheel refuses an address that an entry already uses, and names that entry.
 
@@ -35,7 +35,7 @@ Select the row of the server in `/auth` and press `d`. In the web client, use th
 - On a server with a key, this disconnects it: Flywheel removes the key and keeps the entry in `flywheel.toml`.
 - On a server without a key, this removes its entry from `flywheel.toml`. This also works for an entry that Flywheel could not load.
 
-All auth profiles share `flywheel.toml`. When another profile still holds the key of the server, Flywheel keeps the entry and names that profile. Disconnect the server there first.
+All profiles share `flywheel.toml`. When another profile still holds the key of the server, Flywheel keeps the entry and names that profile. Disconnect the server there first.
 
 ### Use the command line
 
@@ -74,7 +74,7 @@ display_name = "LM Studio"
 base_url = "http://localhost:1234/v1"
 ```
 
-In `/auth`, a local provider shows under **Model Providers** as `no key needed`. It has no login or logout, so `flywheel auth login --provider <id>` does not apply to it.
+In `/auth`, a local provider shows under **Your providers** as `No key needed`. It has no login or logout, so `flywheel auth login --provider <id>` does not apply to it.
 
 Ollama does not report the context window that it serves through its OpenAI-compatible API. Set `context_limit` to the context that your Ollama server serves (for example its `num_ctx` or `OLLAMA_CONTEXT_LENGTH`). Otherwise Flywheel uses its default of 128000 tokens, and a long session can overflow the context that Ollama really serves.
 
@@ -91,7 +91,7 @@ models = ["llama-3.3-70b-versatile", "qwen-2.5-coder-32b"]
 
 ### Store the API key
 
-Keys never go in `flywheel.toml`. When you add a server with **Add server**, Flywheel stores its key for you. For a table that you wrote yourself, open Flywheel, type `/auth`, and your provider appears under **Model Providers**. Select it, paste the key, and press Enter. The list shows it as `stored`. To remove the key, highlight the provider and press `d`.
+Keys never go in `flywheel.toml`. When you add a server with **Add server**, Flywheel stores its key for you. For a table that you wrote yourself, open Flywheel, type `/auth`, and your provider appears under **Your providers**. Select it, paste the key, and press Enter. The list shows it as `Connected`. To remove the key, highlight the provider and press `d`.
 
 Instead of the key, you can type `$` and the name of an environment variable, such as `$GROQ_API_KEY`. This works for every provider that takes an API key. Flywheel stores only the name. It reads the variable from its own environment, and else from your login shell, so export it in a startup file such as `~/.zshrc`. On Windows, Flywheel reads only its own environment. When the variable is not set, Flywheel refuses the login and says so. After you change the value, restart Flywheel, because it keeps the value that it read.
 
@@ -139,7 +139,7 @@ When an endpoint's model list fails, for example because the server is not runni
 
 If an entry has a valid schema shape but fails a semantic check, such as an invalid provider id, an id that is already used, or a non-HTTP URL, Flywheel logs a warning that names the entry and ignores only that entry. An unknown field or an invalid schema shape is a strict configuration error, so Flywheel rejects the whole file and starts with its fallback configuration.
 
-You can edit the config while Flywheel is running: the auth list picks up new, changed, and removed entries without a restart. If an entry is invalid, it appears in the list as `misconfigured`; selecting it shows exactly what is wrong so you can fix the TOML.
+You can edit the config while Flywheel is running: the auth list picks up new, changed, and removed entries without a restart. If an entry is invalid, it appears in the list as `Misconfigured`; selecting it shows exactly what is wrong so you can fix the TOML.
 
 ## Use the models
 
@@ -187,8 +187,8 @@ Of any other model, Flywheel knows only what your entry states:
 
 ## Troubleshooting
 
-- Provider shows `misconfigured` in `/auth`: select it to see the exact reason, then fix the entry in `flywheel.toml`. The row updates when you save the file.
+- Provider shows `Misconfigured` in `/auth`: select it to see the exact reason, then fix the entry in `flywheel.toml`. The row updates when you save the file.
 - Provider missing from `/auth`: the `[custom_providers.<id>]` or `[local_providers.<id>]` table is missing, or the whole config file failed to parse. Check the file for TOML syntax errors.
-- Model missing from the picker: confirm that the endpoint lists the model at `<base_url>/models`, or that the model id is listed in `models` exactly. For a custom provider, also confirm that `/auth` shows the provider as `stored`.
+- Model missing from the picker: confirm that the endpoint lists the model at `<base_url>/models`, or that the model id is listed in `models` exactly. For a custom provider, also confirm that `/auth` shows the provider as `Connected`.
 - A message fails with HTTP 404, or the error names the `api` field: the server may not have the route of the API that its entry states. When the server speaks only the other API, set `api` as the error says, and start a new session. A server can also answer 404 for a model that it does not have.
 - Requests fail against a local server: confirm the server is running and that `base_url` includes the `/v1` prefix your server expects.

@@ -108,6 +108,7 @@ export function createAuthStatusProjection(deps: AuthStatusProjectionDeps): Auth
         kind,
         source: provider.source,
         expired: provider.expired ?? false,
+        ...(provider.renewable ? { renewable: true as const } : {}),
         configured,
         ...(singletonEligibility === undefined || singletonCandidate === undefined ? {} : {
           catalog: singletonEligibility.catalog,
@@ -132,6 +133,7 @@ export function createAuthStatusProjection(deps: AuthStatusProjectionDeps): Auth
             ...(account.attention !== undefined ? { attention: account.attention }
               : candidateEligibility?.idleFreePlan !== undefined ? { attention: { kind: "free-plan" as const, message: freePlanAttention(displayName) } } : {}),
             expired: account.expired,
+            ...(account.renewable ? { renewable: true as const } : {}),
             source: account.source,
             configured: true,
             ...(candidateEligibility === undefined ? {} : {

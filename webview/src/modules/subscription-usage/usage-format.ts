@@ -1,7 +1,6 @@
+import { AUTH_READINGS } from "../../../../src/protocol/client/auth/auth-status-state.js"
 import type { RuntimeAuthView } from "../../../../src/protocol/auth/auth-status-protocol-types.js"
-import { paidModeAwaitsAnswer } from "../../../../src/protocol/auth/subscription-spend-consent-protocol-types.js"
-import { formatUsd, formatUsagePercent, isDetailWindow, prepaidBalances, sumUsageCoverage, sumUsageTokens, USAGE_CACHE_UNAVAILABLE_REASON, usageCountTotal, usageCoverageText, usageFraction, usageTokenBreakdown, usageResetText, usageWindowTone, type UsageAccountSource, type UsageCoverageCounts, type UsageHistorySource, type UsageSpendResult, type UsageTokens } from "../../../../src/protocol/modules/subscription-usage.js"
-
+import { capFor, capNote, consentStatus, formatUsageValue, formatUsagePercent, isDetailWindow, prepaidBalances, usageCountTotal, usageFraction, usageResetText, usageWindowTone, type UsageAccountSource, type UsageHistorySource } from "../../../../src/protocol/modules/subscription-usage.js"
 
 /** Usage, in words a sheet can show.
  *
@@ -17,7 +16,6 @@ import { formatUsd, formatUsagePercent, isDetailWindow, prepaidBalances, sumUsag
 
 /** The metric wire shape, named off the protocol result that carries it. */
 type UsageMetric = UsageHistorySource["latest"][number]
-type Value = NonNullable<UsageMetric["used"]>
 type Subscription = Extract<UsageAccountSource, { kind: "subscription" }>
 
 type UsageTone = "warn" | "error"
@@ -36,27 +34,11 @@ export interface UsageLine {
  *  reads as whatever single value arrived. Inventing the missing half of a pair
  *  would put a number in front of someone that no provider ever sent. */
 export function describeMetric(metric: UsageMetric): string {
-  if (metric.used !== undefined && metric.limit !== undefined) return `${metric.label} ${formatValue(metric.used)}/${formatValue(metric.limit)}`
+  if (metric.used !== undefined && metric.limit !== undefined) return `${metric.label} ${formatUsageValue(metric.used)}/${formatUsageValue(metric.limit)}`
   if (metric.usedFraction !== undefined) return `${metric.label} ${formatUsagePercent(metric.usedFraction)}`
-  if (metric.remaining !== undefined) return `${metric.label} ${formatValue(metric.remaining)} left`
-  if (metric.used !== undefined) return `${metric.label} ${formatValue(metric.used)} used`
+  if (metric.remaining !== undefined) return `${metric.label} ${formatUsageValue(metric.remaining)} left`
+  if (metric.used !== undefined) return `${metric.label} ${formatUsageValue(metric.used)} used`
   return metric.label
-}
-
-function formatValue(value: Value): string {
-  switch (value.kind) {
-    case "percentage":
-      return formatUsagePercent(value.value)
-    case "money":
-      return value.value.toLocaleString(undefined, { style: "currency", currency: value.currency })
-    case "count":
-      return `${value.value.toLocaleString()} ${value.unit}`
-  }
-}
-
-/** Flywheel's own cap on a pooled allowance metric, when the source carries one for it. */
-function capFor(source: UsageAccountSource, metric: UsageMetric): number | undefined {
-  return source.kind === "subscription" && source.allowanceCap?.metricKey === metric.metricKey ? source.allowanceCap.value : undefined
 }
 
 /** A metric's reading against its total: the provider's limit in the same
@@ -68,35 +50,6 @@ function metricReading(metric: UsageMetric, cap: number | undefined, fraction: n
     if (total !== undefined) return `${metric.used.value.toLocaleString()} of ${total.toLocaleString()}`
   }
   return describeMetric(metric).slice(metric.label.length).trim() || "No reading"
-}
-
-export function shortDate(value: number): string {
-  return new Date(value).toLocaleDateString(undefined, { month: "short", day: "numeric" })
-}
-
-function shortTime(value: number): string {
-  return new Date(value).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })
-}
-
-/** A window as a person says it: one day shows its hours, a longer span its dates. */
-function shortDateRange(startMs: number, endMs: number): string {
-  const start = new Date(startMs)
-  const end = new Date(endMs)
-  const sameDate = start.toDateString() === end.toDateString()
-  if (endMs - startMs < 86_400_000 || sameDate) return `${shortDate(startMs)} ${shortTime(startMs)} to ${sameDate ? shortTime(endMs) : `${shortDate(endMs)} ${shortTime(endMs)}`}`
-  const sameMonth = start.getFullYear() === end.getFullYear() && start.getMonth() === end.getMonth()
-  return `${shortDate(startMs)} to ${sameMonth ? end.getDate() : shortDate(endMs)}`
-}
-
-/** Whether paid use is allowed, declined, or waiting for review on an account. */
-export function consentStatus(auth: RuntimeAuthView | undefined, providerId: string, sourceId: string): string | undefined {
-  const consent = auth?.subscriptionSpendConsent
-  if (consent?.kind !== "available") return undefined
-  const modes = consent.accounts.find((account) => account.providerId === providerId && account.accountCorrelationId === sourceId)?.modes
-  if (modes?.some(paidModeAwaitsAnswer)) return "Review required"
-  if (modes?.some((mode) => mode.decision === "accepted")) return "Paid use allowed"
-  if (modes?.some((mode) => mode.decision === "declined")) return "Paid use declined"
-  return undefined
 }
 
 function observedMetrics(source: UsageAccountSource): readonly UsageMetric[] {
@@ -127,7 +80,7 @@ function stateStatus(observation: Subscription["observation"]): AccountStatus {
     case "pending": return { text: "Reading…" }
     case "unsupported": return { text: "Not reported" }
     case "identity-unavailable": return { text: "Account unknown" }
-    case "expired-auth": return { text: "Signed out", tone: "warn" }
+    case "expired-auth": return { text: AUTH_READINGS.expired.text, tone: "warn" }
     case "stale": return { text: "Stale reading", tone: "warn" }
     case "failure": return { text: "Reading failed", tone: "error" }
     default: return { text: "No reading" }
@@ -161,11 +114,12 @@ export function accountStatus(source: UsageAccountSource): AccountStatus {
 
 /** What sits under an account's name: its plan, who it is signed in as, and
  *  whether paid use is allowed. Never an internal account id. */
-export function accountSubtitle(source: UsageAccountSource, auth: RuntimeAuthView | undefined): string | undefined {
-  if (source.kind === "metered") return source.spendMode === "direct_api" ? "Direct API" : "Aggregator"
+export function accountSubtitle(source: UsageAccountSource, auth: RuntimeAuthView | undefined, showLogin = true): string | undefined {
+  const login = showLogin ? source.identity : undefined
+  if (source.kind === "metered") return joined([source.spendMode === "direct_api" ? "Direct API" : "Aggregator", login])
   const observation = source.observation
   const plan = "plan" in observation ? [observation.plan, observation.tier].filter(Boolean).join(" ") : ""
-  return joined([plan, source.identity, consentStatus(auth, source.providerId, source.sourceId)]) || undefined
+  return joined([plan, login, consentStatus(auth, source.providerId, source.sourceId)]) || undefined
 }
 
 /** The provider's own words for a reading that is stale or failed, shown
@@ -201,8 +155,7 @@ type ProviderStatus = UsageHistorySource["providerStatus"]
 
 function barFor(metric: UsageMetric, cap: number | undefined, now: number, status: ProviderStatus): MetricBar {
   const fraction = usageFraction(metric, cap)
-  const capNote = cap !== undefined && usageCountTotal(metric, undefined) === undefined && metric.used?.kind === "count" ? "Flywheel cap" : undefined
-  const note = joined([usageResetText(metric, now), capNote])
+  const note = joined([usageResetText(metric, now), capNote(metric, cap)])
   const tone = usageWindowTone(metric, fraction, status)
   return {
     metricKey: metric.metricKey,
@@ -220,107 +173,4 @@ export function metricBars(source: UsageAccountSource, now: number, showDetail: 
   return observedMetrics(source)
     .filter((metric) => showDetail || !isDetailWindow(metric))
     .map((metric) => barFor(metric, capFor(source, metric), now, status))
-}
-
-/** What Flywheel tracked for this account this local calendar month and in each current provider window. */
-export function activityLines(source: UsageAccountSource): readonly UsageLine[] {
-  const activity = source.activity
-  if (activity.state === "ledger-unavailable") return [{ label: "This month" }, { label: "Usage ledger unavailable", tone: "warn" }, ...currentWindowLines(source)]
-  const tokens = activity.tokens
-  return [
-    { label: "This month", value: shortDateRange(activity.startMs, activity.endMs) },
-    ...(activity.partial ? [{ label: `Tracked from ${shortDate(activity.trackingStartMs)} · partial month`, tone: "warn" as const }] : []),
-    { label: "Estimated billed", value: formatUsd(activity.estimatedBilledUsd) },
-    coverageLine("Included value", formatUsd(activity.includedValueUsd), activity),
-    { label: "Tokens", value: tokens.total.toLocaleString(), detail: `cache read ${activity.cacheComplete ? tokens.cacheRead.toLocaleString() : "unavailable"} · cache write ${tokens.cacheWrite.toLocaleString()} · reasoning ${tokens.reasoning.toLocaleString()}` },
-    ...(activity.incomplete ? [{ label: "Some ended requests are not counted yet", tone: "warn" as const }] : []),
-    ...(activity.priceUnavailable ? [{ label: "Some model prices are unavailable", tone: "warn" as const }] : []),
-    ...currentWindowLines(source),
-  ]
-}
-
-function currentWindowLines(source: UsageAccountSource): readonly UsageLine[] {
-  if (source.kind !== "subscription") return []
-  const heading = { label: "Current usage windows" }
-  const accounting = source.quotaAccounting
-  if (accounting.state === "window-unavailable") return [heading, { label: "Window usage unavailable" }]
-  if (accounting.state === "ledger-unavailable") return [heading, { label: "Usage ledger unavailable", tone: "warn" }]
-  return [heading, ...accounting.windows.flatMap((window): UsageLine[] => {
-    const label = observedMetrics(source).find((metric) => metric.metricKey === window.metricKey)?.label ?? window.metricKey
-    if (window.state === "window-unavailable") return [{ label, value: "Window unavailable" }]
-    return [
-      { label, value: shortDateRange(window.startMs, window.endMs) },
-      ...(window.partial ? [{ label: `Tracked from ${shortDate(window.trackingStartMs)} · partial window`, tone: "warn" as const }] : []),
-      coverageLine(`${label} included`, formatUsd(window.includedValueUsd), window),
-      { label: `${label} tokens`, value: window.tokens.total.toLocaleString() },
-      ...(window.priceUnavailable ? [{ label: "Some model prices are unavailable", tone: "warn" as const }] : []),
-    ]
-  })]
-}
-
-export interface SpendGroup {
-  readonly title: string
-  /** The group's one-line reading under its title. */
-  readonly summary?: string
-  readonly tone?: UsageTone
-  readonly lines: readonly UsageLine[]
-}
-
-/** A reading whose detail states the coverage of its requests. A request that reported no usage is counted, not a
- *  warning: it is a known gap the ledger already holds. */
-function coverageLine(label: string, value: string, coverage: UsageCoverageCounts): UsageLine {
-  return { label, value, detail: usageCoverageText(coverage) }
-}
-
-/** The cache hit rate of reported input, or why it is unknown. */
-function cacheHitRate(tokens: UsageTokens, coverage: UsageCoverageCounts): string {
-  if (!coverage.cacheComplete) return "unavailable"
-  const rate = usageTokenBreakdown(tokens).cacheHitRate
-  return rate === null ? "No usage yet" : `${(rate * 100).toFixed(1)}%`
-}
-
-export function tokenLines(tokens: UsageTokens, coverage: UsageCoverageCounts): readonly UsageLine[] {
-  const counts = usageTokenBreakdown(tokens)
-  const cached = (value: number) => coverage.cacheComplete ? value.toLocaleString() : "Unavailable"
-  return [
-    coverage.cacheComplete
-      ? { label: "Reported cache hit rate", value: cacheHitRate(tokens, coverage) }
-      : { label: "Reported cache hit rate", value: "Unavailable", detail: USAGE_CACHE_UNAVAILABLE_REASON },
-    { label: "Input tokens", value: counts.input.toLocaleString() },
-    { label: "Cached input", value: cached(counts.cached) },
-    { label: "Uncached input", value: cached(counts.uncached) },
-    { label: "Cache writes", value: cached(counts.cacheWrite) },
-    { label: "Output tokens", value: counts.output.toLocaleString() },
-    coverageLine("Requests", (coverage.attempts + coverage.unmeasuredAttempts).toLocaleString(), coverage),
-  ]
-}
-
-export function spendGroups(spend: UsageSpendResult): readonly SpendGroup[] {
-  const total: SpendGroup = {
-    title: "Totals",
-    lines: [
-      { label: "Estimated billed spend", value: formatUsd(spend.estimatedBilledUsd) },
-      { label: "Subscription-equivalent value", value: formatUsd(spend.includedValueUsd) },
-      ...tokenLines(sumUsageTokens(spend.sources.map((source) => source.tokens)), sumUsageCoverage(spend.sources)),
-      { label: `Tracking since ${shortDate(spend.trackingStartMs)}${spend.partial ? " · partial range" : ""}`, ...(spend.incomplete ? { detail: "Some ended requests are not counted yet", tone: "warn" as const } : {}) },
-    ],
-  }
-  const sources = spend.sources.map((source): SpendGroup => ({
-    title: `${source.label}${source.active ? "" : " · inactive"}`,
-    summary: `${formatUsd(source.estimatedBilledUsd)} billed · ${formatUsd(source.includedValueUsd)} subscription-equivalent value · ${source.tokens.total.toLocaleString()} tokens`,
-    ...(source.priceUnavailable ? { tone: "warn" as const } : {}),
-    lines: [...tokenLines(source.tokens, source), ...source.models.map((model): UsageLine => {
-      const counts = usageTokenBreakdown(model.tokens)
-      const cache = model.cacheComplete
-        ? `${cacheHitRate(model.tokens, model)} reported cache hit · ${counts.input.toLocaleString()} input (${counts.cached.toLocaleString()} cached, ${counts.uncached.toLocaleString()} uncached, ${counts.cacheWrite.toLocaleString()} writes)`
-        : `cache detail ${USAGE_CACHE_UNAVAILABLE_REASON} · ${counts.input.toLocaleString()} input`
-      return {
-        label: model.model,
-        value: `${model.tokens.total.toLocaleString()} tokens`,
-        detail: `${usageCoverageText(model)} · ${formatUsd(model.estimatedBilledUsd)} billed · ${formatUsd(model.includedValueUsd)} subscription-equivalent value · ${cache} · ${counts.output.toLocaleString()} output${model.priceUnavailable ? " · price unavailable" : ""}`,
-        ...(model.priceUnavailable ? { tone: "warn" as const } : {}),
-      }
-    })],
-  }))
-  return [total, ...sources]
 }

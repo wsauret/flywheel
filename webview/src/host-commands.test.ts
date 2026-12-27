@@ -43,7 +43,7 @@ test("a host of contract 1, such as an open window of editor extension 0.0.2, is
   const handle = headlessClient.mountForTest({ socket, capabilities: {}, hostContract: 1 }, root)
   try {
     await Promise.resolve()
-    assert.equal(root.textContent, "This Flywheel host is older than the client the runtime serves. Update it to continue.")
+    assert.equal(root.textContent, "This host is older than the client Flywheel serves. Update the host to continue.")
   } finally {
     handle.dispose()
   }

@@ -466,7 +466,7 @@ describe("chat interrupt and resume", () => {
       expect(recovered.lifecycleState).toBe("inactive")
       const rows = await systemRows(client, chat)
       expect(rows).toContain("Interrupted")
-      expect(rows).not.toContain("Interrupted by the runtime")
+      expect(rows).not.toContain("Interrupted by Flywheel")
       expect(rows).not.toContain("Interrupted by an unexpected exit")
 
       expect(await client.dispatch({ type: "chat.resume", sessionId: chat })).toMatchObject({ ok: true })
@@ -515,7 +515,7 @@ describe("chat interrupt and resume", () => {
       const recovered = await until("repeat crash awaits Resume", () => sessionRow(client, chat), (row) => row.lifecycleState === "inactive" && row.admittedActions.includes("chat.resume"))
       expect(recovered.admittedActions).not.toContain("chat.interrupt")
       const rows = await until("three exits in the transcript", () => systemRows(client, chat), (candidate) => candidate.filter((row) => row === "Interrupted by an unexpected exit").length === 3)
-      expect(rows).not.toContain("Interrupted by the runtime")
+      expect(rows).not.toContain("Interrupted by Flywheel")
       expect(await successorWork()).toBe(0)
       expect(provider.chatRequests()).toBe(4)
 

@@ -110,7 +110,7 @@ describe("modal authored copy budgets", () => {
   it("names the back arrow with one glyph in every control row", () => {
     const asciiBack = [...standardControls, ...modelHelpRows].filter(([, text]) => text.includes("<- back"))
     expect(asciiBack).toEqual([])
-    expect(modelHelpRows.some(([, text]) => text.includes("← back"))).toBe(true)
+    expect(modelHelpRows.some(([, text]) => text.includes("bksp back"))).toBe(true)
   })
 
   it("keeps two footer rows and offers range controls only for Spend and History", () => {

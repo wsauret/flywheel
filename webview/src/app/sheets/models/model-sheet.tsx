@@ -2,7 +2,8 @@ import { createEffect, createMemo, createResource, createSignal, on, onCleanup, 
 import { CHAT_SLOT } from "../../../client/session/residents/active-model.js"
 import { isProfileModelRole } from "../../../../../src/protocol/auth/brief-role-id.js"
 import { KERNEL_COMMAND_NAMES } from "../../../../../src/protocol/commands/command-names.js"
-import { sessionNoun, summaryOf } from "../../../client/session/view-state.js"
+import { modelScopeNote } from "../../../../../src/protocol/client/format.js"
+import { summaryOf } from "../../../client/session/view-state.js"
 
 import type { EffortOptionRow, ModelAssignmentRow, ModelOptionRow, RuntimeSaveModelEffortMutation } from "../../../../../src/protocol/auth/model-assignment-protocol-types.js"
 import { actionKey } from "../../../client/action-key.js"
@@ -37,10 +38,7 @@ export function ModelSheet() {
   // The seat the panel's rows read: the running agent's during a workflow,
   // otherwise the chat's, so the sheet edits what the composer's pill names.
   const slot = () => client.state().panelSettings?.seatSlot ?? CHAT_SLOT
-  // A child names its seat as an agent's whichever slot serves it: a general
-  // subagent, or a persona child after a session Chat edit, serves from chat.
   const inView = () => summaryOf(client.state(), client.state().sessionId)
-  const agentSession = () => inView()?.kind === "subagent" || inView()?.kind === "workflow-agent"
   /** The heading names the transcript the sheet edits, so a person sees which agent they steer. */
   const heading = () => {
     const title = inView()?.title
@@ -50,10 +48,9 @@ export function ModelSheet() {
   const effortStops = () => (client.state().panelSettings?.seatEfforts ?? []).flatMap((entry) => (entry.selectable && entry.effort !== null ? [{ value: entry.effort, label: entry.label, current: entry.current }] : []))
   const fast = () => client.state().panelSettings?.seatSpeed === "fast"
   const { profile, revision } = createModelCatalog(scope)
-  const destination = () => {
-    const profileOwned = isProfileModelRole(slot().roleId) && inView()?.kind !== "workflow-agent"
-    const label = profileOwned ? "Auth profile" : scope().kind === "session" ? `This ${sessionNoun(inView()?.kind)}` : "New sessions"
-    return `${label} · ${profile()?.displayName ?? "Reading profile…"}`
+  const scopeNote = () => {
+    if (isProfileModelRole(slot().roleId) && inView()?.kind !== "workflow-agent") return modelScopeNote("profile", profile())
+    return scope().kind === "defaults" ? modelScopeNote("defaults", profile()) : undefined
   }
   const owner = createMemo(() => ({ scope: scope(), slot: slot(), profileId: profile()?.id }), undefined, {
     equals: (left, right) => left?.profileId === right.profileId && left?.slot.roleId === right.slot.roleId && left?.scope.kind === right.scope.kind &&
@@ -148,29 +145,30 @@ export function ModelSheet() {
     >
       <Show when={(owner().profileId !== undefined && !seat.loading) || visible() !== undefined} fallback={<SheetLoading />}>
         <Show when={seat.error === undefined || visible() !== undefined} fallback={<SheetEmpty>Could not read the model: {describeFailure(seat.error)}</SheetEmpty>}>
+          <Show when={scopeNote()}>{note => <div class="sheet-section">{note()}</div>}</Show>
           <Show
             when={pending()}
             fallback={
               <Show when={visible()?.assignment !== undefined} fallback={<SheetEmpty>No model is set. Connect a provider first.</SheetEmpty>}>
-                <div class="sheet-section">{destination()} · currently {visible()!.assignment!.model}</div>
                 <Show when={effortStops().length > 1}>
-                  <SettingRow label="Effort" detail={agentSession() ? "How hard this agent's model tries" : "How hard this session's model tries"}>
+                  <SettingRow label="Effort">
                     <SheetSegment label="Effort" value={effortStops().find((entry) => entry.current)?.value ?? ""} options={effortStops()}
                       working={client.actions.working(seatKey())}
                       writing={(effort) => client.actions.working(settingKeys({ kind: "set-effort", effort }, client.state().panelSettings).write)}
                       onChange={(effort) => changeSeat({ kind: "set-effort", effort })} />
                   </SettingRow>
                 </Show>
-                <FastRow option={modelInForce()} on={fast()} working={client.actions.working(seatKey())} onChange={(next) => changeSeat({ kind: "set-fast", on: next })} />
+                <Show when={fast() || visible()?.options.some(option => option.fast !== undefined)}>
+                  <FastRow option={modelInForce()} on={fast()} working={client.actions.working(seatKey())} onChange={(next) => changeSeat({ kind: "set-fast", on: next })} />
+                </Show>
                 <Show when={visible()?.assignment?.savedModel}>{(saved) => <div class="sheet-section">Saved: {saved()}</div>}</Show>
                 <ModelOptionList options={visible()?.options ?? []} fast={fast()} working={(option) => client.actions.working(modelKey(option))} onChoose={choose} />
               </Show>
             }
           >
-            {(chosen) => (<>
-              <div class="sheet-section">{destination()}</div>
+            {(chosen) => (
               <EffortOptionList option={chosen().option} efforts={chosen().efforts} fast={fast()} working={(effort) => client.actions.working(effortKey(chosen().option, effort.effort))} onChoose={(effort, speed) => { void save(chosen().option, effort.effort, speed) }} />
-            </>)}
+            )}
           </Show>
         </Show>
       </Show>

@@ -209,7 +209,7 @@ describe("auth cli", () => {
         expect(errorLines.at(-1)).toBe("[local_providers.ollama] needs no key, so flywheel auth login does not apply to it.")
         mockGetAuthStatus.mockReturnValueOnce([status("ollama", "keyless")])
         await runAuth(["status"], { ...DIRECTORIES, accountHome, userDataRoot }, dependencies)
-        expect(lines).toContain("ollama: no key needed")
+        expect(lines).toContain("ollama: No key needed")
       } finally {
         installCustomProviders([])
         rmSync(accountHome, { recursive: true, force: true })
@@ -449,7 +449,7 @@ describe("auth cli", () => {
         if (previous === undefined) delete process.env.FLYWHEEL_AUTH_PROFILE
         else process.env.FLYWHEEL_AUTH_PROFILE = previous
       }
-      expect(errorLines).toEqual(['FLYWHEEL_AUTH_PROFILE names the auth profile "Defualt", which does not exist. Available profiles: Default.'])
+      expect(errorLines).toEqual(['FLYWHEEL_AUTH_PROFILE names the profile "Defualt", which does not exist. Available profiles: Default.'])
       expect(lines).toEqual([])
     })
 
@@ -468,7 +468,7 @@ describe("auth cli", () => {
       expect(lines).toEqual([
         "Profile: Default (default)",
         'Warning: Credential provider "removed_provider" is not installed. Remove its entry from auth.json.',
-        "Anthropic API Key: not configured",
+        "Anthropic API Key: Not connected",
         "Available profiles: Default",
       ])
     })
@@ -479,16 +479,16 @@ describe("auth cli", () => {
         status("openai_api", "unconfigured"),
         status("google_api", "invalid"),
         { ...status("openrouter", "stored_key"), keyHint: "$CORP_KEY" },
-        status("chatgpt", "oauth"),
+        { ...status("chatgpt", "oauth"), expired: true, accounts: [{ instanceId: "one", identity: "me", source: "oauth", expired: true, renewable: true }] },
         { ...status("github_copilot", "oauth"), expired: true },
       ])
       await auth(["status"])
-      expect(lines).toContain("Anthropic API Key: stored")
-      expect(lines).toContain("OpenAI API Key: not configured")
-      expect(lines).toContain("Google API Key: invalid credential")
-      expect(lines).toContain("OpenRouter API Key: stored ($CORP_KEY)")
-      expect(lines).toContain("ChatGPT Subscription: active")
-      expect(lines).toContain("Copilot Subscription: expired")
+      expect(lines).toContain("Anthropic API Key: Connected")
+      expect(lines).toContain("OpenAI API Key: Not connected")
+      expect(lines).toContain("Google API Key: Needs attention")
+      expect(lines).toContain("OpenRouter API Key: Connected ($CORP_KEY)")
+      expect(lines).toContain("ChatGPT Subscription: Connected")
+      expect(lines).toContain("Copilot Subscription: Expired")
     })
   })
 

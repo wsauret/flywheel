@@ -5,19 +5,18 @@ import { OpaqueBox } from "@tui/components/layout/opaque-box"
 import { useTheme } from "@tui/context/theme"
 import type { TuiTheme } from "@tui/context/theme/tui-theme"
 import { useModalDimensions } from "@tui/components/modal/use-modal-dimensions"
-import { BOLD } from "@tui/terminal/text-attributes"
 import { createEffect, createMemo, createSignal, For, Show } from "solid-js"
 import { useKeyedListScroll } from "../../components/modal/scroll/use-keyed-list-scroll.js"
-import { displayWidth, truncateToWidth } from "@tui/terminal/text"
+import { displayWidth } from "@tui/terminal/text"
 import { KERNEL_COMMAND_NAMES } from "../../../protocol/commands/command-names.js"
 import { isSelectableItem } from "./model-modal-helpers.js"
 import { contextLine, descriptionLine, modalHelpRows, modalTitle } from "./model-modal-chrome.js"
 import { assignmentLabelRoom, fastLineHeight, fastLineText, markerKeyText, modelAssignmentText, modelLabelColumn, modelText, providerChainText, type ModelLabelColumn } from "./model-modal-text.js"
 import type { ModelAssignmentItem, ModelModalState } from "./model-modal-types.js"
 import { modalDisclosureMarker } from "../../components/modal/modal-disclosure.js"
-import { scopeChromeColor } from "./model-modal-scope.js"
+import { modelProfileMark } from "../../../protocol/client/format.js"
 import { ModalFooter } from "../../components/modal/modal-footer.js"
-import { MODAL_FRAME_HORIZONTAL_INSET } from "../../components/modal/modal-frame.js"
+import { MODAL_FRAME_CLOSE_WIDTH, MODAL_FRAME_HORIZONTAL_INSET } from "../../components/modal/modal-frame.js"
 import { MODAL_FRAME_WIDTHS } from "../../components/modal/modal-copy.js"
 import { costBarText, fastSwitchOn, modelModalContentWidth, priceHeaderText, priceValueText, shownPrice } from "./model-modal-cost.js"
 import { wrapHintRows } from "../../terminal/hint-lines.js"
@@ -44,18 +43,24 @@ export function ModelModal(props: ModelModalProps) {
   const [scrollboxRef, setScrollboxRef] = createSignal<ScrollBoxRenderable>()
   const [viewportHeight, setViewportHeight] = createSignal(0)
   const { modalWidth, listMaxHeight, termHeight } = useModalDimensions(MODAL_FRAME_WIDTHS.model, { reservedRows: 17 })
-  const title = createMemo(() => modalTitle(props.state))
+  const title = createMemo(() => {
+    const profile = props.state.view.kind === "assignments" && modelProfileMark(props.state.auth?.profile)
+    const chunks = [stBold(stFg(theme.primary)(modalTitle(props.state)))]
+    if (profile) chunks.push(stFg(theme.textMuted)(`  ${profile}`))
+    return new StyledText(chunks)
+  })
   const context = createMemo(() => contextLine(props.state))
   const contextGap = createMemo(() => props.state.view.kind === "assignments")
   const description = createMemo(() => descriptionLine(props.state))
-  const chromeColor = createMemo(() => scopeChromeColor(props.state.profileOwned ? "defaults" : props.state.scope, theme))
   const view = createMemo(() => props.state.view)
   const assignments = createMemo(() => props.state.assignmentItems)
   const options = createMemo(() => props.state.modelOptions)
   const auth = createMemo(() => props.state.auth)
   // One subscription for every row: a row reads a boolean, not the whole state.
   const workflowScope = createMemo(() => props.state.scope === "workflow")
-  const contentWidth = createMemo(() => modelModalContentWidth(modalWidth()))
+  // Assignment rows can use the full area inside the frame except the viewport gap and scroll bar.
+  const footerWidth = createMemo(() => modalWidth() - MODAL_FRAME_HORIZONTAL_INSET)
+  const contentWidth = createMemo(() => view().kind === "assignments" ? footerWidth() - 3 : modelModalContentWidth(modalWidth()))
   const rows = createMemo(() => {
     const current = view()
     if (current.kind === "assignments") return assignmentRows(assignments(), contentWidth(), workflowScope(), auth())
@@ -65,8 +70,8 @@ export function ModelModal(props: ModelModalProps) {
   const rowCount = createMemo(() => rows().length)
   const cursorDisplayIndex = createMemo(() => selectedDisplayIndex(rows(), props.state))
   const scrollAnchorIndex = createMemo(() => selectedScrollAnchorIndex(rows(), props.state))
-  const footerWidth = createMemo(() => modalWidth() - MODAL_FRAME_HORIZONTAL_INSET)
-  const markerKey = createMemo(() => markerKeyText(theme, options().some((option) => option.fast !== undefined)))
+  const offersFast = createMemo(() => options().some(option => option.fast !== undefined))
+  const markerKey = createMemo(() => markerKeyText(theme, offersFast()))
   const markerKeyFits = createMemo(() => footerWidth() >= displayWidth(SEARCH_LABEL + SEARCH_PLACEHOLDER) + styledWidth(markerKey()))
   const selectedModel = createMemo(() => props.state.view.kind === "models" ? props.state.modelOptions[props.state.cursor] : undefined)
   const selectedPrice = createMemo(() => { const option = selectedModel(); return option && shownPrice(option, props.state.pendingSpeed) })
@@ -74,19 +79,23 @@ export function ModelModal(props: ModelModalProps) {
   const fastHover = useHoverHighlight()
   // One subscription for every row, as for the scope: a change of the highlighted model redraws no mark.
   const pendingSpeed = createMemo(() => props.state.pendingSpeed)
-  // The Fast line and its key come and go with the highlighted model, so the tallest of them keeps its rows (PI-INTERACTION-062).
+  // Reserve the tallest offer across the list so moving the cursor never shifts the rows (PI-INTERACTION-062).
   // On a short terminal the line ends early after the state, because the prices above it already follow the speed.
-  const fastHeight = createMemo(() => Math.min(Math.max(1, termHeight() - ROWS_WITHOUT_FAST), Math.max(0, ...options().map((option) => fastLineHeight(option, contentWidth())))))
+  const fastHeight = createMemo(() => {
+    if (!offersFast() && !options().some(option => (pendingSpeed() ?? option.speed) === "fast")) return 0
+    const tallest = Math.max(...options().map(option => fastLineHeight(option, contentWidth())))
+    return Math.min(Math.max(1, termHeight() - ROWS_WITHOUT_FAST), tallest)
+  })
   const help = createMemo(() => modalHelpRows(props.state, modalWidth()))
-  const helpHeight = createMemo(() => wrapHintRows(modalHelpRows(props.state, modalWidth(), fastHeight() > 0), footerWidth()).length)
+  const helpHeight = createMemo(() => wrapHintRows(modalHelpRows(props.state, modalWidth(), offersFast()), footerWidth()).length)
   const showCost = createMemo(() => props.state.view.kind === "models" && !(props.state.loading && props.state.modelOptions.length === 0))
 
   useKeyedListScroll({ scrollbox: scrollboxRef, keys: rowKeys, cursor: cursorDisplayIndex, anchor: scrollAnchorIndex, height: viewportHeight })
 
   return (
-    <OpaqueBox flexDirection="column" maxHeight={termHeight()} borderColor={chromeColor()} border={["top", "bottom", "left", "right"]} borderStyle="rounded" paddingLeft={2} paddingRight={2} paddingTop={1} paddingBottom={1} width={modalWidth()}>
+    <OpaqueBox flexDirection="column" maxHeight={termHeight()} borderColor={theme.primary} border={["top", "bottom", "left", "right"]} borderStyle="rounded" paddingLeft={2} paddingRight={2} paddingTop={1} paddingBottom={1} width={modalWidth()}>
       <box flexDirection="row" flexShrink={0} justifyContent="space-between">
-        <text fg={chromeColor()} attributes={BOLD}>{title()}</text>
+        <text ref={(el: TextRenderable) => { createEffect(() => { el.content = title() }) }} maxWidth={footerWidth() - MODAL_FRAME_CLOSE_WIDTH} wrapMode="word" />
         <box selectable={false} onMouseDown={() => props.onClose()}><text selectable={false} fg={theme.textMuted}>x</text></box>
       </box>
       <Show when={context() || props.state.loading}>
@@ -107,7 +116,7 @@ export function ModelModal(props: ModelModalProps) {
           <box flexDirection="row" flexWrap="wrap">
             <For each={props.state.scopeChoices}>{(choice) =>
               <box selectable={false} onMouseDown={choice.select} backgroundColor={choice.selected ? theme.backgroundElement : undefined}>
-                <text selectable={false} fg={choice.selected ? chromeColor() : theme.textMuted}>{` ${choice.label} `}</text>
+                <text selectable={false} fg={choice.selected ? theme.primary : theme.textMuted}>{` ${choice.label} `}</text>
               </box>
             }</For>
           </box>
@@ -135,10 +144,10 @@ export function ModelModal(props: ModelModalProps) {
               const current = row()
               return current.kind === "model" && current.option.model !== null ? props.state.pendingEfforts.get(current.option.model) : undefined
             })
-            const rowWidth = createMemo(() => rowContentWidth(rowPaddingLeft(row()), contentWidth()))
+            const rowWidth = createMemo(() => row().kind === "assignment" ? rowContentWidth(rowPaddingLeft(row()), contentWidth()) : contentWidth())
             const rowContent = createMemo(() => rowText(row(), isSelected(), theme, rowWidth(), auth(), pendingEffort(), workflowScope(), pendingSpeed()))
             return (
-              <box selectable={false} backgroundColor={isSelected() ? theme.backgroundElement : undefined} paddingLeft={rowPaddingLeft(row())} paddingRight={1} onMouseDown={() => selectRow(row(), index(), props.onSelect)}>
+              <box selectable={false} backgroundColor={isSelected() ? theme.backgroundElement : undefined} paddingLeft={rowPaddingLeft(row())} paddingRight={row().kind === "assignment" ? 0 : 1} onMouseDown={() => selectRow(row(), index(), props.onSelect)}>
                 <text selectable={false} ref={(el: TextRenderable) => { createEffect(() => { el.content = rowContent() }) }} overflow="hidden" wrapMode="none" />
               </box>
             )
@@ -191,22 +200,21 @@ function rowKey(row: ModalRow, index: number): string {
 }
 
 function assignmentRows(items: readonly ModelAssignmentItem[], contentWidth: number, workflow: boolean, auth: ModelModalState["auth"]): ModalRow[] {
-  const rowIndent = (item: ModelAssignmentItem): number => item.depth * 2
   const assignments = items.flatMap((item) => item.kind === "assignment" ? [item] : [])
   // One label column for the whole list, so every model starts in the same
   // column: the widest label sets it, and the row with the least room for a
   // label narrows it. At the least width, a longer pair takes the cells of its
   // own label only.
-  const widestLabel = Math.max(ASSIGNMENT_LABEL_CELLS.standard, ...assignments.map((item) => rowIndent(item) + displayWidth(item.row.label)))
+  const widestLabel = Math.max(ASSIGNMENT_LABEL_CELLS.standard, ...assignments.map((item) => itemPaddingLeft(item) + displayWidth(item.row.label)))
   const leastRoom = Math.min(...assignments.map((item) => {
-    const { row, trailer } = statedAssignment(item, workflow)
-    return rowIndent(item) + assignmentLabelRoom(row, rowContentWidth(itemPaddingLeft(item), contentWidth) - displayWidth(trailer), auth)
+    const indent = itemPaddingLeft(item)
+    return indent + assignmentLabelRoom(item.row, rowContentWidth(indent, contentWidth) - displayWidth(disclosureTrailer(item)), auth, workflow)
   }))
   const labelWidth = Math.max(ASSIGNMENT_LABEL_CELLS.least, Math.min(widestLabel, leastRoom))
   return items.map((item) => ({
     kind: "assignment",
     item,
-    labelWidth: item.kind === "assignment" ? labelWidth - rowIndent(item) : labelWidth,
+    labelWidth: item.kind === "assignment" ? labelWidth - itemPaddingLeft(item) : labelWidth,
   }))
 }
 
@@ -249,11 +257,11 @@ function rowPaddingLeft(row: ModalRow): number {
 }
 
 function itemPaddingLeft(item: ModelAssignmentItem): number {
-  return item.kind === "spacer" ? 0 : 2 + item.depth * 2
+  return item.depth * 2
 }
 
 function rowContentWidth(paddingLeft: number, contentWidth: number): number {
-  return Math.max(24, contentWidth + 2 - paddingLeft)
+  return Math.max(24, contentWidth - paddingLeft)
 }
 
 function selectRow(row: ModalRow, displayIndex: number, onSelect: (flatIndex: number) => void): void {
@@ -286,28 +294,22 @@ function tierText(tier: ModelOptionTier, theme: TuiTheme): StyledText {
   ])
 }
 
-/** The pair that an assignment row states and the text after it. A row of a
- *  workflow run's settings marks only the person's overrides. */
-function statedAssignment(item: Extract<ModelAssignmentItem, { kind: "assignment" }>, workflow: boolean) {
-  if (workflow) return { row: { ...item.row, matchesInheritedPair: false }, trailer: item.row.modelSource === "explicit" ? " · set by you" : "" }
-  return { row: item.row, trailer: item.disclosure === undefined ? "" : ` ${modalDisclosureMarker(item.disclosure)}` }
+function disclosureTrailer(item: ModelAssignmentItem): string {
+  return item.disclosure === undefined ? "" : ` ${modalDisclosureMarker(item.disclosure)}`
 }
 
 function assignmentText(item: ModelAssignmentItem, selected: boolean, theme: TuiTheme, labelWidth: number, width: number, auth: ModelModalState["auth"], workflow: boolean): StyledText {
   if (item.kind === "available") {
     const label = `${selected ? ">" : " "} ${KERNEL_COMMAND_NAMES.available} ›`
-    return new StyledText([
-      stBold(stFg(theme.primary)(label)),
-      stFg(theme.textMuted)(truncateToWidth(`  ${item.target}`, width - displayWidth(label))),
-    ])
+    return new StyledText([stBold(stFg(theme.primary)(label))])
   }
   if (item.kind === "spacer") return new StyledText([stFg(theme.textSubtle)(" ")])
   if (item.kind === "heading") return new StyledText([stBold(stFg(theme.textMuted)(` ${item.title}`))])
-  const { row, trailer } = statedAssignment(item, workflow)
-  const text = modelAssignmentText(row, selected, theme, labelWidth, width - displayWidth(trailer), row.slot.roleId === "chat" ? "heading" : "plain", auth)
+  const { row } = item
+  const trailer = disclosureTrailer(item)
+  const text = modelAssignmentText(row, selected, theme, labelWidth, width - displayWidth(trailer), row.slot.roleId === "chat" ? "heading" : "plain", auth, workflow)
   if (trailer === "") return text
-  const highlighted = workflow ? row.modelSource === "explicit" : selected
-  return new StyledText([...text.chunks, stFg(highlighted ? theme.primary : theme.textMuted)(trailer)])
+  return new StyledText([...text.chunks, stFg(selected ? theme.primary : theme.textMuted)(trailer)])
 }
 
 function tierLabel(tier: ModelOptionTier): string {

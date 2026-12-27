@@ -300,8 +300,8 @@ describe("subscription usage provider readers", () => {
     if (outcome.kind === "success") {
       expect(outcome.report.plan).toBe("pro");
       expect(outcome.report.metrics).toEqual([
-        { metricKey: "primary_window", label: "Primary window", scope: { kind: "account" }, rank: 0, usedFraction: 0.25, timing: { kind: "exact", startMs: 1_799_982_000_000, endMs: 1_800_000_000_000 } },
-        { metricKey: "reviews:primary_window", label: "Code review primary window", scope: { kind: "feature", featureKey: "reviews" }, rank: 100, usedFraction: 0.4, timing: { kind: "exact", startMs: 1_799_395_300_000, endMs: 1_800_000_100_000 } },
+        { metricKey: "primary_window", label: "5-hour limit", scope: { kind: "account" }, rank: 0, usedFraction: 0.25, timing: { kind: "exact", startMs: 1_799_982_000_000, endMs: 1_800_000_000_000 } },
+        { metricKey: "reviews:primary_window", label: "Code review · Weekly limit", scope: { kind: "feature", featureKey: "reviews" }, rank: 100, usedFraction: 0.4, timing: { kind: "exact", startMs: 1_799_395_300_000, endMs: 1_800_000_100_000 } },
       ]);
     }
     expect(JSON.stringify(outcome)).not.toContain("chat-secret");
@@ -446,6 +446,7 @@ describe("subscription usage provider readers", () => {
     expect(outcome.kind).toBe("success");
     if (outcome.kind === "success") {
       expect(outcome.report.providerStatus).toBe("exhausted");
+      expect(outcome.report.metrics.map((metric) => metric.label)).toEqual(["Rolling limit", "Weekly limit", "Monthly limit"]);
       expect(outcome.report.metrics.map((metric) => metric.usedFraction)).toEqual([0.12, 1, 0.02]);
       expect(outcome.report.metrics.every((metric) => metric.used === undefined && metric.limit === undefined && metric.remaining === undefined)).toBe(true);
       expect(outcome.report.spendSources).toEqual([{ kind: "prepaid", availability: "balance-unavailable" }]);
@@ -515,7 +516,7 @@ describe("subscription usage provider readers", () => {
     if (outcome.kind === "success") {
       expect(outcome.report.providerStatus).toBe("exhausted");
       expect(outcome.report.metrics.some((metric) => metric.metricKey === "prepaid_balance" || metric.metricKey === "on_demand")).toBe(false);
-      expect(outcome.report.metrics.find((metric) => metric.metricKey === "product:GrokBuild")).toMatchObject({ usedFraction: 0.09 });
+      expect(outcome.report.metrics.find((metric) => metric.metricKey === "product:GrokBuild")).toMatchObject({ label: "GrokBuild · Weekly limit", usedFraction: 0.09 });
       expect(outcome.report.metrics.find((metric) => metric.metricKey === "monthly")).toMatchObject({ used: { value: 100 }, limit: { value: 100 }, timing: { kind: "unavailable", resetId: "2026-09-01T00:00:00Z" } });
       expect(outcome.report.metrics.find((metric) => metric.metricKey === "credits")?.timing).toEqual({ kind: "exact", startMs: Date.parse("2026-08-01T00:00:00Z"), endMs: Date.parse("2026-08-08T00:00:00Z") });
       expect(outcome.report.spendSources).toEqual([
@@ -553,7 +554,7 @@ describe("subscription usage provider readers", () => {
     assertSuccess(outcome);
     expect(outcome.report.metrics).toEqual([{
       metricKey: "credits",
-      label: "Credits",
+      label: "Weekly limit",
       scope: { kind: "account" },
       rank: 0,
       usedFraction: 0,

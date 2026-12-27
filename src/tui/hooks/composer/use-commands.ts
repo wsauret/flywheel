@@ -10,7 +10,8 @@ import type { ShellServices, ShellSignals } from "../state/shell-state.js"
 import type { OpenSettingsDestination } from "../../modals/settings/settings-destination.js"
 import { automaticDialogsEnabled } from "../overlays/questions/automatic-dialogs.js"
 import type { SessionCreator } from "../sessions/create-session-creator.js"
-import { NO_PROVIDER_READY, settledProviderSetup, type ProviderSetup } from "../../../protocol/client/providers/provider-setup.js"
+import { NO_PROVIDER_REFUSAL } from "../../../protocol/client/providers/provider-summary.js"
+import { settledProviderSetup, type ProviderSetup } from "../../../protocol/client/providers/provider-setup.js"
 
 export interface CommandDeps {
   signals: Pick<ShellSignals, "foregroundId" | "foregroundTarget">
@@ -113,7 +114,7 @@ export function useCommands(deps: CommandDeps): CommandsHook {
     const automatic = automaticDialogsEnabled()
     if (automatic && deps.openSubscriptionSpendReview()) return false
     if (deps.providerSetup() === "none") {
-      deps.showToast({ message: `${NO_PROVIDER_READY}; ${automatic ? "opening" : "use"} /auth`, variant: "warning" })
+      deps.showToast({ message: NO_PROVIDER_REFUSAL, variant: "warning" })
       if (automatic) runAsync(() => deps.openSettingsDestination({ kind: "auth" }))
       return false
     }

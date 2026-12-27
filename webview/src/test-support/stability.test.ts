@@ -98,7 +98,10 @@ test("provider setup retains its focused button and reads the latest provider de
     mounted.publish({ providers: [{ ...initial.providers[0]!, displayName: "Current provider", source: "invalid" }] })
     assert.equal(mounted.button("Current provider"), button)
     assert.equal(button.ownerDocument.activeElement, button)
-    assert.match(mounted.text(), /credential rejected/)
+    assert.match(mounted.text(), /Needs attention.*credential rejected/)
+    mounted.publish({ providers: [{ ...initial.providers[0]!, source: "oauth", expired: true }] })
+    assert.match(mounted.text(), /Expired.*sign in again/)
+    assert.equal(mounted.button("Copilot"), button)
     const click = button.properties.onClick
     if (typeof click === "function") click()
     assert.deepEqual(mounted.calls(), [["providers", { kind: "connect-provider", providerId: "copilot" }]])

@@ -1,3 +1,4 @@
+import { authProviderSections, compareAuthProviders } from "../../../protocol/client/providers/provider-summary.js"
 import type { ProviderModelChoice } from "../../../protocol/client/auth/provider-account-copy.js"
 import type { CredentialProviderId } from "../../../infra/providers/auth/store/auth-store-types.js"
 import type { AuthFileAttention, AuthProviderAccountStatus, AuthProviderAttention, AuthProviderSource, AuthProviderStatus, AuthServerEntry, RuntimeAuthProfileView, RuntimeAuthLoginQuestion } from "../../../protocol/auth/auth-status-protocol-types.js"
@@ -55,10 +56,25 @@ export type AuthRow =
   | { kind: "file-attention"; attention: AuthFileAttention }
   | { kind: "heading"; label: string }
   | { kind: "provider-group"; option: ProviderOption }
-  | { kind: "provider"; option: ProviderOption; capabilityAccount?: SubscriptionCapabilityAccount; saving?: boolean }
+  | { kind: "provider"; option: ProviderOption; add?: true; capabilityAccount?: SubscriptionCapabilityAccount; saving?: boolean }
   | { kind: "account"; option: ProviderOption; account: AuthProviderAccountStatus; capabilityAccount?: SubscriptionCapabilityAccount; saving?: boolean }
-  /** Opens Add server; it ends the model providers. */
+  /** Opens Add server; it ends the Add list. */
   | { kind: "add-server" }
+
+/** A subscription's one compact row and its expanded account row have the same selection identity. */
+export function authRowKey(row: AuthRow): string {
+  switch (row.kind) {
+    case "heading": return row.label
+    case "provider": {
+      if (row.add) return `add:${row.option.id}`
+      const account = soleAccount(row.option)
+      return account ? `account:${account.accountCorrelationId}` : `provider:${row.option.id}`
+    }
+    case "provider-group": return `group:${row.option.id}`
+    case "account": return `account:${row.account.accountCorrelationId}`
+    default: return row.kind
+  }
+}
 
 export type ProviderSettingsTarget =
   | { readonly kind: "provider"; readonly modelTarget: ProviderModelTarget }
@@ -122,11 +138,7 @@ export function providerModelsCanDeselect(view: AuthView): boolean {
 
 
 export function buildProviderOptions(statuses: readonly AuthProviderStatus[], consent?: SubscriptionSpendConsentView): ProviderOption[] {
-  return statuses.toSorted((left, right) =>
-    (left.group === right.group ? 0 : left.group === "model" ? -1 : 1)
-    || left.statusRank - right.statusRank
-    || left.displayName.localeCompare(right.displayName),
-  ).map((status): ProviderOption => ({
+  return statuses.toSorted(compareAuthProviders).map((status): ProviderOption => ({
     id: status.providerId,
     label: status.displayName,
     kind: status.kind,
@@ -148,7 +160,7 @@ export function buildProviderOptions(statuses: readonly AuthProviderStatus[], co
   }))
 }
 
-export function buildAuthRows(providers: readonly ProviderOption[], profile?: RuntimeAuthProfileView, scopeLabel: AuthProfileScopeLabel = "New sessions", pending = false, consent?: SubscriptionSpendConsentView, fileAttention?: AuthFileAttention): AuthRow[] {
+export function buildAuthRows(providers: readonly ProviderOption[], profile?: RuntimeAuthProfileView, scopeLabel: AuthProfileScopeLabel = "New sessions", pending = false, consent?: SubscriptionSpendConsentView, fileAttention?: AuthFileAttention, order?: Map<string, number>): AuthRow[] {
   const profileIndex = profile?.availableProfiles.findIndex((candidate) => candidate.id === profile.id) ?? -1
   const profileRow: AuthRow[] = profile === undefined ? [] : [{
     kind: "profile",
@@ -158,17 +170,14 @@ export function buildAuthRows(providers: readonly ProviderOption[], profile?: Ru
     scopeLabel,
     pending,
   }]
-  const groups: readonly { group: ProviderOption["group"]; label: string }[] = [
-    { group: "model", label: "Model Providers" },
-    { group: "web", label: "Web Search" },
-  ]
-  const groupedRows = groups.flatMap(({ group, label }) => {
-    const options = providers.filter((option) => option.group === group)
-    const action: AuthRow[] = group === "model" ? [{ kind: "add-server" }] : []
-    if (options.length === 0 && action.length === 0) return []
-    return [{ kind: "heading" as const, label }, ...options.flatMap((option) => providerRows(option, consent)), ...action]
-  })
-  return [...profileRow, ...(fileAttention === undefined ? [] : [{ kind: "file-attention" as const, attention: fileAttention }]), ...groupedRows]
+  const { yours, add } = authProviderSections(providers, consent, order)
+  const rows: AuthRow[] = [...profileRow]
+  if (fileAttention) rows.push({ kind: "file-attention", attention: fileAttention })
+  if (yours.length) rows.push({ kind: "heading", label: "Your providers" }, ...yours.flatMap(option => providerRows(option, consent)))
+  rows.push({ kind: "heading", label: "Add a provider" })
+  for (const option of add) rows.push({ kind: "provider", option, add: true })
+  rows.push({ kind: "add-server" })
+  return rows
 }
 
 function providerRows(option: ProviderOption, consent?: SubscriptionSpendConsentView): AuthRow[] {

@@ -1,6 +1,17 @@
 import { Redacted, Schema } from "effect";
 import type { LauncherScope } from "../../../process-supervisor.js";
 
+/** Name a quota by the duration in seconds or the named period the provider reports, independently of its stored metric key. */
+export function usageLimitLabel(period: number | "weekly" | "monthly" | "rolling"): string {
+  if (period === "weekly" || period === 604_800) return "Weekly limit";
+  if (period === "monthly") return "Monthly limit";
+  if (period === "rolling") return "Rolling limit";
+  if (period % 86_400 === 0) return `${period / 86_400}-day limit`;
+  if (period % 3_600 === 0) return `${period / 3_600}-hour limit`;
+  if (period % 60 === 0) return `${period / 60}-minute limit`;
+  return `${period}-second limit`;
+}
+
 const MAX_PROVIDER_TEXT_LENGTH = 256;
 const MAX_SUBSCRIPTION_USAGE_RESPONSE_BYTES = 256 * 1024;
 const MAX_SUBSCRIPTION_USAGE_METRICS = 128;

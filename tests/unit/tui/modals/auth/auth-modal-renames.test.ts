@@ -9,6 +9,7 @@ describe("auth names save on completion", () => {
     await createRoot(async (dispose) => {
       const { modal, modals, sent } = createModal()
       modal.openAuthModal()
+      modals.input({ name: "up" })
       modals.input({ name: "r" })
       modals.paste("New name")
       expect(sent("auth.profile.rename")).toEqual([])
@@ -43,6 +44,7 @@ describe("auth names save on completion", () => {
     await createRoot(async (dispose) => {
       const { modal, modals, sent, showToast } = createModal()
       modal.openAuthModal()
+      modals.input({ name: "up" })
       modals.input({ name: "r" })
       modals.input({ name: "right" })
       modals.input({ name: "left" })

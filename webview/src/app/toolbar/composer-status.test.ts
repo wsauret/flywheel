@@ -50,7 +50,8 @@ describe("composer status", () => {
   test("the fault notice is a status paragraph of its own, not a toolbar chip", () => {
     const html = renderComposerStatus([])
     assert.match(html, /<p[^>]+class="runtime-fault runtime-fault-fault"[^>]*role="status"/)
-    assert.match(html, /runtime-fault-fault[^>]*>Flywheel(&#39;|')s background service stopped answering/)
+    assert.match(html, /runtime-fault-fault[^>]*>Flywheel stopped answering\./)
+    assert.match(html, /Flywheel is reconnecting\. If this message stays, run <code>flywheel kill<\/code> in a terminal, then open the project again\./)
     assert.doesNotMatch(html, /class="connection connection-fault"/)
   })
   // The machine list says asleep while the relay reports the machine
@@ -58,7 +59,7 @@ describe("composer status", () => {
   // for no command this page could not run on the machine.
   test("a page that reaches its machine through the relay names that machine, and says it is asleep while the relay reports it offline", () => {
     const offline = renderComposerStatus([], undefined, undefined, 0, { machine: "box", offline: true })
-    assert.match(offline, /runtime-fault-fault[^>]*>box is asleep or offline\. Wake it, or open Flywheel on it\. Flywheel connects by itself after that\./)
+    assert.match(offline, /runtime-fault-fault[^>]*>box is asleep or offline\.<span class="runtime-remedy">Wake it, or open Flywheel on it\. Flywheel connects by itself after that\./)
     assert.doesNotMatch(offline, /stopped answering|flywheel kill/)
     const online = renderComposerStatus([], undefined, undefined, 0, { machine: "box", offline: false })
     assert.match(online, /runtime-fault-fault[^>]*>Flywheel on box does not answer\./)

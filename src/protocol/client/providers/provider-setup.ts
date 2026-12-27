@@ -1,3 +1,5 @@
+import { loginExpired, providerCatalogRequiresReconnect } from "../auth-login.js"
+import type { AuthStatusInput } from "../auth/auth-status-state.js"
 import type { AuthProviderStatus } from "../../auth/auth-status-protocol-types.js"
 import { runtimeCallPolicies } from "../../rpc/runtime-client-deadlines.js"
 
@@ -6,23 +8,25 @@ import { runtimeCallPolicies } from "../../rpc/runtime-client-deadlines.js"
  *  "no provider" from "some provider". */
 export type ProviderSetup = "loading" | "none" | "usable"
 
+type SetupProvider = AuthStatusInput & Pick<AuthProviderStatus, "group">
+
+function usableLogin(status: AuthStatusInput): boolean {
+  return !loginExpired(status) && status.attention?.kind !== "login-rejected" && !providerCatalogRequiresReconnect(status.catalog)
+}
+
 /** The one rule every client uses to decide a chat send and its provider
  *  setup screen. A model provider is usable when it holds a credential that
  *  can serve now, or when it takes no credential. A provider never set up, one whose key the provider
  *  rejected, and one whose login expired all count as none: each needs the
  *  person in provider setup, so each gets that one remedy. Web providers
  *  serve search, not turns. */
-export function providerSetup(auth: { readonly providers: readonly Pick<AuthProviderStatus, "group" | "source" | "expired">[] } | undefined): ProviderSetup {
+export function providerSetup(auth: { readonly providers: readonly SetupProvider[] } | undefined): ProviderSetup {
   if (auth === undefined) return "loading"
-  return auth.providers.some((provider) => provider.group === "model" && (provider.source === "stored_key" || provider.source === "oauth" || provider.source === "keyless") && !provider.expired)
-    ? "usable"
-    : "none"
+  const usable = auth.providers.some(provider =>
+    provider.group === "model" && (provider.source === "stored_key" || provider.source === "oauth" || provider.source === "keyless")
+    && usableLogin(provider) && (!provider.accounts?.length || provider.accounts.some(usableLogin)))
+  return usable ? "usable" : "none"
 }
-
-/** The words every client uses when the rule answers "none". They stay true
- *  for each reason a provider is not usable: never set up, a rejected key,
- *  or an expired login. Each client adds its own remedy. */
-export const NO_PROVIDER_READY = "No model provider is ready"
 
 const authSnapshotPolicy = runtimeCallPolicies.authStatusSnapshot
 

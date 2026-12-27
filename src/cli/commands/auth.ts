@@ -8,6 +8,7 @@ import type { LauncherScope } from "../../infra/process-supervisor.js"
 import type { CredentialProviderId } from "../../infra/providers/auth/store/auth-store-types.js"
 import type { CredentialProviderCli } from "../../infra/providers/auth/provider-account.js"
 import { errorMessage } from "../../infra/diagnostics/error-message.js"
+import { providerStatusReading } from "../../protocol/client/auth/auth-status-state.js"
 import { keptFreePlanMessage } from "../../protocol/client/auth-login.js"
 import { moduleDisabledReason } from "../../protocol/runtime/module-ids.js"
 import {
@@ -180,7 +181,7 @@ export async function runAuth(args: string[], directories: ProjectDirectories, d
     const manager = new AuthProfileManager({ ...directories, config: () => config })
     const profile = await manager.resolve()
     const missingProfile = profile.source === "environment" && !profile.availableProfiles.some(({ id }) => id === profile.id)
-      ? `FLYWHEEL_AUTH_PROFILE names the auth profile "${profile.displayName}", which does not exist. Available profiles: ${profile.availableProfiles.map(({ displayName }) => displayName).join(", ") || "none"}.`
+      ? `FLYWHEEL_AUTH_PROFILE names the profile "${profile.displayName}", which does not exist. Available profiles: ${profile.availableProfiles.map(({ displayName }) => displayName).join(", ") || "none"}.`
       : undefined
     // `add-local` and `remove-local` are the names of earlier releases.
     const adds = command === "add-server" || command === "add-local"
@@ -431,26 +432,13 @@ async function loginOAuth(providerId: CredentialProviderId, flow: NonNullable<Re
   }
 }
 
-interface SourceLabelByStatus {
-  [source: string]: string
-}
-
-const SOURCE_LABEL: SourceLabelByStatus = {
-  stored_key: "stored",
-  oauth: "active",
-  keyless: "no key needed",
-  invalid: "invalid credential",
-  unconfigured: "not configured",
-  misconfigured: "misconfigured",
-}
-
 function status(profile: AuthProfileResolution, deps: AuthCommandDependencies): void {
   deps.log(`Profile: ${profile.displayName} (${profile.source})`)
   const report = deps.actions.getAuthStatusWithDiagnostics(profile.directory)
   for (const diagnostic of report.diagnostics) deps.log(`Warning: ${diagnostic.message}`)
   for (const provider of report.providers) {
     const name = provider.displayName ?? deps.actions.credentialProviderDisplayName(provider.providerId)
-    const label = provider.expired ? "expired" : SOURCE_LABEL[provider.source] ?? provider.source
+    const label = providerStatusReading({ ...provider, expired: provider.expired ?? false }).text
     deps.log(`${name}: ${label}${(provider.detail ?? provider.keyHint) === undefined ? "" : ` (${provider.detail ?? provider.keyHint})`}`)
   }
   if (report.providers.every((entry) => entry.source === "unconfigured")) deps.log(`Available profiles: ${profile.availableProfiles.length > 0 ? profile.availableProfiles.map((available) => available.displayName).join(", ") : "none"}`)

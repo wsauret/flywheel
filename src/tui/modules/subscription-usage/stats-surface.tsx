@@ -1,9 +1,10 @@
 /** @jsxImportSource @opentui/solid */
-import { createMemo, createResource, createSignal, For, onCleanup, Show } from "solid-js"
+import { createMemo, createResource, createSignal, Index, onCleanup, Show } from "solid-js"
 import { Key } from "@solid-primitives/keyed"
 import type { ScrollBoxRenderable } from "@opentui/core"
 import { readRetainedQuery, type QueryReading } from "../../../protocol/client/modules/retained-query.js"
-import { generationSpeedLines, ownRequestLines, USAGE_SPEND_SURFACE, type UsageSessionStats, type UsageStatsSummary, USAGE_STATS_COMMAND_NAME } from "../../../protocol/modules/subscription-usage.js"
+import { generationSpeedLines, ownRequestLines, USAGE_SPEND_SURFACE, type UsageSessionStats, statsCosts, usageAmounts, USAGE_STATS_COMMAND_NAME } from "../../../protocol/modules/subscription-usage.js"
+import { MONEY_SPENT, SUBSCRIPTION_VALUE, SUBSCRIPTION_VALUE_NOTE } from "../../../protocol/session/budget-protocol-types.js"
 import { Button } from "../../components/controls/button.js"
 import { ModalFrame } from "../../components/modal/modal-frame.js"
 import { ModalFooter } from "../../components/modal/modal-footer.js"
@@ -17,16 +18,12 @@ import { UsageTokenLines } from "./token-lines.js"
 
 const STATS_CONTROLS = ["↑/↓ scroll · PgUp/PgDn page · esc close"]
 
-function CostLine(props: { label: string; summary: UsageStatsSummary }) {
-  const { theme } = useTheme()
-  return <text fg={theme.text}>{`${props.label}  $${props.summary.estimatedBilledUsd.toFixed(2)} billed · $${props.summary.includedValueUsd.toFixed(2)} subscription-equivalent value${props.summary.priceUnavailable ? " · some prices unavailable" : ""}`}</text>
-}
-
 /** Owns refresh only for the open modal. Solid's resource discards results from
  * an old session key, while its latest reading remains visible during refresh. */
 export function createStatsSurface(host: TuiControllerHost): () => void {
   const { theme } = useTheme()
-  const [sessionId, setSessionId] = createSignal<string>()
+  const [isOpen, setOpen] = createSignal(false)
+  const sessionId = createMemo(() => isOpen() ? host.foregroundId() : undefined)
   const [modelsOpen, setModelsOpen] = createSignal(false)
   const [toolsOpen, setToolsOpen] = createSignal(false)
   const [stats, { refetch, mutate }] = createResource(sessionId, (id, { value }): Promise<QueryReading<UsageSessionStats>> =>
@@ -41,75 +38,85 @@ export function createStatsSurface(host: TuiControllerHost): () => void {
     const value = data()
     return value ? ownRequestLines(value) : undefined
   })
-  const error = () => reading()?.error
+  const error = () => {
+    const current = reading()
+    if (!current?.error) return undefined
+    const last = current.value ? ` · Last reading ${new Date(current.value.asOf).toLocaleTimeString()}` : ""
+    return `Could not read stats: ${current.error}${last}`
+  }
   const scroll = createModalScrollController()
   const overall = () => host.navigate.openSurface(USAGE_SPEND_SURFACE)
   let entry: ModalHandle | undefined
   let timer: ReturnType<typeof setInterval> | undefined
   const refresh = () => { if (sessionId() && !stats.loading) void refetch() }
   const close = () => entry?.close()
-  const status = () => {
-    const current = data()
-    if (stats.loading) return current ? "Refreshing..." : "Loading statistics..."
-    return current ? `As of ${new Date(current.asOf).toLocaleTimeString()}` : ""
-  }
+  const costs = createMemo(() => {
+    const value = data()
+    return value && statsCosts(value)
+  })
   const cleanup = () => {
     if (timer !== undefined) clearInterval(timer)
     timer = undefined
     entry = undefined
-    setSessionId(undefined)
+    setOpen(false)
     mutate(undefined)
     scroll.detach()
   }
   onCleanup(() => { close(); cleanup() })
 
   function StatsModal() {
-    // Frame chrome (5), the actions, and the gaps between the rows (4).
     const { modalWidth, listMaxHeight } = useModalDimensions(96, { maxHeight: Number.MAX_SAFE_INTEGER, footerRows: () => STATS_CONTROLS })
+    const narrow = () => modalWidth() < 70
     return <ModalFrame title={USAGE_STATS_COMMAND_NAME} width={modalWidth()} onClose={close} gap={1}>
-      <scrollbox ref={(element: ScrollBoxRenderable) => scroll.attach(element)} maxHeight={listMaxHeight()} viewportCulling={true} contentOptions={{ minHeight: 0 }}>
+      <scrollbox ref={(element: ScrollBoxRenderable) => scroll.attach(element)} maxHeight={listMaxHeight() - (modalWidth() < 64 ? 2 : 0)} viewportCulling={true} contentOptions={{ minHeight: 0 }}>
         <box flexDirection="column" gap={1}>
           <Show when={sessionId()} fallback={<text fg={theme.textMuted}>Open a session to see its statistics.</text>}>
-            <text fg={theme.textMuted}>This session, including descendant work</text>
-            <text fg={theme.textMuted}>{status()}</text>
-            <Show when={error()}>{(message) => <text fg={theme.warning}>{`Could not read statistics: ${message()}`}</text>}</Show>
-            <Show when={data()}>{(value) => <box flexDirection="column" gap={1}>
-            <Show when={value().partial}><text fg={theme.warning}>Some historical statistics are unavailable. These are the available readings.</text></Show>
-            <CostLine label="Total" summary={value().totals} />
-            <UsageTokenLines tokens={value().totals.tokens} coverage={value().totals} />
-            <text fg={theme.textMuted}>Cache hit rate is the share of reported input tokens served from cache. Writes are uncached input.</text>
-            <CostLine label="This agent" summary={value().direct} />
-            <CostLine label={`Descendant work (${value().descendantCount})`} summary={value().descendants} />
-            <Show when={ownRequests()}>{(own) => <box flexDirection="column" gap={0}>
-              <text fg={theme.text} attributes={BOLD}>{own().heading}</text>
-              <Key each={own().rows} by="purpose">{(row) => <text fg={theme.text}>{`${row().label}\n${row().value}`}</text>}</Key>
-              <text fg={theme.textMuted}>{own().scopeLine}</text>
-            </box>}</Show>
-            <Show when={generation()}>{(speed) => <box flexDirection="column" gap={0}>
-              <text fg={theme.text} attributes={BOLD}>Generation speed</text>
-              <Key each={speed().rows} by="label">{(row) => <text fg={theme.text}>{`${row().label}\n${row().value}`}</text>}</Key>
-              <For each={speed().coverageLines}>{(line) => <text fg={theme.textMuted}>{line}</text>}</For>
-              <text fg={theme.textMuted}>{speed().basisLine}</text>
-            </box>}</Show>
-            <text fg={theme.text}>{`${value().tools.reduce((sum, tool) => sum + tool.calls, 0).toLocaleString("en-US")} tool calls · ${value().tools.reduce((sum, tool) => sum + tool.errors, 0).toLocaleString("en-US")} error outcomes`}</text>
-            <Button label={`${modelsOpen() ? "Hide" : "Show"} models (${value().models.length})`} hotkey="m" muted onPress={() => setModelsOpen((open) => !open)} />
-            <Show when={modelsOpen()}><Key each={value().models} by="model">{(model) => <box flexDirection="column" gap={0}>
-              <text fg={theme.text} attributes={BOLD}>{model().model}</text>
-              <CostLine label="Cost" summary={model()} />
-              <UsageTokenLines tokens={model().tokens} coverage={model()} />
-            </box>}</Key></Show>
-            <Button label={`${toolsOpen() ? "Hide" : "Show"} tools (${value().tools.length})`} hotkey="t" muted onPress={() => setToolsOpen((open) => !open)} />
-            <Show when={toolsOpen()}><Key each={value().tools} by="name">{(tool) => <box flexDirection="column">
-              <text fg={theme.text}>{`${tool().name}  ${tool().calls.toLocaleString("en-US")} calls · ${tool().errors.toLocaleString("en-US")} errors`}</text>
-              <Show when={tool().blocked + tool().cancelled + tool().interrupted + tool().stopped > 0}><text fg={theme.textMuted}>{`${tool().blocked} blocked · ${tool().cancelled} cancelled · ${tool().interrupted} interrupted · ${tool().stopped} stopped`}</text></Show>
-            </box>}</Key></Show>
+            <Show when={error()}>{(message) => <text fg={theme.warning}>{message()}</text>}</Show>
+            <Show when={data()} fallback={<Show when={stats.loading}><text fg={theme.textMuted}>Loading statistics...</text></Show>}>{(value) => <box flexDirection="column" gap={1}>
+              <Show when={costs()}>{(cost) => <box flexDirection="column">
+                <text fg={theme.textMuted}>{cost().scope}</text>
+                <Show when={!narrow()}><text fg={theme.textMuted}>{`${MONEY_SPENT.label.padStart(42)}  ${SUBSCRIPTION_VALUE.label}`}</text></Show>
+                <Key each={cost().rows} by="label">{(row) => <text fg={theme.text} attributes={row().label === "Total" ? BOLD : undefined}>{narrow()
+                  ? `${cost().rows.length > 1 ? `${row().label}\n  ` : ""}${MONEY_SPENT.label}  ${row().spent}\n${cost().rows.length > 1 ? "  " : ""}${SUBSCRIPTION_VALUE.label}  ${row().value}`
+                  : `${row().label.padEnd(26)}${row().spent.padStart(16)}  ${row().value.padStart(18)}`}</text>}</Key>
+                <text fg={theme.textMuted}>{SUBSCRIPTION_VALUE_NOTE}</text>
+                <Show when={value().partial}><text fg={theme.warning}>Some usage is missing.</text></Show>
+                <Show when={value().totals.priceUnavailable}><text fg={theme.warning}>Some prices are unavailable.</text></Show>
+              </box>}</Show>
+              <UsageTokenLines summary={value().totals} tools={value().tools} />
+              <Show when={generation()}>{(speed) => <box flexDirection="column">
+                <Show when={speed().rows.length} fallback={<text fg={theme.text}>Token speed  not measured</text>}>
+                  <text fg={theme.text} attributes={BOLD}>Token speed</text>
+                  <Key each={speed().rows} by="label">{(row) => <text fg={theme.text}>{`${row().label}\n${row().value}`}</text>}</Key>
+                  <Index each={speed().coverageLines}>{(line) => <text fg={theme.textMuted}>{line()}</text>}</Index>
+                  <text fg={theme.textMuted}>{speed().basisLine}</text>
+                </Show>
+              </box>}</Show>
+              <Show when={ownRequests()}>{(own) => <box flexDirection="column">
+                <text fg={theme.text} attributes={BOLD}>{own().heading}</text>
+                <Key each={own().rows} by="purpose">{(row) => <text fg={theme.text}>{`${row().label}, ${row().value}`}</text>}</Key>
+              </box>}</Show>
+              <Show when={modelsOpen()}><Key each={value().models} by="model">{(model) => <box flexDirection="column">
+                <text fg={theme.text} attributes={BOLD}>{model().model}</text>
+                <text fg={theme.textMuted}>{`${MONEY_SPENT.label} ${usageAmounts(model()).spent} · ${SUBSCRIPTION_VALUE.label} ${usageAmounts(model()).value}`}</text>
+                <Show when={model().priceUnavailable}><text fg={theme.warning}>Price unavailable</text></Show>
+                <UsageTokenLines summary={model()} />
+              </box>}</Key></Show>
+              <Show when={toolsOpen()}><Key each={value().tools} by="name">{(tool) => <box flexDirection="column">
+                <text fg={theme.text}>{`${tool().name}  ${tool().calls.toLocaleString("en-US")} calls · ${tool().errors.toLocaleString("en-US")} failed`}</text>
+                <Show when={tool().blocked + tool().cancelled + tool().interrupted + tool().stopped > 0}><text fg={theme.textMuted}>{`${tool().blocked} blocked · ${tool().cancelled} cancelled · ${tool().interrupted} interrupted · ${tool().stopped} stopped`}</text></Show>
+              </box>}</Key></Show>
             </box>}</Show>
           </Show>
         </box>
       </scrollbox>
-      <box flexDirection="row" gap={1}>
-        <Button label="Overall usage" hotkey="u" onPress={overall} />
-        <Button label={error() === undefined ? "Refresh" : "Retry"} hotkey="r" muted onPress={refresh} />
+      <box flexDirection="row" gap={1} flexWrap="wrap">
+        <Show when={data()}>{(value) => <>
+          <Button label={`Models (${value().models.length})`} hotkey="m" focused={modelsOpen()} onPress={() => setModelsOpen((open) => !open)} />
+          <Button label={`Tools (${value().tools.length})`} hotkey="t" focused={toolsOpen()} onPress={() => setToolsOpen((open) => !open)} />
+        </>}</Show>
+        <Button label="All usage" hotkey="u" onPress={overall} />
+        <Show when={error()}><Button label="Retry" hotkey="r" onPress={refresh} /></Show>
       </box>
       <ModalFooter rows={STATS_CONTROLS} align="left" />
     </ModalFrame>
@@ -130,7 +137,7 @@ export function createStatsSurface(host: TuiControllerHost): () => void {
       else return
       event.preventDefault?.()
     } })
-    setSessionId(host.foregroundId())
+    setOpen(true)
     timer = setInterval(refresh, 2_000)
   }
 }

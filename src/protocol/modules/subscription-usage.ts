@@ -1,6 +1,8 @@
-import type { RuntimeAuthStatusScope } from "../auth/auth-status-protocol-types.js"
+import { MONEY_SPENT, SUBSCRIPTION_VALUE } from "../session/budget-protocol-types.js"
+import type { RuntimeAuthStatusScope, RuntimeAuthView } from "../auth/auth-status-protocol-types.js"
+import { paidModeAwaitsAnswer } from "../auth/subscription-spend-consent-protocol-types.js"
 import { Schema } from "effect"
-import { reportedUsageFraction, type SubscriptionUsageMetric, type SubscriptionUsageSpendSource, SubscriptionUsageMetricSchema, SubscriptionUsageSpendSourceSchema } from "../../infra/providers/llm/usage/subscription-usage.js"
+import { reportedUsageFraction, SubscriptionUsageMetricSchema, SubscriptionUsageSpendSourceSchema } from "../../infra/providers/llm/usage/subscription-usage.js"
 import { RequestPurposeSchema, type RequestPurpose } from "../../infra/providers/llm/usage/request-purpose.js"
 import { RuntimeAuthStatusScopeSchema } from "../auth/auth-status-protocol-schemas.js"
 import { defineProtocolModule, defineProtocolMutation, defineProtocolQuery, type ModuleRow } from "../protocol-module.js"
@@ -10,25 +12,12 @@ import { formatGenerationSpeed, GenerationStatisticsSchema, type GenerationStati
 export const USAGE_HISTORY_RANGES = ["24h", "7d", "Month", "All"] as const
 export type UsageHistoryRange = (typeof USAGE_HISTORY_RANGES)[number]
 
-export interface UsageProtocolMetadata {
-  readonly profileId: string
-  readonly authorityIncarnation: string
-  readonly revision: number
-  readonly generation: number
-  readonly asOf: number
-}
+export type UsageProtocolMetadata = typeof UsageProtocolMetadataSchema.Type
 
 /** Current usage revision without aggregating recorded activity or checking providers. */
 export interface UsageMetadataResult extends UsageProtocolMetadata { readonly kind: "usage.metadata" }
 
-export interface UsageTokens {
-  readonly input: number
-  readonly output: number
-  readonly cacheRead: number
-  readonly cacheWrite: number
-  readonly reasoning: number
-  readonly total: number
-}
+export type UsageTokens = typeof UsageTokensSchema.Type
 
 /** How complete the usage evidence of a set of requests is. `attempts` counts measured requests, whose tokens the
  *  totals hold. `unmeasuredAttempts` were served without a usage report and add no tokens or money.
@@ -42,126 +31,41 @@ export interface UsageCoverageCounts {
   readonly cacheComplete: boolean
 }
 
-export interface UsageModelSummary extends UsageCoverageCounts {
-  readonly model: string
-  readonly tokens: UsageTokens
-  readonly estimatedBilledUsd: number
-  readonly includedValueUsd: number
-  readonly priceUnavailable: boolean
-}
+export type UsageModelSummary = typeof UsageModelSummarySchema.Type
+export type UsageQuotaAccounting = typeof UsageQuotaAccountingSchema.Type
+export type UsageSubscriptionObservation = typeof UsageSubscriptionObservationSchema.Type
 
-interface UsageAccountWindowSummary extends UsageCoverageCounts {
-  readonly tokens: UsageTokens
-  readonly includedValueUsd: number
-  readonly priceUnavailable: boolean
-}
-interface UsageAccountActivitySummary extends UsageAccountWindowSummary, UsagePeriodMetadata {
-  readonly estimatedBilledUsd: number
-}
-type UsageAccountActivity =
-  | ({ readonly state: "available" } & UsageAccountActivitySummary)
-  | { readonly state: "ledger-unavailable" }
-type UsageQuotaWindowAccounting =
-  | ({ readonly state: "available"; readonly metricKey: string; readonly startMs: number; readonly endMs: number; readonly trackingStartMs: number; readonly partial: boolean } & UsageAccountWindowSummary)
-  | { readonly state: "window-unavailable"; readonly metricKey: string }
-export type UsageQuotaAccounting =
-  | { readonly state: "available"; readonly windows: readonly UsageQuotaWindowAccounting[] }
-  | { readonly state: "ledger-unavailable" }
-  | { readonly state: "window-unavailable" }
-
-interface UsageBankedResetCredit { readonly expiresAtMs?: number | null; readonly title?: string; readonly description?: string }
-interface UsageBankedResets { readonly availableCount: number; readonly credits: readonly UsageBankedResetCredit[] }
-/** Flywheel's own monthly cap on one pooled allowance metric. The provider reports no limit for a pooled allowance, so
- *  this cap is the only total a user can spend against, and request admission refuses the account once it is reached. */
-interface UsageAllowanceCap { readonly metricKey: string; readonly value: number }
-interface UsageSubscriptionObservationBase {
-  readonly plan?: string
-  readonly tier?: string
-  readonly providerStatus: "ok" | "warning" | "exhausted" | "unknown"
-  readonly observedAtMs: number
-  readonly metrics: readonly SubscriptionUsageMetric[]
-  readonly spendSources: readonly SubscriptionUsageSpendSource[]
-}
-
-export type UsageSubscriptionObservation =
-  | (UsageSubscriptionObservationBase & { readonly state: "supported" })
-  | (UsageSubscriptionObservationBase & { readonly state: "stale"; readonly message?: string })
-  | (UsageSubscriptionObservationBase & { readonly state: "failure"; readonly message: string })
-  | { readonly state: "failure"; readonly message: string }
-  | { readonly state: "pending" }
-  | { readonly state: "unsupported"; readonly message?: string }
-  | { readonly state: "identity-unavailable"; readonly message?: string }
-  | { readonly state: "expired-auth"; readonly message?: string }
-
-interface UsageAccountSourceBase {
-  readonly sourceId: string
-  readonly providerId: string
-  readonly label: string
-  readonly active: true
-  readonly activity: UsageAccountActivity
-  /** The provider-side identity the credential signs in as: an email for ChatGPT, a login for GitHub Copilot. Shown so a
-   *  user can tell which account a profile is actually reading, since two profiles can hold the same account. */
-  readonly identity?: string
-}
-
-export type UsageAccountSource =
-  | (UsageAccountSourceBase & { readonly kind: "subscription"; readonly quotaAccounting: UsageQuotaAccounting; readonly observation: UsageSubscriptionObservation; readonly bankedResets?: UsageBankedResets; readonly allowanceCap?: UsageAllowanceCap })
-  /** `observation` is present only when the key's provider reports a balance, such as DeepSeek's prepaid credit. */
-  | (UsageAccountSourceBase & { readonly kind: "metered"; readonly spendMode: "direct_api" | "aggregator"; readonly observation?: UsageSubscriptionObservation })
-
-interface UsagePeriodMetadata {
-  readonly startMs: number
-  readonly endMs: number
-  readonly trackingStartMs: number
-  readonly partial: boolean
-  readonly incomplete: boolean
-}
+/** Identity distinguishes accounts in one profile. A subscription can have a Flywheel cap on a pooled metric
+ *  with no provider limit. A metered key has an observation only when its provider reports a balance. */
+export type UsageAccountSource = typeof UsageAccountSourceSchema.Type
 
 export interface UsageAccountsResult extends UsageProtocolMetadata {
   readonly kind: "usage.accounts"
   readonly sources: readonly UsageAccountSource[]
 }
 
-interface UsageSpendSourceBase extends UsageCoverageCounts {
-  readonly sourceId: string
-  readonly label: string
-  readonly active: boolean
-  readonly spendModes: readonly ("included" | "prepaid" | "automatic" | "direct_api" | "aggregator")[]
-  readonly tokens: UsageTokens
-  readonly estimatedBilledUsd: number
-  readonly includedValueUsd: number
-  readonly priceUnavailable: boolean
-  readonly models: readonly UsageModelSummary[]
+/** The logins that distinguish active accounts of one provider. Count before filtering by spend range. */
+export function accountLogins(sources: Iterable<Pick<UsageAccountSource, "providerId" | "sourceId" | "identity">>) {
+  const logins = new Map<string, { identity: string }>()
+  for (const group of Map.groupBy(sources, source => source.providerId).values()) {
+    if (group.length < 2) continue
+    for (const source of group) if (source.identity) logins.set(source.sourceId, { identity: source.identity })
+  }
+  return logins
 }
 
-export type UsageSpendSource =
-  | (UsageSpendSourceBase & { readonly kind: "subscription"; readonly providerId: string })
-  | (UsageSpendSourceBase & { readonly kind: "metered"; readonly providerId: string })
-
-export interface UsageSpendResult extends UsageProtocolMetadata, UsagePeriodMetadata {
-  readonly range: UsageHistoryRange
-  readonly kind: "usage.spend"
-  readonly estimatedBilledUsd: number
-  readonly includedValueUsd: number
-  readonly sources: readonly UsageSpendSource[]
-}
+export type UsageSpendSource = typeof UsageSpendSourceSchema.Type
+export type UsageSpendResult = typeof UsageSpendResultSchema.Type
 
 export type UsageStatsSummary = Omit<UsageModelSummary, "model">
 
 /** The requests of one kind that Flywheel sent by itself, which the totals also hold. */
 export interface UsageOwnRequests extends UsageStatsSummary { readonly purpose: RequestPurpose }
 
-export interface UsageToolStats {
-  readonly name: string
-  readonly calls: number
-  readonly errors: number
-  readonly blocked: number
-  readonly cancelled: number
-  readonly interrupted: number
-  readonly stopped: number
-}
+export type UsageToolStats = typeof UsageToolStatsSchema.Type
 
 export interface UsageSessionStats {
+  readonly agent?: boolean
   readonly sessionId: string
   readonly asOf: number
   readonly partial: boolean
@@ -192,14 +96,16 @@ export function usageTokenBreakdown(tokens: Pick<UsageTokens, "input" | "output"
 
 /** Why cache detail reads as unavailable: history from before per-request accounting, or a provider that did not
  *  report cache reads for some request. */
-export const USAGE_CACHE_UNAVAILABLE_REASON = "not reported for every request"
+const USAGE_CACHE_UNAVAILABLE_REASON = "not reported for every request"
+
+const number = (value: number) => value.toLocaleString("en-US")
 
 /** Request coverage beside a token reading, such as `12 measured requests (1 partial) · 2 unmeasured`. A partial
  *  request is a measured one, so it appears inside the measured count. Each qualifier appears only when it is not 0. */
 export function usageCoverageText(counts: UsageCoverageCounts): string {
   const partial = counts.partialAttempts > 0 ? ` (${counts.partialAttempts.toLocaleString("en-US")} partial)` : ""
   return [
-    `${counts.attempts.toLocaleString("en-US")} measured requests${partial}`,
+    `${counts.attempts.toLocaleString("en-US")} measured request${counts.attempts === 1 ? "" : "s"}${partial}`,
     ...(counts.unmeasuredAttempts > 0 ? [`${counts.unmeasuredAttempts.toLocaleString("en-US")} unmeasured`] : []),
   ].join(" · ")
 }
@@ -214,24 +120,67 @@ export function sumUsageCoverage(values: readonly UsageCoverageCounts[]): UsageC
   }), { attempts: 0, unmeasuredAttempts: 0, partialAttempts: 0, cacheComplete: true })
 }
 
+/** Separate the two amounts even when one rounds to zero. */
+export function usageAmounts(summary: Pick<UsageStatsSummary, "estimatedBilledUsd" | "includedValueUsd">) {
+  return { spent: formatUsd(summary.estimatedBilledUsd), value: `${SUBSCRIPTION_VALUE.mark}${formatUsd(summary.includedValueUsd)}` }
+}
+
+/** The share of reported input that came from cache, or why it has no rate. */
+function cacheShare(summary: UsageStatsSummary): string {
+  const rate = usageTokenBreakdown(summary.tokens).cacheHitRate
+  if (!summary.cacheComplete) return "cache use unavailable"
+  return rate === null ? "" : `${(rate * 100).toFixed(1)}% from cache`
+}
+
+/** Counts for one model or a whole session. Only a missing measurement needs a coverage note. */
+export function statsTokenLines(summary: UsageStatsSummary, tools?: readonly UsageToolStats[]) {
+  const { input, output, cacheWrite } = usageTokenBreakdown(summary.tokens)
+  const share = cacheShare(summary)
+  const calls = tools?.reduce((sum, tool) => sum + tool.calls, 0)
+  const failed = tools?.reduce((sum, tool) => sum + tool.errors, 0)
+  return [
+    { label: "Requests", value: summary.partialAttempts || summary.unmeasuredAttempts ? usageCoverageText(summary) : number(summary.attempts) },
+    { label: "Input", value: `${number(input)} tokens${share ? `, ${share}` : ""}` },
+    ...(cacheWrite ? [{ label: "Cache writes", value: `${number(cacheWrite)} tokens` }] : []),
+    { label: "Output", value: `${number(output)} tokens` },
+    ...(calls === undefined ? [] : [{ label: "Tool calls", value: `${number(calls)}, ${number(failed ?? 0)} failed` }]),
+  ]
+}
+
+/** The selected scope, and its cost split only when work below it made requests. */
+export function statsCosts(stats: UsageSessionStats, agent = stats.agent) {
+  const direct = agent ? "This agent" : "This session"
+  const below = agent ? "Subagents" : "Subagents and workflows"
+  return {
+    scope: agent ? "This agent with its subagents" : "This session with its subagents and workflows",
+    rows: [
+      { label: "Total", ...usageAmounts(stats.totals) },
+      ...(stats.descendants.attempts + stats.descendants.unmeasuredAttempts > 0 ? [
+        { label: direct, ...usageAmounts(stats.direct) },
+        { label: below, ...usageAmounts(stats.descendants) },
+      ] : []),
+    ],
+  }
+}
 /** Shared comparison readings and coverage copy for descendant-scoped Stats. */
 export function generationSpeedLines(generation: GenerationStatistics) {
   const { totals } = generation
-  const rows = generation.models.map((model) => ({
+  const rows = totals.measuredRequests === 0 ? [] : generation.models.map((model) => ({
     // A request of a model that takes no effort records "off", which is no effort to name (PI-MODEL-044).
     label: model.reasoningEffort === "off" ? model.model : `${model.model} · ${model.reasoningEffort ?? "not recorded"}`,
     value: formatGenerationSpeed(model.averageTokensPerSecond) || "Not measured",
   }))
-  if (!rows.length) rows.push({ label: "Generation speed", value: formatGenerationSpeed(totals.averageTokensPerSecond) || "Not measured" })
-  const coverageLines = [
-    `${totals.measuredRequests.toLocaleString("en-US")} measured requests · ${totals.unmeasuredRequests.toLocaleString("en-US")} known unmeasured requests · ${totals.excludedBlocks.toLocaleString("en-US")} excluded output blocks`,
-  ]
-  if (!generation.coverageComplete) {
-    coverageLines.push("Some output has no measurement. Historical request coverage can be unknown.", "Single-chunk output has no measurable streaming duration. Historical requests are not backfilled.")
-  }
+  if (!rows.length && totals.averageTokensPerSecond !== null) rows.push({ label: "Average", value: formatGenerationSpeed(totals.averageTokensPerSecond) })
+  const count = (value: number, unit: string) => value ? `${value.toLocaleString("en-US")} ${unit}${value === 1 ? "" : "s"}` : ""
+  const coverageLines = [[
+    count(totals.measuredRequests, "measured request"),
+    count(totals.unmeasuredRequests, "unmeasured request"),
+    count(totals.excludedBlocks, "excluded output block"),
+  ].filter(Boolean).join(" · ")]
+  if (!generation.coverageComplete) coverageLines.push("Some output could not be timed. Older requests may have no measurements.")
   return {
     rows, coverageLines,
-    basisLine: "O200kBase local comparison tokens. Assistant text and streamed tool arguments only. Not billed provider tokens.",
+    basisLine: "O200kBase comparison tokens for streamed text and tool arguments, not billed tokens.",
   }
 }
 
@@ -243,17 +192,18 @@ const OWN_REQUEST_LABELS = {
   "script-call": "Script model calls",
 } satisfies { readonly [purpose in RequestPurpose]: string }
 
-/** The heading, rows and scope that every client shows for the requests that Flywheel sent by itself, or undefined
+/** The heading and rows that every client shows for the requests that Flywheel sent by itself, or undefined
  *  when there is none. */
 export function ownRequestLines({ ownRequests }: Pick<UsageSessionStats, "ownRequests">) {
   if (ownRequests.length === 0) return undefined
   return {
-    heading: "Sent by Flywheel",
-    scopeLine: "Requests that Flywheel sent by itself. The totals include them.",
+    heading: "Sent by Flywheel, included above",
     rows: ownRequests.map((own) => {
       const count = own.attempts + own.unmeasuredAttempts
       const unmeasured = own.unmeasuredAttempts > 0 ? ` (${own.unmeasuredAttempts.toLocaleString("en-US")} unmeasured)` : ""
-      const cost = `${formatUsd(own.estimatedBilledUsd)} billed · ${formatUsd(own.includedValueUsd)} subscription-equivalent value${own.priceUnavailable ? " · some prices unavailable" : ""}`
+      const { spent, value } = usageAmounts(own)
+      const amount = own.includedValueUsd === 0 ? spent : own.estimatedBilledUsd === 0 ? value : `${MONEY_SPENT.label} ${spent} · ${SUBSCRIPTION_VALUE.label} ${value}`
+      const cost = own.priceUnavailable ? `${amount} · price unavailable` : amount
       return {
         purpose: own.purpose,
         label: OWN_REQUEST_LABELS[own.purpose],
@@ -290,48 +240,11 @@ export function usageStatsStatusRow(stats: UsageSessionStats | undefined): Modul
 
 
 
-interface UsageHistoryResetMarker {
-  readonly metricName: string
-  readonly resetId: string
-  readonly resetAtMs?: number
-  readonly observedAtMs: number
-}
+/** What one hour of the ledger cost on a source: what was billed and what a subscription covered. */
+export type UsageSpendPoint = typeof UsageSpendPointSchema.Type
 
-interface UsageHistorySample {
-  readonly hourStartMs: number
-  readonly observedAtMs: number
-  readonly plan?: string
-  readonly tier?: string
-  readonly providerStatus: "ok" | "warning" | "exhausted" | "unknown"
-  readonly metrics: readonly SubscriptionUsageMetric[]
-  readonly spendSources: readonly SubscriptionUsageSpendSource[]
-}
-
-/** What one hour of the ledger cost on a source: what was billed and what a
- *  subscription covered. Summed forward, it is spend over time. */
-export interface UsageSpendPoint {
-  readonly hourStartMs: number
-  readonly billedUsd: number
-  readonly includedUsd: number
-}
-
-export interface UsageHistorySource {
-  readonly sourceId: string
-  readonly kind: "subscription" | "metered"
-  readonly providerId: string
-  readonly label: string
-  readonly plan?: string
-  readonly tier?: string
-  readonly providerStatus?: "ok" | "warning" | "exhausted" | "unknown"
-  readonly spendSources: readonly SubscriptionUsageSpendSource[]
-  readonly count: number
-  readonly samples: readonly UsageHistorySample[]
-  readonly latest: readonly SubscriptionUsageMetric[]
-  readonly peak: readonly SubscriptionUsageMetric[]
-  readonly resetMarkers: readonly UsageHistoryResetMarker[]
-  /** Spend in the range by hour, oldest first. A metered account has only this. */
-  readonly spend: readonly UsageSpendPoint[]
-}
+/** Spend points are oldest first. A metered account has only these, without quota windows. */
+export type UsageHistorySource = typeof UsageHistorySourceSchema.Type
 
 export interface UsageHistoryResult extends UsageProtocolMetadata {
   readonly kind: "usage.history"
@@ -369,7 +282,7 @@ const UsageModelSummarySchema = Schema.Struct({ model: Schema.NonEmptyString, ..
 const UsageStatsSummarySchema = Schema.Struct({ ...UsageCoverageCountsFields, tokens: UsageTokensSchema, estimatedBilledUsd: NonNegativeFinite, includedValueUsd: NonNegativeFinite, priceUnavailable: Schema.Boolean })
 const UsageToolStatsSchema = Schema.Struct({ name: Schema.NonEmptyString, calls: NonNegativeInt, errors: NonNegativeInt, blocked: NonNegativeInt, cancelled: NonNegativeInt, interrupted: NonNegativeInt, stopped: NonNegativeInt })
 const UsageSessionStatsSchema: Schema.Codec<UsageSessionStats> = Schema.Struct({
-  sessionId: Schema.NonEmptyString, asOf: NonNegativeInt, partial: Schema.Boolean, descendantCount: NonNegativeInt,
+  agent: Schema.optionalKey(Schema.Boolean), sessionId: Schema.NonEmptyString, asOf: NonNegativeInt, partial: Schema.Boolean, descendantCount: NonNegativeInt,
   direct: UsageStatsSummarySchema, descendants: UsageStatsSummarySchema, totals: UsageStatsSummarySchema,
   models: Schema.Array(UsageModelSummarySchema), tools: Schema.Array(UsageToolStatsSchema),
   ownRequests: Schema.Array(Schema.Struct({ purpose: RequestPurposeSchema, ...UsageStatsSummarySchema.fields })),
@@ -418,17 +331,17 @@ const UsageAccountSourceSchema = Schema.Union([
 ])
 const UsageAccountsResultSchema: Schema.Codec<UsageAccountsResult> = UsageProtocolMetadataSchema.pipe(Schema.fieldsAssign({ kind: Schema.Literal("usage.accounts"), sources: Schema.Array(UsageAccountSourceSchema) }))
 
-const UsageSpendSourceBaseSchema = Schema.Struct({ sourceId: Schema.NonEmptyString, label: Schema.NonEmptyString, active: Schema.Boolean, spendModes: Schema.Array(SpendModeSchema), ...UsageCoverageCountsFields, tokens: UsageTokensSchema, estimatedBilledUsd: NonNegativeFinite, includedValueUsd: NonNegativeFinite, priceUnavailable: Schema.Boolean, models: Schema.Array(UsageModelSummarySchema) })
+const UsageSpendSourceBaseSchema = Schema.Struct({ identity: Schema.optionalKey(Schema.NonEmptyString), sourceId: Schema.NonEmptyString, label: Schema.NonEmptyString, active: Schema.Boolean, spendModes: Schema.Array(SpendModeSchema), ...UsageCoverageCountsFields, tokens: UsageTokensSchema, estimatedBilledUsd: NonNegativeFinite, includedValueUsd: NonNegativeFinite, priceUnavailable: Schema.Boolean, models: Schema.Array(UsageModelSummarySchema) })
 const UsageSpendSourceSchema = Schema.Union([
   UsageSpendSourceBaseSchema.pipe(Schema.fieldsAssign({ kind: Schema.Literal("subscription"), providerId: Schema.NonEmptyString })),
   UsageSpendSourceBaseSchema.pipe(Schema.fieldsAssign({ kind: Schema.Literal("metered"), providerId: Schema.NonEmptyString })),
 ])
-const UsageSpendResultSchema: Schema.Codec<UsageSpendResult> = UsageProtocolMetadataSchema.pipe(Schema.fieldsAssign(UsagePeriodMetadataSchema.fields), Schema.fieldsAssign({ kind: Schema.Literal("usage.spend"), range: Schema.Literals(USAGE_HISTORY_RANGES), estimatedBilledUsd: NonNegativeFinite, includedValueUsd: NonNegativeFinite, sources: Schema.Array(UsageSpendSourceSchema) }))
+const UsageSpendResultSchema = UsageProtocolMetadataSchema.pipe(Schema.fieldsAssign(UsagePeriodMetadataSchema.fields), Schema.fieldsAssign({ kind: Schema.Literal("usage.spend"), range: Schema.Literals(USAGE_HISTORY_RANGES), estimatedBilledUsd: NonNegativeFinite, includedValueUsd: NonNegativeFinite, sources: Schema.Array(UsageSpendSourceSchema) }))
 
 const UsageHistoryResetMarkerSchema = Schema.Struct({ metricName: Schema.NonEmptyString, resetId: Schema.NonEmptyString, resetAtMs: Schema.optionalKey(NonNegativeInt), observedAtMs: NonNegativeInt })
 const UsageHistorySampleSchema = Schema.Struct({ hourStartMs: NonNegativeInt, observedAtMs: NonNegativeInt, plan: Schema.optionalKey(Schema.String), tier: Schema.optionalKey(Schema.String), providerStatus: ProviderStatusSchema, metrics: Schema.Array(SubscriptionUsageMetricSchema), spendSources: Schema.Array(SubscriptionUsageSpendSourceSchema) })
 const UsageSpendPointSchema = Schema.Struct({ hourStartMs: NonNegativeInt, billedUsd: Schema.Number, includedUsd: Schema.Number })
-const UsageHistorySourceSchema = Schema.Struct({ sourceId: Schema.NonEmptyString, kind: Schema.Literals(["subscription", "metered"]), providerId: Schema.NonEmptyString, label: Schema.NonEmptyString, plan: Schema.optionalKey(Schema.String), tier: Schema.optionalKey(Schema.String), providerStatus: Schema.optionalKey(ProviderStatusSchema), spendSources: Schema.Array(SubscriptionUsageSpendSourceSchema), count: NonNegativeInt, samples: Schema.Array(UsageHistorySampleSchema), latest: Schema.Array(SubscriptionUsageMetricSchema), peak: Schema.Array(SubscriptionUsageMetricSchema), resetMarkers: Schema.Array(UsageHistoryResetMarkerSchema), spend: Schema.Array(UsageSpendPointSchema) })
+const UsageHistorySourceSchema = Schema.Struct({ identity: Schema.optionalKey(Schema.NonEmptyString), sourceId: Schema.NonEmptyString, kind: Schema.Literals(["subscription", "metered"]), providerId: Schema.NonEmptyString, label: Schema.NonEmptyString, plan: Schema.optionalKey(Schema.String), tier: Schema.optionalKey(Schema.String), providerStatus: Schema.optionalKey(ProviderStatusSchema), spendSources: Schema.Array(SubscriptionUsageSpendSourceSchema), count: NonNegativeInt, samples: Schema.Array(UsageHistorySampleSchema), latest: Schema.Array(SubscriptionUsageMetricSchema), peak: Schema.Array(SubscriptionUsageMetricSchema), resetMarkers: Schema.Array(UsageHistoryResetMarkerSchema), spend: Schema.Array(UsageSpendPointSchema) })
 const UsageHistoryResultSchema: Schema.Codec<UsageHistoryResult> = UsageProtocolMetadataSchema.pipe(Schema.fieldsAssign({ kind: Schema.Literal("usage.history"), range: Schema.Literals(USAGE_HISTORY_RANGES), startMs: NonNegativeInt, endMs: NonNegativeInt, sources: Schema.Array(UsageHistorySourceSchema) }))
 
 const UsageAccountsQueryFields = { scope: RuntimeAuthStatusScopeSchema, asOf: Schema.optionalKey(NonNegativeInt), freshnessMs: Schema.optionalKey(NonNegativeInt) }
@@ -593,7 +506,8 @@ export function formatUsagePercent(fraction: number): string {
   return rounded === 100 && fraction < 1 ? "<100%" : `${rounded}%`
 }
 
-function formatValue(value: Value): string {
+/** Format a reported value with its unit, in the same units as the usage history. */
+export function formatUsageValue(value: Value): string {
   switch (value.kind) {
     case "percentage":
       return formatUsagePercent(value.value)
@@ -609,9 +523,9 @@ function formatValue(value: Value): string {
 function latestReading(metric: UsageMetric): string {
   const fraction = usageFraction(metric, undefined)
   if (fraction !== undefined) return `${formatUsagePercent(fraction)} used`
-  if (metric.used !== undefined && metric.limit !== undefined) return `${formatValue(metric.used)} of ${formatValue(metric.limit)}`
-  if (metric.remaining !== undefined) return `${formatValue(metric.remaining)} left`
-  if (metric.used !== undefined) return `${formatValue(metric.used)} used`
+  if (metric.used !== undefined && metric.limit !== undefined) return `${formatUsageValue(metric.used)} of ${formatUsageValue(metric.limit)}`
+  if (metric.remaining !== undefined) return `${formatUsageValue(metric.remaining)} left`
+  if (metric.used !== undefined) return `${formatUsageValue(metric.used)} used`
   return "No reading"
 }
 
@@ -629,12 +543,12 @@ export function usageWindowTone(metric: UsageMetric, fraction: number | undefine
 export function prepaidBalances(observation: UsageSubscriptionObservation): readonly string[] {
   if (!("spendSources" in observation)) return []
   const prepaid = observation.spendSources.filter((source) => source.kind === "prepaid")
-  const funded = prepaid.flatMap((source) => source.availability === "funded" && source.remaining !== undefined ? [`${formatValue(source.remaining)} left`] : [])
+  const funded = prepaid.flatMap((source) => source.availability === "funded" && source.remaining !== undefined ? [`${formatUsageValue(source.remaining)} left`] : [])
   if (funded.length > 0) return funded
   return prepaid.some((source) => source.availability === "empty") ? ["No balance left"] : []
 }
 
-export function formatUsd(value: number): string {
+function formatUsd(value: number): string {
   return value.toLocaleString("en-US", { style: "currency", currency: "USD" })
 }
 
@@ -686,9 +600,140 @@ export function spendSeries(source: UsageHistorySource, startMs: number): readon
   const points = source.spend.map((point): HistoryPoint => ({ atMs: point.hourStartMs, fraction: (running += point.billedUsd) / billed }))
   return [{
     metricKey: "spend",
-    label: source.kind === "metered" ? "Spend" : "Billed beyond the plan",
+    label: MONEY_SPENT.label,
     points: [{ atMs: startMs, fraction: 0 }, ...points],
     resets: [],
     latest: `${formatUsd(billed)} in range`,
   }]
+}
+
+export const INCOMPLETE_USAGE = "Some ended requests are not counted yet"
+
+export const shortDate = (value: number) => new Date(value).toLocaleDateString(undefined, { month: "short", day: "numeric" })
+
+/** Only a matching allowance cap applies to this metric. */
+export function capFor(source: UsageAccountSource, metric: UsageMetric): number | undefined {
+  return source.kind === "subscription" && source.allowanceCap?.metricKey === metric.metricKey ? source.allowanceCap.value : undefined
+}
+
+/** Credit Flywheel only for a cap that supplies the missing provider total. */
+export function capNote(metric: UsageMetric, cap: number | undefined): string | undefined {
+  return cap !== undefined && metric.used?.kind === "count" && usageCountTotal(metric, undefined) === undefined ? "Flywheel cap" : undefined
+}
+
+/** Only a question that the account can answer outranks an accepted mode. */
+export function consentStatus(auth: RuntimeAuthView | undefined, providerId: string, sourceId: string): string | undefined {
+  const consent = auth?.subscriptionSpendConsent
+  if (consent?.kind !== "available") return undefined
+  const modes = consent.accounts.find(account => account.providerId === providerId && account.accountCorrelationId === sourceId)?.modes
+  if (!modes?.length) return undefined
+  if (modes.some(paidModeAwaitsAnswer)) return "Paid use needs your answer"
+  return modes.some(mode => mode.decision === "accepted") ? "Paid use allowed" : "Paid use off"
+}
+
+function gaps(summary: UsageCoverageCounts & { readonly priceUnavailable: boolean }) {
+  return [
+    ...(summary.partialAttempts ? [`${number(summary.partialAttempts)} partial`] : []),
+    ...(summary.unmeasuredAttempts ? [`${number(summary.unmeasuredAttempts)} unmeasured`] : []),
+    ...(summary.priceUnavailable ? ["price unavailable"] : []),
+  ]
+}
+
+/** The part of one provider limit attributed to Flywheel. No account-wide activity is attributed to a model limit. */
+export function windowActivity(source: UsageAccountSource, metricKey: string): string | undefined {
+  if (source.kind !== "subscription" || source.quotaAccounting.state !== "available") return undefined
+  const window = source.quotaAccounting.windows.find(item => item.metricKey === metricKey)
+  if (!window) return undefined
+  if (window.state === "window-unavailable") return "Window usage unavailable"
+  if (!window.attempts && !window.unmeasuredAttempts) return undefined
+  const amount = window.priceUnavailable && !window.includedValueUsd ? "" : `, ${SUBSCRIPTION_VALUE.mark}${formatUsd(window.includedValueUsd)} at API prices`
+  const details = gaps(window)
+  if (window.attempts) details.unshift(`${number(window.tokens.total)} tokens${amount}`)
+  return `Through Flywheel: ${details.join(" · ")}`
+}
+
+interface ActivityLine {
+  readonly label: string
+  readonly value?: string
+  readonly tone?: "warn"
+}
+
+/** The current calendar month. State the start of tracking once, not once per limit. */
+export function activityLines(source: UsageAccountSource): readonly ActivityLine[] {
+  const activity = source.activity
+  if (activity.state === "ledger-unavailable") return [{ label: "This month" }, { label: "Usage ledger unavailable", tone: "warn" }]
+  const start = new Date(activity.startMs)
+  const end = new Date(activity.endMs)
+  const sameMonth = start.getFullYear() === end.getFullYear() && start.getMonth() === end.getMonth()
+  const range = `${shortDate(activity.startMs)}–${sameMonth ? end.getDate() : shortDate(activity.endMs)}`
+  const dates = activity.partial ? `${range}, counted since ${shortDate(activity.trackingStartMs)}` : range
+  const { spent, value } = usageAmounts(activity)
+  const lines: ActivityLine[] = [{ label: "This month", value: dates }]
+  if (!activity.partial && source.kind === "subscription" && source.quotaAccounting.state === "available") {
+    const partial = source.quotaAccounting.windows.find(window => window.state === "available" && window.partial)
+    if (partial?.state === "available") lines.unshift({ label: `Partial windows counted since ${shortDate(partial.trackingStartMs)}` })
+  }
+  if (activity.attempts) {
+    lines.push({ label: MONEY_SPENT.label, value: spent })
+    if (source.kind === "subscription") lines.push({ label: SUBSCRIPTION_VALUE.label, value })
+    lines.push({ label: "Tokens", value: number(activity.tokens.total) })
+  } else if (!activity.unmeasuredAttempts && !activity.incomplete) lines.push({ label: "No usage recorded" })
+  const notes = gaps(activity)
+  if (notes.length) lines.push({ label: notes.join(" · "), tone: "warn" })
+  if (activity.incomplete) lines.push({ label: INCOMPLETE_USAGE, tone: "warn" })
+  if (source.kind === "subscription" && source.quotaAccounting.state === "ledger-unavailable") lines.push({ label: "Usage ledger unavailable", tone: "warn" })
+  if (source.kind === "subscription" && source.quotaAccounting.state === "window-unavailable" && "metrics" in source.observation) lines.push({ label: "Window usage unavailable" })
+  return lines
+}
+
+export interface SpendRow {
+  readonly key: string
+  readonly sourceId?: string
+  readonly model?: string
+  readonly label: string
+  readonly identity?: string
+  readonly summary: UsageStatsSummary
+  readonly metered?: boolean
+}
+
+/** Narrow rows lead with the subscription value, or the bill for metered use. */
+export function spendAmounts(row: SpendRow) {
+  const { spent, value } = usageAmounts(row.summary)
+  const tokens = number(row.summary.tokens.total)
+  const primary = row.metered ? spent : value
+  const secondary = `${row.metered ? "" : `${spent} spent · `}${tokens} tokens`
+  return { spent, value, tokens, primary, secondary }
+}
+
+/** The total, then accounts with their models. A model belongs to its account, not to a global model list. */
+export function spendRows(spend: UsageSpendResult): readonly SpendRow[] {
+  const total: UsageStatsSummary = {
+    ...sumUsageCoverage(spend.sources),
+    estimatedBilledUsd: spend.estimatedBilledUsd, includedValueUsd: spend.includedValueUsd,
+    priceUnavailable: spend.sources.some(source => source.priceUnavailable),
+    tokens: sumUsageTokens(spend.sources.map(source => source.tokens)),
+  }
+  const label = spend.partial || spend.range === "All" ? `Total since ${shortDate(spend.trackingStartMs)}` : "Total"
+  const rows: SpendRow[] = [{ key: "total", label, summary: total, metered: spend.sources.every(source => source.kind === "metered") }]
+  for (const source of spend.sources) {
+    const { sourceId, identity } = source
+    const metered = source.kind === "metered"
+    rows.push({ key: JSON.stringify([sourceId]), sourceId, metered, label: `${source.label}${source.active ? "" : " · inactive"}`, ...(identity ? { identity } : {}), summary: source })
+    for (const summary of source.models) {
+      const { model } = summary
+      rows.push({ key: JSON.stringify([sourceId, model]), sourceId, metered, model, label: model, summary })
+    }
+  }
+  return rows
+}
+
+/** One selectable row's measured activity and the gaps that qualify it. */
+export function spendDetail(summary: UsageStatsSummary): string {
+  const { input, output, cached, uncached, cacheWrite } = usageTokenBreakdown(summary.tokens)
+  const writes = cacheWrite ? `${number(cacheWrite)} cache writes` : ""
+  const breakdown = summary.cacheComplete
+    ? [`${number(cached)} cached`, `${number(uncached)} uncached${writes ? ` (${writes})` : ""}`]
+    : [writes]
+  const requests = `${number(summary.attempts)} ${summary.unmeasuredAttempts ? "measured " : ""}request${summary.attempts === 1 ? "" : "s"}`
+  return [requests, `${number(input)} input`, cacheShare(summary), ...breakdown, `${number(output)} output`, ...gaps(summary)].filter(Boolean).join(", ")
 }

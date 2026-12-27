@@ -39,8 +39,8 @@
 .usage-reset-text { min-width: 0; }
 .usage-reset-list { margin: 0; padding-inline-start: var(--fw-s4); }
 .usage-reset .primary { flex: 0 0 auto; white-space: nowrap; }
-.usage-details { padding: var(--fw-s1) var(--fw-s2); }
-.usage-details summary { cursor: pointer; font-weight: 500; }
+.usage-details > summary::-webkit-details-marker { display: none; }
+.usage-details + button.sheet-row { border: 0; }
 .usage-detail-group { overflow-wrap: anywhere; }
 .usage-details .sheet-row, .usage-detail-group .sheet-section { min-width: 0; overflow-wrap: anywhere; }
 
@@ -59,3 +59,44 @@
 .usage-chart.tone-error .usage-chart-line, .usage-chart.tone-error .usage-chart-mark { stroke: var(--fw-error); }
 .usage-chart.tone-error .usage-chart-area { fill: var(--fw-error); }
 .usage-chart-axis { display: flex; justify-content: space-between; color: var(--fw-fg-muted); font-size: var(--fw-text-xs); }
+
+/* Stats and Spend share amount columns. On phones Spend leads with one amount. */
+.usage-columns {
+  display: grid;
+  gap: var(--fw-s1);
+  width: 100%;
+  padding: var(--fw-s2);
+  font-size: var(--fw-text-sm);
+  font-variant-numeric: tabular-nums;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.usage-columns > span { min-width: 0; }
+.usage-columns > span:not(:first-child) { display: flex; justify-content: space-between; color: var(--fw-fg-muted); }
+.usage-columns-head, .usage-total-only { display: none; }
+@container client (min-width: 40rem) {
+  .usage-columns { grid-template-columns: minmax(0, 1fr) 7em 10em; gap: var(--fw-s2); }
+  .usage-columns > span:not(:first-child) { justify-content: flex-end; text-align: right; }
+  .usage-columns-head { display: grid; color: var(--fw-fg-muted); }
+  .usage-columns-head > span { font-size: var(--fw-text-xs); }
+  .usage-total-only { display: block; }
+  .usage-inline-label { display: none; }
+}
+.usage-spend-row { border-top: 1px solid var(--fw-hairline); }
+.usage-spend-row > summary { grid-template-columns: minmax(0, 1fr) auto; cursor: pointer; border-radius: var(--fw-radius-sm); }
+.usage-spend-row > summary::-webkit-details-marker { display: none; }
+.usage-spend-row > summary:is(:hover, :focus-visible, :active), .usage-spend-row[open] { background: var(--fw-bg-raised-strong); }
+.usage-spend-row > summary > span:first-child { font-weight: 500; }
+.usage-model > summary > :is(span:first-child, .usage-secondary) { padding-inline-start: var(--fw-s3); font-weight: normal; }
+.usage-login, .usage-price-note { display: block; color: var(--fw-fg-muted); font-size: var(--fw-text-xs); }
+.usage-price-note { color: var(--fw-warning); }
+.usage-spend-row > summary > span.usage-wide { display: none; }
+.usage-secondary { grid-column: 1 / -1; font-size: var(--fw-text-xs); }
+@container client (width < 40rem) {
+  .usage-login { display: inline; margin-inline-start: var(--fw-s1); }
+}
+@container client (min-width: 40rem) {
+  .usage-spend-row > summary > span.usage-wide { display: flex; }
+  .usage-spend-row > summary > span.usage-compact { display: none; }
+  .usage-spend .usage-columns { grid-template-columns: minmax(0, 1fr) 7em 10em 6em; }
+}

@@ -5,35 +5,36 @@ import type { ModelAssignmentRow, ModelOptionRow, ModelSelectionEffort } from ".
 import type { RuntimeAuthView } from "../../../protocol/auth/auth-status-protocol-types.js"
 import { isModelTierReference } from "../../../protocol/auth/model-tier-reference.js"
 import { SELECTABLE_EFFORTS } from "../../../infra/providers/llm/models/reasoning-effort.js"
-import { formatTokenPrice } from "../../../protocol/client/format.js"
+import { FAST_UNAVAILABLE, formatTokenPrice, modelAssignmentMark } from "../../../protocol/client/format.js"
 import { wrapHints } from "../../terminal/hint-lines.js"
 import { fastSwitchOn } from "./model-modal-cost.js"
 import type { ModelModalState } from "./model-modal-types.js"
 
 const ASSIGNMENT_CURSOR_AND_SEPARATORS = 3
 
-/** What an assignment row states after its label: the model, its effort and speed, and the mark of an inherited pair. */
-function assignmentPair(row: ModelAssignmentRow, auth: RuntimeAuthView | undefined) {
+/** What an assignment row states after its label: the model, its effort and speed, and a mark for a personal choice. */
+function assignmentPair(row: ModelAssignmentRow, auth: RuntimeAuthView | undefined, workflow: boolean) {
   // Tiers are config vocabulary, never display vocabulary. A row that resolved
   // to a tier ref means no provider listing existed, so the row names the
   // missing precondition instead; effort and source suffixes would read as if
   // a real model were assigned, so they are suppressed with it.
   const unresolved = isModelTierReference(row.model)
-  const sourceLabel = unresolved || !row.matchesInheritedPair ? "" : " ↳"
+  const mark = unresolved ? undefined : modelAssignmentMark(row, workflow)
+  const sourceLabel = mark ? `  ${mark}` : ""
   const model = unresolved ? unresolvedAssignmentLabel(auth) : row.model
   const effortSuffix = unresolved ? "" : `${row.effort === undefined ? "" : ` ${effortDisplayLabel(row.effort)}`}${row.runsFast ? " fast" : ""}`
   return { model, effortSuffix, sourceLabel }
 }
 
 /** The cells that a row of `width` cells leaves for its label when it states its pair in full. Negative when the pair alone is wider. */
-export function assignmentLabelRoom(row: ModelAssignmentRow, width: number, auth: RuntimeAuthView | undefined): number {
-  const { model, effortSuffix, sourceLabel } = assignmentPair(row, auth)
+export function assignmentLabelRoom(row: ModelAssignmentRow, width: number, auth: RuntimeAuthView | undefined, workflow = false): number {
+  const { model, effortSuffix, sourceLabel } = assignmentPair(row, auth, workflow)
   return width - ASSIGNMENT_CURSOR_AND_SEPARATORS - displayWidth(model) - displayWidth(effortSuffix) - displayWidth(sourceLabel)
 }
 
-export function modelAssignmentText(row: ModelAssignmentRow, selected: boolean, theme: TuiTheme, labelWidth: number, width: number, labelStyle: "plain" | "heading" = "plain", auth?: RuntimeAuthView): StyledText {
+export function modelAssignmentText(row: ModelAssignmentRow, selected: boolean, theme: TuiTheme, labelWidth: number, width: number, labelStyle: "plain" | "heading" = "plain", auth?: RuntimeAuthView, workflow = false): StyledText {
   const headingLabel = labelStyle === "heading"
-  const { model, effortSuffix, sourceLabel } = assignmentPair(row, auth)
+  const { model, effortSuffix, sourceLabel } = assignmentPair(row, auth, workflow)
   // Exact model identity affects capability and cost, so the assignment label yields space first.
   const fixedWidth = ASSIGNMENT_CURSOR_AND_SEPARATORS - (headingLabel ? 1 : 0) + displayWidth(effortSuffix) + displayWidth(sourceLabel)
   const fieldsWidth = Math.max(0, width - fixedWidth)
@@ -46,7 +47,7 @@ export function modelAssignmentText(row: ModelAssignmentRow, selected: boolean, 
     headingLabel ? stBold(stFg(theme.text)(labelText)) : stFg(theme.text)(labelText),
     stFg(theme.textSubtle)(` ${modelLabel}${effortSuffix}`),
   ]
-  if (sourceLabel) chunks.push(stFg(theme.primary)(sourceLabel))
+  if (sourceLabel) chunks.push(stFg(theme.textMuted)(sourceLabel))
   return new StyledText(chunks)
 }
 
@@ -190,14 +191,17 @@ function wrappedFastLine(option: ModelOptionRow, on: boolean, width: number): re
   return wrapHints(`${fastState(on)} · ${option.fast?.description ?? otherSpeedPrice(option, on)}`.split(" "), width, " ")
 }
 
-/** The rows that the Fast line of a model takes in the taller of its two states. Zero for a model without Fast. */
+const unavailableFastLine = (width: number) => wrapHints(`Fast: ${FAST_UNAVAILABLE}`.split(" "), width, " ")
+
+/** The rows that the Fast line of a model takes in the taller of its two states. */
 export function fastLineHeight(option: ModelOptionRow, width: number): number {
-  return option.fast === undefined ? 0 : Math.max(wrappedFastLine(option, true, width).length, wrappedFastLine(option, false, width).length)
+  return option.fast === undefined ? unavailableFastLine(width).length : Math.max(wrappedFastLine(option, true, width).length, wrappedFastLine(option, false, width).length)
 }
 
-/** The line under the prices that says whether Fast is on. Empty for a model that does not offer Fast. */
+/** The line under the prices that says whether Fast is on. An unavailable model explains the missing switch. */
 export function fastLineText(option: ModelOptionRow | undefined, on: boolean, theme: TuiTheme, width: number): StyledText {
-  if (option?.fast === undefined) return new StyledText([])
+  if (!option) return new StyledText([])
+  if (!option.fast) return new StyledText([stFg(theme.textMuted)(unavailableFastLine(width).join("\n"))])
   const text = wrappedFastLine(option, on, width).join("\n")
   const stateLength = fastState(on).length
   return new StyledText([stFg(theme[fastMark(on).tone])(text.slice(0, stateLength)), stFg(theme.textMuted)(text.slice(stateLength))])

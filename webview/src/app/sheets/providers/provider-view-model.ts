@@ -1,6 +1,7 @@
 import type { RuntimeAuthStatusSnapshotResult, RuntimeAuthView } from "../../../../../src/protocol/auth/auth-status-protocol-types.js"
 import type { ClientContextValue } from "../../client-context.js"
-import { authStatusState } from "../../../../../src/protocol/client/auth/auth-status-state.js"
+import { authProviderSections, compareAuthProviders } from "../../../../../src/protocol/client/providers/provider-summary.js"
+import { authStatusReading } from "../../../../../src/protocol/client/auth/auth-status-state.js"
 import { serverApiNote } from "../../../../../src/protocol/client/auth/server-copy.js"
 import { accountReading, disconnectConsequence, paidUseEvidence } from "../../../../../src/protocol/client/auth/provider-account-copy.js"
 import { paidModeAwaitsAnswer, subscriptionSpendConsentEnvelopeIds, type SubscriptionSpendConsentMutation } from "../../../../../src/protocol/auth/subscription-spend-consent-protocol-types.js"
@@ -37,14 +38,18 @@ export function providerSheetSource(client: ClientContextValue) {
  *  review cannot enable paid use the runtime has since re-evaluated. */
 
 export interface ProviderViewState {
-  readonly profile: { readonly id: string; readonly displayName: string }
+  readonly profile: RuntimeAuthView["profile"]
   readonly pendingCount: number
   readonly providers: readonly ProviderViewProviderRow[]
+  readonly add: RuntimeAuthView["providers"]
 }
 
 interface ProviderViewProviderRow {
   readonly id: string
   readonly name: string
+  readonly group: RuntimeAuthView["providers"][number]["group"]
+  readonly keyAction?: "Connect" | "Replace key"
+  readonly tone: ReturnType<typeof authStatusReading>["tone"]
   readonly status: string
   readonly source: RuntimeAuthView["providers"][number]["source"]
   readonly detail?: string
@@ -64,6 +69,8 @@ interface ProviderViewAccount {
   readonly id: string
   /** The account's name, with its plan when the provider names one. */
   readonly label: string
+  readonly login: RuntimeAuthView["providers"][number]["accounts"][number]
+  readonly tone: ReturnType<typeof authStatusReading>["tone"]
   readonly status: string
   /** What keeps the account from serving and the step that repairs it. */
   readonly problem?: string
@@ -87,56 +94,63 @@ interface ProviderViewMode {
   readonly pending: boolean
 }
 
-export function buildProviderViewState(auth: RuntimeAuthView): ProviderViewState {
+export function buildProviderViewState(auth: RuntimeAuthView, order?: Map<string, number>): ProviderViewState {
   const consent = auth.subscriptionSpendConsent
   const capabilities = consent.kind === "available" ? consent.accounts : []
-  const providers = auth.providers
-    .filter((provider) => provider.group === "model")
-    .toSorted((left, right) => left.statusRank - right.statusRank || left.displayName.localeCompare(right.displayName))
-    .map((provider): ProviderViewProviderRow => {
-      const accounts = provider.accounts.map((account): ProviderViewAccount => {
-        const accountCorrelationId = account.accountCorrelationId
-        const capability = capabilities.find((candidate) => candidate.providerId === provider.providerId && candidate.accountCorrelationId === accountCorrelationId)
-        const reading = accountReading(provider, account)
-        const { repair } = reading
-        const state = authStatusState(reading.status)
-        return {
-          id: accountCorrelationId,
-          label: reading.title,
-          status: state === "needs-attention" ? "Needs attention" : capability === undefined ? (state === "expired" ? "Expired" : "Connected") : includedQuotaStatus(capability.providerStatus),
-          ...(account.attention === undefined ? {} : { problem: account.attention.message }),
-          ...(repair === undefined ? {} : { repair }),
-          renamable: provider.loginProgram === undefined,
-          disconnectDetail: reading.disconnect,
-          ...(capability?.billingUrl === undefined ? {} : { billingUrl: capability.billingUrl }),
-          modes: capability?.modes.map((mode): ProviderViewMode => ({
-            envelopeId: mode.envelopeId,
-            label: mode.mode === "prepaid" ? "Prepaid" : "Automatic billing",
-            ...paidUseEvidence(mode.evidence),
-            decision: mode.decision,
-            checked: mode.decision === "accepted",
-            pending: paidModeAwaitsAnswer(mode),
-          })) ?? [],
-        }
-      })
-      const holdsCredential = accounts.length === 0 && (provider.source === "stored_key" || provider.source === "oauth" || provider.source === "invalid")
-      const withdrawal = provider.server?.removable ? "Remove" as const : holdsCredential ? "Disconnect" as const : undefined
-      const apiNote = serverApiNote(provider.server)
+  const sorted = auth.providers
+    .toSorted(compareAuthProviders)
+    .map(provider => ({ ...provider, id: provider.providerId }))
+  const { yours, add } = authProviderSections(sorted, auth.subscriptionSpendConsent, order)
+  const providers = yours.map((provider): ProviderViewProviderRow => {
+    const accounts = provider.accounts.map((account): ProviderViewAccount => {
+      const accountCorrelationId = account.accountCorrelationId
+      const capability = capabilities.find((candidate) => candidate.providerId === provider.providerId && candidate.accountCorrelationId === accountCorrelationId)
+      const reading = accountReading(provider, account)
+      const { repair } = reading
+      const state = authStatusReading(reading.status, capability?.providerStatus)
       return {
-        id: provider.providerId,
-        name: provider.displayName,
-        status: [providerStatus(provider), ...(apiNote === undefined ? [] : [apiNote]), ...(provider.keyHint === undefined ? [] : [provider.keyHint])].join(" · "),
-        source: provider.source,
-        ...(provider.detail === undefined ? {} : { detail: provider.detail }),
-        ...(provider.server === undefined ? {} : { server: provider.server }),
-        ...(provider.attention === undefined ? {} : { problem: provider.attention.message }),
-        ...(withdrawal === undefined ? {} : { withdrawal }),
-        disconnectDetail: disconnectConsequence(provider),
-        accounts,
+        id: accountCorrelationId,
+        label: reading.title,
+        login: account,
+        status: state.text,
+        tone: state.tone,
+        ...(account.attention === undefined ? {} : { problem: account.attention.message }),
+        ...(repair === undefined ? {} : { repair }),
+        renamable: provider.loginProgram === undefined,
+        disconnectDetail: reading.disconnect,
+        ...(capability?.billingUrl === undefined ? {} : { billingUrl: capability.billingUrl }),
+        modes: capability?.modes.map((mode): ProviderViewMode => ({
+          envelopeId: mode.envelopeId,
+          label: mode.mode === "prepaid" ? "Use prepaid credits" : "Allow automatic billing",
+          ...paidUseEvidence(mode.evidence, ""),
+          decision: mode.decision,
+          checked: mode.decision === "accepted",
+          pending: paidModeAwaitsAnswer(mode),
+        })) ?? [],
       }
     })
+    const holdsCredential = accounts.length === 0 && (provider.source === "stored_key" || provider.source === "oauth" || provider.source === "invalid")
+    const withdrawal = provider.server?.removable ? "Remove" as const : holdsCredential ? "Disconnect" as const : undefined
+    const state = authStatusReading(provider)
+    const apiNote = serverApiNote(provider.server)
+    return {
+      id: provider.providerId,
+      name: provider.displayName,
+      group: provider.group,
+      ...(provider.kind === "subscription" || provider.loginMethod !== "api-key" || provider.source === "misconfigured" ? {} : { keyAction: provider.source === "unconfigured" ? "Connect" : "Replace key" }),
+      tone: state.tone,
+      status: [state.text, ...(apiNote === undefined ? [] : [apiNote]), ...(provider.keyHint === undefined ? [] : [provider.keyHint])].join(" · "),
+      source: provider.source,
+      ...(provider.detail === undefined ? {} : { detail: provider.detail }),
+      ...(provider.server === undefined ? {} : { server: provider.server }),
+      ...(provider.attention === undefined ? {} : { problem: provider.attention.message }),
+      ...(withdrawal === undefined ? {} : { withdrawal }),
+      disconnectDetail: disconnectConsequence(provider),
+      accounts,
+    }
+  })
   const pendingCount = providers.reduce((total, provider) => total + provider.accounts.reduce((accountTotal, account) => accountTotal + account.modes.filter((mode) => mode.pending).length, 0), 0)
-  return { profile: auth.profile, pendingCount, providers }
+  return { profile: auth.profile, pendingCount, providers, add }
 }
 
 /** Builds one paid-mode decision from the saved account view. Returns nothing for a hidden control. */
@@ -159,24 +173,3 @@ export function createProviderConsentMutation(snapshot: RuntimeAuthStatusSnapsho
     acceptedEnvelopeIds: checked ? [envelopeId] : [],
   }
 }
-
-/** The web client's words for the shared auth status state (`authStatusState`). */
-function providerStatus(provider: RuntimeAuthView["providers"][number]): string {
-  switch (authStatusState(provider)) {
-    case "needs-attention": return "Needs attention"
-    case "invalid": return "Invalid credential"
-    case "unconfigured": return "Not configured"
-    case "misconfigured": return "Misconfigured"
-    case "expired": return "Expired"
-    case "keyless": return "No key needed"
-    case "stored": case "connected": return "Connected"
-  }
-}
-
-function includedQuotaStatus(status: "ok" | "warning" | "exhausted" | "unknown"): string {
-  if (status === "ok") return "Included quota: Healthy"
-  if (status === "warning") return "Included quota: Limited"
-  if (status === "exhausted") return "Included quota: Exhausted"
-  return "Included quota: Unknown"
-}
-

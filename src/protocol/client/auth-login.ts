@@ -1,5 +1,27 @@
+import type { ProviderCatalogDiscovery } from "../auth/provider-model-preference-protocol-types.js"
 import type { RuntimeAuthLoginPrompt, RuntimeAuthLoginResult, RuntimeAuthLoginToken } from "../auth/auth-login-protocol-types.js"
-import type { AuthProviderAccountStatus, AuthProviderStatus, RuntimeAuthView } from "../auth/auth-status-protocol-types.js"
+import type { AuthProviderAccountStatus, AuthProviderStatus, RuntimeAuthLoginQuestion, RuntimeAuthView } from "../auth/auth-status-protocol-types.js"
+
+/** Returns the project's asking episodes in provider-owner order, independent of foreground auth scope. */
+export function loginQuestions(view: Pick<RuntimeAuthView, "loginQuestions"> | undefined): readonly RuntimeAuthLoginQuestion[] {
+  return view?.loginQuestions ?? []
+}
+
+/** A refused login also needs reconnecting when a cached model list remains available. */
+export function providerCatalogRequiresReconnect(catalog: ProviderCatalogDiscovery | undefined): boolean {
+  return catalog?.kind === "unavailable"
+    ? catalog.reason === "authentication-invalid"
+    : catalog?.liveOutcome === "authentication-invalid"
+}
+
+type LoginExpiry = Pick<AuthProviderStatus, "expired" | "renewable"> & {
+  readonly accounts?: readonly Pick<AuthProviderAccountStatus, "renewable">[]
+}
+
+/** A login lapses only when no account can renew its expired token. */
+export function loginExpired(status: LoginExpiry): boolean {
+  return status.expired && !status.renewable && !status.accounts?.some(account => account.renewable)
+}
 
 /** Connecting a provider from a client, step by step.
  *
@@ -48,7 +70,7 @@ export type LoginOutcome =
 export function initialLoginStep(provider: AuthProviderStatus): Extract<LoginStep, { kind: "choose-account" | "working" }> {
   const [only, ...others] = provider.accounts
   if (only === undefined) return { kind: "working", provider }
-  if (others.length === 0 && only.expired) return { kind: "working", provider, instanceId: only.instanceId }
+  if (others.length === 0 && loginExpired(only)) return { kind: "working", provider, instanceId: only.instanceId }
   return { kind: "choose-account", provider }
 }
 

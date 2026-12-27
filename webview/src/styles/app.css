@@ -451,6 +451,8 @@
   flex: 0 0 auto;
 }
 .runtime-fault-fault { color: var(--fw-error); }
+.runtime-remedy { display: block; color: var(--fw-fg); }
+.runtime-remedy code { font-family: var(--fw-font-mono); }
 .runtime-fault-warning { color: var(--fw-warning); }
 /* A module's count beside the session list's search. It is quiet: what needs
    the person shows in the list itself. */

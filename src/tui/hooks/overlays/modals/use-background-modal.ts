@@ -58,13 +58,14 @@ export interface BackgroundModalHook {
   stopBackgroundRow: (rowIndex: number) => void
   setBackgroundFilter: (filter: BackgroundIndexFilter) => void
   /** The child whose Cancel the list asks about now, by name. */
-  backgroundModalCancelQuestion: Accessor<string | undefined>
+  backgroundModalCancelQuestion: Accessor<CancelQuestion | undefined>
   /** The person's answer to that question. */
   answerBackgroundCancel: (confirmed: boolean) => void
 }
 
 /** A child-Cancel question that waits for the person's answer. */
 interface CancelQuestion {
+  readonly kind: "workflow" | "subagent"
   readonly name: string
   readonly answer: (confirmed: boolean) => void
 }
@@ -128,11 +129,11 @@ export function useBackgroundModal(deps: BackgroundModalDeps): BackgroundModalHo
   /** Asks inside the list, which stays mounted, whether to cancel the child
    *  `name` names. A new question or the list's close declines the one
    *  before it. */
-  function askCancel(name: string): Promise<boolean> {
+  function askCancel(name: string, kind: CancelQuestion["kind"]): Promise<boolean> {
     cancelQuestion()?.answer(false)
     return new Promise((resolve) => {
       const question: CancelQuestion = {
-        name,
+        name, kind,
         answer: (confirmed) => {
           if (cancelQuestion() === question) setCancelQuestion(undefined)
           resolve(confirmed)
@@ -149,7 +150,7 @@ export function useBackgroundModal(deps: BackgroundModalDeps): BackgroundModalHo
     const row = rowAt(rowIndex)
     if (!row || !canStopBackgroundRow(row)) return
     setCursor(rowIndex)
-    const confirmed = row.kind === "command" ? Promise.resolve(true) : askCancel(row.title)
+    const confirmed = row.kind === "command" ? Promise.resolve(true) : askCancel(row.title, row.kind)
     void confirmed
       .then((stop) => stop ? dispatchStop(deps.appService, row) : false)
       .catch((err: unknown) => { deps.showToast({ message: errorMessage(err), variant: "error" }) })
@@ -253,7 +254,7 @@ export function useBackgroundModal(deps: BackgroundModalDeps): BackgroundModalHo
     landBackgroundRow,
     stopBackgroundRow,
     setBackgroundFilter,
-    backgroundModalCancelQuestion: () => cancelQuestion()?.name,
+    backgroundModalCancelQuestion: cancelQuestion,
     answerBackgroundCancel: (confirmed) => cancelQuestion()?.answer(confirmed),
   }
 }

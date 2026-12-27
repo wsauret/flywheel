@@ -278,7 +278,7 @@
         "flywheel.projectRoot": {
           "type": "string",
           "default": "",
-          "markdownDescription": "Overrides the project root the runtime opens. When empty, Flywheel applies its own project selection."
+          "markdownDescription": "Overrides the project root Flywheel opens. When empty, Flywheel applies its own project selection."
         }
       }
     },

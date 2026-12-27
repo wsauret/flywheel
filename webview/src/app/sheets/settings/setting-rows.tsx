@@ -1,7 +1,7 @@
 import { Key } from "@solid-primitives/keyed"
 import { createMemo, createSignal, Show, untrack, type Accessor, type JSX } from "solid-js"
 
-import type { AuthProviderStatus } from "../../../../../src/protocol/auth/auth-status-protocol-types.js"
+import { providerStatusReading } from "../../../../../src/protocol/client/auth/auth-status-state.js"
 import { formatModuleNumberList, parseModuleNumberList } from "../../../../../src/protocol/client/modules/module-number-list.js"
 import { formatAutoDeleteSessionDays, parseAutoDeleteSessionDays, settingScopeMark } from "../../../../../src/protocol/client/format.js"
 import { gitAiAttributionReading } from "../../../../../src/protocol/client/copy/git-ai-attribution-copy.js"
@@ -91,16 +91,6 @@ export function createSettingRowState(client: ClientContextValue): SettingRowSta
 
 const compactionText = (tokens: number) => (tokens === 0 ? "off" : tokens.toLocaleString())
 const parseTokens = (raw: string) => raw.trim().toLowerCase() === "off" ? 0 : parseSettingNumber(raw)
-
-/** How a provider module's switch reads: on, and what the credential behind it is doing. */
-function providerState(provider: AuthProviderStatus | undefined): string {
-  if (provider === undefined || provider.source === "unconfigured") return "on, not configured"
-  if (provider.source === "invalid") return "on, credential invalid"
-  if (provider.source === "misconfigured") return "on, misconfigured"
-  if (provider.source === "keyless") return "on, no key needed"
-  if (provider.expired) return "on, signed out"
-  return provider.source === "stored_key" ? "on, key stored" : "on, signed in"
-}
 
 /** What one row that changes a value in place shows, whichever control edits it. */
 interface InPlaceShown {
@@ -199,7 +189,7 @@ function moduleSwitchModel(client: ClientContextValue, view: () => RuntimeModule
     const on = view().moduleIds.includes(id)
     const provider = setting?.providerId === undefined || !on
       ? undefined
-      : providerState(client.state().authStatus?.auth.providers.find((candidate) => candidate.providerId === setting.providerId))
+      : `on, ${providerStatusReading(client.state().authStatus?.auth.providers.find((candidate) => candidate.providerId === setting.providerId)).text}`
     return {
       label: setting?.label ?? id,
       detail: [setting?.description, provider].filter((part): part is string => part !== undefined).join(" · "),

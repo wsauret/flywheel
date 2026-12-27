@@ -66,7 +66,7 @@ describe("spendSeries", () => {
 
   test("a metered key's spend climbs hour by hour to its total in the range", () => {
     const [series] = spendSeries(metered([{ hourStartMs: HOUR, billedUsd: 1, includedUsd: 0 }, { hourStartMs: 2 * HOUR, billedUsd: 3, includedUsd: 0 }]), 0)
-    expect(series?.label).toBe("Spend")
+    expect(series?.label).toBe("Money spent")
     expect(series?.latest).toBe("$4.00 in range")
     expect(series?.points).toEqual([{ atMs: 0, fraction: 0 }, { atMs: HOUR, fraction: 0.25 }, { atMs: 2 * HOUR, fraction: 1 }])
   })
@@ -74,6 +74,6 @@ describe("spendSeries", () => {
   test("nothing billed is no series, and a subscription charts only spend beyond the plan", () => {
     expect(spendSeries(metered([]), 0)).toEqual([])
     expect(spendSeries(metered([{ hourStartMs: 0, billedUsd: 0, includedUsd: 2 }]), 0)).toEqual([])
-    expect(spendSeries({ ...metered([{ hourStartMs: 0, billedUsd: 0.5, includedUsd: 2 }]), kind: "subscription" }, 0)[0]?.label).toBe("Billed beyond the plan")
+    expect(spendSeries({ ...metered([{ hourStartMs: 0, billedUsd: 0.5, includedUsd: 2 }]), kind: "subscription" }, 0)[0]?.label).toBe("Money spent")
   })
 })

@@ -62,7 +62,7 @@ const KERNEL_COMMANDS: readonly KernelCommand[] = [
     opens: "background",
   },
   { id: "status", title: KERNEL_COMMAND_NAMES.status, description: "Version, model, account, and connection health", aliases: [], menu: top(100), opens: "status" },
-  { id: "profile", title: KERNEL_COMMAND_NAMES.profile, description: "Pick or name an auth profile for this session, new sessions or both", aliases: [], menu: top(110), opens: "auth-profiles" },
+  { id: "profile", title: KERNEL_COMMAND_NAMES.profile, description: "Pick or name a profile for this session, new sessions or both", aliases: [], menu: top(110), opens: "auth-profiles" },
   {
     id: "doctor",
     title: KERNEL_COMMAND_NAMES.doctor,

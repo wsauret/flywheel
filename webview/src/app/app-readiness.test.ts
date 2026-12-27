@@ -512,6 +512,24 @@ test("The phone can submit to a loaded chat without presence, but holds the draf
   } finally { mounted.dispose() }
 })
 
+test("a local service fault keeps the notice and command mounted until recovery", async () => {
+  const mounted = fixture.mountAppReadiness({ chat: true })
+  try {
+    mounted.health({ kind: "faulted", since: 1 })
+    await settle()
+    const notice = find(mounted, "runtime-fault")
+    const command = mounted.elements().find(node => node.tag === "code" && mounted.textOf(node) === "flywheel kill")
+    assert.ok(notice && command && notice.contains(command))
+    mounted.health({ kind: "faulted", since: 1 })
+    await settle()
+    assert.equal(find(mounted, "runtime-fault"), notice)
+    assert.ok(notice.contains(command))
+    mounted.health({ kind: "healthy" })
+    await settle()
+    assert.equal(find(mounted, "runtime-fault"), undefined)
+  } finally { mounted.dispose() }
+})
+
 // A short freeze of the machine, such as a suspended runtime, makes the relay
 // report it offline for a few seconds while the lane is still within its
 // fault window. The chat stays as it was and the machine list stays away;

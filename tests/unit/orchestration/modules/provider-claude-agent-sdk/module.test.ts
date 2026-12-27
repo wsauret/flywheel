@@ -446,9 +446,9 @@ describe("the Agent SDK provider module", () => {
     const outcome = await usage.read(LOGGED_IN);
 
     expect(outcome).toMatchObject({ kind: "success", report: { providerStatus: "ok", plan: "Claude Max", metrics: [
-      { metricKey: "seven_day", label: "Seven days (all models)", rank: 0, scope: { kind: "account" }, timing: { kind: "unavailable" }, usedFraction: 0.175, used: { kind: "percentage", value: 0.175, provenance: "provider", precision: "exact" } },
-      { metricKey: "five_hour", label: "Five hours", rank: 1, scope: { kind: "account" }, timing: { kind: "unavailable", resetAtMs: Date.parse("2027-01-15T10:00:00.000Z") }, usedFraction: 0.42, used: { kind: "percentage", value: 0.42, provenance: "provider", precision: "exact" } },
-      { metricKey: "seven_day_overage_included", label: "Seven days (Fable)", rank: 2, scope: { kind: "feature", featureKey: "Fable" }, timing: { kind: "unavailable", resetAtMs: Date.parse(fable.resets_at) }, usedFraction: 0.02, used: { kind: "percentage", value: 0.02, provenance: "provider", precision: "exact" } },
+      { metricKey: "seven_day", label: "Weekly limit", rank: 0, scope: { kind: "account" }, timing: { kind: "unavailable" }, usedFraction: 0.175, used: { kind: "percentage", value: 0.175, provenance: "provider", precision: "exact" } },
+      { metricKey: "five_hour", label: "5-hour limit", rank: 1, scope: { kind: "account" }, timing: { kind: "unavailable", resetAtMs: Date.parse("2027-01-15T10:00:00.000Z") }, usedFraction: 0.42, used: { kind: "percentage", value: 0.42, provenance: "provider", precision: "exact" } },
+      { metricKey: "seven_day_overage_included", label: "Weekly limit (Fable)", rank: 2, scope: { kind: "feature", featureKey: "Fable" }, timing: { kind: "unavailable", resetAtMs: Date.parse(fable.resets_at) }, usedFraction: 0.02, used: { kind: "percentage", value: 0.02, provenance: "provider", precision: "exact" } },
     ] } });
     expect(outcome.kind === "success" ? outcome.report.metrics : []).toHaveLength(3);
     // The CLI that answers runs on the account's own login, at background priority in a scope of the runtime's launch
@@ -482,16 +482,16 @@ describe("the Agent SDK provider module", () => {
 
     // Before any reply in this process names the model, the report's window shows under a label that names no model.
     usage.readings.record(login, { sevenDay: weekly, models: [eventModel(0.03)] }, now - 60_000);
-    expect(modelMetric(await usage.read(LOGGED_IN))).toEqual([expect.objectContaining({ metricKey: "seven_day_overage_included", label: "Seven days (one model)", rank: 2, usedFraction: 0.03 })]);
+    expect(modelMetric(await usage.read(LOGGED_IN))).toEqual([expect.objectContaining({ metricKey: "seven_day_overage_included", label: "Weekly limit (one model)", rank: 2, usedFraction: 0.03 })]);
 
     // A reply that names one model window names the report's window; the metric key does not change.
     const resetsAt = new Date(now + 86_400_000).toISOString();
     usage.readings.record(login, { sevenDay: weekly }, now - 6 * 60_000);
     usage.answer({ loggedIn: true, reply: { rate_limits_available: true, rate_limits: { seven_day: { utilization: 40, resets_at: resetsAt }, model_scoped: [{ display_name: "Fable", utilization: 2, resets_at: resetsAt }] } } });
     const replied = modelMetric(await usage.read(LOGGED_IN));
-    expect(replied).toEqual([expect.objectContaining({ metricKey: "seven_day_overage_included", label: "Seven days (Fable)", usedFraction: 0.02 })]);
+    expect(replied).toEqual([expect.objectContaining({ metricKey: "seven_day_overage_included", label: "Weekly limit (Fable)", usedFraction: 0.02 })]);
     usage.readings.record(login, { sevenDay: weekly, models: [eventModel(0.05)] }, now);
-    expect(modelMetric(await usage.read(LOGGED_IN))).toEqual([expect.objectContaining({ metricKey: "seven_day_overage_included", label: "Seven days (Fable)", usedFraction: 0.05 })]);
+    expect(modelMetric(await usage.read(LOGGED_IN))).toEqual([expect.objectContaining({ metricKey: "seven_day_overage_included", label: "Weekly limit (Fable)", usedFraction: 0.05 })]);
     // A report without the window keeps the window that the reply stated, so the meter stays on view.
     usage.readings.record(login, { sevenDay: weekly }, now);
     expect(modelMetric(await usage.read(LOGGED_IN))).toEqual(replied);
@@ -502,14 +502,14 @@ describe("the Agent SDK provider module", () => {
     usage.answer({ loggedIn: true, reply: { rate_limits_available: true, rate_limits: { seven_day: { utilization: 40, resets_at: resetsAt } } } });
     expect(modelMetric(await usage.read(LOGGED_IN))).toEqual(replied);
     usage.readings.record(login, { sevenDay: weekly, models: [eventModel(0.06)] }, now);
-    expect(modelMetric(await usage.read(LOGGED_IN))).toEqual([expect.objectContaining({ label: "Seven days (Fable)", usedFraction: 0.06 })]);
+    expect(modelMetric(await usage.read(LOGGED_IN))).toEqual([expect.objectContaining({ label: "Weekly limit (Fable)", usedFraction: 0.06 })]);
 
     // A named window whose reset the reply does not state stays on view when a report carries no model window.
     usage.readings.record(login, { sevenDay: weekly }, now - 6 * 60_000);
     usage.answer({ loggedIn: true, reply: { rate_limits_available: true, rate_limits: { seven_day: { utilization: 40, resets_at: resetsAt }, model_scoped: [{ display_name: "Fable", utilization: 9, resets_at: null }] } } });
     await usage.read(LOGGED_IN);
     usage.readings.record(login, { sevenDay: weekly }, now);
-    expect(modelMetric(await usage.read(LOGGED_IN))).toEqual([expect.objectContaining({ label: "Seven days (Fable)", usedFraction: 0.09, timing: { kind: "unavailable" } })]);
+    expect(modelMetric(await usage.read(LOGGED_IN))).toEqual([expect.objectContaining({ label: "Weekly limit (Fable)", usedFraction: 0.09, timing: { kind: "unavailable" } })]);
 
     // With several named windows the report cannot say which one it states, so the reply's windows stay as it stated them.
     usage.readings.record(login, { sevenDay: weekly }, now - 6 * 60_000);

@@ -2,13 +2,14 @@
 
 import { StyledText, bold as stBold, fg as stFg, type TextChunk, type TextRenderable } from "@opentui/core"
 import type { TuiTheme } from "@tui/context/theme/tui-theme"
-import { chunksWidth, displayWidth, fitChunks, truncateToWidth } from "@tui/terminal/text.js"
+import { chunksWidth, displayWidth, fitChunks, nextGraphemeBoundary, truncateToWidth } from "@tui/terminal/text.js"
 import { createEffect, createMemo, For, type JSX } from "solid-js"
 import { snippetParts } from "../../../protocol/transcript/search-snippet.js"
 import { formatCompactTimeAgo, pickerRowLastActive, pickerRowLines, buildDiffStatChunks, stopDetail } from "./picker-helpers.js"
 import { MARK_GLYPHS, markColor, type ChatMark } from "../../components/notices/chat-marks.js"
-import type { PickerCorruptRow, PickerFoundRow, PickerSessionRow, SelectablePickerRow } from "./picker-types.js"
+import type { PickerFoundRow, PickerSessionRow, SelectablePickerRow } from "./picker-types.js"
 
+const DELETE_PROMPT = "Press ctrl+d again to delete "
 const TITLE_ELLIPSIS = "…"
 /** Indents a row's details under its title, past the cursor and the status dot. */
 const DETAIL_INDENT = "    "
@@ -41,17 +42,29 @@ function buildSessionRowLines(input: BuildSessionRowChunksInput): TextChunk[][] 
   const width = Math.max(0, input.rowWidth)
   if (width === 0) return []
   const fit = (chunks: readonly TextChunk[]) => fitChunks(padChunks(chunks, input.theme, width), width)
-  if (input.row.kind === "found") return [fit(sessionRowChunks(input, input.row)), ...foundDetailLines(input, input.row).map(fit)]
-  const first = fit(input.row.kind === "corrupt" ? corruptRowChunks(input, input.row) : sessionRowChunks(input, input.row))
-  const stopped = input.row.kind === "session" ? input.row.stopped : undefined
+  const { row } = input
+  const name = row.kind === "corrupt" ? row.sessionId : row.session.title || row.session.shortTitle || row.session.id
+  const first = isConfirming(input)
+    ? [stFg(input.theme.background)(deletePrompt(name, width))]
+    : fit(row.kind === "corrupt" ? corruptRowChunks(input, name) : sessionRowChunks(input, row, name))
+  const lines = [first]
+  if (row.kind === "found") lines.push(...foundDetailLines(input, row).map(fit))
+  const stopped = row.kind === "session" ? row.stopped : undefined
   const detail = stopped ? stopDetail(stopped) : undefined
-  const lines = !stopped || detail === undefined ? [first] : [first, fit([
+  if (stopped && detail !== undefined) lines.push(fit([
     stFg(input.theme.textMuted)(DETAIL_INDENT),
     stFg(stopped.ending.kind === "completed" ? input.theme.textMuted : input.theme.error)(detail),
-  ])]
+  ]))
   // A row that waits on its delete confirmation is painted in the error
   // colour, so every line of it takes the background colour to stay legible.
   return isConfirming(input) ? lines.map((line) => line.map((chunk) => ({ ...chunk, fg: input.theme.background }))) : lines
+}
+
+function deletePrompt(name: string, width: number): string {
+  const room = width - displayWidth(DELETE_PROMPT)
+  const first = name.slice(0, nextGraphemeBoundary(name, 0))
+  const compact = displayWidth(name) > room && displayWidth(first + TITLE_ELLIPSIS) > room
+  return titleToWidth((compact ? "ctrl+d delete " : DELETE_PROMPT) + name, width)
 }
 
 function isConfirming(input: BuildSessionRowChunksInput): boolean {
@@ -87,10 +100,9 @@ export function SessionPickerRow(props: SessionPickerRowProps): JSX.Element {
   )
 }
 
-function sessionRowChunks(input: BuildSessionRowChunksInput, row: PickerSessionRow | PickerFoundRow): TextChunk[] {
+function sessionRowChunks(input: BuildSessionRowChunksInput, row: PickerSessionRow | PickerFoundRow, title: string): TextChunk[] {
   const { theme } = input
   const { session } = row
-  const title = isConfirming(input) ? "Press ctrl+d again to confirm" : session.title || session.shortTitle || session.id
   const leftChunks: TextChunk[] = rowPrefix(input)
 
   if (session.id === input.foregroundId) leftChunks.push(stFg(theme.success)("(current) "))
@@ -134,9 +146,8 @@ function foundDetailLines(input: BuildSessionRowChunksInput, row: PickerFoundRow
   return lines
 }
 
-function corruptRowChunks(input: BuildSessionRowChunksInput, row: PickerCorruptRow): TextChunk[] {
+function corruptRowChunks(input: BuildSessionRowChunksInput, title: string): TextChunk[] {
   const { theme } = input
-  const title = isConfirming(input) ? "Press ctrl+d again to confirm" : row.sessionId
   const leftChunks: TextChunk[] = [...rowPrefix(input), stFg(theme.error)("! ")]
   const rightChunks: TextChunk[] = [stFg(theme.textMuted)("  "), stFg(theme.error)("unreadable")]
   const titleWidth = Math.max(0, input.rowWidth - chunksWidth(leftChunks) - chunksWidth(rightChunks))

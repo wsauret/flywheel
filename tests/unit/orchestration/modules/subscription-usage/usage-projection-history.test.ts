@@ -1,4 +1,6 @@
 import { describe, expect, test } from "bun:test"
+import { Schema } from "effect"
+import { runtimeQueryResultSchema } from "../../../../../src/protocol/rpc/runtime-protocol-schemas.js"
 
 import type { UsageHourlySpend } from "../../../../../src/infra/providers/llm/usage/usage-authority.js"
 import { projectUsageAccounts, projectUsageHistory, projectUsageSpend, type CurrentUsageObservationSet, type MeteredUsageSource } from "../../../../../src/orchestration/modules/subscription-usage/usage-projection.js"
@@ -27,9 +29,23 @@ describe("projectUsageHistory", () => {
     const spend = projectUsageSpend({ ...input, range: "24h", entries, trackingStart: entries.start, incomplete: false })
     const usage = projectUsageAccounts({ ...input, activity: spend, quotaBySource: new Map(), allowanceCaps: new Map() })
     const history = projectUsageHistory({ ...input, history: { range: "24h", startMs: 0, endMs: metadata.asOf, accounts: accounts.map((account) => historyAccount(account, [], 0, metadata.asOf)) }, spend: entries })
+    expect(Schema.decodeUnknownSync(runtimeQueryResultSchema("usage.spend"))(spend)).toEqual(spend)
+    expect(Schema.decodeUnknownSync(runtimeQueryResultSchema("usage.history"))(history)).toEqual(history)
+    expect(spend.sources.map(source => source.identity)).toEqual(["second@example.com", undefined, undefined])
+    expect(history.sources.map(source => source.identity)).toEqual(["first@example.com", "second@example.com"])
     expect(usage.sources.map(({ label }) => label)).toEqual(["Anthropic 1", "Anthropic 2"])
     expect(history.sources.map(({ label }) => label)).toEqual(["Anthropic 1", "Anthropic 2"])
     expect(spend.sources.map(({ label, active }) => [label, active])).toEqual([["Anthropic 2", true], ["Anthropic 1", false], ["Anthropic 2", false]])
+  })
+
+  test("names a stored metric from the active reading without changing its history", () => {
+    const account = { providerId: "chatgpt", instanceId: "first" }
+    const metric = { metricKey: "primary_window", label: "Primary window", rank: 0, scope: { kind: "account" as const }, timing: { kind: "unavailable" as const }, usedFraction: 0.3 }
+    const sample = { ...account, subjectDigest: "v1:example", hourStartMs: HOUR, observedAtMs: HOUR, readerGeneration: 1, providerStatus: "ok" as const, metrics: [metric], spendSources: [] }
+    const observed = { ...metadata, accounts: [{ ...sample, state: "supported" as const, metrics: [{ ...metric, label: "5-hour limit", usedFraction: 0.4 }] }] }
+    const history = projectUsageHistory({ metadata, current: observed, metered: [], providerDisplayName: () => "ChatGPT", metricDetail: () => false, history: { range: "24h", startMs: 0, endMs: metadata.asOf, accounts: [historyAccount(account, [sample], 0, metadata.asOf)] }, spend: undefined })
+    expect(history.sources[0]?.latest[0]).toMatchObject({ label: "5-hour limit", usedFraction: 0.3 })
+    expect(metric.label).toBe("Primary window")
   })
 
   test("keeps hourly billed and covered spend separate for a key and a metered account", () => {
@@ -49,6 +65,7 @@ describe("projectUsageHistory", () => {
     const unreported = { ...attributed, model: "gpt", cacheComplete: false }
     const spend = projectUsageSpend({ metadata, range: "24h", entries: { start: new Date(0).toISOString(), end: new Date(10 * HOUR).toISOString(), groups: [attributed, unreported] }, trackingStart: new Date(0).toISOString(), incomplete: false, current, metered: [account], providerDisplayName: (id) => id })
     expect(spend.sources).toEqual([expect.objectContaining({ sourceId, kind: "metered", label: "Anthropic Sub", active: true, estimatedBilledUsd: 4, cacheComplete: false })])
+    expect(spend.sources[0]?.identity).toBeUndefined()
     expect(spend.sources[0]?.models.map(({ model, cacheComplete }) => [model, cacheComplete])).toEqual([["claude", true], ["gpt", false]])
   })
 

@@ -89,6 +89,6 @@ export class RuntimeCallTimeout extends Schema.TaggedError<RuntimeCallTimeout>()
   /** The action-oriented message shared by both bounded client lanes, so a
    *  timed-out read never surfaces as a contentless toast. */
   static forDeadline(deadlineMs: number): RuntimeCallTimeout {
-    return new RuntimeCallTimeout({ message: `The runtime didn't respond within ${Math.round(deadlineMs / 1000)}s - it may be busy or starting up. Try again in a moment.` })
+    return new RuntimeCallTimeout({ message: `Flywheel did not respond within ${Math.round(deadlineMs / 1000)}s. It may be busy or starting up. Try again in a moment.` })
   }
 }

@@ -110,7 +110,7 @@ export function BackgroundSheet(props: { readonly docked?: boolean; readonly onC
   const stop = (row: BackgroundWorkRow) => {
     const confirmed = row.kind === "command"
       ? client.confirm({ title: `Stop ${row.title}?`, detail: "The work ends now. Its output so far stays in the transcript.", confirmLabel: "Stop", destructive: true })
-      : client.confirm(childCancelRequest(row.title))
+      : client.confirm(childCancelRequest(row.title, { kind: row.kind }))
     void confirmed.then((stopped) => {
       if (stopped) void client.actions.run(actionKey("stop-tool", row.id), () => stopBackgroundRow(client.connection, row))
     })

@@ -208,7 +208,7 @@ function buildGroups(deps: PanelDeps, settingRows: () => readonly InPlaceSetting
       label: "Cancel",
       description: "Cancel this run for good. It cannot resume.",
       run: () => {
-        void client.confirm(childCancelRequest(selectedSession?.title || sessionId)).then((confirmed) => { if (confirmed) actions.stop(sessionId) })
+        void client.confirm(childCancelRequest(selectedSession?.title || sessionId, { kind: "subagent", interruptible: offered.primary === "interrupt" })).then((confirmed) => { if (confirmed) actions.stop(sessionId) })
       },
     }]),
     ...(sessionId === undefined || childActions !== undefined ? [] : [{
@@ -250,8 +250,8 @@ function buildGroups(deps: PanelDeps, settingRows: () => readonly InPlaceSetting
       },
     ]),
     ...moduleMenuRows(client, "panel"),
-    ...hostRow("flywheel.showRuntimeLog", { id: "runtime-log", label: HOST_ACTION_NAMES["flywheel.showRuntimeLog"], description: "Open the runtime's own output", filterOnly: true }),
-    { id: "reconnect", label: HOST_ACTION_NAMES["flywheel.reconnect"], description: "Reconnect to the Flywheel runtime", filterOnly: true, run: () => actions.reconnect() },
+    ...hostRow("flywheel.showRuntimeLog", { id: "runtime-log", label: HOST_ACTION_NAMES["flywheel.showRuntimeLog"], description: "Open Flywheel's log", filterOnly: true }),
+    { id: "reconnect", label: HOST_ACTION_NAMES["flywheel.reconnect"], description: "Reconnect to Flywheel", filterOnly: true, run: () => actions.reconnect() },
     // The version rides as the value because it is the first thing a report
     // needs and this row is where a person goes when something is wrong. The
     // runtime serves this client and refuses any other build, so its version

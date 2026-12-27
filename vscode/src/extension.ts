@@ -369,7 +369,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       // drop their attach and take the next one.
       live.connection.reconnect()
       panel.command({ type: "reconnect" })
-      void vscode.window.showInformationMessage("Flywheel is reattaching to the runtime.")
+      void vscode.window.showInformationMessage("Reconnecting to Flywheel.")
     }),
     // The client's command panel is the one settings surface; the palette
     // command lands the user in it rather than maintaining a second quick-pick

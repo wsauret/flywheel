@@ -110,7 +110,7 @@ export function createShellNavigation(deps: ShellNavigationDeps) {
       return row === undefined ? undefined : effectiveSessionShortTitle(row.title, row.shortTitle)
     },
     navigateSession: activateSessionById, showToast: services.showToast, dispatchCommand: deps.dispatchCommand,
-    confirmCancel: (name) => confirmChildCancel(overlay.dialog, name),
+    confirmCancel: (name, options) => confirmChildCancel(overlay.dialog, name, options),
     composer: viewerComposer, openWorkflowModels,
   })
   const modules = moduleNavigation(moduleClients)

@@ -77,17 +77,17 @@ async function seedProfile(profileId: string, displayName: string, isolated: boo
     const activeStart = now - 3 * day
     const activeEnd = now + 4 * day
     const metrics = [
-      exactMetric("chatgpt:weekly", "Weekly quota", 0, 0.18 + index * 0.07, activeStart, activeEnd),
+      exactMetric("chatgpt:weekly", "Weekly limit", 0, 0.18 + index * 0.07, activeStart, activeEnd),
       exactMetric("chatgpt:expired", "Prior quota (expired)", 1, 0.97, now - 14 * day, now - 7 * day),
       { metricKey: "chatgpt:tokens", label: "Provider tokens", scope: { kind: "account" }, rank: 2, timing: { kind: "unavailable" }, used: count(12_345 + index), limit: count(50_000), providerStatus: "ok" },
-      exactMetric("codex_spark:secondary_window", "Spark weekly", 3, 0.42, activeStart, activeEnd),
+      exactMetric("codex_spark:secondary_window", "Spark · Weekly limit", 3, 0.42, activeStart, activeEnd),
     ] satisfies SubscriptionUsageReport["metrics"]
     usage.record(report("chatgpt", label, metrics))
   }
   if (!isolated) {
-    usage.record(report("opencode_go", "Go Timing Unavailable", [unavailableMetric("go:rolling", "Go rolling", 0, 0.31)]))
+    usage.record(report("opencode_go", "Go Timing Unavailable", [unavailableMetric("go:rolling", "Rolling limit", 0, 0.31)]))
     usage.record(report("github_copilot", "Copilot Timing Unavailable", [unavailableMetric("copilot:premium_interactions", "Premium interactions", 0, 0.63)]))
-    usage.record(report("supergrok", "SuperGrok Timing Unavailable", [unavailableMetric("supergrok:rolling", "SuperGrok rolling", 0, 0.74)]))
+    usage.record(report("supergrok", "SuperGrok Timing Unavailable", [unavailableMetric("supergrok:rolling", "Credit limit", 0, 0.74)]))
   }
 
   const models = isolated ? ["isolated-model"] : ["claude-sonnet-4", "claude-opus-4", "gpt-5", "gpt-5-mini", "gemini-2.5-pro", "deepseek-r1", "qwen-max", "unknown-price-model"]

@@ -61,7 +61,7 @@ function ChildActivityBlock(props: AgentGroupBlockProps) {
   const canOpen = () => !initializing() && sessionId() !== undefined && navigate !== undefined
   const action = useProcessToggle(canOpen, () => { if (props.block.linkUri) navigate?.(props.block.linkUri) }, active, controlAt)
   const offered = () => subagentCardControls(row(), active())
-  const stop = () => initializing() ? undefined : childProcessControl(props.processControls, props.block.toolUseId, props.block.label, sessionId() !== undefined, offered().stop)
+  const stop = () => initializing() ? undefined : childProcessControl(props.processControls, props.block.toolUseId, props.block.label, sessionId() !== undefined, offered().stop, { kind: "subagent", interruptible: offered().primary === "interrupt" })
     ?? (active() ? rowProcessControl(props.processControls, props.block.toolUseId) : undefined)
   const headerControls = createMemo(() => {
     const items: RowProcessControl[] = []

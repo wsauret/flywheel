@@ -12,7 +12,7 @@ import type { ModuleRow } from "../../protocol/protocol-module.js"
 import { formatRuntimeIdentity, type RuntimeIdentity } from "../../protocol/client/runtime/runtime-identity.js"
 import { Button } from "../components/controls/button.js"
 import { startupTrace } from "../../infra/diagnostics/startup-trace.js"
-import { NO_PROVIDER_READY } from "../../protocol/client/providers/provider-setup.js"
+import { providerSetupAction } from "../../protocol/client/providers/provider-summary.js"
 import type { ReleaseNotice } from "../../protocol/runtime/update-protocol-types.js"
 import { useHeaderToggle } from "./output-blocks/use-body-toggle.js"
 import { stLink } from "../terminal/text-attributes.js"
@@ -53,11 +53,14 @@ export interface SessionIntroProps {
   moduleRows: Accessor<readonly ModuleRow[]>
   availableWidth: Accessor<number>
   noProviderReady?: () => boolean
+  setupAction?: Accessor<string>
 }
 
 export function SessionIntroBlock(props: SessionIntroProps) {
   const themeCtx = useTheme()
-  const tip = createMemo(() => fontTipMessage(props.fontTipDismissed(), untrack(() => ({ accountHome: props.accountHome, userDataRoot: props.userDataRoot }))))
+  const needsProvider = () => props.noProviderReady?.() === true
+  const model = () => needsProvider() ? "none" : props.modelLabel()
+  const tip = createMemo(() => needsProvider() ? undefined : fontTipMessage(props.fontTipDismissed(), untrack(() => ({ accountHome: props.accountHome, userDataRoot: props.userDataRoot }))))
   const cardWidth = createMemo(() => Math.max(1, Math.min(CARD_MAX_WIDTH, props.availableWidth())))
   const innerWidth = createMemo(() => Math.max(0, cardWidth() - CARD_CHROME_WIDTH))
   const title = createMemo(() => titleContent(formatRuntimeIdentity(props.runtimeIdentity(), props.showBuild()), themeCtx.theme))
@@ -84,8 +87,10 @@ export function SessionIntroBlock(props: SessionIntroProps) {
       >
         <StyledLine content={title} wrap />
         <text> </text>
-        <Show when={props.modelLabel()} keyed>
-          {(label) => <StyledLine content={() => commandRowContent("model:", label, "/model", "to change", innerWidth(), themeCtx.theme)} />}
+        <Show when={model()}>
+          {(label) => <StyledLine content={() => needsProvider()
+            ? commandRowContent("model:", label(), "/auth", "to connect one", innerWidth(), themeCtx.theme)
+            : commandRowContent("model:", label(), "/model", "to change", innerWidth(), themeCtx.theme)} />}
         </Show>
         <StyledLine content={directory} />
         {props.branchName() === undefined ? null : <StyledLine content={branch} />}
@@ -115,9 +120,9 @@ export function SessionIntroBlock(props: SessionIntroProps) {
           </box>
         )}
       </Show>
-      {props.noProviderReady?.() === true ? (
-        <text fg={themeCtx.theme.warning} width={cardWidth()} wrapMode="word">{`${NO_PROVIDER_READY}; run \`/auth\` to set one up.`}</text>
-      ) : null}
+      <Show when={needsProvider()}>
+        <text fg={themeCtx.theme.warning} width={cardWidth()} wrapMode="word">{`${props.setupAction?.() ?? providerSetupAction(undefined)} with /auth to start.`}</text>
+      </Show>
       {tip() ? (
         <text fg={themeCtx.theme.textMuted} width={cardWidth()} wrapMode="word">{tip()}</text>
       ) : null}

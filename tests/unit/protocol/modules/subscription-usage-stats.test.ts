@@ -61,11 +61,10 @@ test("the requests that Flywheel sent by itself read by kind, and nothing shows 
     { purpose: "compaction", ...summary },
     { purpose: "script-call", ...summary, attempts: 1_200, unmeasuredAttempts: 3, includedValueUsd: 2, priceUnavailable: true },
   ] })).toEqual({
-    heading: "Sent by Flywheel",
-    scopeLine: "Requests that Flywheel sent by itself. The totals include them.",
+    heading: "Sent by Flywheel, included above",
     rows: [
-      { purpose: "compaction", label: "Compaction", value: "1 request · $0.25 billed · $0.00 subscription-equivalent value" },
-      { purpose: "script-call", label: "Script model calls", value: "1,203 requests (3 unmeasured) · $0.25 billed · $2.00 subscription-equivalent value · some prices unavailable" },
+      { purpose: "compaction", label: "Compaction", value: "1 request · $0.25" },
+      { purpose: "script-call", label: "Script model calls", value: "1,203 requests (3 unmeasured) · Money spent $0.25 · Subscription value ~$2.00 · price unavailable" },
     ],
   })
 })
@@ -86,11 +85,10 @@ test("generation comparison rows share exact model effort labels, unavailable re
     { label: "plain", value: "18.2 avg tok/s" },
   ])
   expect(lines.coverageLines).toEqual([
-    "2 measured requests · 1 known unmeasured requests · 2 excluded output blocks",
-    "Some output has no measurement. Historical request coverage can be unknown.",
-    "Single-chunk output has no measurable streaming duration. Historical requests are not backfilled.",
+    "2 measured requests · 1 unmeasured request · 2 excluded output blocks",
+    "Some output could not be timed. Older requests may have no measurements.",
   ])
-  expect(lines.basisLine).toBe("O200kBase local comparison tokens. Assistant text and streamed tool arguments only. Not billed provider tokens.")
-  expect(generationSpeedLines(generation).rows).toEqual([{ label: "Generation speed", value: "Not measured" }])
+  expect(lines.basisLine).toBe("O200kBase comparison tokens for streamed text and tool arguments, not billed tokens.")
+  expect(generationSpeedLines(generation).rows).toEqual([])
   expect(generationSpeedLines({ basis: "O200kBase", coverageComplete: true, totals, models: [] }).coverageLines).toHaveLength(1)
 })
