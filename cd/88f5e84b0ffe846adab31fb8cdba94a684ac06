@@ -1,0 +1,94 @@
+docs/product-intent/interaction.md
+  h_4b47e9e4a8b456 521
+src/infra/substrate/store/conversation-fts.ts
+  h_4b47e9e4a8b456 14-15,26,44,100-101,126,286,299,302,304,310,313-314
+src/infra/substrate/store/search/conversation-recall-search.ts
+  h_4b47e9e4a8b456 84,108-109,114-115,118,238,369-371
+src/orchestration/modules/subscription-usage/usage-projection.ts
+  h_4b47e9e4a8b456 146-147,155-170,198,213-215,217,222,263,278-279,289-292,316,322,329
+src/orchestration/session/conversation-records/transcript-search.ts
+  h_4b47e9e4a8b456 4-5,92,94
+src/protocol/client/work/background-index.ts
+  h_4b47e9e4a8b456 157-161
+src/protocol/transcript/search-snippet.ts
+  h_4b47e9e4a8b456 7-19
+src/tui/modals/auth/auth-modal.tsx
+  h_4b47e9e4a8b456 18,239-250,256,267
+src/tui/modals/background-modal.tsx
+  h_4b47e9e4a8b456 9,40,45-46,57,166
+src/tui/modals/model/model-modal-text.ts
+  h_4b47e9e4a8b456 219,222,224-225
+src/tui/modules/mcp/modal.tsx
+  h_4b47e9e4a8b456 41-47,66,83,85,182,187,190-196,199
+src/tui/transcript/output-blocks/markdown/markdown-table-helpers.ts
+  h_4b47e9e4a8b456 16,138-139,142
+src/tui/transcript/output-window/create-find-bar.ts
+  h_4b47e9e4a8b456 114
+tests/unit/orchestration/modules/subscription-usage/usage-projection-history.test.ts
+  h_4b47e9e4a8b456 4-5,21-34
+tests/unit/orchestration/session/conversation-records/conversation-recall.test.ts
+  h_4b47e9e4a8b456 418-419
+tests/unit/orchestration/session/conversation-records/transcript-search.test.ts
+  h_4b47e9e4a8b456 9,93-94,103-107
+tests/unit/tui/modals/auth/auth-modal-render.test.tsx
+  h_4b47e9e4a8b456 476-495
+tests/unit/tui/modals/background-modal.test.tsx
+  h_4b47e9e4a8b456 135,200,273,285-287
+tests/unit/tui/modals/model/model-modal-regression-rendering.test.ts
+  h_4b47e9e4a8b456 354,381,383,393-395,397,623
+tests/unit/tui/modules/mcp/modal.test.tsx
+  h_4b47e9e4a8b456 122-125,129-132
+tests/unit/tui/transcript/output-blocks/markdown-body.test.tsx
+  h_4b47e9e4a8b456 79-89
+tests/unit/tui/transcript/output-blocks/markdown-table-helpers.test.ts
+  h_4b47e9e4a8b456 60,62
+tests/unit/tui/transcript/output-window/create-find-bar.test.ts
+  h_4b47e9e4a8b456 56-57,96,122
+webview/src/app/composer/composer-commands.test.ts
+  h_4b47e9e4a8b456 57,71
+webview/src/app/composer/composer-submission-fixture.tsx
+  h_4b47e9e4a8b456 103,395
+webview/src/app/composer/composer-submission.test.ts
+  h_4b47e9e4a8b456 361
+webview/src/app/composer/composer.tsx
+  h_4b47e9e4a8b456 696-700
+webview/src/app/sessions/sessions-sheet.tsx
+  h_4b47e9e4a8b456 41-54
+webview/src/app/sheets/commands/commands-sheet.tsx
+  h_4b47e9e4a8b456 57-58,65-66
+webview/src/app/sheets/commands/surfaces.ts
+  h_4b47e9e4a8b456 53
+webview/src/app/sheets/settings/appearance.tsx
+  h_4b47e9e4a8b456 39-41
+webview/src/app/sheets/sheet.test.ts
+  h_4b47e9e4a8b456 4,10-35
+webview/src/app/sheets/sheet.tsx
+  h_4b47e9e4a8b456 47-48,122
+webview/src/app/sheets/workspace/background-sheet.tsx
+  h_4b47e9e4a8b456 8
+webview/src/app/toolbar/toolbar-budget.test.tsx
+  h_4b47e9e4a8b456 321,326,333,339,345
+webview/src/app/toolbar/toolbar-fixture.tsx
+  h_4b47e9e4a8b456 148-151
+webview/src/app/toolbar/toolbar.tsx
+  h_4b47e9e4a8b456 23-30,162-163
+webview/src/app/transcript/reading/find-bar.tsx
+  h_4b47e9e4a8b456 15,172
+webview/src/modules/subscription-usage/usage-format.test.ts
+  h_4b47e9e4a8b456 166-167,184,188,190-191,193
+webview/src/modules/subscription-usage/usage-format.ts
+  h_4b47e9e4a8b456 2,95-98
+webview/src/styles/sheets.css
+  h_4b47e9e4a8b456 101-102
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "cd88f5e84b0ffe846adab31fb8cdba94a684ac06",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
