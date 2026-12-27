@@ -1,6 +1,7 @@
 import { isAgentInFlight, type AgentGroupBlock, type WorkflowAgentState } from "../../../infra/substrate/events/output-blocks.js"
 import type { RoleAssignmentView } from "../../auth/role-protocol-types.js"
 import { agentGroupInitializing, agentGroupModelLabel } from "./agent-group-summary.js"
+import { markdownPreview } from "../chat/markdown-preview.js"
 import { formatElapsed } from "../format.js"
 import { activeTimeMs } from "./session-time.js"
 import { runStatusLabel, type ChildCardStatus } from "./session-controls.js"
@@ -54,7 +55,7 @@ export function subagentLine(block: AgentGroupBlock, child: ChildCardStatus | un
     case "partial":
       state = "partial"
       tone = "warning"
-      detail = { kind: "state", text: ["Partial", block.summary].filter(Boolean).join(": ") }
+      detail = { kind: "state", text: ["Partial", markdownPreview(block.summary ?? "")].filter(Boolean).join(": ") }
       break
     case "error":
       state = "failed"
@@ -91,7 +92,7 @@ export interface SubagentHeaderPart extends WorkflowCardHeaderPart {
  *  The persona and optional elapsed time keep their width. */
 export function subagentHeaderParts(block: AgentGroupBlock, model: string | undefined = block.model, time?: string): readonly SubagentHeaderPart[] {
   const parts: SubagentHeaderPart[] = [{ kind: "persona", text: block.label, tone: "plain", rank: Infinity }]
-  const goal = agentGroupInitializing(block) ? "Initializing..." : block.description !== block.label ? block.description : ""
+  const goal = agentGroupInitializing(block) ? "Initializing..." : block.description !== block.label ? markdownPreview(block.description) : ""
   if (goal) parts.push({ kind: "goal", text: goal, tone: "muted", rank: 3 })
   if (model) parts.push({ kind: "model", text: model, tone: "muted", rank: 2 })
   if (time) parts.push({ kind: "time", text: time, tone: "muted", rank: Infinity })

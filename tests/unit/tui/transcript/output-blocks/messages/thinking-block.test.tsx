@@ -52,6 +52,7 @@ describe("thinking disclosure", () => {
     try {
       stream({ kind: "thinking_delta", text: "four\nfive", blockKey: "run:0" })
       await result.renderOnce()
+      expect(header()).toContain("Thinking")
       expect(header()).toContain("▸")
       await result.mockMouse.click(header().indexOf("▸"), 0)
       await result.renderOnce()
@@ -62,17 +63,18 @@ describe("thinking disclosure", () => {
       publish()
       await result.renderOnce()
       expect(block()?.status).toBe("completed")
+      expect(header()).toContain("Thought")
       expect(header()).toContain("▾")
     } finally { result.renderer.destroy() }
   })
 })
 
 describe("thinking body hitbox", () => {
-  it("toggles and highlights from the rail and padding beside its shown body, while the space beside its header does nothing", async () => {
+  it("toggles and highlights across its shown body, while the space beside its header does nothing", async () => {
     let colors: ReturnType<typeof useTheme>["theme"] | undefined
     function Harness() {
       colors = useTheme().theme
-      return <ThinkingBlock block={{ kind: "thinking", id: "think", content: "one\ntwo\nthree\nfour\nfive", status: "completed", timestamp: 1, completedAt: 1 }} />
+      return <ThinkingBlock block={{ kind: "thinking", id: "think", content: "one\ntwo\nthree\nfour\nfive", status: "completed", timestamp: 1, completedAt: 12001 }} />
     }
     const result = await testRender(() => <BlockDisclosureProvider value={createBlockDisclosureChannel()}><ThemeProvider mode="dark"><TickPoolProvider>
       <Harness />
@@ -81,53 +83,47 @@ describe("thinking body hitbox", () => {
     const header = () => rows()[0] ?? ""
     try {
       await result.renderOnce()
-      expect(header()).toContain("▸")
+      expect(rows().slice(0, 4).map(row => row.trimEnd())).toEqual(["• Thought 12s ▸", "  three", "  four", "  five"])
       await result.mockMouse.click(50, 0)
       await result.renderOnce()
       expect(header()).toContain("▸")
 
-      // The rail cell and the padding cell beside the preview's first line.
       const preview = rows().findIndex((row) => row.includes("three"))
-      const rail = rows()[preview]?.indexOf("┃") ?? -1
-      await result.mockMouse.moveTo(rail, preview)
+      await result.mockMouse.moveTo(50, preview)
       await result.renderOnce()
       const text = result.captureSpans().lines[preview]?.spans.find((span) => span.text.includes("three"))
       if (!colors) throw new Error("Missing theme")
       expect(text?.bg.equals(colors.backgroundElement)).toBe(true)
-      await result.mockMouse.click(rail, preview)
+      await result.mockMouse.click(50, preview)
       await result.renderOnce()
       expect(header()).toContain("▾")
 
-      await result.mockMouse.click(rail + 1, rows().findIndex((row) => row.includes("one")))
+      await result.mockMouse.click(50, rows().findIndex((row) => row.includes("one")))
       await result.renderOnce()
       expect(header()).toContain("▸")
     } finally { result.renderer.destroy() }
   })
 
-  it("redraws its rail in the new theme's colour after a mode switch", async () => {
+  it("redraws its muted text in the new theme's colour after a mode switch", async () => {
     const [mode, setMode] = createSignal<"dark" | "light">("dark")
     let colors: ReturnType<typeof useTheme>["theme"] | undefined
     function Harness() {
       colors = useTheme().theme
       return <ThinkingBlock block={{ kind: "thinking", id: "think", content: "one\ntwo\nthree\nfour\nfive", status: "completed", timestamp: 1, completedAt: 1 }} />
     }
-    const result = await testRender(() => <BlockDisclosureProvider value={createBlockDisclosureChannel()}><ThemeProvider mode={mode()}><TickPoolProvider>
+    const result = await testRender(() => <BlockDisclosureProvider value={createBlockDisclosureChannel()}><ThemeProvider mode={mode()} themeName="nord"><TickPoolProvider>
       <Harness />
     </TickPoolProvider></ThemeProvider></BlockDisclosureProvider>, { width: 60, height: 10 })
-    const railColor = () => {
-      const lines = result.captureSpans().lines
-      const row = lines.findIndex((line) => line.spans.some((span) => span.text.includes("three")))
-      return lines[row]?.spans.find((span) => span.text.includes("┃"))?.fg
-    }
+    const bodyColor = () => result.captureSpans().lines.flatMap(line => line.spans).find(span => span.text.includes("three"))?.fg
     try {
       await result.renderOnce()
       if (!colors) throw new Error("Missing theme")
-      const dark = colors.borderSubtle
-      expect(railColor()?.equals(dark)).toBe(true)
+      const dark = colors.textMuted
+      expect(bodyColor()?.equals(dark)).toBe(true)
       setMode("light")
       await result.renderOnce()
-      expect(colors.borderSubtle.equals(dark)).toBe(false)
-      expect(railColor()?.equals(colors.borderSubtle)).toBe(true)
+      expect(colors.textMuted.equals(dark)).toBe(false)
+      expect(bodyColor()?.equals(colors.textMuted)).toBe(true)
     } finally { result.renderer.destroy() }
   })
 })

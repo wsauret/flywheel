@@ -67,7 +67,7 @@ send_text "/usage"
 capture_when "Alpha Exact" "T-01-accounts-standard.log"
 assert_contains "T-01-accounts-standard.log" "[Accounts]" "T-01-accounts-default"
 assert_not_contains "T-01-accounts-standard.log" "24h" "T-01-accounts-no-ranges"
-assert_contains "T-01-accounts-standard.log" "PROVIDER ALLOWANCE" "T-01-provider-allowance"
+assert_contains "T-01-accounts-standard.log" "Provider allowance" "T-01-provider-allowance"
 assert_contains "T-01-accounts-standard.log" "Weekly quota" "T-01-exact-provider-window"
 assert_not_contains "T-01-accounts-standard.log" "Spark weekly" "T-01-detail-hidden"
 
@@ -75,7 +75,7 @@ resize_terminal 58 36
 capture_when "Alpha Exact" "T-02-accounts-narrow.log"
 assert_contains "T-02-accounts-narrow.log" "Alpha Exact" "T-02-narrow-card"
 send_keys PageDown PageDown
-capture_when "CURRENT USAGE WINDOWS" "T-02-detail-scroll.log"
+capture_when "Current usage windows" "T-02-detail-scroll.log"
 assert_contains "T-02-detail-scroll.log" "15,080 tokens" "T-02-exact-flywheel-tokens"
 assert_contains "T-02-detail-scroll.log" "cache read 345" "T-02-exact-cache-read"
 assert_contains "T-02-detail-scroll.log" "reasoning 678" "T-02-exact-reasoning"
@@ -117,8 +117,8 @@ send_keys h
 wait_for_marker "[24h]" 15
 # History opens on a metered account. The account above it is a subscription, whose history is provider readings.
 send_keys Up
-capture_when "USE OVER TIME" "T-07-history-24h.log"
-assert_contains "T-07-history-24h.log" "USE OVER TIME" "T-07-history-observations"
+capture_when "Use over time" "T-07-history-24h.log"
+assert_contains "T-07-history-24h.log" "Use over time" "T-07-history-observations"
 send_keys Right
 capture_when "[7d]" "T-07-history-7d.log"
 send_keys Right

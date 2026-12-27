@@ -4,7 +4,7 @@ import type { TuiTheme } from "@tui/context/theme/tui-theme"
 import { chunksLength } from "@tui/terminal/text-attributes.js"
 import type { Accessor } from "solid-js"
 import { createMemo } from "solid-js"
-import { keyHintPlainText, keyHintSeparatorBefore } from "./key-hint-row-state.js"
+import { keyHintText, PROMPT_LABEL_SEPARATOR } from "./key-hint-row-state.js"
 import type { ModuleRowAction } from "../../../../protocol/protocol-module.js"
 import type { ComposerBorderLayout } from "./composer-border-layout.js"
 import { statusLineParts } from "../../activity/spinner-status-animation.js"
@@ -94,7 +94,10 @@ function createPromptStatusDisplay(props: PromptStatusChunksProps) {
       offset += chunksLength([chunk])
     }
 
-    if (chunksLength(textChunks) <= maxWidth) return { chunks: textChunks, controls }
+    const width = chunksLength(textChunks)
+    if (width <= maxWidth) return { chunks: textChunks, controls }
+    // Give up the inset before the spinner rather than lose the whole verb.
+    if (width === maxWidth + 1 && parts.length === 1) return { chunks: textChunks.slice(1), controls }
     return { chunks: maxWidth >= 3 ? [...textChunks.slice(0, 2), stFg(props.theme.textMuted)(" ")] : [], controls: [] }
   })
   return display
@@ -104,7 +107,7 @@ function createPromptStatusDisplay(props: PromptStatusChunksProps) {
  *  for an action, and the model sits at the corner where the eye settles. */
 function promptTopRightLabel(theme: TuiTheme, layout: ComposerBorderLayout) {
   const { update, modelLabel, composerStatus, needsYouLabel } = layout
-  const segments: { action?: ComposerControlAction | ModuleRowAction; chunks: TextChunk[] }[] = []
+  const segments: BorderSegment[] = []
   if (update) segments.push({ action: "update", chunks: [stFg(theme[update.tone])(update.label)] })
   if (needsYouLabel) segments.push({ action: "sessions", chunks: [stFg(theme.warning)(needsYouLabel)] })
   const toneColor = (tone: "warning" | "success" | undefined) => tone === "warning" ? theme.warning : tone === "success" ? theme.success : theme.textMuted
@@ -114,16 +117,25 @@ function promptTopRightLabel(theme: TuiTheme, layout: ComposerBorderLayout) {
     segments.push({ ...(label.action ? { action: label.action } : {}), chunks })
   }
   if (modelLabel) segments.push({ action: "model", chunks: [stFg(theme.textMuted)(modelLabel)] })
+  return joinBorderLabels(theme, "topRight", segments)
+}
+
+interface BorderSegment {
+  action?: ComposerBorderControl["action"]
+  chunks: TextChunk[]
+}
+
+function joinBorderLabels(theme: TuiTheme, label: "topRight" | "bottomRight", segments: BorderSegment[]) {
   if (segments.length === 0) return { chunks: [], controls: [] }
   const joined: TextChunk[] = [stFg(theme.border)(" ")]
   const controls: ComposerBorderControl[] = []
   let offset = 1
   for (const [index, segment] of segments.entries()) {
     if (index > 0) {
-      joined.push(stFg(theme.border)(" · "))
-      offset += 3
+      joined.push(stFg(theme.border)(PROMPT_LABEL_SEPARATOR))
+      offset += PROMPT_LABEL_SEPARATOR.length
     }
-    if (segment.action) controls.push({ action: segment.action, label: "topRight", offset, chunks: segment.chunks })
+    if (segment.action) controls.push({ action: segment.action, label, offset, chunks: segment.chunks })
     joined.push(...segment.chunks)
     offset += chunksLength(segment.chunks)
   }
@@ -132,40 +144,23 @@ function promptTopRightLabel(theme: TuiTheme, layout: ComposerBorderLayout) {
 }
 
 /** The clickable bottom-right hints, by the label each one shows. */
-const hintLabelActions = new Map<string, ComposerBorderControl["action"]>([["new", "new"], ["close tab", "close"], ["close", "close"], ["switch", "switch"], ["resume", "resume"], ["run", "run"], ["back", "chat"]])
+const hintLabelActions = new Map<string, ComposerBorderControl["action"]>([["new", "new"], ["close tab", "close"], ["switch", "switch"], ["resume", "resume"], ["run", "run"], ["back", "chat"]])
 
 function promptHintsDisplay(theme: TuiTheme, layout: ComposerBorderLayout) {
-  if (layout.hints.length === 0) return { chunks: [], controls: [] }
-  const chunks: TextChunk[] = [stFg(theme.border)(" ")]
-  const controls: ComposerBorderControl[] = []
-  let offset = 1
-  for (const [index, hint] of layout.hints.entries()) {
-    const separator = keyHintSeparatorBefore(layout.hints, index)
-    if (separator) {
-      const separatorChunk = stFg(theme.border)(separator)
-      chunks.push(separatorChunk)
-      offset += chunksLength([separatorChunk])
-    }
-    const text = keyHintPlainText([hint])
-    const hintChunks = [stFg(theme.textMuted)(text)]
+  const segments = layout.hints.map<BorderSegment>((hint) => {
     const action = hint === layout.sessionsClickHint ? "sessions" : hintLabelActions.get(hint.label)
-    if (action) controls.push({ action, label: "bottomRight", offset, chunks: hintChunks })
-    chunks.push(...hintChunks)
-    offset += chunksLength(hintChunks)
-  }
-  chunks.push(stFg(theme.border)(" "))
-  return { chunks, controls }
+    return { ...(action ? { action } : {}), chunks: [stFg(theme.textMuted)(keyHintText(hint))] }
+  })
+  return joinBorderLabels(theme, "bottomRight", segments)
 }
 
 export function createPromptBorderChunks(deps: PromptBorderChunksDeps) {
   const topRight = createMemo(() => promptTopRightLabel(deps.theme, deps.layout()))
-  const bottomRightPlainText = createMemo(() => keyHintPlainText(deps.layout().hints))
-  const bottomRightLabelWidth = createMemo(() => bottomRightPlainText() ? bottomRightPlainText().length + 2 : 0)
-  const statusMaxWidth = createMemo(() => Math.max(0, deps.lineWidth() - bottomRightLabelWidth() - 4))
+  const bottomRight = createMemo(() => promptHintsDisplay(deps.theme, deps.layout()))
+  const statusMaxWidth = createMemo(() => Math.max(0, deps.lineWidth() - chunksLength(bottomRight().chunks) - 4))
   const topRightChunks = () => topRight().chunks
   const bottomLeft = createPromptStatusDisplay({ theme: deps.theme, status: deps.status, maxWidth: statusMaxWidth })
   const bottomLeftChunks = () => bottomLeft().chunks
-  const bottomRight = createMemo(() => promptHintsDisplay(deps.theme, deps.layout()))
   const bottomRightChunks = () => bottomRight().chunks
   const controls = createMemo(() => [...topRight().controls, ...bottomLeft().controls, ...bottomRight().controls])
   return {

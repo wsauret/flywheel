@@ -42,6 +42,7 @@ import {
   updateAgentMetaBlock,
 } from "./structured-output-agents.js";
 import {
+  applyToolPatch,
   drainQueuedUserMessages,
   enforceOutputBlockCap,
   hasQueuedUserMessage,
@@ -495,7 +496,7 @@ export class StructuredOutputBuilder implements StandaloneToolSink {
   errorTool(blockIndex: number, message: string, extra?: Partial<ToolEntry>): void {
     const block = this.blocks[blockIndex];
     if (!block || block.kind !== "tool") return;
-    this.blocks[blockIndex] = resetFailedFileChange({ ...block, ...extra, status: "error", errorMessage: message });
+    this.blocks[blockIndex] = resetFailedFileChange(applyToolPatch(block, { ...extra, status: "error", errorMessage: message }));
     this.recordBlock("upsert", blockIndex);
     this.notifyChange();
   }

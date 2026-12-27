@@ -1,7 +1,6 @@
 /** @jsxImportSource @opentui/solid */
 import { createEffect, createMemo, on, onCleanup, Show } from "solid-js"
-import { StyledText, bg as stBg, fg as stFg, bold as stBold, type MouseEvent, type TextChunk, type TextRenderable } from "@opentui/core"
-import { useRenderer } from "@opentui/solid"
+import { StyledText, fg as stFg, bold as stBold, type MouseEvent, type TextChunk, type TextRenderable } from "@opentui/core"
 import type { AgentGroupBlock as AgentGroupBlockModel } from "../../../../infra/substrate/events/output-blocks.js"
 import type { RoleAssignmentView } from "../../../../protocol/auth/role-protocol-types.js"
 import { agentGroupClockRuns, agentGroupInFlight } from "../../../../protocol/client/work/agent-group-summary.js"
@@ -16,14 +15,12 @@ import { useSubagentControls } from "../../../context/agent-cards/subagent-contr
 import { useTheme } from "../../../context/theme.js"
 import { useTickPool } from "../../../context/tick-pool-context.js"
 import { useRowWidth } from "../../../context/transcript/row-width.js"
-import { useUnifiedToggle } from "../use-body-toggle.js"
 import { createMeasuredWidth } from "../../../components/layout/create-measured-width.js"
-import { hitsDrawnContent, hitsLabel } from "../../../terminal/content-hit.js"
+import { hitsLabel } from "../../../terminal/content-hit.js"
 import { bindStyledTextContent } from "../../../context/find/reactive-text.js"
-import { hasSelectedCells } from "../../../terminal/selection.js"
 import { displayWidth, truncateToWidth } from "../../../terminal/text.js"
 import { BlockFrame, BLOCK_GUTTER_WIDTH } from "../block-frame.js"
-import { childProcessControl, processControlChunks, rowProcessControl, type RowProcessControls } from "../stop-affordance.js"
+import { childProcessControl, primaryProcessControl, processControlChunks, useProcessToggle, type RowProcessControl, rowProcessControl, type RowProcessControls } from "../stop-affordance.js"
 import { chunkDisplayWidth, wrapToolRowChunks } from "../tools/tool-row-wrap.js"
 import { subagentLineChunks } from "./agent-line.js"
 
@@ -43,7 +40,6 @@ export function AgentGroupBlock(props: AgentGroupBlockProps) {
 
 function ChildActivityBlock(props: AgentGroupBlockProps) {
   const { theme } = useTheme()
-  const renderer = useRenderer()
   const navigate = useNavigateUri()
   const rowWidth = useRowWidth()
   const measured = createMeasuredWidth(() => rowWidth.width() - BLOCK_GUTTER_WIDTH)
@@ -63,18 +59,17 @@ function ChildActivityBlock(props: AgentGroupBlockProps) {
   }))
   const row = () => { const id = heldChild(); return id === undefined ? undefined : controls?.details.view(id)?.row }
   const canOpen = () => !initializing() && sessionId() !== undefined && navigate !== undefined
-  const action = useUnifiedToggle(() => canOpen(), () => { if (props.block.linkUri) navigate?.(props.block.linkUri) }, () => active(), (event) => controlAt(event) !== undefined || hitsDrawnContent(event))
+  const action = useProcessToggle(canOpen, () => { if (props.block.linkUri) navigate?.(props.block.linkUri) }, active, controlAt)
   const offered = () => subagentCardControls(row(), active())
   const stop = () => initializing() ? undefined : childProcessControl(props.processControls, props.block.toolUseId, props.block.label, sessionId() !== undefined, offered().stop)
     ?? (active() ? rowProcessControl(props.processControls, props.block.toolUseId) : undefined)
   const headerControls = createMemo(() => {
-    const items: { label: string; chunks: readonly TextChunk[]; dispatch: () => void }[] = []
+    const items: RowProcessControl[] = []
     if (initializing()) return items
     const current = row()
     const primary = offered().primary
     if (primary !== null && current !== undefined && controls !== undefined) {
-      const label = `\u00a0${primary}\u00a0`
-      items.push({ label, chunks: [stFg(theme.text)("  "), stBg(theme.primary)(stFg(theme.background)(label))], dispatch: () => {
+      items.push(primaryProcessControl(primary, () => {
         if (primary === "interrupt") void dispatchInterrupt(controls.client, current).then((refusal) => { if (refusal) controls.report(refusal.reason, refusal.variant) })
         else void controls.client.dispatch(resumeMutation(current))
           .then((result) => {
@@ -83,16 +78,16 @@ function ChildActivityBlock(props: AgentGroupBlockProps) {
             if (notice) controls.report(notice, "info")
           })
           .catch((cause: unknown) => controls.report(errorMessage(cause), "error"))
-      } })
+      }))
     }
     const ending = stop()
-    if (ending) items.push({ ...ending, chunks: processControlChunks(theme, ending.label) })
+    if (ending) items.push(ending)
     return items
   })
   const line = () => card().line
   const header = createMemo(() => {
     const open = action.hovered() ? stBold(stFg(theme.primaryBright)("  ↗ Open")) : stFg(theme.primary)("  ↗ Open")
-    const suffix = [...(canOpen() ? [open] : []), ...headerControls().flatMap(({ chunks }) => chunks)]
+    const suffix = [...(canOpen() ? [open] : []), ...headerControls().flatMap(({ label }) => processControlChunks(theme, label, action.controlHovered(label)))]
     const room = measured.width() - chunkDisplayWidth(suffix)
     const separator = " · "
     const parts = card().header.map(part => ({
@@ -113,17 +108,12 @@ function ChildActivityBlock(props: AgentGroupBlockProps) {
   })
   const lineContent = createMemo(() => new StyledText(subagentLineChunks(line(), measured.width(), theme)))
   const landingBackground = useLandingBackground(() => [props.block.id, props.block.toolUseId])
-  function controlAt(event: MouseEvent) {
+  function controlAt(event: MouseEvent): RowProcessControl | undefined {
     const content = header().chunks.map((chunk) => chunk.text).join("")
     return headerControls().find((control) => hitsLabel(event, headerText, content, control.label))
   }
-  function press(event: MouseEvent): void {
-    const control = controlAt(event)
-    if (control === undefined) action.handlers.onMouseUp(event)
-    else if (!hasSelectedCells(renderer.getSelection())) { event.stopPropagation(); control.dispatch() }
-  }
   let headerText: TextRenderable | undefined
-  return <BlockFrame active={active}><box flexDirection="column" backgroundColor={landingBackground() ?? action.background()} {...action.handlers} onMouseUp={press}>
+  return <BlockFrame active={active}><box flexDirection="column" backgroundColor={landingBackground() ?? action.background()} {...action.handlers}>
     <box ref={measured.ref} selectable={false} width="100%"><text ref={(el) => { headerText = el; bindStyledTextContent(header)(el) }} overflow="hidden" wrapMode="none" /></box>
     <Show when={!initializing() || line().detail !== undefined}><text ref={bindStyledTextContent(lineContent)} overflow="hidden" wrapMode="none" /></Show>
     <Show when={line().failureDetail}>{(detail) => <box paddingLeft={4}><text fg={theme.textMuted} overflow="hidden" wrapMode="none">{detail()}</text></box>}</Show>

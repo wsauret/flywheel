@@ -88,8 +88,6 @@ pre.code:hover .code-copy, .code-copy:focus-visible, .code-copy[data-copied] { o
 @media (pointer: coarse) { .code-copy { opacity: 1; } }
 .code-lang {
   font-size: var(--fw-text-2xs);
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
   color: var(--fw-fg-muted);
   opacity: 0.7;
 }

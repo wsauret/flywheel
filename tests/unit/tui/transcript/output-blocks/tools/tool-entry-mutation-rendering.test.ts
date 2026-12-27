@@ -112,7 +112,7 @@ describe("tool entry mutation rendering", () => {
       await openFileRow(result)
       for (let frame = 0; frame < 12; frame++) { await result.renderOnce(); await fixture.settle() }
       const collapsed = await restingFrameLines(result)
-      expect(collapsed.some(line => line.includes("src/first.ts (update)"))).toBe(true)
+      expect(collapsed.some(line => line.includes("src/first.ts"))).toBe(true)
       expect(collapsed.some(line => line.includes("const first = 1"))).toBe(true)
       expect(collapsed.some(line => line.includes("not listed"))).toBe(false)
       const metadataReads = fixture.calls.filter(call => call.type === "mutationFiles").length
@@ -125,6 +125,8 @@ describe("tool entry mutation rendering", () => {
       const reads = fixture.calls.length
       for (let frame = 0; frame < 3; frame++) { await result.renderOnce(); await fixture.settle() }
       expect(fixture.calls).toHaveLength(reads)
+      const path = result.captureSpans().lines.flatMap(line => line.spans).find(span => span.text.includes("src/first.ts"))
+      expect(path?.fg.equals(theme.text)).toBe(true)
       const removed = result.captureSpans().lines.find(line => line.spans.map(span => span.text).join("").includes("-const second"))
       expect(removed?.spans.some(span => span.bg?.equals(theme.diffRemovedBg))).toBe(true)
       expect(removed?.spans.some(span => span.bg?.equals(theme.diffHighlightRemoved))).toBe(true)
@@ -294,14 +296,14 @@ describe("tool entry mutation rendering", () => {
       const collapsed = await restingFrameLines(result)
       expect(collapsed).toContain("     20 const line20 = 20")
       expect(collapsed.join("\n")).not.toContain("const line21 = 21")
-      expect(collapsed).not.toContain("      example.ts")
-      expect(collapsed.some(line => line.includes("+2 lines (click to expand)"))).toBe(true)
+      expect(collapsed).toContain("      example.ts (new) ▸")
+      expect(collapsed.some(line => line.includes("Show all"))).toBe(true)
 
       await result.mockMouse.click(8, 2)
       const expanded = await settledFrameLines(result, fixture)
       expect(expanded.filter((line) => line.includes("const line20 = 20"))).toHaveLength(1)
       expect(expanded).toContain("     22 const line22 = 22")
-      expect(expanded).not.toContain("      example.ts")
+      expect(expanded).toContain("      example.ts (new) ▾")
     } finally { result.renderer.destroy(); fixture.reader.dispose() }
   })
 
@@ -311,7 +313,7 @@ describe("tool entry mutation rendering", () => {
     const fixture = await mutationEvidenceFixture(buildMutationDiff([{ path: "example.ts", before, after: { kind: "text", text: after.join("\n") } }]))
     const block: ToolEntryType = { ...writeEntry(""), id: name, name, presentation: resolveToolRowPresentation(name, { path: "example.ts" }, CWD).presentation, fileChangeKind: name === "edit" ? "patch" : "create", content: undefined, mutationEvidence: fixture.evidence }
     const result = await renderToolEntry(block, { height: 120, evidenceReader: fixture.reader })
-    const expanded = async () => (await settledFrameLines(result, fixture)).some((line) => line.includes("(click to collapse)"))
+    const expanded = async () => (await settledFrameLines(result, fixture)).some((line) => line.includes("Show less"))
     try {
       const label = name === "edit" ? "Edit" : "Write"
       const header = `• ${label} example.ts`
@@ -370,7 +372,7 @@ describe("tool entry mutation rendering", () => {
     const fixture = await editEvidence(editDiff())
     const result = await renderToolEntry({ ...editEntry(), mutationEvidence: fixture.evidence }, { height: 64, evidenceReader: fixture.reader })
     const body = (arrow: string) => [
-      `      src/sanitized-example.ts (update) ${arrow}`,
+      `      src/sanitized-example.ts ${arrow}`,
       "     1  const first = 1",
       "     2 -const second = 2",
       "     2 +const second = 3",
@@ -379,10 +381,10 @@ describe("tool entry mutation rendering", () => {
       expect(await restingFrameLines(result)).toEqual(["• Edit sanitized-example.ts ▸"])
       await openFileRow(result)
 
-      expect(await settledFrameLines(result, fixture)).toEqual(["• Edit sanitized-example.ts ▾", ...body("▸"), ...fillerRows(17), "      ... +6 lines (click to expand)"])
+      expect(await settledFrameLines(result, fixture)).toEqual(["• Edit sanitized-example.ts ▾", ...body("▸"), ...fillerRows(17), "      Show all"])
       await result.mockMouse.click(8, 2)
 
-      expect(await settledFrameLines(result, fixture)).toEqual(["• Edit sanitized-example.ts ▾", ...body("▾"), ...fillerRows(23), "      (click to collapse)"])
+      expect(await settledFrameLines(result, fixture)).toEqual(["• Edit sanitized-example.ts ▾", ...body("▾"), ...fillerRows(23), "      Show less"])
     } finally {
       result.renderer.destroy(); fixture.reader.dispose()
     }
@@ -396,7 +398,7 @@ describe("tool entry mutation rendering", () => {
 
       expect(await settledFrameLines(result, fixture)).toEqual([
         "• Edit sanitized-example.ts ▾",
-        "      src/sanitized-example.ts (update)",
+        "      src/sanitized-example.ts",
         "     1  const first = 1",
         "     2 -const second = 2",
         "     2 +const second = 3",
@@ -442,7 +444,7 @@ describe("tool entry mutation rendering", () => {
           const lines = await settledFrameLines(result, fixture)
 
           expect(lines, block.status).toContain("     2 +const second = 3")
-          expect(lines, block.status).toContain("      ... +6 lines (click to expand)")
+          expect(lines, block.status).toContain("      Show all")
         } finally {
           result.renderer.destroy()
         }
@@ -465,8 +467,8 @@ describe("tool entry mutation rendering", () => {
       for (let frame = 0; frame < 3; frame++) { await result.renderOnce(); await fixture.settle() }
       const collapsed = await restingFrameLines(result)
       expect(collapsed[0]).toBe("• Edit first.ts ▾")
-      expect(collapsed.some((line) => line.includes("src/first.ts (update)"))).toBe(true)
-      expect(collapsed.join("\n")).toContain("+6 lines")
+      expect(collapsed.some((line) => line.includes("src/first.ts"))).toBe(true)
+      expect(collapsed.join("\n")).toContain("Show all")
       expect(hydrate).not.toHaveBeenCalled()
 
       await result.mockMouse.click(8, 2)
@@ -583,7 +585,7 @@ describe("tool entry mutation rendering", () => {
       const expanded = await restingFrameLines(result)
 
       expect(expanded).toContain("      .flywheel/memory/global.md  (diff omitted: sensitive)")
-      expect(expanded).not.toContain("      (click to collapse)")
+      expect(expanded).not.toContain("      Show less")
       expect(hydrate).not.toHaveBeenCalled()
     } finally {
       result.renderer.destroy(); fixture.reader.dispose()

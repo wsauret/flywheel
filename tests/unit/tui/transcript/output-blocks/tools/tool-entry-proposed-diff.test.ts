@@ -56,7 +56,7 @@ describe("tool entry proposed diff", () => {
       await result.mockMouse.click(4, 0)
       await result.renderOnce()
       expect(result.captureCharFrame()).toContain("Proposed changes")
-      expect(result.captureCharFrame()).toContain("... +2 lines (click to expand)")
+      expect(result.captureCharFrame()).toContain("Show all")
 
       await result.mockMouse.click(8, 4)
       setBlock(provisionalFileEntry("src/created.ts"))
@@ -69,7 +69,7 @@ describe("tool entry proposed diff", () => {
       const frame = result.captureCharFrame()
       expect(frame).not.toContain("Proposed changes")
       expect(frame).toContain("const value21 = 21")
-      expect(frame).not.toContain("... +2 lines (click to expand)")
+      expect(frame).not.toContain("Show all")
       expect(frame.match(/const value21 = 21/g)).toHaveLength(1)
     } finally {
       result.renderer.destroy()
@@ -93,14 +93,14 @@ describe("tool entry proposed diff", () => {
       await result.mockMouse.click(4, 0)
       await result.renderOnce()
       await result.renderOnce()
-      expect(result.captureCharFrame()).toContain("click to expand")
+      expect(result.captureCharFrame()).toContain("Show all")
       const completed = writeEntry("const short = 1", { path: "src/created.ts" })
       setBlock({ ...completed, id: "streaming-write", fileChangeKind: "create", mutationEvidence: fixture.evidence })
       for (let frame = 0; frame < 3; frame++) { await result.renderOnce(); await fixture.settle() }
       const lines = result.captureCharFrame().split("\n")
       expect(lines.join("\n")).toContain("const short = 1")
       expect(lines[0]).toContain("Write created.ts ▾")
-      expect(lines.join("\n")).not.toContain("click to expand")
+      expect(lines.join("\n")).not.toMatch(/Show all|Show less/)
     } finally {
       result.renderer.destroy()
       fixture.reader.dispose()

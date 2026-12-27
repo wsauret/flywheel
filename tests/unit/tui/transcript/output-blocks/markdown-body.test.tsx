@@ -21,7 +21,7 @@ describe("MarkdownBody readable subdued styles", () => {
     function Harness() {
       context = useTheme()
       return <MarkdownBody dimColor={subdued()} inlineSuffix={[markdownTextChunk(" suffix", context.theme.warning, ITALIC)]}>
-        {"# Heading\n\nPlain **bold** *italic* [link](https://example.com) `code`\n\n> quoted\n\nTail"}
+        {"# Heading\n\n## Details\n\n1. Item\n\nPlain **bold** *italic* [link](https://example.com) `code`\n\n> quoted\n\nTail"}
       </MarkdownBody>
     }
     const result = await testRender(() => <ThemeProvider mode={mode} themeName={theme()}><Harness /></ThemeProvider>, { width: 70, height: 16 })
@@ -39,7 +39,11 @@ describe("MarkdownBody readable subdued styles", () => {
         await result.renderOnce()
         const palette = subtle ? context.subtleTheme : context.theme
         expect(span("Plain").fg.equals(palette.text)).toBe(true)
-        expect(span("Heading").fg.equals(palette.markdownHeading)).toBe(true)
+        expect(span("Heading").fg.equals(palette.text)).toBe(true)
+        expect(span("Heading").attributes & (BOLD | ITALIC | UNDERLINE)).toBe(BOLD | UNDERLINE)
+        expect(span("Details").fg.equals(palette.text)).toBe(true)
+        expect(span("Details").attributes & (BOLD | ITALIC | UNDERLINE)).toBe(BOLD)
+        expect(span("1.").fg.equals(palette.textMuted)).toBe(true)
         expect(span("link").fg.equals(palette.markdownLink)).toBe(true)
         expect(span("code").fg.equals(palette.markdownCode)).toBe(true)
         expect(span("quoted").fg.equals(palette.text)).toBe(true)
@@ -187,11 +191,11 @@ describe("MarkdownBody copied text", () => {
       await result.renderOnce()
       const before = spans()
       const rows = result.captureCharFrame().trimEnd().split("\n").map((row) => row.trimEnd())
-      expect(rows).toEqual(["intro", "", "┃ q1", "┃ q2", "", "┌───┬───┐", "│ a │ b │", "├───┼───┤", "│1  │2  │", "└───┴───┘", "- one", "  - nested", "- two", "", "const x = 1", "- three", "", "z"])
+      expect(rows).toEqual(["intro", "", "┃ q1", "┃ q2", "", "┌───┬───┐", "│ a │ b │", "├───┼───┤", "│1  │2  │", "└───┴───┘", "", "- one", "  - nested", "- two", "", "const x = 1", "- three", "", "z"])
       await result.mockMouse.drag(0, 0, 1, rows.length - 1)
       await result.renderOnce()
       expect(["q1", "q2", "a", "b", "1", "2"].filter((text) => !highlighted(text))).toEqual([])
-      expect(consumeSelectedText(result.renderer)).toBe("intro\n\nq1\nq2\n\na   b\n1   2\n- one\n  - nested\n- two\n\nconst x = 1\n- three\n\nz")
+      expect(consumeSelectedText(result.renderer)).toBe("intro\n\nq1\nq2\n\na   b\n1   2\n\n- one\n  - nested\n- two\n\nconst x = 1\n- three\n\nz")
       await result.renderOnce()
       expect(spans()).toEqual(before)
     } finally { result.renderer.destroy() }

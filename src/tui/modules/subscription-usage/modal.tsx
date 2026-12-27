@@ -214,7 +214,7 @@ function PrepaidBalance(props: { observation: UsageSubscriptionObservation }) {
 function BankedReset(props: { source: Extract<UsageAccountSource, { kind: "subscription" }>; now: number; onApply: () => void; busy: boolean; outcome?: UsageResetOutcome }) {
   const { theme } = useTheme(); const resets = () => props.source.bankedResets
   const outcome = () => props.outcome?.sourceId === props.source.sourceId ? props.outcome : undefined
-  return <Show when={resets()}>{(value) => <Section title="BANKED RESET">
+  return <Show when={resets()}>{(value) => <Section title="Banked reset">
     <Show when={outcome()}>{(result) => <text fg={result().applied ? theme.success : theme.warning}>{result().message}</text>}</Show>
     <Show when={value().credits.length > 0} fallback={<text fg={theme.textMuted}>{value().availableCount > 0 ? `${value().availableCount} available · details unavailable` : "None available"}</text>}>
       <For each={value().credits}>{(item) => {
@@ -229,7 +229,7 @@ function AccountDetail(props: { source: () => UsageAccountSource; width: number;
   const { theme } = useTheme(); const observed = () => accountObservation(props.source()); const subscription = () => { const source = props.source(); return source.kind === "subscription" ? source : undefined }; let scrollbox: ScrollBoxRenderable | undefined
   const sync = () => { if (scrollbox) props.currentScroll.attach(scrollbox) }; createEffect(sync); onCleanup(() => props.currentScroll.detach())
   const meteredObservation = () => { const source = props.source(); return source.kind === "metered" ? source.observation : undefined }
-  return <scrollbox ref={(element: ScrollBoxRenderable) => { scrollbox = element; sync() }} maxHeight={props.maxHeight} contentOptions={{ minHeight: 0 }} viewportCulling={true}><box flexDirection="column"><box flexDirection="row" gap={2}><text fg={theme.primary} attributes={BOLD}>{props.source().label}</text><Show when={props.source().identity}>{(identity) => <text fg={theme.textMuted} overflow="hidden" wrapMode="none" truncate>{identity()}</text>}</Show></box><Show when={meteredObservation()} fallback={<Section title="PROVIDER ALLOWANCE"><Show when={subscription()} fallback={<text fg={theme.textMuted}>Metered account · no provider quota</text>}>{(source) => <><Show when={source().observation.state !== "supported"}><text fg={observationColor(theme, source().observation)}>{accountStateMessage(source().observation)}</text></Show><Show when={observed()}>{(current) => { const visible = () => visibleAccountMetrics(current().metrics, props.showDetailMetrics); return <box flexDirection="column" gap={1}><For each={visible()} fallback={<text fg={theme.textMuted}>Provider allowance unavailable</text>}>{(metric) => <Metric metric={metric} width={props.width} now={props.now} columns={metricColumns(props.source(), visible())} cap={capFor(props.source(), metric)} />}</For></box> }}</Show></>}</Show></Section>}>{(observation) => <Section title="PREPAID BALANCE"><PrepaidBalance observation={observation()} /></Section>}</Show><Show when={subscription()}>{(source) => <BankedReset source={source()} now={props.now} onApply={props.onApply} busy={props.busy} outcome={props.outcome} />}</Show><Section title="THIS MONTH"><AccountActivity activity={props.source().activity} /></Section><Show when={subscription()}>{(source) => <Section title="CURRENT USAGE WINDOWS"><QuotaAccounting source={source()} /></Section>}</Show></box></scrollbox>
+  return <scrollbox ref={(element: ScrollBoxRenderable) => { scrollbox = element; sync() }} maxHeight={props.maxHeight} contentOptions={{ minHeight: 0 }} viewportCulling={true}><box flexDirection="column"><box flexDirection="row" gap={2}><text fg={theme.primary} attributes={BOLD}>{props.source().label}</text><Show when={props.source().identity}>{(identity) => <text fg={theme.textMuted} overflow="hidden" wrapMode="none" truncate>{identity()}</text>}</Show></box><Show when={meteredObservation()} fallback={<Section title="Provider allowance"><Show when={subscription()} fallback={<text fg={theme.textMuted}>Metered account · no provider quota</text>}>{(source) => <><Show when={source().observation.state !== "supported"}><text fg={observationColor(theme, source().observation)}>{accountStateMessage(source().observation)}</text></Show><Show when={observed()}>{(current) => { const visible = () => visibleAccountMetrics(current().metrics, props.showDetailMetrics); return <box flexDirection="column" gap={1}><For each={visible()} fallback={<text fg={theme.textMuted}>Provider allowance unavailable</text>}>{(metric) => <Metric metric={metric} width={props.width} now={props.now} columns={metricColumns(props.source(), visible())} cap={capFor(props.source(), metric)} />}</For></box> }}</Show></>}</Show></Section>}>{(observation) => <Section title="Prepaid balance"><PrepaidBalance observation={observation()} /></Section>}</Show><Show when={subscription()}>{(source) => <BankedReset source={source()} now={props.now} onApply={props.onApply} busy={props.busy} outcome={props.outcome} />}</Show><Section title="This month"><AccountActivity activity={props.source().activity} /></Section><Show when={subscription()}>{(source) => <Section title="Current usage windows"><QuotaAccounting source={source()} /></Section>}</Show></box></scrollbox>
 }
 function AccountsView(props: Pick<UsageModalProps, "accounts" | "selectedSourceId" | "showDetailMetrics" | "currentScroll" | "onSourceChange" | "onBeginReset" | "resetAttempt"> & { width: number; maxHeight: number; split: boolean }) {
   const { theme } = useTheme()
@@ -325,7 +325,7 @@ function SpendView(props: Pick<UsageModalProps, "spend" | "spendRange" | "select
   return <box flexDirection="column">
     <Choices items={USAGE_HISTORY_RANGES} active={props.spendRange} onSelect={props.onSpendRangeChange} />
     <Show when={props.spend}>{(result) => <scrollbox ref={(element: ScrollBoxRenderable) => { scrollbox = element; props.spendScroll.attach(element) }} onSizeChange={() => { if (scrollbox) props.spendScroll.attach(scrollbox) }} maxHeight={props.maxHeight} contentOptions={{ minHeight: 0 }} viewportCulling={true} verticalScrollbarOptions={{ visible: props.spendScroll.hasOverflow(), trackOptions: { foregroundColor: theme.primary, backgroundColor: theme.backgroundElement } }}>
-      <Section title="TOTALS">
+      <Section title="Totals">
         <text fg={theme.text} overflow="hidden" wrapMode="none">{`Estimated billed  ${money(result().estimatedBilledUsd)}`}</text>
         <text fg={theme.text}>{`Subscription-equivalent value  ${money(result().includedValueUsd)}`}</text>
         <UsageTokenLines tokens={sumUsageTokens(sources().map((source) => source.tokens))} coverage={sumUsageCoverage(sources())} />
@@ -333,7 +333,7 @@ function SpendView(props: Pick<UsageModalProps, "spend" | "spendRange" | "select
         <text fg={theme.textMuted} overflow="hidden" wrapMode="none">{`Tracking since ${shortDate(result().trackingStartMs)}${result().partial ? " · partial range" : ""}`}</text>
         <Show when={result().incomplete}><text fg={theme.warning}>Some ended requests are not counted yet</text></Show>
       </Section>
-      <Section title="BY SOURCE">
+      <Section title="By source">
         <Show when={sources().length > 0} fallback={<text fg={theme.textMuted}>No spend recorded</text>}>
           <For each={sources()}>{(source) => <SpendGroup source={source} selected={source.sourceId === props.selectedSourceId} onSelect={() => props.onSourceChange(source.sourceId)} onElement={(element) => sourceElements.set(source.sourceId, element)} />}</For>
         </Show>
@@ -371,8 +371,8 @@ function HistoryView(props: Pick<UsageModalProps, "history" | "historyRange" | "
   return <box flexDirection="column">
     <Choices items={USAGE_HISTORY_RANGES} active={props.historyRange} onSelect={props.onHistoryRangeChange} />
     <Show when={sources().length > 0} fallback={<Show when={props.history !== undefined}><text fg={theme.textMuted}>No provider observations</text></Show>}>
-      <Section title="SOURCE"><Choices items={sources().map((source) => source.sourceId)} active={selected()?.sourceId} label={labelOf} onSelect={props.onSourceChange} /></Section>
-      <Show when={selected()}>{(source) => <Section title={source().kind === "metered" ? "SPEND OVER TIME" : `USE OVER TIME · ${source().count} in range`}>
+      <Section title="Source"><Choices items={sources().map((source) => source.sourceId)} active={selected()?.sourceId} label={labelOf} onSelect={props.onSourceChange} /></Section>
+      <Show when={selected()}>{(source) => <Section title={source().kind === "metered" ? "Spend over time" : `Use over time · ${source().count} in range`}>
         <scrollbox maxHeight={Math.max(1, props.maxHeight - 6)} contentOptions={{ minHeight: 0 }} viewportCulling={true}><box flexDirection="column" gap={1}>
           <For each={series(source())} fallback={<text fg={theme.textMuted}>{source().kind === "metered" ? "No spend in this range" : "No readings in this range"}</text>}>{(line) => <HistoryLine series={line} startMs={startMs()} endMs={endMs()} width={props.width} />}</For>
         </box></scrollbox>

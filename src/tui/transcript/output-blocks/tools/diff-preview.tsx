@@ -5,7 +5,7 @@ import { RGBA, ScrollBoxRenderable, StyledText, bg as stBg, fg as stFg, type Box
 import { renderHunk, renderTypedDiffRows, type DiffSyntaxHighlighter } from "@tui/adapters/color-diff"
 import { parseUnifiedDiff, type Hunk, type TypedDiffRow } from "@tui/adapters/diff-parser"
 import { fileName } from "@infra/substrate/output/tools/tool-row-header.js"
-import { fileDiffFiles, missingDiffText, omittedDiffText, OMISSION_REASON_TEXT, removedDirectoryGroups, unlistedFilesText, type FileChangeBody, type FileDiffFile, type FileWritePolicy, type OmissionReason } from "../../../../protocol/client/chat/transcript/file-change-body.js"
+import { diffFileAnnotation, diffPreviewTruncated, fileDiffFiles, missingDiffText, omittedDiffText, OMISSION_REASON_TEXT, removedDirectoryGroups, unlistedFilesText, type FileChangeBody, type FileDiffFile, type FileWritePolicy, type OmissionReason } from "../../../../protocol/client/chat/transcript/file-change-body.js"
 import { useBlockDisclosure } from "@tui/context/transcript/block-disclosure.js"
 import type { MutationEvidence } from "../../../../infra/substrate/file-mutations/mutation-evidence.js"
 import { useMutationEvidence } from "@tui/context/mutation-evidence.js"
@@ -43,6 +43,7 @@ export interface ParsedDiffs {
     readonly evidenceStatus?: FileDiffFile["evidenceStatus"]
     readonly omissionReason?: FileDiffFile["omissionReason"]
     readonly moreBytes?: boolean
+    readonly previewTruncated?: boolean
   }[]
   readonly renderedLines: number
 }
@@ -194,12 +195,8 @@ export function DiffPreview(props: DiffPreviewProps) {
       }
     }
     const renderRows = createMemo(() => rowRenderer(language(), syntaxColors(), highlighter(), colors()))
-    const retainedOmitted = () => fileProps.file.renderedLines - fileProps.file.visibleLines
     const sourceOmitted = () => fileProps.file.omittedLines
-    const collapsedOmitted = () => retainedOmitted() + sourceOmitted()
-    // The one owner of whether the collapsed file hides content: its note, its heading toggle,
-    // and the parent header all read this value.
-    const truncated = createMemo(() => collapsedOmitted() > 0 || overflow())
+    const truncated = createMemo(() => (fileProps.file.previewTruncated ?? diffPreviewTruncated(fileProps.file.renderedLines)) || overflow())
     // Solid answers a read of a pending memo by first running the memo's stale owners, and during
     // a teardown one of them can be the owner that is disposing this view. So the cleanup reads no
     // props: it runs the plain retraction that the last report returned.
@@ -208,12 +205,11 @@ export function DiffPreview(props: DiffPreviewProps) {
       if (measured()) retract = props.onTruncated?.(fileProps.index, truncated())
     })
     onCleanup(() => retract?.())
-    const hasExpandedNote = () => sourceOmitted() > 0 || (!props.readOnly && (props.onToggleFile !== undefined || fileProps.file.renderedLines > TOOL_PREVIEW_LINE_LIMIT))
     const canToggle = () => props.onToggleFile !== undefined
       && fileProps.file.evidenceStatus !== "omitted"
       && fileProps.file.evidenceStatus !== "unavailable"
       && fileProps.file.evidenceStatus !== "error"
-      && (truncated() || fileProps.file.expanded || fileProps.file.moreBytes === true)
+      && truncated()
     const toggle = useUnifiedToggle(
       canToggle,
       () => props.onToggleFile?.(fileProps.index),
@@ -225,22 +221,24 @@ export function DiffPreview(props: DiffPreviewProps) {
     const rail = () => ownsFileRail()
       ? { border: ["left" as const], borderColor: theme.primary, customBorderChars: toggle.hovered() ? VerticalBarBorder : BlankVerticalBarBorder }
       : {}
-    const note = () => props.readOnly
-      ? `  ... +${collapsedOmitted()} lines (not retained)`
-      : fileProps.file.expanded
-      ? sourceOmitted() > 0
-        ? `  ... +${sourceOmitted()} lines (truncated, click to collapse)`
-        : "  (click to collapse)"
-      : overflow() ? "  ... more content (click to expand)" : `  ... +${collapsedOmitted()} lines (click to expand)`
-    const heading = () => {
-      if (fileProps.file.hideHeading || fileProps.file.evidenceStatus === "omitted") return undefined
-      const label = fileProps.file.action === undefined
-        ? fileProps.file.path
-        : `${fileProps.file.path ?? "file"} (${fileProps.file.action})${fileProps.file.movePath === undefined ? "" : ` to ${fileProps.file.movePath}`}`
-      if (label === undefined) return undefined
-      if (!canToggle()) return `  ${label}`
-      return `  ${label} ${fileProps.file.expanded ? "▾" : "▸"}`
+    const note = () => {
+      const omitted = sourceOmitted() > 0 ? `  ... +${sourceOmitted()} lines (not retained)` : ""
+      const toggleLabel = !props.readOnly && truncated() ? fileProps.file.expanded ? "  Show less" : "  Show all" : ""
+      return omitted + toggleLabel
     }
+    const heading = createMemo(() => {
+      const file = fileProps.file
+      if (file.hideHeading || file.evidenceStatus === "omitted") return undefined
+      const path = file.path ?? (file.action === undefined ? undefined : "file")
+      if (path === undefined) return undefined
+      const annotation = diffFileAnnotation(file)
+      const move = file.movePath === undefined ? "" : ` to ${file.movePath}`
+      const arrow = canToggle() ? file.expanded ? " ▾" : " ▸" : ""
+      return styledSegments([
+        { text: `  ${path}${move}`, fg: theme.text },
+        { text: (annotation ? ` ${annotation}` : "") + arrow, fg: theme.textMuted },
+      ])
+    })
     const rows = createMemo(() => renderRows()(fileProps.file))
     // Only an expanded file reads its patch, so `moreBytes` means its bytes are incomplete. More are
     // expected until a read ends in a final error or unavailable state, whose message shows instead.
@@ -255,7 +253,7 @@ export function DiffPreview(props: DiffPreviewProps) {
         marginTop={setApart() ? 1 : 0}
         {...toggle.handlers}
       >
-        {heading() !== undefined ? <box flexShrink={0} {...rail()}><text fg={theme.textMuted}>{heading()}</text></box> : null}
+        <Show when={heading()}>{label => <box flexShrink={0} {...rail()}><text ref={bindSelectableStyledTextContent(label)} /></box>}</Show>
         <box ref={toggle.body} flexDirection="column" flexShrink={0} {...rail()}>
           <PreviewViewport expanded={fileProps.file.expanded} onOverflow={measureOverflow}>
             <box ref={(box: BoxRenderable) => props.onBodyLayout?.(fileProps.index, box)} flexDirection="column" flexShrink={0} width="100%">
@@ -285,7 +283,7 @@ export function DiffPreview(props: DiffPreviewProps) {
             <Match when={fileProps.file.evidenceStatus === "error"}>
               <box flexDirection="row" paddingLeft={2}><text fg={theme.textMuted}>Could not load change evidence.</text><Button label="Retry" onPress={() => props.onRetryFile?.(fileProps.index)} /></box>
             </Match>
-            <Match when={fileProps.file.expanded ? hasExpandedNote() : truncated()}><text selectable={false} fg={theme.textMuted}>{note()}</text></Match>
+            <Match when={note()}>{label => <text selectable={false} fg={theme.primary}>{label()}</text>}</Match>
           </Switch>
         </box>
       </box>
@@ -360,6 +358,7 @@ export function MutationEvidencePreview(props: {
   // file whose view changed rebuilds its model; the aggregate below still visits every model.
   const fileModels = mapArray(entries, (entry, index) => {
     const expanded = createMemo(() => expandedFlags()[index()] === true)
+    const previewTruncated = diffPreviewTruncated(entry)
     // Only an expanded file reads its patch; a collapsed file shows its page preview.
     const patch = createMemo(() => {
       const current = handle()
@@ -392,9 +391,10 @@ export function MutationEvidencePreview(props: {
           : patchView && (patchView.complete ? patchView.text : patchView.text.slice(0, patchView.text.lastIndexOf("\n") + 1)))
         return {
           ...model, ...(props.showActions === true ? { action } : {}), ...shown,
+          previewTruncated,
           visibleLines: fileExpanded ? model.renderedLines : model.rows.length,
           omittedLines: model.sourceOmittedLines,
-          hideHeading: props.hideSingleHeading === true && props.evidence.applied === 1 && props.evidence.removedDirectories === undefined
+          hideHeading: action === "update" && props.hideSingleHeading === true && props.evidence.applied === 1 && props.evidence.removedDirectories === undefined
             && fileName(entry.file.displayPath) === entry.file.displayPath,
           moreBytes: patchView !== undefined && !patchView.complete,
         }
@@ -453,7 +453,7 @@ export function MutationEvidencePreview(props: {
   /** The files at `indexes` of the entries, with each per-file callback mapped back to its entry index. */
   const EntryDiffs = (entryProps: { indexes: readonly number[]; omissions?: DiffPreviewProps["omissions"] }) => {
     const entryIndex = (index: number) => entryProps.indexes[index] ?? index
-    return <DiffPreview parsed={parsedOf(entryProps.indexes)} omissions={entryProps.omissions}
+    return <DiffPreview readOnly={props.onToggleFile === undefined} parsed={parsedOf(entryProps.indexes)} omissions={entryProps.omissions}
       onToggleFile={props.onToggleFile && (index => props.onToggleFile?.(entryIndex(index)))}
       onTruncated={props.onTruncated && ((index, truncated) => props.onTruncated?.(entryIndex(index), truncated))}
       diffColors={props.diffColors} fileCount={props.evidence.applied}

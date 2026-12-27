@@ -3,8 +3,7 @@
 import { agentGroupClockRuns, agentGroupGlyph, agentGroupInFlight } from "../../../protocol/client/work/agent-group-summary.js"
 import { childCardFinal, workflowCardControls } from "../../../protocol/client/work/session-controls.js"
 import type { AgentGroupBlock as AgentGroupBlockModel } from "../../../infra/substrate/events/output-blocks.js"
-import { StyledText, bg as stBg, bold as stBold, fg as stFg, type MouseEvent, type TextChunk, type TextRenderable } from "@opentui/core"
-import { useRenderer } from "@opentui/solid"
+import { StyledText, bold as stBold, fg as stFg, type MouseEvent, type TextChunk, type TextRenderable } from "@opentui/core"
 import { useNavigateUri } from "@tui/context/navigation.js"
 import { parseWorkflowLink } from "../../../protocol/client/session/session-links.js"
 import { workflowCard, workflowCardChoice, workflowCardCut, workflowCardHeaderParts, workflowCardNotice, workflowCardSettled, workflowPlanAbsence, workflowRunConfigurable, type WorkflowCardChoices, type WorkflowCardHeaderPart } from "../../../protocol/client/work/workflow/workflow-card.js"
@@ -15,26 +14,16 @@ import { useTheme } from "@tui/context/theme"
 import { createMeasuredWidth } from "@tui/components/layout/create-measured-width.js"
 import { useTickPool } from "@tui/context/tick-pool-context.js"
 import { bindStyledTextContent } from "@tui/context/find/reactive-text.js"
-import { hitsDrawnContent, hitsLabel } from "@tui/terminal/content-hit.js"
-import { hasSelectedCells } from "@tui/terminal/selection.js"
+import { hitsLabel } from "@tui/terminal/content-hit.js"
 import { stLink, stStrike } from "@tui/terminal/text-attributes.js"
-import { useUnifiedToggle } from "@tui/transcript/output-blocks/use-body-toggle.js"
 import { useRowWidth } from "@tui/context/transcript/row-width.js"
 import { useLandingBackground } from "@tui/context/transcript/landing-highlight.js"
 import { createEffect, createMemo, on, onCleanup, Show } from "solid-js"
 import { BlockFrame, BLOCK_GUTTER_WIDTH } from "@tui/transcript/output-blocks/block-frame.js"
-import { childProcessControl, processControlChunks, type RowProcessControls } from "@tui/transcript/output-blocks/stop-affordance.js"
+import { childProcessControl, primaryProcessControl, processControlChunks, useProcessToggle, type RowProcessControl, type RowProcessControls } from "@tui/transcript/output-blocks/stop-affordance.js"
 import { chunkDisplayWidth, truncateChunks } from "@tui/transcript/output-blocks/tools/tool-row-wrap.js"
 import { isNarrowWorkflowCard, WorkflowCardBox, type WorkflowCardAction } from "@tui/transcript/output-blocks/agents/workflow-card.js"
 import { workflowSurfaceReads } from "../../../protocol/client/work/workflow/workflow-surface.js"
-
-/** One control of a card's header: its label, which a click hits, the
- *  chunks that draw it, and what it does. */
-interface HeaderControl {
-  readonly label: string
-  readonly chunks: readonly TextChunk[]
-  readonly dispatch: () => void
-}
 
 interface AgentGroupBlockProps {
   block: AgentGroupBlockModel
@@ -44,7 +33,6 @@ interface AgentGroupBlockProps {
 export function WorkflowActivityBlock(props: AgentGroupBlockProps) {
   const { theme } = useTheme()
   const navigateUri = useNavigateUri()
-  const renderer = useRenderer()
   // Historical derived folds settle unresulted agent runs before they reach the
   // durable view, so an in-flight status here always means a live runner.
   const isActive = () => agentGroupInFlight(props.block)
@@ -134,10 +122,10 @@ export function WorkflowActivityBlock(props: AgentGroupBlockProps) {
   }
 
   // Cancel remains a separate target, and text selection wins over clicks.
-  const groupAction = useUnifiedToggle(canOpen, () => {
+  const groupAction = useProcessToggle(canOpen, () => {
     const uri = openUri()
     if (uri && navigateUri) navigateUri(uri)
-  }, () => workflowCardModel() !== undefined, (event) => controlAt(event) !== undefined || hitsDrawnContent(event))
+  }, () => workflowCardModel() !== undefined, controlAt)
   const accentChunk = (text: string): TextChunk =>
     groupAction.hovered() ? stBold(stFg(theme.primaryBright)(text)) : stFg(theme.primary)(text)
 
@@ -162,24 +150,18 @@ export function WorkflowActivityBlock(props: AgentGroupBlockProps) {
     const tail = isActive() ? activeHeader() : []
     return [...makeLabelChunks(), ...tail]
   })
-  // Declared before the memo below, which runs at once: a chat that opens
-  // with its workflow's detail already held admits a control on that run.
-  const workflowControl = (kind: "interrupt" | "resume" | "restart", dispatch: () => void): HeaderControl => {
-    const label = `\u00a0${kind}\u00a0`
-    return { label, chunks: [stFg(theme.text)("  "), stBg(theme.primary)(stFg(theme.background)(label))], dispatch }
-  }
   // A workflow card's header holds the workflow's Interrupt or Resume, as
   // its held detail admits them, before the Cancel of its parent's call.
-  const headerControls = createMemo((): readonly HeaderControl[] => {
+  const headerControls = createMemo((): readonly RowProcessControl[] => {
     const row = childCardFinal(props.block.status) ? undefined : workflowRow()
     const admitted = workflowCardControls(row, isActive(), props.block.status === "paused", workflowView())
     const stop = childProcessControl(props.processControls, props.block.toolUseId, props.block.label, workflowId() !== undefined, admitted.stop)
-    const primary = admitted.primary === undefined || row === undefined || cards === undefined ? undefined : workflowControl(admitted.primary, () => cards[admitted.primary ?? "resume"](row))
-    const resumeBeside = admitted.resumeBeside === undefined || row === undefined || cards === undefined ? undefined : workflowControl("resume", () => cards.resume(row))
+    const primary = admitted.primary === undefined || row === undefined || cards === undefined ? undefined : primaryProcessControl(admitted.primary, () => cards[admitted.primary ?? "resume"](row))
+    const resumeBeside = admitted.resumeBeside === undefined || row === undefined || cards === undefined ? undefined : primaryProcessControl("resume", () => cards.resume(row))
     return [
       ...(primary === undefined ? [] : [primary]),
       ...(resumeBeside === undefined ? [] : [resumeBeside]),
-      ...(stop === undefined ? [] : [{ label: stop.label, chunks: processControlChunks(theme, stop.label), dispatch: stop.dispatch }]),
+      ...(stop === undefined ? [] : [stop]),
     ]
   })
   // Below the narrow width a workflow card's controls take a line of their
@@ -187,7 +169,7 @@ export function WorkflowActivityBlock(props: AgentGroupBlockProps) {
   const narrowWorkflow = () => isNarrowWorkflowCard(headerMeasured.width())
   const headerSuffix = createMemo(() => [
     ...(canOpen() ? [stFg(theme.text)("  "), accentChunk(isNarrowWorkflowCard(headerMeasured.width()) ? "↗" : "↗ Open")] : []),
-    ...headerControls().flatMap(({ chunks }) => chunks),
+    ...headerControls().flatMap(({ label }) => processControlChunks(theme, label, groupAction.controlHovered(label))),
   ])
   // Every suffix part opens with a spacer chunk; on a line of its own the
   // first is dropped, so the line starts at its first glyph and the blank
@@ -208,19 +190,10 @@ export function WorkflowActivityBlock(props: AgentGroupBlockProps) {
   let headerText: TextRenderable | undefined
   let controlsText: TextRenderable | undefined
   /** The control under the pointer, on the header or on the controls line. */
-  function controlAt(event: MouseEvent): HeaderControl | undefined {
+  function controlAt(event: MouseEvent): RowProcessControl | undefined {
     const header = headerContent().chunks.map((chunk) => chunk.text).join("")
     const controls = controlsContent().chunks.map((chunk) => chunk.text).join("")
     return headerControls().find((control) => hitsLabel(event, headerText, header, control.label) || hitsLabel(event, controlsText, controls, control.label))
-  }
-
-  function handleMouseUp(event: MouseEvent): void {
-    const control = controlAt(event)
-    if (control === undefined) groupAction.handlers.onMouseUp(event)
-    else if (!hasSelectedCells(renderer.getSelection())) {
-      event.stopPropagation()
-      control.dispatch()
-    }
   }
 
   return (
@@ -229,7 +202,6 @@ export function WorkflowActivityBlock(props: AgentGroupBlockProps) {
         flexDirection="column"
         backgroundColor={landingBackground() ?? groupAction.background()}
         {...groupAction.handlers}
-        onMouseUp={handleMouseUp}
       >
         <box ref={headerMeasured.ref} selectable={false} width="100%">
           <text

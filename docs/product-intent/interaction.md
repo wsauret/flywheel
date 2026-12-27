@@ -80,11 +80,11 @@ On every client, an edit or write that is running or changed a file is a closed 
 
 ## PI-INTERACTION-211: Tool headers control visibility and bodies control preview length
 
-On every client, the tool header opens or closes its details. Clicking a shortened body expands it. Clicking it again restores the preview. A body click never closes the tool or its group. Each file in a change expands independently. Selecting text does not toggle a preview. A shared read heading lists names separated by commas. Opening it shows each result under its own name, with a preview that expands independently.
+On every client, the tool header opens or closes its details. Clicking a shortened body expands it. Clicking it again restores the preview. A body click never closes the tool or its group. Each file in a change expands independently. Only files with hidden lines offer Show all, which becomes Show less when expanded. Selecting text does not toggle a preview. A shared read heading lists names separated by commas. Opening it shows each result under its own name, with a preview that expands independently.
 
 ## PI-INTERACTION-255: Web tool text wraps within its row
 
-On the web client, the text of an opened tool row wraps within the row, so no line is cut at the row's edge. A code block in a message and the lines of a file change keep their line breaks and scroll sideways.
+On the web client, the text of an opened tool row wraps within the row, so no line is cut at the row's edge. A command and its output share one box with a line between them. On narrow screens the box spans the text column. A code block in a message and the lines of a file change keep their line breaks and scroll sideways.
 
 ## PI-INTERACTION-143: Terminal previews show a bounded first part
 
@@ -338,7 +338,7 @@ On every client, a command opens one view of the session's latest model request,
 
 ## PI-INTERACTION-021: Action buttons have consistent affordances
 
-Ordinary terminal action buttons have consistent padding, readable default styling, and visible hover and keyboard-focus feedback. Terminal prompt-bar controls share the context control's subtle background highlight on hover, and their clickable areas include the adjacent spacing without changing the bar's layout. Remote Control opens its modal, and New, Close tab, Switch, and Sessions perform their displayed actions. The tab-close control reads "close tab", never plain "close".
+Ordinary terminal action buttons have consistent padding, readable default styling, and visible hover and keyboard-focus feedback. Terminal prompt-bar controls share the context control's subtle background highlight on hover, and their clickable areas include the adjacent spacing without changing the bar's layout. Remote Control opens its modal, and New, Close tab, Switch, and Sessions perform their displayed actions. The tab-close control reads "close tab", never plain "close". Dots separate terminal header readings. Short border segments separate labels in the prompt frame.
 
 ## PI-INTERACTION-022: Workflows belong to their parent session
 
@@ -438,7 +438,7 @@ On every client, the session list shows every action a row offers, and the user 
 
 ## PI-INTERACTION-192: Terminal key hints are never cut
 
-In the terminal, every key hint line shortens its names and then wraps whole hints onto more lines. It never cuts a hint. This covers modal footers, the workflow card footer, and every other hint line. The one exception is the one-line hint bar under the prompt. It shortens names first and drops a hint only when the line still has no room. The shortcuts list names every hint that it can drop.
+In the terminal, every key hint line shortens its names and then wraps whole hints onto more lines. It never cuts a hint. This covers modal footers, the workflow card footer, and every other hint line. The one exception is the one-line hint bar under the prompt. It drops whole hints when the line has no room. The shortcuts list names every hint that it can drop.
 
 ## PI-INTERACTION-030: Files are mentioned from a picker on every client
 
@@ -462,7 +462,7 @@ Queued and sent messages show one marker per attachment and preview attached ima
 
 ## PI-INTERACTION-032: Thinking progress stays honest
 
-While a model thinks, the terminal shows elapsed thinking time and any live output progress the provider exposes. It never presents a placeholder as a measured token count.
+While a model thinks, the terminal shows elapsed thinking time and any live output progress the provider exposes. It never presents a placeholder as a measured token count. When thinking is visible, its muted preview reads Thinking while running and Thought when finished.
 
 ## PI-INTERACTION-033: Overflowing terminal tabs follow horizontal scrolling
 
@@ -949,6 +949,10 @@ On every client with a pointer, each clickable top-level transcript entry change
 ## PI-INTERACTION-080: Terminal clicks land on a header's text and anywhere in a body
 
 In the terminal, a transcript item's header, such as a tool's command line, a diff's file heading, or a workflow card row, takes a click or hover only on its drawn text, box, or image. A body, the text an item shows under its header, takes a click or hover anywhere in its area, including blank lines, the space after short lines, its padding, and its rail. When bodies nest, the innermost body under the pointer takes the click. List rows in dialogs and pickers take the whole band that their highlight paints, and buttons take their padding.
+
+## PI-INTERACTION-264: Agent actions have distinct targets
+
+In the terminal, Open identifies the action of the agent row. Its other actions have quiet backgrounds that cover their clickable text and padding. Hover highlights only the action under the pointer. Clicking between buttons opens the agent.
 
 ## PI-INTERACTION-249: The keyboard opens transcript rows
 

@@ -123,8 +123,6 @@
   color: var(--fw-fg-muted);
   font-size: var(--fw-text-xs);
   font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
 }
 
 /* Rows share the command panel's grammar: label left, value right, detail

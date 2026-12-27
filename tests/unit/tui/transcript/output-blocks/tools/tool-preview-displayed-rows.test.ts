@@ -104,7 +104,7 @@ it.each(["write", "streaming"] as const)("caps wrapped %s previews and expands w
   }
 })
 
-it("states wrapped rows, not a line count, as the hidden content of a collapsed diff past both budgets", async () => {
+it("offers all wrapped rows without an inaccurate hidden line count past both budgets", async () => {
   const added = Array.from({ length: 30 }, (_, index) => `+row${index} ${"word ".repeat(10)}`)
   const fixture = await mutationEvidenceFixture({ version: 1, omissions: [], files: [
     { path: "example.ts", change: "modified", unifiedDiff: `--- a/example.ts\n+++ b/example.ts\n@@ -1,0 +1,30 @@\n${added.join("\n")}` },
@@ -121,7 +121,7 @@ it("states wrapped rows, not a line count, as the hidden content of a collapsed 
     const frame = result.captureCharFrame()
     expect(frame).toContain("row9 ")
     expect(frame).not.toContain("row10 ")
-    expect(frame).toContain("... more content (click to expand)")
+    expect(frame).toContain("Show all")
     expect(frame).not.toContain("+10 lines")
   } finally {
     result.renderer.destroy()
@@ -151,9 +151,9 @@ it("wraps each collapsed file to the preview rows and keeps an expansion control
       expect(lines.join("\n")).not.toContain(`${name}-tail`)
     }
     // Wrapped rows past the preview are each file's only hidden content.
-    expect(lines.filter((line) => line.includes("click to expand"))).toHaveLength(2)
+    expect(lines.filter((line) => line.includes("Show all"))).toHaveLength(2)
     for (const name of ["first", "second"]) {
-      expect(lines.findLast((line) => line.includes(`${name}.ts`))).toMatch(new RegExp(`${name}\\.ts \\(\\w+\\) ▸`))
+      expect(lines.findLast((line) => line.includes(`${name}.ts`))).toMatch(new RegExp(`${name}\\.ts ▸`))
     }
     const headingRow = lines.findLastIndex((line) => line.includes("second.ts"))
     await result.mockMouse.click(8, headingRow)

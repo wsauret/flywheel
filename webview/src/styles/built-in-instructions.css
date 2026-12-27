@@ -53,7 +53,7 @@
 /* The text as it is sent, with its own lines and indents. */
 .instructions-passage { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .instructions-remark { margin: 0; color: var(--fw-fg-muted); font-size: var(--fw-text-xs); font-weight: 600; }
-.instructions-replacement { padding-inline-start: var(--fw-s3); border-inline-start: 2px solid var(--fw-warning); }
+.instructions-replacement > .instructions-remark { color: var(--fw-warning); }
 
 .sheet-footer:has(> .instructions-note) { flex: none; }
 .instructions-note { flex: 1 1 auto; align-self: center; color: var(--fw-fg-muted); font-size: var(--fw-text-xs); }

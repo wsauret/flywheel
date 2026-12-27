@@ -107,7 +107,8 @@ test("reference evidence keeps Write palettes, display paths, and actual failure
     }
     const html = renderBlock(entry, { mutationEvidence: reader, canOpenFiles: true })
     assertWritePalette(html)
-    assert.match(html, /diff-file-action-add/)
+    assert.match(html, /src\/evidence\.ts<.*\(new\)/)
+    assert.doesNotMatch(html, /Show all|Show less|Load more diff/)
     assert.match(html, />src\/evidence\.ts</)
     assert.match(html, /final result save failed/)
     assert.doesNotMatch(html, /must stay hidden|\/project\/src\/evidence\.ts|Load the rest/)
@@ -116,7 +117,6 @@ test("reference evidence keeps Write palettes, display paths, and actual failure
       assert.doesNotMatch(html, /diff-marker|Proposed changes/)
     } else {
       assert.match(html, status === "omitted" ? /not shown \(too large to record, 293 KB written\)/ : status === "binary" ? />293 KB written, no diff to show</ : />Change evidence is unavailable</)
-      assert.doesNotMatch(html, /Expand diff|Load more diff/)
     }
     const closed = renderBlock(entry, { mutationEvidence: reader, collapsed: true })
     assert.doesNotMatch(closed, /class="file-diff"|Change evidence is unavailable|hljs-keyword/)

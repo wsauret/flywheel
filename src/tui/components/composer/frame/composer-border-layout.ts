@@ -1,6 +1,6 @@
 import type { ModuleComposerStatus } from "../../../../protocol/protocol-module.js"
 import { watchStatusWidth } from "../../activity/spinner-status-animation.js"
-import { keyHintPlainText, type KeyHintSpec } from "./key-hint-row-state.js"
+import { keyHintPlainText, PROMPT_LABEL_SEPARATOR, type KeyHintSpec } from "./key-hint-row-state.js"
 
 /** The border renderer pads a label with one space per side and shows it only
  *  strictly inside the corner-to-corner rule (border-content.ts), so a plain
@@ -55,18 +55,13 @@ export interface ComposerBorderLayout {
   sessionsClickHint: KeyHintSpec | null
 }
 
-/** The hint as the bar shows it, with the name it chose. */
-function shownHint({ shortLabel, ...hint }: KeyHintSpec, short: boolean): KeyHintSpec {
-  return short && shortLabel !== undefined ? { ...hint, label: shortLabel } : hint
-}
-
 export interface ComposerBorderUpdate {
   readonly label: string
   readonly tone: "error" | "success"
 }
 
-/** The bar stays one line (PI-INTERACTION-192). Each level first tries full
- *  names, then each hint's shortLabel, and only then drops the next hint.
+/** The bar stays one line (PI-INTERACTION-192). Close tab never
+ *  shortens to Close (PI-INTERACTION-021).
  *  Removal hierarchy on width pressure (first dropped → last dropped):
  *    Tab switch → new/close tab verbs → ctrl+s sessions → ctrl+r resume →
  *    primary hints.
@@ -77,21 +72,15 @@ export interface ComposerBorderUpdate {
  *  model label. */
 export function computeComposerBorderLayout(input: ComposerBorderLayoutInput): ComposerBorderLayout {
   const contentWidth = Math.max(0, input.terminalWidth - BORDER_LABEL_MARGIN)
-  const update = input.update && input.update.label.length <= contentWidth ? input.update : undefined
-  const modelFits = input.modelLabel && (input.update
-    ? update !== undefined && input.update.label.length + 3 + input.modelLabel.length <= contentWidth
-    : input.modelLabel.length <= contentWidth)
-  const modelLabel = modelFits ? input.modelLabel : undefined
-  // Module labels repeat surface information, so they never displace the
-  // update alert or model.
-  const used = (update?.label.length ?? 0) + (modelLabel?.length ?? 0) + (update && modelLabel ? 3 : 0)
-  let usedWithModules = used
+  let used = 0
   const fits = (text: string): boolean => {
-    const width = (usedWithModules > 0 ? 3 : 0) + text.length
-    if (usedWithModules + width > contentWidth) return false
-    usedWithModules += width
+    const width = (used > 0 ? PROMPT_LABEL_SEPARATOR.length : 0) + text.length
+    if (used + width > contentWidth) return false
+    used += width
     return true
   }
+  const update = input.update && fits(input.update.label) ? input.update : undefined
+  const modelLabel = (!input.update || update) && input.modelLabel && fits(input.modelLabel) ? input.modelLabel : undefined
   // The count asks for the person, so it takes width before
   // the module labels, which repeat surface information.
   const needsYouText = needsYouCountLabel(input.needsYouCount ?? 0)
@@ -99,7 +88,7 @@ export function computeComposerBorderLayout(input: ComposerBorderLayoutInput): C
   const composerStatus = (input.composerStatus ?? []).filter((label) => fits(composerStatusText(label)))
 
   const tabHint: KeyHintSpec | undefined =
-    input.showGlobalHints && input.activeSessionCount >= 2 ? { ...input.switchHint, separatorStyle: "border" } : undefined
+    input.showGlobalHints && input.activeSessionCount >= 2 ? input.switchHint : undefined
   const { sessionsHint } = input
   const tabVerbHints: readonly KeyHintSpec[] = input.showGlobalHints
     ? [input.newHint, input.closeHint].filter((hint): hint is KeyHintSpec => hint !== undefined)
@@ -122,23 +111,19 @@ export function computeComposerBorderLayout(input: ComposerBorderLayoutInput): C
     ? Math.max(0, input.terminalWidth - watchStatusWidth(input.watch.lines, input.watch.processes) - 6)
     : contentWidth
   for (const level of levels) {
-    const specs: KeyHintSpec[] = level.primary ? [...input.primaryHints] : []
-    if (level.resume && resumeHint) specs.push(resumeHint)
-    if (level.verbs) specs.push(...tabVerbHints)
-    if (level.tab && tabHint) specs.push(tabHint)
-    if (level.sessions && sessionsHint) specs.push(sessionsHint)
-    for (const short of [false, true]) {
-      const hints = specs.map((spec) => shownHint(spec, short))
-      if (keyHintPlainText(hints).length <= hintWidth) {
-        return {
-          modelLabel,
-          update,
-          composerStatus,
-          ...(needsYouLabel ? { needsYouLabel } : {}),
-          hints,
-          // The sessions hint is always last when its level includes it.
-          sessionsClickHint: level.sessions && sessionsHint ? hints.at(-1) ?? null : null,
-        }
+    const hints: KeyHintSpec[] = level.primary ? [...input.primaryHints] : []
+    if (level.resume && resumeHint) hints.push(resumeHint)
+    if (level.verbs) hints.push(...tabVerbHints)
+    if (level.tab && tabHint) hints.push(tabHint)
+    if (level.sessions && sessionsHint) hints.push(sessionsHint)
+    if (keyHintPlainText(hints).length <= hintWidth) {
+      return {
+        modelLabel,
+        update,
+        composerStatus,
+        ...(needsYouLabel ? { needsYouLabel } : {}),
+        hints,
+        sessionsClickHint: level.sessions && sessionsHint ? sessionsHint : null,
       }
     }
   }

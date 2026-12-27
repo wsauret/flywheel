@@ -52,24 +52,24 @@ it.each(["standalone", "grouped"] as const)("keeps %s background Stop live until
   )
   try {
     await result.renderOnce()
-    expect(result.captureCharFrame()).toContain("stop")
+    expect(result.captureCharFrame()).toContain("Stop")
     expect(result.captureCharFrame()).toMatch(new RegExp(`^${spinnerPattern.source}`, "m"))
     const lines = result.captureCharFrame().split("\n")
-    const row = lines.findIndex((line) => line.includes("stop"))
+    const row = lines.findIndex((line) => line.includes("Stop"))
     expect(row).toBeGreaterThanOrEqual(0)
-    const button = result.captureSpans().lines.flatMap((line) => line.spans).find((span) => span.text.includes("stop"))!
+    const button = result.captureSpans().lines.flatMap((line) => line.spans).find((span) => span.text.includes("Stop"))!
     expect(button.bg.equals(button.fg)).toBe(false)
-    const column = lines[row]!.indexOf("stop")
+    const column = lines[row]!.indexOf("Stop")
     await result.mockMouse.click(column + 1, row)
     expect(stop).toHaveBeenCalledTimes(1)
     expect(stop).toHaveBeenCalledWith(id)
     // The label's no-break padding is blank, yet it presses as the button.
     await result.mockMouse.click(column - 1, row)
-    await result.mockMouse.click(column + "stop".length, row)
+    await result.mockMouse.click(column + "Stop".length, row)
     expect(stop).toHaveBeenCalledTimes(3)
     setActive(new Set<string>())
     await result.renderOnce()
-    expect(result.captureCharFrame()).not.toContain("stop")
+    expect(result.captureCharFrame()).not.toContain("Stop")
     expect(result.captureCharFrame()).toMatch(/^•/m)
     if (kind === "grouped") expect(result.captureCharFrame()).toContain("• Bash dbt build --target sandbox")
   } finally {
@@ -121,10 +121,10 @@ it("targets stop after an active grouped row wraps", async () => {
   try {
     await result.renderOnce()
     const frame = result.captureCharFrame()
-    expect(frame).toContain("stop")
+    expect(frame).toContain("Stop")
     const lines = frame.split("\n")
-    const stopRow = lines.findIndex((line) => line.includes("stop"))
-    const stopColumn = lines[stopRow]?.indexOf("stop") ?? -1
+    const stopRow = lines.findIndex((line) => line.includes("Stop"))
+    const stopColumn = lines[stopRow]?.indexOf("Stop") ?? -1
     expect(stopRow).toBeGreaterThan(0)
     expect(stopColumn).toBeGreaterThanOrEqual(0)
 
@@ -151,7 +151,7 @@ it("offers Stop only on the command started by a background script", async () =>
     expect(lines.join("")).not.toContain("Code")
     const y = lines.findIndex((line) => line.includes("echo nested"))
     expect(y).toBeGreaterThan(0)
-    await result.mockMouse.click(lines[y]!.indexOf("stop"), y)
+    await result.mockMouse.click(lines[y]!.indexOf("Stop"), y)
     expect(stopped).toEqual(["script#1"])
   } finally { result.renderer.destroy() }
 })

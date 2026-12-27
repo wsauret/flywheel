@@ -25,7 +25,7 @@ describe("computeComposerBorderLayout", () => {
     const result = await renderPromptLabelsFrame({ theme: resolvedTheme, modelLabel: "model-x", hints: [], composerStatus: labels, onModuleAction: () => { actions++ } })
     try {
       await result.renderOnce()
-      expect(result.captureCharFrame()).toContain("Peer ready verified · model-x")
+      expect(result.captureCharFrame()).toContain("Peer ready verified ── model-x")
       expect(sameColor(spanColor(result.captureSpans(), "Peer ready")!, resolvedTheme.textMuted)).toBe(true)
       expect(sameColor(spanColor(result.captureSpans(), "verified")!, resolvedTheme.success)).toBe(true)
       const line = result.captureCharFrame().split("\n")[0]!
@@ -45,7 +45,7 @@ describe("computeComposerBorderLayout", () => {
     try {
       await result.renderOnce()
       const line = result.captureCharFrame().split("\n")[0]!
-      expect(line).toContain("✓ Update installed · Restart to update × · remote control ✓ · model-x")
+      expect(line).toContain("✓ Update installed · Restart to update × ── remote control ✓ ── model-x")
       await result.mockMouse.click(line.indexOf("model-x"), 0)
       expect(dismissals).toBe(0)
       await result.mockMouse.click(line.indexOf("Update installed"), 0)
@@ -66,7 +66,7 @@ describe("computeComposerBorderLayout", () => {
       update: { label: "✓ Update installed · Restart to update ×", tone: "success" },
       hints: [
         { key: "esc", label: "cancel" },
-        { key: "ctrl+s", label: "sessions", separatorStyle: "border" },
+        { key: "ctrl+s", label: "sessions" },
       ],
     })
 
@@ -102,7 +102,7 @@ describe("computeComposerBorderLayout", () => {
       const line = result.captureCharFrame().split("\n")[0]!
       const remoteColumn = line.indexOf("remote control")
       const modelColumn = line.indexOf("claude-opus-4")
-    expect(line).toContain(" remote control ✓ · claude-opus-4 ")
+      expect(line).toContain(" remote control ✓ ── claude-opus-4 ")
       const originalSpans = result.captureSpans()
     expect(sameColor(spanColor(originalSpans, "remote control")!, resolvedTheme.textMuted)).toBe(true)
     expect(sameColor(spanColor(originalSpans, "✓")!, resolvedTheme.success)).toBe(true)
@@ -140,7 +140,7 @@ describe("computeComposerBorderLayout", () => {
     try {
       await result.renderOnce()
       const top = result.captureCharFrame().split("\n")[0]!
-      expect(top).toContain(" ? 2 waiting · claude-opus-4 ")
+      expect(top).toContain(" ? 2 waiting ── claude-opus-4 ")
       const spans = result.captureSpans()
       expect(sameColor(spanColor(spans, "? 2 waiting")!, theme.warning)).toBe(true)
       expect(sameColor(spanColor(spans, "claude-opus-4")!, theme.textMuted)).toBe(true)
@@ -189,7 +189,7 @@ describe("computeComposerBorderLayout", () => {
       { key: "ctrl+n", label: "new" },
       { key: "ctrl+w", label: "close tab" },
       { key: "tab", label: "switch" },
-      { key: "ctrl+s", label: "sessions", separatorStyle: "border" },
+      { key: "ctrl+s", label: "sessions" },
     ]
     const result = await renderPromptLabelsFrame({
       theme: resolvedTheme,
@@ -209,6 +209,7 @@ describe("computeComposerBorderLayout", () => {
       await result.renderOnce()
       const original = result.captureCharFrame().split("\n")[2]!
       expect(original).toContain(" Executing ─── 2 background processes ")
+      expect(original).toContain("ctrl+r resume ── ctrl+n new ── ctrl+w close tab ── tab switch ── ctrl+s sessions")
       const originalSpans = result.captureSpans()
       const backgroundColumn = original.indexOf("2 background processes")
       await result.mockMouse.moveTo(backgroundColumn, 2)
@@ -245,9 +246,9 @@ describe("computeComposerBorderLayout", () => {
 
   it("measures the remote chip with its check mark when deciding whether it fits", () => {
     const chip: ModuleComposerStatus = { id: "synthetic", text: "remote control", suffix: { text: "✓", tone: "success" } }
-    // 5 margin + 13 model + 3 separator + 16 chip = 37 columns exactly.
-    expect(computeComposerBorderLayout({ ...baseInput, terminalWidth: 37, composerStatus: [chip] }).composerStatus).toEqual([chip])
-    expect(computeComposerBorderLayout({ ...baseInput, terminalWidth: 36, composerStatus: [chip] }).composerStatus).toEqual([])
+    // 5 margin + 13 model + 4 separator + 16 chip = 38 columns exactly.
+    expect(computeComposerBorderLayout({ ...baseInput, terminalWidth: 38, composerStatus: [chip] }).composerStatus).toEqual([chip])
+    expect(computeComposerBorderLayout({ ...baseInput, terminalWidth: 37, composerStatus: [chip] }).composerStatus).toEqual([])
   })
 
   it("renders prompt-border status without footer parentheses or ellipses", async () => {
@@ -389,27 +390,24 @@ describe("computeComposerBorderLayout", () => {
     expect(tighter.hints.map((h) => h.label)).toEqual(["cancel", "sessions"])
   })
 
-  it("keeps the shortened close hint clickable before dropping Tab switch", async () => {
-    // The 75-cell label needs two corners, padding and one rule cell.
-    const fits = computeComposerBorderLayout({ ...baseInput, terminalWidth: 80 })
-    expect(fits.hints.map((h) => `${h.key} ${h.label}`)).toEqual(["esc cancel", "ctrl+n new", "ctrl+w close tab", "tab switch", "ctrl+s sessions"])
+  it("drops Switch but keeps the full Close tab label clickable", async () => {
+    const fits = computeComposerBorderLayout({ ...baseInput, primaryHints: [], terminalWidth: 68 })
+    expect(fits.hints.map((h) => h.label)).toEqual(["new", "close tab", "switch", "sessions"])
     expect(fits.sessionsClickHint).toBe(fits.hints.at(-1)!)
-    const short = computeComposerBorderLayout({ ...baseInput, terminalWidth: 76 })
-    expect(short.hints.map((h) => h.label)).toEqual(["cancel", "new", "close", "switch", "sessions"])
+    const narrower = computeComposerBorderLayout({ ...baseInput, primaryHints: [], terminalWidth: 67 })
+    expect(narrower.hints.map((h) => h.label)).toEqual(["new", "close tab", "sessions"])
     let closes = 0
     const result = await renderPromptLabelsFrame({
-      theme: resolvedTheme, width: 76, modelLabel: "model", hints: short.hints,
+      theme: resolvedTheme, width: 67, modelLabel: "model", hints: narrower.hints,
       onClose: () => { closes++ },
     })
     try {
       await result.renderOnce()
       const line = result.captureCharFrame().split("\n")[2]!
-      expect(line).toContain("ctrl+w close")
+      expect(line).toContain("ctrl+n new ── ctrl+w close tab ── ctrl+s sessions")
       await result.mockMouse.click(line.indexOf("close"), 2)
       expect(closes).toBe(1)
     } finally { result.renderer.destroy() }
-    const boundary = computeComposerBorderLayout({ ...baseInput, terminalWidth: 75 })
-    expect(boundary.hints.map((h) => h.label)).toEqual(["cancel", "new", "close tab", "sessions"])
   })
 
   it("drops sessions before primary hints without dropping the top-right model", () => {
@@ -420,11 +418,11 @@ describe("computeComposerBorderLayout", () => {
   })
 
   it("keeps an update alert and drops the model first when top-border width is tight", () => {
-    const wide = computeComposerBorderLayout({ ...baseInput, terminalWidth: 61, update: { label: "✓ Update installed · Restart to update ×", tone: "success" } })
+    const wide = computeComposerBorderLayout({ ...baseInput, terminalWidth: 62, update: { label: "✓ Update installed · Restart to update ×", tone: "success" } })
     expect(wide.update?.label).toBe("✓ Update installed · Restart to update ×")
     expect(wide.modelLabel).toBe("claude-opus-4")
 
-    const tight = computeComposerBorderLayout({ ...baseInput, terminalWidth: 45, update: { label: "✓ Update installed · Restart to update ×", tone: "success" } })
+    const tight = computeComposerBorderLayout({ ...baseInput, terminalWidth: 61, update: { label: "✓ Update installed · Restart to update ×", tone: "success" } })
     expect(tight.update?.label).toBe("✓ Update installed · Restart to update ×")
     expect(tight.modelLabel).toBeUndefined()
 
@@ -466,7 +464,7 @@ describe("computeComposerBorderLayout", () => {
 
     it("outlives Tab switch, the tab verbs, and sessions under width pressure, and yields before primary hints", () => {
       const labels = (terminalWidth: number) => computeComposerBorderLayout({ ...baseInput, terminalWidth, resumeHint }).hints.map((h) => h.label)
-      expect(labels(84)).toEqual(["cancel", "resume", "new", "close tab", "sessions"])
+      expect(labels(85)).toEqual(["cancel", "resume", "new", "close tab", "sessions"])
       expect(labels(60)).toEqual(["cancel", "resume", "sessions"])
       expect(labels(35)).toEqual(["cancel", "resume"])
       expect(labels(20)).toEqual(["cancel"])

@@ -22,7 +22,7 @@ export const modalCopyLimit = (frameWidth: number): number => frameWidth - MODAL
 
 export const SUBSCRIPTION_SPEND_CONSENT_COPY = {
   prepaidWarning: "Prepaid credits can run out. Auto-reload may buy more.",
-  questionTitle: "ALLOW PAID USE IN FLYWHEEL",
+  questionTitle: "Allow paid use in Flywheel",
   questionRule: "Flywheel keeps paid use off until you allow it here. Modes you leave unticked stay off.",
   questionControls: "↑↓ choose · space toggle · enter continue",
   questionClose: "esc continue",

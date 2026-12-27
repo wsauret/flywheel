@@ -104,7 +104,7 @@ export function createComposerBorderLayout(deps: ComposerBorderLayoutDeps): Comp
     sessionsHint: { key: deps.chordFor("sessions"), label: "sessions" },
     resumeHint: deps.resumeOffered() ? { key: deps.chordFor("resume"), label: "resume" } : undefined,
     newHint: { key: deps.chordFor("new"), label: "new" },
-    closeHint: { key: deps.chordFor("tab.close"), label: "close tab", shortLabel: "close" },
+    closeHint: { key: deps.chordFor("tab.close"), label: "close tab" },
     switchHint: { key: deps.chordFor("tab.next"), label: "switch" },
   }))
   return { layout, needsYouCount, dismissUpdate: updateStatus.dismiss }

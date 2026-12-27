@@ -124,10 +124,12 @@ describe("renderToLineModel segmentation", () => {
     expect(closed.map((s) => s.kind)).toEqual(["text", "blank", "code"])
   })
 
-  it("preserves a source-authored trailing blank line after a message-ending table", () => {
-    // marked folds a table's trailing blank line into the token raw.
-    const model = renderToLineModel("| A |\n|---|\n| 1 |\n\n", styles)
-    expect(model.map((s) => s.kind)).toEqual(["table", "blank"])
+  it("separates a table from following text without adding space at the end", () => {
+    const kinds = (tail: string) => renderToLineModel("| A |\n|---|\n| 1 |" + tail, styles).map((s) => s.kind)
+    expect(kinds("")).toEqual(["table"])
+    expect(kinds("\n\n")).toEqual(["table", "blank"])
+    expect(kinds("\n## Next")).toEqual(["table", "blank", "text"])
+    expect(kinds("\n\nNext")).toEqual(["table", "blank", "text"])
   })
 
   it("emits no external blanks for an unclosed streaming fence ending in blank lines", () => {

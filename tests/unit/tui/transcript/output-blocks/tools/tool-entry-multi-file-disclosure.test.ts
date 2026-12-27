@@ -49,7 +49,7 @@ describe("tool entry multi-file disclosure", () => {
       expect(collapsed.slice(1).filter((line) => line.includes("src/second.ts"))).toHaveLength(1)
       expect(collapsed.filter((line) => line.includes("const filler16 = 16"))).toHaveLength(2)
       expect(collapsed.filter((line) => line.includes("const filler17 = 17"))).toHaveLength(0)
-      expect(collapsed.filter((line) => line.includes("... +6 lines (click to expand)"))).toHaveLength(2)
+      expect(collapsed.filter((line) => line.includes("Show all"))).toHaveLength(2)
 
       const rawCollapsed = result.captureCharFrame().split("\n")
       const secondHeadingRow = rawCollapsed.findLastIndex((line) => line.includes("src/second.ts"))
@@ -66,8 +66,8 @@ describe("tool entry multi-file disclosure", () => {
       await result.mockMouse.click(8, secondHeadingRow)
       const expanded = await settledFrameLines(result, fixture)
       expect(expanded.filter((line) => line.includes("const filler22 = 22"))).toHaveLength(1)
-      expect(expanded.filter((line) => line.includes("... +6 lines (click to expand)"))).toHaveLength(1)
-      expect(expanded.filter((line) => line.includes("(click to collapse)"))).toHaveLength(1)
+      expect(expanded.filter((line) => line.includes("Show all"))).toHaveLength(1)
+      expect(expanded.filter((line) => line.includes("Show less"))).toHaveLength(1)
 
       // The space beside a file heading is header space and leaves the file as
       // it is; the space after a short line of the file's body collapses only
@@ -78,7 +78,7 @@ describe("tool entry multi-file disclosure", () => {
       await result.mockMouse.click(60, shortLine)
       const collapsedAgain = await settledFrameLines(result, fixture)
       expect(collapsedAgain.filter((line) => line.includes("const filler22 = 22"))).toHaveLength(0)
-      expect(collapsedAgain.filter((line) => line.includes("... +6 lines (click to expand)"))).toHaveLength(2)
+      expect(collapsedAgain.filter((line) => line.includes("Show all"))).toHaveLength(2)
     } finally {
       result.renderer.destroy(); fixture.reader.dispose()
     }
@@ -103,8 +103,8 @@ describe("tool entry multi-file disclosure", () => {
         const repaved = await settledFrameLines(result, fixture)
         expect(hydrate).not.toHaveBeenCalled()
         expect(repaved.filter((line) => line.includes("const filler22 = 22"))).toHaveLength(1)
-        expect(repaved.filter((line) => line.includes("... +6 lines (click to expand)"))).toHaveLength(1)
-        expect(repaved.filter((line) => line.includes("(click to collapse)"))).toHaveLength(1)
+        expect(repaved.filter((line) => line.includes("Show all"))).toHaveLength(1)
+        expect(repaved.filter((line) => line.includes("Show less"))).toHaveLength(1)
 
         result.renderer.destroy()
         const remounted = await renderToolEntry(block(), options)

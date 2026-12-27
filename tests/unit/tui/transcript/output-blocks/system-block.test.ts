@@ -285,8 +285,7 @@ describe("system block", () => {
       await result.mockMouse.click(2, 0)
       for (let frame = 0; frame < 3; frame++) { await result.renderOnce(); await fixture.settle() }
       const expanded = await restingFrameLines(result, 64)
-      expect(expanded).toContain("     23 +quirk 22")
-      expect(expanded.at(-1)).toBe("      (click to collapse)")
+      expect(expanded.at(-1)).toBe("     23 +quirk 22")
     } finally {
       result.renderer.destroy(); fixture.reader.dispose()
     }

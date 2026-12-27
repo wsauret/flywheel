@@ -345,9 +345,9 @@ function ProviderSettingsView(props: { view: Extract<AuthView, { kind: "provider
     return props.view.freeRoutes === undefined ? rows : [`f free routes · ${rows[0]}`, ...rows.slice(1)]
   }
   return <box flexDirection="column">
-    <Section title="ACCOUNT" first><Facts rows={facts()} /></Section>
-    <Show when={capability()}>{(cap) => <PaidUse title="PAID USE IN FLYWHEEL" capability={cap()} detail={detail()} onToggle={props.onToggle} />}</Show>
-    <Show when={props.view.freeRoutes}>{(freeRoutes) => <Section title="ROUTING">
+    <Section title="Account" first><Facts rows={facts()} /></Section>
+    <Show when={capability()}>{(cap) => <PaidUse title="Paid use in Flywheel" capability={cap()} detail={detail()} onToggle={props.onToggle} />}</Show>
+    <Show when={props.view.freeRoutes}>{(freeRoutes) => <Section title="Routing">
       <box onMouseDown={() => { if (!freeRoutes().changing) props.onToggleFreeRoutes() }}>
         <text fg={freeRoutes().changing ? theme.textMuted : freeRoutes().enabled ? theme.success : theme.text}>{`  [${freeRoutes().enabled ? "x" : " "}] Include and prefer free routes${freeRoutes().changing ? " · Saving..." : ""}`}</text>
       </box>

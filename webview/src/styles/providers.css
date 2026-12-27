@@ -33,8 +33,6 @@
 /* What keeps a provider or an account from serving, with its repair: a warning the person acts on, not an error. */
 .card-problem {
   margin: 0;
-  padding-left: var(--fw-s2);
-  border-left: 2px solid var(--fw-warning);
   color: var(--fw-warning);
   font-size: var(--fw-text-xs);
   overflow-wrap: anywhere;

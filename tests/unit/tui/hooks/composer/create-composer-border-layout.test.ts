@@ -49,14 +49,14 @@ describe("update border status", () => {
 })
 
 describe("composer border hints", () => {
-  it("names the chord a later [keybindings] publication sets", () => {
+  it("refits changed keybindings without shortening Close tab", () => {
     createRoot((dispose) => {
       const [overrides, setOverrides] = createSignal<{ readonly [command: string]: string }>({})
       const keymap = (): ReturnType<typeof createKeymap>["keymap"] => createKeymap(overrides()).keymap
       const signals = createSignals()
       const { layout } = createComposerBorderLayout({
         signals,
-        terminalWidth: () => 200,
+        terminalWidth: () => 54,
         chordFor: (commandId) => keymap().chordFor(commandId),
         resumeOffered: () => false,
         activeSessionCount: () => 1,
@@ -68,6 +68,8 @@ describe("composer border hints", () => {
       expect(keys()).toEqual(expect.arrayContaining(["ctrl+t", "ctrl+o"]))
       expect(keys()).not.toContain("ctrl+n")
       expect(keys()).not.toContain("ctrl+s")
+      setOverrides({ new: "ctrl+up" })
+      expect(layout().hints.map((hint) => hint.label)).toEqual(["sessions"])
       dispose()
     })
   })

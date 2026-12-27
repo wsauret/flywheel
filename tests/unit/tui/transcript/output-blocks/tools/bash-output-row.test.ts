@@ -434,7 +434,7 @@ describe("bash output rows", () => {
     try {
       await result.renderOnce()
       expect(result.captureCharFrame()).toContain("bun run dev")
-      expect(result.captureCharFrame()).toContain("stop")
+      expect(result.captureCharFrame()).toContain("Stop")
       expect(result.captureCharFrame()).not.toContain("server ready")
       const { TextRenderable } = await import("@opentui/core")
       const descendants: unknown[] = [result.renderer.root]
@@ -445,7 +445,7 @@ describe("bash output rows", () => {
       }
       expect(textRenderableCount).toBe(1)
 
-      const stopColumn = result.captureCharFrame().split("\n")[0]!.indexOf("stop")
+      const stopColumn = result.captureCharFrame().split("\n")[0]!.indexOf("Stop")
       expect(stopColumn).toBeGreaterThan(0)
       await result.mockMouse.click(stopColumn, 0)
       await result.renderOnce()
@@ -459,7 +459,7 @@ describe("bash output rows", () => {
       expect(stop).toHaveBeenCalledTimes(1)
       setActive(new Set<string>())
       await result.renderOnce()
-      expect(result.captureCharFrame()).not.toContain("stop")
+      expect(result.captureCharFrame()).not.toContain("Stop")
     } finally {
       result.renderer.destroy()
     }
@@ -477,12 +477,12 @@ describe("bash output rows", () => {
     try {
       await result.renderOnce()
       const frame = result.captureCharFrame()
-      expect(frame).toContain("detach")
-      expect(frame).not.toContain("stop")
+      expect(frame).toContain("Detach")
+      expect(frame).not.toContain("Stop")
       expect(frame).not.toContain("server ready")
       const lines = frame.split("\n")
-      const controlRow = lines.findIndex((line) => line.includes("detach"))
-      const controlColumn = lines[controlRow]?.indexOf("detach") ?? -1
+      const controlRow = lines.findIndex((line) => line.includes("Detach"))
+      const controlColumn = lines[controlRow]?.indexOf("Detach") ?? -1
       expect(controlRow).toBeGreaterThanOrEqual(0)
       expect(controlColumn).toBeGreaterThanOrEqual(0)
       await result.mockMouse.click(controlColumn + 1, controlRow)
@@ -503,7 +503,7 @@ describe("bash output rows", () => {
     })
     try {
       await result.renderOnce()
-      expect(result.captureCharFrame()).toMatch(/bun run test Waiting for CPU {2} detach /)
+      expect(result.captureCharFrame()).toMatch(/bun run test Waiting for CPU {2} Detach /)
       const note = spanContaining(result.captureSpans(), "Waiting for CPU")
       expect(note?.fg.equals(theme.info)).toBe(true)
       expect(note?.fg.equals(theme.textMuted)).toBe(false)
@@ -513,7 +513,7 @@ describe("bash output rows", () => {
       await result.renderOnce()
       const released = result.captureCharFrame()
       expect(released).not.toContain("Waiting for CPU")
-      expect(released).toContain("detach")
+      expect(released).toContain("Detach")
       expect(released).not.toMatch(/[▸▾]/)
     } finally {
       result.renderer.destroy()

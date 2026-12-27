@@ -23,16 +23,16 @@ export interface MarkdownStyles {
 }
 
 export function defaultMarkdownStyles(theme: Readonly<TuiTheme>): MarkdownStyles {
-  const heading: StyleSpec = { attr: BOLD, fg: theme.markdownHeading }
+  const heading: StyleSpec = { attr: BOLD, fg: theme.text }
   return {
-    h1: { attr: BOLD | ITALIC | UNDERLINE, fg: theme.markdownHeading },
+    h1: { attr: BOLD | UNDERLINE, fg: theme.text },
     h2: heading, h3: heading, h4: heading, h5: heading, h6: heading,
     strong: { attr: BOLD },
     emphasis: { attr: ITALIC },
     code: { attr: 0, fg: theme.markdownCode },
     codeBlock: { attr: 0, fg: theme.markdownCodeBlock },
     link: { attr: UNDERLINE, fg: theme.markdownLink },
-    listMarker: { attr: 0, fg: theme.markdownListEnumeration },
+    listMarker: { attr: 0, fg: theme.textMuted },
     blockquoteBody: { attr: ITALIC },
     blockquoteBar: { attr: 0, fg: theme.markdownBlockQuote },
     horizontalRule: { attr: 0, fg: theme.markdownHorizontalRule },

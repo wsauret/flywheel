@@ -26,6 +26,8 @@ interface MarkdownBodyProps {
   children: string
   /** Use explicit readable subdued colors for Markdown and fenced code. */
   dimColor?: boolean
+  /** Override prose without changing inline or fenced code colors. */
+  textColor?: NonNullable<TextChunk["fg"]>
   /** Styled chunks appended to the final text line without becoming message content. */
   inlineSuffix?: readonly TextChunk[]
   /** Strip ```md/```markdown fences that wrap real tables before lexing. */
@@ -36,7 +38,10 @@ interface MarkdownBodyProps {
 
 export function MarkdownBody(props: MarkdownBodyProps): JSX.Element {
   const themeCtx = useTheme()
-  const palette = createMemo(() => props.dimColor ? themeCtx.subtleTheme : themeCtx.theme)
+  const palette = createMemo(() => {
+    const base = props.dimColor ? themeCtx.subtleTheme : themeCtx.theme
+    return props.textColor ? { ...base, text: props.textColor } : base
+  })
   const styles = createMemo(() => defaultMarkdownStyles(palette()))
   // Growing content lexes incrementally (committed prefix + volatile tail);
   // stable content does one cached full lex so scroll remounts stay cheap.

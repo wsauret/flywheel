@@ -73,7 +73,7 @@ it("keeps visible diff buffers untouched when only a hidden streaming line chang
     expect(visibleRows).toHaveLength(20)
     expect(before).toContain("const preview_visible_19 = 19")
     expect(before).not.toContain("hidden_tail")
-    expect(before).toContain("... +2 lines (click to expand)")
+    expect(before).toContain("Show all")
     writes = 0
 
     setStreaming(reconcile(proposal("const hidden_tail = 12")))
@@ -109,7 +109,7 @@ it("keeps visible diff buffers untouched when only a hidden streaming line chang
     setExpanded(true)
     await result.renderOnce()
     expect(result.captureCharFrame()).toContain("const hidden_tail = 12")
-    expect(result.captureCharFrame()).toContain("(click to collapse)")
+    expect(result.captureCharFrame()).toContain("Show less")
   } finally {
     result?.renderer.destroy()
     Object.defineProperty(TextRenderable.prototype, "content", descriptor)

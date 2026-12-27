@@ -84,16 +84,17 @@ describe("OutputWindow virtualization", () => {
       }
     }
     const navigate = async (type: "top" | "bottom") => { setCommand({ id: ++commandId, type }); await frames() }
-    const header = kind === "thinking" ? "Thinking" : kind === "system" ? "Review notice" : "System"
+    const header = kind === "thinking" ? "Thought" : kind === "system" ? "Review notice" : "System"
     const assertOpen = (open: boolean) => {
       const frame = result.captureCharFrame()
       expect(frame.split("\n").find(line => line.includes(header))).toContain(open ? "▾" : "▸")
       expect(frame.includes("DISCLOSED-BODY")).toBe(open)
     }
     const click = async () => {
-      const y = result.captureCharFrame().split("\n").findIndex(line => line.includes(header))
+      const rows = result.captureCharFrame().split("\n")
+      const y = rows.findIndex(line => line.includes(header))
       expect(y).toBeGreaterThanOrEqual(0)
-      await result.mockMouse.click(10, y)
+      await result.mockMouse.click(rows[y]!.indexOf(header), y)
       await frames()
     }
     const row = () => scrollbox.getChildren().find(child => child.getChildren().some(function contains(node: Renderable): boolean {

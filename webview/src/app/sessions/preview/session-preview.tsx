@@ -1,5 +1,6 @@
 import { Key } from "@solid-primitives/keyed"
 import { createEffect, createMemo, createSignal, onCleanup, onMount, Show } from "solid-js"
+import { markdownPreview } from "../../../../../src/protocol/client/chat/markdown-preview.js"
 import { createTranscriptStore } from "../../../../../src/protocol/client/chat/transcript/transcript-store.js"
 import { formatCostSplit, formatDuration, formatTokens } from "../../../../../src/protocol/client/format.js"
 import { dispatchInterrupt, isInterruptible, offeredSessionControls, resumeNotice } from "../../../../../src/protocol/client/work/session-controls.js"
@@ -10,6 +11,7 @@ import { visibleThinking } from "../../../../../src/protocol/transcript/transcri
 import { controlActionKey } from "../../../client/action-key.js"
 import type { SessionSummary } from "../../../client/session/view-state.js"
 import { useClient } from "../../client-context.js"
+import { Markdown } from "../../transcript/blocks/text/markdown-view.js"
 import { Sheet } from "../../sheets/sheet.js"
 import type { SessionRowActions } from "../session-rows.js"
 import { Icon, ICONS } from "../../controls/icons.js"
@@ -28,7 +30,7 @@ function previewText(block: FrontendOutputBlock): string {
     case "system": return block.message
     case "question": return block.questions.map((entry) => entry.question).join("\n")
     case "tool": return block.presentation.summary || block.name
-    case "agentGroup": return `${block.label}: ${block.summary || block.description}`
+    case "agentGroup": return `${block.label}: ${markdownPreview(block.summary || block.description)}`
     case "divider": return block.label
     case "degraded": return block.notice
   }
@@ -160,6 +162,7 @@ export function SessionDiff(props: { session: SessionSummary }) {
 
 /** The viewport scrolls whole paragraphs so the newest words stay reachable. */
 function PreviewStep(props: { block: FrontendOutputBlock }) {
+  const prose = () => props.block.kind === "text" || props.block.kind === "thinking"
   const tool = () => props.block.kind === "tool" ? props.block : undefined
   return (
     <div class="peek-step" classList={{
@@ -168,7 +171,11 @@ function PreviewStep(props: { block: FrontendOutputBlock }) {
       "peek-question": props.block.kind === "question",
       "peek-live": tool()?.status === "pending" || tool()?.status === "streaming",
     }}>
-      <Show when={tool()} fallback={<span class="peek-text">{previewText(props.block)}</span>}>
+      <Show when={tool()} fallback={
+        <Show when={prose()} fallback={<span class="peek-text">{previewText(props.block)}</span>}>
+          <Markdown class="block assistant" source={previewText(props.block)} />
+        </Show>
+      }>
         {(entry) => <>
           <span class="peek-glyph" aria-hidden="true" />
           <span class="peek-tool-name">{entry().presentation.name ?? entry().name}</span>

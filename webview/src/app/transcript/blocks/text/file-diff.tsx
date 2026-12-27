@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createRenderEffect, createSignal, For, Index, on, onCleanup, onMount, Show, untrack, type JSX } from "solid-js"
 
-import { fileDiffFiles, missingDiffText, omittedDiffText, OMISSION_REASON_TEXT, removedDirectoryGroups, unlistedFilesText, type FileChangeBody, type FileDiffFile, type FileWritePolicy } from "../../../../../../src/protocol/client/chat/transcript/file-change-body.js"
+import { diffFileAnnotation, diffPreviewTruncated, fileDiffFiles, missingDiffText, omittedDiffText, OMISSION_REASON_TEXT, removedDirectoryGroups, unlistedFilesText, type FileChangeBody, type FileDiffFile, type FileWritePolicy } from "../../../../../../src/protocol/client/chat/transcript/file-change-body.js"
 import { renderCode } from "./markdown.js"
 import { patchMarkdownChildren } from "./markdown-dom.js"
 import { observeVisibility, previewClick } from "./tool-output.js"
@@ -26,6 +26,10 @@ function renderFileDiffLine(text: string, path?: string, syntaxHighlight = false
  *  reconcile again on every later change. The mounted file owns its current
  *  markup; earlier streaming revisions are not retained. */
 function renderFileDiffRows(rows: FileDiffFile["rows"], path: string | undefined, syntaxHighlight: boolean): string {
+  const oldNumbers = !syntaxHighlight && rows.some(row => row.oldLine !== undefined)
+  const newNumbers = rows.some(row => row.newLine !== undefined)
+  const columns = !oldNumbers && !newNumbers ? " diff-unnumbered" : !syntaxHighlight && oldNumbers !== newNumbers ? " diff-single" : ""
+  const number = (line: number | undefined) => `<span class="diff-line-number">${line ?? ""}</span>`
   let html = ""
   let oldLine: number | undefined
   let newLine: number | undefined
@@ -45,9 +49,9 @@ function renderFileDiffRows(rows: FileDiffFile["rows"], path: string | undefined
     const kind = row.kind === "remove" ? "del" : row.kind
     const marker = row.kind === "add" ? "+" : row.kind === "remove" ? "-" : " "
     const text = renderFileDiffLine(row.text, path, syntaxHighlight)
-    html += syntaxHighlight
-      ? `<div class="diff-line diff-source"><span class="diff-line-number">${row.newLine ?? ""}</span><span${row.partial ? ' class="diff-partial"' : ""}>${text}</span></div>`
-      : `<div class="diff-line diff-${kind}"><span class="diff-line-number">${row.oldLine ?? ""}</span><span class="diff-line-number">${row.newLine ?? ""}</span><span class="diff-marker">${marker}</span><span${row.partial ? ' class="diff-partial"' : ""}>${text}</span></div>`
+    const gutter = (oldNumbers ? number(row.oldLine) : "") + (newNumbers ? number(row.newLine) : "")
+    const sign = syntaxHighlight ? "" : `<span class="diff-marker">${marker}</span>`
+    html += `<div class="diff-line diff-${syntaxHighlight ? "source" : kind}${columns}">${gutter}${sign}<span${row.partial ? ' class="diff-partial"' : ""}>${text}</span></div>`
   }
   return html
 }
@@ -191,6 +195,7 @@ function EvidenceFile(props: FileDiffProps & {
   pending: boolean
   onBytes: () => void
 }) {
+  const truncated = createMemo(() => diffPreviewTruncated(props.entry))
   const patch = createMemo(() => props.handle.patch(props.entry))
   onCleanup(() => patch()?.release())
   const view = createMemo(on([() => props.revision, patch], ([, current]) => current?.view))
@@ -209,7 +214,7 @@ function EvidenceFile(props: FileDiffProps & {
     })
   })
   return <DiffFile {...props} file={file()} hidden={props.pending} sectionRef={element => { section = element }}
-    patch={view()} onContinue={() => { void patch()?.continue(20, 120) }} />
+    truncated={truncated()} patch={view()} onContinue={() => { void patch()?.continue(20, 120) }} />
 }
 
 /** The end of content that loads in parts. It keeps its node while a part loads, and it asks for the next part each
@@ -233,10 +238,12 @@ function DiffFile(props: FileDiffProps & {
   file: FileDiffFile
   hidden?: boolean
   sectionRef?: (element: HTMLElement) => void
+  truncated?: boolean
   patch?: MutationPatchView
   onContinue?: () => void
 }) {
   const file = () => props.file
+  const annotation = createMemo(() => diffFileAnnotation(file()))
   const rows = createMemo(() => file().rows, [], {
     equals: (previous, next) => previous.length === next.length && previous.every((row, index) => {
       const other = next[index]!
@@ -254,8 +261,7 @@ function DiffFile(props: FileDiffProps & {
   const html = createMemo(() => renderFileDiffRows(rows(), filePath(), writesSource()))
   const unavailable = () => file().evidenceStatus === "unavailable"
   const canExpand = () => props.onToggleFile !== undefined && !unavailable() && file().evidenceStatus !== "error"
-    && (file().renderedLines > file().rows.length || file().expanded || (props.patch !== undefined && !props.patch.complete))
-    && (file().evidence === undefined || file().evidence?.patch.kind === "retained")
+    && (props.truncated ?? diffPreviewTruncated(file().renderedLines))
   const toggle = () => {
     const current = file()
     props.onToggleFile?.(current)
@@ -265,7 +271,6 @@ function DiffFile(props: FileDiffProps & {
     <section ref={props.sectionRef} class="diff-file" classList={{ "write-syntax": writeSyntax().class !== undefined }} style={writeSyntax().style}>
       <Show when={!props.hidden}>
         <Show when={!props.hideHeading}><header class="diff-file-header">
-          <span class={`diff-file-action diff-file-action-${file().action}`}>{file().action}</span>
           <Show when={file().path} fallback={<span class="diff-file-path">Unnamed file</span>}>
             {(path) => (
               <button class="diff-file-path" disabled={props.onOpenFile === undefined} onClick={() => props.onOpenFile?.(file().evidence?.path ?? path())}>
@@ -273,6 +278,7 @@ function DiffFile(props: FileDiffProps & {
               </button>
             )}
           </Show>
+          <Show when={annotation()}>{label => <span class="diff-file-action">{label()}</span>}</Show>
           <Show when={file().movePath}>{(movePath) => <><span class="diff-file-move">to</span><span class="diff-file-path">{movePath()}</span></>}</Show>
         </header></Show>
         <div class="diff" onClick={previewClick(canExpand, toggle)} ref={element => {
@@ -282,12 +288,12 @@ function DiffFile(props: FileDiffProps & {
             patchMarkdownChildren(element, [...template.content.childNodes])
           })
         }} />
-        <Show when={file().omittedLines > 0}>
-          <div class="omitted">{file().omittedLines} more diff lines</div>
+        <Show when={file().sourceOmittedLines > 0}>
+          <div class="omitted">{file().sourceOmittedLines} lines not retained</div>
         </Show>
         <Show when={canExpand()}>
-          <button aria-expanded={file().expanded} onClick={toggle}>
-            {file().expanded ? "Collapse diff" : "Expand diff"}
+          <button class="diff-toggle" aria-expanded={file().expanded} onClick={toggle}>
+            {file().expanded ? "Show less" : "Show all"}
           </button>
         </Show>
         <Show when={file().evidenceStatus === "idle" || file().evidenceStatus === "loading"}><div class="omitted">Loading...</div></Show>
