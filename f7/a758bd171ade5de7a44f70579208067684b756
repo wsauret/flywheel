@@ -1,0 +1,26 @@
+docs/product-intent/agent-methods.md
+  h_4b47e9e4a8b456 45,47-59
+src/agent-skills/elegance-review-principles/SKILL.md
+  h_4b47e9e4a8b456 32
+src/infra/definitions/agent-assets/engineering-doctrine.md
+  h_4b47e9e4a8b456 91
+src/orchestration/agent-runtime/request/prompt/model-chat-body.ts
+  h_4b47e9e4a8b456 409-411,422-423,428,434
+src/orchestration/modules/development/definitions/skills/flywheel-performance/SKILL.md
+  h_4b47e9e4a8b456 17
+tests/fixtures/modules/baseline.json
+  h_4b47e9e4a8b456 1938
+tests/unit/orchestration/agent-runtime/capability-render-matrix.test.ts
+  h_4b47e9e4a8b456 553,561-566,573-574,578-583
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "f7a758bd171ade5de7a44f70579208067684b756",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
