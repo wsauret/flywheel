@@ -1,0 +1,18 @@
+scripts/offload.Dockerfile
+  h_4b47e9e4a8b456 22-24
+scripts/offload.ts
+  h_4b47e9e4a8b456 17,21,23-24,52-74,77-79,83-118,121-129,131,149-152,174,183,188-189,192-195,204,207,211,214,218-219,236-237,245,247
+tests/integration/scripts/offload.test.ts
+  h_4b47e9e4a8b456 60-61,68,76,80-81,92-125
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "f5fc14d9b78dca1316e199d0d32ff44f0e7db4c8",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
