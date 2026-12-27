@@ -176,7 +176,7 @@ On every client, a group's heading opens or closes the group while it can grow o
 
 ## PI-INTERACTION-254: Repeated calls share one line
 
-On every client, consecutive reads of the same kind share one line. Consecutive calls of one other tool share one line when two read the same or begin with the same words, or when four or more follow each other. The line states their count and what their rows share, counts up in place as calls arrive, and opens to the single calls. A failed read, command or other routine call stays in its line, and the line states how many failed.
+On every client, consecutive reads of the same kind share one line. Other calls share a line only when they repeat: one tool with the same name, or a name at most two characters different. Numbers and ids are no difference, and short names must be closer. Repeats follow each other, or are rounds of two to four different calls. Every other call has its own row. The line states what the names share and their count, counts up in place, and opens to the single calls. A failed routine call stays in its line, which states how many failed.
 
 ## PI-INTERACTION-201: Tool rows stay compact
 

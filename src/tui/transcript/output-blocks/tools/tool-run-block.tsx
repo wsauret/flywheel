@@ -4,7 +4,7 @@ import type { ToolStreamingText } from "@infra/substrate/events/output-blocks"
 import { formatMoment } from "../../../../protocol/client/format.js"
 import { toolGroupView } from "../../../../protocol/client/chat/transcript/transcript-model.js"
 import { foldCallRows, type CallLine } from "../../../../protocol/client/chat/transcript/tool-run-category.js"
-import { StyledText, fg as stFg, type BoxRenderable, type TextChunk } from "@opentui/core"
+import { StyledText, fg as stFg, type BoxRenderable, type Renderable, type TextChunk } from "@opentui/core"
 import { useTheme } from "@tui/context/theme"
 import { createMeasuredWidth } from "@tui/components/layout/create-measured-width.js"
 import { bindStyledTextContent } from "@tui/context/find/reactive-text.js"
@@ -184,6 +184,7 @@ export function ToolRunBlock(props: ToolRunBlockProps) {
     return body.inline || (body.expandable && disclosure.disclosure(body.key) === true)
   }
 
+  const callKeys = new WeakMap<Renderable, string>()
   /** Every row on the tree rail of the group. */
   function CallRows(list: { width: number }) {
     return <Key each={[...slots().values()]} by={slot => slot.key}>
@@ -228,14 +229,26 @@ export function ToolRunBlock(props: ToolRunBlockProps) {
           // so this call stays where it is, and so does every call after it.
           if (now.within && !before.within && now.previous === undefined) holdRow(shown)
           // A closed line took the rows of more calls. Its heading stands for them.
-          else if (!now.open && callCount(now.row) > callCount(before.row)) standIn(shown)
+          else if (!now.open && now.row.kind === "callLine" && now.row.members.length > callCount(before.row)) {
+            const { members } = now.row
+            standIn(shown, text => {
+              let node: Renderable | null = text
+              while (node && !callKeys.has(node)) node = node.parent
+              const callKey = node && callKeys.get(node)
+              for (let i = callCount(before.row); i < members.length; i++) {
+                // SAFETY: i is inside this line’s new members.
+                if (callKey === rowIdentity(members[i]!)) return true
+              }
+              return false
+            })
+          }
         }))
         return (
           <box flexDirection="row" paddingRight={within() ? 0 : reserved()}>
             <Show when={within() === "calls"}>
               <box width={LINE_INDENT} flexShrink={0} border={["left"]} borderColor={theme.textMuted} customBorderChars={slot().lineLast ? BlankVerticalBarBorder : TreeRailBorder} />
             </Show>
-            <box flexDirection="column" flexGrow={1} flexShrink={1} flexBasis={0} ref={(element: BoxRenderable) => { box = element }}>
+            <box flexDirection="column" flexGrow={1} flexShrink={1} flexBasis={0} ref={(element: BoxRenderable) => { box = element; callKeys.set(element, rowIdentity(row())) }}>
               <Show when={!reads() && showsBody(slot().previous)}>
                 <text fg={theme.textMuted} overflow="hidden" wrapMode="none">│</text>
               </Show>

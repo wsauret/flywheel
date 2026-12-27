@@ -270,11 +270,48 @@ async function mountReader(blocks: readonly FrontendToolEntry[], open: readonly 
 const INTRO = { kind: "text", id: "intro", content: "Intro", timestamp: 0 } as const
 const step = (id: string, extra: Partial<RunningEntry> = {}) => query(0, { id, presentation: { name: "Bash", detail: `${id} step` }, ...extra })
 const script = step("script", { name: "code", status: "pending" })
-const calls = ["alpha", "beta", "gamma"].map(id => step(id))
-/** A fourth unlike call, which folds the three calls into a line. */
-const FOLDED = [INTRO, script, ...calls, step("delta", { status: "pending" })]
+const repeat = (id: string) => step(id, { presentation: { name: "Bash", detail: "Check files" } })
+const calls = [repeat("alpha"), { ...repeat("beta"), status: "blocked" as const, statusMessage: "Held" }, repeat("gamma")]
+/** The middle call can join the line when it stops waiting. */
+const FOLDED = [INTRO, script, repeat("alpha"), repeat("beta"), repeat("gamma")]
 
 // PI-INTERACTION-098, PI-INTERACTION-254
+test("a closed cycle puts the heading of the hidden call at the reader's top", async () => {
+  const cycle = ["alpha", "beta", "alpha", "beta"].map((name, index) => step(name, { id: String(index) }))
+  const { mounted, viewport, layOut, read } = await mountReader([script, ...cycle.slice(0, 3)], [], -87)
+  try {
+    layOut(["0", "1", "2"])
+    read()
+    mounted.publish({ blocks: [INTRO, script, ...cycle] })
+    layOut(["0", "2", "1", "3"])
+    mounted.mutate()
+    assert.equal(viewport.scrollTop, READING - 46)
+  } finally { mounted.dispose() }
+})
+
+test("a cycle keeps the reader inside the second open line as its first line grows", async () => {
+  const cycle = ["alpha", "beta", "alpha", "beta", "alpha"].map((name, index) => step(name, { id: String(index) }))
+  const { mounted, viewport, call, layOut, read } = await mountReader([script, ...cycle.slice(0, 4)], ["tool:0#line", "tool:1"], -180)
+  try {
+    const order = () => call("0").parent?.children.map(node => node.properties["data-find-block"]).filter(id => id !== undefined)
+    assert.deepEqual(order(), ["tool:0", "tool:2", "tool:1", "tool:3"])
+    layOut(["0", "2", "1", "3"], { 1: 300 })
+    read()
+    const first = call("0")
+    const body = call("1").children.find(node => node.properties.class === "tool-body")
+    assert.ok(body)
+    mounted.publish({ blocks: [INTRO, script, ...cycle] })
+    assert.deepEqual(order(), ["tool:0", "tool:2", "tool:4", "tool:1", "tool:3"])
+    assert.equal(call("0"), first)
+    assert.match(first.textContent, /alpha step×3.*alpha step/)
+    assert.match(call("1").textContent, /beta step×2.*beta step/)
+    assert.ok(call("1").children.includes(body))
+    layOut(["0", "2", "4", "1", "3"], { 1: 300 })
+    mounted.mutate()
+    assert.equal(viewport.scrollTop, READING + 23)
+  } finally { mounted.dispose() }
+})
+
 test("a line that forms around an opened call puts its heading above the calls that a reader has in view", async () => {
   const { mounted, viewport, call, layOut, read } = await mountReader([script, ...calls], ["tool:gamma"])
   try {
@@ -282,15 +319,15 @@ test("a line that forms around an opened call puts its heading above the calls t
     read()
     const rows = ["beta", "gamma"].map(call)
     mounted.publish({ blocks: FOLDED })
-    assert.match(call("alpha").textContent, /alpha step\+3 more.*alpha step/, "the heading and the call's own row")
+    assert.match(call("alpha").textContent, /Check files×3.*Check files/, "the heading and the call's own row")
     assert.deepEqual(["beta", "gamma"].map(call), rows, "the calls stay mounted")
-    layOut(["alpha", "beta", "gamma", "delta"])
+    layOut(["alpha", "beta", "gamma"])
     mounted.mutate()
     assert.equal(viewport.scrollTop, 523, "the first call's own row, and every call after it, keeps its place on screen")
-    mounted.publish({ blocks: [...FOLDED.slice(0, -1), detached(step("delta"))] })
-    assert.doesNotMatch(mounted.text(), /\+3 more/)
+    mounted.publish({ blocks: [INTRO, script, repeat("alpha"), detached(repeat("beta")), repeat("gamma")] })
+    assert.doesNotMatch(mounted.text(), /×3/)
     assert.deepEqual(["beta", "gamma"].map(call), rows)
-    layOut(["alpha", "beta", "gamma", "delta"])
+    layOut(["alpha", "beta", "gamma"])
     mounted.mutate()
     assert.equal(viewport.scrollTop, 500, "the calls keep their place when the heading leaves again")
   } finally { mounted.dispose() }
@@ -303,8 +340,8 @@ test("a line that forms around an opened call below the view leaves the reader's
     layOut(["alpha", "beta", "gamma"])
     read()
     mounted.publish({ blocks: FOLDED })
-    assert.match(call("alpha").textContent, /alpha step\+3 more.*alpha step/)
-    layOut(["alpha", "beta", "gamma", "delta"])
+    assert.match(call("alpha").textContent, /Check files×3.*Check files/)
+    layOut(["alpha", "beta", "gamma"])
     mounted.mutate()
     assert.equal(viewport.scrollTop, 500)
   } finally { mounted.dispose() }
@@ -388,8 +425,8 @@ for (const [id, rowTop, scrollTop] of [["beta", -64, 477], ["gamma", -87, 454]] 
       read()
       mounted.publish({ blocks: FOLDED })
       assert.equal(childButtons(mounted).length, 1, "the line stays closed")
-      assert.match(call("alpha").textContent, /alpha step\+3 more/)
-      layOut(["alpha", "beta", "gamma", "delta"])
+      assert.match(call("alpha").textContent, /Check files×3/)
+      layOut(["alpha", "beta", "gamma"])
       mounted.mutate()
       assert.equal(viewport.scrollTop, scrollTop, "the heading takes the place that the hidden call had on screen")
     } finally { mounted.dispose() }

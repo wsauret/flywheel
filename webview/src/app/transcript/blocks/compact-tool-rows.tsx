@@ -1,7 +1,7 @@
 import { Key } from "@solid-primitives/keyed"
 import { createMemo } from "solid-js"
 import type { FrontendOutputBlock } from "../../../../../src/protocol/runtime/app-service-types.js"
-import { foldCallRows, type RunRow } from "../../../../../src/protocol/client/chat/transcript/tool-run-category.js"
+import { foldReadRows, type RunRow } from "../../../../../src/protocol/client/chat/transcript/tool-run-category.js"
 import { foldTranscript } from "../../../../../src/protocol/client/chat/transcript/transcript-model.js"
 import { rowIdentity, stretchCalls } from "../../../client/session/residents/tool-runs.js"
 import { CompactToolRow } from "./compact-tool-row.js"
@@ -14,8 +14,7 @@ export function CompactToolRows(props: {
   endOf?: (id: string) => number | undefined
 }) {
   const rows = createMemo(() => foldTranscript(props.blocks, false).rows.flatMap((row): readonly RunRow[] => {
-    // A row here opens nothing, so only reads share one: a line of other calls would hide what they did.
-    if (row.kind === "toolStretch") return foldCallRows(stretchCalls(row)).flatMap((call): readonly RunRow[] => call.kind === "callLine" && !call.reads ? call.members : [call])
+    if (row.kind === "toolStretch") return foldReadRows(stretchCalls(row))
     return row.kind === "tool" ? [row] : []
   }))
   return <Key each={rows()} by={rowIdentity}>{row => <CompactToolRow row={row()} onOpenFile={props.onOpenFile} endOf={props.endOf} />}</Key>

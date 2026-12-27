@@ -283,8 +283,7 @@ test("a growing tool stretch retains its wrapper and call nodes through complete
 })
 
 test("a jump reveals every call of a closed group after reload", () => {
-  // Two tools take turns, so no calls share a line (PI-INTERACTION-254).
-  const calls = ["a", "b", "c", "d", "e"].map((id, index) => ({ ...call(id, "completed"), name: index % 2 ? "bash" : "status" }))
+  const calls = ["a", "b", "c", "d", "e"].map(id => call(id, "completed"))
   const mounted = mountToolGroup(calls)
   try {
     assert.equal(mounted.details().length, calls.length)
