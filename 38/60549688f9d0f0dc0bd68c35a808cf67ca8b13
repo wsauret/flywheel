@@ -1,0 +1,50 @@
+.github/workflows/cloud-base.yml
+  h_4b47e9e4a8b456 33,39-77,79
+docs/architecture-intent/distribution.md
+  h_4b47e9e4a8b456 178-183
+docs/architecture-intent/tools.md
+  h_4b47e9e4a8b456 470-475
+docs/product-intent/cloud-machines.md
+  h_4b47e9e4a8b456 107
+package.json
+  h_4b47e9e4a8b456 60
+scripts/cloud-base/Dockerfile
+  h_4b47e9e4a8b456 1,4,24-40,42-43
+scripts/cloud-base/prepare.ts
+  h_4b47e9e4a8b456 10,20,31
+scripts/cloud-base/publish.ts
+  h_4b47e9e4a8b456 1-34
+scripts/release.ts
+  h_4b47e9e4a8b456 1,3-4,11-12,31-32,126-137
+src/orchestration/modules/cloud-agents/agents/life/loss-text.ts
+  h_4b47e9e4a8b456 34
+src/orchestration/modules/cloud-agents/image/cloud-base.json
+  h_4b47e9e4a8b456 1-5
+src/orchestration/modules/cloud-agents/image/image-archive.ts
+  h_4b47e9e4a8b456 14,17
+src/orchestration/modules/cloud-agents/tool-host/files/host-directories.ts
+  h_4b47e9e4a8b456 4-6
+src/orchestration/modules/cloud-agents/tool-host/main.ts
+  h_4b47e9e4a8b456 4,19-21
+src/orchestration/modules/cloud-agents/tool-host/server.ts
+  h_4b47e9e4a8b456 13
+src/orchestration/modules/cloud-agents/tool-host/tool-host.ts
+  h_4b47e9e4a8b456 16
+tests/integration/orchestration/modules/cloud-agents/agents/project-agents.test.ts
+  h_4b47e9e4a8b456 20
+tests/unit/orchestration/modules/cloud-agents/agents/life/agent-machine.test.ts
+  h_4b47e9e4a8b456 84,92
+tests/unit/scripts/release-publication-policy.test.ts
+  h_4b47e9e4a8b456 10-11,13,16-61
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "3860549688f9d0f0dc0bd68c35a808cf67ca8b13",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
