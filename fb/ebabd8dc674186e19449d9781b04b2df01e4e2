@@ -1,0 +1,48 @@
+docs/architecture-intent/providers.md
+  h_4b47e9e4a8b456 258,260
+docs/product-intent/model-access.md
+  h_4b47e9e4a8b456 19-23
+src/orchestration/agent-runtime/llm/adapters/openai/openai.ts
+  h_4b47e9e4a8b456 37-53,130-134,236,325-327,330-331
+src/orchestration/agent-runtime/llm/stream/stream-liveness.ts
+  h_4b47e9e4a8b456 16-18,85-86,94-95,196,251-253
+src/orchestration/agent-runtime/llm/types.ts
+  h_4b47e9e4a8b456 314-331
+src/orchestration/agent-runtime/loop/turn/assistant-turn-result.ts
+  h_4b47e9e4a8b456 13,74
+src/orchestration/agent-runtime/loop/turn/assistant-turn-stream.ts
+  h_4b47e9e4a8b456 4,77
+src/orchestration/agent-runtime/runner/agent-resilience.ts
+  h_4b47e9e4a8b456 48
+src/orchestration/agent-runtime/runner/stream-events/runtime-stream-events.ts
+  h_4b47e9e4a8b456 1-2,6,36-37,49,125
+src/tui/components/activity/spinner-status-animation.ts
+  h_4b47e9e4a8b456 227,252
+src/tui/components/activity/spinner-status-model.ts
+  h_4b47e9e4a8b456 15
+src/tui/components/activity/spinner-status-notice.ts
+  h_4b47e9e4a8b456 14-17,21,23,25,34-35,43
+src/tui/components/composer/frame/composer-border-labels.tsx
+  h_4b47e9e4a8b456 5,73-83
+tests/unit/orchestration/agent-runtime/llm/adapters/openai/_openai-chatgpt-adapter-fixtures.ts
+  h_4b47e9e4a8b456 81,97-98
+tests/unit/orchestration/agent-runtime/llm/adapters/openai/openai-responses-terminal.test.ts
+  h_4b47e9e4a8b456 12,78-109
+tests/unit/orchestration/agent-runtime/request-owned-fallback.test.ts
+  h_4b47e9e4a8b456 374-376
+tests/unit/orchestration/agent-runtime/runner/runtime-stream-events.test.ts
+  h_4b47e9e4a8b456 27,92-97,109-113
+tests/unit/tui/components/composer/frame/prompt-border-layout.test.ts
+  h_4b47e9e4a8b456 325-349
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "fbebabd8dc674186e19449d9781b04b2df01e4e2",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
