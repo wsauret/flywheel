@@ -1,0 +1,208 @@
+bench/chat-ab/campaign-policy.ts
+  h_4b47e9e4a8b456 38,41,43
+docs/product-intent/interaction.md
+  h_4b47e9e4a8b456 131,135,251,417,603,607,623,627,631,651,659,811
+docs/product-intent/model-access.md
+  h_4b47e9e4a8b456 373
+src/orchestration/agent-runtime/tools/definitions/workflow-launch.ts
+  h_4b47e9e4a8b456 72-74,79-84
+src/protocol/client/chat/questions/question-settlement.ts
+  h_4b47e9e4a8b456 44-51
+src/protocol/client/work/subagent-line.ts
+  h_4b47e9e4a8b456 4,86,91,95-98,135
+src/protocol/client/work/workflow/workflow-addresses.ts
+  h_4b47e9e4a8b456 94-97,101,171,187
+src/protocol/client/work/workflow/workflow-agent.ts
+  h_4b47e9e4a8b456 13,80,82-83,93,141,150,161-162,209-210,215,221,226-227,232-233,274-275,280-281,289,295,348-350
+src/protocol/client/work/workflow/workflow-card.ts
+  h_4b47e9e4a8b456 15-16,20,105-106,129-130,138,140,144,147,207-210,220,222,296,413-415,481,486,508-509,518,529,560,564-565,570-572,576-579,588-589,591-593,603-609,621,627-628,640-655,659-661,668,674-675,692,749-750
+src/protocol/client/work/workflow/workflow-chits.ts
+  h_4b47e9e4a8b456 3,92-94
+src/protocol/client/work/workflow/workflow-model-settings.ts
+  h_4b47e9e4a8b456 15-17,25-29
+src/protocol/client/work/workflow/workflow-outline.ts
+  h_4b47e9e4a8b456 14,185-187,190-200,203-218,220-223,231,279-280,344,361,401,404-409,455,459,462
+src/protocol/client/work/workflow/workflow-progress.ts
+  h_4b47e9e4a8b456 146
+src/tui/child-viewer/child-session-body.tsx
+  h_4b47e9e4a8b456 184-214
+src/tui/child-viewer/child-session-viewer.tsx
+  h_4b47e9e4a8b456 367
+src/tui/hooks/overlays/modals/model/use-model-modal.ts
+  h_4b47e9e4a8b456 17-18,632
+src/tui/modals/model/model-modal-chrome.ts
+  h_4b47e9e4a8b456 7,69,84
+src/tui/modals/model/model-modal-helpers.ts
+  h_4b47e9e4a8b456 1,4,25-31,38-44
+src/tui/modals/model/model-modal-scope.ts
+  h_4b47e9e4a8b456 1,20
+src/tui/modals/model/model-modal.tsx
+  h_4b47e9e4a8b456 290,292
+src/tui/modules/side-question/modal.tsx
+  h_4b47e9e4a8b456 3,25-31,34,52-55
+src/tui/modules/side-question/model.ts
+  h_4b47e9e4a8b456 1,30,32,35,104-105,107,116-132,137-138,145-146,152
+src/tui/modules/workflows/activity-block.tsx
+  h_4b47e9e4a8b456 221
+src/tui/modules/workflows/agent-viewer.tsx
+  h_4b47e9e4a8b456 94,229,286-290
+src/tui/modules/workflows/card-viewer.tsx
+  h_4b47e9e4a8b456 131,213,217
+src/tui/shell/question-dock-editor-layout.ts
+  h_4b47e9e4a8b456 60,121
+src/tui/shell/question-dock.tsx
+  h_4b47e9e4a8b456 14,123-129,133,136-144,146-147,207,213,217-220,225-230,237,240,243,254,256-259,262-264,276-277,281-282,331,333-335,337-338,342,385-387,402-416
+src/tui/transcript/output-blocks/agents/agent-group-block.tsx
+  h_4b47e9e4a8b456 104
+src/tui/transcript/output-blocks/agents/workflow-card.tsx
+  h_4b47e9e4a8b456 8-9,18,50,81,87,131,133,138,145,149-150,153-169,193,195-197,200-215,218,221-225,230-248,251-254,257,260-261,263-265,268-276,316,322,366,370,373,376,379,381-382,389,395,411,413,415,417,421-423,425-436,451-455
+src/tui/transcript/output-blocks/agents/workflow-palette.ts
+  h_4b47e9e4a8b456 11,14,37,43,50
+src/tui/transcript/output-blocks/messages/user-message-block.tsx
+  h_4b47e9e4a8b456 17
+src/tui/transcript/output-blocks/tools/question-history-block.tsx
+  h_4b47e9e4a8b456 7-8,14,51-59,62-73
+src/tui/transcript/output-blocks/tools/question-history-format.ts
+  h_4b47e9e4a8b456 2,4-9
+tests/unit/bench/campaign-policy.test.ts
+  h_4b47e9e4a8b456 10,23,35,42-43,45-48
+tests/unit/orchestration/agent-runtime/tools/sessions/ask-user.test.ts
+  h_4b47e9e4a8b456 280,285,315,317-318,325,329-331,335-343,346
+tests/unit/orchestration/workflow-host/workflow-addressing.test.ts
+  h_4b47e9e4a8b456 99
+tests/unit/protocol/client/work/subagent-line.test.ts
+  h_4b47e9e4a8b456 79,82,84-85
+tests/unit/protocol/client/work/workflow/_workflow-card-fixtures.ts
+  h_4b47e9e4a8b456 115-116,126
+tests/unit/protocol/client/work/workflow/workflow-addresses.test.ts
+  h_4b47e9e4a8b456 17-18,20-22,25
+tests/unit/protocol/client/work/workflow/workflow-agent.test.ts
+  h_4b47e9e4a8b456 29-30,33,74,80,105,115,121,123,126-127,129,145,151-152,159-165,168,171,173-175,204
+tests/unit/protocol/client/work/workflow/workflow-card.test.ts
+  h_4b47e9e4a8b456 20,104,106,123-125,127,132,134,137,139,146,150,173,186-210,220,226,277,280-282,290,314,354-357
+tests/unit/protocol/client/work/workflow/workflow-outline.test.ts
+  h_4b47e9e4a8b456 60-61,76,85,88,113,115-116,147-149,152,160-162,166-177,193
+tests/unit/protocol/client/work/workflow/workflow-progress.test.ts
+  h_4b47e9e4a8b456 2-3,19-20
+tests/unit/tui/ask-user-text-options.test.ts
+  h_4b47e9e4a8b456 125
+tests/unit/tui/child-viewer/child-session-viewer.test.tsx
+  h_4b47e9e4a8b456 509-510
+tests/unit/tui/components/workflow-agent-viewer.test.tsx
+  h_4b47e9e4a8b456 123-124,127,226,242,246,248,253-254,257,260,266,279,301,303,314,319,328-330,336-337,341,343,362,372,378,383-384,393,398,401,442-443,460
+tests/unit/tui/components/workflow-card-inline.test.tsx
+  h_4b47e9e4a8b456 9-10,17,20,27,31-34,36-38,41,45-83,97,99,169,171-172,176,180-200
+tests/unit/tui/components/workflow-card-viewer.test.tsx
+  h_4b47e9e4a8b456 51,76,84,91-93,108-109,113,116,123-124,128,132,181-183,197-198,212,214,223,225,227,229,241-242
+tests/unit/tui/context/output-blocks-questions.test.ts
+  h_4b47e9e4a8b456 85,105-109,112,123,136,139,154-155
+tests/unit/tui/modals/model/model-modal-scopes.test.ts
+  h_4b47e9e4a8b456 38,77,79,287-308
+tests/unit/tui/modules/side-question/modal.test.tsx
+  h_4b47e9e4a8b456 62-64,67-70,77-78,85-87,92,143,264-265,272-274,276
+tests/unit/tui/shell/question-dock-collapse.test.ts
+  h_4b47e9e4a8b456 27,29-30,38,51,85,87,108,113,121,152,172,179,182,268
+tests/unit/tui/shell/question-dock-editor-layout.test.ts
+  h_4b47e9e4a8b456 19-27
+tests/unit/tui/shell/question-dock-images.test.tsx
+  h_4b47e9e4a8b456 127,133-134
+tests/unit/tui/shell/question-dock.test.tsx
+  h_4b47e9e4a8b456 32,40,94,111,124,129,140-145,152,154-155,160-161,167-168,187-188,207,216-217,234,308,386,390-392,408,419,492-493
+tests/unit/tui/transcript/output-blocks/agents/agent-group-read-runs.test.ts
+  h_4b47e9e4a8b456 9,16,255,272,275-276,294,372-373,383-384,386,392,405,412-413,416,421-422,432-433
+tests/unit/tui/transcript/output-blocks/agents/subagent-line.test.tsx
+  h_4b47e9e4a8b456 93-95,101,107-109,212,218
+tests/unit/tui/transcript/output-blocks/tools/question-history-block.test.ts
+  h_4b47e9e4a8b456 20,51,67,87-88,93-127,136,172-173
+webview/src/app/app.tsx
+  h_4b47e9e4a8b456 647
+webview/src/app/composer/questions/question-panel-fixture.tsx
+  h_4b47e9e4a8b456 83
+webview/src/app/composer/questions/question-panel.test.ts
+  h_4b47e9e4a8b456 45,97,126-128,130
+webview/src/app/composer/questions/question-panel.tsx
+  h_4b47e9e4a8b456 156-158,242,264-267,339,369
+webview/src/app/sessions/preview/session-preview.tsx
+  h_4b47e9e4a8b456 3
+webview/src/app/toolbar/toolbar-budget.test.tsx
+  h_4b47e9e4a8b456 23-34
+webview/src/app/toolbar/toolbar-fixture.tsx
+  h_4b47e9e4a8b456 76,85,118
+webview/src/app/toolbar/toolbar.tsx
+  h_4b47e9e4a8b456 19,69-70,95
+webview/src/app/transcript/blocks/agents/agent-group-controls.test.ts
+  h_4b47e9e4a8b456 171,187-188,197,199,214
+webview/src/app/transcript/blocks/agents/agent-line.tsx
+  h_4b47e9e4a8b456 16-21,27
+webview/src/app/transcript/blocks/agents/subagent-header.tsx
+  h_4b47e9e4a8b456 4-5,42-43
+webview/src/app/transcript/blocks/blocks-render.test.ts
+  h_4b47e9e4a8b456 122,127,131,136,200
+webview/src/app/transcript/blocks/blocks.tsx
+  h_4b47e9e4a8b456 6,686-691
+webview/src/app/transcript/reading/row-time.tsx
+  h_4b47e9e4a8b456 77
+webview/src/app/transcript/render-ownership.test.ts
+  h_4b47e9e4a8b456 253,257,267
+webview/src/client/questions/question-answer.test.ts
+  h_4b47e9e4a8b456 19,21-22,26-32,34
+webview/src/client/questions/question-answer.ts
+  h_4b47e9e4a8b456 3,44,53,61-69
+webview/src/client/session/residents/session-roles.test.ts
+  h_4b47e9e4a8b456 1,53-61,71-72,78-79
+webview/src/client/session/residents/session-roles.ts
+  h_4b47e9e4a8b456 1,160-166
+webview/src/modules/side-question/sheet-fixture.ts
+  h_4b47e9e4a8b456 15,36,71
+webview/src/modules/side-question/sheet.test.ts
+  h_4b47e9e4a8b456 29-31,40-41,48,54,56-57,68-70,81,84-86,90,94,102
+webview/src/modules/side-question/sheet.tsx
+  h_4b47e9e4a8b456 89,92-93,102-116,118,127-134
+webview/src/modules/workflows/activity.tsx
+  h_4b47e9e4a8b456 49-52,55-57,60,100
+webview/src/modules/workflows/card.tsx
+  h_4b47e9e4a8b456 1,7,52,89,97,125,135-136,138-141,143-152,155-157,183-188,196,230,235,255-274,281-286,325,329,358
+webview/src/modules/workflows/index.tsx
+  h_4b47e9e4a8b456 31-32,37,98
+webview/src/modules/workflows/inspection.test.ts
+  h_4b47e9e4a8b456 17,53,73,94-105,250
+webview/src/modules/workflows/screen/agent-header-fixture.tsx
+  h_4b47e9e4a8b456 51,68
+webview/src/modules/workflows/screen/agent-header.tsx
+  h_4b47e9e4a8b456 6,102,119-125,134-135,140
+webview/src/modules/workflows/screen/models-sheet.tsx
+  h_4b47e9e4a8b456 6,174,176-177,179,182,184-186
+webview/src/modules/workflows/screen/workflow-agent-view.test.ts
+  h_4b47e9e4a8b456 69-70,81-82,116,119,121,123-125,136,143,149,152,155,159,183
+webview/src/modules/workflows/screen/workflow-card-screen.test.ts
+  h_4b47e9e4a8b456 80,82,93,104-105,161
+webview/src/modules/workflows/semantic-rows-fixture.tsx
+  h_4b47e9e4a8b456 4,8,11-14
+webview/src/modules/workflows/stability-fixture.tsx
+  h_4b47e9e4a8b456 236,239-241,246,251,256,266,268
+webview/src/styles/agent-line.css
+  h_4b47e9e4a8b456 34-43
+webview/src/styles/blocks.css
+  h_4b47e9e4a8b456 571-572
+webview/src/styles/command-panel.css
+  h_4b47e9e4a8b456 111,115-117,137-141,146,189
+webview/src/styles/sheets.css
+  h_4b47e9e4a8b456 120
+webview/src/styles/workflow-agent-header.css
+  h_4b47e9e4a8b456 40,84,116,118-120
+webview/src/styles/workflow-card.css
+  h_4b47e9e4a8b456 1-2,4-5,7,44,59,61-63,66,68-79,81,83-84,98,101,106-107,222-238
+webview/src/test-support/stability.test.ts
+  h_4b47e9e4a8b456 25-31,33-35
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "fa8dd832429b9a0ecd7abf1851bd4560439d3e4d",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
