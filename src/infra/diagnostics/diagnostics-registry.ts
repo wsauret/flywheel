@@ -212,6 +212,9 @@ const DIAGNOSTICS: ReadonlyMap<string, DiagnosticDeclaration> = new Map([
   // ended, the files it published, its rounds, the size of the group that
   // landed together, the bytes of its pack, and its duration. No path.
   ["cloud_machine.landing.settled", { tier: "info" }],
+  // Once when an agent leaves a machine that reported memory: its id, cause,
+  // highest use, total memory, and number of processes that Linux ended.
+  ["cloud_machine.memory.settled", { tier: "info" }],
   // One record per ranking of a long command output: its outcome (ranked,
   // paused, aborted, or failed), line and byte counts, tokens, and duration. A
   // slow ranking and the first failure of its kind reach the default level.

@@ -3,6 +3,7 @@
  *  outlives it, only reads. The file is a view: the holds in the project's store decide what becomes of a machine. */
 
 import { Schema } from "effect"
+import { MachineMemorySchema } from "../../../../../protocol/modules/cloud-agents.js"
 import type { ServeLane } from "../../../../../infra/platform/cli-subprocess.js"
 import { mutateLockedJsonStore, readLockedJsonStore, type LockedJsonStoreOptions } from "../../../../../infra/providers/auth/store/locked-json-store.js"
 import { RefreshReasonSchema } from "../../image/refresh-rule.js"
@@ -13,6 +14,7 @@ const LiveMachineSchema = Schema.Struct({
   /** AWS's name of the machine, once it answered. */
   id: Schema.optionalKey(Schema.String),
   agent: Schema.String,
+  memory: Schema.optionalKey(MachineMemorySchema),
   region: Schema.String,
   phase: Schema.Literals(["starting", "working", "ending"]),
   /** What the agent waits for. */

@@ -1,5 +1,6 @@
 /** What an agent reads when the machine under it changed (PI-CLOUD-014). */
 
+import { memoryGB, type MachineMemory } from "../../../../../protocol/modules/cloud-agents.js"
 import type { HeldCapture } from "../files/machine-work.js"
 
 /** Why the agent's files are on another machine than before. `rested`: the machine ended while the agent waited for a
@@ -8,6 +9,7 @@ export type ChangeCause = "lost" | "limit" | "rested" | "kept"
 
 export interface MachineChange {
   readonly cause: ChangeCause
+  readonly memory?: MachineMemory | undefined
   /** The capture that the new machine continues from, or undefined for the files that landed or that the agent began with. */
   readonly held: HeldCapture | undefined
   /** The commands that ran, as their calls state them. */
@@ -27,13 +29,18 @@ const ageText = (ms: number): string => {
   return seconds < 120 ? `${seconds} seconds` : seconds < 7_200 ? `${Math.round(seconds / 60)} minutes` : `${Math.round(seconds / 3_600)} hours`
 }
 
-export function changeText({ cause, held, commands, now }: MachineChange): string {
+/** A machine-wide warning: the kernel count does not identify the affected command. */
+export const memoryText = (kills: number, totalBytes: number): string =>
+  `[Your cloud machine ran out of memory, and Linux ended ${kills} ${kills === 1 ? "process" : "processes"}. All commands on the machine share ${memoryGB(totalBytes)} GB. Run less at once, or use less memory.]`
+
+export function changeText({ cause, held, commands, now, memory }: MachineChange): string {
+  const usage = cause === "lost" && memory ? ` It had used up to ${memoryGB(memory.peakBytes)} GB of its ${memoryGB(memory.totalBytes)} GB of memory.` : ""
   const complete = cause === "limit" || cause === "kept"
   const files = held === undefined
     ? "Your directory has the files that it had when you started, or when your changes last landed in the project."
     : `Your directory has your file changes as they were ${ageText(now - held.atMs)} ago.${complete ? "" : " Later changes are lost."}`
   return [
-    `[${WHY[cause]} ${files} Ignored files, commits, stashes, and running processes of the earlier machine are gone${cause === "kept" ? "" : ", and a call that was cut may have done nothing"}.`,
+    `[${WHY[cause]}${usage} ${files} Ignored files, commits, stashes, and running processes of the earlier machine are gone${cause === "kept" ? "" : ", and a call that was cut may have done nothing"}.`,
     ...(held && held.omitted.length > 0 ? [`These changes were too large to leave the earlier machine, so they are lost: ${held.omitted.join(", ")}`] : []),
     ...(held && held.conflicts.length > 0 ? [`These files can still have conflict markers: ${held.conflicts.join(", ")}`] : []),
     ...(commands.length > 0 ? ["These commands ran and ended with the machine:", ...commands.map((command) => `- ${command}`)] : []),

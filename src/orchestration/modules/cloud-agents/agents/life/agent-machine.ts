@@ -3,6 +3,8 @@
 
 import { isDeepStrictEqual } from "node:util"
 import { createOrderedLane } from "../../../../../infra/async/ordered-lane.js"
+import { DebugLog } from "../../../../../infra/diagnostics/debug-log.js"
+import type { MachineMemory } from "../../../../../protocol/modules/cloud-agents.js"
 import { errorMessage } from "../../../../../infra/diagnostics/error-message.js"
 import { Log } from "../../../../../infra/diagnostics/log.js"
 import { resolveSessionDir, sessionScratchDir } from "../../../../../infra/platform/files/paths.js"
@@ -18,7 +20,7 @@ import type { AgentWork } from "../../landing/work-landings.js"
 import { LONGEST_LIFE_MS } from "../machine-limits.js"
 import { createMachineWork, firstWorkState, landHeld, nextAttempt, type HeldCapture, type Landed, type MachineWorkCopy } from "../files/machine-work.js"
 import { resumePoint, type AgentState } from "./agent-state.js"
-import { changeText, setupFailureText, type ChangeCause } from "./loss-text.js"
+import { changeText, memoryText, setupFailureText, type ChangeCause } from "./loss-text.js"
 import type { MachineHold } from "./machine-holds.js"
 import { createMachineLauncher, type MachineEvents, type MachineProject } from "./machine-launch.js"
 import { refusesIdentity } from "./request-machine.js"
@@ -137,6 +139,7 @@ export function createAgentMachine({ project, sessionId, place, workTree, onWait
   let changed: Promise<void> = Promise.resolve()
   /** Why a machine is of no use any more. The news can come before the agent has the machine. */
   const losses = new WeakMap<Machine, MachineLost | Error>()
+  const reports = new WeakMap<Machine, MachineMemory>()
   let paused = false
   /** Aborts when the agent ends, because no machine comes to it after that. */
   const over = new AbortController()
@@ -186,8 +189,14 @@ export function createAgentMachine({ project, sessionId, place, workTree, onWait
   const commandsOf = ({ registry }: Member) => [...registry.liveCommands().values()].filter(({ owner }) => owner === "machine")
   const commandsRun = (): boolean => commandCalls > 0 || [...members.values()].some((member) => commandsOf(member).length > 0)
 
-  const tell = (cause: ChangeCause, commands: ReadonlyMap<string, readonly string[]> = new Map(running)): void => {
-    const change = { cause, held, now: now() }
+  const settleMemory = ({ machine, hold }: Placed, cause: "lost" | "limit" | "rested" | "settled"): MachineMemory | undefined => {
+    const memory = reports.get(machine)
+    if (memory) DebugLog.record({ type: "cloud_machine.memory.settled", sessionId, payload: { machineId: hold.machineId, cause, ...memory } })
+    return memory
+  }
+
+  const tell = (cause: ChangeCause, commands: ReadonlyMap<string, readonly string[]> = new Map(running), memory?: MachineMemory): void => {
+    const change = { cause, held, now: now(), memory }
     story.push({ refuses: true, text: (id) => changeText({ ...change, commands: commands.get(id) ?? [] }) })
   }
   const news = (id: string): string | undefined => {
@@ -246,6 +255,11 @@ export function createAgentMachine({ project, sessionId, place, workTree, onWait
   })
 
   const events: MachineEvents = {
+    memory(report, machine) {
+      const killed = report.kills - (reports.get(machine)?.kills ?? 0)
+      reports.set(machine, report)
+      if (killed > 0) story.push({ refuses: false, text: () => memoryText(killed, report.totalBytes) })
+    },
     lost: (loss, machine) => { hear(machine, loss) },
     refused: (error, machine) => {
       live.refused(place, error.message)
@@ -275,13 +289,15 @@ export function createAgentMachine({ project, sessionId, place, workTree, onWait
     const found = hold?.machineId === undefined ? undefined : await ask(hold.machineId)
     if (!hold || !found) {
       log.info("the cloud machine of an earlier runtime is gone", { sessionId, machine: hold?.machineId, phase, losses: agent.losses, captureAgeMs: held && now() - held.atMs, commands: running.get(sessionId)?.length ?? 0 })
-      tell(phase === "works" ? "lost" : phase)
+      tell(phase === "works" ? "lost" : phase, undefined, live.memory(request))
       if (hold) await holds.drop(hold)
       if (phase === "works" || phase === "lost") await countLoss()
       return { kind: "absent" }
     }
     live.add(request, { agent: await project.nameOf(sessionId), region: place.region, id: found.microvmId, startedAt: hold.requestedAtMs }, "working")
     const machine = launcher.connect(hold, found, true, events)
+    const previous = live.memory(request)
+    if (previous) reports.set(machine, previous)
     log.info("cloud machine found again", { sessionId, machine: found.microvmId, state: found.state })
     await note({ phase: "works" })
     return { kind: "placed", placed: { machine, hold, work: workOn(machine) } }
@@ -301,6 +317,7 @@ export function createAgentMachine({ project, sessionId, place, workTree, onWait
     machine.ended()
     await placed.work.stop()
     keepFrom(placed)
+    settleMemory(placed, "rested")
     tell("rested")
     await holds.drop(hold)
     return { kind: "absent" }
@@ -422,7 +439,10 @@ export function createAgentMachine({ project, sessionId, place, workTree, onWait
       await work.stop()
       keepFrom(placed)
       log.warn("cloud machine lost", { sessionId, machine: hold.machineId, reason, losses: own().losses + 1, captureAgeMs: held && now() - held.atMs, commands: commands.get(sessionId)?.length ?? 0 })
-      if (reason !== "refused" && reason !== "replaced") tell("lost", commands)
+      if (reason !== "replaced") {
+        const memory = settleMemory(placed, "lost")
+        if (reason !== "refused") tell("lost", commands, memory)
+      }
     }, async () => {
       if (reason === "refused") throw loss
       if (reason === "replaced") throw new Error("Another runtime of Flywheel uses the cloud machine of this agent now.")
@@ -445,7 +465,7 @@ export function createAgentMachine({ project, sessionId, place, workTree, onWait
       keepFrom(placed)
       log.info("cloud machine reached its longest life", { sessionId, machine: placed.hold.machineId, whole, commands: commands.get(sessionId)?.length ?? 0 })
       const phase = whole ? "limit" : "lost"
-      tell(phase, commands)
+      tell(phase, commands, settleMemory(placed, "limit"))
       await note({ phase })
     }, async () => {
       await end(placed)
@@ -678,6 +698,7 @@ export function createAgentMachine({ project, sessionId, place, workTree, onWait
       }
       for (const hold of await holds.of(sessionId)) await ends.end(hold, "settled")
       placed?.machine.close()
+      if (placed) settleMemory(placed, "settled")
       if (state === undefined) return
       const { placedOn: _placedOn, ...agent } = state
       if (resumePoint(agent.work, placed?.work.newest ?? held ?? await states.capture(sessionId)).held) await states.write(sessionId, { ...agent, work: nextAttempt(agent.work), losses: 0, settled: true })

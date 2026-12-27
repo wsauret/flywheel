@@ -461,3 +461,9 @@ Because: A copied file is readable by every command of the machine, so credentia
 Each edit on a cloud machine passes the same admission, compare-and-swap, and readback there, and its result commits the same file-change record. The landing adds one record of its own, which names the files that it published and those that the project held already. Git attribution runs at the landing.
 Because: Evidence about a test depends on whether a file changed before or after it ran.
 Not: Recording every change at the landing, which would date each change after every test.
+
+## ARCH-TOOLS-102: A cloud machine reports its memory before it can be lost
+
+The tool host measures the memory of its whole machine and counts the processes that Linux ended for lack of memory. It sends a new report only when the highest use grew by a fixed step or the count rose, and always before the result of the command that ran meanwhile. The project's computer keeps the last report, so it outlives the machine, and writes one diagnostic record for each machine that its agent leaves.
+Because: Memory that runs out can end the tool host itself, and then nothing on the machine can answer.
+Not: Asking the machine for its memory after a failure.

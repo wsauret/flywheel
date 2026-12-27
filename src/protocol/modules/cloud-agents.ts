@@ -48,6 +48,17 @@ const ImageSchema = Schema.Struct({
 })
 export type CloudAgentsImage = typeof ImageSchema.Type
 
+/** Highest use and Linux out-of-memory kills since the machine opened (PI-CLOUD-026). */
+export const MachineMemorySchema = Schema.Struct({
+  peakBytes: Count,
+  totalBytes: Schema.Int.check(Schema.isGreaterThan(0)),
+  kills: Count,
+}).check(Schema.makeFilter(({ peakBytes, totalBytes }) => peakBytes <= totalBytes))
+export type MachineMemory = typeof MachineMemorySchema.Type
+
+/** Memory in GB, to the nearest tenth, without a trailing zero. */
+export const memoryGB = (bytes: number): number => Math.round(bytes / 2 ** 30 * 10) / 10
+
 const MachineSchema = Schema.Struct({
   id: Schema.String,
   agent: Schema.String,
@@ -57,6 +68,7 @@ const MachineSchema = Schema.Struct({
   /** The time that the machine ran before `runsSince`, which is absent while it does not run. */
   ranMs: Schema.Number,
   runsSince: Schema.optionalKey(Time),
+  memory: Schema.optionalKey(MachineMemorySchema),
 })
 export type CloudAgentsMachine = typeof MachineSchema.Type
 

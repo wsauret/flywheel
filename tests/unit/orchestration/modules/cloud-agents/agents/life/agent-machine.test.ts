@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, test } from "bun:test"
+import { afterEach, describe, expect, spyOn, test } from "bun:test"
+import { DebugLog } from "../../../../../../../src/infra/diagnostics/debug-log.js"
 import { NEVER_HELD } from "../../../../../../../src/orchestration/agent-runtime/tools/bash/execution/processor-claims.js"
 import { MachineChanged } from "../../../../../../../src/orchestration/modules/cloud-agents/agents/life/agent-machine.js"
 import { runHeld } from "../../../../../../../src/orchestration/modules/cloud-agents/agents/life/machine-holds.js"
@@ -68,6 +69,57 @@ describe("an agent's machine", () => {
     expect(home.cloud.machines).toHaveLength(1)
     expect(runtime.waits).toEqual(["Starting machine", undefined])
     expect(await runtime.holds.of(AGENT)).toMatchObject([{ machineId: home.running()[0] }])
+  })
+
+  test("tells each session once per increase in Linux kills without refusing a handoff", async () => {
+    const home = project()
+    const runtime = runtimeOf(home)
+    const agent = await agentOf(runtime)
+    const machine = home.machineAt(await agent.write("half"))
+    await agent.continues("child", createBackgroundWorkRegistry({ kind: "chat", enqueueNotification: () => {} }))
+    home.memory.kills += 2
+    machine.host.sampleMemory()
+    await agent.land("pause")
+    for (const id of [AGENT, "child"]) {
+      expect(agent.news(id)).toContain("ran out of memory, and Linux ended 2 processes. All commands on the machine share 8 GB.")
+      expect(agent.news(id)).toBeUndefined()
+    }
+    home.memory.usedMiB += 512
+    machine.host.sampleMemory()
+    home.memory.kills++
+    machine.host.sampleMemory()
+    expect(await agent.land("handoff")).toEqual({ kind: "landed" })
+    expect(agent.news(AGENT)).toStartWith("[Your cloud machine ran out of memory, and Linux ended 1 process.")
+    expect(Object.values(home.live.values().next().value?.machines ?? {})).toMatchObject([{ memory: { kills: 3 } }])
+  })
+
+  test("records memory once for each machine it leaves, not when another runtime takes over", async () => {
+    using records = spyOn(DebugLog, "record")
+    const home = project()
+    const first = await runtimeOf(home).agent()
+    const rested = await first.write("first")
+    await first.release("handed_over")
+    const runtime = runtimeOf(home)
+    const agent = await agentOf(runtime)
+    await agent.continues(AGENT, runtime.registry)
+    await agent.land("pause")
+    home.kill(rested)
+    await agent.continues(AGENT, runtime.registry)
+    const old = await agent.write("second")
+    home.clock.now += hours(7.6)
+    await agent.read()
+    const lost = await agent.write("third")
+    home.kill(lost)
+    await lossOf(hangs(agent, runtime))
+    const last = await agent.write("fourth")
+    home.memory.kills++
+    home.machineAt(last).host.sampleMemory()
+    await agent.read()
+    await agent.release("settled")
+    const payloads = records.mock.calls.flatMap(([entry]) => entry.type === "cloud_machine.memory.settled" && entry.sessionId === AGENT ? [entry.payload] : [])
+    expect(payloads).toEqual([[rested, "rested"], [old, "limit"], [lost, "lost"], [last, "settled"]].map(([machineId, cause]) => ({
+      machineId, cause, peakBytes: 512 * 2 ** 20, totalBytes: 8 * 2 ** 30, kills: machineId === last ? 1 : 0,
+    })))
   })
 
   test("lands its files, and ends with its agent once nothing is left to land", async () => {
@@ -162,6 +214,8 @@ describe("a lost machine", () => {
     const agent = await agentOf(runtime)
     const machine = await agent.write("half")
     await captureOf(runtime, "half")
+    home.memory.usedMiB = 7987
+    home.machineAt(machine).host.sampleMemory()
     trackBuild(runtime)
     const call = hangs(agent, runtime)
     await Bun.sleep(5)
@@ -169,6 +223,7 @@ describe("a lost machine", () => {
     home.kill(machine)
     const text = await lossOf(call)
     expect(text).toContain("Your cloud machine was lost, and a new one replaces it.")
+    expect(text).toContain("It had used up to 7.8 GB of its 8 GB of memory.")
     expect(text).toMatch(/as they were \d+ seconds ago. Later changes are lost./)
     expect(text).toContain("- Build the app")
     expect(await agent.read()).toBe("half")
@@ -396,6 +451,7 @@ describe("the next runtime", () => {
     const news = again.news(AGENT)
     expect(news).toContain("Your cloud machine was lost")
     expect(news).toContain("- Build the app")
+    expect(news).toContain("It had used up to 0.5 GB of its 8 GB of memory.")
     expect((await after.states.read(AGENT))?.losses).toBe(1)
   })
 

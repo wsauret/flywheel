@@ -20,6 +20,7 @@ import { changedScratch } from "./files/host-scratch.js"
 import { createHostSession, type HostSession } from "./host-session.js"
 import type { HostWork } from "./files/host-work.js"
 import { toWireCommandResult } from "./session-commands.js"
+import { createMemorySampler } from "./memory.js"
 import { createSuspendedTime, type SuspendedTime } from "./suspended-time.js"
 import { toWireResult } from "./wire-result.js"
 
@@ -52,6 +53,7 @@ export interface ToolHostDependencies {
   readonly identity?: () => string | undefined
   /** Puts another build in place. The process then ends, and its starter runs that build. */
   readonly replace: (request: Extract<Request, { kind: "replace" }>) => Promise<{ readonly restart: () => void }>
+  readonly readProc?: (path: string) => string
   readonly suspended?: SuspendedTime
 }
 
@@ -81,9 +83,11 @@ export interface ToolHost {
   accept(socket: HostSocket): HostConnection
   /** Tells the connected side that this one lives. */
   beat(): void
+  /** Samples memory while a machine is in use, also across socket changes. */
+  sampleMemory(): void
 }
 
-export function createToolHost({ build, spawnOwned, directories, shellReady, work, identity = () => undefined, replace, suspended = createSuspendedTime() }: ToolHostDependencies): ToolHost {
+export function createToolHost({ build, spawnOwned, directories, shellReady, work, identity = () => undefined, replace, readProc, suspended = createSuspendedTime() }: ToolHostDependencies): ToolHost {
   let machine: string | undefined
   let home: HomeRuntime | undefined
   let socket: HostSocket | undefined
@@ -101,7 +105,15 @@ export function createToolHost({ build, spawnOwned, directories, shellReady, wor
   const tails = new Map<string, Extract<HostMessage, { kind: "tail" }>>()
   let tailTimer: ReturnType<typeof setTimeout> | undefined
 
+  const sample = createMemorySampler(readProc)
+  const sampleMemory = (newRuntime = false): void => {
+    if (!home) return
+    const memory = sample(newRuntime)
+    if (memory) home.stream.send({ kind: "memory", memory })
+  }
+
   const post = (event: WireEvent): void => {
+    if (event.kind === "settled") sampleMemory()
     events += 1
     outbox.set(events, event)
     if (home) home.stream.send({ kind: "event", number: events, event })
@@ -171,8 +183,10 @@ export function createToolHost({ build, spawnOwned, directories, shellReady, wor
       case "policy": return { value: await calls.policy(id, request) }
       case "execute": {
         used = true
-        const { result, bytes: data } = await calls.execute(id, request, bytes)
-        return { value: result, ...(data ? { bytes: data } : {}) }
+        try {
+          const { result, bytes: data } = await calls.execute(id, request, bytes)
+          return { value: result, ...(data ? { bytes: data } : {}) }
+        } finally { sampleMemory() }
       }
       case "pull": {
         const { result, bytes: data } = await calls.pull(request.of)
@@ -304,11 +318,13 @@ export function createToolHost({ build, spawnOwned, directories, shellReady, wor
         replacedRuntimes.add(earlier.name)
         earlier.stream.detach()
       }
+      sampleMemory(true)
       void takeOver(earlier, runtime)
     } }
   }
 
   return {
+    sampleMemory,
     get isOpen() { return machine !== undefined },
     beat() { if (socket) home?.stream.beat() },
     accept(from) {

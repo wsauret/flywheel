@@ -117,7 +117,7 @@ In `/cloud-agents`, you can change the global setting or choose where agents run
 
 Source edits reach each new machine at launch without a rebuild, regardless of image age, file size, or commit count. Flywheel rebuilds in the background when the project setup script, dependency files, or Flywheel build recipe changes, or if AWS loses the image. While the current image serves, a machine runs setup again only if its script or dependency files differ. You can also request a rebuild in `/cloud-agents`.
 
-A machine costs about $0.13 an hour at AWS list prices, only while it runs. `/cloud-agents` shows what runs and what it costs, switches the project back to your computer, and removes everything from AWS. `flywheel cloud-agents` does the same from a script.
+A machine costs about $0.13 an hour at AWS list prices, only while it runs. `/cloud-agents` shows what runs, what it costs, and the most memory that each machine used, switches the project back to your computer, and removes everything from AWS. `flywheel cloud-agents` does the same from a script.
 
 - Commits, branches, and ignored files on a machine do not come back. Only file changes do.
 - Your computer must stay on and connected while agents work. Without it, their machines pause after 5 minutes and end an hour later.

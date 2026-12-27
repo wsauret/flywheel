@@ -67,6 +67,7 @@ export function toolHost(overrides: Partial<ToolHostDependencies> = {}): ToolHos
     directories: { directory: unused, canonicalPath: unused },
     // No test ends a tool host, so its clock would tick on in the tests of other files. No machine is suspended here.
     suspended: { observe: () => {}, stop: () => {}, ofCommand: () => ({ heldMs: () => 0, hold: () => undefined, wait: () => undefined, others: () => 0 }) },
+    readProc: () => "",
     ...overrides,
   })
 }

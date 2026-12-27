@@ -70,10 +70,10 @@ export function createLiveView({ userDataRoot, lane, onAccountFile, now = Date.n
   awaitNext()
 
   return {
-    of: (projectRoot) => live().filter((found) => found.projectRoot === projectRoot).map(({ token, machine: { id = token, agent, detail }, state, runs }) => {
+    of: (projectRoot) => live().filter((found) => found.projectRoot === projectRoot).map(({ token, machine: { id = token, agent, detail, memory }, state, runs }) => {
       const last = runs.at(-1)
       const runsSince = last?.to === undefined ? last?.from : undefined
-      return { id, agent, state, ranMs: ranBetween(runs.filter(({ to }) => to !== undefined), 0, now()), ...(detail === undefined ? {} : { detail }), ...(runsSince === undefined ? {} : { runsSince }) }
+      return { id, agent, state, ...(memory === undefined ? {} : { memory }), ranMs: ranBetween(runs.filter(({ to }) => to !== undefined), 0, now()), ...(detail === undefined ? {} : { detail }), ...(runsSince === undefined ? {} : { runsSince }) }
     }),
     today() {
       const at = now()

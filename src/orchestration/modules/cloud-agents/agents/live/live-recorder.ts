@@ -15,7 +15,9 @@ type MachineActivity = "starting" | "working" | "resting" | "ending"
 export interface LiveRecorder {
   /** A machine was requested, or found again after a restart. */
   add(token: string, machine: Pick<LiveMachine, "agent" | "region"> & { readonly id?: string | undefined; readonly startedAt: number }, activity: MachineActivity): void
-  change(token: string, change: { readonly id?: string; readonly activity?: MachineActivity; readonly detail?: string | undefined }): void
+  change(token: string, change: { readonly id?: string; readonly memory?: NonNullable<LiveMachine["memory"]>; readonly activity?: MachineActivity; readonly detail?: string | undefined }): void
+  /** Last report, including one from before a restart when the machine can no longer answer. */
+  memory(token: string): LiveMachine["memory"]
   /** AWS confirmed the end of a machine, or never started it. */
   ended(token: string): void
   /** AWS refuses the identity, or accepts it again. */
@@ -64,18 +66,19 @@ export function createLiveRecorder({ store, projectRoot, now = Date.now }: { rea
   return {
     add(token, { agent, region, id, startedAt }, activity) {
       // What an earlier runtime told of the machine holds the times that it did not run.
-      const { runs, restsSince } = before?.machines[token] ?? { runs: [{ from: startedAt }] }
-      machines.set(token, acting({ ...(id === undefined ? {} : { id }), agent, region, phase: "working", runs, ...(restsSince === undefined ? {} : { restsSince }) }, activity))
+      const { runs, restsSince, memory } = machines.get(token) ?? before?.machines[token] ?? { runs: [{ from: startedAt }] }
+      machines.set(token, acting({ ...(id === undefined ? {} : { id }), agent, region, phase: "working", runs, ...(memory === undefined ? {} : { memory }), ...(restsSince === undefined ? {} : { restsSince }) }, activity))
       changed()
     },
-    change(token, { id, activity, ...told }) {
+    change(token, { id, activity, memory, ...told }) {
       const known = machines.get(token)
       if (!known) return
       const { detail, ...machine } = activity === undefined ? known : acting(known, activity)
       const next = "detail" in told ? told.detail : detail
-      machines.set(token, { ...machine, ...(id === undefined ? {} : { id }), ...(next === undefined ? {} : { detail: next }) })
+      machines.set(token, { ...machine, ...(memory === undefined ? {} : { memory }), ...(id === undefined ? {} : { id }), ...(next === undefined ? {} : { detail: next }) })
       changed()
     },
+    memory: (token) => (machines.get(token) ?? before?.machines[token])?.memory,
     ended(token) {
       const machine = machines.get(token)
       if (!machine) return

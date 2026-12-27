@@ -2,6 +2,7 @@
  *  and its files. The tool host answers from there (`../tool-host/`). */
 
 import { join } from "node:path"
+import type { MachineMemory } from "../../../../protocol/modules/cloud-agents.js"
 import { SESSIONS_DIR } from "../../../../infra/platform/files/paths.js"
 import type { RuntimePlatform } from "../../../agent-runtime/tools/bash/bash-script.js"
 import { MAX_CALL_DATA_BYTES } from "../../../agent-runtime/tools/types.js"
@@ -19,6 +20,7 @@ import { createMachineSession, type HostedSession, type MachineSession, type Mac
 import type { ToolHostBundle } from "./tool-host-bundle.js"
 
 export interface MachineInput extends Omit<MachineConnectionInput, "receive">, Pick<MachineFilesInput, "projectRoot" | "workTree" | "skillPackages"> {
+  readonly onMemory?: (memory: MachineMemory) => void
   /** The platform of this computer, for a test. */
   readonly platform?: RuntimePlatform
   /** The wait before an event that a session's store refused is offered again, for a test. */
@@ -108,6 +110,7 @@ export function openMachine(input: MachineInput): Machine {
   const receive = (message: HostMessage, bytes: Uint8Array<ArrayBuffer>): void => {
     if (calls.receive(message, bytes)) return
     switch (message.kind) {
+      case "memory": input.onMemory?.(message.memory); return
       case "event": take(message.event, message.number); return
       case "tail": sessions.get(message.sessionId)?.tail(message); return
       case "rank": {

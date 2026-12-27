@@ -20,7 +20,7 @@ export const runningView: CloudAgentsView = {
   image: { state: "ready", builtAt: CLOUD_AGENTS_NOW - 7_200_000 },
   machines: {
     rows: [
-      { id: "m1", agent: "Write the parser", state: "running", detail: "bun run test", ranMs: 0, runsSince: CLOUD_AGENTS_NOW - 1_800_000 },
+      { id: "m1", agent: "Write the parser", state: "running", detail: "bun run test", memory: { peakBytes: 7987 * 2 ** 20, totalBytes: 8 * 2 ** 30, kills: 1 }, ranMs: 0, runsSince: CLOUD_AGENTS_NOW - 1_800_000 },
       { id: "m2", agent: "Review the design", state: "suspended", ranMs: 600_000 },
     ],
     today: { usd: 0.5, usdPerHour: 0.08, at: CLOUD_AGENTS_NOW },

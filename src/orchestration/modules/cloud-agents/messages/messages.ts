@@ -2,6 +2,7 @@
  *  message with these schemas. */
 
 import { Schema } from "effect"
+import { MachineMemorySchema } from "../../../../protocol/modules/cloud-agents.js"
 import { MalformedMessage, type Json } from "./envelope.js"
 import { CallSchema, EventSchema, IdSchema, KillSourceSchema, PreparationSchema, ResultSchema, SessionIdSchema } from "./values.js"
 import { WORK_ANSWERS, WORK_REQUESTS } from "./work-values.js"
@@ -74,6 +75,7 @@ const HomeMessageSchema = Schema.Union([
 export type HomeMessage = typeof HomeMessageSchema.Type
 
 const HostMessageSchema = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal("memory"), memory: MachineMemorySchema }),
   Schema.Struct({ kind: Schema.Literal("answer"), id: IdSchema, value: Schema.Json }),
   Schema.Struct({ kind: Schema.Literal("failure"), id: IdSchema, error: Schema.String }),
   /** The start of a reply that its call goes on reading (ARCH-TOOLS-087). */

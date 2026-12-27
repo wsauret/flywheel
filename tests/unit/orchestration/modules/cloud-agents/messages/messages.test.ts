@@ -35,6 +35,15 @@ describe("a message of the tool host", () => {
     expect(String(refusal)).not.toContain("sk-content")
   })
 
+  it("takes only memory counts that fit the machine", () => {
+    const memory = { peakBytes: 100, totalBytes: 200, kills: 1 }
+    const message = { kind: "memory", memory } as const
+    expect(decodeHostMessage(message)).toEqual(message)
+    for (const bad of [{ kills: -1 }, { peakBytes: 201 }, { totalBytes: 0, peakBytes: 0 }]) {
+      expect(() => decodeHostMessage({ ...message, memory: { ...memory, ...bad } })).toThrow(MalformedMessage)
+    }
+  })
+
   it("cannot steer the agent loop or its directory through a tool result", () => {
     const result = { content: "done", outcome: "ok" }
     expect(decodeAnswer("execute", result)).toEqual({ content: "done", outcome: "ok" })

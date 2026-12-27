@@ -48,10 +48,12 @@ describe("the machines that the clients see", () => {
     const recorder = runtime()
     recorder.add("one", machine, "starting")
     recorder.change("one", { id: "microvm-1", detail: "Waiting for AWS" })
+    const memory = { peakBytes: 7 * 2 ** 30, totalBytes: 8 * 2 ** 30, kills: 2 }
+    recorder.change("one", { memory })
     await recorder.leave()
     const seen = view()
     // Nothing reaches the machine since noon, so AWS suspends it five minutes later and ends it after an hour more.
-    expect(seen.of("/project")).toEqual([{ id: "microvm-1", agent: "Builder", state: "running", detail: "Waiting for AWS", ranMs: 0, runsSince: NOON }])
+    expect(seen.of("/project")).toEqual([{ id: "microvm-1", agent: "Builder", state: "running", detail: "Waiting for AWS", memory, ranMs: 0, runsSince: NOON }])
     clock.now = NOON + 6 * MINUTE
     expect(seen.of("/project")).toMatchObject([{ state: "suspended", ranMs: 5 * MINUTE }])
     expect(seen.today()).toEqual([{ region: "us-west-2", ranMs: 5 * MINUTE, running: 0 }])
@@ -125,7 +127,7 @@ describe("the machines that the clients see", () => {
     const recorder = runtime()
     recorder.add("one", machine, "working")
     await eventually("the change", () => heard > 0)
-    expect(seen.of("/project")).toHaveLength(1)
+    expect(seen.of("/project")).toEqual([{ id: "one", agent: "Builder", state: "running", ranMs: 0, runsSince: NOON }])
     await recorder.leave()
   })
 })

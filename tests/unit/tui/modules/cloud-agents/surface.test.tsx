@@ -287,7 +287,7 @@ test("the set-up view shows each machine with its time and estimate, and saves t
   using surface = await open(runningView)
   const text = surface.text()
   expect(text).toContain("2 machines")
-  expect(text).toContain("Write the parser 30m 00s · ~$0.04 running: bun run test")
+  expect(text).toContain("Write the parser 30m 00s · ~$0.04 running: bun run test · up to 7.8 of 8 GB memory, ran out of memory")
   expect(text).toContain("Review the design 10m 00s · ~$0.01 paused")
   expect(text).toContain("Today ~$0.50 Estimate for all projects on this computer")
   expect(surface.spans().find((span) => span.text === "on")?.fg.equals(theme.success)).toBe(true)

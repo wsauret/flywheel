@@ -165,7 +165,7 @@ test("a live update patches the machines, the switch, and the actions in place",
     })
     await sheet.settle()
     assert.match(sheet.text(), /3 machines/)
-    assert.match(sheet.text(), /running: bun run lint/)
+    assert.match(sheet.text(), /running: bun run lint · up to 7\.8 of 8 GB memory, ran out of memory/)
     assert.equal(sheet.named("Run this project's agents")?.properties["aria-checked"], false)
     assert.deepEqual([sheet.row("Write the parser"), sheet.row("Machine image"), sheet.row("Today"), sheet.named("Run this project's agents"), sheet.named("Rebuild the image")], kept)
   } finally { sheet.dispose() }

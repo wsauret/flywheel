@@ -30,6 +30,46 @@ function startingMachine() {
   return { home, ready: shell.resolve, waits: () => asked === 1, launched: () => probe.launches.length }
 }
 
+it("starts counting at the first opening, sends only changes, and gives the next runtime the current peak", async () => {
+  const root = realpathSync(directory("tool-host-"))
+  let available = 0
+  let kills = 9
+  const host = toolHost({ readProc: (path) => path === "/proc/vmstat" ? `oom_kill ${kills}\n` : `MemTotal: 8388608 kB\nMemAvailable: ${available} kB\n` })
+  const { openSocket } = inMemorySockets(() => host)
+  const reports: unknown[] = []
+  const connect = async (name: string) => {
+    const runtime = homeRuntime({ name, root, openSocket, machine: { onMemory: (value) => { reports.push(value) } } })
+    closing.push(() => { runtime.machine.close() })
+    await runtime.session.takenOver
+  }
+  host.sampleMemory()
+  available = 7 * 1024 ** 2
+  kills += 3
+  await connect("first")
+  const initial = { peakBytes: 2 ** 30, totalBytes: 8 * 2 ** 30, kills: 0 }
+  expect(reports).toEqual([initial])
+  available -= 128 * 1024
+  host.sampleMemory()
+  available -= 128 * 1024
+  host.sampleMemory()
+  host.sampleMemory()
+  available += 512 * 1024
+  host.sampleMemory()
+  await connect("second")
+  const peak = { ...initial, peakBytes: 1280 * 2 ** 20 }
+  expect(reports).toEqual([initial, peak, peak])
+})
+
+it("works without a readable proc filesystem", async () => {
+  const host = toolHost({ readProc: () => { throw new Error("no /proc") } })
+  const { openSocket } = inMemorySockets(() => host)
+  const reports: unknown[] = []
+  const runtime = homeRuntime({ root: directory("no-proc-"), openSocket, machine: { onMemory: (value) => { reports.push(value) } } })
+  closing.push(() => { runtime.machine.close() })
+  await runtime.session.takenOver
+  expect(reports).toEqual([])
+})
+
 describe("a bash call whose command has not started", () => {
   it.each([
     ["the agent", { toolUseId: "call-1" }],

@@ -1,6 +1,6 @@
 import type { ProtocolMutationOf, ProtocolMutationRequest } from "../../protocol-module.js"
 import { formatStorageBytes } from "../../store-reclaim.js"
-import { CLOUD_AGENTS_SETUP_BUILDS, type cloudAgentsProtocol, type CloudAgentsAccountPlan, type CloudAgentsMachine, type CloudAgentsProblem, type CloudAgentsProfiles, type CloudAgentsProjectFiles, type CloudAgentsRemovalPlan, type CloudAgentsView } from "../cloud-agents.js"
+import { CLOUD_AGENTS_SETUP_BUILDS, memoryGB, type cloudAgentsProtocol, type CloudAgentsAccountPlan, type CloudAgentsMachine, type CloudAgentsProblem, type CloudAgentsProfiles, type CloudAgentsProjectFiles, type CloudAgentsRemovalPlan, type CloudAgentsView } from "../cloud-agents.js"
 
 /** What the Cloud agents surface shows and does, for every client (PI-INTERACTION-081). Pure: a client holds the state,
  *  draws the items of `cloudAgentsScreen` in its own look, runs `cloudAgentsRead`, and carries out each `act`. */
@@ -489,6 +489,12 @@ function imageItems(view: CloudAgentsView, state: CloudAgentsSurfaceState, reade
 
 const MACHINE_STATE = { starting: "starting", running: "running", suspended: "paused", ending: "ending" } as const
 
+function machineDetail({ state, detail, memory }: CloudAgentsMachine): string {
+  const activity = detail === undefined ? MACHINE_STATE[state] : `${MACHINE_STATE[state]}: ${detail}`
+  if (!memory) return activity
+  return `${activity} · up to ${memoryGB(memory.peakBytes)} of ${memoryGB(memory.totalBytes)} GB memory${memory.kills ? ", ran out of memory" : ""}`
+}
+
 function machineItems({ machines, usdPerMachineHour }: CloudAgentsView, { now, formatClock }: CloudAgentsReader): readonly CloudAgentsItem[] {
   if (machines === null) return [heading("machines", "Machines"), text("no-machines", "Reading the machines...", "muted")]
   const { rows, today } = machines
@@ -502,7 +508,7 @@ function machineItems({ machines, usdPerMachineHour }: CloudAgentsView, { now, f
     ...(rows.length === 0 ? [text("no-machines", "No machine runs now.", "muted")] : rows.map((machine): CloudAgentsItem => ({
       kind: "fact", id: `machine-${machine.id}`, label: machine.agent,
       value: [formatClock(cloudMachineRanMs(machine, now)), ...(usdPerMachineHour === null ? [] : [estimatedCost(cloudMachineCost(machine, usdPerMachineHour, now))])].join(" · "),
-      detail: machine.detail === undefined ? MACHINE_STATE[machine.state] : `${MACHINE_STATE[machine.state]}: ${machine.detail}`,
+      detail: machineDetail(machine),
     }))),
   ]
 }

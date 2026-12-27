@@ -101,3 +101,7 @@ Confirmation shows the AWS account, cost, uploads, and model edits to the setup 
 ## PI-CLOUD-025: The model of a setup changes only the setup script
 
 The model that writes or corrects the setup script runs on the project's computer and reads the project's files, but no environment file. If a private file has changed or disappeared since a failed build, Flywheel withholds that log from the model and builds again within the same limit. It changes only the script and commits nothing. A version that the person saves meanwhile stays, and Flywheel builds that one. When only a person can go on, for example because a secret or a right is missing, setup stops and says so.
+
+## PI-CLOUD-026: A cloud machine that runs out of memory says so
+
+When Linux ends a process because a cloud machine is out of memory, the agent learns it with its next result, with the memory that the machine has. When a machine is lost, the agent also learns the highest memory use that the machine had reported. The Cloud agents command shows the highest memory use of each machine, and whether it ran out of memory.

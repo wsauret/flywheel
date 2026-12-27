@@ -7,6 +7,7 @@ import type { AsyncEventStateReadSurface } from "../../../../../infra/substrate/
 import type { SessionFactWriter } from "../../../../session/persistence/session-fact-writer.js"
 import type { AwsClient } from "../../aws/aws-client.js"
 import { isRefusal, type AwsError } from "../../aws/aws-error.js"
+import type { MachineMemory } from "../../../../../protocol/modules/cloud-agents.js"
 import type { CloudPlace } from "../../aws/identity/identity-store.js"
 import { getMachine, hasEnded, type RunningMachine } from "../../aws/machines.js"
 import type { SharedFile } from "../../aws/shared-file.js"
@@ -70,6 +71,7 @@ export interface MachineProject {
 
 /** What an agent hears of its machine, also before the machine opened. */
 export interface MachineEvents {
+  readonly memory: (report: MachineMemory, machine: Machine) => void
   readonly lost: (loss: MachineLost, machine: Machine) => void
   /** No socket to the machine can open, because AWS refuses the identity of this computer. */
   readonly refused: (error: AwsError, machine: Machine) => void
@@ -102,7 +104,7 @@ export function createMachineLauncher({ project, sessionId, place: at, workTree,
   const { holds, live } = project
   const aws = project.awsOf(at)
 
-  const connect: MachineLauncher["connect"] = (hold, running, met, { lost, refused }) => {
+  const connect: MachineLauncher["connect"] = (hold, running, met, { lost, refused, memory }) => {
     const { microvmId } = running
     /** The silence so far when AWS first said that the machine runs. */
     let answered: number | undefined
@@ -129,6 +131,10 @@ export function createMachineLauncher({ project, sessionId, place: at, workTree,
         await ends.end(hold, "silent")
         await ends.confirmed(hold, refusesIdentity).catch(failed)
         return signal.aborted
+      },
+      onMemory(report) {
+        live.change(hold.clientToken, { memory: report })
+        memory(report, machine)
       },
       lost: (loss) => { lost(loss, machine) },
     })

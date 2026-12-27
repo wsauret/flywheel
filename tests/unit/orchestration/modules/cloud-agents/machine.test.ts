@@ -11,6 +11,7 @@ import { readFileDefinition } from "../../../../../src/orchestration/agent-runti
 import { readDefinition } from "../../../../../src/orchestration/agent-runtime/tools/read/read.js"
 import { searchDefinition } from "../../../../../src/orchestration/agent-runtime/tools/search/search.js"
 import type { MachineLossCause } from "../../../../../src/orchestration/modules/cloud-agents/connection/machine-connection.js"
+import { MessageStream } from "../../../../../src/orchestration/modules/cloud-agents/messages/message-stream.js"
 import type { HomeMessage, HostMessage } from "../../../../../src/orchestration/modules/cloud-agents/messages/messages.js"
 import type { WireCommand } from "../../../../../src/orchestration/modules/cloud-agents/messages/values.js"
 import type { DispatchedToolContext, ToolResult } from "../../../../../src/orchestration/agent-runtime/tools/types.js"
@@ -102,6 +103,29 @@ describe("the tools of an agent on a cloud machine", () => {
 })
 
 describe("a request to a cloud machine", () => {
+  it("reports a kill before the foreground answer and before a background settlement", async () => {
+    const { home, exit, launched, useHost } = setup()
+    let kills = 7
+    useHost({ readProc: (path) => path === "/proc/vmstat" ? `oom_kill ${kills}\n` : "MemTotal: 8388608 kB\nMemAvailable: 102400 kB\n" })
+    const reports: number[] = []
+    const { bash, stored } = home({ machine: { onMemory: (memory) => { reports.push(memory.kills) } } })
+    const call = bash({ command: "make" })
+    await eventually("the launch", () => launched() === 1)
+    using sent = spyOn(MessageStream.prototype, "send")
+    kills++
+    exit(0, 137)
+    await call
+    expect(sent.mock.calls.map(([message]) => message.kind)).toEqual(["memory", "answer"])
+    expect(reports).toEqual([0, 1])
+    await bash({ command: "make", background: true })
+    sent.mockClear()
+    kills++
+    exit(1)
+    await eventually("the notice", () => stored.notices.size === 1)
+    expect(sent.mock.calls.map(([message]) => message.kind).slice(0, 2)).toEqual(["memory", "event"])
+    expect(reports).toEqual([0, 1, 2])
+  })
+
   it("runs once and is answered once when the connection drops under it", async () => {
     const { home, sockets, exit, launched } = setup()
     const { bash } = home()

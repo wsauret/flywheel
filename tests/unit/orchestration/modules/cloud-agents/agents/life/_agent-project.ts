@@ -54,6 +54,10 @@ export function agentProject(root: string) {
   const landed: AgentWork[] = []
   /** What the next landings answer in place of a landing. */
   const landings: ((work: AgentWork) => Landing | Promise<Landing>)[] = []
+  const memory = { usedMiB: 512, kills: 0 }
+  const readProc = (path: string): string => path === "/proc/vmstat"
+    ? `oom_kill ${memory.kills}\n`
+    : `MemTotal: 8388608 kB\nMemAvailable: ${(8192 - memory.usedMiB) * 1024} kB\n`
   const captured = { count: 0 }
   /** What the start of a machine's files and AWS's answer to a termination wait for. */
   const answers = { start: async (): Promise<void> => {}, termination: async (): Promise<void> => {} }
@@ -61,7 +65,7 @@ export function agentProject(root: string) {
   const machineAt = (id: string): FakeMachine => {
     const known = machines.get(id)
     if (known) return known
-    const made: FakeMachine = { files: "image", sockets: inMemorySockets(() => made.host), host: toolHost({ work: {
+    const made: FakeMachine = { files: "image", sockets: inMemorySockets(() => made.host), host: toolHost({ readProc, work: {
       ready: async () => {},
       start: async ({ commit }) => {
         await answers.start()
@@ -162,7 +166,7 @@ export function agentProject(root: string) {
   const running = (): string[] => cloud.machines.filter(({ state }) => state === "RUNNING").map(({ microvmId }) => microvmId)
 
   return {
-    cloud, clock, directory, landed, landings, captured, answers, identity, live, runtime, running, machineAt, requests,
+    cloud, clock, memory, directory, landed, landings, captured, answers, identity, live, runtime, running, machineAt, requests,
     /** AWS ends a machine by itself, and its socket drops. */
     kill(id: string): void {
       Object.assign(cloud.machines.find(({ microvmId }) => microvmId === id)!, { state: "TERMINATED" })

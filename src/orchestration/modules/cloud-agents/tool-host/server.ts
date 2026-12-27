@@ -90,6 +90,7 @@ export function serveToolHost({ port }: { readonly port: number }): void {
     isOpen: () => host.isOpen,
     report: (line) => { process.stdout.write(`${line}\n`) },
   })
+  setInterval(host.sampleMemory, 500)
   setInterval(() => { host.beat() }, BEAT_MS)
   Bun.serve<SocketData>({
     hostname: "0.0.0.0",
