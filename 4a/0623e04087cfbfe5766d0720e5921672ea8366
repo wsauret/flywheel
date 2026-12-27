@@ -1,0 +1,143 @@
+docs/product-intent/agent-methods.md
+  h_4b47e9e4a8b456 395
+src/orchestration/session/control/background-work/background-work-processes.ts
+  h_4b47e9e4a8b456 48
+tests/unit/tui/transcript/output-blocks/tools/tool-run-block.test.ts
+  h_4b47e9e4a8b456 623
+src/protocol/session/status-protocol-types.ts
+  h_4b47e9e4a8b456 54
+src/orchestration/modules/code-mode/invocation/script-continue.ts
+  h_4b47e9e4a8b456 4
+tests/unit/tui/transcript/output-blocks/tools/call-line.test.ts
+  h_4b47e9e4a8b456 279
+src/protocol/runtime-liveness.ts
+  h_4b47e9e4a8b456 435-436,438
+tests/unit/infra/substrate/output/projector/output-projection.test.ts
+  h_4b47e9e4a8b456 521-522,555,564-565,569,577,579
+src/infra/substrate/output/tools/displays/code.ts
+  h_4b47e9e4a8b456 14,36-37
+src/orchestration/app-service/projections/catalog/status-projection.ts
+  h_4b47e9e4a8b456 6,312-315,317-321,325
+webview/src/app/transcript/blocks/tools/call-line-ownership.test.ts
+  h_4b47e9e4a8b456 206
+src/protocol/rpc/acp.ts
+  h_4b47e9e4a8b456 2,259
+webview/src/app/transcript/blocks/tools/tool-stretch-ownership.test.ts
+  h_4b47e9e4a8b456 220
+src/orchestration/session/control/background-work/background-work-types.ts
+  h_4b47e9e4a8b456 104
+src/orchestration/app-service/executor/replacement-blockers.ts
+  h_4b47e9e4a8b456 16,204-210
+tests/unit/orchestration/modules/code-mode/saved-script.test.ts
+  h_4b47e9e4a8b456 163,176
+src/orchestration/session/control/background-work/background-work.ts
+  h_4b47e9e4a8b456 30,209-210,645
+src/orchestration/session/conversation/transcript/transcript-projection.ts
+  h_4b47e9e4a8b456 442-443
+tests/unit/orchestration/modules/code-mode/code-replacement.test.ts
+  h_4b47e9e4a8b456 302
+src/infra/substrate/runtime-facts/runtime-fact-types.ts
+  h_4b47e9e4a8b456 300-301,306
+src/tui/transcript/output-blocks/tools/tool-row.tsx
+  h_4b47e9e4a8b456 362,374
+tests/unit/orchestration/session/transcript-projection-nested-rows.test.ts
+  h_4b47e9e4a8b456 72,79,82,86,90,117-119,131,142-147,151-153
+src/tui/transcript/output-blocks/tools/tool-row-body.ts
+  h_4b47e9e4a8b456 26
+src/orchestration/modules/code-mode/invocation/script-run.ts
+  h_4b47e9e4a8b456 157,283
+tests/unit/tui/transcript/output-window/output-window-projection.test.ts
+  h_4b47e9e4a8b456 179
+tests/unit/infra/substrate/output/projector/structured-event-tool-results.test.ts
+  h_4b47e9e4a8b456 397,401,418,421-422
+src/orchestration/session/conversation/transcript/conversation-block-projection.ts
+  h_4b47e9e4a8b456 6,416
+docs/architecture-intent/tools.md
+  h_4b47e9e4a8b456 213
+src/orchestration/session/control/live-session-control.ts
+  h_4b47e9e4a8b456 28,79
+webview/src/client/session/residents/tool-runs.test.ts
+  h_4b47e9e4a8b456 14,140
+src/orchestration/app-service/headless/task-progress.ts
+  h_4b47e9e4a8b456 39-53,58,89
+src/protocol/client/chat/transcript/transcript-model.ts
+  h_4b47e9e4a8b456 140-141,256,271,315
+  h_4b47e9e4a8b456 3
+src/protocol/client/chat/transcript/tool-run-category.ts
+  h_4b47e9e4a8b456 148-149
+tests/unit/orchestration/chat/lifecycle/chat-runner-lifecycle-turn-stops.test.ts
+  h_4b47e9e4a8b456 8-9,141-159
+src/orchestration/modules/code-mode/invocation/log-mirror.ts
+  h_4b47e9e4a8b456 19,45
+tests/unit/orchestration/app-service/background/background-index.test.ts
+  h_4b47e9e4a8b456 82,85-86
+src/orchestration/modules/code-mode/result-format.ts
+  h_4b47e9e4a8b456 106
+tests/unit/orchestration/app-service/headless/acp-chat.test.ts
+  h_4b47e9e4a8b456 25,33
+tests/unit/tui/transcript/output-blocks/tools/tool-row-stop.test.ts
+  h_4b47e9e4a8b456 139,142,146,151-152,155
+src/infra/substrate/output/projector/structured-output-helpers.ts
+  h_4b47e9e4a8b456 1
+src/orchestration/app-service/projections/output/transcript-find.ts
+  h_4b47e9e4a8b456 8,148,161
+src/infra/substrate/output/projector/structured-event-tool-results.ts
+  h_4b47e9e4a8b456 10,195,207,210,373
+tests/unit/orchestration/modules/code-mode/code-background.test.ts
+  h_4b47e9e4a8b456 255,258,270-271,274,291,380,388,391-392
+tests/unit/orchestration/app-service/executor/replacement-blockers.test.ts
+  h_4b47e9e4a8b456 61,73,207-216
+tests/unit/orchestration/modules/subagents/script-agent.test.ts
+  h_4b47e9e4a8b456 193,196-198
+src/orchestration/app-service/background/background-index.ts
+  h_4b47e9e4a8b456 34,281
+docs/product-intent/remote-access.md
+  h_4b47e9e4a8b456 115
+tests/unit/orchestration/session/conversation-block-projection.test.ts
+  h_4b47e9e4a8b456 13,207-208,220,224,300,306,329,339-341
+tests/unit/tui/transcript/output-blocks/visible-output-blocks.test.ts
+  h_4b47e9e4a8b456 19,83,89,92,147
+webview/src/client/reading/reading-place-ownership.test.ts
+  h_4b47e9e4a8b456 79-80,121,123,125
+src/orchestration/chat/lifecycle/chat-background.ts
+  h_4b47e9e4a8b456 5-6,82-86
+src/infra/substrate/output/output-formatter.ts
+  h_4b47e9e4a8b456 25,30-35
+tests/unit/protocol/client/chat/transcript/transcript-model.test.ts
+  h_4b47e9e4a8b456 129,256,266-272,275-282
+src/infra/substrate/output/projector/structured-output-builder.ts
+  h_4b47e9e4a8b456 446
+docs/product-intent/interaction.md
+  h_4b47e9e4a8b456 123,127,501,505,555
+tests/unit/tui/transcript/output-blocks/tools/failed-call-rows.test.ts
+  h_4b47e9e4a8b456 4,7,88-89
+src/infra/substrate/output/projector/output-tool-projector.ts
+  h_4b47e9e4a8b456 277
+tests/unit/orchestration/app-service/headless/task-progress.test.ts
+  h_4b47e9e4a8b456 23,32
+webview/src/app/transcript/render-ownership.test.ts
+  h_4b47e9e4a8b456 87,90,101-102,105,107,110-111,114-117
+webview/src/app/transcript/blocks/tools/tool-group-render.test.ts
+  h_4b47e9e4a8b456 124
+src/orchestration/session/control/background-work/background-scripts.ts
+  h_4b47e9e4a8b456 21-25,56
+tests/unit/orchestration/app-service/projections/catalog/status-projection.test.ts
+  h_4b47e9e4a8b456 302-305,308
+tests/unit/orchestration/app-service/projections/output/transcript-find.test.ts
+  h_4b47e9e4a8b456 74-75,77,80-82
+webview/src/app/transcript/blocks/tools/write-evidence-render.test.ts
+  h_4b47e9e4a8b456 140
+src/protocol/transcript/script-anchor.ts
+  h_4b47e9e4a8b456 1-6
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "4a0623e04087cfbfe5766d0720e5921672ea8366",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
