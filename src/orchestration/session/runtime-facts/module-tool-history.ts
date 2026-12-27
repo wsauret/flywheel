@@ -1,3 +1,4 @@
+import type { AsyncEventStateReadSurface } from "../../../infra/substrate/store/event-store-types.js"
 import { createOrderedLane } from "../../../infra/async/ordered-lane.js"
 import { isAgentInFlight } from "../../../infra/substrate/events/output-blocks.js"
 import { parseSessionLink } from "../../../protocol/client/session/session-links.js"
@@ -174,8 +175,16 @@ export function createModuleToolHistoryReader(readers: readonly SessionToolSumma
   const replays = createOrderedLane()
   const replay = async (): Promise<SessionToolHistorySnapshot> => {
     const summaries = new Map(owners)
+    const heads = new Map<AsyncEventStateReadSurface, Promise<number>>()
+    function capture(reader: AsyncEventStateReadSurface) {
+      const held = heads.get(reader)
+      if (held) return held
+      const head = reader.capturePosition()
+      heads.set(reader, head)
+      return head
+    }
     for (const [index, source] of readers.entries()) {
-      const snapshot = await source.replay()
+      const snapshot = await source.replay(capture)
       measures.set(index, snapshot.measure)
       const previous = owners.get(index)
       summaries.set(index, previous?.summaries === snapshot.summaries ? previous : { summaries: snapshot.summaries, ...(snapshot.sessionCalls ? { sessionCalls: snapshot.sessionCalls } : {}) })

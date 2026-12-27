@@ -17,8 +17,8 @@ export interface CardChat {
 
 /** Creates a chat in `store` with `cards` settled subagent cards and `cards`
  *  completed workflow cards. The child of subagent card `index` recorded
- *  `1_000 + index` ms of active time. */
-export async function createCardChat(store: ReturnType<typeof createSqliteEventStore>, baseDir: string, cards: number): Promise<CardChat> {
+ *  `1_000 + index` ms of active time. `prompt` is the assignment of each subagent. */
+export async function createCardChat(store: ReturnType<typeof createSqliteEventStore>, baseDir: string, cards: number, prompt = "Read files"): Promise<CardChat> {
   const manager = createSessionManager({ projectRoot: baseDir, executionCwd: baseDir, store })
   const sessionId = await manager.createChat({ name: "Chat" })
   const session = await manager.read(sessionId)
@@ -28,11 +28,13 @@ export async function createCardChat(store: ReturnType<typeof createSqliteEventS
     store.append({ ...fact, aggregateId: `session:${aggregateSessionId}`, sessionId: aggregateSessionId, timestamp: Date.now() })
   const subagentCards: AnyBlock[] = []
   const workflowCards: AnyBlock[] = []
+  const input = { kind: "dispatch", persona: "explorer", description: "Read files", prompt }
+  const inputBytes = Buffer.byteLength(JSON.stringify(input))
   for (let index = 0; index < cards; index += 1) {
     const dispatch = `dispatch-${index}`
     const childSessionId = `${sessionId}-child-${index}`
     append(sessionId, { type: "tool.input.completed", version: 2, actor: "agent", payload: {
-      toolUseId: dispatch, providerCallId: dispatch, providerToolName: "subagent", modelRequestId: "request-1", toolName: "subagent", input: { kind: "dispatch", persona: "explorer", description: "Read files" }, inputBytes: 2, inputSha256: "sha", inputPreview: "{}",
+      toolUseId: dispatch, providerCallId: dispatch, providerToolName: "subagent", modelRequestId: "request-1", toolName: "subagent", input, inputBytes, inputSha256: "sha", inputPreview: "{}",
       executionMode: "foreground", traceKind: "tool", childHasOwnViewport: false,
     } })
     append(sessionId, { type: "tool.result.recorded", version: 3, actor: "flywheel", payload: { toolUseId: dispatch, outcome: "ok" } })

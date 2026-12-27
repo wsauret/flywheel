@@ -590,7 +590,13 @@ describe("workflow card summaries", () => {
         // A replay states the run's own figures; the client's read of the card measures its members.
         const first = await summaries.replay()
         expect(first.summaries.get("worker-launch")?.totalToolCount).toBe(0)
-        expect((await first.measure(first.summaries.get("worker-launch")!)).totalToolCount).toBe(HISTORY * memberCount)
+        const launch = first.summaries.get("worker-launch")!
+        expect((await first.measure(launch)).totalToolCount).toBe(HISTORY * memberCount)
+        // The open interval needs current member evidence, once for a burst of readers.
+        const start = requests
+        const concurrent = await Promise.all(Array.from({ length: 4 }, () => first.measure(launch)))
+        expect(requests - start).toBe(1)
+        expect(concurrent.every((card) => card.totalToolCount === HISTORY * memberCount)).toBe(true)
         // Every read of a member that the held membership state keeps, by any
         // reader of this project, after the card's first read.
         const visits = { count: 0 }

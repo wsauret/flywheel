@@ -30,7 +30,8 @@ test("a first read, unchanged retained reads, and advancing reads inspect only c
   const changed = summary("tool-17", 2)
   rows.set("tool-17", changed)
   state = { position: 11, summaries: rows, changedToolUseIds: new Set(["tool-17"]), measure: unmeasured }
-  const next = await reader.replay()
+  const [next, after] = await Promise.all([reader.replay(), reader.replay()])
+  expect(after.changedToolUseIds.size).toBe(0)
   expect(next.position).toBe(11)
   expect(next.summaries.get("tool-17")).toBe(changed)
   expect([...next.changedToolUseIds]).toEqual(["tool-17"])

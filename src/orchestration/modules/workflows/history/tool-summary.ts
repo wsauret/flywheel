@@ -42,6 +42,8 @@ import { createLaunchCallReader } from "./launch-calls.js"
  * sessions, own these cards. */
 export function createWorkflowToolSummaryReader(reader: AsyncEventStateReadSurface, sessionId: string): SessionToolSummaryReader {
   const durationOf = createWorkflowDurationReader(reader)
+  // Only measurements without a live clock need fresh member evidence.
+  const evidenceReads = new WeakMap<ToolHistorySummary, () => Promise<ToolHistorySummary>>()
   const members = workflowMembershipReader(reader)
   const launchCalls = createLaunchCallReader(reader, sessionId)
   // What each card watches: a proven final entry its every aggregate, and a
@@ -97,12 +99,14 @@ export function createWorkflowToolSummaryReader(reader: AsyncEventStateReadSurfa
   const dirty = new Set<string>()
   // A transcript refresh asks again while a slow read runs; the refreshes
   // that wait share the next read, so a burst reads the children once more.
-  return { replay: createReadQueue(replay).read }
+  const replays = createReadQueue(async () => replay(await reader.capturePosition()))
+  return {
+    replay: (capture) => capture ? replays.run(async () => replay(await capture(reader))) : replays.read(),
+  }
 
   // A read consumes what moved the cards it visits, so a read that fails
   // leaves them to the next one.
-  async function replay(): Promise<SessionToolSummarySnapshot> {
-    const head = await reader.capturePosition()
+  async function replay(head: number): Promise<SessionToolSummarySnapshot> {
     if (head === readThrough && dirty.size === 0) return { position, summaries, changedToolUseIds: new Set(), measure }
     const visit = new Set(dirty)
     dirty.clear()
@@ -324,6 +328,16 @@ export function createWorkflowToolSummaryReader(reader: AsyncEventStateReadSurfa
         return built
       })
     }
+    if (live) return measureClock(childId, summary, card, true)
+    let read = evidenceReads.get(summary)
+    if (!read) {
+      read = createReadQueue(() => measureClock(childId, summary, card, false)).read
+      evidenceReads.set(summary, read)
+    }
+    return read()
+  }
+
+  async function measureClock(childId: string, summary: ToolHistorySummary, card: CardEntry | undefined, live: boolean): Promise<ToolHistorySummary> {
     const [measured, time] = await Promise.all([
       card === undefined ? summary : memoizeSuccess(measurements, summary, async () => totalled(childId, card, await readWorkflowMemberTotals(reader, childId))),
       durationOf(childId, live, sourcesOf(childId)),

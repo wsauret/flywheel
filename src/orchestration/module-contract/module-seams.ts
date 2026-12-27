@@ -399,7 +399,9 @@ export interface SessionToolHistoryReader {
   dispose(): void
 }
 export interface SessionToolSummaryReader {
-  replay(): Promise<SessionToolSummarySnapshot>
+  /** The history merge supplies one lazy position per reader and replay.
+   *  A standalone reader captures its own position when its turn starts. */
+  replay(capture?: (reader: AsyncEventStateReadSurface) => Promise<number>): Promise<SessionToolSummarySnapshot>
   /** Releases what the reader keeps held beyond its own lifetime, such as the
    *  pins of the projections it measures. Its owner calls it when it drops the
    *  reader. Idempotent; a reader that holds nothing omits it. */

@@ -74,8 +74,9 @@ export function createSubagentToolSummaryReader(reader: AsyncEventStateReadSurfa
   let readThrough = -1
   // A transcript refresh asks again while a slow read runs; the refreshes
   // that wait share the next catch-up, so a burst reads the children once more.
+  const replays = createReadQueue(async () => replay(await reader.capturePosition()))
   return {
-    replay: createReadQueue(replay).read,
+    replay: (capture) => capture ? replays.run(async () => replay(await capture(reader))) : replays.read(),
     dispose: () => {
       cursor.dispose()
       histories.dispose()
@@ -92,8 +93,7 @@ export function createSubagentToolSummaryReader(reader: AsyncEventStateReadSurfa
     return { position, summaries: current, changedToolUseIds, measure, sessionCalls: (childSessionId) => current.sessionCalls(childSessionId) }
   }
 
-  async function replay(): Promise<SessionToolSummarySnapshot> {
-    const head = await reader.capturePosition()
+  async function replay(head: number): Promise<SessionToolSummarySnapshot> {
     if (generation && head === readThrough) return snapshotOf(generation, new Set())
     const first = readThrough < 0
     const replayed = await cursor.replay()

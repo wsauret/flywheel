@@ -238,11 +238,71 @@ describe("transcript projection cache", () => {
 describe("transcript projector", () => {
   const directories = temporaryDirectories()
 
+  it("reads a large subagent assignment on demand without retaining it between card reads", async () => {
+    const baseDir = directories("transcript-card-input-")
+    const store = createSqliteEventStore(resolveEventStoreDbFile(baseDir))
+    try {
+      const chat = await createCardChat(store, baseDir, 1, "x".repeat(32_768))
+      const counter = countStateRequests(asyncSurface(store))
+      const cache = createTranscriptProjectionCache({ reader: counter.reader, projectionReader: counter.reader, sessionStore: { get: () => undefined }, projectRoot: baseDir })
+      try {
+        const read = () => cache.projector(chat.sessionId)(chat.subagentCards[0]!)
+        const first = await read()
+        expect(first).toMatchObject({ status: "completed", duration: 1_000 })
+        counter.take()
+        expect(await read()).toEqual(first)
+        expect(counter.take().filter(({ query }) => query?.positions)).toHaveLength(1)
+      } finally { await cache.dispose() }
+    } finally { store.close() }
+  })
+
+  it("a later card read gets fresh evidence when an earlier capture fails", async () => {
+    const baseDir = directories("transcript-capture-")
+    const store = createSqliteEventStore(resolveEventStoreDbFile(baseDir))
+    try {
+      const chat = await createCardChat(store, baseDir, 1)
+      const base = asyncSurface(store)
+      const captured = Promise.withResolvers<void>()
+      const release = Promise.withResolvers<void>()
+      let hold = false
+      const surface = {
+        ...base,
+        async capturePosition() {
+          const position = await base.capturePosition()
+          if (hold) {
+            hold = false
+            captured.resolve()
+            await release.promise
+            throw new Error("capture failed")
+          }
+          return position
+        },
+      }
+      const cache = createTranscriptProjectionCache({ reader: surface, projectionReader: surface, sessionStore: { get: () => undefined }, projectRoot: baseDir })
+      try {
+        const read = () => cache.createSessionReader(chat.sessionId, baseDir).projectBlock(chat.subagentCards[0]!)
+        expect(await read()).toMatchObject({ duration: 1_000 })
+        hold = true
+        const earlier = read()
+        await captured.promise
+        const child = `${chat.sessionId}-child-0`
+        store.append({ aggregateId: `session:${child}`, sessionId: child, type: "session.duration.recorded", actor: "flywheel", version: 1, timestamp: Date.now(), payload: { accumulatedActiveMs: 2_000 } })
+        const later = read()
+        release.resolve()
+        await expect(earlier).rejects.toThrow("capture failed")
+        expect(await later).toMatchObject({ duration: 2_000 })
+      } finally {
+        release.resolve()
+        await cache.dispose()
+      }
+    } finally { store.close() }
+  })
+
   /** The durable requests of the third tail range of a chat whose transcript
    *  alternates `cards` settled subagent cards and `cards` completed workflow
    *  cards, read through the production range path. The first range builds
    *  each final workflow card and the second proves what it built. */
-  async function rangeRequests(cards: number): Promise<{ readonly tools: number; readonly durations: number; readonly other: number }> {
+  async function rangeRequests(cards: number) {
     const baseDir = directories("transcript-projector-")
     const store = createSqliteEventStore(resolveEventStoreDbFile(baseDir))
     try {
@@ -259,6 +319,7 @@ describe("transcript projector", () => {
           return hydrateDerivedOutputRange(sequence, { anchor: { kind: "tail" }, maxBlocks: blocks.length, maxBytes: 10_000_000 })
         }
         await range()
+        const cold = counter.take().filter(({ query }) => query?.positions).length
         await range()
         counter.take()
         const projected = await range()
@@ -267,20 +328,22 @@ describe("transcript projector", () => {
         expect(projected.blocks.filter((block) => block.kind === "agentGroup" && block.containerKind === "workflow" && block.status === "completed")).toHaveLength(cards)
         expect(projected.blocks.find((block) => block.kind === "agentGroup" && block.id === "dispatch-1")).toMatchObject({ status: "completed", duration: 1_001 })
         const requests = counter.take()
-        // The cards' own tool facts, read by position from the chat's aggregate.
-        const tools = requests.filter((request) => request.aggregateId === `session:${chat.sessionId}` && request.query?.types === undefined).length
-        const durations = requests.filter((request) => request.query?.types?.includes("session.duration.recorded")).length
-        return { tools, durations, other: requests.length - tools - durations }
+        expect(requests.filter(({ query }) => query?.positions)).toHaveLength(0)
+        expect(requests.filter(({ method }) => method === "capturePosition")).toHaveLength(1)
+        const repeated = await Promise.all(Array.from({ length: 4 }, range))
+        for (const result of repeated) expect(result).toEqual(projected)
+        expect(counter.take()).toHaveLength(requests.length)
+        const durations = requests.filter(({ query }) => query?.types?.includes("session.duration.recorded")).length
+        return { cold, durations, other: requests.length - durations }
       } finally { await cache.dispose() }
     } finally { store.close() }
   }
 
-  it("projects a range of cards from one snapshot, with one read of their sources per hydration batch", async () => {
+  it("shares queued range reads and reuses small card inputs without holding child durations", async () => {
     const [few, many] = [await rangeRequests(4), await rangeRequests(32)]
     expect(many.other).toBe(few.other)
     // A range hydrates its blocks in batches of 16, 32, then 64: 8 blocks in
-    // one batch and 64 in three. The cards of each batch read their tool
-    // facts together, and their children's recorded active time together.
-    expect([few.tools, many.tools, few.durations, many.durations]).toEqual([1, 3, 1, 3])
+    // one batch and 64 in three. Only the durations need another read per batch.
+    expect([few.cold, many.cold, few.durations, many.durations]).toEqual([1, 3, 1, 3])
   })
 })
