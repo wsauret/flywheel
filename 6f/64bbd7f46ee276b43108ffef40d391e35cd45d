@@ -1,0 +1,78 @@
+docs/product-intent/interaction.md
+  h_4b47e9e4a8b456 769-772,799
+src/orchestration/app-service/projections/runtime-config-projection.ts
+  h_4b47e9e4a8b456 101
+src/orchestration/config/schema/setting-definitions.ts
+  h_4b47e9e4a8b456 13,99,110,138,163,298
+src/protocol/runtime-liveness.ts
+  h_4b47e9e4a8b456 449-450,452
+src/protocol/settings/runtime-config-protocol-schemas.ts
+  h_4b47e9e4a8b456 13,36,39,51,73
+src/protocol/settings/runtime-config-protocol-types.ts
+  h_4b47e9e4a8b456 1,40,84,137
+src/protocol/settings/setting-catalog.ts
+  h_4b47e9e4a8b456 100,120
+src/tui/hooks/overlays/modals/session/use-session-modal-types.ts
+  h_4b47e9e4a8b456 2,18
+src/tui/hooks/overlays/modals/session/use-session-modal.ts
+  h_4b47e9e4a8b456 83
+src/tui/hooks/overlays/modals/settings/use-settings-modal.ts
+  h_4b47e9e4a8b456 436
+src/tui/hooks/state/create-settings-store.ts
+  h_4b47e9e4a8b456 6,23,145,164-168,307,331
+src/tui/modals/session-picker/picker-rows.ts
+  h_4b47e9e4a8b456 1,22-23,98,110-120
+src/tui/modals/session-picker/session-picker-list.tsx
+  h_4b47e9e4a8b456 120-122,124,128,196-200
+src/tui/modals/session-picker/session-picker-row.tsx
+  h_4b47e9e4a8b456 3,8,18,167-170,179-185,224
+src/tui/shell/terminal/session-drawer.tsx
+  h_4b47e9e4a8b456 106
+src/workflows/docs/configuration.md
+  h_4b47e9e4a8b456 2831-2845
+tests/helpers/runtime-views.ts
+  h_4b47e9e4a8b456 44
+tests/unit/orchestration/app-service/app-service-doubles.ts
+  h_4b47e9e4a8b456 30
+tests/unit/orchestration/module-contract/module-complete-off.test.ts
+  h_4b47e9e4a8b456 334
+tests/unit/protocol/runtime-ui-patch-fixtures.ts
+  h_4b47e9e4a8b456 20
+tests/unit/tui/hooks/overlays/modals/session/use-session-modal-projects.test.ts
+  h_4b47e9e4a8b456 420-440
+tests/unit/tui/modals/session-picker/session-picker-row.test.ts
+  h_4b47e9e4a8b456 6,58,61,66-71,113,141,146-147,149-154,160,223,248
+tests/unit/tui/modals/settings/_settings-modal-fixtures.ts
+  h_4b47e9e4a8b456 179
+tests/unit/tui/modals/settings/settings-modal-controls.test.ts
+  h_4b47e9e4a8b456 61-67
+tests/unit/tui/shell/terminal/session-drawer.test.tsx
+  h_4b47e9e4a8b456 57,63-66,70,95,111
+webview/src/app/client-context-fixture.ts
+  h_4b47e9e4a8b456 66
+webview/src/app/composer/menus/command-panel-controls.test.ts
+  h_4b47e9e4a8b456 131
+webview/src/app/sheets/settings/capability-preset-interaction-fixture.ts
+  h_4b47e9e4a8b456 56
+webview/src/app/sheets/settings/setting-rows.tsx
+  h_4b47e9e4a8b456 15,374-378,451
+webview/src/app/sheets/settings/settings-sheet.test.ts
+  h_4b47e9e4a8b456 77
+webview/src/client/session-settings.ts
+  h_4b47e9e4a8b456 1,86,220
+webview/src/client/settings-actions.test.ts
+  h_4b47e9e4a8b456 71,276-284
+webview/src/client/settings-actions.ts
+  h_4b47e9e4a8b456 43,69,115,199,334-335,479
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "6f64bbd7f46ee276b43108ffef40d391e35cd45d",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
