@@ -1,5 +1,11 @@
-import { bg as stBg, fg as stFg, type TextChunk } from "@opentui/core"
+import { bg as stBg, fg as stFg, type MouseEvent, type TextChunk } from "@opentui/core"
+import { useRenderer } from "@opentui/solid"
+import { batch, createSignal } from "solid-js"
+import { blendToward } from "@tui/context/theme/color-contrast.js"
 import type { TuiTheme } from "@tui/context/theme/tui-theme.js"
+import { hitsDrawnContent } from "@tui/terminal/content-hit.js"
+import { hasSelectedCells } from "@tui/terminal/selection.js"
+import { useUnifiedToggle } from "./use-body-toggle.js"
 import type { FrontendToolEntry } from "../../../protocol/runtime/app-service-types.js"
 import { PROCESSOR_WAIT_NOTE, toolActivity, toolProcess, waitsForProcessor, type ProcessStatus } from "../../../protocol/client/chat/transcript/transcript-model.js"
 
@@ -8,9 +14,14 @@ import { PROCESSOR_WAIT_NOTE, toolActivity, toolProcess, waitsForProcessor, type
  * The padding is non-breaking (U+00A0) so the word-wrapper in tool-row-wrap
  * treats the whole label as one atomic word: it must wrap to the next line as
  * a unit, never split mid-button (which also broke the lastIndexOf hit test). */
-const STOP_TEXT = "\u00a0stop\u00a0"
-const DETACH_TEXT = "\u00a0detach\u00a0"
-const CANCEL_TEXT = "\u00a0cancel\u00a0"
+const STOP_TEXT = "\u00a0Stop\u00a0"
+const DETACH_TEXT = "\u00a0Detach\u00a0"
+const CANCEL_TEXT = "\u00a0Cancel\u00a0"
+const primaryLabels = {
+  interrupt: "\u00a0Interrupt\u00a0",
+  restart: "\u00a0Restart\u00a0",
+  resume: "\u00a0Resume\u00a0",
+} as const
 
 /** Process actions available to every transcript row for one selected session. */
 export interface RowProcessControls {
@@ -27,8 +38,13 @@ export interface RowProcessControls {
 }
 
 export interface RowProcessControl {
-  label: typeof STOP_TEXT | typeof DETACH_TEXT | typeof CANCEL_TEXT
+  label: typeof STOP_TEXT | typeof DETACH_TEXT | typeof CANCEL_TEXT | (typeof primaryLabels)[keyof typeof primaryLabels]
   dispatch: () => void
+}
+
+/** Pair a card's admitted action with the padded label used for display and hit testing. */
+export function primaryProcessControl(kind: keyof typeof primaryLabels, dispatch: () => void): RowProcessControl {
+  return { label: primaryLabels[kind], dispatch }
 }
 
 export function rowProcessControl(
@@ -57,8 +73,53 @@ export function childProcessControl(
   return { label: CANCEL_TEXT, dispatch: () => onStopChild(toolUseId, name) }
 }
 
-export function processControlChunks(theme: TuiTheme, label: RowProcessControl["label"]): TextChunk[] {
-  return [stFg(theme.warning)("  "), stBg(theme.warning)(stFg(theme.background)(label))]
+/** Only the button under the pointer takes the full accent. */
+export function processControlChunks(theme: TuiTheme, label: RowProcessControl["label"], hovered = false): TextChunk[] {
+  const warning = label === STOP_TEXT || label === CANCEL_TEXT || label === DETACH_TEXT
+  const accent = warning ? theme.warning : theme.primary
+  const background = hovered ? accent : warning ? blendToward(theme.background, theme.text, 0.14) : blendToward(theme.background, theme.primary, 0.22)
+  const foreground = hovered ? theme.background : warning ? theme.text : theme.primaryBright
+  return [stFg(theme.text)("  "), stBg(background)(stFg(foreground)(label))]
+}
+
+/** A control owns just its padded cells. The rest of the row retains its usual toggle and selection behavior. */
+export function useProcessToggle(
+  clickable: () => boolean,
+  toggle: () => void,
+  bodyVisible: () => boolean,
+  controlAt: (event: MouseEvent) => RowProcessControl | undefined,
+  hits: (event: MouseEvent) => boolean = hitsDrawnContent,
+) {
+  const renderer = useRenderer()
+  const row = useUnifiedToggle(clickable, toggle, bodyVisible, (event) => hits(event) || controlAt(event) !== undefined)
+  const [label, setLabel] = createSignal<RowProcessControl["label"]>()
+  const track = (event: MouseEvent) => batch(() => {
+    setLabel(controlAt(event)?.label)
+    row.handlers.onMouseMove(event)
+  })
+  return {
+    body: row.body,
+    hovered: () => label() === undefined && row.hovered(),
+    background: () => label() === undefined ? row.background() : undefined,
+    controlHovered: (value: RowProcessControl["label"]) => label() === value,
+    handlers: {
+      ...row.handlers,
+      onMouseOver: track,
+      onMouseMove: track,
+      onMouseOut: (event: MouseEvent) => batch(() => {
+        setLabel(undefined)
+        row.handlers.onMouseOut(event)
+      }),
+      onMouseUp: (event: MouseEvent) => {
+        const control = controlAt(event)
+        if (control === undefined) row.handlers.onMouseUp(event)
+        else if (!hasSelectedCells(renderer.getSelection())) {
+          event.stopPropagation()
+          control.dispatch()
+        }
+      },
+    },
+  }
 }
 
 /** The Detach label with every letter as its padding, so the blank cells wrap as the label does. */

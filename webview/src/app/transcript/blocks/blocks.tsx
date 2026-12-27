@@ -3,6 +3,7 @@ import { Key } from "@solid-primitives/keyed"
 
 import { useClientExtensions } from "../../client-extensions.js"
 import { ClientContext } from "../../client-context.js"
+import { markdownPreview } from "../../../../../src/protocol/client/chat/markdown-preview.js"
 import { toolActivity, toolProcess, type ProcessStatus } from "../../../../../src/protocol/client/chat/transcript/transcript-model.js"
 import { reviewNoticeEntry, watchDeliveryWindow, watchRowView } from "../../../../../src/protocol/transcript/notice-rows.js"
 import { isRefusedLaunchEntry } from "../../../../../src/protocol/transcript/refused-launch.js"
@@ -243,20 +244,9 @@ export function TurnFoldBlock(props: { readonly fold: TurnFold; readonly onToggl
   )
 }
 
-/** Reasoning is collapsed by default. It is evidence for a reader who wants it,
- *  not the answer, and expanded by default it buries the answer. */
-/** The opening of a thought, as one line.
- *
- *  Reasoning is written in paragraphs and often starts with a heading or a
- *  restatement of the task, so the first non-empty line carries most of the
- *  signal. Markdown punctuation is stripped because this renders as plain text
- *  in a single row. */
+/** Limit the plain preview without changing the source that opens below it. */
 function summarise(content: string): string {
-  const line = content
-    .split("\n")
-    .map((entry) => entry.replace(/^[#>*\-\s]+/, "").trim())
-    .find((entry) => entry.length > 0)
-  if (line === undefined) return ""
+  const line = markdownPreview(content)
   return line.length > 120 ? `${line.slice(0, 119)}…` : line
 }
 
@@ -598,7 +588,8 @@ export function createToolPresentation(props: ToolProps) {
       )
       const readHeading = () => failedRead() ? props.entry.presentation.detail : mergeableRead(props.entry) ? readRowLabel(props.entry) : undefined
       return <Show when={open() && (reads() || hasBody())}>
-        <div ref={hydration.observe} class="tool-body" classList={{ "write-syntax": writeSyntax().class !== undefined }} style={writeSyntax().style}>
+        <div ref={hydration.observe} class="tool-body" classList={{ "write-syntax": writeSyntax().class !== undefined }} style={writeSyntax().style}
+          data-command-body={((command() !== undefined || props.entry.name === "bash") && fileChangeBody().kind === "unavailable") || undefined}>
           <Show when={!failedRead() || reads()}>
             <Show when={readPath()} fallback={<Show when={readHeading()}>{label => <span class="tool-file-path">{label()}</span>}</Show>}>
               {(path) => <button class="tool-file-path" title="Open this file in the editor" onClick={() => props.onOpenFile(path(), props.entry.executionCwd)}>{readHeading() ?? props.entry.presentation.detail}</button>}

@@ -16,17 +16,15 @@ import { useNavigateUri } from "@tui/context/navigation.js"
 import { useTheme } from "@tui/context/theme"
 import type { TuiTheme } from "@tui/context/theme/tui-theme.js"
 import { bindSelectableStyledTextContent, bindStyledTextContent } from "@tui/context/find/reactive-text.js"
-import { hitsDrawnContent, hitsLabel } from "@tui/terminal/content-hit.js"
-import { hasSelectedCells } from "@tui/terminal/selection.js"
+import { hitsLabel } from "@tui/terminal/content-hit.js"
 import { stStrike } from "@tui/terminal/text-attributes.js"
-import { useBodyToggle, useUnifiedToggle } from "@tui/transcript/output-blocks/use-body-toggle.js"
+import { useBodyToggle } from "@tui/transcript/output-blocks/use-body-toggle.js"
 import { useBlockDisclosure } from "@tui/context/transcript/block-disclosure.js"
 import { WatchFindContext, WatchVisibilityContext } from "@tui/context/transcript/transcript-viewport.js"
 import { useLandingBackground } from "@tui/context/transcript/landing-highlight.js"
-import { useRenderer } from "@opentui/solid"
 import { batch, createEffect, createMemo, Show, useContext } from "solid-js"
 import { chunkDisplayWidth, truncateChunks, wrapToolRowChunks } from "./tool-row-wrap.js"
-import { processControlChunks, processorWaitChunks, reservedControlChunks, reservesProcessControl, rowProcessControl, rowWaitsForProcessor, type RowProcessControl, type RowProcessControls } from "../stop-affordance.js"
+import { useProcessToggle, processControlChunks, processorWaitChunks, reservedControlChunks, reservesProcessControl, rowProcessControl, rowWaitsForProcessor, type RowProcessControl, type RowProcessControls } from "../stop-affordance.js"
 import { LIVE_EXECUTION_OUTPUT_TAIL_LIMIT, tailExecutionOutputLines, type ToolRenderEntry } from "../tool-entry-helpers.js"
 import { syntaxBodyStyledText } from "@tui/components/syntax-code.js"
 import { disclosedCommand, fileChangeDetail, fileChangeHeading, isShellMutationRunning, rowPresentation, rowWritePolicy, selectFileChangeBody } from "../../../../protocol/client/chat/transcript/file-change-body.js"
@@ -85,7 +83,6 @@ export function ToolRow(props: ToolRowProps) {
   const themeCtx = useTheme()
   const { theme } = themeCtx
   const navigateUri = useNavigateUri()
-  const renderer = useRenderer()
   const isInterrupted = () => props.line ? !props.line.shared.reads && (props.line.shared.status === "interrupted" || (props.interrupted === true && props.line.shared.status === "active"))
     : props.tool.status === "interrupted" || (props.interrupted === true && props.tool.status !== "completed" && props.tool.status !== "error" && props.tool.status !== "blocked")
 
@@ -200,7 +197,7 @@ export function ToolRow(props: ToolRowProps) {
   const isClickable = () => props.line !== undefined || !props.readSection && (hasExpandableOutput() || navigableLinkUri() != null)
   // Nested rows light their connector. A standalone Watch has no connector
   // and uses the same background as the other top-level entries.
-  const toggle = useUnifiedToggle(isClickable, handleHeaderClick, () => hasExpandableOutput() && outputExpanded(), (event) => controlAt(event) !== undefined || hitsDrawnContent(event))
+  const toggle = useProcessToggle(isClickable, handleHeaderClick, () => hasExpandableOutput() && outputExpanded(), controlAt)
   // Bold alone rarely thickens box-drawing characters.
   const railChunk = (text: string, running = false) => {
     const hovered = toggle.hovered()
@@ -295,7 +292,7 @@ export function ToolRow(props: ToolRowProps) {
     const process = controlled()
     if (!isInterrupted() && process && rowWaitsForProcessor(props.rowControls, process)) suffix.push(...processorWaitChunks(theme))
     const control = activeProcessControl()
-    if (control !== undefined) suffix.push(...processControlChunks(theme, control.label))
+    if (control !== undefined) suffix.push(...processControlChunks(theme, control.label, toggle.controlHovered(control.label)))
     else if (!isInterrupted() && (props.line && !props.line.open && props.awaitsCall ? reservesProcessControl(props.rowControls, props.tool, true) : reservesProcessControl(props.rowControls, process))) suffix.push(...reservedControlChunks(theme))
     if (avail === 0) return []
     const count = lineCountChunks(avail - chunkDisplayWidth(prefixChunks()) - chunkDisplayWidth(suffix))
@@ -410,16 +407,6 @@ export function ToolRow(props: ToolRowProps) {
     return control !== undefined && hitsLabel(event, rowText, rowChunks().map((chunk) => chunk.text).join(""), control.label) ? control : undefined
   }
 
-  function handleMouseUp(event: MouseEvent): void {
-    const control = controlAt(event)
-    if (control === undefined) {
-      toggle.handlers.onMouseUp(event)
-      return
-    }
-    if (hasSelectedCells(renderer.getSelection())) return
-    event.stopPropagation()
-    control.dispatch()
-  }
   /** Names the heading a landing brings into view. The heading of a shared line
    *  has none, because its call has a row of its own below it. */
   const headingId = () => props.line ? undefined : `call-row:${props.tool.id}`
@@ -429,7 +416,6 @@ export function ToolRow(props: ToolRowProps) {
       ref={visibleFetch.observe}
       backgroundColor={landingBackground() ?? (props.connector ? undefined : toggle.background())}
       {...toggle.handlers}
-      onMouseUp={handleMouseUp}
     >
       <Show
         when={hasInlineInvocationBody()}

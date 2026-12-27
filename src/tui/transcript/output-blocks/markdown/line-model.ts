@@ -126,6 +126,8 @@ export function foldTokensToSegments(tokens: Token[], styles: MarkdownStyles, ha
 
   const flushText = () => {
     if (pending.length === 0) return
+    // Marked absorbs the separator before prose into the table token.
+    if (out.at(-1)?.kind === "table") out.push({ kind: "blank" })
     const lines = splitLines(pending)
     for (let start = 0, end = 0; start < lines.length; start = end) {
       end = start + TEXT_SEGMENT_LINES

@@ -243,11 +243,11 @@ describe("SessionPreviewPane", () => {
     </ThemeProvider></TickPoolProvider>, { width: 90, height: 12 })
     try {
       await rendered.renderOnce()
-      expect(rendered.captureCharFrame()).toContain("interrupt")
+      expect(rendered.captureCharFrame()).toContain("Interrupt")
       setBlocks([{ ...card, status: "interrupted", copied: true }])
       await rendered.renderOnce()
       expect(rendered.captureCharFrame()).toContain("Explorer")
-      expect(rendered.captureCharFrame()).not.toContain("interrupt")
+      expect(rendered.captureCharFrame()).not.toContain("\u00a0Interrupt\u00a0")
     } finally {
       rendered.renderer.destroy()
     }

@@ -300,7 +300,7 @@ describe("AgentGroupBlock read runs", () => {
     const row = workflowDetail({ workflowId: "workflow-session", admittedActions: ["workflow.resume", "workflow.stop", "workflow.delete"] })
     const processControls: RowProcessControls = { status: () => undefined, onDetach: () => {}, onStop: () => {}, onStopChild: () => {} }
     const frame = await renderToolGroup(workflowCard("paused", cardOf(FANOUT.reviews, false, "interrupted")), { width: 100, navigateUri: () => {}, cards: { row: () => row }, processControls })
-    expect(frame).toMatch(/Interrupted · 9m 31s\s+↗ Open\s+resume\s+cancel/)
+    expect(frame).toMatch(/Interrupted · 9m 31s\s+↗ Open\s+Resume\s+Cancel/)
     expect(frame).not.toContain("tokens")
   })
 
@@ -309,13 +309,13 @@ describe("AgentGroupBlock read runs", () => {
     const row = workflowDetail({ workflowId: "workflow-session", admittedActions: ["workflow.resume", "workflow.stop", "workflow.delete"] })
     const processControls: RowProcessControls = { status: () => undefined, onDetach: () => {}, onStop: () => {}, onStopChild: () => {} }
     const source = workflowCard(status, cardOf(FANOUT.reviews, status === "error", "interrupted"))
-    if (status === "error") expect(await renderToolGroup(source, { width: 100, cards: { row: () => row }, processControls })).toMatch(/resume\s+cancel/)
+    if (status === "error") expect(await renderToolGroup(source, { width: 100, cards: { row: () => row }, processControls })).toMatch(/Resume\s+Cancel/)
     const refuse = (): never => { throw new Error("The copy read its run") }
     const drawn = (block: AgentGroupBlockType) => renderToolGroup(block, { width: 100, navigateUri: () => {}, cards: { row: refuse, view: refuse, live: refuse, hold: refuse, follow: refuse }, processControls })
     const copy = await drawn({ ...source, copied: true })
     expect(copy).toContain("10/24 done")
     expect(copy).toContain("↗ Open")
-    expect(copy).not.toMatch(/resume|cancel/)
+    expect(copy).not.toMatch(/Resume|Cancel/)
     const { linkUri: _linkUri, ...gone } = { ...source, copied: true as const }
     expect((await drawn(gone)).replace(/ +$/gm, "")).toEqual(copy.replace("  ↗ Open", "").replace(/ +$/gm, ""))
   })
@@ -323,7 +323,7 @@ describe("AgentGroupBlock read runs", () => {
   it("says that an interrupt holds the agents still to start beside the header's Interrupt and Resume, on one whole line at 80 columns", async () => {
     const row = workflowDetail({ workflowId: "workflow-session", admittedActions: ["workflow.interrupt", "workflow.resume", "workflow.delete"], startsHeld: true })
     const held = await renderToolGroup(workflowCard("active", cardOf(FANOUT.reviews, false)), { width: 80, cards: { row: () => row } })
-    expect(held).toMatch(/interrupt\s+resume/)
+    expect(held).toMatch(/Interrupt\s+Resume/)
     expect(held.match(/│ An interrupt holds the agents still to start\. Resume starts them\. +│/g)).toHaveLength(1)
     const failing = await renderToolGroup(workflowCard("active", cardOf(FANOUT.reviewsFailing, false)), { width: 100, cards: { row: () => row } })
     expect(failing).toContain("│ An interrupt holds the agents still to start. Resume starts them and runs failed agents again. │")
@@ -355,7 +355,7 @@ describe("AgentGroupBlock read runs", () => {
   it("states in place of the plan why saved progress that cannot run waits, beside the header's Restart", async () => {
     const row = workflowDetail({ workflowId: "workflow-session", admittedActions: ["workflow.restart", "workflow.stop", "workflow.delete"], readability: "unavailable" })
     const frame = await renderToolGroup(workflowCard("active", undefined), { width: 100, cards: { row: () => row } })
-    expect(frame).toMatch(/restart/)
+    expect(frame).toMatch(/Restart/)
     expect(frame).toMatch(/This workflow's saved progress cannot run\. Restart runs it again from\s+its recorded request\./)
   })
 

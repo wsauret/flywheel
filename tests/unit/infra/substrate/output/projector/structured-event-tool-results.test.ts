@@ -348,8 +348,12 @@ describe("resolveTrackedToolResult", () => {
     const content = textContent("No such file. Try again.");
     resolveTrackedToolResult(builder, tracked, "call", "error", content);
     resolveTrackedToolResult(builder, tracked, "call", "error", content, { displayContent });
-    expect(toolBlock(builder)).toMatchObject({ status: "error", errorMessage: "No such file" });
-    expect(toolBlock(builder).content).toBe(expected);
+    const tool = toolBlock(builder);
+    expect(tool).toMatchObject({ status: "error", errorMessage: "No such file", presentation: { name: "Read", detail: "app.ts" } });
+    expect(tool.content).toBe(expected);
+    const patch = outputPatch(tool);
+    expect(decodeRuntimeUiPatch(patch)).toEqual(patch);
+    expect(Object.hasOwn(tool, "content")).toBe(expected !== undefined);
   });
 
   it("sanitizes ANSI escapes out of preserved result content once before it reaches the display block", () => {

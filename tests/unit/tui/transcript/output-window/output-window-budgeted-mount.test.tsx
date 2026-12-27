@@ -384,7 +384,7 @@ describe("OutputWindow budgeted mounting", () => {
       expect(heights.length).toBeGreaterThan(0)
       expect(heights.every(rows => rows === heights[0])).toBe(true)
       expect(index.blockIndexToRowOffset(2) - index.blockIndexToRowOffset(1)).toBe(heights[0]!)
-      expect(result.captureCharFrame()).toContain("... more content (click to expand)")
+      expect(result.captureCharFrame()).toContain("Show all")
     } finally { reports.mockRestore(); dispose() }
   })
 

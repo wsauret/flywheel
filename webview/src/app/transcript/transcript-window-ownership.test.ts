@@ -373,7 +373,7 @@ describe("a window that opened inside a turn", () => {
 })
 
 describe("an opened tool stretch", () => {
-  const thought: FrontendOutputBlock = { kind: "thinking", id: "thought", content: "Keep this thought", status: "completed", timestamp: 3500 }
+  const thought: FrontendOutputBlock = { kind: "thinking", id: "thought", content: "**Keep this thought**", status: "completed", timestamp: 3500 }
   const stretch = [tool("first"), tool("second"), tool("third"), thought, tool("fourth"), { kind: "text", id: "after", content: "After", timestamp: 9000 } satisfies FrontendOutputBlock]
   const groupOf = (mounted: ReturnType<typeof mountToolGroup>) => mounted.rows().find(row => row.id.startsWith("toolGroup:"))
 
@@ -391,6 +391,7 @@ describe("an opened tool stretch", () => {
       assert.ok(thinking)
       const thoughtControl = thinking.children.find(node => node.tag === "button")
       assert.ok(thoughtControl)
+      assert.match(thoughtControl.textContent, /Keep this thought$/)
       const toggleThought = thoughtControl.properties.onClick
       assert.equal(typeof toggleThought, "function")
       if (typeof toggleThought !== "function") throw new TypeError("Missing Thought control")

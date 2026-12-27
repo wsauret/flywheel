@@ -230,13 +230,13 @@ describe("a line of repeated calls", () => {
     const result = await renderToolRun(run, { held: () => new Set(["query-1"]), onDetach: id => detached.push(id) })
     try {
       const line = trimmed(await paint(result))[1]
-      expect(line).toMatch(/^┗ Bash Query the session's facts ×2 ▸\s+detach$/)
-      const control = result.captureCharFrame().split("\n")[1]!.indexOf("detach")
+      expect(line).toMatch(/^┗ Bash Query the session's facts ×2 ▸\s+Detach$/)
+      const control = result.captureCharFrame().split("\n")[1]!.indexOf("Detach")
       await result.mockMouse.click(control, 1)
       expect(detached).toEqual(["query-1"])
       const open = trimmed(await clickAway(result, 1))
       expect(open[1]).toBe("┗ Bash Query the session's facts ×2 ▾")
-      expect(open.at(-1)).toMatch(/detach$/)
+      expect(open.at(-1)).toMatch(/Detach$/)
       publish(toolRunOf([query(0), query(1, { status: "interrupted" })]))
       await clickAway(result, 1)
       expect(trimmed(await paint(result))[1]).toBe("└ Bash Query the session's facts ×2 Interrupted ▸")
@@ -252,23 +252,23 @@ describe("a line of repeated calls", () => {
     const result = await renderToolRun(run, { held, width: 44, height: 6 })
     /** The rows of the group with the cells of the control blank, and the height of the call's row. */
     const rows = async () => {
-      const text = (await paint(result)).replaceAll("\u00a0", " ").split("\n").slice(1).map(row => row.replace("detach", "").trimEnd())
+      const text = (await paint(result)).replaceAll("\u00a0", " ").split("\n").slice(1).map(row => row.replace("Detach", "").trimEnd())
       return { text, height: textNodes(result.renderer.root).find(node => node.plainText.includes("Step run"))?.height }
     }
     try {
       const single = await rows()
       expect(single.text[0]).toBe("  ┗ Bash Step run of the nightly build ▸")
       hold(new Set(["script#1"]))
-      expect(await paint(result)).toContain("detach")
+      expect(await paint(result)).toContain("Detach")
       expect(await rows()).toEqual(single)
 
       publish(toolRunOf([script, step(1, "completed"), step(2, "pending")]))
       hold(new Set(["script#2"]))
-      expect(await paint(result)).toContain("detach")
+      expect(await paint(result)).toContain("Detach")
       const line = await rows()
       expect(line.text[0]).toMatch(/^ {2}┗ Bash Step run of the .*… ×2 ▸$/)
       hold(new Set<string>())
-      expect(await paint(result)).not.toContain("detach")
+      expect(await paint(result)).not.toContain("Detach")
       expect(await rows()).toEqual(line)
 
       // Between two calls no call runs, so the rail is light. The script has not ended, so the text stays cut and

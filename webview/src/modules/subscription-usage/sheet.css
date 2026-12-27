@@ -19,7 +19,7 @@
 .usage-status { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--fw-fg-muted); font-size: var(--fw-text-xs); white-space: nowrap; }
 .usage-status.warn { color: var(--fw-warning); }
 .usage-account { border-radius: var(--fw-radius-sm); }
-.usage-account.open { background: var(--fw-list-hover); box-shadow: inset 2px 0 0 var(--fw-accent); }
+.usage-account.open { background: var(--fw-bg-raised-strong); }
 /* The reading is the row's point, so it is never cut: the name and its
    subtitle wrap around it instead. */
 .usage-account > .sheet-row .sheet-row-value { flex: 0 0 auto; max-width: none; color: var(--fw-fg); }

@@ -8,8 +8,6 @@
   color: var(--fw-fg-muted);
   font-size: var(--fw-text-xs);
   font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
 }
 
 .session-list-empty {

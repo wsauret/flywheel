@@ -13,14 +13,14 @@ describe("key hint row state", () => {
     expect(shouldShowGlobalHints({ hasPendingQuestion: false })).toBe(true)
   })
 
-  it("uses wide separators around hints marked with border separator style", () => {
+  it("joins every pair of prompt shortcuts with two border cells", () => {
     const hints = [
       { key: "esc", label: "cancel" },
-      { key: "tab", label: "switch", separatorStyle: "border" },
+      { key: "tab", label: "switch" },
       { key: "ctrl+s", label: "sessions" },
       { key: "?", label: "help" },
     ] as const
 
-    expect(keyHintPlainText(hints)).toBe("esc cancel ── tab switch ── ctrl+s sessions · ? help")
+    expect(keyHintPlainText(hints)).toBe("esc cancel ── tab switch ── ctrl+s sessions ── ? help")
   })
 })

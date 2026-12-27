@@ -259,7 +259,8 @@ export function resolveUnresolvedChildren(children: ToolEntry[]): ToolEntry[] {
   ));
 }
 
-function applyToolPatch(tool: ToolEntry, patch: Partial<ToolEntry>): ToolEntry {
+/** Return a new row, removing fields that the patch explicitly clears with undefined. */
+export function applyToolPatch(tool: ToolEntry, patch: Partial<ToolEntry>): ToolEntry {
   const updated = { ...tool };
   for (const [key, value] of Object.entries(patch)) {
     if (value === undefined) Reflect.deleteProperty(updated, key);

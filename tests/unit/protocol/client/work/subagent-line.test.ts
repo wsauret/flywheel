@@ -5,7 +5,7 @@ import { childCardStatus, subagentCardControls } from "../../../../../src/protoc
 
 const base: Omit<AgentGroupBlock, "status"> = {
   kind: "agentGroup", containerKind: "subagent", id: "child", toolUseId: "dispatch",
-  label: "Explorer", description: "Trace the issue", model: "model high",
+  label: "Explorer", description: "Trace `the` *issue*", model: "model high",
   children: [], totalToolCount: 3, totalTokens: 900, timestamp: 1, duration: 2000,
 }
 
@@ -19,8 +19,15 @@ describe("subagent agent line", () => {
     ["stopped", "skipped", "–", "muted", { kind: "reason", text: "Canceled" }],
     ["cancelled", "skipped", "–", "muted", { kind: "reason", text: "Canceled by the parent" }],
   ] as const)("maps %s with its elapsed time", (status, state, glyph, tone, detail) => {
-    const line = subagentLine({ ...base, status, activity: { name: "Read", detail: "a.ts" }, summary: "Fixed the issue" }, { activity: "thinking", waitingOn: undefined }, 8000)
+    const line = subagentLine({ ...base, status, activity: { name: "Read", detail: "a.ts" }, summary: "**Fixed** [the](https://example.org) `issue`" }, { activity: "thinking", waitingOn: undefined }, 8000)
     expect(line).toEqual({ state, glyph, tone, time: "2s", ...(detail === undefined ? {} : { detail }) })
+  })
+
+  it.each([
+    ["Checked __init__ in src/**/*.ts and src/**/*.js", "Checked __init__ in src/**/*.ts and src/**/*.js"],
+    ["\n---\n\n```ts\nconst n = a * b * c\n```", "const n = a * b * c"],
+  ])("keeps code literal in a one-line result: %s", (summary, text) => {
+    expect(subagentLine({ ...base, status: "completed", summary }, undefined, 8000).detail?.text).toBe(text)
   })
 
   it.each([

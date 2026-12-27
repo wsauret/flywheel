@@ -100,28 +100,13 @@
   background: var(--fw-hover-bg);
   color: var(--fw-hover-fg);
   border: 1px solid var(--fw-hover-border);
-  border-left-width: 2px;
   border-radius: var(--fw-radius);
   box-shadow: var(--fw-shadow-popover);
   font-size: var(--fw-text-sm);
   pointer-events: auto;
   animation: dialog-rise var(--fw-motion) var(--fw-ease);
 }
-.toast-info { border-left-color: var(--fw-info); }
-.toast-warning { border-left-color: var(--fw-warning); }
-
-.toast-mark {
-  flex: 0 0 auto;
-  width: 16px;
-  height: 16px;
-  display: grid;
-  place-items: center;
-  border-radius: var(--fw-radius-pill);
-  background: var(--fw-bg-raised-strong);
-  font-size: var(--fw-text-2xs);
-  font-weight: 700;
-  line-height: 1;
-}
+.toast-mark { flex: 0 0 auto; }
 .toast-warning .toast-mark { color: var(--fw-warning); }
 .toast-info .toast-mark { color: var(--fw-info); }
 /* A report such as /doctor states one fact per line and indents the facts under their section. */

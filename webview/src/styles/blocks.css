@@ -240,8 +240,6 @@
   gap: var(--fw-s3);
   color: var(--fw-fg-muted);
   font-size: var(--fw-text-xs);
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
   font-weight: 600;
 }
 .divider::before, .divider::after { content: ""; flex: 1; height: 1px; background: var(--fw-hairline); }
@@ -322,6 +320,21 @@
    sent message, and each result. A long line, such as the note that ends a listing, is never cut at the row's edge.
    Only Markdown code blocks and file rows scroll sideways (PI-INTERACTION-255). */
 .tool-body > pre.code { white-space: pre-wrap; overflow-wrap: anywhere; }
+/* Join the two selectable blocks only when the command has output. */
+.tool-command:has(+ pre.code) {
+  margin-bottom: 0;
+  border-bottom: 0;
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
+}
+.tool-command + pre.code {
+  margin-top: 0;
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+}
+@container pane (max-width: 40rem) {
+  [data-command-body] > pre.code { padding: var(--fw-s2); }
+}
 .exit-code { font-size: var(--fw-text-xs); margin-left: auto; flex: 0 0 auto; }
 /* Tight children reserve their metadata slot so reveal never shifts a detail. */
 .tool.compact .disclosure { align-items: flex-start; }
@@ -331,10 +344,10 @@
 .group-body > .tool:is(.line-continuation, .line-call)::before { height: 100%; }
 .group-body > .tool:is(.line-continuation, .line-call):not(:has(> .line-head))::after { content: none; }
 /* The calls of an open line sit one step inside its heading, and the rail passes them. */
-.tool.line-call > :not(.line-head) { margin-left: var(--fw-gutter); }
+.tool.line-call > :not(.line-head, [data-command-body]) { margin-left: var(--fw-gutter); }
 /* A call outside a line leaves that step free at its right, so its text keeps its width when a line forms around it: a
    row that wrapped anew above the reader would move the row that the reader is on (PI-INTERACTION-098). */
-.tool-group > .group-body > .tool:not(.line-call) > :not(.tool-head),
+.tool-group > .group-body > .tool:not(.line-call) > :not(.tool-head, [data-command-body]),
 .tool-group > .group-body > .tool:not(.line-call) > .tool-head:not(.line-head) .tool-detail { margin-right: var(--fw-gutter); }
 .line-continuation:not(.open) > .tool-head { display: none; }
 .line-continuation > .tool-head > .inline-time { position: absolute; right: 0; top: var(--fw-s1); background: var(--fw-bg); pointer-events: none; }
@@ -377,6 +390,10 @@
 }
 
 .tool-body { padding: var(--fw-s1) 0 var(--fw-s1) var(--fw-gutter); }
+/* A command uses the reading column, including the space under the group rail. */
+[data-command-body] { margin-left: calc(-1 * var(--group-indent, 0px)); padding-left: 0; }
+.tool:has(> [data-command-body])::after,
+.tool.line-call:has(> [data-command-body])::before { content: none; }
 .file-diff { display: flex; flex-direction: column; gap: var(--fw-s2); min-width: 0; }
 .diff-file { min-width: 0; overflow-x: auto; }
 .diff-file-header { display: flex; align-items: center; gap: var(--fw-s1); min-width: max-content; }
@@ -418,7 +435,11 @@
 }
 .tool-file-link:hover { color: var(--fw-fg); text-decoration: underline; }
 .diff-file-action, .diff-file-move { color: var(--fw-fg-muted); font-size: var(--fw-text-xs); }
-.diff-file-action { text-transform: uppercase; }
+.diff-file-header .diff-file-path { color: var(--fw-fg); padding-inline: 0; opacity: 1; }
+.diff-line.diff-single { grid-template-columns: var(--fw-diff-line-number-width) var(--fw-diff-marker-width) max-content; }
+.diff-line.diff-unnumbered:not(.diff-source) { grid-template-columns: var(--fw-diff-marker-width) max-content; }
+.diff-toggle { padding: 2px var(--fw-s2); background: transparent; color: var(--fw-link); border-color: var(--fw-hairline); font-size: var(--fw-text-xs); }
+.diff-toggle:hover { background: var(--fw-bg-raised); }
 .diff-line { display: grid; grid-template-columns: var(--fw-diff-line-number-width) var(--fw-diff-line-number-width) var(--fw-diff-marker-width) max-content; }
 .diff-line-number { color: var(--fw-fg-muted); text-align: right; user-select: none; }
 .diff-marker { color: var(--fw-fg-muted); text-align: center; user-select: none; }
@@ -552,7 +573,7 @@
 .question-record-images > .question-image-frame { align-self: stretch; }
 .question-record .tool-detail-error { color: var(--fw-error); }
 
-.group-body { padding-left: var(--fw-gutter); }
+.group-body { --group-indent: var(--fw-gutter); padding-left: var(--group-indent); }
 .group-loading { padding: 3px var(--fw-s2); font-size: var(--fw-text-xs); color: var(--fw-fg-muted); }
 /* A workflow card with no plan names, in its place, why the run waits and
    what the person can do. */
@@ -573,7 +594,7 @@
 }
 .tool-group-summary > :first-child { overflow: hidden; text-overflow: ellipsis; }
 .tool-group-outcome { flex: none; }
-.tool-group > .group-body.single { padding-left: 0; }
+.tool-group > .group-body.single { --group-indent: 0px; }
 .disclosure:has(.marker-dot.live) :is(.tool-group-summary, .tool-detail:not(.tool-detail-error)) { color: var(--fw-fg); }
 .disclosure:has(.marker-dot.live) .tool-title { color: var(--fw-tool-name); }
 .turn-fold { align-items: flex-start; }
@@ -593,7 +614,7 @@
     .timed-block:has(> .message > .block.assistant) { padding-top: 0; }
     .block.user, .block.assistant, .block.agent-group-block, .block.question-record, .block.tool-group, .divider { margin-block: 0; }
     .row > .tool-group, .row > .timed-block:has(> .tool) { --disclosure-pad-y: 2px; }
-    .tool-group > .group-body { padding-left: var(--fw-s3); }
+    .tool-group > .group-body { --group-indent: var(--fw-s3); }
     .tool-head > .disclosure {
       min-height: var(--fw-s5);
       gap: var(--fw-s1);
@@ -601,7 +622,7 @@
     }
     .group-body > .tool.chain::after { top: calc(var(--fw-s4) + 1px); bottom: 0; }
     .group-body > .tool.chain:not(.line-continuation, .line-call)::before { height: calc(var(--fw-s2) - 1px); }
-    .group-body > .tool .tool-body { padding-inline-start: calc(var(--fw-gutter) - var(--fw-s1)); }
+    .group-body > .tool .tool-body:not([data-command-body]) { padding-inline-start: calc(var(--fw-gutter) - var(--fw-s1)); }
     .file-heading .tool-file-path { padding: 0; color: var(--fw-fg); }
     .file-heading .tool-body pre.code { margin-block: 0; padding: var(--fw-s2); }
 

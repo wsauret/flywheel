@@ -5,7 +5,7 @@ import { formatConflictMarkers, formatNotAppliedFiles } from "../../../../infra/
 import { TOOL_PREVIEW_LINE_LIMIT, type ProvisionalDiff, type ProvisionalDiffFile, type ToolPresentation } from "../../../../infra/substrate/events/output-blocks.js"
 import type { FrontendToolEntry, FrontendToolStreamingText } from "../../../runtime/app-service-types.js"
 import type { HydratedOutputBlockBody } from "../../../transcript/transcript-protocol-types.js"
-import type { MutationFilesEntry } from "../../../session/mutation-evidence-protocol-types.js"
+import { MUTATION_FILE_PREVIEW_BYTES, type MutationFilesEntry } from "../../../session/mutation-evidence-protocol-types.js"
 import { formatBytes } from "../attachments.js"
 import type { MutationFilesView, MutationPatchView } from "./mutation-evidence.js"
 import { isReviewNoticeEntry, isSkillChangeEntry } from "../../../transcript/notice-rows.js"
@@ -45,6 +45,28 @@ export interface FileDiffFile {
   readonly evidence?: MutationFileEvidence | MutationDisplayFileEvidence
   readonly evidenceStatus?: MutationPatchView["status"] | "omitted"
   readonly omissionReason?: OmissionReason
+}
+
+/** The qualifier after a changed path. A move shows its destination instead. */
+export function diffFileAnnotation(file: { readonly action?: FileDiffFile["action"]; readonly movePath?: string }): string | undefined {
+  if (file.movePath !== undefined) return undefined
+  return file.action === "add" ? "(new)" : file.action === "delete" ? "(deleted)" : undefined
+}
+
+/** Whether the preview hides retained content, from a proposal row count or a metadata page entry.
+ * The patch reader can still be idle when the preview already shows every row. */
+export function diffPreviewTruncated(source: number | Extract<MutationFilesEntry, { kind: "applied" | "display" }>): boolean {
+  if (typeof source === "number") return source > TOOL_PREVIEW_LINE_LIMIT
+  const { file, preview } = source
+  if (file.patch.kind !== "retained" || file.retainedLines === 0) return false
+  if (file.retainedLines > TOOL_PREVIEW_LINE_LIMIT || !preview) return true
+  if (parseUnifiedDiffRows(preview).length < file.retainedLines) return true
+  // The byte bound drops incomplete rows except when it cuts the very first one.
+  if (file.retainedLines !== 1 || preview.endsWith("\n")) return false
+  // A JSON escape can leave up to five unused bytes when the next character does not fit.
+  const longestEscape = 6
+  return file.patch.reference.bytes > MUTATION_FILE_PREVIEW_BYTES
+    || new TextEncoder().encode(JSON.stringify(preview)).length + longestEscape > MUTATION_FILE_PREVIEW_BYTES
 }
 
 export type OmissionReason = Extract<MutationFileEvidence["patch"], { readonly kind: "omitted" }>["reason"]

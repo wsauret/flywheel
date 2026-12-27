@@ -224,14 +224,14 @@ describe("AuthModal provider settings", () => {
       await result.renderOnce()
       const frame = result.captureCharFrame()
       expect(frame).toContain("Authentication › Anthropic API Key")
-      expect(frame).toContain("ACCOUNT")
+      expect(frame).toContain("Account")
       expect(frame).toContain("Status   Active")
       expect(frame).toContain("API key  ••••wxyz")
       expect(frame).not.toContain("Catalog")
       expect(frame).toContain("Available models enter")
       expect(frame).toContain("r reconnect · d disconnect · ← back")
       expect(frame).not.toContain("enter/m models")
-      expect(frame).not.toContain("PAID USE")
+      expect(frame).not.toContain("Paid use")
       expect(frame).not.toContain("Include and prefer free routes")
     } finally {
       result.renderer.destroy()
@@ -265,7 +265,7 @@ describe("AuthModal provider settings", () => {
     try {
       await result.renderOnce()
       const frame = result.captureCharFrame()
-      expect(frame).toContain("ROUTING")
+      expect(frame).toContain("Routing")
       expect(frame).toContain("[x] Include and prefer free routes")
       expect(frame).toContain("f free routes · r reconnect")
     } finally {

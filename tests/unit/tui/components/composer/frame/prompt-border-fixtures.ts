@@ -14,7 +14,7 @@ import type { ComposerBorderUpdate } from "../../../../../../src/tui/components/
 export const primary: KeyHintSpec[] = [{ key: "esc", label: "cancel" }]
 const sessionsHint: KeyHintSpec = { key: "ctrl+s", label: "sessions" }
 const newHint: KeyHintSpec = { key: "ctrl+n", label: "new" }
-const closeHint: KeyHintSpec = { key: "ctrl+w", label: "close tab", shortLabel: "close" }
+const closeHint: KeyHintSpec = { key: "ctrl+w", label: "close tab" }
 const switchHint: KeyHintSpec = { key: "tab", label: "switch" }
 export const resolvedTheme = resolveTheme(flywheelTheme, "dark")
 

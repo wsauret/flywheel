@@ -118,7 +118,7 @@ describe("injected message", () => {
   it("folds on a blank cell of its shown body, while the blank space after its header does nothing", async () => {
     const { BlockDisclosureProvider, createBlockDisclosureChannel } = await import("../../../../../../src/tui/context/transcript/block-disclosure.js")
     const result = await testRender(() => <BlockDisclosureProvider value={createBlockDisclosureChannel()}><ThemeProvider mode="dark">
-      <UserMessageBlock block={{ kind: "userMessage", id: "note", content: "first\n\nsecond", timestamp: 1, pending: false, injected: true }} />
+      <UserMessageBlock block={{ kind: "userMessage", id: "note", content: "## **first** `src/**/*.ts`\n\nsecond", timestamp: 1, pending: false, injected: true }} />
     </ThemeProvider></BlockDisclosureProvider>, { width: 80, height: 10 })
     try {
       await result.renderOnce()
@@ -130,7 +130,7 @@ describe("injected message", () => {
       await result.mockMouse.click(60, rows.findIndex((row) => row.includes("first")) - 1)
       await result.renderOnce()
       expect(result.captureCharFrame()).not.toContain("second")
-      expect(result.captureCharFrame()).toContain("System ▸")
+      expect(result.captureCharFrame()).toContain("System ▸ first src/**/*.ts")
     } finally { result.renderer.destroy() }
   })
 })

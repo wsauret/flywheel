@@ -35,7 +35,7 @@ describe("tool entry execution output", () => {
     try {
       await result.renderOnce()
       expect(result.captureCharFrame().replaceAll("\u00a0", " ")).toContain("Status unknown")
-      expect(result.captureCharFrame()).not.toMatch(/Ended|Running|stop/)
+      expect(result.captureCharFrame()).not.toMatch(/Ended|Running|Stop/)
       setManaged(new Set([tool.id, "other"]))
       await result.renderOnce()
       expect(result.captureCharFrame()).toContain("You · Bash git status --short")
@@ -47,9 +47,9 @@ describe("tool entry execution output", () => {
       const lines = result.captureCharFrame().split("\n")
       expect(lines.join("\n")).toContain("latest")
       expect(lines.join("\n")).toContain("click to expand")
-      const row = lines.findIndex(line => line.includes("stop"))
+      const row = lines.findIndex(line => line.includes("Stop"))
       expect(row).toBeGreaterThanOrEqual(0)
-      await result.mockMouse.click(lines[row]!.indexOf("stop"), row)
+      await result.mockMouse.click(lines[row]!.indexOf("Stop"), row)
       expect(onStop).toHaveBeenCalledWith(tool.id)
       batch(() => {
         setManaged(new Set(["other"]))
@@ -60,7 +60,7 @@ describe("tool entry execution output", () => {
       const frame = result.captureCharFrame()
       expect(frame.replaceAll("\u00a0", " ")).toContain("Exit 0")
       expect(result.captureSpans().lines.flatMap(line => line.spans).find(span => span.text.includes("Exit"))?.fg.equals(theme.success)).toBe(true)
-      expect(frame).not.toContain("stop")
+      expect(frame).not.toContain("Stop")
       expect(frame).not.toContain("latest")
       expect(frame).toContain("final line")
       await result.mockMouse.click(5, 0)
@@ -324,7 +324,7 @@ describe("tool entry execution output", () => {
     })
     try {
       await result.renderOnce()
-      expect(result.captureCharFrame()).toContain("stop")
+      expect(result.captureCharFrame()).toContain("Stop")
       expect(result.captureCharFrame()).not.toContain("server ready")
 
       await result.mockMouse.click(25, 0)
@@ -359,10 +359,10 @@ describe("tool entry execution output", () => {
     try {
       await result.renderOnce()
       let lines = result.captureCharFrame().split("\n")
-      const detachRow = lines.findIndex(line => line.includes("detach"))
+      const detachRow = lines.findIndex(line => line.includes("Detach"))
       expect(detachRow).toBeGreaterThan(0)
-      expect(lines.join("\n")).not.toContain("stop")
-      const detachColumn = lines[detachRow]!.indexOf("detach")
+      expect(lines.join("\n")).not.toContain("Stop")
+      const detachColumn = lines[detachRow]!.indexOf("Detach")
       await result.mockMouse.click(detachColumn + 1, detachRow)
       expect(detach).toHaveBeenCalledTimes(1)
       expect(detach).toHaveBeenCalledWith(block.id)
@@ -372,12 +372,12 @@ describe("tool entry execution output", () => {
       setHeld(new Set<string>())
       await result.renderOnce()
       lines = result.captureCharFrame().split("\n")
-      expect(lines.join("\n")).toContain("stop")
-      expect(lines.join("\n")).not.toContain("detach")
+      expect(lines.join("\n")).toContain("Stop")
+      expect(lines.join("\n")).not.toContain("Detach")
       setManaged(new Set<string>())
       await result.renderOnce()
-      expect(result.captureCharFrame()).not.toContain("stop")
-      expect(result.captureCharFrame()).not.toContain("detach")
+      expect(result.captureCharFrame()).not.toContain("Stop")
+      expect(result.captureCharFrame()).not.toContain("Detach")
     } finally {
       result.renderer.destroy()
     }
@@ -392,7 +392,7 @@ describe("tool entry execution output", () => {
     })
     try {
       await result.renderOnce()
-      expect(result.captureCharFrame()).toMatch(new RegExp(`${spinnerPattern.source} Bash bun run test Waiting for CPU {2}\u00a0stop\u00a0`))
+      expect(result.captureCharFrame()).toMatch(new RegExp(`${spinnerPattern.source} Bash bun run test Waiting for CPU {2}\u00a0Stop\u00a0`))
       const note = result.captureSpans().lines.flatMap(line => line.spans).find(span => span.text.includes("Waiting for CPU"))
       expect(note?.fg.equals(theme.info)).toBe(true)
       expect(note?.fg.equals(theme.textMuted)).toBe(false)
@@ -400,7 +400,7 @@ describe("tool entry execution output", () => {
       setProcessorHeld(new Set<string>())
       await result.renderOnce()
       expect(result.captureCharFrame()).not.toContain("Waiting for CPU")
-      expect(result.captureCharFrame()).toMatch(new RegExp(`${spinnerPattern.source} Bash bun run test {2}\u00a0stop\u00a0`))
+      expect(result.captureCharFrame()).toMatch(new RegExp(`${spinnerPattern.source} Bash bun run test {2}\u00a0Stop\u00a0`))
     } finally {
       result.renderer.destroy()
     }
@@ -421,9 +421,9 @@ describe("tool entry execution output", () => {
     try {
       await result.renderOnce()
       const activeFrame = result.captureCharFrame()
-      expect(activeFrame).toMatch(new RegExp(`${spinnerPattern.source} Resume Benchmark implementer-run  \u00a0stop\u00a0`))
+      expect(activeFrame).toMatch(new RegExp(`${spinnerPattern.source} Resume Benchmark implementer-run  \u00a0Stop\u00a0`))
 
-      const stopColumn = activeFrame.split("\n")[0]?.indexOf("stop") ?? -1
+      const stopColumn = activeFrame.split("\n")[0]?.indexOf("Stop") ?? -1
       expect(stopColumn).toBeGreaterThanOrEqual(0)
       await result.mockMouse.click(stopColumn + 1, 0)
       expect(stop).toHaveBeenCalledTimes(1)
@@ -433,7 +433,7 @@ describe("tool entry execution output", () => {
       await result.renderOnce()
       const settledFrame = result.captureCharFrame()
       expect(settledFrame).toContain("• Resume Benchmark implementer-run")
-      expect(settledFrame).not.toContain("stop")
+      expect(settledFrame).not.toContain("Stop")
       expect(settledFrame).not.toMatch(spinnerPattern)
     } finally {
       result.renderer.destroy()
@@ -458,12 +458,12 @@ describe("tool entry execution output", () => {
     try {
       await result.renderOnce()
       const lines = result.captureCharFrame().split("\n")
-      const stopRow = lines.findIndex(line => line.includes("stop"))
+      const stopRow = lines.findIndex(line => line.includes("Stop"))
       expect(stopRow).toBeGreaterThan(0)
       expect(lines.map(line => line.trim()).join("")).toContain("implementer-2026-08-08T04-50-28-280Z")
-      const stopColumn = lines[stopRow]!.indexOf("stop")
+      const stopColumn = lines[stopRow]!.indexOf("Stop")
       expect(stopColumn).toBeGreaterThanOrEqual(0)
-      expect(stopColumn + "stop".length).toBeLessThanOrEqual(40)
+      expect(stopColumn + "Stop".length).toBeLessThanOrEqual(40)
 
       await result.mockMouse.click(stopColumn + 1, stopRow)
       expect(stop).toHaveBeenCalledTimes(1)
@@ -489,7 +489,7 @@ describe("tool entry execution output", () => {
     })
     try {
       await result.renderOnce()
-      expect(result.captureCharFrame()).toContain("stop")
+      expect(result.captureCharFrame()).toContain("Stop")
     } finally {
       result.renderer.destroy()
     }

@@ -198,7 +198,7 @@ describe("diff preview rendering", () => {
     ])
     expect(lines).toHaveLength(27)
     expect(lines.at(-2)?.trimStart()).toBe("32  const filler22 = 22")
-    expect(lines.at(-1)?.trimStart()).toBe("... +900 lines (truncated, click to collapse)")
+    expect(lines.at(-1)?.trimStart()).toBe("... +900 lines (not retained)  Show less")
   })
 
   it("renders one preview and one omission affordance per file", async () => {
@@ -213,7 +213,7 @@ describe("diff preview rendering", () => {
     expect(lines.some((line) => line.includes("src/second.ts line 19"))).toBe(true)
     expect(lines.some((line) => line.includes("src/first.ts line 20"))).toBe(false)
     expect(lines.some((line) => line.includes("src/second.ts line 20"))).toBe(false)
-    expect(lines.filter((line) => line.trimStart() === "... +4 lines (click to expand)")).toHaveLength(2)
+    expect(lines.filter((line) => line.trimStart() === "Show all")).toHaveLength(2)
   })
 
   it("states a source-level omission instead of hiding it, and never counts it as expandable lines", async () => {
@@ -242,7 +242,7 @@ describe("diff preview rendering", () => {
     }])
 
     expect(lines).toEqual([
-      "  src/a.ts (update)",
+      "  src/a.ts",
       " before",
       "-old value",
       "+new",
@@ -448,12 +448,12 @@ describe("diff preview rendering", () => {
       hunks: [],
     }])
 
-    expect(lines).toEqual(["  new.ts (add)"])
+    expect(lines).toEqual(["  new.ts (new)"])
   })
   it("renders proposal move destinations and canonical actions", async () => {
     expect(await renderDiffPreview([{ id: "move", path: "old.ts", action: "update", movePath: "new.ts", hunks: [] }]))
-      .toEqual(["  old.ts (update) to new.ts"])
+      .toEqual(["  old.ts to new.ts"])
     expect(await renderDiffPreview([{ path: "gone.ts", action: "delete", unifiedDiff: "@@ -1 +0,0 @@\n-old" }]))
-      .toEqual(["  gone.ts (delete)", " 1 -old"])
+      .toEqual(["  gone.ts (deleted)", " 1 -old"])
   })
 })

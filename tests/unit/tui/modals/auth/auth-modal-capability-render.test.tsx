@@ -68,7 +68,7 @@ describe("AuthModal capability detail", () => {
       setConsentState(consent)
       await result.renderOnce()
       const frame = result.captureCharFrame()
-      expect(frame).toContain("PAID USE IN FLYWHEEL")
+      expect(frame).toContain("Paid use in Flywheel")
       expect(frame).toContain("  [x] Prepaid            Funded · Remaining 12.5 USD")
       expect(frame).toContain("> [ ] Automatic billing  Provider billing: on")
       expect(frame).not.toContain("> Available models")
@@ -131,7 +131,7 @@ describe("AuthModal capability detail", () => {
       expect(frame).toContain("ChatGPT Subscription is connected as user@example.com.")
       expect(frame).toContain("automatic billing.")
       expect(frame.replace(/[│\n]/g, " ").replace(/\s+/g, " ")).toContain("Modes you leave unticked stay off.")
-      expect(frame).toContain("ALLOW PAID USE IN FLYWHEEL")
+      expect(frame).toContain("Allow paid use in Flywheel")
       expect(frame).toContain("  [ ] Prepaid            No reading yet")
       expect(frame).toContain("> [ ] Automatic billing  Provider billing: on")
       expect(frame).toContain("Continue")
@@ -150,7 +150,7 @@ describe("AuthModal capability detail", () => {
     const { result } = await renderPaidUseQuestion({ width, height })
     try {
       const frame = result.captureCharFrame()
-      for (const shown of ["Authentication", "ALLOW PAID USE", "[ ] Prepaid", "[ ] Automatic billing", "Continue", "esc continue", "b billing", "╰"]) expect(frame).toContain(shown)
+      for (const shown of ["Authentication", "Allow paid use", "[ ] Prepaid", "[ ] Automatic billing", "Continue", "esc continue", "b billing", "╰"]) expect(frame).toContain(shown)
     } finally {
       result.renderer.destroy()
     }

@@ -14,6 +14,7 @@ import { useLanded } from "@tui/context/transcript/landing-highlight.js"
 import { MarkdownBody } from "../markdown/markdown-body.js"
 import { markdownTextChunk } from "../markdown/format-token.js"
 import { MessageImages } from "../message-images.js"
+import { markdownPreview } from "../../../../protocol/client/chat/markdown-preview.js"
 import { messageSenderLabel, PERSON_WORDS_LABEL } from "../../../../protocol/client/chat/message-sender.js"
 
 interface UserMessageBlockProps {
@@ -30,13 +31,8 @@ function SentText(props: { children: string; inlineSuffix?: readonly TextChunk[]
 }
 
 function previewLine(content: string, maxLen = 80): string {
-  for (const line of content.split("\n")) {
-    const trimmed = line.trim()
-    if (trimmed.length > 0) {
-      return trimmed.length > maxLen ? `${trimmed.slice(0, maxLen - 3)}...` : trimmed
-    }
-  }
-  return "(empty)"
+  const line = markdownPreview(content) || "(empty)"
+  return line.length > maxLen ? `${line.slice(0, maxLen - 3)}...` : line
 }
 
 const InitialMessageContext = createContext<{ readonly id: Accessor<string | undefined>; readonly label: (block: UserMessageBlockType) => string }>()

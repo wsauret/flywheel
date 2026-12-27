@@ -44,8 +44,13 @@ test("a listed preview reads only its chat, keeps its scroll, targets controls a
     pane.clientHeight = 100
     pane.scrollTop = 17
     pane.focus()
-    mounted.append(" streamed")
-    assert.match(mounted.text(), /Last reply in away streamed/)
+    const reply = pane.children.find(node => node.textContent.includes("Last reply in away"))
+    assert.ok(reply)
+    const body = reply.children[0]
+    assert.ok(body)
+    mounted.append(" streamed **result** `src/a.ts` <script>alert(1)</script>")
+    assert.equal(reply.children[0], body)
+    assert.match(reply.textContent, /Last reply in away streamed <strong>result<\/strong> <code>src\/a.ts<\/code> &lt;script&gt;/)
     assert.equal(viewport(), pane)
     assert.equal(pane.ownerDocument.activeElement, pane)
     assert.equal(pane.scrollTop, 17)

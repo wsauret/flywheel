@@ -141,6 +141,8 @@ describe("shared file diff model", () => {
       kind: "proposed",
       proposedDiff: { files: [{ id: "move", path: "src/old.ts", action: "delete", movePath: "src/new.ts", hunks: [] }] },
     }
+    const mounted = mountFileDiff(moved)
+    try { assert.match(mounted.text(), /src\/old\.tstosrc\/new\.ts/) } finally { mounted.dispose() }
     assert.deepEqual(fileDiffFiles(moved)[0], {
       id: "move",
       path: "src/old.ts",
@@ -193,6 +195,13 @@ describe("shared file diff model", () => {
         { id: "later-add", kind: "add", text: "replacement" },
       ])]))
       const separated = mounted.text()
+      assert.doesNotMatch(separated, /update/)
+      mounted.publish({ kind: "proposed", proposedDiff: { files: [
+        { id: "old", path: "old.ts", action: "delete", hunks: [hunk("old", 1, [{ id: "old", kind: "remove", text: "gone" }])] },
+        { id: "new", path: "new.ts", action: "add", hunks: [hunk("new", 1, [{ id: "new", kind: "add", text: "created" }])] },
+      ] } })
+      assert.match(mounted.text(), /old\.ts\(deleted\).*new\.ts\(new\)/)
+      assert.equal(mounted.text().match(/diff-line-number/g)?.length, 2)
       assert.equal((separated.match(/class="diff-gap"/g) ?? []).length, 1)
       assert.match(separated, /9 unchanged lines/)
     } finally { mounted.dispose() }
@@ -405,6 +414,9 @@ test("disclosed web edits page metadata with collapsed previews and read bytes o
     assert.match(row.files()[1]!.html, /&lt;tag&gt;/)
     assert.match(JSON.stringify(row.files()[1]!.style), /--fw-write-syntax-keyword/)
     assert.doesNotMatch(row.files()[1]!.html, /diff-marker/)
+    assert.equal(row.text().match(/Show all/g)?.length, 1)
+    assert.doesNotMatch(row.text(), /more diff lines/)
+    assert.match(row.text(), /src\/1\.ts\(new\)/)
     const rowReads = rowMetadataReads
     assert.ok(rowReads > 0)
     open("neighbour", evidence.manifest).patch(entries[0]!)
@@ -430,7 +442,7 @@ test("disclosed web edits page metadata with collapsed previews and read bytes o
     row.clickBody(first.body)
     await flush()
     await patchSettled(0)
-    assert.match(row.text(), /Collapse diff/)
+    assert.match(row.text(), /Show less/)
     assert.equal(requests.filter(request => request.type === "mutationPatchWindow").length, 1)
     assert.doesNotMatch(row.files()[0]!.html, /�/)
     const continued = requests.length
@@ -451,9 +463,9 @@ test("disclosed web edits page metadata with collapsed previews and read bytes o
     assert.equal(row.files()[0]!.body, first.body)
     assert.equal(row.files()[0]!.html, first.html)
     assert.equal(row.files()[1]!.body, second.body)
-    assert.doesNotMatch(row.text(), /Collapse diff/)
-    row.click("Expand diff")
-    assert.match(row.text(), /Collapse diff/)
+    assert.doesNotMatch(row.text(), /Show less/)
+    row.click("Show all")
+    assert.match(row.text(), /Show less/)
     assert.equal(reader.open("edit", evidence.manifest).patch(entries[1]!)!.view.text, "")
     assert.equal(requests.filter(request => request.type === "mutationFiles").length, 1)
     ;[...observers].filter(observer => observer.tag === "div").at(-1)!.show()

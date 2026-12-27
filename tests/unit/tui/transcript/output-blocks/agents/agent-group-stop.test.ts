@@ -72,18 +72,18 @@ it("cancels a linked durable child through its parent's tool call", async () => 
     const frame = result.captureCharFrame()
     expect(frame).toContain("Explorer")
     expect(frame).toContain("bun run test")
-    expect(frame.match(/cancel/g) ?? []).toHaveLength(1)
-    expect(frame).not.toContain("stop")
-    expect(frame).not.toContain("detach")
+    expect(frame.match(/Cancel/g) ?? []).toHaveLength(1)
+    expect(frame).not.toContain("Stop")
+    expect(frame).not.toContain("Detach")
 
-    const cancelRow = frame.split("\n").findIndex((line) => line.includes("cancel"))
-    const cancelColumn = frame.split("\n")[cancelRow]?.indexOf("cancel") ?? -1
+    const cancelRow = frame.split("\n").findIndex((line) => line.includes("Cancel"))
+    const cancelColumn = frame.split("\n")[cancelRow]?.indexOf("Cancel") ?? -1
     expect(cancelRow).toBeGreaterThanOrEqual(0)
     expect(cancelColumn).toBeGreaterThanOrEqual(0)
 
     await result.mockMouse.click(cancelColumn + 1, cancelRow)
     expect(stopChild).toHaveBeenCalledWith("subagent-call", "Explorer with a deliberately long display name")
-    await result.mockMouse.click(cancelColumn + "cancel".length, cancelRow)
+    await result.mockMouse.click(cancelColumn + "Cancel".length, cancelRow)
     expect(stopChild).toHaveBeenCalledTimes(2)
     expect(stop).not.toHaveBeenCalled()
     expect(detach).not.toHaveBeenCalled()
@@ -146,8 +146,8 @@ it("keeps an unlinked inline subagent stoppable through its parent tool", async 
   try {
     await result.renderOnce()
     const frame = result.captureCharFrame()
-    const stopRow = frame.split("\n").findIndex((line) => line.includes("stop"))
-    const stopColumn = frame.split("\n")[stopRow]?.indexOf("stop") ?? -1
+    const stopRow = frame.split("\n").findIndex((line) => line.includes("Stop"))
+    const stopColumn = frame.split("\n")[stopRow]?.indexOf("Stop") ?? -1
     await result.mockMouse.click(stopColumn + 1, stopRow)
     expect(stop).toHaveBeenCalledWith(block.toolUseId)
     expect(stopChild).not.toHaveBeenCalled()
@@ -207,9 +207,9 @@ it("keeps the Cancel of a workflow card that the chat reads from its history", a
   try {
     await result.renderOnce()
     const frame = result.captureCharFrame()
-    expect(frame).toMatch(/resume\s+cancel/)
-    const cancelRow = frame.split("\n").findIndex((line) => line.includes("cancel"))
-    await result.mockMouse.click((frame.split("\n")[cancelRow]?.lastIndexOf("cancel") ?? 0) + 1, cancelRow)
+    expect(frame).toMatch(/Resume\s+Cancel/)
+    const cancelRow = frame.split("\n").findIndex((line) => line.includes("Cancel"))
+    await result.mockMouse.click((frame.split("\n")[cancelRow]?.lastIndexOf("Cancel") ?? 0) + 1, cancelRow)
     expect(stopChild).toHaveBeenCalledWith("workflow-call", "Fanout Ui")
   } finally {
     result.renderer.destroy()

@@ -104,9 +104,8 @@ button:is(.workflow-card-phase, .workflow-card-agent):focus-visible { outline: 1
 
 /* The full-size card: every phase, each with the model its agents share
    and its operations, and every agent of an expanded phase with its brief,
-   persona, own model, and operations. The selected line is raised and
-   marked at its left edge; the plan bar stays at the foot of the screen's
-   scroller. */
+   persona, own model, and operations. The selected line is raised.
+   The plan bar stays at the foot of the screen's scroller. */
 .workflow-card.full {
   grid-template-columns: 1.2em minmax(6ch, max-content) max-content max-content minmax(0, 1fr) 6ch 5ch 7ch;
   margin: 0;
@@ -121,7 +120,8 @@ button:is(.workflow-card-phase, .workflow-card-agent):focus-visible { outline: 1
    so the column's text ellipsizes before the model does. */
 .workflow-card-detail > .workflow-card-model { margin-inline-end: var(--fw-s2); }
 .workflow-card-operations { justify-self: end; font-variant-numeric: tabular-nums; font-size: var(--fw-text-xs); }
-.workflow-card.full [aria-selected="true"] { background: var(--fw-bg-raised-strong); box-shadow: inset 2px 0 0 var(--fw-focus); }
+.workflow-card.full [aria-selected="true"] { background: var(--fw-bg-raised-strong); }
+.workflow-card.full .workflow-card-glyph { text-align: center; }
 .workflow-card.full [role="treeitem"]:focus-visible { outline: 1px solid var(--fw-focus); outline-offset: -1px; }
 .workflow-card.full .workflow-card-bar { position: sticky; bottom: 0; padding-block: var(--fw-s2); background: var(--fw-bg); }
 

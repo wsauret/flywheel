@@ -45,8 +45,8 @@ it("shows the control and the processor wait that the session's current status n
   })
   const row = controls("parent")
 
-  expect(rowProcessControl(row, "held")?.label).toContain("detach")
-  expect(rowProcessControl(row, "managed")?.label).toContain("stop")
+  expect(rowProcessControl(row, "held")?.label).toContain("Detach")
+  expect(rowProcessControl(row, "managed")?.label).toContain("Stop")
   expect(rowProcessControl(row, "other")).toBeUndefined()
   expect(rowWaitsForProcessor(row, { id: "held", status: "completed" })).toBe(true)
   expect(rowWaitsForProcessor(row, { id: "managed", status: "completed" })).toBe(false)
@@ -138,9 +138,9 @@ it("keeps the work of a status change independent of how often the pointer cross
   try {
     await result.renderOnce()
     const lines = result.captureCharFrame().split("\n")
-    const row = lines.findIndex((line) => line.includes("detach"))
+    const row = lines.findIndex((line) => line.includes("Detach"))
     expect(row).toBeGreaterThanOrEqual(0)
-    const column = lines[row]!.indexOf("detach")
+    const column = lines[row]!.indexOf("Detach")
 
     // A computation subscribed to the status re-runs inside the write itself,
     // so the count stops when the write returns. Frames read the status again

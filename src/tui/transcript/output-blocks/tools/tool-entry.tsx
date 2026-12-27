@@ -13,14 +13,12 @@ import { SyntaxCode, syntaxBodyStyledText } from "@tui/components/syntax-code.js
 import { useNavigateUri } from "@tui/context/navigation.js"
 import { useTheme } from "@tui/context/theme"
 import { useMutationEvidence } from "@tui/context/mutation-evidence.js"
-import { useBodyToggle, useUnifiedToggle } from "@tui/transcript/output-blocks/use-body-toggle.js"
+import { useBodyToggle } from "@tui/transcript/output-blocks/use-body-toggle.js"
 import { createMeasuredWidth } from "@tui/components/layout/create-measured-width.js"
 import { bindSelectableStyledTextContent, bindStyledTextContent } from "@tui/context/find/reactive-text.js"
 import { hitsDrawnContent, hitsLabel } from "@tui/terminal/content-hit.js"
-import { hasSelectedCells } from "@tui/terminal/selection.js"
 import { stStrike } from "@tui/terminal/text-attributes.js"
 import { BlankVerticalBarBorder, VerticalBarBorder } from "@tui/transcript/output-blocks/border"
-import { useRenderer } from "@opentui/solid"
 import { type Accessor, batch, createEffect, createMemo, createSignal, For, Show } from "solid-js"
 import { fileDisclosureKey, useBlockDisclosure } from "@tui/context/transcript/block-disclosure.js"
 import { useLandingBackground } from "@tui/context/transcript/landing-highlight.js"
@@ -35,7 +33,7 @@ import {
   type ToolRenderEntry,
 } from "../tool-entry-helpers.js"
 import { wrapToolRowChunks } from "./tool-row-wrap.js"
-import { processControlChunks, processorWaitChunks, rowProcessControl, rowWaitsForProcessor, type RowProcessControl, type RowProcessControls } from "../stop-affordance.js"
+import { useProcessToggle, processControlChunks, processorWaitChunks, rowProcessControl, rowWaitsForProcessor, type RowProcessControl, type RowProcessControls } from "../stop-affordance.js"
 import { markToolResultMounted } from "../../../../infra/substrate/output/render-probe.js"
 import { PreviewViewport } from "./preview-viewport.js"
 import { MessageImages } from "../message-images.js"
@@ -82,7 +80,6 @@ function AgentToolEntry(props: ToolEntryProps) {
   const themeCtx = useTheme()
   const { theme } = themeCtx
   const navigateUri = useNavigateUri()
-  const renderer = useRenderer()
   const openEvidence = useMutationEvidence()
   const evidence = () => props.block.mutationEvidence
 
@@ -311,8 +308,8 @@ function AgentToolEntry(props: ToolEntryProps) {
 
   // The header opens the row, not the whole patch. The file under the pointer
   // owns expansion; a lone file also takes clicks on the surrounding padding.
-  const toggle = useUnifiedToggle(headerClickable, handleHeaderClick, () => hasExpandable() && showsBody(),
-    (event) => controlAt(event) !== undefined || (event.target === headerText && hitsDrawnContent(event)))
+  const toggle = useProcessToggle(headerClickable, handleHeaderClick, () => hasExpandable() && showsBody(),
+    controlAt, (event) => event.target === headerText && hitsDrawnContent(event))
   const bodyToggle = useBodyToggle(
     () => hasFileDiffDisclosure() ? fileCount() === 1 && (fileDiffTruncated(0) || fileDiffExpanded(0)) : previewExpandable(),
     () => {
@@ -382,7 +379,7 @@ function AgentToolEntry(props: ToolEntryProps) {
     const control = activeProcessControl()
     const waiting = !isInterrupted() && rowWaitsForProcessor(props.rowControls, props.block)
     return wrapToolRowChunks(prefix, detail, measured.width(), [], props.block.runCategoryOverride === "execute" ? 2 : undefined,
-      [...suffix, ...(waiting ? processorWaitChunks(theme) : []), ...(control === undefined ? [] : processControlChunks(theme, control.label))])
+      [...suffix, ...(waiting ? processorWaitChunks(theme) : []), ...(control === undefined ? [] : processControlChunks(theme, control.label, toggle.controlHovered(control.label)))])
   })
   const headerContent = createMemo(() => new StyledText(visibleHeaderChunks()))
   let headerText: TextRenderable | undefined
@@ -397,21 +394,9 @@ function AgentToolEntry(props: ToolEntryProps) {
     )])
   )
 
-
   function controlAt(event: MouseEvent): RowProcessControl | undefined {
     const control = activeProcessControl()
     return control !== undefined && hitsLabel(event, headerText, visibleHeaderChunks().map((chunk) => chunk.text).join(""), control.label) ? control : undefined
-  }
-
-  function handleMouseUp(event: MouseEvent): void {
-    const control = controlAt(event)
-    if (control === undefined) {
-      toggle.handlers.onMouseUp(event)
-      return
-    }
-    if (hasSelectedCells(renderer.getSelection())) return
-    event.stopPropagation()
-    control.dispatch()
   }
 
   const header = () => (
@@ -430,7 +415,6 @@ function AgentToolEntry(props: ToolEntryProps) {
       flexDirection="column"
       backgroundColor={landingBackground()}
       {...toggle.handlers}
-      onMouseUp={handleMouseUp}
     >
       {/* A watched edit keeps its file previews below the same command row as a grouped watch. */}
       <Show when={props.block.watchCommand} fallback={header()}>

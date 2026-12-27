@@ -3,9 +3,11 @@
    that replaced a file shows diff rows in the same container, so the row rules
    select source rows only. */
 .write-syntax .diff-source {
-  grid-template-columns: calc(2 * var(--fw-diff-line-number-width)) max-content;
+  grid-template-columns: var(--fw-diff-line-number-width) max-content;
   column-gap: var(--fw-diff-marker-width);
 }
+
+.write-syntax .diff-source.diff-unnumbered { grid-template-columns: max-content; }
 
 .write-syntax .code,
 .write-syntax .diff-source > span:last-child {

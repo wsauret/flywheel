@@ -12,6 +12,7 @@ import type { FrontendActivity, WorkflowDefinitionDrift } from "../../../runtime
 import type { LoadedWorkflowView, WorkflowAgentLive } from "../../../session/workflow-view-protocol-types.js"
 import { workflowDriftExplanation } from "./workflow-drift-copy.js"
 import { childCardFinal, presentedWorkflowState, runStatusLabel, workflowParked, workflowStateLabel, CONDITIONAL_PHASE_LABEL, type ControlRow, type WorkflowStateRow } from "../session-controls.js"
+import { markdownPreview } from "../../chat/markdown-preview.js"
 import { formatActivity, formatDuration, formatElapsed } from "../../format.js"
 import { activeTimeMs } from "../session-time.js"
 import { summaryLine } from "../../../../infra/substrate/output/text/summary-line.js"
@@ -88,7 +89,7 @@ export function workflowAgentDetail(agent: { readonly state: WorkflowAgentState;
       ...environmentMark(agent),
       ...(agent.environmentWait !== undefined || agent.activity === undefined ? { kind: "state", text: agent.environmentWait ?? formatActivity(agent.runtimeActivity) } : { kind: "activity", tool: agent.activity.name, text: agent.activity.detail }),
     }
-    case "done": return agent.detail === undefined ? undefined : { kind: "summary", text: agent.detail }
+    case "done": return agent.detail === undefined ? undefined : { kind: "summary", text: markdownPreview(agent.detail) }
     case "failed":
     case "skipped": return agent.detail === undefined ? undefined : { kind: "reason", text: agent.detail }
     case "parked": return { kind: "state", text: cut ?? "interrupted" }
@@ -555,6 +556,12 @@ function countedText(more: NonNullable<CardPhase["agentsMore"]>, status: CardSta
   return [`+${more.count} more`, ...parts].join(" · ")
 }
 
+/** Stored cards and live cards keep the original handoff. Only the compact line needs plain text. */
+function phasePreview(phase: CardPhase) {
+  if (phase.state !== "done" || phase.form !== "single" || !phase.detail) return phase.detail
+  return { ...phase.detail, text: markdownPreview(phase.detail.text) }
+}
+
 function phaseLine(phase: CardPhase, input: { readonly status: CardStatus; readonly live: ReadonlyMap<string, WorkflowAgentLive>; readonly choice: "expanded" | "folded" | undefined; readonly settled: boolean; readonly full: boolean; readonly copy: WorkflowCardCopy | undefined; readonly outline: WorkflowPhase | undefined }): PhaseLine {
   const state = workflowCardDisplayState(phase.state, input.status)
   // A cut holds every agent that ran when it came.
@@ -565,7 +572,7 @@ function phaseLine(phase: CardPhase, input: { readonly status: CardStatus; reado
   const toggles = input.copy === undefined && phase.form !== "single" && (phase.agentCount ?? 0) > 0
   const own = agent?.attemptId === undefined || state !== "running" ? undefined : input.live.get(agent.attemptId)
   const activity = own?.environmentWait === undefined ? own?.activity : undefined
-  const detail = phase.agentNames !== undefined ? undefined : phase.detail
+  const detail = phase.agentNames !== undefined ? undefined : phasePreview(phase)
     ?? (phase.form === "single" && state === "running" && activity === undefined ? { text: own?.environmentWait ?? formatActivity(own?.runtimeActivity), tone: "muted" as const } : undefined)
     ?? (phase.form === "single" && state === "parked" ? { text: workflowCardCut(input.status) ?? "interrupted", tone: "muted" as const } : undefined)
     ?? (state === "conditional" ? { text: CONDITIONAL_PHASE_LABEL, tone: "muted" as const } : undefined)

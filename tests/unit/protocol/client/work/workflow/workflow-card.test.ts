@@ -139,7 +139,7 @@ describe("the workflow card", () => {
   })
 
   it("shows each phase of a stream with its agents as a tree, running ones first, and the agent that waits says what for", () => {
-    const outline = fanout(FANOUT.lanes)
+    const outline = fanout({ ...FANOUT.lanes, scout: { ...FANOUT.lanes.scout, summary: "The wait command exited `0` after 3m 4s; `gates/scout` exists" } })
     expect(lines(outline)).toEqual([
       "done scout | The wait command exited 0 after 3m 4s; gates/scout exists",
       "running probe | 2/3 | api · cli · web",

@@ -552,10 +552,10 @@ describe("OutputWindow", () => {
       await result.flush()
       const lines = result.captureCharFrame().split("\n")
       expect(lines.filter((line) => /Reviewer|Explorer/.test(line))).toHaveLength(2)
-      expect(lines.find((line) => line.includes("Reviewer"))).not.toContain("cancel")
+      expect(lines.find((line) => line.includes("Reviewer"))).not.toContain("Cancel")
       const row = lines.findIndex((line) => line.includes("Explorer"))
-      expect(lines[row]).toContain("cancel")
-      await result.mockMouse.click(lines[row]!.indexOf("cancel") + 1, row)
+      expect(lines[row]).toContain("Cancel")
+      await result.mockMouse.click(lines[row]!.indexOf("Cancel") + 1, row)
       expect(stopChild.mock.calls).toEqual([["running-call", "Explorer"]])
     } finally {
       result.renderer.destroy()
