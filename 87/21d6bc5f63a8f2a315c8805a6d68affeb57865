@@ -1,0 +1,20 @@
+src/tui/modals/session-picker/session-picker-list.tsx
+  h_4b47e9e4a8b456 8,155
+src/workflows/docs/keys.md
+  h_4b47e9e4a8b456 96-97
+tests/unit/tui/hooks/state/shell-state-migrated-signals.test.ts
+  h_4b47e9e4a8b456 225
+tests/unit/tui/shell/terminal/terminal-shortcuts.test.ts
+  h_4b47e9e4a8b456 1-41
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "8721d6bc5f63a8f2a315c8805a6d68affeb57865",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
