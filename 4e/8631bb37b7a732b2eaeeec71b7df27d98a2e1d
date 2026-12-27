@@ -1,0 +1,30 @@
+src/orchestration/app-service/projections/output/transcript-projection-cache.ts
+  h_4b47e9e4a8b456 4,12,15,22-23,28,40-41,71,111-114,120-124,191-207,239-242,260-273,307-308,341-348,353-360,418,444,452,483,581,606,614,619,652-653
+src/orchestration/module-contract/module-seams.ts
+  h_4b47e9e4a8b456 402-404
+src/orchestration/modules/subagents/history/tool-summary.ts
+  h_4b47e9e4a8b456 77,79,96
+src/orchestration/modules/workflows/history/tool-summary.ts
+  h_4b47e9e4a8b456 45-46,102-105,109,331-340
+src/orchestration/session/runtime-facts/module-tool-history.ts
+  h_4b47e9e4a8b456 1,178-185,187
+tests/unit/orchestration/app-service/projections/output/_card-chat-fixture.ts
+  h_4b47e9e4a8b456 20-21,31-32,37
+tests/unit/orchestration/app-service/projections/output/transcript-projection-cache.test.ts
+  h_4b47e9e4a8b456 241-300,305,322,331-337,342,346-347
+tests/unit/orchestration/modules/workflows/tool-summary.test.ts
+  h_4b47e9e4a8b456 593-599
+tests/unit/orchestration/session/runtime-facts/module-tool-history.test.ts
+  h_4b47e9e4a8b456 33-34
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "4e8631bb37b7a732b2eaeeec71b7df27d98a2e1d",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
