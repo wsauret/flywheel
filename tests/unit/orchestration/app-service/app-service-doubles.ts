@@ -98,6 +98,7 @@ export function fakeProjections() {
     git: { view: () => ({ directories: { "/project": { branch: "main" } } }), dispose() {} },
     commandUsage: { view: () => ({ uses: [] }), record: () => true, dispose() {} },
     commandCatalog: { snapshot: () => ({ revision: 1, builtInCommands: [], offCommands: [] }), dispose: async () => {} },
+    doctorReport: async () => [],
     commandInvoke: { invoke: async () => ({ kind: "unavailable" as const, message: "Commands are not used in this fixture" }) },
     historyProjection: {
       sessionDetail: async () => ({ view: null }),

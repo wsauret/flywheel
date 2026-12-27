@@ -179,7 +179,7 @@ export function createClaudeAgentSdkModule(seams: ClaudeAgentSdkSeams = {}) {
       { domain: "definitions", id: CLAUDE_AGENT_SDK_MODULE_ID, value: { kind: "bundle", root: fileURLToPath(new URL("definitions", import.meta.url)) } },
       { domain: "health", id: CLAUDE_AGENT_SDK_MODULE_ID, value: {
         title: definition.displayName,
-        check: (host) => claudeLoginHealth(host.authDirectory(), definition.auth.accounts, host.runOwnedCommand, seams),
+        check: (host) => claudeLoginHealth(host.directories.accountHome, host.authDirectory(), definition.auth.accounts, host.runOwnedCommand, seams),
       } },
       { domain: "settings", id: CLAUDE_AGENT_SDK_MODULE_ID, value: {
         control: "binary", topic: "Accounts & models", shortcutRank: 220, label: definition.displayName,

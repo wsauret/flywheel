@@ -1,6 +1,6 @@
 import type { HeaderReading, HeaderReadingAction, HeaderReadingValue, HeaderStatistics, HeaderViews } from "../../../protocol-module.js"
 import { MONEY_SPENT, SUBSCRIPTION_VALUE, SUBSCRIPTION_VALUE_NOTE, type BudgetView } from "../../../session/budget-protocol-types.js"
-import { compactionTrigger, contextGaugeCopy } from "../../chat/context-compaction.js"
+import { contextGaugeCopy } from "../../chat/context-compaction.js"
 import { formatClock, formatCost } from "../../format.js"
 
 const LOADING = "totals loading"
@@ -63,17 +63,12 @@ const plain = (text: string) => ({ parts: [{ text }], words: text })
 const recalculated = (reading: HeaderReadingValue, updating: boolean): HeaderReadingValue =>
   updating ? { ...reading, words: `${reading.words}, ${UPDATING}`, state: UPDATING } : reading
 
-function contextValue({ surface, statistics }: HeaderViews): HeaderReadingValue {
+function contextValue({ statistics }: HeaderViews): HeaderReadingValue {
   if (statistics === undefined) return nothing("nothing in context yet", "0% ctx")
   const { context } = statistics
   if (context === undefined) return { parts: [{ text: "… ctx" }], words: "loading" }
-  // With compaction off there is no runway to measure against, so the terminal reads a size.
-  // The web header draws a ring, which is always a share.
-  const used = surface === "terminal" && context.compactionThreshold === 0 && compactionTrigger(context) === 0
-    ? `${(context.contextPromptTokens / 1000).toFixed(1)}k`
-    : `${Math.round(contextGaugeCopy(context).used * 100)}%`
-  const words = used.endsWith("k") ? `${used} tokens` : used
-  return recalculated({ parts: [{ text: `${used} ctx` }], words, action: { kind: "context" } }, statistics.updating)
+  const used = contextGaugeCopy(context).percent
+  return recalculated({ parts: [{ text: `${used} ctx` }], words: used, action: { kind: "context" } }, statistics.updating)
 }
 
 /** One amount of the session's cost, as its reading and the breakdown of the

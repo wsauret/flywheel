@@ -308,8 +308,18 @@ test("global invalidation refreshes resident status and selected budget without 
 
 test("budget payloads apply directly in cursor order with config-derived thresholds", async () => {
   const link = scriptedConnection()
+  const settings = Promise.withResolvers<void>()
+  const query = link.connection.query
+  link.connection.query = async request => {
+    if (request.type === "configSnapshot") await settings.promise
+    return query(request)
+  }
   const session = createRuntimeSession({ connection: link.connection })
   try {
+    await settle()
+    assert.equal(totalTokens(session.budget), 100)
+    assert.equal(session.budget?.compactionThreshold, undefined)
+    settings.resolve()
     await settle()
     const before = link.count("budgetSnapshot")
     link.patch("budget", "a", 11, 10, { kind: "budget.updated", budget: budget(200, 18.24) })

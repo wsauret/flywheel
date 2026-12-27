@@ -1,5 +1,6 @@
 import type { Accessor, JSX } from "solid-js"
 import { createSignal } from "solid-js"
+import type { ContextGaugeCopy } from "../../../../protocol/client/chat/context-compaction.js"
 import { formatCostSplit, formatTokens } from "../../../../protocol/client/format.js"
 import { describeUpdateStatus } from "../../../../protocol/client/runtime/copy/update-status-copy.js"
 import type { BudgetView } from "../../../../protocol/session/budget-protocol-types.js"
@@ -18,6 +19,7 @@ export interface StatusRowsInput {
   sessionState: SessionLifecycleState | null
   modelLabel?: string
   budget?: BudgetView
+  context?: ContextGaugeCopy | null
   activeSessionCount: number
   sessionCount: number
   appVersion: string
@@ -67,10 +69,7 @@ export function statusRows(input: StatusRowsInput): readonly StatusRow[] {
   const updating = budget?.totalsUpdating ? " · totals updating" : ""
   rows.push({
     label: "Context",
-    value: budget?.totalsLoading ? "totals loading"
-      : `${budget && budget.contextPromptTokens > 0
-        ? `${Math.min(100, Math.round(budget.contextPercent))}% of window · ${formatTokens(budget.contextPromptTokens)} prompt tokens`
-        : "no usage yet"}${updating}`,
+    value: input.context?.status ?? (budget?.totalsLoading || budget?.contextPromptTokens ? "totals loading" : `no usage yet${updating}`),
   }, {
     label: "Usage",
     value: budget?.totalsLoading ? "totals loading"

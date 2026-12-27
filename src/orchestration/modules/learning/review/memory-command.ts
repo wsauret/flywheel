@@ -9,7 +9,7 @@ import { learningChatHost } from "./chat-review.js"
 import { memoryCurationApplyInstructions, memoryCurationAsks, memoryCurationChoices, renderMemoryCurationProposal } from "../curation/memory-curation.js"
 import { memoryHistoryRows, memoryJournal, renderMemoryHistory } from "../curation/memory-journal.js"
 
-const USAGE = "Use /memory maintain to propose a memory curation, or /memory history to list memory writes."
+const USAGE = "Use /memory maintain to tidy saved memories, or /memory history to see what was saved."
 
 export async function runMemoryCommand(host: CommandHost, argument: string | undefined): Promise<CommandOutcome> {
   const verb = argument?.trim()
@@ -19,7 +19,7 @@ export async function runMemoryCommand(host: CommandHost, argument: string | und
     await host.session.systemLine(text)
     return { kind: "none" }
   }
-  if (verb !== "maintain") return { kind: "warning", message: USAGE }
+  if (verb !== "maintain") return { kind: verb ? "warning" : "message", message: USAGE }
 
   const session = host.session
   const learning = await session?.host(learningChatHost)

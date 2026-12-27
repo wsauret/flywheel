@@ -56,7 +56,7 @@ export function createSessionContinuation(
     // A deferred cut can be what makes the turn resumable.
     await ctx.projectionReader.settleBefore?.([sessionId])
     const turnEnd = (await readChatTurnEnd(ctx.projectionReader, entry.conversationId))?.end
-    if (!isResumableTurnEnd(turnEnd)) return refused("Nothing to resume: the last turn finished, or the person ended it")
+    if (!isResumableTurnEnd(turnEnd)) return ready({ ok: true, nothingToResume: true })
     if ((await owner.backgroundNotifications.drainHeld(entry)).landed) await refreshOpenChatDisplay(ctx, sessionId)
     const recovered = activation.status === "opened" ? activation
       : await reconcileAgentInput({ conversationId: entry.conversationId, sessionId, store: ctx.projectionReader, projectionReader: ctx.projectionReader, writer: ctx.eventWriter, exchangeOwner: chatExchangeOwner(ctx, sessionId) })

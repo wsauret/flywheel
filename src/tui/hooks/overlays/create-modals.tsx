@@ -158,7 +158,7 @@ export function createActiveSessionDelete(deps: {
 
 /** The kernel surfaces that open a modal, which a command reaches through the
  *  surface router. */
-type KernelModalSurfaces = Pick<KernelSurfaceTable, "header" | "background" | "settings" | "auth-profiles" | "provider-models" | "status" | "keyboard-shortcuts" | "commands" | "sessions">
+type KernelModalSurfaces = Pick<KernelSurfaceTable, "header" | "background" | "settings" | "auth-profiles" | "provider-models" | "status" | "doctor" | "keyboard-shortcuts" | "commands" | "sessions">
 
 /** Builds the kernel modals. Each controller loads and is created on its
  *  modal's first open, through the shared lazy controller loader, so startup
@@ -360,6 +360,7 @@ export function createModalModals(deps: ModalsDeps) {
         sessionState: signals.sessionState(),
         modelLabel: signals.activeModelLabel(),
         budget: foregroundBudget(),
+        context: deps.header.contextCopy(),
         activeSessionCount: deps.activeSessionCount(),
         sessionCount: signals.sessionCount(),
         appVersion: deps.appVersion,
@@ -388,6 +389,7 @@ export function createModalModals(deps: ModalsDeps) {
     return statusModal
   })
   const header = kernelModal("header", () => kernelModalControllers.header(), ({ createHeaderEditor }) => createHeaderEditor({ modal, header: deps.header, projectRoot: signals.projectRoot }))
+  const doctor = kernelModal("doctor", () => kernelModalControllers.doctor(), ({ openDoctorModal }) => () => openDoctorModal(modal, deps.appService))
   const help = kernelModal("help", () => kernelModalControllers.help(), ({ useHelpModal }) => useHelpModal({
     modal,
     renderModal: (scroll) => <LazyModalHelp onClose={() => modal.clear()} scroll={scroll} />,
@@ -552,6 +554,7 @@ export function createModalModals(deps: ModalsDeps) {
     "auth-profiles": ({ argument, isCurrent }) => profile.open((controller) => controller.openProfileSwitcher(argument), isCurrent),
     "provider-models": ({ isCurrent }) => openSettingsDestination({ kind: "available-models" }, isCurrent),
     "status": ({ isCurrent }) => status.open((controller) => controller.openStatusModal(), isCurrent),
+    "doctor": ({ isCurrent }) => doctor.open((open) => open(), isCurrent),
     "keyboard-shortcuts": ({ isCurrent }) => help.open((controller) => controller.openHelpModal(), isCurrent),
     "commands": ({ isCurrent }) => commands.open((controller) => controller.openCommandPalette(), isCurrent),
     "sessions": ({ isCurrent }) => sessions.open((controller) => controller.openSessionsModal(), isCurrent),

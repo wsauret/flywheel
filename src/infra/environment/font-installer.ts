@@ -213,8 +213,8 @@ export function fontTipMessage(dismissed: boolean, options: FontOptions): string
   if (dismissed) return null;
   const status = getFontStatus(options);
   if (status.installed) {
-    return `Tip: Choose ${FLYWHEEL_FONT_FAMILY} in your terminal. /font dismiss`;
+    return `Tip: choose ${FLYWHEEL_FONT_FAMILY} as the font in your terminal settings.`;
   }
   if (!status.installable) return null;
-  return `Tip: Run /font install for ${FLYWHEEL_FONT_FAMILY}, then choose it in your terminal. /font dismiss`;
+  return `Tip: /font install adds the ${FLYWHEEL_FONT_FAMILY} font.`;
 }

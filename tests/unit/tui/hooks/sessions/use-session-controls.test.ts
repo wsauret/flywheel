@@ -70,7 +70,11 @@ describe("session controls hook", () => {
     const running = harness(row("subagent", ["subagent.resume", "session.delete"]), () => ({ ok: true, nothingToResume: true }))
     running.hook.resume()
     await settle()
-    expect(running.toasts).toEqual(["Nothing needed resuming: the work is already running."])
+    expect(running.toasts).toEqual(["Nothing to resume."])
+    const idle = harness(row("chat", ["chat.resume"]), () => ({ ok: true, nothingToResume: true }))
+    idle.hook.resume()
+    await settle()
+    expect(idle.toasts).toEqual(["Nothing to resume."])
     const ordinary = harness(row("subagent", ["subagent.resume", "session.delete"]))
     ordinary.hook.resume()
     await settle()
@@ -86,10 +90,10 @@ describe("session controls hook", () => {
   })
 
   test("shows the runtime's refusal in its own words for resume and member interrupt", async () => {
-    const chat = harness(row("chat", ["chat.resume", "session.delete"]), () => ({ ok: false, error: "Nothing to resume" }))
+    const chat = harness(row("chat", ["chat.resume", "session.delete"]), () => ({ ok: false, error: "Nothing to resume." }))
     chat.hook.resume()
     await settle()
-    expect(chat.toasts).toEqual(["Resume failed: Nothing to resume"])
+    expect(chat.toasts).toEqual(["Resume failed: Nothing to resume."])
 
     const workflow = harness(row("workflow-agent", ["chat.interrupt", "session.delete"]), () => ({ ok: false, error: "nothing is running" }))
     workflow.hook.interrupt()

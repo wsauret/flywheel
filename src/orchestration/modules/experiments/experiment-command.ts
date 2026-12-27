@@ -8,18 +8,6 @@ import { parseExperimentCharter } from "./charter.js"
 type ExperimentWorktree = ExperimentWorktreeCreatedFact["payload"]
 
 const USAGE = "Usage: /experiment [design <goal>|start|off|clear [discard]|finalize|override|dashboard]"
-const HELP = [
-  USAGE,
-  "",
-  "design <goal> creates a worktree for the experiment, moves this session into it, drafts the charter, and starts the loop.",
-  "start validates the committed charter and starts the experiment loop, in a new worktree when this session is in the project's checkout.",
-  "off leaves experiment mode.",
-  "clear leaves experiment mode and clears its selected working directory.",
-  "clear discard also discards an interrupted experiment operation and leaves the worktree as it is.",
-  "finalize leaves experiment mode, audits the kept experiments, and turns them into clean, reviewable branches.",
-  "override overrides the findings that stand on the newest finalize audit, so finalize can create its branches.",
-  "dashboard opens the experiment dashboard.",
-].join("\n")
 
 const LOOP_START = [
   "Read .experiment/charter.md, then call init_experiment with the charter's values.",
@@ -97,32 +85,39 @@ function finalizeContext(worktree: ExperimentWorktree, projectRoot: string): str
   return `This experiment owns the worktree ${worktree.path} on the local branch ${worktree.branch}, created from commit ${worktree.baseCommit}. The project root is ${projectRoot}.`
 }
 
-/** Executes one parsed `/experiment` command against its session-owned authorities. */
-export async function executeExperimentCommand(argument: string | undefined, deps: ExperimentCommandDeps): Promise<CommandOutcome> {
+/** A blank pane can show guidance and usage, but only a session can run an action. */
+export async function executeExperimentCommand(argument: string | undefined, session: ExperimentCommandDeps | undefined): Promise<CommandOutcome> {
   const raw = argument?.trim() ?? ""
-  if (!raw) return { kind: "message", message: HELP }
-  if (raw === "dashboard") return { kind: "open", surface: "experiment-dashboard" }
-  if (raw === "off") {
+  if (!raw) return {
+    kind: "message",
+    message: (await session?.snapshot())?.mode.active
+      ? "Experiment mode is on. /experiment dashboard shows progress, /experiment finalize turns the kept changes into branches, /experiment off stops it."
+      : "Start with /experiment design and your goal.",
+  }
+  const withSession = (run: (deps: ExperimentCommandDeps) => CommandOutcome | Promise<CommandOutcome>) =>
+    session ? run(session) : refused("The experiment command requires an active session.")
+  if (raw === "dashboard") return withSession(() => ({ kind: "open", surface: "experiment-dashboard" }))
+  if (raw === "off") return withSession(async (deps) => {
     await deps.stop((await deps.snapshot())?.mode.workDir ?? null, false)
     deps.interrupt()
     return HANDLED
-  }
-  if (raw === "clear" || raw === "clear discard") {
+  })
+  if (raw === "clear" || raw === "clear discard") return withSession(async (deps) => {
     const discard = raw === "clear discard"
     await deps.stop(null, discard)
     deps.interrupt()
     if (discard || !(await deps.interruption())) return HANDLED
     return { kind: "message", message: INTERRUPTION_KEPT }
-  }
-  if (raw === "design" || raw.startsWith("design ")) {
-    const goal = raw.slice("design".length).trim()
-    if (!goal) return refused("Usage: /experiment design <goal>")
+  })
+  if (raw === "design") return refused("Usage: /experiment design <goal>")
+  if (raw.startsWith("design ")) return withSession(async (deps) => {
+    const goal = raw.slice("design ".length).trim()
     const interruption = await deps.interruption()
     if (interruption) return refused(interruption)
     if ((await deps.snapshot())?.mode.active) return refused("Experiment mode is active. Run /experiment off before you design another experiment.")
     return startInNewWorktree(goal, deps, (context) => deps.startMethod({ skill: "experiment-charter", label: "/experiment design", args: goal, context }))
-  }
-  if (raw === "finalize") {
+  })
+  if (raw === "finalize") return withSession(async (deps) => {
     const interruption = await deps.interruption()
     if (interruption) return refused(interruption)
     // The loop ends first, as `off` ends it: its policy refuses the read-only
@@ -134,13 +129,16 @@ export async function executeExperimentCommand(argument: string | undefined, dep
     }
     const worktree = snapshot?.worktrees.findLast((candidate) => candidate.path === deps.currentDirectory)
     return deps.startMethod({ skill: "experiment-finalize", label: "/experiment finalize", ...(worktree ? { context: finalizeContext(worktree, deps.projectRoot) } : {}) })
-  }
-  if (raw === "override") {
+  })
+  if (raw === "override") return withSession((deps) => {
     const overridden = deps.overrideAudit()
     if (!overridden) return refused("No finalize audit finding stands.")
     return { kind: "message", message: [`Overrode the audit findings on ${overridden.commit}:`, ...overridden.findings.map((finding) => `- ${finding}`)].join("\n") }
-  }
-  if (raw !== "start") return refused(USAGE)
+  })
+  return raw === "start" ? withSession(startExperiment) : refused(USAGE)
+}
+
+async function startExperiment(deps: ExperimentCommandDeps): Promise<CommandOutcome> {
   const interruption = await deps.interruption()
   if (interruption) return refused(interruption)
   if ((await deps.snapshot())?.mode.active) return refused("Experiment mode is already active.")

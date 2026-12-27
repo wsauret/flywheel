@@ -220,10 +220,9 @@ describe("experiment command", () => {
 
   test("help, unknown syntax, and dashboard are deterministic", async () => {
     const h = harness()
-    const help = await executeExperimentCommand(undefined, h.deps)
-    expect(help.kind).toBe("message")
-    expect(help.kind === "message" ? help.message : "").toContain("Usage: /experiment")
-    expect(help.kind === "message" ? help.message : "").toContain("override overrides the findings that stand on the newest finalize audit")
+    expect(await executeExperimentCommand(undefined, h.deps)).toEqual({ kind: "message", message: "Start with /experiment design and your goal." })
+    const active = harness({ snapshot: async () => ({ mode: { active: true, workDir: LINKED }, worktrees: [] }) })
+    expect(await executeExperimentCommand(" ", active.deps)).toEqual({ kind: "message", message: "Experiment mode is on. /experiment dashboard shows progress, /experiment finalize turns the kept changes into branches, /experiment off stops it." })
     expect(await executeExperimentCommand("wat", h.deps)).toEqual({ kind: "warning", message: "Usage: /experiment [design <goal>|start|off|clear [discard]|finalize|override|dashboard]" })
     expect(await executeExperimentCommand("dashboard", h.deps)).toEqual({ kind: "open", surface: "experiment-dashboard" })
   })

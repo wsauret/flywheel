@@ -60,6 +60,8 @@ export const runtimeCallPolicies = {
   chatSettlement: controlRead,
   recallQueuedMessage: LOSSLESS,
   commandCatalog: controlRead,
+  // The bundled engine has up to ten seconds to report its version.
+  doctorReport: modelConfigRead,
   modelAssignments: modelConfigRead,
   sessionModelPlan: modelConfigRead,
   modelOptions: modelConfigRead,

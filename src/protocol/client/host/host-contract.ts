@@ -26,12 +26,12 @@ export const HOST_CONTRACT_VERSION = 2
 
 /** What a turn has cost so far, as the panel shows it. */
 export type BudgetSummary =
-  | { readonly totalsLoading: true; readonly compactionThreshold: number }
+  | { readonly totalsLoading: true; readonly compactionThreshold: number | undefined }
   | Omit<Extract<BudgetView, { readonly totalsLoading: false }>, "tokens"> & {
     /** Every token the session has spent, across all turns. */
     readonly totalTokens: number
-    /** The proactive-compaction token cap from runtime config; 0 means off. */
-    readonly compactionThreshold: number
+    /** Undefined until runtime config arrives. Zero means off. */
+    readonly compactionThreshold: number | undefined
   }
 
 /** What the client publishes for a host to paint outside the client's own

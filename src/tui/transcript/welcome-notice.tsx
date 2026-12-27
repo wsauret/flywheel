@@ -39,6 +39,7 @@ export interface SessionIntroProps {
   /** Startup-selected account data root containing bundled font assets. */
   userDataRoot: string
   fontTipDismissed: Accessor<boolean>
+  onDismissFontTip?: () => void
   /** Live branch of this session's execution directory. */
   branchName: Accessor<string | undefined>
   sessionKind: Accessor<"chat" | "subagent" | "workflow-agent">
@@ -123,9 +124,12 @@ export function SessionIntroBlock(props: SessionIntroProps) {
       <Show when={needsProvider()}>
         <text fg={themeCtx.theme.warning} width={cardWidth()} wrapMode="word">{`${props.setupAction?.() ?? providerSetupAction(undefined)} with /auth to start.`}</text>
       </Show>
-      {tip() ? (
-        <text fg={themeCtx.theme.textMuted} width={cardWidth()} wrapMode="word">{tip()}</text>
-      ) : null}
+      <Show when={tip()}>
+        <box flexDirection="row" gap={1} width={cardWidth()}>
+          <text fg={themeCtx.theme.textMuted} flexGrow={1} flexShrink={1} wrapMode="word">{tip()}</text>
+          <Show when={props.onDismissFontTip}>{dismiss => <Button label="x" muted onPress={() => dismiss()()} />}</Show>
+        </box>
+      </Show>
     </box>
   )
 }

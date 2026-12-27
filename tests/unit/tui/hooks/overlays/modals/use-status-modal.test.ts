@@ -1,5 +1,8 @@
 import { describe, expect, it } from "bun:test"
-import { createRoot } from "solid-js"
+import { createRoot, createSignal } from "solid-js"
+import type { BudgetView } from "../../../../../../src/protocol/session/budget-protocol-types.js"
+import { chatRow, headerDisplay, readyBudget } from "../../../header-fixtures.js"
+import { contextGaugeCopy } from "../../../../../../src/protocol/client/chat/context-compaction.js"
 import { createModalStack, type ModalContext } from "../../../../../../src/tui/components/modal-stack.js"
 import type { ModuleRowAction } from "../../../../../../src/protocol/protocol-module.js"
 import { statusRows, useStatusModal, type StatusModalHook } from "../../../../../../src/tui/hooks/overlays/modals/use-status-modal.js"
@@ -219,14 +222,15 @@ describe("statusRows", () => {
   })
 
   it.each([
-    [{ tokens: 100, cost: 1.25, billedCost: 0.5, contextPercent: 10, contextPromptTokens: 50 }, "10% of window · 50 prompt tokens · totals updating", "100 tokens · $0.50 · ~$0.75 · price unavailable · totals updating"],
-    [{ tokens: 100, cost: 0.004, billedCost: 0, contextPercent: 10, contextPromptTokens: 50 }, "10% of window · 50 prompt tokens · totals updating", "100 tokens · price unavailable · totals updating"],
-    [{ tokens: 0, cost: 0, billedCost: 0, contextPercent: 0, contextPromptTokens: 0 }, "no usage yet · totals updating", "no usage yet · totals updating"],
+    [{ tokens: 100, cost: 1.25, billedCost: 0.5, contextPercent: 10, contextPromptTokens: 50 }, "25% used · 50 tokens · totals updating", "100 tokens · $0.50 · ~$0.75 · price unavailable · totals updating"],
+    [{ tokens: 100, cost: 0.004, billedCost: 0, contextPercent: 10, contextPromptTokens: 50 }, "25% used · 50 tokens · totals updating", "100 tokens · price unavailable · totals updating"],
+    [{ tokens: 0, cost: 0, billedCost: 0, contextPercent: 0, contextPromptTokens: 0 }, "0% used · 0 tokens · totals updating", "no usage yet · totals updating"],
   ])("keeps the last known statistics and marks them while they are recalculated", (known, context, usage) => {
     const rows = statusRows({
       sessionId: "abc123",
       sessionKind: "chat",
       sessionState: "active",
+      context: contextGaugeCopy({ ...known, compactionThreshold: 200 }, true),
       budget: { totalsLoading: false, totalsUpdating: true, priceUnavailable: true, ...known },
       activeSessionCount: 1,
       sessionCount: 1,
@@ -237,6 +241,28 @@ describe("statusRows", () => {
     })
     expect(rows.find((row) => row.label === "Context")?.value).toBe(context)
     expect(rows.find((row) => row.label === "Usage")?.value).toBe(usage)
+  })
+
+  it("marks recorded context until exact live totals replace it, without marking Usage", () => {
+    createRoot((dispose) => {
+      try {
+        const [budget, setBudget] = createSignal<BudgetView>()
+        const row = chatRow({ lifecycleState: "inactive", totalsUpdating: true, contextPromptTokens: 64_800 })
+        const header = headerDisplay({ signals: { foregroundSummary: () => row, budgetView: budget } })
+        const value = (label: string) => statusRows({
+          sessionId: row.id, sessionKind: row.kind, sessionState: row.lifecycleState,
+          budget: budget(), context: header.contextCopy(), activeSessionCount: 0, sessionCount: 1,
+          appVersion: "1.0.0", projectRoot: "/repo", executionCwd: "/repo", update: undefined,
+        }).find((item) => item.label === label)?.value
+        expect(value("Context")).toBe("24% used · 64,800 tokens · totals updating")
+        expect(value("Usage")).toBe("no usage yet")
+        setBudget({ totalsLoading: true })
+        expect(value("Context")).toBe("24% used · 64,800 tokens · totals updating")
+        expect(value("Usage")).toBe("totals loading")
+        setBudget(readyBudget({ contextPromptTokens: 27_000 }))
+        expect(value("Context")).toBe("10% used · 27,000 tokens")
+      } finally { dispose() }
+    })
   })
 
   it("replaces every aggregate statistic while totals load", () => {

@@ -326,7 +326,7 @@ Every client keeps the displayed conversation's model and effort in view beside 
 
 ## PI-INTERACTION-020: Context shows progress toward compaction
 
-The terminal context control shows progress toward the token count at which automatic compaction will run for that session. When compaction is off or cannot run for the session, it shows the share of the context window. Its running count uses the active model's token units. Opening it shows context details, a way to see what the session sends, and an explicit Compact now action, without starting compaction. Context growth does not prompt users to start a new session.
+The context control shows progress toward the token count at which automatic compaction will run for that session. When compaction is off or cannot run for the session, it shows the share of the context window. Every client counts what is used, never what remains, also in the command panel and Status. The details state the tokens used and when the session compacts by itself. They offer a view of what the session sends and a Compact now action, without starting compaction. Counts use the active model's token units. Context growth does not prompt users to start a new session.
 
 ## PI-INTERACTION-106: Context counts reflect what the model receives
 
@@ -407,6 +407,10 @@ Where there is a pointer, every message on the web client has a Copy control at 
 ## PI-INTERACTION-244: A copy says where the text went
 
 In the terminal, a copy notice says only what Flywheel knows: that the text is on the clipboard, that it is in the tmux buffer, or that the terminal program was asked to take it. When no way to copy exists, the notice says that nothing was copied.
+
+## PI-INTERACTION-265: Command notices name the next step
+
+A command with nothing to do says so plainly, never as a failure. A command without its required words shows one short next step, not a manual.
 
 ## PI-INTERACTION-250: One command copies the last answer or a code block
 

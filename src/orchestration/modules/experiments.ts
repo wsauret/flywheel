@@ -80,7 +80,7 @@ export const experimentsModule = {
       aliases: [],
       execute: async (host, argument) => {
         const session = host.session
-        if (!session) return { kind: "warning", message: "The experiment command requires an active session." }
+        if (!session) return executeExperimentCommand(argument, undefined)
         const run = host.runOwnedCommand
         if (!run) return { kind: "warning", message: "Experiment command execution is unavailable." }
         const { executionCwd } = session

@@ -2,7 +2,7 @@ import type { Redacted } from "effect"
 import type { SessionBackgroundWorkQuery, SessionBackgroundWorkResult } from "../session/background-index-protocol-types.js"
 import type { ChatSettlementQuery, ChatSettlementResult } from "../session/chat-settlement-protocol-types.js"
 import type { MutationFilesQuery, MutationFilesResult, MutationPatchWindowQuery, MutationPatchWindowResult } from "../session/mutation-evidence-protocol-types.js"
-import type { CommandOutcome, RuntimeCommandCatalogResult, RuntimeCommandInvocation } from "../commands/command-catalog-protocol-types.js"
+import type { CommandOutcome, DoctorSection, RuntimeCommandCatalogResult, RuntimeCommandInvocation } from "../commands/command-catalog-protocol-types.js"
 import type { RuntimeModelRolesResult } from "../auth/model-role-protocol-types.js"
 import type { RuntimeUiPatch, RuntimeUiSnapshot } from "./runtime-ui-protocol-types.js"
 import type { RuntimeBudgetSnapshotResult } from "../session/budget-protocol-types.js"
@@ -120,6 +120,7 @@ type RuntimeKernelQuery =
   | { readonly type: "sessionDetailSnapshot"; readonly sessionIds: readonly string[] }
   | { readonly type: "recallQueuedMessage"; readonly sessionId: string }
   | { readonly type: "commandCatalog" }
+  | { readonly type: "doctorReport" }
   | ({ readonly type: "modelAssignments" } & RuntimeModelAssignmentsQuery)
   | ({ readonly type: "sessionModelPlan" } & RuntimeSessionModelPlanQuery)
   | ({ readonly type: "modelOptions" } & RuntimeModelOptionsQuery)
@@ -168,6 +169,7 @@ export type RuntimeQueryResult<Q extends RuntimeQuery> =
                               : Q extends { readonly type: "sessionDetail" } ? RuntimeSessionDetailResult
                               : Q extends { readonly type: "sessionDetailSnapshot" } ? RuntimeSessionDetailSnapshotResult
                                   : Q extends { readonly type: "recallQueuedMessage" } ? ChatInputLike | null
+                                    : Q extends { readonly type: "doctorReport" } ? readonly DoctorSection[]
                                     : Q extends { readonly type: "commandCatalog" } ? RuntimeCommandCatalogResult
                                       : Q extends { readonly type: "modelAssignments" } ? readonly ModelAssignmentRow[]
                                       : Q extends { readonly type: "sessionModelPlan" } ? RuntimeSessionModelPlanResult
@@ -540,6 +542,10 @@ type BasicMutationResult =
     sessionId?: string
     sessionCatalogRow?: SessionCatalogRow
     sessionRemoved?: boolean
+    /** Resume found no interrupted turn or waiting agent. */
+    nothingToResume?: true
+    /** A successful action, such as an empty mark unread, that needs an explanation. */
+    notice?: string
     /** Submission identities the runtime holds already: the agent views of a
      *  workflow show them, or the session recorded them before, and a copy
      *  that a client sent again recorded nothing (ARCH-SESSIONS-030). A client retires

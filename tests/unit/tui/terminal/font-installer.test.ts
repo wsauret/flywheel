@@ -37,7 +37,7 @@ describe("font installer", () => {
     const sourceDir = join(accountHome, "source");
     await seedSource(sourceDir);
     const options = { platform: "linux" as const, ...account(accountHome), sourceDir };
-    expect(fontTipMessage(false, options)).toContain("/font install");
+    expect(fontTipMessage(false, options)).toBe("Tip: /font install adds the Monaspace Argon font.");
     expect(fontTipMessage(true, options)).toBeNull();
 
     const result = await installBundledFont({ ...options, refreshSystemCache: false }, fakeOwnedCommandRunner());
@@ -45,7 +45,7 @@ describe("font installer", () => {
     expect(result.status.installed).toBe(true);
     expect(result.targetDir).toBe(join(accountHome, ".local", "share", "fonts", "flywheel"));
     for (const file of FONT_FILES) expect(existsSync(join(result.targetDir, file))).toBe(true);
-    expect(fontTipMessage(false, options)).toContain("Choose Monaspace Argon");
+    expect(fontTipMessage(false, options)).toBe("Tip: choose Monaspace Argon as the font in your terminal settings.");
   });
 
   test("reports source availability separately from installed status", async () => {

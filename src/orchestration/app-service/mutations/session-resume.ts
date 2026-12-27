@@ -28,10 +28,9 @@ export async function handleSessionResume(mutation: Extract<FrontendMutation, { 
 
 async function resumeByKind(sessionId: string, deps: SessionResumeDeps): Promise<MutationResult> {
   const kind = await deps.supervisor.sessionKind(sessionId)
-  if (kind === undefined || kind === "chat") {
-    const resumed = await deps.supervisor.resumeChat(sessionId)
-    return resumed.ok ? { ok: true, sessionId } : { ok: false, error: resumed.reason }
-  }
-  const resumed = await deps.modules.resume(kind, sessionId)
-  return resumed.ok ? { ok: true, sessionId } : resumed
+  const resumed = kind === undefined || kind === "chat"
+    ? await deps.supervisor.resumeChat(sessionId)
+    : await deps.modules.resume(kind, sessionId)
+  if (!resumed.ok) return "reason" in resumed ? { ok: false, error: resumed.reason } : resumed
+  return "nothingToResume" in resumed ? { ok: true, sessionId, nothingToResume: true } : { ok: true, sessionId }
 }

@@ -157,7 +157,7 @@ export interface ClientActionDeps {
   readonly connection: RuntimeConnection
   readonly capabilities: HostCapabilities
   /** Puts a message in front of the person. Warnings are failures they can act
-   *  on; info is a saved setting with a caveat. */
+   *  on; info explains a successful action or why nothing changed. */
   readonly report: (severity: "info" | "warning", message: string) => void
   /** Captures the placement and opening intent before a runtime invocation. */
   readonly captureSurfaceOpener: CaptureSurfaceOpener
@@ -229,6 +229,7 @@ export function createClientActions(deps: ClientActionDeps): ClientActions {
   const mark = async (mutation: Extract<FrontendMutation, { readonly type: "chat.mark_read" | "chat.mark_unread" }>): Promise<void> => {
     const result = await deps.connection.dispatch(mutation)
     if (!result.ok) throw new Error(result.error)
+    if (result.notice) deps.report("info", result.notice)
   }
   /** The selected session, for a control that acts on whichever one is open. */
   const selected = () => session.sessionId ?? ""

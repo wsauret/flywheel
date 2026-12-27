@@ -1,8 +1,9 @@
+import { commandNotice } from "../../../../context/toast.js"
 import { batch, createMemo, createSignal, onCleanup, untrack } from "solid-js"
 import { errorMessage as extractErrorMessage } from "../../../../../infra/diagnostics/error-message.js"
 import { isSessionId } from "../../../../../infra/substrate/session-id.js"
 import { effectiveSessionShortTitle, isActiveActivity, SHORT_TITLE_MAX_CHARS, type SessionCatalogError, type SessionCatalogRow } from "../../../../../protocol/runtime/app-service-types.js"
-import { dispatchInterrupt, isInterruptible, offeredSessionControls, resumeMutationType } from "../../../../../protocol/client/work/session-controls.js"
+import { dispatchInterrupt, isInterruptible, offeredSessionControls, resumeMutationType, resumeNotice } from "../../../../../protocol/client/work/session-controls.js"
 import { sessionTitleMatcher } from "../../../../../protocol/client/session/session-title-match.js"
 import { contentResults, createContentSearch, type ContentAnswer } from "../../../../../protocol/client/session/chat-content-search.js"
 import { createListModalKeys, type ListModalKeyEvent } from "../../../../components/modal/select/modal-list-keys.js"
@@ -177,7 +178,9 @@ export function useSessionModal(deps: SessionModalDeps, contentSearchDelayMs?: n
     openSession(session)
     void deps.appService.dispatch({ type: resumeMutationType(session.kind), sessionId: session.id })
       .then((result) => {
-        if (!result.ok) showToast({ message: `Resume failed for ${subject}: ${result.error}`, variant: "error" })
+        if (!result.ok) return showToast({ message: `Resume failed for ${subject}: ${result.error}`, variant: "error" })
+        const notice = resumeNotice(result)
+        if (notice) showToast(commandNotice(notice))
       })
       .catch((err) => {
         showToast({ message: `Resume failed for ${subject}: ${extractErrorMessage(err)}`, variant: "error" })
@@ -330,7 +333,10 @@ export function useSessionModal(deps: SessionModalDeps, contentSearchDelayMs?: n
   function markChat(session: SessionCatalogRow, read: boolean): void {
     const failed = (reason: string) => showToast({ message: `Mark ${read ? "read" : "unread"} failed for ${sessionSubject(session)}: ${reason}`, variant: "error" })
     void deps.appService.dispatch({ type: read ? "chat.mark_read" : "chat.mark_unread", sessionId: session.id })
-      .then((result) => { if (!result.ok) failed(result.error) })
+      .then((result) => {
+        if (!result.ok) failed(result.error)
+        else if (result.notice) showToast(commandNotice(result.notice))
+      })
       .catch((err) => { failed(extractErrorMessage(err)) })
   }
 

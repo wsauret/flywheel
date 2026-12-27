@@ -23,7 +23,7 @@ import type { WebProviderDefinition } from "../../infra/providers/auth/web-provi
 import type { SubscriptionUsageReader } from "../../infra/providers/llm/usage/subscription-usage.js"
 import type { WebSearchProvider, WebSearchProviderId } from "../agent-runtime/web-search/types.js"
 import type { CommandMenuPosition, CommandOutcome, CommandReading, CommandSurfaceTarget } from "../../protocol/commands/command-catalog-protocol-types.js"
-import type { ModuleHealthCheck } from "../app-service/definitions/commands/module-health.js"
+import type { ModuleHealthCheck } from "../app-service/module-health.js"
 import type { CliNounContribution } from "./cli-contribution.js"
 import type { CommandHost, TranscriptCommandHost } from "../app-service/definitions/commands/command-host.js"
 import type { AccountModuleProtocolServices, ModuleProtocolContribution } from "../app-service/module-protocol-host.js"

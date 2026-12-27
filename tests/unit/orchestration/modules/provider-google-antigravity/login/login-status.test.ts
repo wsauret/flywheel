@@ -99,14 +99,25 @@ describe("the Google Antigravity section of /doctor", () => {
     observations.recordRequest(a.configDir, "served")
     observations.recordTokenStoreObservation(b.configDir, { keyringFailures: ["credential-manager-unavailable"] })
 
-    const report = await antigravityLoginHealth(antigravityLogins(authDir), observations, { enginePath: () => engine.path, pinned: engine.pinned })
+    const report = await antigravityLoginHealth(antigravityLogins(authDir), observations, { accountHome: home, enginePath: () => engine.path, pinned: engine.pinned })
 
     expect(report.attention).toBe(false)
-    expect(report.lines[0]).toBe(`Antigravity CLI: version ${QUALIFIED_ANTIGRAVITY_VERSION} (the qualified version, its bytes verified against the pin), at ${engine.path}.`)
-    expect(report.lines).toContain("a@example.com: logged in, as far as this process observed")
-    expect(report.lines).toContain(`a@example.com login folder: ${a.configDir}. Token store: a file in the login's private home; last observation: file storage, because no D-Bus session bus detected. Token presence: not checked (Flywheel reads no Antigravity credential). Last request in this process: served.`)
-    expect(report.lines.filter((line) => line.startsWith("b@example.com login folder:"))).toHaveLength(1)
-    expect(report.lines.find((line) => line.startsWith("b@example.com login folder:"))).toContain("last observation: file storage, because the OS credential manager is unavailable.")
+    expect(report.findings).toContain("a@example.com: logged in, as far as this process observed")
+    expect(report.details.slice(0, 2)).toEqual([
+      `Antigravity CLI: ${join("~", "bin", "agy")}`,
+      `Version: ${QUALIFIED_ANTIGRAVITY_VERSION} (the qualified version, its bytes verified against the pin)`,
+    ])
+    const folder = `a@example.com login folder: ${a.configDir.replace(home, "~")}`
+    const index = report.details.indexOf(folder)
+    expect(report.details.slice(index, index + 5)).toEqual([
+      folder,
+      "Token store: a file in the login's private home.",
+      "Last observation: file storage, because no D-Bus session bus detected.",
+      "Token presence: not checked (Flywheel reads no Antigravity credential).",
+      "Last request in this process: served.",
+    ])
+    expect(report.details.filter((line) => line.startsWith("b@example.com login folder:"))).toHaveLength(1)
+    expect(report.details).toContain("Last observation: file storage, because the OS credential manager is unavailable.")
   })
 
   test("needs attention for an engine of another version, a missing engine, a refused login, and a keyring that an engine reached", async () => {
@@ -114,23 +125,23 @@ describe("the Google Antigravity section of /doctor", () => {
     const engine = engineFile(home)
     const logins = antigravityLogins(authDir)
 
-    const other = await antigravityLoginHealth(logins, observations, { enginePath: () => engine.path, pinned: { ...engine.pinned, sha256: "0".repeat(64) } })
+    const other = await antigravityLoginHealth(logins, observations, { accountHome: home, enginePath: () => engine.path, pinned: { ...engine.pinned, sha256: "0".repeat(64) } })
     expect(other.attention).toBe(true)
-    expect(other.lines[0]).toBe(`The Antigravity CLI at ${engine.path} cannot serve: it does not hold the bytes of the qualified version ${QUALIFIED_ANTIGRAVITY_VERSION}. Reinstall Flywheel, or run bun run engine:antigravity:prepare in a source checkout.`)
+    expect(other.findings[0]).toBe(`The Antigravity CLI cannot serve: it does not hold the bytes of the qualified version ${QUALIFIED_ANTIGRAVITY_VERSION}. Reinstall Flywheel, or run bun run engine:antigravity:prepare in a source checkout.`)
 
-    const unpinned = await antigravityLoginHealth(logins, observations, { enginePath: () => engine.path, pinned: undefined })
+    const unpinned = await antigravityLoginHealth(logins, observations, { accountHome: home, enginePath: () => engine.path, pinned: undefined })
     expect(unpinned.attention).toBe(true)
-    expect(unpinned.lines[0]).toBe("The Antigravity CLI cannot serve: Flywheel pins no Antigravity CLI for this platform.")
+    expect(unpinned.findings[0]).toBe("The Antigravity CLI cannot serve: Flywheel pins no Antigravity CLI for this platform.")
 
-    const missing = await antigravityLoginHealth(logins, observations, { enginePath: () => { throw new Error("This checkout has no verified Antigravity CLI.") }, pinned: engine.pinned })
+    const missing = await antigravityLoginHealth(logins, observations, { accountHome: home, enginePath: () => { throw new Error("This checkout has no verified Antigravity CLI.") }, pinned: engine.pinned })
     expect(missing.attention).toBe(true)
-    expect(missing.lines[0]).toBe("The Antigravity CLI cannot start: This checkout has no verified Antigravity CLI.")
+    expect(missing.findings[0]).toBe("The Antigravity CLI cannot start: This checkout has no verified Antigravity CLI.")
 
     observations.recordRequest(a.configDir, "login-rejected")
     observations.recordTokenStoreObservation(b.configDir, { keyringFailures: ["timed-out"] })
-    const report = await antigravityLoginHealth(logins, observations, { enginePath: () => engine.path, pinned: engine.pinned })
+    const report = await antigravityLoginHealth(logins, observations, { accountHome: home, enginePath: () => engine.path, pinned: engine.pinned })
     expect(report.attention).toBe(true)
-    expect(report.lines).toContain("a@example.com: Google Antigravity refused this account's login in this profile. Log in again.")
-    expect(report.lines.find((line) => line.startsWith("b@example.com login folder:"))).toContain("last observation: the engine reached a keyring that it must not use (timed-out)")
+    expect(report.findings).toContain("a@example.com: Google Antigravity refused this account's login in this profile. Log in again.")
+    expect(report.details).toContain("Last observation: the engine reached a keyring that it must not use (timed-out).")
   })
 })

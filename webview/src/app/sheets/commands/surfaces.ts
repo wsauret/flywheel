@@ -1,13 +1,14 @@
 import type { BuiltInCommandDescriptor, CommandReading as CommandReadingKind, CommandSurfaceTarget, KernelSurface, SurfacePlace } from "../../../../../src/protocol/commands/command-catalog-protocol-types.js"
 import type { SurfaceOpening } from "../../../../../src/protocol/client/commands/surface-presentation.js"
 import { commandMenuGroups } from "../../../../../src/protocol/client/commands/command-menu.js"
-import { compactionReading, compactionTrigger } from "../../../../../src/protocol/client/chat/context-compaction.js"
+import { contextGaugeCopy } from "../../../../../src/protocol/client/chat/context-compaction.js"
 import { isClientSheetId, type ClientSheetId } from "../../../../../src/protocol/client/host/host-contract.js"
 import { describeUpdateStatus } from "../../../../../src/protocol/client/runtime/copy/update-status-copy.js"
 import { chatOnlyCommandNotice, UNKNOWN_COMMAND_NOTICE } from "../../../../../src/protocol/client/commands/slash-route.js"
 import { summaryOf } from "../../../client/session/view-state.js"
 import { handlerRefusal, type CommandRoute } from "../../../client/commands/command-choices.js"
 import type { ClientContextValue } from "../../client-context.js"
+import { DoctorSheet } from "../doctor-sheet.js"
 import { openFont, openTheme } from "../settings/appearance.js"
 import { openHeaderEditor } from "../settings/header-editor.js"
 import { requestServiceRestart } from "../workspace/service-restart.js"
@@ -61,6 +62,7 @@ function kernelSurfaces(client: ClientContextValue): KernelSurfaceTable {
         : { kind: "pick-profile" }),
     },
     status: { open: () => client.openSheet("status"), value: () => describeUpdateStatus(client.state().update?.status) },
+    doctor: { open: () => client.openLocalSheet(DoctorSheet) },
     "keyboard-shortcuts": sheet("shortcuts"),
     commands: sheet("commands"),
     "new-chat": newChat,
@@ -105,15 +107,11 @@ interface CommandReading {
 /** This client's reading for each reading a command descriptor can name
  *  (ARCH-PROTOCOL-037: keyed by reading, never by command id). */
 const COMMAND_READINGS = {
-  // The runway left before auto-compaction, as the context gauge reads it.
   "context-window": (client) => {
     const budget = client.state().budget
     if (budget === undefined) return undefined
     if (budget.totalsLoading) return { text: "totals loading", busy: true }
-    const reading = compactionReading(budget.contextPromptTokens, compactionTrigger(budget))
-    if (reading !== null) return { text: `${reading.remainingPercent}% left${budget.totalsUpdating ? " · updating" : ""}` }
-    // The mark takes the place of "of window", so a narrow row keeps its one line.
-    return { text: `${Math.round(budget.contextPercent)}% ${budget.totalsUpdating ? "used · updating" : "of window used"}` }
+    return { text: `${contextGaugeCopy(budget).percentUsed}${budget.totalsUpdating ? " · updating" : ""}` }
   },
 } satisfies { readonly [K in CommandReadingKind]: (client: ClientContextValue) => CommandReading | undefined }
 

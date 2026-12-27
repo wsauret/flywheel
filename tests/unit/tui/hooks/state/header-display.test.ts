@@ -29,19 +29,20 @@ describe("header readings", () => {
     const [budget, setBudget] = createSignal<BudgetView>(readyBudget({ contextPercent: 43, contextPromptTokens: 85_000, compactionTriggerTokens: 170_000 }))
     const header = headerDisplay({ signals: { budgetView: budget, display: { get compactionThreshold() { return threshold() } } } })
     expect(readingsText(header.drawn())).toBe("project · 50% ctx")
-    expect(header.contextCopy()).toMatchObject({ reading: "50% of context remaining until auto-compact.", detail: "85,000 of 170,000 tokens before compaction." })
+    expect(header.contextCopy()).toMatchObject({ reading: "85,000 tokens used.", detail: "This session compacts by itself at 170,000 tokens." })
     setThreshold(0)
-    expect(readingsText(header.drawn())).toBe("project · 50% ctx")
+    expect(readingsText(header.drawn())).toBe("project · 43% ctx")
+    expect(header.contextCopy()).toMatchObject({ reading: "85,000 tokens used, 43% of the model's window.", detail: "Automatic compaction is off." })
 
     setBudget(readyBudget({ contextPercent: 95, contextPromptTokens: 258_700 }))
-    expect(readingsText(header.drawn())).toBe("project · 258.7k ctx")
-    expect(header.contextCopy()?.detail).toBe("258,700 tokens in context; auto-compact is off.")
+    expect(readingsText(header.drawn())).toBe("project · 95% ctx")
+    expect(header.contextCopy()).toMatchObject({ reading: "258,700 tokens used, 95% of the model's window.", detail: "Automatic compaction is off." })
     setThreshold(350_000)
     expect(readingsText(header.drawn())).toBe("project · 74% ctx")
 
     setBudget(readyBudget({ contextPercent: 90, contextPromptTokens: 900_000, compactionTriggerTokens: 0 }))
     expect(readingsText(header.drawn())).toBe("project · 90% ctx")
-    expect(header.contextCopy()?.detail).toBe("900,000 tokens in context; auto-compact is deferred.")
+    expect(header.contextCopy()).toMatchObject({ reading: "900,000 tokens used, 90% of the model's window.", detail: "This session compacts by itself when the window is full." })
   }))
 
   it("keeps the time and the context slot while no totals are known, then shows the first that are", () => owned(() => {

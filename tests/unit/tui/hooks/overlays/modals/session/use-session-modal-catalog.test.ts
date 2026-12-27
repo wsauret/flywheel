@@ -101,13 +101,14 @@ describe("useSessionModal catalog lifecycle", () => {
       } finally { dispose() }
     })
   })
-  it("says so in a toast when the runtime refuses to mark unread a chat with nothing to read", async () => {
+  it("distinguishes an empty mark unread from a write failure", async () => {
     await createRoot(async (dispose) => {
       try {
         const showToast = mock((_toast: { message: string; variant: string }) => {})
+        let empty = true
         const { hook, modals } = createModal({
           sessions: [session({ id: "quiet", title: "Quiet" })],
-          dispatch: async (command) => command.type === "chat.mark_unread" ? { ok: false, error: "it has no message to read since it last started" } : { ok: true },
+          dispatch: async (command) => command.type !== "chat.mark_unread" ? { ok: true } : empty ? { ok: true, notice: "This session has nothing to mark unread." } : { ok: false, error: "write failed" },
           showToast,
         })
         hook.openSessionsModal()
@@ -115,7 +116,12 @@ describe("useSessionModal catalog lifecycle", () => {
         pressCtrl(modals, "t")
         await Promise.resolve()
         await Promise.resolve()
-        expect(showToast).toHaveBeenCalledWith({ message: "Mark unread failed for Quiet: it has no message to read since it last started", variant: "error" })
+        expect(showToast).toHaveBeenCalledWith({ message: "This session has nothing to mark unread.", variant: "info", duration: 8000 })
+        empty = false
+        pressCtrl(modals, "t")
+        await Promise.resolve()
+        await Promise.resolve()
+        expect(showToast).toHaveBeenCalledWith({ message: "Mark unread failed for Quiet: write failed", variant: "error" })
       } finally { dispose() }
     })
   })

@@ -141,8 +141,8 @@ export function createHeaderDisplay(deps: HeaderDisplayDeps): HeaderDisplay {
     return statisticsOf(foreground, signals.display.compactionThreshold)
   })
   const contextCopy = createMemo(() => {
-    const context = statistics()?.context
-    return context === undefined ? null : contextGaugeCopy(context)
+    const current = statistics()
+    return current?.context === undefined ? null : contextGaugeCopy(current.context, current.updating)
   })
   const totalValue = createMemo(() => totalValueCopy(statistics()))
 

@@ -1,3 +1,4 @@
+import { commandNotice } from "../context/toast.js"
 import type { BuiltInCommandDescriptor, CommandOutcome } from "../../protocol/commands/command-catalog-protocol-types.js"
 import type { BuiltInCommandContext, BuiltInCommandDefinition } from "./command-types.js"
 import { chordForCommand, type Keymap } from "../terminal/keymap/keymap.js"
@@ -13,7 +14,7 @@ type OutcomePresenter = Pick<BuiltInCommandContext, "showToast" | "focusSession"
 async function presentCommandOutcome(context: OutcomePresenter, outcome: CommandOutcome, openSurface: ReturnType<BuiltInCommandContext["captureSurfaceOpener"]>): Promise<boolean> {
   switch (outcome.kind) {
     case "none": return true
-    case "message": context.showToast({ message: outcome.message, variant: "info" }); return true
+    case "message": context.showToast(commandNotice(outcome.message)); return true
     case "warning": context.showToast({ message: outcome.message, variant: "warning" }); return true
     case "unavailable": context.showToast({ message: outcome.message, variant: "warning" }); return false
     case "open": openSurface(outcome.surface, outcome.sessionId); return true

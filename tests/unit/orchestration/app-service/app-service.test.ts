@@ -347,6 +347,23 @@ describe("FlywheelAppService", () => {
     expect(calls).toEqual([{ sessionId: "chat-1", beforeSessionId: null }])
   })
 
+  test("an answer that carries the session's row keeps what the action said", async () => {
+    const service = createFlywheelAppService({
+      projectRoot: FIXTURE_EXECUTION_CWD,
+      projection: createFrontendProjection({ sessionStore: fakeSessionStore(new Map([["chat-1", chatEntry()]])), manager: managerWithSessions([durableRow("chat-1")]), projectRoot: FIXTURE_EXECUTION_CWD }),
+      bus: createRuntimeUiBus(),
+      ...fakeProjections(),
+      runtimeSupervisor: runtimeSupervisor({
+        resumeChat: async () => ({ ok: true, nothingToResume: true }),
+        sendChat: async () => ({ ok: true, confirmedSubmissionIds: ["submission-1"] }),
+      }),
+    })
+    const sessionCatalogRow = expect.objectContaining({ id: "chat-1" })
+
+    await expect(service.dispatch({ type: "chat.resume", sessionId: "chat-1" })).resolves.toEqual({ ok: true, sessionId: "chat-1", nothingToResume: true, sessionCatalogRow })
+    await expect(service.dispatch({ type: "session.send", sessionId: "chat-1", input: "hi" })).resolves.toEqual({ ok: true, sessionId: "chat-1", confirmedSubmissionIds: ["submission-1"], inTranscript: true, sessionCatalogRow })
+  })
+
   test("auth.refresh republishes the profile that changed", async () => {
     const store = fakeSessionStore(new Map())
     const manager = fakeManager()

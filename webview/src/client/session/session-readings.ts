@@ -173,7 +173,7 @@ export function createSessionReadings(options: {
      *  threshold. The recorded totals of its row stand in until the live ones
      *  land. `rowOf` can search the whole list, so it is called only while no
      *  live totals are held. */
-    budgetSummary(compactionThreshold: number, rowOf: (sessionId: string) => SessionRow | undefined): BudgetSummary | undefined {
+    budgetSummary(compactionThreshold: number | undefined, rowOf: (sessionId: string) => SessionRow | undefined): BudgetSummary | undefined {
       if (selected === undefined) return undefined
       const known = budgets.get(selected)
       if (known?.totalsLoading === false) {

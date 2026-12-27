@@ -1,10 +1,11 @@
+import { collapseHome } from "../../../../infra/platform/files/home-path.js"
 import { holdsPinnedAntigravityBytes, QUALIFIED_ANTIGRAVITY_VERSION, type AntigravityPinnedBytes } from "../../../../infra/update/distribution/antigravity-engine-pin.js"
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
 import type { ExternalLoginProblem, ExternalLoginQuestion, LoginWaitAnswer } from "../../../../infra/providers/llm/access/access-provider.js"
 import { Log } from "../../../../infra/diagnostics/log.js"
 import { RouteUnavailableError } from "../../../agent-runtime/llm/errors.js"
 import { classifyProviderFailure } from "../../../agent-runtime/llm/stream/provider-failure.js"
-import type { ModuleHealthReport } from "../../../app-service/definitions/commands/module-health.js"
+import type { ModuleHealthReport } from "../../../app-service/module-health.js"
 import { GOOGLE_ANTIGRAVITY_LABEL, LOGIN_PROGRAM_LABEL } from "../names.js"
 import { reachedKeyringKinds, type TokenStoreKind, type TokenStoreObservation } from "../engine/token-store.js"
 import type { ExternalAccount } from "../../../../infra/providers/auth/provider-account.js"
@@ -264,41 +265,48 @@ export interface ProfileLogin {
  * reach the person's keychain. Nothing here reads a token, a secret, or a credential file: whether agy still holds a
  * token is not checked.
  */
-export async function antigravityLoginHealth(logins: readonly ProfileLogin[], observations: LoginObservations, options: { readonly enginePath: () => string; readonly pinned: AntigravityPinnedBytes | undefined }): Promise<ModuleHealthReport> {
-  const lines: string[] = []
+export async function antigravityLoginHealth(logins: readonly ProfileLogin[], observations: LoginObservations, options: { readonly accountHome: string; readonly enginePath: () => string; readonly pinned: AntigravityPinnedBytes | undefined }): Promise<ModuleHealthReport> {
+  const findings: string[] = []
+  const details: string[] = []
   let attention = false
   let engine: string | undefined
   try {
     engine = options.enginePath()
+    details.push(`${LOGIN_PROGRAM_LABEL}: ${collapseHome(engine, options.accountHome)}`)
   } catch (error) {
     attention = true
-    lines.push(`The ${LOGIN_PROGRAM_LABEL} cannot start: ${errorMessage(error)}`)
+    findings.push(`The ${LOGIN_PROGRAM_LABEL} cannot start: ${errorMessage(error)}`)
   }
   if (engine !== undefined && options.pinned === undefined) {
     attention = true
-    lines.push(`The ${LOGIN_PROGRAM_LABEL} cannot serve: Flywheel pins no ${LOGIN_PROGRAM_LABEL} for this platform.`)
+    findings.push(`The ${LOGIN_PROGRAM_LABEL} cannot serve: Flywheel pins no ${LOGIN_PROGRAM_LABEL} for this platform.`)
   } else if (engine !== undefined && options.pinned !== undefined) {
     if (await holdsPinnedAntigravityBytes(engine, options.pinned)) {
-      lines.push(`${LOGIN_PROGRAM_LABEL}: version ${QUALIFIED_ANTIGRAVITY_VERSION} (the qualified version, its bytes verified against the pin), at ${engine}.`)
+      details.push(`Version: ${QUALIFIED_ANTIGRAVITY_VERSION} (the qualified version, its bytes verified against the pin)`)
     } else {
       attention = true
-      lines.push(`The ${LOGIN_PROGRAM_LABEL} at ${engine} cannot serve: it does not hold the bytes of the qualified version ${QUALIFIED_ANTIGRAVITY_VERSION}. Reinstall Flywheel, or run bun run engine:antigravity:prepare in a source checkout.`)
+      findings.push(`The ${LOGIN_PROGRAM_LABEL} cannot serve: it does not hold the bytes of the qualified version ${QUALIFIED_ANTIGRAVITY_VERSION}. Reinstall Flywheel, or run bun run engine:antigravity:prepare in a source checkout.`)
     }
   }
-  if (!logins.some((login) => login.account !== undefined)) lines.push(`No ${GOOGLE_ANTIGRAVITY_LABEL} account is logged in to this profile. Log in from Authentication.`)
+  if (!logins.some((login) => login.account !== undefined)) findings.push(`No ${GOOGLE_ANTIGRAVITY_LABEL} account is logged in to this profile. Log in from Authentication.`)
   for (const { loginDir, account } of logins) {
+    const folder = collapseHome(loginDir, options.accountHome)
     if (account === undefined) {
-      lines.push(`Login folder ${loginDir} holds no ${GOOGLE_ANTIGRAVITY_LABEL} login that this release reads.`)
+      details.push(`Login folder ${folder} holds no ${GOOGLE_ANTIGRAVITY_LABEL} login that this release reads.`)
       continue
     }
     const failure = observations.failure(loginDir)
     const store = observations.tokenStore(loginDir)
     const observation = observationText(store.observation)
     if (failure !== undefined || observation.attention) attention = true
-    lines.push(
-      `${account.identity}: ${failure === undefined ? "logged in, as far as this process observed" : failureMessage(failure)}`,
-      `${account.identity} login folder: ${loginDir}. Token store: ${tokenStoreKindText(store.kind)}; last observation: ${observation.text}. Token presence: not checked (Flywheel reads no Antigravity credential). Last request in this process: ${outcomeText(observations.outcome(loginDir))}.`,
+    findings.push(`${account.identity}: ${failure === undefined ? "logged in, as far as this process observed" : failureMessage(failure)}`)
+    details.push(
+      `${account.identity} login folder: ${folder}`,
+      `Token store: ${tokenStoreKindText(store.kind)}.`,
+      `Last observation: ${observation.text}.`,
+      "Token presence: not checked (Flywheel reads no Antigravity credential).",
+      `Last request in this process: ${outcomeText(observations.outcome(loginDir))}.`,
     )
   }
-  return { attention, lines }
+  return { attention, findings, details }
 }

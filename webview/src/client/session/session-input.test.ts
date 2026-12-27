@@ -165,11 +165,12 @@ test("handoff refusal returns false with one warning and no failed-delivery row"
   } finally { actions.dispose(); session.dispose() }
 })
 
-test("a refused skip, answer, or other control on the open session reaches the action boundary with the runtime's words", async () => {
+test("an empty Resume is a notice, while refused controls reach the action boundary with the runtime's words", async () => {
   const refuse = (error: string) => async () => ({ ok: false as const, error })
   const connection: RuntimeConnection = {
     ...deliveryConnection([CONNECTED_PROVIDER]).connection,
     dispatch: runtimeDispatch({
+      "subagent.resume": async () => ({ ok: true, nothingToResume: true }),
       "question.cancel": refuse("This question was already answered."),
       "question.answer": refuse("This question was already skipped."),
       "chat.compact": refuse("No active context to compact yet"),
@@ -184,6 +185,9 @@ test("a refused skip, answer, or other control on the open session reaches the a
     report: (_severity, message) => { reports.push(message) }, captureSurfaceOpener: () => () => {},
   })
   try {
+    actions.resume()
+    await settle()
+    assert.deepEqual(reports.splice(0), ["Nothing to resume."])
     actions.cancelQuestion("ask-1")
     actions.answer("ask-1", { "Pace?": { kind: "freeform", text: "Fast" } })
     actions.compact()

@@ -211,10 +211,15 @@ describe("useSessionModal", () => {
     await createRoot(async (dispose) => {
       const query = "chat"
       mockClipboardCopy.mockClear()
-      const { hook, modals, appService, activateSession, closeChat } = createModal({ sessions: [
-        session({ id: "chat-running", title: "Running chat", lifecycleState: "active", activity: "generating", admittedActions: ["chat.interrupt", "session.delete"], lastUpdated: "2026-05-22T00:02:00.000Z" }),
-        session({ id: "chat-paused", title: "Paused chat", admittedActions: ["chat.resume", "session.delete"], lastUpdated: "2026-05-22T00:01:00.000Z" }),
-      ] })
+      const showToast = mock(() => {})
+      const { hook, modals, appService, activateSession, closeChat } = createModal({
+        showToast,
+        dispatch: async command => command.type === "chat.resume" ? { ok: true, nothingToResume: true } : { ok: true },
+        sessions: [
+          session({ id: "chat-running", title: "Running chat", lifecycleState: "active", activity: "generating", admittedActions: ["chat.interrupt", "session.delete"], lastUpdated: "2026-05-22T00:02:00.000Z" }),
+          session({ id: "chat-paused", title: "Paused chat", admittedActions: ["chat.resume", "session.delete"], lastUpdated: "2026-05-22T00:01:00.000Z" }),
+        ],
+      })
       const select = (id: string) => hook.selectModalItem(hook.sessionModalResult().rows.findIndex((row) => row.kind === "session" && row.session.id === id))
       hook.openSessionsModal()
       hook.handleSessionFilter(query)
@@ -226,6 +231,8 @@ describe("useSessionModal", () => {
       pressCtrl(modals, "r")
       expect(activateSession).toHaveBeenCalledWith(expect.objectContaining({ id: "chat-paused" }))
       expect(appService.dispatch).toHaveBeenCalledWith({ type: "chat.resume", sessionId: "chat-paused" })
+      await Bun.sleep(0)
+      expect(showToast).toHaveBeenCalledWith({ message: "Nothing to resume.", variant: "info", duration: 8000 })
 
       hook.openSessionsModal()
       hook.handleSessionFilter(query)

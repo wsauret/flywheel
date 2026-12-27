@@ -300,7 +300,7 @@ describe("runtime command bindings", () => {
       const accepted = await definition.execute(harness.context, undefined)
       return { ...harness, accepted }
     }
-    expect((await run({ kind: "message", message: "hello" })).showToast).toHaveBeenCalledWith({ message: "hello", variant: "info" })
+    expect((await run({ kind: "message", message: "hello" })).showToast).toHaveBeenCalledWith({ message: "hello", variant: "info", duration: 8000 })
     const unavailable = await run({ kind: "unavailable", message: "gone" })
     expect(unavailable.showToast).toHaveBeenCalledWith({ message: "gone", variant: "warning" })
     expect(unavailable.accepted).toBe(false)

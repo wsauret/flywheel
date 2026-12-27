@@ -252,6 +252,7 @@ export function buildAppService(sessionStore: ReturnType<typeof createSessionSto
       subscriptionSpendConsent: (profileId) => ({ kind: "available", profileId, usageGeneration: 0, authorityIncarnation: "test", authorityRevision: 0, accounts: [] }),
     }),
     commandCatalog: { snapshot: () => ({ revision: 1, builtInCommands: [], offCommands: [] }), dispose: async () => {} },
+    doctorReport: async () => [],
     commandInvoke: { invoke: async () => ({ kind: "unavailable" as const, message: "Commands are not used in this harness" }) },
     historyProjection: testSessionDetailProjection({ sessionStore, manager, reader: eventStore, projectionReader: reader, projectRoot: HARNESS_PROJECT_ROOT }),
     runtimeSupervisor: runtimeSupervisor(),

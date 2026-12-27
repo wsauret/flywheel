@@ -39,8 +39,8 @@ test("Status ID and Spend follow the reactive selected budget", async () => {
 
     mounted.setReady()
     assert.equal(mounted.row("Context"), context)
-    assert.match(mounted.text(), /4,000 prompt tokens/)
-    assert.match(mounted.text(), /25% of (the )?context window/)
+    assert.match(mounted.text(), /4,000 tokens/)
+    assert.match(mounted.text(), /4% used/)
     assert.equal(mounted.sessionDetail()?.properties["aria-busy"], undefined)
     assert.match(mounted.sessionDetailText(), /12,345 tokens/)
     assert.equal(mounted.spendValue()?.properties["aria-busy"], undefined)
@@ -48,6 +48,9 @@ test("Status ID and Spend follow the reactive selected budget", async () => {
     assert.equal(mounted.stableControl(), stable)
     const spend = mounted.spendValue()
     const known = { ...empty, totalTokens: 10, contextPromptTokens: 5, cost: 1, contextPercent: 5 }
+    mounted.setBudget({ ...known, compactionThreshold: undefined, compactionTriggerTokens: 10 })
+    assert.equal(textContent(context), "Contexttotals loading")
+    assert.equal(mounted.spendValueText(), "10 tokens · Subscription value ~$1.00")
     mounted.setBudget({ ...known, totalsUpdating: true })
     for (const [label, mark] of [["ID", "totals updating"], ["Context", "updating"], ["Spend", "updating"]] as const) {
       const marked = mounted.row(label)

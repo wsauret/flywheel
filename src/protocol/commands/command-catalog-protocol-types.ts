@@ -14,6 +14,7 @@ type BuiltInCommandId = string
  *  - `settings`: Settings, at the place a `place` target names.
  *  - `auth-profiles`: Active profile; the argument names a profile to switch to.
  *  - `status`: Status.
+ *  - `doctor`: The health report for enabled modules.
  *  - `keyboard-shortcuts`: Keyboard shortcuts.
  *  - `commands`: the full command list.
  *  - `new-chat`: a new chat, brought to the front.
@@ -32,7 +33,7 @@ type BuiltInCommandId = string
  *  - `close-chat`: Close chat on the chat in front, which ends its work now
  *    (PI-INTERACTION-082, PI-INTERACTION-119); refused in an agent's view. */
 export type KernelSurface =
-  | "background" | "models" | "provider-models" | "settings" | "auth-profiles" | "status" | "keyboard-shortcuts" | "commands"
+  | "background" | "models" | "provider-models" | "settings" | "auth-profiles" | "status" | "doctor" | "keyboard-shortcuts" | "commands"
   | "new-chat" | "sessions" | "resume" | "attach-files" | "find" | "copy" | "close-chat"
   | "theme" | "header" | "font" | "clear" | "restart" | "exit"
 
@@ -62,7 +63,7 @@ export interface CommandMenuPosition {
 }
 
 /** A reading a client shows beside the entry of a command that opens no
- *  surface. `context-window`: the runway left before auto-compaction. A
+ *  surface. `context-window`: the percentage used on the context gauge. A
  *  command that opens a surface reads through that surface instead. */
 export type CommandReading = "context-window"
 
@@ -149,4 +150,12 @@ export type CommandOutcome =
 
 export function commandCatalogCursor() {
   return { scope: "workspace", domain: "commands" } as const
+}
+
+/** Findings come before supporting details. The runtime orders sections that need attention first. */
+export interface DoctorSection {
+  readonly title: string
+  readonly attention: boolean
+  readonly findings: readonly string[]
+  readonly details: readonly string[]
 }

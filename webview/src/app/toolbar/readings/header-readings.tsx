@@ -126,11 +126,11 @@ export function HeaderReadings(props: { readonly children: JSX.Element; readonly
     const described = () => {
       if (!isContext || statistics() === undefined) return `${row().label}: ${row().words}`
       const copy = context()
-      return copy === undefined ? "Context totals loading" : `Context usage ${Math.round(copy.used * 100)}%${statistics()?.updating ? ", totals updating" : ""}. ${copy.reading}`
+      return copy === undefined ? "Context totals loading" : `Context usage ${copy.percent}${statistics()?.updating ? ", totals updating" : ""}. ${copy.reading} ${copy.detail}`
     }
     const tooltip = () => {
       if (reorder.held(id) || explained()) return undefined
-      return isContext && context() !== undefined ? `${context()?.reading}\nClick for context details.` : described()
+      return described()
     }
     onCleanup(() => {
       const element = elements.get(id)

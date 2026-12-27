@@ -10,14 +10,44 @@ These are the default keys of the terminal interface. The `/shortcuts` command s
 | --- | --- |
 | `alt+enter / enter` | Send prompt |
 | `shift+enter / ctrl+enter / ctrl+j` | Insert new line |
-| `esc` | Close/cancel/interrupt |
+| `esc` | Close, cancel, or interrupt |
 | `! command` | Run in the project directory · esc returns to the message prompt |
-| `up arrow (column 1)` | Open prompt history |
+| `up arrow` | Open prompt history from the first column |
 | `up/down arrows · enter · esc` | Navigate prompt lists |
 | `tab` | Complete slash command |
-| `right arrow` | Accept ghost text |
+| `right arrow` | Accept the suggestion |
 | `ctrl+v / super+v` | Paste clipboard image |
 | `/help` | Commands |
+
+## App navigation
+
+| Keys | Action |
+| --- | --- |
+| `ctrl+p` | Commands |
+| `ctrl+n` | New session |
+| `ctrl+s` | Sessions |
+| `ctrl+f` | Find in transcripts |
+| `ctrl+w` | Close tab |
+| `ctrl+r` | Resume an interrupted session |
+| `tab / shift+tab` | Cycle sessions |
+| `ctrl+1 .. ctrl+9` | Activate tab |
+| `pageup / pagedown` | Scroll output |
+| `ctrl+pageup / ctrl+pagedown` | Scroll half page |
+| `home / end` | Jump to top / bottom |
+
+## Sessions
+
+| Keys | Action |
+| --- | --- |
+| `ctrl+d` | Delete |
+| `ctrl+e` | Rename |
+| `ctrl+y` | Copy session ID |
+| `ctrl+r` | Resume |
+| `ctrl+g` | Interrupt |
+| `ctrl+t` | Mark read or mark unread |
+| `ctrl+x` | Close session |
+| `enter` | Open |
+| `esc` | Close |
 
 ## Text editing
 
@@ -62,36 +92,6 @@ These are the default keys of the terminal interface. The `/shortcuts` command s
 | `alt+shift+b / alt+shift+left arrow` | Select one word backward |
 | `ctrl+shift+a / super+a` | Select all |
 | `ctrl+shift+a / super+a, then backspace` | Clear entry after Select all |
-
-## App navigation
-
-| Keys | Action |
-| --- | --- |
-| `ctrl+p` | Commands |
-| `ctrl+n` | New session |
-| `ctrl+s` | Sessions |
-| `ctrl+f` | Find in transcripts |
-| `ctrl+w` | Close tab |
-| `ctrl+r` | Resume an interrupted session |
-| `tab / shift+tab` | Cycle sessions |
-| `ctrl+1 .. ctrl+9` | Activate tab |
-| `pageup / pagedown` | Scroll output |
-| `ctrl+pageup / ctrl+pagedown` | Scroll half page |
-| `home / end` | Jump to top / bottom |
-
-## Sessions
-
-| Keys | Action |
-| --- | --- |
-| `ctrl+d` | Delete |
-| `ctrl+e` | Rename |
-| `ctrl+y` | Copy session ID |
-| `ctrl+r` | Resume |
-| `ctrl+g` | Interrupt |
-| `ctrl+t` | Mark read or mark unread |
-| `ctrl+x` | Close session |
-| `enter` | Open |
-| `esc` | Close |
 
 ## Changing a key
 

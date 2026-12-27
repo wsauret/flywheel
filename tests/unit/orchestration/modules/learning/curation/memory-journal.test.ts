@@ -8,7 +8,8 @@ import { evaluateMemoryCurationTriggers, memoryCurationReasons, memoryHistoryRow
 import { memoryCurationProposedFact, memoryWrittenFact } from "../../../../../../src/workflows/learning/memory/memory-fact-writers.js"
 import type { LearningScope } from "../../../../../../src/infra/definitions/learning/learning-scope.js"
 import { countStateRequests } from "../../../../../helpers/state-requests.js"
-import { temporaryDirectories } from "../../../../../helpers/directories.js"
+import { runMemoryCommand } from "../../../../../../src/orchestration/modules/learning/review/memory-command.js"
+import { temporaryDirectories, testDirectories } from "../../../../../helpers/directories.js"
 
 const tempDir = temporaryDirectories()
 let store: LocalSqliteEventStore
@@ -49,6 +50,12 @@ async function propose(inputs: MemoryCurationState["identities"], operations: Pa
 }
 
 describe("memory history", () => {
+  it("offers both memory actions as a notice with no argument and warns for a wrong word", async () => {
+    const host = { session: undefined, directories: testDirectories("/scratch"), authDirectory: () => "/scratch", projectionReader: asAsyncEventReadSurface(store), runOwnedCommand: undefined }
+    expect(await runMemoryCommand(host, undefined)).toEqual({ kind: "message", message: "Use /memory maintain to tidy saved memories, or /memory history to see what was saved." })
+    expect((await runMemoryCommand(host, "wrong")).kind).toBe("warning")
+  })
+
   it("lists writes and proposals newest first, marking unrecorded changes before and between writes", async () => {
     await write("global", 4, 5, ["Prefers tabs."])
     await write("project", null, 1, ["Use bun."])

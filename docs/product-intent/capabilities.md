@@ -132,7 +132,7 @@ When one module's part of a screen (its status line, panel, view, or badge) fail
 
 ## PI-CAP-009: Doctor reports each enabled module separately
 
-The doctor command reports, in its own section, the health of each enabled module that has a health check, and says when a section needs the person to act. A check that fails is reported in its section and does not stop the other checks. A module that is off adds no section.
+The doctor command reports, in its own section, the health of each enabled module that has a health check, and says when a section needs the person to act. A check that fails is reported in its section and does not stop the other checks. A module that is off adds no section. The report opens in its own view on every client and stays until the person closes it. Sections that need the person come first.
 
 ## PI-CAP-010: Agent file changes carry Git AI attribution
 

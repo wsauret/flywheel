@@ -20,7 +20,7 @@ export function ContextRing(props: { readonly copy: ContextGaugeCopy | undefined
       <circle class="ring-fill" cx="8" cy="8" r="6" transform="rotate(-90 8 8)" stroke-dasharray={`${((props.copy?.used ?? 0) * RING).toFixed(2)} ${RING.toFixed(2)}`} />
     </svg>
     <Show when={!props.empty} fallback={<span class="reading-muted">0%</span>}>
-      <span>{props.copy === undefined ? "…" : `${Math.round(props.copy.used * 100)}%`}</span>
+      <span>{props.copy === undefined ? "…" : props.copy.percent}</span>
     </Show>
   </>
 }

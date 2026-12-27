@@ -10,6 +10,10 @@ test("every header layout carries the session's live worktree branch and accessi
   for (const layout of ["wide", "folded", "phone", "narrow"] as const) {
     const mounted = fixture.mountToolbarBudget(layout)
     try {
+      if (layout === "wide" || layout === "folded") {
+        const label = mounted.stableControl()?.properties.title
+        assert.match(String(label), layout === "folded" ? /^Show the session list \((⌘B|Ctrl\+B)\)$/ : /^Hide the session list \((⌘B|Ctrl\+B)\)$/)
+      }
       const directories = { "/scratch/project": { branch: "main" }, "/linked/package": { branch: "feature", worktreeRoot: "/linked" } }
       mounted.setLocation("/linked/package", { directories })
       assert.equal(mounted.location()?.properties.title, "/linked/package")
@@ -65,7 +69,7 @@ test("the header shows the chosen readings in order, and each keeps its control 
     assert.equal(mounted.stableControl(), stable)
     mounted.setBudget({ ...ready, billedCost: 0.75, averageGenerationTokensPerSecond: 24.56, totalsUpdating: true })
     assert.deepEqual(mounted.texts(), ["4% · totals updating", "$0.75", "~$0.50", "3m 09s", "25 tok/s"])
-    assert.equal(mounted.contextButton()?.properties["aria-label"], "Context usage 4%, totals updating. 96% of context remaining until auto-compact.")
+    assert.equal(mounted.contextButton()?.properties["aria-label"], "Context usage 4%, totals updating. 4,000 tokens used. This session compacts by itself at 100,000 tokens.")
     assert.deepEqual(mounted.readings(), before)
     mounted.setBudget({ ...ready, billedCost: 0.75, averageGenerationTokensPerSecond: 24.56 })
     assert.deepEqual(mounted.texts(), ["4%", "$0.75", "~$0.50", "3m 09s", "25 tok/s"])
@@ -236,17 +240,21 @@ test("the context reading shows loading and usage, and compacts only through its
     assert.equal(mounted.contextButton()?.properties["aria-label"], "Context totals loading")
     mounted.setBudget(ready)
     assert.equal(mounted.contextText(), "4%")
-    assert.equal(mounted.contextButton()?.properties["aria-label"], "Context usage 4%. 96% of context remaining until auto-compact.")
-    mounted.setBudget({ ...ready, compactionThreshold: 0 })
+    assert.equal(mounted.contextButton()?.properties["aria-label"], "Context usage 4%. 4,000 tokens used. This session compacts by itself at 100,000 tokens.")
+    const button = mounted.contextButton()
+    mounted.setBudget({ ...ready, compactionTriggerTokens: 0 })
+    assert.equal(mounted.contextButton()?.properties["aria-label"], "Context usage 25%. 4,000 tokens used, 25% of the model's window. This session compacts by itself when the window is full.")
+    mounted.setBudget({ ...ready, compactionThreshold: 0, compactionTriggerTokens: 8_000 })
+    assert.equal(mounted.contextButton(), button)
     assert.equal(mounted.contextText(), "25%")
-    assert.equal(mounted.contextButton()?.properties["aria-label"], "Context usage 25%. 25% of the context window used.")
+    assert.equal(mounted.contextButton()?.properties["aria-label"], "Context usage 25%. 4,000 tokens used, 25% of the model's window. Automatic compaction is off.")
     mounted.click(mounted.contextButton())
     assert.ok(mounted.popover("Context"))
     assert.equal(mounted.contextButton()?.properties.title, undefined, "the hover tooltip must not cover the explanation")
     assert.equal(mounted.compactions(), 0)
     mounted.compactContext()
     assert.equal(mounted.popover("Context"), undefined)
-    assert.match(String(mounted.contextButton()?.properties.title), /Click for context details/)
+    assert.equal(mounted.contextButton()?.properties.title, mounted.contextButton()?.properties["aria-label"])
     assert.equal(mounted.compactions(), 1)
     assert.equal(mounted.contextButton()?.properties["aria-busy"], true)
     await mounted.answerCompaction()

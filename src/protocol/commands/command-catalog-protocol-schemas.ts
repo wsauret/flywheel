@@ -1,6 +1,6 @@
 import { Schema } from "effect"
 import { exactStruct } from "../../infra/guards/exact-struct.js"
-import type { CommandCatalogPatchPayload, CommandOutcome, RuntimeCommandCatalogResult, RuntimeCommandInvocation } from "./command-catalog-protocol-types.js"
+import type { CommandCatalogPatchPayload, CommandOutcome, DoctorSection, RuntimeCommandCatalogResult, RuntimeCommandInvocation } from "./command-catalog-protocol-types.js"
 
 const NonNegativeInt = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
 const RuntimePositionSchema = Schema.Number
@@ -42,3 +42,7 @@ export const CommandOutcomeSchema: Schema.Codec<CommandOutcome> = Schema.Union([
   exactStruct(Schema.Struct({ kind: Schema.Literal("stale") })),
   exactStruct(Schema.Struct({ kind: Schema.Literal("unavailable"), message: Schema.String })),
 ])
+
+export const DoctorReportSchema: Schema.Codec<readonly DoctorSection[]> = Schema.Array(Schema.Struct({
+  title: Schema.String, attention: Schema.Boolean, findings: Schema.Array(Schema.String), details: Schema.Array(Schema.String),
+}))

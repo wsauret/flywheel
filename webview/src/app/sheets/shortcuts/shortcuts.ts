@@ -18,29 +18,37 @@ export interface Shortcut {
   readonly agentMove?: 1 | -1
 }
 
-export const SHORTCUTS: readonly Shortcut[] = [
-  { keys: ["Enter"], label: "Send the message" },
-  { keys: ["!", "Space"], label: "Start a shell command in the project" },
-  { keys: ["Enter"], label: "Run the shell command" },
-  { keys: ["Esc"], label: "Return to the session and keep the command text" },
-  { keys: ["Shift", "Enter"], label: "Start a new line" },
-  { keys: ["Esc"], label: "Skip the question at the prompt" },
-  { keys: ["Esc"], label: "Interrupt the running turn while no question waits" },
-  { keys: ["↑", "↓"], label: "Recall an earlier message" },
-  { keys: ["/"], label: "Open the command menu" },
-  { keys: ["Tab"], label: "Complete a command for editing" },
-  { keys: ["Enter"], label: "Run the selected command" },
-  { keys: ["Mod", "F"], label: "Find in transcripts", chord: "f" },
-  { keys: ["Mod", "K"], label: "Switch session", chord: "k" },
-  { keys: ["Mod", "B"], label: "Show or hide the session list", chord: "b", wide: true },
-  { keys: ["Mod", "/"], label: "Show keyboard shortcuts", chord: "/" },
-  { keys: ["↑", "↓", "Home", "End"], label: "Select a line of a workflow's card" },
-  { keys: ["Enter"], label: "Open the selected agent, or expand or fold its phase" },
-  { keys: ["→", "←"], label: "Expand or fold the selected phase" },
-  { keys: ["Esc"], label: "Interrupt the open agent of a workflow" },
-  { keys: ["["], label: "Open the previous agent of a workflow", agentMove: -1 },
-  { keys: ["]"], label: "Open the next agent of a workflow", agentMove: 1 },
+export const SHORTCUT_GROUPS: readonly { title: string; rows: readonly Shortcut[] }[] = [
+  { title: "Prompt", rows: [
+    { keys: ["Enter"], label: "Send the message" },
+    { keys: ["!", "Space"], label: "Start a shell command in the project" },
+    { keys: ["Enter"], label: "Run the shell command" },
+    { keys: ["Esc"], label: "Return to the session and keep the command text" },
+    { keys: ["Shift", "Enter"], label: "Start a new line" },
+    { keys: ["Esc"], label: "Skip the question at the prompt" },
+    { keys: ["Esc"], label: "Interrupt the running turn while no question waits" },
+    { keys: ["↑", "↓"], label: "Recall an earlier message" },
+    { keys: ["/"], label: "Open the command menu" },
+    { keys: ["Tab"], label: "Complete a command for editing" },
+    { keys: ["Enter"], label: "Run the selected command" },
+  ] },
+  { title: "App navigation", rows: [
+    { keys: ["Mod", "F"], label: "Find in transcripts", chord: "f" },
+    { keys: ["Mod", "K"], label: "Switch session", chord: "k" },
+    { keys: ["Mod", "B"], label: "Show or hide the session list", chord: "b", wide: true },
+    { keys: ["Mod", "/"], label: "Show keyboard shortcuts", chord: "/" },
+  ] },
+  { title: "Workflows", rows: [
+    { keys: ["↑", "↓", "Home", "End"], label: "Select a line of a workflow's card" },
+    { keys: ["Enter"], label: "Open the selected agent, or expand or fold its phase" },
+    { keys: ["→", "←"], label: "Expand or fold the selected phase" },
+    { keys: ["Esc"], label: "Interrupt the open agent of a workflow" },
+    { keys: ["["], label: "Open the previous agent of a workflow", agentMove: -1 },
+    { keys: ["]"], label: "Open the next agent of a workflow", agentMove: 1 },
+  ] },
 ]
+
+export const SHORTCUTS: readonly Shortcut[] = SHORTCUT_GROUPS.flatMap(group => group.rows)
 
 interface ChordEvent {
   readonly key: string
@@ -67,9 +75,4 @@ export function chordFor(event: ChordEvent): Shortcut | undefined {
 export function agentMoveFor(event: ChordEvent): 1 | -1 | undefined {
   if (event.metaKey || event.ctrlKey) return undefined
   return SHORTCUTS.find((shortcut) => shortcut.agentMove !== undefined && shortcut.keys[0] === event.key)?.agentMove
-}
-
-/** The command key's name on this keyboard, for the sheet. */
-export function modKeyLabel(platform: string): string {
-  return /mac|iphone|ipad/i.test(platform) ? "⌘" : "Ctrl"
 }

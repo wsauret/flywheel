@@ -142,10 +142,10 @@ describe("unread chats projection", () => {
     const { projection, view } = project(store)
     expect(await view()).toEqual({ stopped: [], unread: [] })
     // The list that offered the mark hears why nothing changed.
-    const refused = { ok: false, error: "This session has no message or error to mark unread." }
-    expect(await mark(projection, "chat", false)).toEqual(refused)
-    expect(await mark(projection, "starting", false)).toEqual(refused)
-    expect(await mark(projection, "unknown", false)).toEqual(refused)
+    const notice = { ok: true, notice: "This session has nothing to mark unread." } as const
+    expect(await mark(projection, "chat", false)).toEqual(notice)
+    expect(await mark(projection, "starting", false)).toEqual(notice)
+    expect(await mark(projection, "unknown", false)).toEqual(notice)
     expect(await view()).toEqual({ stopped: [], unread: [] })
     expect(receipts(store)).toEqual([])
     projection.dispose()

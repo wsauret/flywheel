@@ -196,11 +196,11 @@ describe("header readings", () => {
     expect(text(compose(DEFAULT_HEADER, views({ budget: undefined, row: { totalsLoading: true } })).chosen)).toBe("app · … ctx · totals loading · 3m 09s")
   })
 
-  test("context measures against the published trigger, reads as a size with compaction off, and waits for the threshold", () => {
+  test("context measures against the published trigger, reads the window share with compaction off, and waits for the threshold", () => {
     const context = (source: Parameters<typeof views>[0]) => row(compose(["context"], views(source)).chosen, "context")
     expect(text([context({ budget: { ...used, contextPromptTokens: 85_000, compactionTriggerTokens: 170_000 } })])).toBe("50% ctx")
     expect(text([context({ budget: { ...used, contextPercent: 90, compactionTriggerTokens: 0 } })])).toBe("90% ctx")
-    expect(context({ compactionThreshold: 0 })).toMatchObject({ parts: [{ text: "64.8k ctx" }], words: "64.8k tokens", action: { kind: "context" } })
+    expect(context({ compactionThreshold: 0 })).toMatchObject({ parts: [{ text: "9% ctx" }], words: "9%", action: { kind: "context" } })
     const waiting = context({ compactionThreshold: undefined })
     expect(waiting).toMatchObject({ parts: [{ text: "… ctx" }], words: "loading" })
     expect(waiting.action).toBeUndefined()

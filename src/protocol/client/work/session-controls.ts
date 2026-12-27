@@ -160,13 +160,12 @@ export function resumeMutationType(kind: SessionRow["kind"]): "chat.resume" | "s
 /** What a person hears when the runtime accepted a Resume that shows no
  *  other change: one that its one-minute deadline answered after its commit
  *  point, whose work is starting and reports its own end (PI-AGENT-140), and
- *  one that found nothing to continue, because the work runs and nothing it
- *  addressed waits, so it changed nothing (PI-AGENT-141). Undefined for every
+ *  one that found no interrupted turn or waiting agent (PI-AGENT-141). Undefined for every
  *  other answer, which a surface shows as it shows any accepted or refused
  *  control. */
 export function resumeNotice(result: { readonly ok: boolean; readonly starting?: true; readonly nothingToResume?: true }): string | undefined {
   if (!result.ok) return undefined
-  if (result.nothingToResume === true) return "Nothing needed resuming: the work is already running."
+  if (result.nothingToResume === true) return "Nothing to resume."
   return result.starting === true ? "Resume was accepted. The work is starting." : undefined
 }
 

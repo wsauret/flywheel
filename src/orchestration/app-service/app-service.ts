@@ -25,6 +25,7 @@ import type { RuntimeSummaryProjection } from "./projections/catalog/runtime-sum
 import type { QuestionProtocolProjection } from "./projections/catalog/question-protocol-projection.js"
 import type { RoleProtocolProjection } from "./auth/models/role-protocol-projection.js"
 import { dispatchFrontendMutation } from "./mutations/mutation-handler.js"
+import type { doctorReport } from "./module-health.js"
 import type { CommandInvokeService } from "./definitions/commands/command-invoke-service.js"
 import type { FrontendProjection, SessionChange } from "./projections/frontend-projection.js"
 import type { OutputProjection } from "./projections/output/output-projection.js"
@@ -160,6 +161,8 @@ export interface FlywheelAppServiceDeps extends AuthMutationDeps, SettingsMutati
   readonly commandUsage: CommandUsageProjection
   /** Executes built-in commands in this composition, the one that published their descriptors. */
   readonly commandInvoke: CommandInvokeService
+  /** Runs the health check of every enabled module for `/doctor`. */
+  readonly doctorReport: () => ReturnType<typeof doctorReport>
   readonly runtimeSupervisor: RuntimeSupervisor
   /** Tool preparation, shared with initial background warming and joined by
    *  the mutation shutdown barrier. */
@@ -293,6 +296,7 @@ export function createFlywheelAppService(deps: FlywheelAppServiceDeps): Flywheel
         return localResult.view || await deps.projection.liveCatalogRow(request.sessionId) ? localResult : deps.backgroundLane.sessionDetail(request)
       }
       case "recallQueuedMessage": return deps.runtimeSupervisor.recallQueuedMessage(request.sessionId)
+      case "doctorReport": return deps.doctorReport()
       case "commandCatalog": return { ...deps.commandCatalog.snapshot(), snapshotPosition: bus.snapshotPosition({ kind: "cursor", cursor: commandCatalogCursor() }) }
       case "modelAssignments": return deps.modelAssignments.loadAssignments(request)
       case "sessionModelPlan": return deps.modelAssignments.loadSessionModelPlan(request)
@@ -425,7 +429,7 @@ export function createFlywheelAppService(deps: FlywheelAppServiceDeps): Flywheel
     if ("ok" in result && result.ok && "sessionId" in result && result.sessionId) {
       const published = await publishSessionMutationResult(mutation, result.sessionId)
       startupTrace(`app-service dispatch ${mutation.type} done`)
-      return published ?? result
+      return { ...result, ...published }
     }
     startupTrace(`app-service dispatch ${mutation.type} done`)
     return result

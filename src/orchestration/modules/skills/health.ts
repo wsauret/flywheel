@@ -2,7 +2,7 @@ import type { ProjectDirectories } from "../../../infra/platform/files/directory
 import { Log } from "../../../infra/diagnostics/log.js"
 import { inspectSkillLibrary } from "../../../workflows/skills/skill-health.js"
 import { createInstalledDefinitionRegistry } from "../../app-service/definitions/definition-catalog.js"
-import type { ModuleHealthReport } from "../../app-service/definitions/commands/module-health.js"
+import type { ModuleHealthReport } from "../../app-service/module-health.js"
 
 const log = Log.create({ service: "skill-doctor" })
 
@@ -22,6 +22,6 @@ export function summariseSkillHealth(directories: ProjectDirectories): ModuleHea
   });
   const broken = findings.filter((finding) => finding.severity === "broken").length;
   const smell = findings.length - broken;
-  if (findings.length === 0) return { attention: false, lines: ["Nothing to report."] };
-  return { attention: true, lines: [`${broken} broken, ${smell} worth a look. Run \`flywheel skills doctor\` for the report.`] };
+  if (findings.length === 0) return { attention: false, findings: [], details: [] };
+  return { attention: true, details: [], findings: [`${broken} broken, ${smell} worth a look. Run \`flywheel skills doctor\` for the report.`] };
 }

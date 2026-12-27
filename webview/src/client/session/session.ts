@@ -624,7 +624,7 @@ export function createRuntimeSession(options: RuntimeSessionOptions): RuntimeSes
     async recordCommandUse(name) {
       await connection.dispatch({ type: "command_usage.record", name })
     },
-    get budget() { return readings.budgetSummary(workspaceSettings?.compactionThreshold ?? 0, rowOf) },
+    get budget() { return readings.budgetSummary(workspaceSettings?.compactionThreshold, rowOf) },
     get settings() { return workspaceSettings },
     get panelSettings() { return panelSettings() },
     get update() { return statusViews.update },

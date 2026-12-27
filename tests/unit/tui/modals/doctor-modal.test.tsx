@@ -1,0 +1,77 @@
+/** @jsxImportSource @opentui/solid */
+import { expect, test } from "bun:test"
+import { For } from "solid-js"
+import type { DoctorSection } from "../../../../src/protocol/commands/command-catalog-protocol-types.js"
+import flywheelTheme from "../../../../src/protocol/settings/themes/flywheel.json" with { type: "json" }
+import { createModalStack } from "../../../../src/tui/components/modal-stack.js"
+import { ThemeProvider } from "../../../../src/tui/context/theme.js"
+import { resolveTheme } from "../../../../src/tui/context/theme/resolve.js"
+import { openDoctorModal } from "../../../../src/tui/modals/doctor-modal.js"
+import { runtimeQuery } from "../../../helpers/runtime-dispatch.js"
+import { testRender } from "../../../helpers/tui-render.js"
+
+test("Doctor wraps and scrolls at 44 columns, checks again on r, and closes even while checking", async () => {
+  const modal = createModalStack()
+  const reads: PromiseWithResolvers<readonly DoctorSection[]>[] = []
+  const query = runtimeQuery({ doctorReport: () => {
+    const read = Promise.withResolvers<readonly DoctorSection[]>()
+    reads.push(read)
+    return read.promise
+  } })
+  openDoctorModal(modal, { query })
+  const rendered = await testRender(() => (
+    <ThemeProvider mode="dark">
+      <For each={modal.stack.slice(-1)}>{(entry) => typeof entry.element === "function" ? entry.element() : entry.element}</For>
+    </ThemeProvider>
+  ), { width: 44, height: 30 })
+  try {
+    await rendered.flush()
+    const frame = () => rendered.captureCharFrame()
+    const frameRows = () => frame().split("\n").filter(row => row.trim()).length
+    expect(frame()).toContain("Checking…")
+    const pendingRows = frameRows()
+    modal.input({ name: "r" })
+    expect(reads).toHaveLength(1)
+    reads[0]!.reject(new Error("Connection lost"))
+    await rendered.flush()
+    expect(frame()).toContain("Connection lost")
+    expect(frame()).toContain("Check again")
+    const failedRows = frameRows()
+    modal.input({ name: "r" })
+    reads[1]!.resolve([
+      { title: "Skills", attention: true, findings: ["Run `flywheel skills doctor` for the report."], details: [] },
+    ])
+    await rendered.flush()
+    expect(frame()).toContain("Run flywheel skills doctor")
+    expect(Math.max(pendingRows, failedRows, frameRows())).toBeLessThan(15)
+    modal.input({ name: "r" })
+    const path = "~/`local`/" + "a".repeat(78) + "/engine"
+    reads[2]!.resolve([
+      { title: "Anthropic Subscription", attention: true, findings: ["Log in again."], details: [path] },
+      ...Array.from({ length: 17 }, (_, index) => ({ title: "Check " + index, attention: false, findings: [], details: [] })),
+    ])
+    await rendered.flush()
+    expect(frame()).toContain("Nothing to report.")
+    expect(frame()).not.toContain("Check 16")
+    const theme = resolveTheme(flywheelTheme, "dark")
+    const spans = rendered.captureSpans().lines.flatMap(line => line.spans)
+    expect(spans.find(span => span.text.includes("Needs attention"))?.fg.equals(theme.warning)).toBe(true)
+    expect(spans.find(span => span.text.includes("Log in again."))?.fg.equals(theme.text)).toBe(true)
+    expect(spans.filter(span => span.fg.equals(theme.textMuted)).map(span => span.text.trim()).join("")).toContain(path)
+    for (let page = 0; page < 6; page++) modal.input({ name: "pagedown" })
+    await rendered.flush()
+    expect(frame()).toContain("Check 16")
+    modal.input({ name: "r" })
+    await rendered.flush()
+    expect(frame()).toContain("Checking…")
+    modal.input({ name: "escape" })
+    reads[3]!.resolve([])
+    await rendered.flush()
+    expect(modal.stack).toHaveLength(0)
+    expect(frame()).not.toContain("Doctor")
+  } finally {
+    modal.clear()
+    rendered.renderer.destroy()
+    await rendered.renderer.closed
+  }
+})

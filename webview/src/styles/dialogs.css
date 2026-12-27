@@ -109,8 +109,7 @@
 .toast-mark { flex: 0 0 auto; }
 .toast-warning .toast-mark { color: var(--fw-warning); }
 .toast-info .toast-mark { color: var(--fw-info); }
-/* A report such as /doctor states one fact per line and indents the facts under their section. */
-.toast-text { flex: 1 1 auto; min-width: 0; word-break: break-word; white-space: pre-wrap; }
+.toast-text { flex: 1 1 auto; min-width: 0; white-space: pre-wrap; word-break: break-word; }
 
 .toast-dismiss {
   flex: 0 0 auto;
@@ -131,3 +130,22 @@
 @media (prefers-reduced-motion: reduce) {
   .scrim, .dialog, .toast { animation: none; }
 }
+
+/* Reserve the action's width while its shorter progress label is visible. */
+.doctor-check { display: grid; }
+.doctor-check::before { content: attr(data-label); visibility: hidden; }
+.doctor-check::before, .doctor-check span { grid-area: 1 / 1; }
+.doctor-status:not(:empty), .doctor-section { padding: var(--fw-s2); overflow-wrap: anywhere; }
+.doctor-status { position: sticky; top: 0; background: var(--fw-menu-bg); }
+.doctor-section { display: flex; flex-direction: column; gap: var(--fw-s1); }
+.doctor-section h3 {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--fw-s2);
+  justify-content: space-between;
+  margin: 0;
+  font-size: var(--fw-text);
+  font-weight: 600;
+}
+.doctor-section h3 span { color: var(--fw-warning); font-weight: 500; }
+.doctor-section code { font-family: var(--fw-font-mono); }

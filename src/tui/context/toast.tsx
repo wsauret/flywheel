@@ -20,6 +20,11 @@ export type ToastInput = ToastOptions | (() => ToastOptions | null)
  *  stays long enough to read a full sentence. */
 const DEFAULT_DURATION_MS = { success: 3000, info: 3000, warning: 8000, error: 8000 } as const satisfies { readonly [V in ToastVariant]: number }
 
+/** A command can return a full sentence. Leave time to read it. */
+export function commandNotice(message: string): ToastOptions {
+  return { message, variant: "info", duration: 8000 }
+}
+
 /** Single-toast display with extend-on-repeat dedupe: showing the same message and
  *  variant again extends the visible toast's remaining time instead of
  *  restarting it, so repeated notifications read as one longer toast. The

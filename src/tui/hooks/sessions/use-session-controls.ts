@@ -1,3 +1,4 @@
+import { commandNotice } from "../../context/toast.js"
 import type { RuntimeClient, SessionRow } from "../../../protocol/runtime/app-service-types.js"
 import type { StatusView } from "../../../protocol/session/status-protocol-types.js"
 import { dispatchInterrupt, isInterruptible, offeredSessionControls, resumeMutationType, resumeNotice, stopMutation, type ControlRefusal, type OfferedSessionControls } from "../../../protocol/client/work/session-controls.js"
@@ -61,7 +62,7 @@ export function useSessionControls(deps: SessionControlsDeps): SessionControlsHo
       .then((result) => {
         report("Resume failed", refusalOf(result))
         const notice = resumeNotice(result)
-        if (notice) deps.showToast({ message: notice, variant: "info" })
+        if (notice) deps.showToast(commandNotice(notice))
       })
       .catch(failed("Resume failed"))
   }

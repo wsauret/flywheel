@@ -21,7 +21,7 @@ import type { ShellPlaces } from "./shell-places.js"
 import type { ShellOverlays } from "./shell-overlays.js"
 
 /** The welcome card rows that every session view shows alike. */
-type SharedSessionIntro = Pick<SessionIntroProps, "runtimeIdentity" | "showBuild" | "projectRoot" | "userDataRoot" | "accountHome" | "profileName" | "moduleRows" | "fontTipDismissed" | "onOpenProfile">
+type SharedSessionIntro = Pick<SessionIntroProps, "runtimeIdentity" | "showBuild" | "projectRoot" | "userDataRoot" | "accountHome" | "profileName" | "moduleRows" | "fontTipDismissed" | "onDismissFontTip" | "onOpenProfile">
 
 interface ShellNavigationDeps {
   readonly appService: AttachedRuntimeClient

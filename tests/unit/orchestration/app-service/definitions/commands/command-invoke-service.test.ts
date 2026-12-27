@@ -12,7 +12,6 @@ import { createSessionManager } from "../../../../../../src/orchestration/sessio
 import type { RuntimeCommandInvocation } from "../../../../../../src/protocol/commands/command-catalog-protocol-types.js"
 import { createCommandInvokeService, type CommandInvokeDeps } from "../../../../../../src/orchestration/app-service/definitions/commands/command-invoke-service.js"
 import type { CommandHost } from "../../../../../../src/orchestration/app-service/definitions/commands/command-host.js"
-import type { ModuleHealthCheck } from "../../../../../../src/orchestration/app-service/definitions/commands/module-health.js"
 import { SHIPPED_MODULES } from "../../../../../../scripts/shipped-modules.js"
 import type { FirstPartyModule, FirstPartyModuleComposition } from "../../../../../../src/orchestration/module-contract/module-catalog.js"
 import type { ChatInputLike } from "../../../../../../src/infra/substrate/events/chat-input.js"
@@ -126,7 +125,7 @@ function service(overrides: Partial<CommandInvokeDeps> = {}) {
     switchFast: async () => { throw new Error("this command switches no speed") },
     ...overrides,
   }
-  return { invoke: createCommandInvokeService(deps).invoke, calls: double.calls, sent: double.sent }
+  return { ...createCommandInvokeService(deps), calls: double.calls, sent: double.sent }
 }
 
 const invocation = (fields: Partial<RuntimeCommandInvocation> & Pick<RuntimeCommandInvocation, "id">): RuntimeCommandInvocation =>
@@ -160,24 +159,8 @@ describe("command invocation", () => {
     expect(await uninstalled(invocation({ id: "bg" }))).toEqual({ kind: "unavailable", message: '"/bg" is not available to invoke' })
     const { invoke } = service()
     expect(await invoke(invocation({ id: "bg" }))).toEqual({ kind: "open", surface: "background" })
-  })
-
-  test("/doctor reports every enabled module's health section in publication order, and a failed check reports its failure without hiding the others", async () => {
-    const healthModule = (id: string, sections: readonly ModuleHealthCheck[]): FirstPartyModule => ({
-      id, dependencies: [],
-      contributions: sections.map((value) => ({ domain: "health" as const, id: value.title, value })),
-    })
-    const healthy = healthModule("healthy", [{ title: "Library", check: async (host) => ({ attention: false, lines: [`Reads ${host.authDirectory()}.`] }) }])
-    const failing = healthModule("failing", [
-      { title: "Program", check: async () => ({ attention: true, lines: ["Install it."] }) },
-      { title: "Broken", check: async () => { throw new Error("no answer") } },
-    ])
-    const { invoke } = service({ moduleSelection: () => catalog([healthy, failing]) })
-    expect(await invoke(invocation({ id: "doctor" }))).toEqual({ kind: "warning", message: `Broken\n  The check failed: no answer\nLibrary\n  Reads ${ctx.baseDir}.\nProgram\n  Install it.` })
-    const { invoke: allHealthy } = service({ moduleSelection: () => catalog([healthy, failing], ["failing"]) })
-    expect(await allHealthy(invocation({ id: "doctor" }))).toEqual({ kind: "message", message: `Library\n  Reads ${ctx.baseDir}.` })
-    const { invoke: noChecks } = service({ moduleSelection: () => catalog([healthy, failing], ["healthy", "failing"]) })
-    expect(await noChecks(invocation({ id: "doctor" }))).toMatchObject({ kind: "unavailable" })
+    // Doctor also opens when no module has a health check, and then says so.
+    expect(await uninstalled(invocation({ id: "doctor" }))).toEqual({ kind: "open", surface: "doctor" })
   })
 
   test("a missing, deleted, or workflow session answers unavailable without executing", async () => {
@@ -293,6 +276,14 @@ describe("command invocation", () => {
     } finally {
       await supervisor.disposeAll()
     }
+  })
+
+  test("a blank pane offers experiment guidance but cannot start an experiment", async () => {
+    const { invoke } = service()
+    const command = invocation({ id: "experiment" })
+    expect(await invoke(command)).toEqual({ kind: "message", message: "Start with /experiment design and your goal." })
+    expect(await invoke({ ...command, argument: "wat" })).toEqual({ kind: "warning", message: "Usage: /experiment [design <goal>|start|off|clear [discard]|finalize|override|dashboard]" })
+    expect(await invoke({ ...command, argument: "start" })).toEqual({ kind: "warning", message: "The experiment command requires an active session." })
   })
 
   test("experiment start awaits asynchronous interruption evidence and does not redispatch recorded work", async () => {

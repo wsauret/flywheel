@@ -57,6 +57,16 @@ function actionsFixture(session: Partial<RuntimeSession> = {}, connection: Runti
 const flush = async () => { for (let index = 0; index < 20; index += 1) await Promise.resolve() }
 
 describe("action owner", () => {
+  test("an empty mark unread shows the runtime's notice", async () => {
+    const connection = fakeRuntimeConnection({ mutations: { "chat.mark_unread": () => ({ ok: true, notice: "This session has nothing to mark unread." }) } })
+    const { actions, reports } = actionsFixture({}, connection)
+    try {
+      actions.markUnread("chat-1")
+      await flush()
+      assert.deepEqual(reports, ["This session has nothing to mark unread."])
+    } finally { actions.dispose() }
+  })
+
   test("paging at a new position in the same chat does not join the abandoned page", async () => {
     for (const method of ["loadOlder", "loadNewer"] as const) {
       const previous = Promise.withResolvers<boolean>()

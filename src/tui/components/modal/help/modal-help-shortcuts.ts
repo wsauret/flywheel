@@ -3,7 +3,7 @@ import { TEXT_ENTRY_KEY_BINDINGS, type TextEntryAction } from "../../../terminal
 import { SESSION_LIST_KEYS, SESSION_ROW_KEYS } from "../../../terminal/keymap/session-list-keys.js"
 import { KERNEL_COMMAND_NAMES } from "../../../../protocol/commands/command-names.js"
 
-export const HELP_SHORTCUT_SECTIONS = ["Prompt", "Text editing", "Selection", "App navigation", "Sessions"] as const
+export const HELP_SHORTCUT_SECTIONS = ["Prompt", "App navigation", "Sessions", "Text editing", "Selection"] as const
 type HelpShortcutSection = (typeof HELP_SHORTCUT_SECTIONS)[number]
 export type HelpShortcut = readonly [keys: string, description: string, section: HelpShortcutSection]
 
@@ -46,7 +46,7 @@ const ACTION_HELP = {
   "delete-word-backward": ["Text editing", "Delete previous word"],
   "select-all": ["Selection", "Select all"],
   submit: ["Prompt", "Send prompt"],
-  cancel: ["Prompt", "Close/cancel/interrupt"],
+  cancel: ["Prompt", "Close, cancel, or interrupt"],
 } satisfies ActionHelp
 
 function displayKey(name: string): string {
@@ -91,25 +91,28 @@ function actionShortcuts(): HelpShortcut[] {
 /** Keys that are neither text-entry actions nor remappable bindings. */
 const FIXED_SHORTCUTS: readonly HelpShortcut[] = [
   ["! command", "Run in the project directory · esc returns to the message prompt", "Prompt"],
-  ["up arrow (column 1)", "Open prompt history", "Prompt"],
+  ["up arrow", "Open prompt history from the first column", "Prompt"],
   ["up/down arrows · enter · esc", "Navigate prompt lists", "Prompt"],
   ["tab", "Complete slash command", "Prompt"],
-  ["right arrow", "Accept ghost text", "Prompt"],
+  ["right arrow", "Accept the suggestion", "Prompt"],
   ["ctrl+v / super+v", "Paste clipboard image", "Prompt"],
   ["/help", KERNEL_COMMAND_NAMES.help, "Prompt"],
   ["ctrl+shift+a / super+a, then backspace", "Clear entry after Select all", "Selection"],
 ]
 
 /** One row per run of adjacent bindings that share a label. A pair reads
- *  "a / b"; a longer run, such as the numbered tabs, reads "first .. last". */
+ *  "a / b"; a longer unmodified run, such as the numbered tabs, reads "first .. last". */
 function bindingShortcuts(chordFor: Keymap["chordFor"]): HelpShortcut[] {
-  const runs: { readonly label: string; readonly chords: string[] }[] = []
-  for (const { commandId, label } of DEFAULT_BINDINGS) {
+  const runs: { readonly label: string; readonly chords: string[]; remapped: boolean }[] = []
+  for (const { commandId, label, chord } of DEFAULT_BINDINGS) {
     const run = runs.at(-1)
-    if (run?.label === label) run.chords.push(chordFor(commandId))
-    else runs.push({ label, chords: [chordFor(commandId)] })
+    const key = chordFor(commandId)
+    if (run?.label === label) {
+      run.chords.push(key)
+      run.remapped ||= key !== chord
+    } else runs.push({ label, chords: [key], remapped: key !== chord })
   }
-  return runs.map(({ label, chords }) => [chords.length > 2 ? `${chords[0]} .. ${chords.at(-1)}` : chords.join(" / "), label, "App navigation"])
+  return runs.map(({ label, chords, remapped }) => [!remapped && chords.length > 2 ? `${chords[0]} .. ${chords.at(-1)}` : chords.join(" / "), label, "App navigation"])
 }
 
 /** One row per key of the Sessions list. Labels that share a key, such as

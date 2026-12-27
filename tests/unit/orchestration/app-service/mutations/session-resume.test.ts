@@ -37,7 +37,10 @@ describe("chat.resume", () => {
 
     expect(await resume("chat-1", deps)).toEqual({ ok: true, sessionId: "chat-1" })
     expect(resumed).toEqual([{ by: "chat", sessionId: "chat-1" }])
-    expect(await resume("chat-1", runtime({ "chat-1": "chat" }, { chat: async () => ({ ok: false, reason: "Nothing to resume" }) }).deps)).toEqual({ ok: false, error: "Nothing to resume" })
+    const idle = await resume("chat-1", runtime({ "chat-1": "chat" }, { chat: async () => ({ ok: true, nothingToResume: true }) }).deps)
+    const codec = runtimeDispatchResultSchema("chat.resume")
+    expect(Schema.decodeUnknownSync(codec)(Schema.encodeSync(codec)(idle))).toEqual({ ok: true, sessionId: "chat-1", nothingToResume: true })
+    expect(await resume("chat-1", runtime({ "chat-1": "chat" }, { chat: async () => ({ ok: false, reason: "Nothing to resume." }) }).deps)).toEqual({ ok: false, error: "Nothing to resume." })
   })
 
   // PI-INTERACTION-044: an agent view's Resume continues that agent. The
@@ -50,6 +53,8 @@ describe("chat.resume", () => {
 
     expect(result).toEqual({ ok: true, sessionId: "member" })
     expect(Schema.decodeUnknownSync(codec)(Schema.encodeSync(codec)(result))).toEqual(result)
+    const running = runtime({ member: "workflow-agent" }, { child: async () => ({ ok: true, nothingToResume: true }) })
+    expect(await resume("member", running.deps)).toEqual({ ok: true, sessionId: "member", nothingToResume: true })
     expect(resumed).toEqual([{ by: "module", kind: "workflow-agent", sessionId: "member" }])
   })
 

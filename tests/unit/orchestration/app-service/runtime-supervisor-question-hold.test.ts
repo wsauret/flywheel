@@ -67,7 +67,7 @@ describe("a waiting question holds its chat", () => {
       const mark = chat.model.requests.length
       expect(await chat.supervisor.sendChat(chat.sessionId, "Never mind.")).toMatchObject({ ok: true })
       await expectHeld(chat, mark)
-      expect(await chat.supervisor.resumeChat(chat.sessionId)).toMatchObject({ ok: false })
+      expect(await chat.supervisor.resumeChat(chat.sessionId)).toEqual({ ok: true, nothingToResume: true })
       expect(await chat.supervisor.recallQueuedMessage(chat.sessionId)).toMatchObject({ text: "Never mind." })
       expect(await heldCells(chat)).toBe(0)
       expect(await settle(chat)).toEqual({ ok: true })

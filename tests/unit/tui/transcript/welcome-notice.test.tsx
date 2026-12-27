@@ -18,7 +18,7 @@ const theme = resolveTheme(flywheelTheme, "dark")
  *  rendered card never depends on the developer's own account state. */
 const ACCOUNT_HOME = "/Users/test"
 
-interface RenderOptions { onOpenProfile?: () => void; runtimeIdentity?: Accessor<RuntimeIdentity | undefined>; showBuild?: Accessor<boolean>; availableWidth?: number; frameWidth?: number; frameHeight?: number; projectRoot?: string; accountHome?: string; fontTipDismissed?: Accessor<boolean>; moduleRows?: readonly ModuleRow[]; branchName?: Accessor<string | undefined>; modelLabel?: Accessor<string | undefined>; profileName?: Accessor<string | undefined>; noProviderReady?: boolean; setupAction?: Accessor<string>; afterFirstRender?: (result: Awaited<ReturnType<typeof testRender>>) => void | Promise<void>; releaseNotice?: Accessor<UpdateStatusView["releaseNotice"]>; onDismissReleaseNotice?: () => void }
+interface RenderOptions { onDismissFontTip?: () => void; onOpenProfile?: () => void; runtimeIdentity?: Accessor<RuntimeIdentity | undefined>; showBuild?: Accessor<boolean>; availableWidth?: number; frameWidth?: number; frameHeight?: number; projectRoot?: string; accountHome?: string; fontTipDismissed?: Accessor<boolean>; moduleRows?: readonly ModuleRow[]; branchName?: Accessor<string | undefined>; modelLabel?: Accessor<string | undefined>; profileName?: Accessor<string | undefined>; noProviderReady?: boolean; setupAction?: Accessor<string>; afterFirstRender?: (result: Awaited<ReturnType<typeof testRender>>) => void | Promise<void>; releaseNotice?: Accessor<UpdateStatusView["releaseNotice"]>; onDismissReleaseNotice?: () => void }
 
 interface RenderedSpan { readonly text: string; readonly fg: { equals(other: RGBA): boolean }; readonly attributes: number }
 
@@ -47,6 +47,7 @@ async function renderSessionIntroSpans(options: RenderOptions = {}): Promise<{ f
           noProviderReady: () => options.noProviderReady ?? false,
           ...(options.setupAction === undefined ? {} : { setupAction: options.setupAction }),
           branchName: options.branchName ?? (() => "main"),
+          onDismissFontTip: options.onDismissFontTip ?? (() => {}),
           fontTipDismissed: options.fontTipDismissed ?? (() => false),
           releaseNotice: options.releaseNotice === undefined ? undefined : { notice: options.releaseNotice, dismiss: options.onDismissReleaseNotice ?? (() => {}) },
         })
@@ -74,6 +75,22 @@ async function renderSessionIntro(options: RenderOptions = {}): Promise<string> 
 }
 
 describe("SessionIntroBlock", () => {
+  it("dismisses a wrapped font tip from its x", async () => {
+    const [dismissed, setDismissed] = createSignal(false)
+    const frame = await renderSessionIntro({
+      fontTipDismissed: dismissed, onDismissFontTip: () => setDismissed(true),
+      availableWidth: 38, frameWidth: 44, frameHeight: 24,
+      afterFirstRender: async (result) => {
+        const lines = result.captureCharFrame().split("\n")
+        const y = lines.findIndex(line => line.includes("Tip:"))
+        expect(lines[y]?.trimEnd()).toEndWith("x")
+        await result.mockMouse.click(lines[y]!.lastIndexOf("x"), y)
+      },
+    })
+    expect(dismissed()).toBe(true)
+    expect(frame).not.toContain("Tip:")
+  })
+
   it("shows the runtime release notice, bold with a muted link, and dismisses from its x button", async () => {
     let dismissals = 0
     const notice = { version: "0.1.2", message: "Updated to v0.1.2. Got 1 feature and 2 fixes.", url: "https://github.com/wsauret/flywheel/releases" }

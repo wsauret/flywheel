@@ -349,8 +349,11 @@ describe("the Agent SDK provider module", () => {
     mkdirSync(join(folders, "b"));
     mkdirSync(join(folders, "c"));
     writeFileSync(join(folders, "c", ".claude.json"), JSON.stringify({ oauthAccount: person }));
-    const unserved = [`Login folder ${join(folders, "b")} holds no Claude login.`, `Login folder ${join(folders, "c")} holds person@example.com, which an earlier login folder serves.`];
-    const details = (last: string) => `person@example.com login folder: ${loginDir(home)}. Token store: the credentials file in the login folder. Last request in this process: ${last}.`;
+    const folder = loginDir("~");
+    const unserved = [`Login folder ${join(folder, "..", "b")} holds no Claude login.`, `Login folder ${join(folder, "..", "c")} holds person@example.com, which an earlier login folder serves.`];
+    const details = (last: string, store = "the credentials file in the login folder") => [
+      `person@example.com login folder: ${folder}`, `Token store: ${store}.`, `Last request in this process: ${last}.`, ...unserved,
+    ];
     const login = { configDir: loginDir(home), accountId: "uuid-person" };
     const observations = observedLogins(login);
     const asked: (readonly string[])[] = [];
@@ -361,31 +364,28 @@ describe("the Agent SDK provider module", () => {
     };
     const module = createClaudeAgentSdkModule({ account: () => ({ home, user: "tester" }), observations });
     const health = module.contributions.find((contribution) => contribution.domain === "health")?.value;
-    const host = { directories: testDirectories(home), authDirectory: () => join(home, ".flywheel", "auth", "profiles", "default"), runOwnedCommand: run };
+    const host = { directories: { ...testDirectories(home), accountHome: home }, authDirectory: () => join(home, ".flywheel", "auth", "profiles", "default"), runOwnedCommand: run };
     if (health === undefined || !("check" in health)) throw new Error("the module contributes no health check");
 
     expect(health.title).toBe("Anthropic Subscription");
-    expect(await health.check(host)).toEqual({ attention: false, lines: [
-      `Claude engine: version 2.1.296, at ${enginePath()}.`,
-      "person@example.com (Claude Max): logged in",
-      details("none yet"),
-      ...unserved,
-    ] });
+    const engine = `Claude engine: ${enginePath()}`;
+    expect(await health.check(host)).toEqual({ attention: false,
+      findings: ["person@example.com (Claude Max): logged in"],
+      details: [engine, "Version: 2.1.296", ...details("none yet")],
+    });
     expect(asked).toEqual([[enginePath(), "--version"]]);
 
     observations.recordRequest(login, "served");
-    expect((await health.check(host)).lines[2]).toBe(details("served"));
+    expect((await health.check(host)).details.slice(2)).toEqual(details("served"));
 
     observations.recordRequest(login, "login-rejected");
     answer = { exitCode: 1, stdout: "" };
-    expect(await health.check(host)).toEqual({ attention: true, lines: [
-      `The Claude engine at ${enginePath()} does not run: its --version call exited with code 1. Reinstall Flywheel, or run bun install in a source checkout.`,
+    expect(await health.check(host)).toEqual({ attention: true, findings: [
+      "The Claude engine does not run: its --version call exited with code 1. Reinstall Flywheel, or run bun install in a source checkout.",
       "person@example.com (Claude Max): Claude refused this account's login in this profile. Log in again.",
-      details("login refused"),
-      ...unserved,
-    ] });
+    ], details: [engine, ...details("login refused")] });
 
-    expect((await health.check({ ...host, runOwnedCommand: undefined })).lines[0]).toBe(`Claude engine: ${enginePath()}. This runtime starts no program, so the engine's version is not read.`);
+    expect((await health.check({ ...host, runOwnedCommand: undefined })).details[1]).toBe("This runtime starts no program, so the engine's version is not read.");
 
     // An account record with no token is no login: the engine's next request fails, so the doctor names the remedy.
     rmSync(join(loginDir(home), ".credentials.json"));
@@ -395,12 +395,9 @@ describe("the Agent SDK provider module", () => {
     const linux = createClaudeAgentSdkModule({ account: () => ({ home, user: "tester" }), observations, platform: "linux" });
     const linuxHealth = linux.contributions.find((contribution) => contribution.domain === "health")?.value;
     if (linuxHealth === undefined || !("check" in linuxHealth)) throw new Error("the module contributes no health check");
-    expect(await linuxHealth.check(host)).toEqual({ attention: true, lines: [
-      `Claude engine: version 2.1.296, at ${enginePath()}.`,
+    expect(await linuxHealth.check(host)).toEqual({ attention: true, findings: [
       "person@example.com (Claude Max): needs login, because no token is stored for this account. Log in again from Authentication.",
-      `person@example.com login folder: ${loginDir(home)}. Token store: none. Last request in this process: none yet.`,
-      ...unserved,
-    ] });
+    ], details: [engine, "Version: 2.1.296", ...details("none yet", "none")] });
   });
 
   test("reports whether Claude extra usage can bill each account, from the CLI's token-free config, so the paid-use question can ask about it", async () => {
@@ -583,15 +580,17 @@ describe("the Agent SDK provider module", () => {
     const health = module.contributions.find((contribution) => contribution.domain === "health")?.value;
     if (health === undefined || !("check" in health)) throw new Error("the module contributes no health check");
 
-    const { attention, lines } = await health.check({ directories: testDirectories(home), authDirectory: () => join(home, ".flywheel", "auth", "profiles", "default"), runOwnedCommand: undefined });
+    const { attention, findings, details } = await health.check({ directories: testDirectories(home), authDirectory: () => join(home, ".flywheel", "auth", "profiles", "default"), runOwnedCommand: undefined });
 
     expect(attention).toBe(false);
-    expect(lines.slice(1)).toEqual([
-      "Setup token ••••1111: logged in",
-      `Setup token ••••1111 login folder: ${loginDir(home)}. Token store: the setup token file ${join(loginDir(home), "setup-token.json")}. Last request in this process: none yet.`,
+    expect(details.slice(2)).toEqual([
+      `Setup token ••••1111 login folder: ${loginDir(home)}`,
+      `Token store: the setup token file ${join(loginDir(home), "setup-token.json")}.`,
+      "Last request in this process: none yet.",
       `Login folder ${unreadable} holds a setup token file that Flywheel cannot read: ${join(unreadable, "setup-token.json")}.`,
     ]);
-    expect(lines.join("\n")).not.toContain(TOKEN);
+    expect(findings).toEqual(["Setup token ••••1111: logged in"]);
+    expect([...findings, ...details].join("\n")).not.toContain(TOKEN);
   });
 
   test("a CLI that holds no login reports an expired sign-in, and a reply it cannot read or a CLI it cannot start fails the read", async () => {

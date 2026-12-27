@@ -196,7 +196,7 @@ describe("the terminal header", () => {
     await view.click(view.text().indexOf("24% ctx"))
     expect(view.lines()[3]).toContain("╭")
     expect(view.text()).toContain("24% ctx")
-    expect(view.result.captureCharFrame()).toContain("76% of context remaining until auto-compact.")
+    expect(view.result.captureCharFrame()).toContain("64,800 tokens used.")
     expect(view.compactions()).toBe(0)
     await view.key("ESCAPE")
     expect(view.result.captureCharFrame()).not.toContain("Compact now")

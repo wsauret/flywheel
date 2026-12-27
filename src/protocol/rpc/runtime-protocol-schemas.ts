@@ -19,7 +19,7 @@ import { AgentInputAnswerSchema, QuestionImageQuerySchema, QuestionImageResultSc
 import { ModuleIdSchema } from "../runtime/module-ids.js"
 import type { FrontendMutation, RuntimeChatDefault, RuntimeEventFrame, RuntimeExecutorState, RuntimeFaultReportOutcome, RuntimeQuery, RuntimeRestartReadiness, RuntimeServiceState } from "../runtime/app-service-types.js"
 import type { BudgetPatchPayload, RuntimeBudgetSnapshotResult } from "../session/budget-protocol-types.js"
-import { CommandCatalogPatchPayloadSchema, RuntimeCommandCatalogResultSchema, RuntimeCommandInvocationSchema } from "../commands/command-catalog-protocol-schemas.js"
+import { CommandCatalogPatchPayloadSchema, DoctorReportSchema, RuntimeCommandCatalogResultSchema, RuntimeCommandInvocationSchema } from "../commands/command-catalog-protocol-schemas.js"
 import { BinaryModuleIdSchema, ModulePresetSchema, type ModuleConfigSettingControl, type ModulePatchPayload, type RuntimeModuleSnapshotResult, type RuntimeModulesView } from "../runtime/module-protocol-types.js"
 import { SETTING_TOPICS } from "../settings/setting-catalog.js"
 import type { RoleAssignmentView, RolePatchPayload, RuntimeRoleSnapshotResult } from "../auth/role-protocol-types.js"
@@ -436,6 +436,7 @@ export const RuntimeQuerySchema: Schema.Codec<RuntimeQuery> = Schema.Union([
   Schema.Struct({ type: Schema.Literal("gitSnapshot") }),
   Schema.Struct({ type: Schema.Literal("commandUsageSnapshot") }),
   Schema.Struct({ type: Schema.Literal("commandCatalog") }),
+  Schema.Struct({ type: Schema.Literal("doctorReport") }),
   Schema.Struct({ type: Schema.Literal("modelRoles") }),
   Schema.Struct({ type: Schema.Literal("sessionDetail"), sessionId: Schema.String }),
   Schema.Struct({ type: Schema.Literal("sessionDetailSnapshot"), sessionIds: Schema.Array(Schema.String) }),
@@ -564,7 +565,7 @@ const RUNTIME_QUERY_RESULT_SCHEMAS = {
   promptSections: PromptSectionPreviewsSchema,
   gitAiAttributionSnapshot: RuntimeGitAiAttributionSnapshotResultSchema, gitSnapshot: RuntimeGitSnapshotResultSchema,
   commandUsageSnapshot: RuntimeCommandUsageSnapshotResultSchema,
-  sessionDetail: RuntimeSessionDetailResultSchema, recallQueuedMessage: Schema.NullOr(ProtocolChatInputSchema), commandCatalog: RuntimeCommandCatalogResultSchema,
+  sessionDetail: RuntimeSessionDetailResultSchema, recallQueuedMessage: Schema.NullOr(ProtocolChatInputSchema), commandCatalog: RuntimeCommandCatalogResultSchema, doctorReport: DoctorReportSchema,
   sessionDetailSnapshot: Schema.Struct({ snapshotPosition: RuntimePositionSchema, views: Schema.Array(Schema.Struct({ sessionId: Schema.String, view: RuntimeSessionDetailResultSchema.fields.view })) }),
   modelAssignments: Schema.Array(RuntimeModelAssignmentRowSchema), modelOptions: Schema.Array(RuntimeModelOptionRowSchema), effortOptions: Schema.Array(RuntimeEffortOptionRowSchema),
   sessionModelPlan: RuntimeSessionModelPlanResultSchema,
@@ -585,7 +586,7 @@ export const RUNTIME_READ_DOMAINS = {
   snapshot: ["session", "chat_default", "executor", "service"],
   statusSnapshot: ["status"], budgetSnapshot: ["budget"], questionSnapshot: ["question"], roleSnapshot: ["roles"], waitingSessionsSnapshot: ["waitingSessions"], unreadChatsSnapshot: ["unreadChats"],
   sessionDetailSnapshot: ["session_detail"], authStatusSnapshot: ["auth"], updateSnapshot: ["updates"], moduleSnapshot: ["modules"], configSnapshot: ["config"],
-  gitAiAttributionSnapshot: ["gitAiAttribution"], gitSnapshot: ["git"], commandUsageSnapshot: ["commandUsage"], commandCatalog: ["commands"],
+  gitAiAttributionSnapshot: ["gitAiAttribution"], gitSnapshot: ["git"], commandUsageSnapshot: ["commandUsage"], commandCatalog: ["commands"], doctorReport: [],
   outputWindow: ["output"], sessionBackgroundWork: ["background"],
   outputRange: [], outputGroupChildren: [], outputBlockBody: [], transcriptSearch: [], transcriptFind: [], chatSearch: [], projectFiles: [],
   mutationFiles: [], mutationPatchWindow: [],

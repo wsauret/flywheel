@@ -1,3 +1,4 @@
+import { modKeyLabel } from "../controls/mod-key.js"
 import { createMemo, createSignal, Show } from "solid-js"
 
 import { sessionLocationOf, summaryOf } from "../../client/session/view-state.js"
@@ -19,6 +20,8 @@ import { describeUpdateStatus } from "../../../../src/protocol/client/runtime/co
 export function Toolbar(props: { readonly wide: boolean; readonly nested?: boolean; readonly rail?: { readonly collapsed: boolean; readonly toggle: () => void } | undefined }) {
   const client = useClient()
   const state = client.state
+  const mod = modKeyLabel(navigator.platform)
+  const railShortcut = `${mod}${mod === "⌘" ? "" : "+"}B`
   const current = client.header.chat
   // The tab counts every question. The header omits the one already in view.
   const needsYou = createMemo(() => state().needsYou)
@@ -83,7 +86,7 @@ export function Toolbar(props: { readonly wide: boolean; readonly nested?: boole
         {(rail) => (
           <button
             class="ghost toolbar-rail"
-            title={rail().collapsed ? "Show the session list (Mod+B)" : "Hide the session list (Mod+B)"}
+            title={`${rail().collapsed ? "Show" : "Hide"} the session list (${railShortcut})`}
             aria-label={rail().collapsed ? "Show the session list" : "Hide the session list"}
             aria-pressed={!rail().collapsed}
             onClick={() => rail().toggle()}

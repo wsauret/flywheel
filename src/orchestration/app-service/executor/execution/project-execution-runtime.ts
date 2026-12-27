@@ -66,6 +66,7 @@ import { createIdleCompactionPolicy } from "../../../chat/idle-compaction.js"
 import type { RuntimeRunnerCapabilities, RuntimeSupervisor } from "../../supervisor/runtime-supervisor-types.js"
 import { createFastSwitch } from "../../definitions/commands/fast-command.js"
 import { createCommandInvokeService } from "../../definitions/commands/command-invoke-service.js"
+import { doctorReport } from "../../module-health.js"
 import { createRuntimeBackgroundLane } from "../../background/runtime-background-lane.js"
 import { runRuntimeShutdownBarrier, shutdownOwner, type RuntimeShutdownOwner, type RuntimeShutdownRequest, type RuntimeShutdownResult } from "../../runtime/runtime-shutdown.js"
 import { createRuntimeOwnership, type RuntimeOwnership } from "../../runtime/runtime-ownership.js"
@@ -569,12 +570,7 @@ async function composeRuntime(options: RuntimeCompositionOptions, scope: Runtime
   }), (supervisor) => supervisor.disposeAll())
   startupTrace("runtime supervisor created")
   const roleProjection = composeRoleProtocolProjection(scope, { manager, bus, onProfilesChanged: (onChange) => runtimeConfig.subscribe("profiles", onChange), onAvailabilityMoved: (onMove) => getSharedProviderAvailability().subscribeRevision(onMove), onStored: eventStore.onStored, publish: bus.publish, reader: projectionReader, userDataRoot, capture: async (sessionId) => (await authRuntime.sessionAuthAdmission.admit(sessionId)).workflowDeps.captureProviderConnection(), definitions: runtimeDefinitions })
-  const commandInvoke = createCommandInvokeService({
-    catalog: commandCatalog, availability, moduleSelection, manager, sessionStore,
-    supervisor: runtimeSupervisor, projectionReader, eventWriter, directories, authDirectory: () => authRuntime.activeProfile().directory,
-    runOwnedCommand: ownedCommandRunner(options.launcher),
-    switchFast: createFastSwitch({ roles: roleProjection, assignments: authRuntime.modelAssignments }),
-  })
+  const machineAccess = { directories, authDirectory: () => authRuntime.activeProfile().directory, runOwnedCommand: ownedCommandRunner(options.launcher) }
 
   const moduleProtocol = scope.own("module-protocol-runtimes", composeModuleProtocolRuntimes(installedModules(), {
     eventStore: eventReader,
@@ -619,7 +615,11 @@ async function composeRuntime(options: RuntimeCompositionOptions, scope: Runtime
     capabilities: moduleProjection,
     config: configProjection,
     gitAiAttribution,
-    commandInvoke,
+    commandInvoke: createCommandInvokeService({
+      ...machineAccess, catalog: commandCatalog, availability, moduleSelection, manager, sessionStore, supervisor: runtimeSupervisor, projectionReader, eventWriter,
+      switchFast: createFastSwitch({ roles: roleProjection, assignments: authRuntime.modelAssignments }),
+    }),
+    doctorReport: () => doctorReport(machineAccess, moduleSelection()),
     runtimeSupervisor,
     warmTools: async () => { await (await import("../../../agent-runtime/tools/bash/policy/bash-parser.js")).warmBashParser() },
     publishReferences: async () => (await import("../../../../workflows/definitions/installer.js")).publishBundledReferences(userDataRoot, definitionCatalog),

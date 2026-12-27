@@ -19,14 +19,38 @@ describe("ModalHelp shortcuts", () => {
       ["Prompt", [
         "alt+enter / enter - Send prompt",
         "shift+enter / ctrl+enter / ctrl+j - Insert new line",
-        "esc - Close/cancel/interrupt",
+        "esc - Close, cancel, or interrupt",
         "! command - Run in the project directory · esc returns to the message prompt",
-        "up arrow (column 1) - Open prompt history",
+        "up arrow - Open prompt history from the first column",
         "up/down arrows · enter · esc - Navigate prompt lists",
         "tab - Complete slash command",
-        "right arrow - Accept ghost text",
+        "right arrow - Accept the suggestion",
         "ctrl+v / super+v - Paste clipboard image",
         "/help - Commands",
+      ]],
+      ["App navigation", [
+        "ctrl+p - Commands",
+        "ctrl+n - New session",
+        "ctrl+s - Sessions",
+        "ctrl+f - Find in transcripts",
+        "ctrl+w - Close tab",
+        "ctrl+r - Resume an interrupted session",
+        "tab / shift+tab - Cycle sessions",
+        "ctrl+1 .. ctrl+9 - Activate tab",
+        "pageup / pagedown - Scroll output",
+        "ctrl+pageup / ctrl+pagedown - Scroll half page",
+        "home / end - Jump to top / bottom",
+      ]],
+      ["Sessions", [
+        "ctrl+d - Delete",
+        "ctrl+e - Rename",
+        "ctrl+y - Copy session ID",
+        "ctrl+r - Resume",
+        "ctrl+g - Interrupt",
+        "ctrl+t - Mark read or mark unread",
+        "ctrl+x - Close session",
+        "enter - Open",
+        "esc - Close",
       ]],
       ["Text editing", [
         "left arrow / ctrl+b - Move one character left",
@@ -66,40 +90,17 @@ describe("ModalHelp shortcuts", () => {
         "ctrl+shift+a / super+a - Select all",
         "ctrl+shift+a / super+a, then backspace - Clear entry after Select all",
       ]],
-      ["App navigation", [
-        "ctrl+p - Commands",
-        "ctrl+n - New session",
-        "ctrl+s - Sessions",
-        "ctrl+f - Find in transcripts",
-        "ctrl+w - Close tab",
-        "ctrl+r - Resume an interrupted session",
-        "tab / shift+tab - Cycle sessions",
-        "ctrl+1 .. ctrl+9 - Activate tab",
-        "pageup / pagedown - Scroll output",
-        "ctrl+pageup / ctrl+pagedown - Scroll half page",
-        "home / end - Jump to top / bottom",
-      ]],
-      ["Sessions", [
-        "ctrl+d - Delete",
-        "ctrl+e - Rename",
-        "ctrl+y - Copy session ID",
-        "ctrl+r - Resume",
-        "ctrl+g - Interrupt",
-        "ctrl+t - Mark read or mark unread",
-        "ctrl+x - Close session",
-        "enter - Open",
-        "esc - Close",
-      ]],
     ])
   })
 
-  it("shows a remapped chord in the open sheet's mounted row", async () => {
+  it.each([44, 80])("wraps keys and meanings and keeps a remapped chord in its mounted row at %i columns", async (width) => {
+    const scroll = createModalScrollController()
     const [config, publish] = createSignal(configView())
     const rendered = await testRender(() => createComponent(ThemeProvider, { mode: "dark", get children() {
       return createComponent(KeymapProvider, { config, get children() {
-        return createComponent(ModalHelp, { onClose: () => {}, scroll: createModalScrollController() })
+        return createComponent(ModalHelp, { onClose: () => {}, scroll })
       } })
-    } }), { width: 80, height: 30 })
+    } }), { width, height: 30 })
     const shortcutRows = () => {
       const nodes: Renderable[] = [rendered.renderer.root]
       for (let index = 0; index < nodes.length; index++) nodes.push(...nodes[index]!.getChildren())
@@ -107,14 +108,39 @@ describe("ModalHelp shortcuts", () => {
     }
     try {
       await rendered.renderOnce()
-      const row = shortcutRows().find((node) => node.plainText.endsWith(" - Close tab"))
-      expect(row?.plainText.startsWith("ctrl+w ")).toBe(true)
-      publish(configView({ keybindings: { "tab.close": "ctrl+q", help: "ctrl+g" } }))
+      const frame = rendered.captureCharFrame()
+      expect(frame).not.toContain("Prompt editing and application controls")
+      expect(frame).toContain("shift+enter")
+      expect(frame).toContain("Insert new line")
+      const lines = frame.split("\n")
+      const send = lines.find(line => line.includes("alt+enter"))!
+      expect(send).toMatch(/alt\+enter \/ enter {2,}Send prompt/)
+      const meaning = send.indexOf("Send prompt")
+      expect(lines.find(line => line.includes("! command"))?.indexOf("Run in the")).toBe(meaning)
+      if (width === 44) {
+        expect(lines.find(line => line.includes("ctrl+enter"))?.indexOf("ctrl+enter")).toBe(send.indexOf("alt+enter"))
+        expect(lines.find(line => line.includes("or interrupt"))?.indexOf("or interrupt")).toBe(meaning)
+      }
+      const row = shortcutRows().find((node) => node.plainText === "ctrl+w")
+      expect(row).toBeDefined()
+      scroll.scrollIntoView(row!)
+      await rendered.renderOnce()
+      const y = row!.y
+      publish(configView({ keybindings: { "tab.close": "ctrl+q", help: "ctrl+g", "tab.4": "meta+4" } }))
       await rendered.renderOnce()
       const rows = shortcutRows()
-      expect(rows.find((node) => node.plainText.endsWith(" - Close tab"))).toBe(row)
-      expect(rows.map((node) => node.plainText.replace(/\s+/g, " "))).toContain("ctrl+g - Commands")
-      expect(row?.plainText.startsWith("ctrl+q ")).toBe(true)
+      expect(rows.find((node) => node.plainText === "ctrl+q")).toBe(row)
+      expect(rendered.captureCharFrame()).toMatch(/ctrl\+q +Close tab/)
+      expect(row!.y).toBe(y)
+      expect(rows.some((node) => node.plainText.includes("meta+4"))).toBe(true)
+      expect(rows.map((node) => node.plainText)).toContain("ctrl+g")
+      const selection = rows.find(node => node.plainText === "Selection")!
+      scroll.scrollIntoView(selection)
+      await rendered.renderOnce()
+      const anchor = selection.y
+      publish(configView())
+      await rendered.renderOnce()
+      expect(selection.y).toBe(anchor)
     } finally {
       rendered.renderer.destroy()
     }

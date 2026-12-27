@@ -1,40 +1,14 @@
-import type { BuiltInCommandDescriptor, CommandOutcome, CommandSurfaceTarget, KernelSurface, OffCommandDescriptor } from "../../../../protocol/commands/command-catalog-protocol-types.js"
-import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
+import type { BuiltInCommandDescriptor, KernelSurface, OffCommandDescriptor } from "../../../../protocol/commands/command-catalog-protocol-types.js"
 import { KERNEL_COMMAND_NAMES, SETTINGS_COMMAND_ALIASES, STARTUP_COMMANDS } from "../../../../protocol/commands/command-names.js"
 import { NO_COMPACTION_CONTEXT } from "../../../../protocol/runtime/app-service-types.js"
-import type { ModuleHealthCheck } from "./module-health.js"
-import type { ModuleCommandMetadata, ModuleCommandIdentity, TranscriptCommand, FirstPartyModuleComposition } from "../../../module-contract/module-catalog.js"
-import type { CommandHost } from "./command-host.js"
+import type { ModuleCommandMetadata, FirstPartyModuleComposition } from "../../../module-contract/module-catalog.js"
 import { fastCommand } from "./fast-command.js"
 
-type KernelCommand = ModuleCommandIdentity & {
+type KernelCommand = ModuleCommandMetadata & {
+  readonly opens?: KernelSurface
   /** The modules that give this command something to act on; it runs while
    *  any one of them is on. Absent for a command that always runs. */
   readonly providers?: (modules: FirstPartyModuleComposition) => readonly string[]
-} & (
-  /** Runs against the composition that published the command. */
-  | { readonly target?: never; readonly execute: (host: CommandHost, argument: string | undefined, modules: FirstPartyModuleComposition) => Promise<CommandOutcome> }
-  | Pick<TranscriptCommand, "target" | "execute">
-  | { readonly opens: KernelSurface; readonly target?: CommandSurfaceTarget }
-)
-
-/** The health checks of every enabled module, in publication order. */
-function healthChecks(modules: FirstPartyModuleComposition): readonly ModuleHealthCheck[] {
-  return modules.contributions.flatMap((contribution) => contribution.domain === "health" ? [contribution.value] : [])
-}
-
-/** Runs every enabled module's health check and joins the sections into one report. A check that fails states its
- *  failure as its section, so one broken check never hides the others. */
-async function doctorReport(host: CommandHost, modules: FirstPartyModuleComposition): Promise<CommandOutcome> {
-  const sections = await Promise.all(healthChecks(modules).map(async ({ title, check }) => {
-    try {
-      return { title, ...await check(host) }
-    } catch (error) {
-      return { title, attention: true, lines: [`The check failed: ${errorMessage(error)}`] }
-    }
-  }))
-  const message = sections.map(({ title, lines }) => [title, ...lines.map((line) => `  ${line}`)].join("\n")).join("\n")
-  return { kind: sections.some(({ attention }) => attention) ? "warning" : "message", message }
 }
 
 const top = (rank: number) => ({ group: "top", rank }) as const
@@ -69,8 +43,7 @@ const KERNEL_COMMANDS: readonly KernelCommand[] = [
     description: "Check what Flywheel needs from this machine and report what to repair",
     aliases: [],
     menu: top(120),
-    providers: (modules) => [...new Set(modules.installedContributions.flatMap((contribution) => contribution.domain === "health" ? [contribution.module] : []))],
-    execute: (host, _argument, modules) => doctorReport(host, modules),
+    opens: "doctor",
   },
   { id: "header", title: KERNEL_COMMAND_NAMES.header, description: "Choose what the header shows, and in what order", aliases: SETTINGS_COMMAND_ALIASES.header, opens: "header" },
   { id: "shortcuts", title: KERNEL_COMMAND_NAMES.shortcuts, description: "Show the keyboard shortcut reference", aliases: ["hotkeys", "keybindings"], menu: top(140), opens: "keyboard-shortcuts" },
@@ -119,11 +92,7 @@ function isOn(command: KernelCommand, modules: FirstPartyModuleComposition): boo
  *  both the catalog descriptors and command invocation read, so a command
  *  executes from exactly the composition that published it. */
 export function builtInCommandDeclarations(modules: FirstPartyModuleComposition): readonly ModuleCommandMetadata[] {
-  const kernel = KERNEL_COMMANDS.filter((command) => isOn(command, modules)).map(({ providers: _providers, ...command }): ModuleCommandMetadata => {
-    if ("opens" in command || command.target !== undefined) return command
-    const { execute, ...identity } = command
-    return { ...identity, execute: (host, argument) => execute(host, argument, modules) }
-  })
+  const kernel = KERNEL_COMMANDS.filter((command) => isOn(command, modules)).map(({ providers: _providers, ...command }) => command)
   const contributed = modules.contributions.flatMap((contribution) => contribution.domain === "commands" ? [contribution.value] : [])
   return [...kernel, ...contributed]
 }

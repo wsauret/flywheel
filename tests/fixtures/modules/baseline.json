@@ -1720,6 +1720,13 @@
         "keybinding": null
       },
       {
+        "id": "doctor",
+        "title": "Doctor",
+        "description": "Check what Flywheel needs from this machine and report what to repair",
+        "aliases": [],
+        "keybinding": null
+      },
+      {
         "id": "shortcuts",
         "title": "Keyboard shortcuts",
         "description": "Show the keyboard shortcut reference",

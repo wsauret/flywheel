@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { Schema } from "effect"
 import type { CommandOutcome, RuntimeCommandInvocation } from "../../../../src/protocol/commands/command-catalog-protocol-types.js"
-import { RuntimeProtocolRpc } from "../../../../src/protocol/rpc/runtime-protocol-schemas.js"
+import { RuntimeProtocolRpc, RuntimeQuerySchema, runtimeQueryResultSchema } from "../../../../src/protocol/rpc/runtime-protocol-schemas.js"
 import { runtimeDispatchResultSchema } from "../../../../src/protocol/rpc/runtime-dispatch-result-schemas.js"
 
 const dispatch = RuntimeProtocolRpc.requests.get("RuntimeDispatch")
@@ -55,4 +55,13 @@ describe("command.invoke at the RPC seam", () => {
       { kind: "refused", message: "no" },
     ]) expect(() => decodeSuccess(candidate)).toThrow()
   })
+})
+
+test("Doctor reads structured sections, not a notice", () => {
+  const query = { type: "doctorReport" } as const
+  expect(Schema.decodeUnknownSync(RuntimeQuerySchema)(query)).toEqual(query)
+  const decode = Schema.decodeUnknownSync(runtimeQueryResultSchema(query.type))
+  const report = [{ title: "Library", attention: true, findings: ["Missing file"], details: ["~/library"] }]
+  expect(decode(report)).toEqual(report)
+  expect(() => decode("Library: Missing file")).toThrow()
 })

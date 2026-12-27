@@ -33,7 +33,7 @@ const FOLDED_TYPES = new Set<string>([...BASELINE_FACT_TYPES, ENTRIES_FACT_TYPE]
 const TAIL_BATCHES = 16
 /** The answer to a mark unread of a chat with no final message, no error,
  *  and no new assistant message: there is nothing that could be unread. */
-const NOTHING_TO_MARK_UNREAD = "This session has no message or error to mark unread."
+const NOTHING_TO_MARK_UNREAD = "This session has nothing to mark unread."
 
 const conversationAggregate = (conversationId: string) => `conversation:${conversationId}`
 
@@ -48,9 +48,9 @@ export interface UnreadChatsProjection<Connection> {
    *  chat leaves it, the chat's receipt is recorded. A report with no
    *  connection has no one to hold it and does nothing. A chat marked unread
    *  stays unread for the connections at it until one of them reports it
-   *  again. A mark unread of a chat with nothing to read is refused, so the
+   *  again. A mark unread of a chat with nothing to read returns a notice, so the
    *  list that offered it can say why nothing changed. */
-  dispatch(command: UnreadChatsMutation, connection: Connection | undefined): Promise<{ readonly ok: true } | { readonly ok: false; readonly error: string }>
+  dispatch(command: UnreadChatsMutation, connection: Connection | undefined): Promise<{ readonly ok: true; readonly notice?: string } | { readonly ok: false; readonly error: string }>
   /** The chats that a person is at now, on any connection. */
   present(): ReadonlySet<string>
   /** The connection ended, and its presence with it. */
@@ -511,7 +511,7 @@ export function createUnreadChatsProjection<Connection>(deps: UnreadChatsProject
         if (connection !== undefined) await report(connection, command.sessionId)
         return { ok: true }
       }
-      return await mark(command.sessionId, command.type === "chat.mark_read") ? { ok: true } : { ok: false, error: NOTHING_TO_MARK_UNREAD }
+      return await mark(command.sessionId, command.type === "chat.mark_read") ? { ok: true } : { ok: true, notice: NOTHING_TO_MARK_UNREAD }
     },
     present: () => new Set([...at.values()].map(({ sessionId }) => sessionId)),
     disconnect(connection) {

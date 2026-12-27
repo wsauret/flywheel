@@ -436,8 +436,13 @@
  *  placement. Older services reject project opens and global setup requests.
  *  Version 129: script anchors no longer carry `madeCalls`. Older clients
  *  show the script as a row without it. New clients reject the old field.
+ *  Version 130: Doctor opens a client surface and reads structured sections
+ *  with `doctorReport`. Older peers do not know the surface or the query.
+ *  Successful `chat.resume` and `chat.mark_unread` results can carry
+ *  `nothingToResume: true` and `notice`, respectively. Older clients miss
+ *  these notices.
  */
-export const RUNTIME_PROTOCOL_VERSION = 129
+export const RUNTIME_PROTOCOL_VERSION = 130
 
 const RUNTIME_EVENT_HEARTBEAT_INTERVAL_MS = 5_000
 

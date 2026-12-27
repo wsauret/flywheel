@@ -1,3 +1,4 @@
+import { contextGaugeCopy } from "../../../../../src/protocol/client/chat/context-compaction.js"
 import { Key } from "@solid-primitives/keyed"
 import { createMemo, createResource, onCleanup, Show, splitProps, untrack, type ComponentProps } from "solid-js"
 import { describeUpdateStatus } from "../../../../../src/protocol/client/runtime/copy/update-status-copy.js"
@@ -254,8 +255,7 @@ function restartReading(read: RestartReadinessRead | undefined, { working, notic
 
 function contextReading(budget: BudgetSummary): string {
   if (budget.totalsLoading) return "totals loading"
-  if (!budget.contextPromptTokens) return "no usage yet"
-  return `${budget.contextPromptTokens.toLocaleString()} prompt tokens · ${Math.min(100, Math.round(budget.contextPercent))}% of the context window`
+  return contextGaugeCopy(budget).status
 }
 
 function spendReading(budget: BudgetSummary | null | undefined): { readonly value: string; readonly detail?: string; readonly busy?: true } | undefined {

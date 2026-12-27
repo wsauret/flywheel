@@ -187,6 +187,7 @@ function ShellLayout(props: FlywheelShellProps) {
     profileName: () => { const profile = signals.auth()?.profile; return cardProfileName(profile && { displayName: profile.displayName, count: profile.availableProfiles.length }) },
     moduleRows: overlays.slots.introRows,
     fontTipDismissed: () => signals.display.fontTipDismissed,
+    onDismissFontTip: () => { void dispatchCommand.call("/font dismiss") },
   }
   const confirmEnded = createConfirmEnded({ attach, health: signals.runtimeHealth, showToast: services.showToast })
   const commands = createShellCommands({ appService, composer, places, overlays, providerSetup: setup, dispatchOutputCommand, findBar, faultAction: confirmEnded })

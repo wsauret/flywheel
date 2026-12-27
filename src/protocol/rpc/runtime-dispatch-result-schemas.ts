@@ -28,7 +28,7 @@ const SubscriptionSpendConsentMutationResultSchema: Schema.Codec<SubscriptionSpe
 ])
 const MutationFailureSchema = Schema.Struct({ ok: Schema.Literal(false), error: Schema.String, kind: Schema.optionalKey(Schema.Literals(["stale", "handing_off"])) })
 const MutationResultSchema: Schema.Codec<MutationResult> = Schema.Union([
-  Schema.Struct({ ok: Schema.Literal(true), sessionId: Schema.optionalKey(Schema.String), sessionCatalogRow: Schema.optionalKey(SessionCatalogRowSchema), sessionRemoved: Schema.optionalKey(Schema.Boolean), confirmedSubmissionIds: Schema.optionalKey(Schema.Array(Schema.String)), inTranscript: Schema.optionalKey(Schema.Boolean) }),
+  Schema.Struct({ ok: Schema.Literal(true), sessionId: Schema.optionalKey(Schema.String), sessionCatalogRow: Schema.optionalKey(SessionCatalogRowSchema), sessionRemoved: Schema.optionalKey(Schema.Boolean), nothingToResume: Schema.optionalKey(Schema.Literal(true)), notice: Schema.optionalKey(Schema.String), confirmedSubmissionIds: Schema.optionalKey(Schema.Array(Schema.String)), inTranscript: Schema.optionalKey(Schema.Boolean) }),
   MutationFailureSchema,
 ])
 /** Connecting a provider answers with the next action the client must take. */

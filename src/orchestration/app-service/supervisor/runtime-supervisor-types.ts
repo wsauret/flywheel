@@ -50,10 +50,9 @@ export type SendChatOutcome =
   | { readonly ok: true; readonly confirmedSubmissionIds?: readonly string[] }
   | { readonly ok: false; readonly reason: string }
 
-/** Why a resume did not start a request, in words a client shows: nothing
- *  waits, a turn already runs, or the runner refused. */
+/** A Resume with nothing to continue succeeds without starting a turn. A refusal says why the turn could not start. */
 export type ResumeChatOutcome =
-  | { readonly ok: true }
+  | { readonly ok: true; readonly nothingToResume?: true }
   | { readonly ok: false; readonly reason: string }
 
 /** Why a person's answer or skip did not settle a question: someone already
