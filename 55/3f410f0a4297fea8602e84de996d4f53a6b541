@@ -1,0 +1,24 @@
+src/orchestration/modules/cloud-agents/cli/usage.ts
+  h_4b47e9e4a8b456 10-11
+src/orchestration/modules/cloud-agents/cli/verbs.ts
+  h_4b47e9e4a8b456 6,118
+src/protocol/modules/cloud-agents/surface.ts
+  h_4b47e9e4a8b456 562,603-614
+tests/unit/orchestration/modules/cloud-agents/cloud-agents.test.ts
+  h_4b47e9e4a8b456 85
+tests/unit/tui/modules/cloud-agents/surface.test.tsx
+  h_4b47e9e4a8b456 302,309-310,312-313,427
+webview/src/modules/cloud-agents/sheet.test.ts
+  h_4b47e9e4a8b456 128,131-133,198,204-207,219-232,234
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "553f410f0a4297fea8602e84de996d4f53a6b541",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
