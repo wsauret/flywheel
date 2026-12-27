@@ -1,10 +1,12 @@
 ---
-description: Use before you run a build, a test suite, a type check, a script that computes, or a container, to run it on the compute host instead of this machine.
+description: Use before you run a build, a test suite, a type check, a script that computes, or a container. Cloud agents run commands directly. On the project's computer, use the configured compute host.
 ---
 
 # Compute Offload
 
-Input: the command, and the repository that it runs on.
+**On a cloud machine, run the command directly. Skip the rest of this guide.** This applies when the runtime reminder says your commands run on a different computer from the model client. Use the project's normal build and test commands. Do not use a compute host, set up another connection, or ask the parent to run the check. If a check needs a specific device, report that requirement to the parent.
+
+**On the project's computer, offload commands, not agents.** This applies to the main chat and to any subagent or workflow agent running there.
 
 `git config --get flywheel.computeHost` prints the compute host of this clone: another machine with SSH and Docker. When it prints nothing, run the command here and stop reading.
 
@@ -14,11 +16,11 @@ Input: the command, and the repository that it runs on.
 
 `git offload <command...>` runs a command on the host, from the clone or any of its worktrees. In the Flywheel repository the same command is `bun run offload <command...>`.
 
-The command starts at the top of a fresh Linux copy of your exact working state: `HEAD`, `origin/main`, and the staged, uncommitted, and new files, with the packages installed. You need no installed packages here. The exit code and both output streams come back. The copy is deleted at the end, so a formatter or generator changes nothing here.
+The command starts at the top of a Linux copy of your exact working state: `HEAD`, `origin/main`, and the staged, uncommitted, and new files, with the packages installed. You need no installed packages here. The exit code and both output streams come back. The container exits after the command. For recipes that declare their installation inputs, Flywheel reuses up to two prepared directories and refreshes the files before each run. A formatter or generator changes nothing here unless you bring its output back.
 
 | Work | Command | Know |
 |---|---|---|
-| A check, build, or test | `git offload <command...>` | A run adds about 20 seconds. Join several checks in one run: `git offload sh -c 'first; second'` |
+| A check, build, or test | `git offload <command...>` | Each launch pays for the connection and container. Join related checks in one run: `git offload sh -c 'first; second'` |
 | A scratch script | `git offload <interpreter> - < probe.py` | It runs from the top of the repository |
 | Python with packages | `git offload uv run --with httpx python - < probe.py` | Needs `uv` in the image |
 | Files that Git ignores, or other input | `tar -cz -C in . \| git offload sh -c 'mkdir /tmp/in && tar -xz -C /tmp/in && ls /tmp/in'` | Never send a credential or an `.env` file |
@@ -95,7 +97,7 @@ These stay here: `ios-uat`, because the iOS Simulator needs macOS; `flywheel-uat
 A host needs an SSH server that takes your key without a prompt, and a running Docker engine for Linux containers. `ssh <host> docker version` proves both. This machine needs the `docker` command, but no engine. On Windows, Docker Desktop runs only while its user is signed in.
 
 1. Name the host once for the clone: `git config flywheel.computeHost <ssh host>`. Add `--unset` to turn offloading off. The Flywheel repository needs nothing more.
-2. In another repository, write an image recipe at a path that Git ignores, and name it: `git config flywheel.computeRecipe <absolute path of the Dockerfile>`. The header of `scripts/offload.ts` in the Flywheel clone states what a recipe must hold, how its label `flywheel.prepare` installs the packages, and how its label `flywheel.run` adds `docker run` arguments. A recipe that mounts the Docker socket of the host, or asks for `--privileged`, gives every command in it control of the host's Docker.
+2. In another repository, write an image recipe at a path that Git ignores, and name it: `git config flywheel.computeRecipe <absolute path of the Dockerfile>`. The header of `scripts/offload.ts` in the Flywheel clone states what a recipe must hold, how its label `flywheel.prepare` installs the packages, how its optional `flywheel.inputs` label enables reuse, and how `flywheel.run` adds `docker run` arguments. A recipe that mounts the Docker socket of the host, or asks for `--privileged`, gives every command in it control of the host's Docker.
 3. There, add the command: `git config alias.offload "!bun --no-env-file '<Flywheel clone>/scripts/offload.ts'"`. Name the clone, not a worktree, because a worktree goes away.
 4. Prove it: `git offload git status --short` prints your uncommitted files. The first run builds the image and sends the whole history, which can take some minutes.
 
