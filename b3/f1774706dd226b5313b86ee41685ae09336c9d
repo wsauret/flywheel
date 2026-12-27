@@ -1,0 +1,148 @@
+docs/architecture-intent/boundaries.md
+  h_4b47e9e4a8b456 83,85,89,91
+docs/architecture-intent/runtime.md
+  h_4b47e9e4a8b456 491,532
+docs/guide.md
+  h_4b47e9e4a8b456 109,113,116,118-128
+docs/product-intent/cloud-machines.md
+  h_4b47e9e4a8b456 7,15,39,69,71,93,95,99,103,108-111
+src/infra/providers/auth/store/auth-store.ts
+  h_4b47e9e4a8b456 4-5,7,115-137
+src/orchestration/agent-runtime/request/prompt/instructions/project-instructions.ts
+  h_4b47e9e4a8b456 81-82,117,164,344,494
+src/orchestration/agent-runtime/request/prompt/project-guidance.ts
+  h_4b47e9e4a8b456 1-53
+src/orchestration/agent-runtime/request/prompt/request-system-prompt.ts
+  h_4b47e9e4a8b456 25,27
+src/orchestration/agent-runtime/tools/definitions/skill.ts
+  h_4b47e9e4a8b456 145-150,152,157
+src/orchestration/app-service/executor/execution/project-execution-runtime.ts
+  h_4b47e9e4a8b456 239,692
+src/orchestration/app-service/executor/project-tasks.ts
+  h_4b47e9e4a8b456 3,6,15-17,48-57
+src/orchestration/module-contract/module-catalog.ts
+  h_4b47e9e4a8b456 366-367
+src/orchestration/module-contract/module-project-task.ts
+  h_4b47e9e4a8b456 4,12-22,27-28
+src/orchestration/module-contract/module-seams.ts
+  h_4b47e9e4a8b456 276
+src/orchestration/modules/cloud-agents/agents/life/agent-machine.ts
+  h_4b47e9e4a8b456 372,376,380
+src/orchestration/modules/cloud-agents/agents/life/machine-launch.ts
+  h_4b47e9e4a8b456 46-47,90,225-227
+src/orchestration/modules/cloud-agents/agents/project-access.ts
+  h_4b47e9e4a8b456 1-108
+src/orchestration/modules/cloud-agents/agents/project-agents.ts
+  h_4b47e9e4a8b456 7,19,28,47,133-137
+src/orchestration/modules/cloud-agents/aws/aws-cli-credentials.ts
+  h_4b47e9e4a8b456 17-34,39-42
+src/orchestration/modules/cloud-agents/cli/usage.ts
+  h_4b47e9e4a8b456 9-12
+src/orchestration/modules/cloud-agents/cli/verbs.ts
+  h_4b47e9e4a8b456 6,72,79-80,93,115-117,119-121,152-154,164-165,169
+src/orchestration/modules/cloud-agents/config.ts
+  h_4b47e9e4a8b456 15
+src/orchestration/modules/cloud-agents/connection/machine-connection.ts
+  h_4b47e9e4a8b456 109-110,155,222-223,328-335
+src/orchestration/modules/cloud-agents/connection/machine.ts
+  h_4b47e9e4a8b456 10,62-63,144-153,162,177,179-181
+src/orchestration/modules/cloud-agents/control/access-store.ts
+  h_4b47e9e4a8b456 1-70
+src/orchestration/modules/cloud-agents/control/cloud-agents-control.ts
+  h_4b47e9e4a8b456 7,13,37-40,106,113,259-273,276-283,300-306,309,311,342-350,361,364-365,386,393,398,400,474,476,482,503,505,515,521-522,524-531,537-540
+src/orchestration/modules/cloud-agents/control/setup-jobs.ts
+  h_4b47e9e4a8b456 2,7,13,20-27,52-54,59-60,73,76,87,109-118,134,138-151,166,178,184-215,218,228,233-234,241-245,254-257,260,268,288,290,292-295,299-300,304-305,308-310,315,317,332,346-353,355,364-369,373-374,381-383
+src/orchestration/modules/cloud-agents/control/setup-store.ts
+  h_4b47e9e4a8b456 18-21
+src/orchestration/modules/cloud-agents/image/prepare-image.ts
+  h_4b47e9e4a8b456 8,38,57-73
+src/orchestration/modules/cloud-agents/landing/project-files.ts
+  h_4b47e9e4a8b456 32-38
+src/orchestration/modules/cloud-agents/messages/access.ts
+  h_4b47e9e4a8b456 1-71
+src/orchestration/modules/cloud-agents/messages/handshake.ts
+  h_4b47e9e4a8b456 37
+src/orchestration/modules/cloud-agents/messages/message-stream.ts
+  h_4b47e9e4a8b456 81,83-94
+src/orchestration/modules/cloud-agents/messages/messages.ts
+  h_4b47e9e4a8b456 33-34,60
+src/orchestration/modules/cloud-agents/module.ts
+  h_4b47e9e4a8b456 20,62
+src/orchestration/modules/cloud-agents/protocol.ts
+  h_4b47e9e4a8b456 31,33
+src/orchestration/modules/cloud-agents/service.ts
+  h_4b47e9e4a8b456 22-23,53-54,64,126-136,144,150
+src/orchestration/modules/cloud-agents/setup/script-author.ts
+  h_4b47e9e4a8b456 1,13-14,18,99,102-111,115,118,122-137
+src/orchestration/modules/cloud-agents/setup/script-prompt.ts
+  h_4b47e9e4a8b456 4,20-21,26-27,37-42,44-47
+src/orchestration/modules/cloud-agents/setup/script-request.ts
+  h_4b47e9e4a8b456 2,8,12-19,23,25-27
+src/orchestration/modules/cloud-agents/setup/script-tools.ts
+  h_4b47e9e4a8b456 1,8,11,15,27-29,31,43,174-183,189,285,310-313,348-360,363-374,378-381,384-392
+src/orchestration/modules/cloud-agents/tool-host/files/host-access.ts
+  h_4b47e9e4a8b456 1-72
+src/orchestration/modules/cloud-agents/tool-host/host-calls.ts
+  h_4b47e9e4a8b456 11,60,64,107,112,135,159
+src/orchestration/modules/cloud-agents/tool-host/host-session.ts
+  h_4b47e9e4a8b456 46,73-75
+src/orchestration/modules/cloud-agents/tool-host/session-commands.ts
+  h_4b47e9e4a8b456 12,50,52,73-77,92,115,121
+src/orchestration/modules/cloud-agents/tool-host/tool-host.ts
+  h_4b47e9e4a8b456 2,5-6,20,59,94,99-101,144,153-156,177,181-187,249,305,323
+src/orchestration/modules/cloud-agents/tool-host/wire-result.ts
+  h_4b47e9e4a8b456 10-21
+src/orchestration/modules/learning.ts
+  h_4b47e9e4a8b456 210
+src/orchestration/modules/learning/memory-store.ts
+  h_4b47e9e4a8b456 657-658
+src/orchestration/modules/mcp/module.ts
+  h_4b47e9e4a8b456 44
+src/protocol/modules/cloud-agents.ts
+  h_4b47e9e4a8b456 2,89,108
+src/protocol/modules/cloud-agents/access.ts
+  h_4b47e9e4a8b456 1-47
+src/protocol/modules/cloud-agents/surface.ts
+  h_4b47e9e4a8b456 1,11,208,338-339,345,357,400-405,409-411,446-449,455,469,537,554,556,561-563,594-617
+src/workflows/docs/configuration.md
+  h_4b47e9e4a8b456 138
+tests/unit/orchestration/app-service/executor/project-tasks.test.ts
+  h_4b47e9e4a8b456 58-64,81-82,84-99,107-108
+tests/unit/orchestration/modules/cloud-agents/_cloud-computer.ts
+  h_4b47e9e4a8b456 9,82-83,96
+tests/unit/orchestration/modules/cloud-agents/access-store.test.ts
+  h_4b47e9e4a8b456 1-68
+tests/unit/orchestration/modules/cloud-agents/agents/life/_agent-project.ts
+  h_4b47e9e4a8b456 136
+tests/unit/orchestration/modules/cloud-agents/agents/life/agent-machine.test.ts
+  h_4b47e9e4a8b456 66-72,76-77,440-443,446
+tests/unit/orchestration/modules/cloud-agents/agents/project-access.test.ts
+  h_4b47e9e4a8b456 1-213
+tests/unit/orchestration/modules/cloud-agents/cloud-agents.test.ts
+  h_4b47e9e4a8b456 1,39-44,50,66-67,75,81-87,141,157-167,193-211,236,260-261,267-272,275-276,451,456,479,503-523,559
+tests/unit/orchestration/modules/cloud-agents/connection/machine-connection.test.ts
+  h_4b47e9e4a8b456 40,42,46-47,51-56
+tests/unit/orchestration/modules/cloud-agents/messages/message-stream.test.ts
+  h_4b47e9e4a8b456 56-64
+tests/unit/orchestration/modules/cloud-agents/script-author.test.ts
+  h_4b47e9e4a8b456 5-10,72,109-115,117-122,126,137,155,164-232,249-254
+tests/unit/orchestration/modules/cloud-agents/setup-jobs.test.ts
+  h_4b47e9e4a8b456 2-3,31,55-207,299,308,324,334,341,348-350,369,378,382,392-393,407-408,601,627
+tests/unit/orchestration/modules/cloud-agents/tool-host/tool-host.test.ts
+  h_4b47e9e4a8b456 3,6,122-160
+tests/unit/tui/modules/cloud-agents/surface.test.tsx
+  h_4b47e9e4a8b456 108-110,122,152-153,172,200,216,302-318,406-420,425-428
+webview/src/modules/cloud-agents/sheet.test.ts
+  h_4b47e9e4a8b456 195-220
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "b3f1774706dd226b5313b86ee41685ae09336c9d",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
