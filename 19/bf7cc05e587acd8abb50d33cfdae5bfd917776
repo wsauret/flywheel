@@ -1,0 +1,18 @@
+src/orchestration/app-service/account/account-project-registry.ts
+  h_4b47e9e4a8b456 17,167,169-176
+src/orchestration/app-service/account/former-projects.ts
+  h_4b47e9e4a8b456 54,69
+tests/unit/orchestration/app-service/account/account-project-registry.test.ts
+  h_4b47e9e4a8b456 2,5,288-303
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "19bf7cc05e587acd8abb50d33cfdae5bfd917776",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
