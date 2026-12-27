@@ -1,0 +1,66 @@
+docs/architecture-intent/tools.md
+  h_4b47e9e4a8b456 464-469
+docs/guide.md
+  h_4b47e9e4a8b456 120
+docs/product-intent/cloud-machines.md
+  h_4b47e9e4a8b456 104-107
+src/infra/diagnostics/diagnostics-registry.ts
+  h_4b47e9e4a8b456 215-217
+src/orchestration/modules/cloud-agents/agents/life/agent-machine.ts
+  h_4b47e9e4a8b456 6-7,23,142,192-199,258-262,292,299-300,320,442-445,468,701
+src/orchestration/modules/cloud-agents/agents/life/loss-text.ts
+  h_4b47e9e4a8b456 3,12,32-37,43
+src/orchestration/modules/cloud-agents/agents/life/machine-launch.ts
+  h_4b47e9e4a8b456 10,74,107,135-138
+src/orchestration/modules/cloud-agents/agents/live/live-recorder.ts
+  h_4b47e9e4a8b456 18-20,69-70,73,78,81
+src/orchestration/modules/cloud-agents/agents/live/live-store.ts
+  h_4b47e9e4a8b456 6,17
+src/orchestration/modules/cloud-agents/agents/live/live-view.ts
+  h_4b47e9e4a8b456 73,76
+src/orchestration/modules/cloud-agents/connection/machine.ts
+  h_4b47e9e4a8b456 5,23,113
+src/orchestration/modules/cloud-agents/messages/messages.ts
+  h_4b47e9e4a8b456 5,78
+src/orchestration/modules/cloud-agents/tool-host/memory.ts
+  h_4b47e9e4a8b456 1-41
+src/orchestration/modules/cloud-agents/tool-host/server.ts
+  h_4b47e9e4a8b456 93
+src/orchestration/modules/cloud-agents/tool-host/tool-host.ts
+  h_4b47e9e4a8b456 23,56,86-87,90,108-114,116,186-189,321,327
+src/protocol/modules/cloud-agents.ts
+  h_4b47e9e4a8b456 51-61,71
+src/protocol/modules/cloud-agents/surface.ts
+  h_4b47e9e4a8b456 3,492-497,511
+tests/fixtures/cloud-agents.ts
+  h_4b47e9e4a8b456 23
+tests/unit/orchestration/modules/cloud-agents/_in-memory-machine.ts
+  h_4b47e9e4a8b456 70
+tests/unit/orchestration/modules/cloud-agents/agents/life/_agent-project.ts
+  h_4b47e9e4a8b456 57-60,68,169
+tests/unit/orchestration/modules/cloud-agents/agents/life/agent-machine.test.ts
+  h_4b47e9e4a8b456 1-2,74-124,217-218,226,454
+tests/unit/orchestration/modules/cloud-agents/agents/live/live-view.test.ts
+  h_4b47e9e4a8b456 51-52,56,130
+tests/unit/orchestration/modules/cloud-agents/machine.test.ts
+  h_4b47e9e4a8b456 14,106-128
+tests/unit/orchestration/modules/cloud-agents/messages/messages.test.ts
+  h_4b47e9e4a8b456 38-46
+tests/unit/orchestration/modules/cloud-agents/tool-host/tool-host.test.ts
+  h_4b47e9e4a8b456 33-72
+tests/unit/tui/modules/cloud-agents/surface.test.tsx
+  h_4b47e9e4a8b456 290
+webview/src/modules/cloud-agents/sheet.test.ts
+  h_4b47e9e4a8b456 168
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "270c02507f9b71e7bda7c4c55f95a24590dc1229",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
