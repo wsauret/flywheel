@@ -19,4 +19,6 @@ ENV BUN_INSTALL_CACHE_DIR=/cache/bun \
     UV_LINK_MODE=copy \
     UV_PYTHON_INSTALL_DIR=/cache/python
 WORKDIR /work
-LABEL flywheel.prepare="bun install --frozen-lockfile"
+# The checkout shares a volume with the Bun cache. Do not hardlink writable packages to that cache.
+LABEL flywheel.prepare="bun install --frozen-lockfile --backend=copyfile"
+LABEL flywheel.inputs="package.json relay/package.json vscode/package.json website/package.json webview/package.json bun.lock bun.lockb bunfig.toml .npmrc scripts/patch-deps.ts"
