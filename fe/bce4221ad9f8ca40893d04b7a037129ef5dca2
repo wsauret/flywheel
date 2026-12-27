@@ -1,0 +1,46 @@
+webview/src/app/transcript/blocks/tools/tool-stretch-ownership.test.ts
+  h_4b47e9e4a8b456 286
+src/tui/transcript/output-blocks/tools/tool-run-block.tsx
+  h_4b47e9e4a8b456 6,177,222-234,241
+webview/src/test-support/render-ownership-host-fixture.ts
+  h_4b47e9e4a8b456 17,179-182
+tests/unit/tui/transcript/output-window/output-window-call-line-fold.test.tsx
+  h_4b47e9e4a8b456 75,81-108,110,113-117,123,125,127-130,135,139,141-142,190-191,193,195,197,204,210,212-213,223-225,228-229,237-238,241,247,249-250,254
+webview/src/app/transcript/blocks/compact-tool-rows.tsx
+  h_4b47e9e4a8b456 4,17
+src/tui/transcript/output-window/output-window-row-hold.ts
+  h_4b47e9e4a8b456 21,49,51-53,56
+docs/product-intent/interaction.md
+  h_4b47e9e4a8b456 179
+webview/src/app/transcript/blocks/tools/call-line-ownership.test.ts
+  h_4b47e9e4a8b456 259-262,265-300,308,310,313-314,316,329-330,414-415
+webview/src/app/transcript/blocks/agents/agent-group-controls.test.ts
+  h_4b47e9e4a8b456 312-313
+webview/src/app/transcript/blocks/tools/tool-group.tsx
+  h_4b47e9e4a8b456 45-48,53,56,67
+src/tui/context/transcript/scroll-preserve.ts
+  h_4b47e9e4a8b456 14
+webview/src/app/transcript/blocks/tools/tool-group-render.test.ts
+  h_4b47e9e4a8b456 3,10,228,244,258,285,287,289,294,300,306-307,322
+webview/src/app/transcript/transcript-scroll.ts
+  h_4b47e9e4a8b456 206-207,209-215
+src/protocol/client/chat/transcript/tool-run-category.ts
+  h_4b47e9e4a8b456 99,102,108,111,125,163,183-208,210-213,216-221,224-239,243-244,257-265,268-289,291-293,295-321,324-325
+tests/unit/protocol/client/chat/transcript/tool-run-category.test.ts
+  h_4b47e9e4a8b456 107,109,115-116,118,123,128-140,143-187,219-220,268,290,295
+tests/unit/tui/transcript/output-window/output-window.test.tsx
+  h_4b47e9e4a8b456 282,327,329,335,340
+tests/unit/tui/transcript/output-blocks/tools/call-line.test.ts
+  h_4b47e9e4a8b456 95-96,101-102,104-105
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "febce4221ad9f8ca40893d04b7a037129ef5dca2",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
