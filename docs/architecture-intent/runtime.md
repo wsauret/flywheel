@@ -529,4 +529,4 @@ Because: The account placement invokes no provider and no tool (ARCH-RUNTIME-010
 
 ## ARCH-RUNTIME-107: The account service owns each unattended setup
 
-The cloud agents service of the account owns the one setup of each project and records its confirmed account, its builds, and why it stopped. It counts a build before the build starts, so a restart continues the setup without more builds. A repeated start joins the setup that runs, and a removal ends it first. A background refresh (ARCH-RUNTIME-103) starts no setup and asks no model.
+Interactive clients report project opens. The account service checks global consent and enrolls eligible projects with the existing identity without blocking startup. Background wakes, headless commands and project tasks do not enroll projects. One durable job per project records the destination, failures and build count before each attempt. Repeated starts join it. Restarts keep the limit. Removal cancels the job. Background refresh starts no setup and asks no model (ARCH-RUNTIME-103).

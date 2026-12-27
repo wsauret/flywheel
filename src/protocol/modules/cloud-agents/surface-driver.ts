@@ -1,6 +1,6 @@
 import type { AttachedRuntimeClient } from "../../runtime/app-service-types.js"
 import type { CloudAgentsView } from "../cloud-agents.js"
-import { actOnCloudAgents, chooseInCloudAgents, type CloudAgentsAct, cloudAgentsAnswered, type CloudAgentsRead, cloudAgentsRead, type CloudAgentsReading, cloudAgentsStart, type CloudAgentsSurfaceState, cloudAgentsWorkChanged, foldCloudAgentsReading, setupRuns } from "./surface.js"
+import { actOnCloudAgents, chooseInCloudAgents, type CloudAgentsAct, type CloudAgentsChoice, cloudAgentsAnswered, type CloudAgentsRead, cloudAgentsRead, type CloudAgentsReading, cloudAgentsStart, type CloudAgentsSurfaceState, cloudAgentsWorkChanged, foldCloudAgentsReading, setupRuns } from "./surface.js"
 
 /** What one opening of the surface needs from its client. */
 export interface CloudAgentsSurfaceHost {
@@ -21,7 +21,7 @@ export interface CloudAgentsSurfaceDriver {
   viewChanged(): void
   /** The person chose the item `id`. */
   act(id: string, act: CloudAgentsAct): void
-  choose(choice: "profile" | "region", value: string): void
+  choose(choice: CloudAgentsChoice, value: string): void
   close(): void
 }
 

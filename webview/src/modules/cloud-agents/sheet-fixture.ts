@@ -31,6 +31,7 @@ export function mountCloudAgents(initial: CloudAgentsView, options: { readonly p
         mutations: {
           "cloud_agents.watch": () => ({ ok: true }), "cloud_agents.profiles": () => profilesAnswer, "cloud_agents.account_plan": () => options.plan ?? planAnswer,
           "cloud_agents.project_files": () => projectFilesAnswer, "cloud_agents.removal_plan": () => removalAnswer,
+          "cloud_agents.automatic": () => ({ ok: true }), "cloud_agents.open_project": () => ({ ok: true }),
           "cloud_agents.sign_in": () => ({ ok: true }), "cloud_agents.set_up": () => ({ ok: true }), "cloud_agents.start_setup": () => ({ ok: true }), "cloud_agents.place": () => ({ ok: true }),
           "cloud_agents.allow_file": () => ({ ok: true }), "cloud_agents.build": () => ({ ok: true }), "cloud_agents.remove": () => ({ ok: true }),
         },

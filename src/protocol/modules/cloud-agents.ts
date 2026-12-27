@@ -70,10 +70,16 @@ export type CloudAgentsMachines = typeof MachinesSchema.Type
 
 const RemainingSchema = Schema.Array(Schema.Struct({ object: Schema.String, reason: Schema.String }))
 
+const Destination = { profile: Schema.String, region: Schema.String, account: Schema.String }
+
 export const ViewSchema = Schema.Struct({
+  /** The default for projects opened on this computer. Absent when automatic setup is off. */
+  automatic: Schema.optionalKey(Schema.Struct(Destination)),
   /** Null until the project is set up. */
   project: Schema.NullOr(Schema.Struct({
-    profile: Schema.String, region: Schema.String, account: Schema.String, agents: PlacementSchema,
+    ...Destination, agents: PlacementSchema,
+    /** The effective placement follows the global default rather than a project choice. */
+    inherited: Schema.optionalKey(Schema.Literal(true)),
     /** The untracked environment files that the person allowed to go to AWS, relative to the project root. */
     environmentFiles: Schema.Array(Schema.String),
   })),
@@ -197,12 +203,15 @@ const refuseRead = (message: string): typeof ProblemAnswerSchema.Type => ({ kind
  *  The reads of AWS are mutations too, because a query has a deadline that a slow AWS CLI would miss. They change nothing. */
 export const cloudAgentsProtocol = defineProtocolModule({
   id: "cloud-agents",
+  projectOpen: { type: "cloud_agents.open_project" },
   domains: [cloudAgentsDomain],
   queries: [
     /** The end of the log of the last build that failed. */
     defineProtocolQuery({ query: "cloud_agents.build_log", result: Schema.Struct({ log: Schema.NullOr(Schema.String) }), deadline: "output" }),
   ],
   mutations: [
+    /** An interactive client opened the project. Start automatic setup if eligible. */
+    defineProtocolMutation({ type: "cloud_agents.open_project", repeats: "connection", fields: {}, result: DoneSchema, refuse }),
     /** States whether this connection shows the machines. Its end closes the watch. */
     defineProtocolMutation({ type: "cloud_agents.watch", repeats: "connection", fields: { open: Schema.Boolean }, result: DoneSchema }),
     defineProtocolMutation({ type: "cloud_agents.profiles", fields: {}, result: ProfilesSchema, refuse: refuseRead }),
@@ -219,8 +228,12 @@ export const cloudAgentsProtocol = defineProtocolModule({
      *  that the project no longer has. It lets a model write or correct the setup script. While one runs, a repeat joins it. */
     defineProtocolMutation({ type: "cloud_agents.start_setup", fields: {
       confirmedAccount: AccountNumber, region: Schema.NonEmptyString, environmentFiles: Schema.Array(Schema.NonEmptyString), profile: Schema.optionalKey(Schema.NonEmptyString),
+      /** Only with a profile on first setup. The same confirmation enables setup for other projects. */
+      automatic: Schema.optionalKey(Schema.Literal(true)),
     }, result: DoneSchema, refuse }),
-    defineProtocolMutation({ type: "cloud_agents.place", fields: { agents: PlacementSchema }, result: DoneSchema, refuse }),
+    /** Enable for the shown project destination or disable for the shown global destination. */
+    defineProtocolMutation({ type: "cloud_agents.automatic", fields: { enabled: Schema.Boolean, confirmedAccount: AccountNumber, region: Schema.NonEmptyString }, result: DoneSchema, refuse }),
+    defineProtocolMutation({ type: "cloud_agents.place", fields: { agents: Schema.Union([PlacementSchema, Schema.Literal("default")]) }, result: DoneSchema, refuse }),
     /** Changes whether one untracked environment file can go to AWS, and leaves the choice of every other file. */
     defineProtocolMutation({ type: "cloud_agents.allow_file", fields: { path: Schema.NonEmptyString, allowed: Schema.Boolean }, result: DoneSchema, refuse }),
     defineProtocolMutation({ type: "cloud_agents.build", fields: { confirmedAccount: AccountNumber }, result: DoneSchema, refuse }),

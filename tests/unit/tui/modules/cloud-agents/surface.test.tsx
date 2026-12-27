@@ -46,6 +46,7 @@ async function open(initial: CloudAgentsView, answers: Answers = {}, size = { wi
           "cloud_agents.account_plan": async () => answers.plan ?? planAnswer,
           "cloud_agents.project_files": async () => answers.files ?? projectFilesAnswer,
           "cloud_agents.removal_plan": async () => removalAnswer,
+          "cloud_agents.automatic": done, "cloud_agents.open_project": done,
           "cloud_agents.sign_in": done, "cloud_agents.set_up": done, "cloud_agents.start_setup": done, "cloud_agents.place": done,
           "cloud_agents.allow_file": done, "cloud_agents.build": done, "cloud_agents.remove": done,
         })),
@@ -105,14 +106,29 @@ test("one confirmation names the account, the price, the files, and the model, a
   expect(surface.sent()).toEqual([])
   await surface.goTo("Set up account")
   expect(surface.text()).toContain("gpt-6 gets the log and corrects the script.")
+  expect(surface.text()).toContain("Scope [Global] / Project")
+  expect(surface.text()).toContain(`Set up account ${CLOUD_AGENTS_ACCOUNT} globally`)
+  expect(surface.text()).toContain("files and Git history")
+  expect(surface.text()).toContain("untracked .env")
   expect(surface.text()).toContain("It uses your plan or API key. AWS charges for each build, and at most 4 run.")
   await surface.press("return")
-  expect(surface.sent()).toEqual([{ type: "cloud_agents.start_setup", confirmedAccount: CLOUD_AGENTS_ACCOUNT, profile: "sandbox", region: "us-west-2", environmentFiles: ["api/.env.local"] }])
+  expect(surface.sent()).toEqual([{ type: "cloud_agents.start_setup", confirmedAccount: CLOUD_AGENTS_ACCOUNT, profile: "sandbox", region: "us-west-2", environmentFiles: ["api/.env.local"], automatic: true }])
   await surface.publish({ ...newProjectView, work: { kind: "setup", startedAt: CLOUD_AGENTS_NOW - 5_000 } })
   expect(surface.text()).toContain("Setting up the AWS account 05s You can close this. The work goes on.")
   await surface.publish({ ...setupView({ state: "preparing", builds: 0 }), ended: { kind: "setup", at: CLOUD_AGENTS_NOW } })
   expect(surface.text()).toContain("Machine image preparing the setup script, 1m 05s")
   expect(surface.text()).not.toContain("What goes to your AWS account")
+})
+
+test("Project scope limits the confirmation to this project", async () => {
+  using surface = await open(newProjectView, {}, undefined, "setup")
+  await surface.goTo("Scope")
+  await surface.press("return")
+  expect(surface.text()).toContain("Scope Global / [Project]")
+  expect(surface.sent()).toEqual([])
+  await surface.goTo("Set up account")
+  await surface.press("return")
+  expect(surface.sent()).toEqual([{ type: "cloud_agents.start_setup", confirmedAccount: CLOUD_AGENTS_ACCOUNT, profile: "default", region: "us-west-2", environmentFiles: [] }])
 })
 
 test("a file chosen for one account is not chosen for another", async () => {
@@ -142,6 +158,7 @@ test("a repair of the account of a project whose image serves asks about no file
   await surface.goTo("Change the account")
   await surface.press("return")
   expect(surface.text()).not.toContain("What goes to your AWS account")
+  expect(surface.text()).not.toContain("Scope")
   await surface.goTo("Set up account")
   await surface.press("return")
   expect(surface.sent()).toEqual([{ type: "cloud_agents.set_up", confirmedAccount: CLOUD_AGENTS_ACCOUNT, profile: "sandbox", region: "us-west-2" }])
@@ -276,6 +293,22 @@ test("the set-up view shows each machine with its time and estimate, and saves t
   expect(surface.spans().find((span) => span.text === "on")?.fg.equals(theme.success)).toBe(true)
   await surface.press("return")
   expect(surface.sent()).toEqual([{ type: "cloud_agents.place", agents: "this-computer" }])
+})
+
+test("existing projects can enable global setup and disable it while a setup runs", async () => {
+  using surface = await open(runningView)
+  await surface.goTo("Set up projects automatically")
+  await surface.press("return")
+  expect(surface.sent()).toEqual([])
+  for (const shown of ["files and Git history", ".agents/setup", "uncommitted", "AWS charges", "untracked .env"]) expect(surface.text()).toContain(shown)
+  await surface.goTo("Enable global setup")
+  await surface.press("return")
+  const account = { confirmedAccount: CLOUD_AGENTS_ACCOUNT, region: "us-west-2" }
+  expect(surface.sent()).toEqual([{ type: "cloud_agents.automatic", enabled: true, ...account }])
+  await surface.publish({ ...setupView({ state: "preparing", builds: 0 }), automatic: { account: CLOUD_AGENTS_ACCOUNT, region: account.region, profile: "sandbox" } })
+  await surface.goTo("Disable global setup")
+  await surface.press("return")
+  expect(surface.sent().at(-1)).toEqual({ type: "cloud_agents.automatic", enabled: false, ...account })
 })
 
 test("a removal names what goes and what stayed, and its first control keeps everything", async () => {

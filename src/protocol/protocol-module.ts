@@ -245,6 +245,8 @@ export type ModuleSettingsRow = ModuleRow & SettingLink
 export type ModuleRowSlot = keyof ProtocolModuleRows
 
 export interface ProtocolModule {
+  /** Sent once by interactive clients on each ready connection and when this module becomes effective. */
+  readonly projectOpen?: { readonly type: string }
   readonly id: ModuleId
   readonly domains: readonly AnyProtocolDomain[]
   readonly queries?: readonly AnyProtocolQuery[]

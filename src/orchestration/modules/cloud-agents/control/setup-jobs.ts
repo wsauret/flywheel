@@ -24,11 +24,11 @@ const failed = (problem: CloudAgentsProblem, hasLog = false): Outcome => ({ kind
 export type WriteScript = (projectRoot: string, request: ScriptRequest, signal: AbortSignal) => Promise<ScriptAnswer>
 
 /** What the person confirmed. With `profile` the setup of the AWS account comes first. */
-export type ConfirmedSetup = Pick<StoredSetup, "account" | "region" | "environmentFiles" | "profile">
+export type ConfirmedSetup = Pick<StoredSetup, "account" | "region" | "environmentFiles" | "profile" | "automatic" | "inherited">
 
 /** One build of a setup. `pack` runs once, and `attempt` names the build in the record of its image. */
 export interface SetupBuild {
-  readonly confirmed: Pick<CloudAgentsProject, "account" | "region" | "environment_files">
+  readonly confirmed: Pick<CloudAgentsProject, "account" | "region" | "environment_files" | "inherited">
   readonly pack: () => Promise<ImageArchive>
   readonly attempt: string
   readonly signal: AbortSignal
@@ -43,6 +43,10 @@ export interface SetupJobs {
   running(projectRoot: string): boolean
   /** Starts the one setup of the project. The caller made sure that none runs and that no build does. */
   start(projectRoot: string, confirmed: ConfirmedSetup): void
+  /** Joins pending work and never retries a failed setup. Only a project following this default can start. */
+  openProject(projectRoot: string, destination: Pick<ConfirmedSetup, "account" | "region">): void
+  /** Cancels only the automatic setups whose authority the person withdrew. */
+  withdrawInactive(): Promise<void>
   /** Ends each setup in the AWS account, waits for their ends, and forgets them. It waits for no other work in the
    *  account. */
   withdraw(account: string): Promise<void>
@@ -58,11 +62,11 @@ export interface SetupJobs {
  *  on the disk before anything else happens, so a setup that an exit of Flywheel cut goes on where it was. */
 export function createSetupJobs({ store, account, prepareImage, setUpAccount, build, image, writeScript, changed, now, signal }: {
   readonly store: SetupStore
-  readonly account: Pick<CloudMachinesAccountService, "project" | "image" | "followBuild">
+  readonly account: Pick<CloudMachinesAccountService, "project" | "image" | "followBuild" | "automatic" | "enroll">
   readonly prepareImage: PrepareImage
   /** Sets up the AWS account for the project, also after an earlier run of the same got part of the way. Answers why it
    *  could not. */
-  readonly setUpAccount: (projectRoot: string, choice: AccountChoice & { readonly confirmedAccount: string; readonly environmentFiles: readonly string[]; readonly signal: AbortSignal }) => Promise<CloudAgentsProblem | undefined>
+  readonly setUpAccount: (projectRoot: string, choice: AccountChoice & { readonly confirmedAccount: string; readonly environmentFiles: readonly string[]; readonly automatic?: true; readonly signal: AbortSignal }) => Promise<CloudAgentsProblem | undefined>
   /** Builds the image once and settles at its end, whose result `image` tells. */
   readonly build: (projectRoot: string, build: SetupBuild) => Promise<void>
   readonly image: (projectRoot: string) => CloudAgentsImage | null
@@ -81,7 +85,14 @@ export function createSetupJobs({ store, account, prepareImage, setUpAccount, bu
     await store.write(projectRoot, setup)
   }
 
-  async function work(projectRoot: string, { profile, ...started }: StoredSetup, run: Pick<Run, "state" | "cut">): Promise<Outcome> {
+  /** An unconfigured project can join the current default only after its files prove it is supported. */
+  function follows(project: CloudAgentsProject | undefined, destination: Pick<ConfirmedSetup, "account" | "region">): boolean {
+    const current = account.automatic()
+    if (current?.account !== destination.account || current.region !== destination.region) return false
+    return project === undefined || (project.inherited === true && project.agents === "cloud-machines" && project.account === destination.account && project.region === destination.region)
+  }
+
+  async function work(projectRoot: string, { profile, automatic, ...started }: StoredSetup, run: Pick<Run, "state" | "cut">): Promise<Outcome> {
     const ends = AbortSignal.any([signal, run.cut.signal])
     // A removal of the account waits for this setup, and the account does one thing at a time. So a wait for the account
     // ends with the setup, and the account then does not start what it was asked for.
@@ -93,9 +104,11 @@ export function createSetupJobs({ store, account, prepareImage, setUpAccount, bu
       run.state = state
       changed()
     }
-    /** Whether the project is still in the confirmed account and region. */
+    let enrolling = started.inherited && started.builds === 0 && account.project(projectRoot) === undefined
     const stays = (): boolean => {
+      ends.throwIfAborted()
       const project = account.project(projectRoot)
+      if (started.inherited) return (enrolling || project !== undefined) && follows(project, started)
       return project?.account === number && project.region === region
     }
     /** How the build `name` ended the setup, or undefined for one that failed with a log, which a correction can follow. */
@@ -108,12 +121,14 @@ export function createSetupJobs({ store, account, prepareImage, setUpAccount, bu
       return failed(problem)
     }
 
+    ends.throwIfAborted()
     if (profile !== undefined) {
-      const problem = await unlessCut(setUpAccount(projectRoot, { profile, region, confirmedAccount: number, environmentFiles, signal: ends }))
+      const problem = await unlessCut(setUpAccount(projectRoot, { profile, region, confirmedAccount: number, environmentFiles, signal: ends, ...(automatic ? { automatic } : {}) }))
       if (problem !== undefined) return failed(problem)
       await save(projectRoot, started)
       changed()
     }
+    if (!stays()) return { kind: "withdrawn" }
     // An earlier process of Flywheel started this build, or the account's repair lets Flywheel follow it again.
     if (account.image(projectRoot)?.state === "building") {
       show("building")
@@ -132,13 +147,17 @@ export function createSetupJobs({ store, account, prepareImage, setUpAccount, bu
     /** No model can get the log of the last build, so only another build can say what the script did. */
     let outdated = false
     for (let wrote = false; ;) {
-      ends.throwIfAborted()
       if (!stays()) return { kind: "withdrawn" }
       const prepared = await prepareImage(projectRoot, environmentFiles, ends)
-      if (prepared.kind === "refused") return failed({ message: prepared.reason })
+      if (prepared.kind === "refused") return enrolling ? { kind: "withdrawn" } : failed({ message: prepared.reason })
       await using reading = new AsyncDisposableStack()
       reading.use(prepared)
+      if (enrolling) {
+        if (!stays() || !await unlessCut(account.enroll(projectRoot, { account: number, region }))) return { kind: "withdrawn" }
+        enrolling = false
+      }
       const inputs = await prepared.inputs()
+      if (!stays()) return { kind: "withdrawn" }
       const failure = account.image(projectRoot)?.failure
       // A log says something about the script only when that script made it.
       const failedBuild = prepared.setupScript && failure?.log !== undefined && failure.inputs?.setupScript === inputs.setupScript ? { setupScript: inputs.setupScript, ...(failure.inputs.privateFiles === undefined ? {} : { privateFiles: failure.inputs.privateFiles }), reason: failure.reason, log: failure.log } : undefined
@@ -150,6 +169,7 @@ export function createSetupJobs({ store, account, prepareImage, setUpAccount, bu
         // The model takes minutes, and the project is read again after it.
         await reading.disposeAsync()
         show(failedBuild === undefined ? "preparing" : "repairing")
+        if (!stays()) return { kind: "withdrawn" }
         let answer: ScriptAnswer
         try {
           answer = await unlessCut(writeScript(projectRoot, failedBuild === undefined ? {} : { failedBuild }, ends))
@@ -176,16 +196,16 @@ export function createSetupJobs({ store, account, prepareImage, setUpAccount, bu
       // The count of builds changed, also when the state did not.
       run.state = "building"
       changed()
+      if (!stays()) return { kind: "withdrawn" }
       // The archive holds the script that was checked above, whatever happens to the file meanwhile.
       const files = reading.move()
       await unlessCut(build(projectRoot, {
-        confirmed: { account: number, region, environment_files: environmentFiles }, attempt, signal: ends,
+        confirmed: { account: number, region, environment_files: environmentFiles, ...(started.inherited ? { inherited: true } : {}) }, attempt, signal: ends,
         async pack() {
           await using _ = files
           return await prepared.archive()
         },
       }))
-      ends.throwIfAborted()
       if (!stays()) return { kind: "withdrawn" }
       const end = endOf(attempt)
       if (end !== undefined) return end
@@ -232,7 +252,9 @@ export function createSetupJobs({ store, account, prepareImage, setUpAccount, bu
       const { startedAt, builds, failure } = setup
       if (run !== undefined) return { state: run.state, startedAt, builds }
       const project = account.project(projectRoot)
-      if (project?.account !== setup.account || project.region !== setup.region) return undefined
+      if (project === undefined) {
+        if (!setup.inherited || !follows(project, setup)) return undefined
+      } else if (project.account !== setup.account || project.region !== setup.region) return undefined
       return failure && { state: "failed", startedAt, builds, problem: failure.problem, hasLog: failure.hasLog }
     },
     accountWork(projectRoot) {
@@ -243,8 +265,23 @@ export function createSetupJobs({ store, account, prepareImage, setUpAccount, bu
     },
     running: (projectRoot) => runs.has(projectRoot),
     start(projectRoot, confirmed) {
-      log.info("cloud agents setup started", { region: confirmed.region, setsUpAccount: confirmed.profile !== undefined })
+      log.info("cloud agents setup started", { region: confirmed.region, setsUpAccount: confirmed.profile !== undefined, inherited: confirmed.inherited === true })
       begin(projectRoot, { ...confirmed, startedAt: now(), builds: 0 })
+    },
+    openProject(projectRoot, { account: number, region }) {
+      const project = account.project(projectRoot)
+      if (setups.has(projectRoot) || !follows(project, { account: number, region })) return
+      this.start(projectRoot, { account: number, region, inherited: true, environmentFiles: project?.environment_files ?? [] })
+    },
+    async withdrawInactive() {
+      const ending: Promise<void>[] = []
+      for (const [root, run] of runs) {
+        const setup = setups.get(root)
+        if (!setup?.inherited || follows(account.project(root), setup)) continue
+        run.cut.abort(new Error("Automatic setup is off for this project."))
+        ending.push(run.ended)
+      }
+      await Promise.all(ending)
     },
     async withdraw(number) {
       await Promise.all([...setups].filter(([, setup]) => setup.account === number).map(async ([projectRoot]) => {

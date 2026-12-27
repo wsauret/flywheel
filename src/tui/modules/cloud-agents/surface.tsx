@@ -67,7 +67,10 @@ function createCloudAgentsModel(host: Host, argument: string | undefined, close:
     if (item === undefined) return
     setCursorId(id)
     if (item.kind !== "choice") driver.act(item.id, item.act)
-    else setList({ choice: item.id, cursor: Math.max(0, item.options.indexOf(item.value ?? "")) })
+    else if (item.id === "scope") {
+      const other = item.options.find((option) => option !== item.value)
+      if (other !== undefined) driver.choose(item.id, other)
+    } else setList({ choice: item.id, cursor: Math.max(0, item.options.indexOf(item.value ?? "")) })
   }
   function choose(index: number): void {
     const open = list()
@@ -176,7 +179,9 @@ function ItemView(props: { readonly item: Exclude<CloudAgentsItem, CloudAgentsAc
     const { item } = props
     switch (item.kind) {
       case "fact": return { label: item.label, value: item.value, valueColor: color(item.tone), detail: item.detail }
-      case "choice": return { label: item.label, value: `${item.value ?? item.placeholder} ›`, valueColor: item.value === undefined ? theme.textMuted : theme.text, detail: undefined }
+      case "choice": return { label: item.label, value: item.id === "scope"
+        ? item.options.map((option) => option === item.value ? `[${option}]` : option).join(" / ")
+        : `${item.value ?? item.placeholder} ›`, valueColor: item.value === undefined ? theme.textMuted : theme.text, detail: undefined }
       case "switch": return { label: item.label, value: item.working ? "saving..." : item.on ? "on" : "off", valueColor: item.working || !item.on ? theme.textMuted : theme.success, detail: item.detail }
       default: return undefined
     }

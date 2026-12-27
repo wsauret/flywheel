@@ -5,18 +5,32 @@ import { configSection, type ModuleConfigSection } from "../../config/schema/con
 
 const described = <S extends Schema.Top>(schema: S, description: string) => schema.pipe(Schema.annotate({ description }))
 
-const ProjectSchema = Schema.Struct({
+const destination = {
   profile: described(Schema.NonEmptyString, "AWS CLI profile that set up the AWS account. Removal uses it again."),
   region: described(Schema.NonEmptyString, "AWS region of the project's cloud machines."),
   account: described(Schema.String.check(Schema.isPattern(/^\d{12}$/)).pipe(Schema.annotate({ exampleValue: "123456789012" })), "Number of the AWS account that you confirmed at setup."),
-  agents: described(Schema.Literals(["cloud-machines", "this-computer"]), "Where the project's subagents and workflow agents run."),
+}
+const DestinationSchema = Schema.Struct({
+  ...destination,
+  account: described(destination.account, "Automatically set up opened projects in this AWS account. Setup can edit the setup script, upload files and history, and incur AWS charges."),
+})
+type Destination = typeof DestinationSchema.Type
+
+const ProjectSchema = Schema.Struct({
+  ...destination,
+  agents: described(Schema.Literals(["cloud-machines", "this-computer", "default"]), "Where agents run. Use default to follow automatic setup for this destination, or run locally when it is off."),
   environment_files: described(Schema.Array(Schema.NonEmptyString).pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed([]))), "Untracked environment files that you allowed to go to your AWS account, relative to the project root."),
 })
+type StoredProject = typeof ProjectSchema.Type
 /** The person's choices for one project. They name the account that pays, so only the account configuration holds
  *  them and never the project (ARCH-DIRECTORIES-031). */
-export type CloudAgentsProject = typeof ProjectSchema.Type
+export type CloudAgentsProject = Omit<StoredProject, "agents"> & {
+  readonly agents: Exclude<StoredProject["agents"], "default">
+  readonly inherited?: true
+}
 
 const CloudAgentsConfigSchema = Schema.Struct({
+  automatic: Schema.optionalKey(DestinationSchema),
   projects: described(Schema.Record(Schema.String, ProjectSchema).pipe(
     Schema.withDecodingDefaultTypeKey(Effect.succeed({})),
     Schema.annotate({ exampleKey: "/workspace/project" }),
@@ -32,20 +46,77 @@ export const cloudAgentsConfigSection = {
 
 type ConfigOwner = Pick<RuntimeConfigOwner, "snapshot" | "mutateSection">
 
-/** Every project that is set up, by canonical root. */
-export const cloudAgentsProjects = (config: Pick<ConfigOwner, "snapshot">): ReadonlyMap<string, CloudAgentsProject> =>
-  new Map(Object.entries(configSection(config.snapshot().config, cloudAgentsConfigSection).projects))
+// A snapshot is immutable. Decode the full project table once, not on every model request.
+const decoded = new WeakMap<ReturnType<ConfigOwner["snapshot"]>, typeof CloudAgentsConfigSchema.Type>()
 
-/** Changes the choices of one project from what the file holds as it is written, so two changes at the same time keep each
- *  other. `change` answers undefined to forget the project. Throws, and writes nothing, when `change` throws or the
- *  configuration file could not be written. */
-export async function changeCloudAgentsProject(config: ConfigOwner, projectRoot: string, change: (project: CloudAgentsProject | undefined) => CloudAgentsProject | undefined): Promise<void> {
-  const path = [cloudAgentsConfigSection.key, "projects", projectRoot]
-  const written = await config.mutateSection(cloudAgentsConfigSection, null, () => null, (source, { projects }) => {
-    const project = change(projects[projectRoot])
-    return project === undefined
-      ? removeSemanticSubtree(source, path)
-      : upsertSemanticAssignment(source, path, `{ ${Object.entries(project).map(([key, value]) => `${key} = ${JSON.stringify(value)}`).join(", ")} }`)
+/** Account choices for this computer. Omission of automatic means no global consent. */
+export function cloudAgentsConfig(config: Pick<ConfigOwner, "snapshot">) {
+  const snapshot = config.snapshot()
+  const known = decoded.get(snapshot)
+  if (known) return known
+  const section = configSection(snapshot.config, cloudAgentsConfigSection)
+  decoded.set(snapshot, section)
+  return section
+}
+
+/** A sign-in profile is an alias. Only the account and region identify the cloud identity. */
+export function sameDestination(left: Pick<Destination, "account" | "region">, right: Pick<Destination, "account" | "region"> | undefined): boolean {
+  return left.account === right?.account && left.region === right.region
+}
+
+function effective(project: StoredProject, automatic: Destination | undefined): CloudAgentsProject {
+  const { agents, ...choice } = project
+  return agents === "default"
+    ? { ...choice, inherited: true, agents: sameDestination(project, automatic) ? "cloud-machines" : "this-computer" }
+    : { ...choice, agents }
+}
+
+/** Resolve just the requested root on agent launches and model requests. */
+export function cloudAgentsProject(config: Pick<ConfigOwner, "snapshot">, root: string): CloudAgentsProject | undefined {
+  const { projects, automatic } = cloudAgentsConfig(config)
+  const project = projects[root]
+  return project && effective(project, automatic)
+}
+
+/** Every project that is set up, by canonical root. */
+export function cloudAgentsProjects(config: Pick<ConfigOwner, "snapshot">): ReadonlyMap<string, CloudAgentsProject> {
+  const { projects, automatic } = cloudAgentsConfig(config)
+  return new Map(Object.entries(projects).map(([root, project]) => [root, effective(project, automatic)]))
+}
+
+interface Changes {
+  readonly project?: StoredProject | null
+  readonly automatic?: Destination | null
+}
+
+/** Reads and edits both scopes under the same file lock. Omit a field to keep it or pass null to delete it.
+ * Returns whether an edit was requested. Rejects without publishing if the edit or write fails. */
+export async function editCloudAgents(config: ConfigOwner, root: string | undefined, edit: (project: StoredProject | undefined, automatic: Destination | undefined) => Changes): Promise<boolean> {
+  // Returning unchanged TOML still republishes it. Compare under the lock so a declined or resumed enrollment writes nothing.
+  let patch: Changes
+  const written = await config.mutateSection(cloudAgentsConfigSection, true, ({ projects, automatic }) => {
+    patch = edit(root === undefined ? undefined : projects[root], automatic)
+    return patch.automatic !== undefined || patch.project !== undefined
+  }, (source) => {
+    const apply = (text: string, path: string[], value: StoredProject | Destination | null | undefined) => {
+      if (value === undefined) return text
+      return value === null
+        ? removeSemanticSubtree(text, path)
+        : upsertSemanticAssignment(text, path, `{ ${Object.entries(value).map(([key, item]) => `${key} = ${JSON.stringify(item)}`).join(", ")} }`)
+    }
+    const next = apply(source, [cloudAgentsConfigSection.key, "automatic"], patch.automatic)
+    return root === undefined ? next : apply(next, [cloudAgentsConfigSection.key, "projects", root], patch.project)
   })
-  if (!written.ok) throw written.error
+  if (!written.ok && written.kind !== "stale") throw written.error
+  return written.ok
+}
+
+/** Changes one project's effective choice atomically. Return undefined to forget it. Rejects on edit or write failure. */
+export async function changeCloudAgentsProject(config: ConfigOwner, projectRoot: string, change: (project: CloudAgentsProject | undefined) => CloudAgentsProject | undefined): Promise<void> {
+  await editCloudAgents(config, projectRoot, (before, automatic) => {
+    const project = change(before && effective(before, automatic))
+    if (!project) return { project: null }
+    const { inherited, agents, ...choice } = project
+    return { project: { ...choice, agents: inherited ? "default" : agents } }
+  })
 }

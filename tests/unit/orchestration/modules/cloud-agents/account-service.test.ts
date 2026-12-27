@@ -121,7 +121,8 @@ describe("account setup", () => {
 
   test("setup stops when the profile reaches another account than the confirmed one", async () => {
     const { aws, service } = await computer()
-    expect(await service.setUp({ ...CHOICE, projectRoot: PROJECT, confirmedAccount: "000000000000" })).toEqual({ kind: "account-changed", account: ACCOUNT })
+    expect(await service.setUp({ ...CHOICE, projectRoot: PROJECT, automatic: true, confirmedAccount: "000000000000" })).toEqual({ kind: "account-changed", account: ACCOUNT })
+    expect(service.automatic()).toBeUndefined()
     expect(aws.roles.size).toBe(0)
   })
 
@@ -249,28 +250,29 @@ describe("the project's image", () => {
     expect(service.image(PROJECT)?.state).toBe("none")
   })
 
-  test("a file that the person turns off while a rebuild looks at the image is not sent", async () => {
+  test.each(["file", "automatic setup", "project placement"])("withdrawing %s while a rebuild looks at the image stops the upload", async (withdraw) => {
     const aws = fakeAws()
     const looking = Promise.withResolvers<void>()
     const held = Promise.withResolvers<void>()
-    const { service, setUp } = await computer(aws, { fetch: fakeFetch(async (input, init) => {
+    const { service } = await computer(aws, { fetch: fakeFetch(async (input, init) => {
       if (/\/microvm-images\/[^/]+$/.test(new URL(String(input)).pathname)) { looking.resolve(); await held.promise }
       return aws.fetch(input, init)
     }) })
-    await setUp()
-    await service.allowEnvironmentFile(PROJECT, ".env", true)
-    const confirmed = { ...CONFIRMED, environment_files: [".env"] }
+    await service.setUp({ ...REMOVAL, projectRoot: PROJECT, automatic: true, environmentFiles: [".env"] })
+    const confirmed = { ...CONFIRMED, inherited: true as const, environment_files: [".env"] }
     const first = service.build(PROJECT, archive, confirmed)
     aws.endBuild(await buildStarted(aws), "SUCCESSFUL")
     await first
     aws.calls.length = 0
     const rebuild = service.build(PROJECT, archive, confirmed).catch((error: Error) => error.message)
     await looking.promise
-    await service.allowEnvironmentFile(PROJECT, ".env", false)
+    if (withdraw === "file") await service.allowEnvironmentFile(PROJECT, ".env", false)
+    else if (withdraw === "automatic setup") await service.setAutomatic(PROJECT, { ...REMOVAL, enabled: false })
+    else await service.placeAgents(PROJECT, "this-computer")
     held.resolve()
     while (service.image(PROJECT)?.state === "building" && !aws.calls.some(({ action }) => action === "s3:PutObject")) await Bun.sleep(0)
     expect(aws.calls.filter(({ action }) => action === "s3:PutObject")).toEqual([])
-    const reason = ".env can no longer go to AWS, so nothing was sent. Build again without it."
+    const reason = withdraw === "file" ? ".env can no longer go to AWS, so nothing was sent. Build again without it." : "Automatic setup is no longer on for this project, so nothing was sent."
     expect(await rebuild).toBe(reason)
     expect(service.image(PROJECT)).toMatchObject({ state: "failed", active: { version: "1.0" }, failure: { reason } })
   })
@@ -590,12 +592,16 @@ describe("removal", () => {
       return aws.fetch(input, init)
     }) })
     await setUp()
+    await service.setAutomatic(PROJECT, { ...REMOVAL, enabled: true })
     const removal = service.remove(REMOVAL)
     await listing.promise
+    const enrolled = service.enroll("/other", CONFIRMED)
     const build = service.build(PROJECT, archive, CONFIRMED).catch((error: Error) => error.message)
     held.resolve()
     expect(await removal).toMatchObject({ remaining: [] })
     expect(await build).toContain("not set up")
+    expect(await enrolled).toBe(false)
+    expect(service.automatic()).toBeUndefined()
     expect(aws.images.size).toBe(0)
   })
 
