@@ -1,0 +1,18 @@
+src/orchestration/session/conversation/transcript/transcript-projection.ts
+  h_4b47e9e4a8b456 17,221,419,462-471,488-493,497,502,511,529,533,535-536,630-639,645-646,651-661
+tests/unit/orchestration/session/transcript-projection-child-work-count.test.ts
+  h_4b47e9e4a8b456 94-96,102,104,108,112-115,135,138-140
+tests/unit/orchestration/session/transcript-projection-nested-rows.test.ts
+  h_4b47e9e4a8b456 12-13,18,83-84,100-101,110-114,132,134-141
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "96b61584f17b4627b1a5048730776f36e00ef567",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
