@@ -1,0 +1,82 @@
+docs/architecture-intent/protocol.md
+  h_4b47e9e4a8b456 431
+docs/product-intent/interaction.md
+  h_4b47e9e4a8b456 289,767,797-800,803
+scripts/render-reference-docs.ts
+  h_4b47e9e4a8b456 76,98
+src/protocol/client/session/session-list-groups.ts
+  h_4b47e9e4a8b456 86,112-118,131,135-139,144
+src/tui/components/modal/help/modal-help-shortcuts.ts
+  h_4b47e9e4a8b456 108-109,111-112
+src/tui/hooks/overlays/modals/session/create-session-pins.ts
+  h_4b47e9e4a8b456 1-59
+src/tui/hooks/overlays/modals/session/use-session-modal-types.ts
+  h_4b47e9e4a8b456 16,74-75
+src/tui/hooks/overlays/modals/session/use-session-modal.ts
+  h_4b47e9e4a8b456 21,38,74,122,183,387,556
+src/tui/modals/session-picker/picker-rows.ts
+  h_4b47e9e4a8b456 11,62
+src/tui/modals/session-picker/picker-types.ts
+  h_4b47e9e4a8b456 38
+src/tui/modals/session-picker/session-picker-list.tsx
+  h_4b47e9e4a8b456 308
+src/tui/modals/session-picker/session-picker-row.tsx
+  h_4b47e9e4a8b456 160,165-166
+src/tui/shell/create-keyboard-handler.ts
+  h_4b47e9e4a8b456 20,73,155
+src/tui/shell/terminal/session-drawer.tsx
+  h_4b47e9e4a8b456 63,105,315-318
+src/tui/shell/terminal/terminal-shell.tsx
+  h_4b47e9e4a8b456 93,114
+src/tui/terminal/keymap/keymap.ts
+  h_4b47e9e4a8b456 17,42,58,82,143,154,203
+src/tui/terminal/keymap/session-list-keys.ts
+  h_4b47e9e4a8b456 16-17
+src/workflows/docs/commands.md
+  h_4b47e9e4a8b456 5,29
+src/workflows/docs/keys.md
+  h_4b47e9e4a8b456 70,91,105,130
+tests/integration/local/terminal-projects.test.ts
+  h_4b47e9e4a8b456 50-51,125
+tests/integration/local/terminal-session-list.test.ts
+  h_4b47e9e4a8b456 202
+tests/unit/tui/child-viewer/child-session-viewer-input.test.tsx
+  h_4b47e9e4a8b456 6,66,114
+tests/unit/tui/commands/command-registration.test.ts
+  h_4b47e9e4a8b456 63,66
+tests/unit/tui/components/modal/help/modal-help.test.ts
+  h_4b47e9e4a8b456 70,88
+tests/unit/tui/hooks/_session-modal-fixtures.ts
+  h_4b47e9e4a8b456 136
+tests/unit/tui/hooks/overlays/create-modals-startup-consent.test.ts
+  h_4b47e9e4a8b456 128
+tests/unit/tui/hooks/overlays/modals/session/use-session-modal-content-search.test.ts
+  h_4b47e9e4a8b456 37
+tests/unit/tui/hooks/overlays/modals/session/use-session-modal-projects.test.ts
+  h_4b47e9e4a8b456 12,18,23,55,119-153
+tests/unit/tui/hooks/overlays/modals/session/use-session-modal.test.ts
+  h_4b47e9e4a8b456 57,122,164-165,225
+tests/unit/tui/modals/session-picker/session-picker-row.test.ts
+  h_4b47e9e4a8b456 150-156
+tests/unit/tui/modals/session-picker/session-picker-text-entry.test.tsx
+  h_4b47e9e4a8b456 132-133,137-140,153,157,167
+tests/unit/tui/shell/keyboard-handler.test.ts
+  h_4b47e9e4a8b456 47,223,238-239
+tests/unit/tui/shell/terminal/_terminal-shell-fixtures.tsx
+  h_4b47e9e4a8b456 98-99,126
+tests/unit/tui/shell/terminal/session-drawer.test.tsx
+  h_4b47e9e4a8b456 11-12,19,59-90
+tests/unit/tui/terminal/keymap/keymap.test.ts
+  h_4b47e9e4a8b456 16,29-30,38-39,78-79,87,89
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "f3b604ef712df3dd670f3f5017f4ab0b7a57a73a",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
