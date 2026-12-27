@@ -6,6 +6,7 @@ import { createCliLauncher } from "../../../../../../src/cli/account-service/run
 import { ownedCommandRunner, type OwnedCommandRunner } from "../../../../../../src/infra/owned-command.js"
 import { privateTemporaryRoot } from "../../../../../../src/infra/platform/files/private-temporary-root.js"
 import type { PreparedImage } from "../../../../../../src/orchestration/modules/cloud-agents/control/ports.js"
+import { CLOUD_BASE } from "../../../../../../src/orchestration/modules/cloud-agents/image/image-archive.js"
 import { createPrepareImage } from "../../../../../../src/orchestration/modules/cloud-agents/image/prepare-image.js"
 import { temporaryDirectories } from "../../../../../helpers/directories.js"
 import { landingHarness, LINES, withLine } from "../landing/_landing-harness.js"
@@ -32,7 +33,7 @@ function prepare(root: string, allowed: readonly string[] = [], signal = never) 
     run, bundle: async () => {
       const path = join(directory("cloud-image-bundle-"), "tool-host.tgz")
       writeFileSync(path, "archive")
-      return { path, digest: "0123456789abcdef", sha256: "0".repeat(64), bytes: 7, runtime: Bun.version }
+      return { path, digest: CLOUD_BASE.digest, sha256: "0".repeat(64), bytes: 7, runtime: Bun.version }
     },
   })(root, allowed, signal)
 }
@@ -41,6 +42,31 @@ async function prepared(...options: Parameters<typeof prepare>): Promise<Prepare
   if (answer.kind === "refused") throw new Error(answer.reason)
   return answer
 }
+
+test.skipIf(process.platform === "win32")("unrelated projects share one immutable base and keep their setup and history separate", async () => {
+  const bases = new Set<string>()
+  for (const [name, other] of [["alpha", "beta"], ["beta", "alpha"]] as const) {
+    const setup = `echo ${name} > installed.txt\n`
+    const home = await project()
+    home.write(".agents/setup", setup)
+    home.write(name, name)
+    await using files = await prepared(home.root)
+    await using archive = await files.archive()
+    const cwd = directory("cloud-project-")
+    await Bun.write(join(cwd, "image.zip"), archive.file)
+    const unpack = await run(["bash", "-euc", "unzip -q image.zip && git init -q && cp project/pack-* .git/objects/pack/"], { cwd, timeoutMs: 60_000 })
+    if (unpack.exitCode !== 0) throw new Error(unpack.stderr)
+    const docker = await Bun.file(join(cwd, "Dockerfile")).text()
+    const base = docker.slice(0, docker.indexOf("\n"))
+    expect(base).toMatch(/^FROM .+@sha256:[0-9a-f]{64}$/)
+    bases.add(base)
+    const script = await run(["git", "show", `${archive.inputs.commit}:.agents/setup`], { cwd, timeoutMs: 60_000 })
+    expect(script.stdout).toBe(setup)
+    const tree = await run(["git", "ls-tree", "--name-only", archive.inputs.commit, "--", name, other], { cwd, timeoutMs: 60_000 })
+    expect(tree.stdout).toBe(`${name}\n`)
+  }
+  expect(bases.size).toBe(1)
+})
 
 test("the facts name every untracked environment file, and count what goes to AWS and nothing else", async () => {
   const home = await project({ setup: (files) => {

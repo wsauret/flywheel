@@ -101,7 +101,7 @@ export function agentProject(root: string) {
       return { directory: root, commit: commitOf(directory.files), ignoreRules: { excludes: "", pathspecs: [] }, unread: [], withheld: [], submodules: [], setup: { setupScript: "", dependencyFiles: "" },
         checkout: { format: "sha256", head: commitOf("head"), shallow: "", lineEndings: {} } } satisfies Capture
     },
-    startOf: async () => ({ pack: new Uint8Array(1), commits: 0, setup: { setupScript: "", dependencyFiles: "" } }), packInto: async () => "", measure: async () => ({ files: 0, bytes: 0 }),
+    startOf: async () => ({ pack: new Uint8Array(1), setup: { setupScript: "", dependencyFiles: "" } }), packInto: async () => "", measure: async () => ({ files: 0, bytes: 0 }),
     restore: async (restored) => commitOf(filesOf(restored.work), "+"),
     async land(agentWork) {
       landed.push(agentWork)
@@ -125,7 +125,7 @@ export function agentProject(root: string) {
     const ends = createMachineEnds({ awsOf: () => guarded, holds, signal: leaving.signal, sleep })
     const share = async () => ({ address: "https://bucket.test/file", sha256: "0".repeat(64), [Symbol.asyncDispose]: async () => {} })
     const recorder = createLiveRecorder({ projectRoot: root, now, store: { read: () => live, write: async (key, value) => { live.set(key, value) } } })
-    const image = { arn: cloud.arnOf("flywheel-project"), version: "3.0", builtAt: now(), inputs: { setupScript: "", dependencyFiles: "", recipe: "1", commit: "image", head: "head" } }
+    const image = { arn: cloud.arnOf("flywheel-project"), version: "3.0", inputs: { setupScript: "", dependencyFiles: "", recipe: "1", commit: "image", head: "head" } }
     const project: MachineProject = {
       projectRoot: root, landings: work, turns: createConflictTurns(), holds, ends, states, live: recorder, reader, now, sleep, share,
       groups: createStartGroups({ landings: work, share, gatherMs: 1, now }),

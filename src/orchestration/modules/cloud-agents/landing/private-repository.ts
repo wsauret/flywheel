@@ -261,13 +261,6 @@ export class PrivateRepository extends GitDirectory {
     return { format, head, shallow, lineEndings, ...(branch === undefined ? {} : { branch }) }
   }
 
-  /** How many commits lead from `from` to the project's HEAD, or undefined when the project does not hold `from`. */
-  async commitsSince(from: string): Promise<number | undefined> {
-    if (this.#project instanceof Error) throw this.#project
-    if ((await this.treesOf([from]))[0] === undefined) return undefined
-    return Number(await this.line(["rev-list", "--count", `${from}..${this.#project.head}`]))
-  }
-
   /** Writes the objects of `commit` with their index as `pack-<name>.pack` and `.idx` into `directory`, and answers the
    *  name. No pack of a whole project is ever in memory. */
   async packInto(directory: string, commit: string): Promise<string> {

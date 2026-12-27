@@ -3,7 +3,7 @@ import { createStartGroups } from "../../../../../../../src/orchestration/module
 import type { Capture } from "../../../../../../../src/orchestration/modules/cloud-agents/landing/work-landings.js"
 
 const NONE = { setupScript: "", dependencyFiles: "" }
-const IMAGE = { arn: "image", version: "1.0", builtAt: 0, inputs: { ...NONE, recipe: "1", commit: "image", head: "head" } }
+const IMAGE = { arn: "image", version: "1.0", inputs: { ...NONE, recipe: "1", commit: "image", head: "head" } }
 
 /** Groups over a directory whose readings a test ends by hand. Each pack is too large for the connection, so it is shared. */
 function groups() {
@@ -18,7 +18,7 @@ function groups() {
         readings.push({ agents: [...agents], end: resolve })
         return { directory, commit: await promise, ignoreRules: { excludes: "", pathspecs: [] }, unread: [], withheld: [], submodules: [], setup: NONE, checkout: { format: "sha1", head: "head", shallow: "", lineEndings: {} } } satisfies Capture
       },
-      startOf: async () => ({ pack: new Uint8Array(2 * 1024 * 1024), commits: 0, setup: NONE }),
+      startOf: async () => ({ pack: new Uint8Array(2 * 1024 * 1024), setup: NONE }),
     },
     share: async () => {
       shared.made += 1

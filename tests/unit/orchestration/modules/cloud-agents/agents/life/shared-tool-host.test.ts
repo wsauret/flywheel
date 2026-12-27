@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test"
 import { createSharedToolHost } from "../../../../../../../src/orchestration/modules/cloud-agents/agents/life/shared-tool-host.js"
 
-const IMAGE = { arn: "image", version: "1.0", builtAt: 0, inputs: { setupScript: "", dependencyFiles: "", recipe: "1", commit: "image", head: "head" } }
+const IMAGE = { arn: "image", version: "1.0", inputs: { setupScript: "", dependencyFiles: "", recipe: "1", commit: "image", head: "head" } }
 
 function store() {
   const files = { made: 0, deleted: 0, fails: false }

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { RUNTIME_CHECKSUMS } from "../../../../../src/orchestration/modules/cloud-agents/image/image-archive.js"
+import { recipeOf, RUNTIME_CHECKSUMS } from "../../../../../src/orchestration/modules/cloud-agents/image/image-archive.js"
 import type { TreeEntry } from "../../../../../src/orchestration/modules/cloud-agents/landing/git-directory.js"
 import { isEnvironmentFile, setupDigests } from "../../../../../src/orchestration/modules/cloud-agents/landing/project-files.js"
 
@@ -24,6 +24,9 @@ test("environment files are known by their name in any folder", () => {
   expect([".envrc", "env", "src/environment.ts", "a.env"].map(isEnvironmentFile)).toEqual([false, false, false, false])
 })
 
-test("an image can be built with the Bun version that this build uses", () => {
+test("the image recipe distinguishes tool hosts and rejects a different Bun runtime", () => {
   expect(RUNTIME_CHECKSUMS.get(Bun.version)).toMatch(/^[0-9a-f]{64}$/)
+  const bundle = { runtime: Bun.version, digest: "0123456789abcdef" }
+  expect(recipeOf(bundle)).not.toBe(recipeOf({ ...bundle, digest: "fedcba9876543210" }))
+  expect(() => recipeOf({ ...bundle, runtime: "unknown" })).toThrow(/Bun unknown.*cloud base/)
 })

@@ -46,7 +46,7 @@ export function placeOf(imageArn: string): CloudPlace {
 export function servingImage(images: ReadonlyMap<string, StoredImage>, projectRoot: string, { account, region }: CloudPlace): ServingImage | undefined {
   for (const [arn, { projectRoot: root, active }] of images) {
     const place = placeOf(arn)
-    if (root === projectRoot && place.account === account && place.region === region && active) return { arn, ...active }
+    if (root === projectRoot && place.account === account && place.region === region && active) return { arn, version: active.version, inputs: active.inputs }
   }
   return undefined
 }

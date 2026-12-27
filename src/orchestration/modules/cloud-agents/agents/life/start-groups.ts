@@ -20,7 +20,6 @@ export interface ServingImage {
   readonly arn: string
   readonly version: string
   readonly inputs: ImageInputs
-  readonly builtAt: number
 }
 
 /** What brings machines to one state of a directory. */

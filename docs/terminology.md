@@ -148,7 +148,7 @@ Each entry: the canonical term, its definition, and the synonyms it retires. Ret
 - **cloud machine**: one virtual machine in the person's cloud account that is the execution environment of one agent and of the children that share its directory. Module id `cloud-agents`, label Cloud agents, TypeScript stem `CloudMachine`. The bare word machine keeps its remote-access sense, a computer that runs a runtime.
 - **tool host**: the process on a cloud machine that runs Flywheel's own tools for the project's computer. TypeScript stem `ToolHost`.
 - **machine image**: the prepared disk and memory from which the cloud machines of a project start. The unqualified word image keeps its picture sense.
-- **setup script**: the tracked, repeatable script of a project, `.agents/setup`, that prepares a machine image.
+- **setup script**: the repeatable script of a project, `.agents/setup`, that prepares a machine image. It can be untracked.
 - **unattended setup**: the background work that one confirmation starts for a project, from its cloud account to a ready machine image (ARCH-RUNTIME-107).
 - **project task**: work that a module's account service has the executor of a project run (ARCH-RUNTIME-106). Contribution domain `projectTasks`; TypeScript stem `ProjectTask`. Not the brief of an agent.
 - **cloud identity**: the certificate, private key, and narrow role with which one Flywheel installation runs cloud machines in one cloud account and region (ARCH-BOUNDARIES-019). TypeScript stem `CloudIdentity`. Not the person's cloud sign-in.

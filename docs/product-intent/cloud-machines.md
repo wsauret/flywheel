@@ -8,11 +8,11 @@ A person sets up cloud machines once for each AWS account and region by choosing
 
 ## PI-CLOUD-002: Each project gets one machine image
 
-A person sets up each project once, and Flywheel builds one image from the project's current files, without a login to the project's Git host. A tracked setup script installs what the project needs. When a project has none, a model writes one, and the person sees it as an ordinary uncommitted change. Setup refuses a project without Git history or with submodules and says why.
+A person sets up each project once. Unrelated projects share a prebuilt public Flywheel base that contains no project files. Flywheel builds a private image from the project's current files without a login to its Git host. A setup script installs what the project needs during the build, even when the script is untracked. When a project has none, a model writes one, and the person sees it as an ordinary uncommitted change. Setup refuses a project without Git history or with submodules and says why.
 
 ## PI-CLOUD-003: An outdated image is rebuilt in the background
 
-Flywheel rebuilds a project's image by itself when the setup or the dependencies changed, when an update of Flywheel makes machines in another way, or when the image is old or far behind the project. Agents start on the current image until the new one is ready. A failed rebuild leaves the current image in use and shows one notice.
+Flywheel rebuilds the image automatically only when the project's setup script, dependency files, or Flywheel build recipe changes, or when AWS loses the image. Image age, file sizes, and commit counts do not trigger a build. Each machine gets the latest files at launch. Until a replacement is ready, agents use the current image if available and repeat setup only for different setup scripts or dependency files. A failed rebuild leaves an available image in use and shows one notice.
 
 ## PI-CLOUD-004: One project setting says where agents run
 

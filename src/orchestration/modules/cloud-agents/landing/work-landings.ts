@@ -109,9 +109,8 @@ export interface WorkLandings {
    *  that is not the top of a Git work tree with a commit. */
   capture(directory: string, agents: readonly string[]): Promise<Capture>
   /** What brings a machine to a captured commit: the objects that its image lacks, and the setup script and dependencies
-   *  of the files. `commits`: how many commits the project's HEAD is ahead of the image, or undefined when the project
-   *  does not hold the head of the image. A commit of the image that this computer does not hold counts for nothing. */
-  startOf(directory: string, commit: string, image?: { readonly commit: string; readonly head: string }): Promise<{ readonly pack: Uint8Array; readonly commits: number | undefined; readonly setup: SetupDigests }>
+   *  of the files. Only commits that this computer holds can reduce the pack. */
+  startOf(directory: string, commit: string, image?: { readonly commit: string; readonly head: string }): Promise<{ readonly pack: Uint8Array; readonly setup: SetupDigests }>
   /** How many files a captured commit holds, and their size without the history. */
   measure(directory: string, commit: string): Promise<{ readonly files: number; readonly bytes: number }>
   /** Writes the whole captured commit as `pack-<name>.pack` and `.idx` into the folder `target`, and answers the name. */
@@ -188,11 +187,11 @@ export function createWorkLandings({ stateRoot, run, maxFileBytes = MAX_FILE_BYT
     }),
     startOf: (directory, commit, image) => inTurn(directory, async repository => {
       const have = image ? [image.commit, image.head] : []
-      const [pack, commits, entries] = await Promise.all([
+      const [pack, entries] = await Promise.all([
         repository.treesOf(have).then(held => repository.pack(commit, have.filter((_, index) => held[index] !== undefined))),
-        image && repository.commitsSince(image.head), repository.entries(commit),
+        repository.entries(commit),
       ])
-      return { pack, commits, setup: setupDigests(entries) }
+      return { pack, setup: setupDigests(entries) }
     }),
     measure: (directory, commit) => inTurn(directory, async repository => {
       const files = [...(await repository.entries(commit)).values()].filter(({ mode }) => mode !== "160000")

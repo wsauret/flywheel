@@ -362,7 +362,7 @@ describe("the unattended setup", () => {
     control.startSetup(PROJECT, CONFIRMED)
     await endBuild(aws, "SUCCESSFUL")
     await ended()
-    control.refresh(PROJECT, ["age"])
+    control.refresh(PROJECT, ["recipe"])
     await endBuild(aws, "FAILED", ["no network"])
     while (control.builds(PROJECT)) await Bun.sleep(0)
     for (let turns = 0; turns < 50; turns += 1) await Bun.sleep(0)

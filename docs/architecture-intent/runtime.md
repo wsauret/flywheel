@@ -512,7 +512,7 @@ Because: Several computers and lanes can use one cloud account and one project p
 
 ## ARCH-RUNTIME-103: One image prepares the machines of a project
 
-Each project has one machine image for each lane and installation, built from files that the project's computer sends. One tracked, repeatable setup script installs its dependencies, and it runs again on a machine whose script or dependency files differ from the image. The account service refreshes the image in the background, one build at a time. The active image serves until the new one is ready.
+Unrelated projects share one prebuilt public Flywheel base image for the same runtime and tools. Each project has one private machine image per lane and installation. Its Docker build adds the project files and runs the repeatable setup script, tracked or not. Each launch transfers file changes and repeats setup only for a different script or dependency files. The account service rebuilds one image version at a time for changed build inputs, a missing image, or an explicit request. Source edits alone never trigger a rebuild. The active image serves until its replacement is ready.
 
 ## ARCH-RUNTIME-104: An agent's placement is decided once
 

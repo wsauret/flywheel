@@ -144,13 +144,13 @@ export function createProjectAgents(served: ServedProject, lane: ServeLane, { aw
       writers.set(sessionId, writer)
       return writer
     },
-    judge(image, { difference, setup }, workTree) {
+    judge(image, { setup }, workTree) {
       void bundleOf().then((toolHost) => {
         // Another work tree can stand on another branch, which says nothing about the image of the project.
-        const own = workTree === projectRoot ? { ...setup, difference } : { ...image.inputs, difference: { bytes: 0, commits: 0 } }
-        const reasons = refreshReasons(image, { ...own, recipe: recipeOf(toolHost) }, now())
+        const own = workTree === projectRoot ? setup : image.inputs
+        const reasons = refreshReasons(image.inputs, { ...own, recipe: recipeOf(toolHost) })
         if (reasons.length === 0) return
-        log.info("the machine image does not fit the project any more", { reasons, bytes: difference.bytes, commits: difference.commits })
+        log.info("the machine image does not fit the project any more", { reasons })
         recorder.outdated(reasons)
       }).catch((error: unknown) => { log.warn("the machine image could not be judged", { error: errorMessage(error) }) })
     },

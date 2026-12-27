@@ -24,6 +24,9 @@ const LiveMachineSchema = Schema.Struct({
 })
 export type LiveMachine = typeof LiveMachineSchema.Type
 
+// Earlier runtimes also reported the age and the size of the source changes.
+const RecordedReason = Schema.Union([RefreshReasonSchema, Schema.Literals(["age", "bytes", "commits"])])
+
 const ProjectSchema = Schema.Struct({
   /** Keyed by the token of the request. */
   machines: Schema.Record(Schema.String, LiveMachineSchema),
@@ -32,7 +35,7 @@ const ProjectSchema = Schema.Struct({
   /** AWS refuses the cloud identity of this place. */
   refused: Schema.optionalKey(Schema.Struct({ account: Schema.String, region: Schema.String, message: Schema.String })),
   /** Why the project's image does not fit any more, and when a launch found it. */
-  outdated: Schema.optionalKey(Schema.Struct({ reasons: Schema.Array(RefreshReasonSchema), at: Schema.Number })),
+  outdated: Schema.optionalKey(Schema.Struct({ reasons: Schema.Array(RecordedReason), at: Schema.Number })),
 })
 export type LiveProject = typeof ProjectSchema.Type
 

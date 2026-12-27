@@ -274,16 +274,16 @@ describe("the background refresh", () => {
     await settled()
     const versions = () => [...aws.images.values()].at(-1)?.numbers
     /** Asks as a launch does, and waits until nothing more comes of it. */
-    const ask = async () => { control.refresh(PROJECT, ["age"]); for (let turns = 0; turns < 50; turns += 1) await Bun.sleep(0) }
-    const failRefresh = async () => { control.refresh(PROJECT, ["age"]); await endBuild(aws, "FAILED", ["no network"]); await settled() }
+    const ask = async () => { control.refresh(PROJECT, ["recipe"]); for (let turns = 0; turns < 50; turns += 1) await Bun.sleep(0) }
+    const failRefresh = async () => { control.refresh(PROJECT, ["recipe"]); await endBuild(aws, "FAILED", ["no network"]); await settled() }
     return { aws, service, control, reopened, clock, project, settled, versions, ask, failRefresh }
   }
 
   test("repeated asks are one build, and the serving image stays until the new one is ready", async () => {
     const { aws, service, control, project, settled, versions } = await builtProject()
-    for (let asks = 0; asks < 5; asks += 1) control.refresh(PROJECT, ["commits"])
+    for (let asks = 0; asks < 5; asks += 1) control.refresh(PROJECT, ["setup-script"])
     await buildRuns(aws)
-    control.refresh(PROJECT, ["age"])
+    control.refresh(PROJECT, ["recipe"])
     expect(control.view(PROJECT).image).toMatchObject({ state: "building", builtAt: expect.any(Number) })
     expect(service.image(PROJECT)?.active?.version).toBe("1.0")
     await endBuild(aws, "SUCCESSFUL")
@@ -312,7 +312,7 @@ describe("the background refresh", () => {
     await ask()
     expect(versions()).toBe(3)
     clock.now = 25 * HOUR
-    control.refresh(PROJECT, ["age"])
+    control.refresh(PROJECT, ["recipe"])
     await endBuild(aws, "SUCCESSFUL")
     await settled()
     expect([versions(), control.view(PROJECT).image?.state]).toEqual([4, "ready"])
@@ -321,7 +321,7 @@ describe("the background refresh", () => {
   test("one that never reached AWS says why, throws nothing, and waits too", async () => {
     const { control, project, versions, ask, settled } = await builtProject()
     project.refusal = "This project has Git submodules (a)."
-    control.refresh(PROJECT, ["age"])
+    control.refresh(PROJECT, ["recipe"])
     await settled()
     while (control.view(PROJECT).image?.state !== "failed") await Bun.sleep(0)
     expect(control.view(PROJECT).image).toMatchObject({ builtAt: expect.any(Number), failure: { message: project.refusal } })
@@ -359,7 +359,7 @@ describe("the background refresh", () => {
     delete project.held
     const next = reopened()
     expect(next.view(PROJECT).image).toEqual({ state: "none" })
-    next.refresh(PROJECT, ["age"])
+    next.refresh(PROJECT, ["recipe"])
     await endBuild(aws, "SUCCESSFUL")
     while (next.builds(PROJECT)) await Bun.sleep(0)
     expect(service.image(PROJECT)?.state).toBe("ready")
@@ -386,7 +386,7 @@ describe("the background refresh", () => {
     const { aws, control } = await computer()
     control.refresh(PROJECT, ["missing"])
     await setUp(control)
-    control.refresh(PROJECT, ["age"])
+    control.refresh(PROJECT, ["recipe"])
     for (let turns = 0; turns < 50; turns += 1) await Bun.sleep(0)
     expect(aws.images.size).toBe(0)
     expect(control.view(PROJECT).image).toEqual({ state: "none" })

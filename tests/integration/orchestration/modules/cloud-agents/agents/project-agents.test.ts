@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test"
-import { readFileSync, writeFileSync } from "node:fs"
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { createCliLauncher } from "../../../../../../src/cli/account-service/runtime-launch.js"
 import { ownedCommandRunner, type OwnedCommandRunner } from "../../../../../../src/infra/owned-command.js"
@@ -13,6 +13,8 @@ import { startFilesOf } from "../../../../../../src/orchestration/modules/cloud-
 import { createAwsClient } from "../../../../../../src/orchestration/modules/cloud-agents/aws/aws-client.js"
 import { runMachine, terminateMachine } from "../../../../../../src/orchestration/modules/cloud-agents/aws/machines.js"
 import { changeCloudAgentsProject } from "../../../../../../src/orchestration/modules/cloud-agents/config.js"
+import { createLiveStore } from "../../../../../../src/orchestration/modules/cloud-agents/agents/live/live-store.js"
+import { CLOUD_BASE, imageInputsOf } from "../../../../../../src/orchestration/modules/cloud-agents/image/image-archive.js"
 import { createImageStore } from "../../../../../../src/orchestration/modules/cloud-agents/image/image-store.js"
 import { createHostWork } from "../../../../../../src/orchestration/modules/cloud-agents/tool-host/files/host-work.js"
 import { hostDirectories } from "../../../../../../src/orchestration/modules/cloud-agents/tool-host/host-directories.js"
@@ -65,12 +67,13 @@ async function cloudProject() {
     store.close()
   })
 
+  const bundle = { digest: "0123456789abcdef", sha256: "0".repeat(64), bytes: 1, runtime: CLOUD_BASE.runtime, path: "/bundle" }
   const image = await home.capture("image")
   const packs = directory("cloud-image-")
   await home.landings.packInto(packs, image.directory, image.commit)
   const arn = cloud.arnOf("flywheel-project")
   await createImageStore(userDataRoot, "installed").update(arn, () => ({
-    projectRoot: home.root, active: { version: "1.0", builtAt: Date.now(), inputs: { ...image.setup, recipe: "1", commit: image.commit, head: image.checkout.head } },
+    projectRoot: home.root, active: { version: "1.0", builtAt: 1, inputs: imageInputsOf(image, bundle) },
   }))
   const config = await createRuntimeConfigOwner({ userDataRoot, watch: false })
   closers.push(async () => { await config.dispose() })
@@ -110,7 +113,7 @@ async function cloudProject() {
   const runtime = () => {
     const told: string[] = []
     const environments = createCloudEnvironments("installed", {
-      aws: () => aws, bundle: async () => ({ digest: "0123456789abcdef", sha256: "0".repeat(64), bytes: 1, runtime: "1", path: "/bundle" }),
+      aws: () => aws, bundle: async () => bundle,
       sleep: async (ms, signal) => { await abortableSleep(ms > 60_000 ? ms : 5, signal) },
       connection: {
         openSocket: (address, events) => machineAt(new URL(address.url).hostname.split(".")[0] ?? "").sockets.openSocket(address, events),
@@ -145,7 +148,7 @@ async function cloudProject() {
     async started(from: ReturnType<typeof runtime>, index: number, options: Partial<ExecutionEnvironmentLaunch> = {}) {
       if (!options.continued) await addSubagentChild(store, writer, home.root, PARENT.sessionId, PARENT.conversationId, index, "created")
       const environment = await from.open(index, options)
-      await environment.mutationPath(home.at("lines.txt"))
+      await environment.mutationPath(join(options.executionCwd ?? home.root, "lines.txt"))
       const id = await machineOf(agentOf(index)) ?? ""
       const { root } = machineAt(id)
       return {
@@ -338,11 +341,35 @@ describe.skipIf(process.platform === "win32")("work that did not land", () => {
 })
 
 test.skipIf(process.platform === "win32")("agents that start together share one reading of the directory, and a later one sees what changed since", async () => {
-  const { home, runtime, started } = await cloudProject()
+  const { home, runtime, started, userDataRoot } = await cloudProject()
   const only = runtime()
   home.write("first.txt", "first\n")
   const together = await Promise.all([started(only, 1), started(only, 2), started(only, 3)])
   expect(together.map(({ text }) => text("first.txt"))).toEqual(["first\n", "first\n", "first\n"])
   home.write("second.txt", "second\n")
   expect((await started(only, 4)).text("second.txt")).toBe("second\n")
+  await only.leave()
+  const live = createLiveStore(userDataRoot, "installed").read().get(home.root)
+  expect(live).toBeDefined()
+  expect(live?.outdated).toBeUndefined()
+})
+
+test.skipIf(process.platform === "win32")("only the project's own setup changes its image, but another checkout runs its own script", async () => {
+  const { home, runtime, started, userDataRoot } = await cloudProject()
+  const store = createLiveStore(userDataRoot, "installed")
+  const other = directory("cloud-checkout-")
+  await home.git("worktree", "add", "--detach", other)
+  home.write(".agents/setup", "echo main > installed.txt\n")
+  const first = runtime()
+  mkdirSync(join(other, ".agents"))
+  writeFileSync(join(other, ".agents", "setup"), "echo other > installed.txt\n")
+  const alternate = await started(first, 1, { executionCwd: other })
+  expect(alternate.text("installed.txt")).toBe("other\n")
+  await first.leave()
+  expect(store.read().get(home.root)?.outdated).toBeUndefined()
+
+  const next = runtime()
+  expect((await started(next, 2)).text("installed.txt")).toBe("main\n")
+  await next.leave()
+  expect(store.read().get(home.root)?.outdated?.reasons).toEqual(["setup-script"])
 })

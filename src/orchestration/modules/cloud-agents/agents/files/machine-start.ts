@@ -11,8 +11,6 @@ const DIRECT_BYTES = 1024 * 1024
 
 /** What brings the machines of one image to a captured directory. */
 export interface MachineStart extends MachineFilesStart, AsyncDisposable {
-  /** What the project has and the image has not, by which the refresh rule judges the image. */
-  readonly difference: { readonly bytes: number; readonly commits: number }
   /** What decides whether the setup script runs again. */
   readonly setup: SetupDigests
 }
@@ -26,14 +24,13 @@ export async function prepareMachineStart({ landings, capture, commit = capture.
   readonly image: ImageInputs
   readonly share: (file: Blob) => Promise<SharedFile>
 }): Promise<MachineStart> {
-  // The project's commit counts too, because another work tree of the project does not know the files of the image.
-  const { pack, commits = Number.POSITIVE_INFINITY, setup } = await landings.startOf(capture.directory, commit, image)
+  const { pack, setup } = await landings.startOf(capture.directory, commit, image)
   const runsSetup = image.setupScript !== setup.setupScript || image.dependencyFiles !== setup.dependencyFiles
   const shared = pack.byteLength > DIRECT_BYTES ? await share(new Blob([Uint8Array.from(pack)])) : undefined
   return {
     files: startFilesOf(capture, { workTree: capture.directory, runsSetup, commit }),
     objects: shared ? { kind: "address", address: shared.address, sha256: shared.sha256 } : { kind: "bytes", pack },
-    difference: { bytes: pack.byteLength, commits }, setup,
+    setup,
     [Symbol.asyncDispose]: async () => { await shared?.[Symbol.asyncDispose]() },
   }
 }

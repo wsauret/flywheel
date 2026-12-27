@@ -9,7 +9,7 @@ import { createMachineWork, firstWorkState, type WorkState } from "../../../../.
 import { MachineLost } from "../../../../../../../src/orchestration/modules/cloud-agents/connection/machine-connection.js"
 import type { MachineScratch } from "../../../../../../../src/orchestration/modules/cloud-agents/connection/machine-scratch.js"
 import type { ToolHostBundle } from "../../../../../../../src/orchestration/modules/cloud-agents/connection/tool-host-bundle.js"
-import { createImageArchive, recipeOf } from "../../../../../../../src/orchestration/modules/cloud-agents/image/image-archive.js"
+import { CLOUD_BASE, createImageArchive, recipeOf } from "../../../../../../../src/orchestration/modules/cloud-agents/image/image-archive.js"
 import { createConflictTurns } from "../../../../../../../src/orchestration/modules/cloud-agents/landing/conflict-turns.js"
 import type { LandingRecordTarget } from "../../../../../../../src/orchestration/modules/cloud-agents/landing/landing-record.js"
 import { startFilesOf } from "../../../../../../../src/orchestration/modules/cloud-agents/landing/start-files.js"
@@ -197,21 +197,21 @@ describe.skipIf(process.platform === "win32")("the files of a cloud machine", ()
 })
 
 /** A tool host whose archive holds nothing, for an image that nobody builds. */
-async function emptyBundle(): Promise<ToolHostBundle> {
+function emptyBundle(digest: string): ToolHostBundle {
   const path = join(directory("cloud-machine-bundle-"), "tool-host.tgz")
   writeFileSync(path, "archive")
-  return { path, digest: "0123456789abcdef", sha256: "0".repeat(64), bytes: 7, runtime: Bun.version }
+  return { path, digest, sha256: "0".repeat(64), bytes: 7, runtime: Bun.version }
 }
 
 describe.skipIf(process.platform === "win32")("what is sent for the machines of a project", () => {
-  test("an image gets one archive with the whole project, and nothing that is ignored, secret, or a remote", async () => {
+  test.each(["base", "overlay"])("an image gets one archive with the whole project, and nothing that is ignored, secret, or a remote (%s)", async (host) => {
     const home = await changedProject()
     await home.git("remote", "add", "origin", "https://user:token@example.com/project.git")
     home.write(".env", "A=secret\n")
     const capture = await home.capture("a")
     const out = directory("cloud-machine-archive-")
+    const bundle = emptyBundle(host === "base" ? CLOUD_BASE.digest : "0123456789abcdef")
     {
-      const bundle = await emptyBundle()
       await using archive = await createImageArchive({ landings: home.landings, capture, bundle })
       expect(archive.inputs).toEqual({ ...capture.setup, recipe: recipeOf(bundle), commit: capture.commit, head: await home.git("rev-parse", "HEAD") })
       await Bun.write(join(out, "image.zip"), archive.file)
@@ -221,7 +221,12 @@ describe.skipIf(process.platform === "win32")("what is sent for the machines of 
       if (result.exitCode !== 0) throw new Error(result.stderr)
       return result.stdout.trimEnd()
     }
-    expect((await sh("unzip -q image.zip && git init -q --bare all.git && cp project/pack-* all.git/objects/pack/ && find . -maxdepth 2 -type f -not -path './all.git/*' | sed 's/-[0-9a-f]*\\./-N./' | sort")).split("\n")).toEqual(["./Dockerfile", "./image.zip", "./project/pack-N.idx", "./project/pack-N.pack", "./project/start.json", "./start", "./sudo", "./tool-host.tgz"])
+    expect((await sh("unzip -q image.zip && git init -q --bare all.git && cp project/pack-* all.git/objects/pack/ && find . -maxdepth 2 -type f -not -path './all.git/*' | sed 's/-[0-9a-f]*\\./-N./' | sort")).split("\n")).toEqual(["./Dockerfile", "./image.zip", "./project/pack-N.idx", "./project/pack-N.pack", "./project/start.json", ...(host === "base" ? [] : ["./tool-host.tgz"])])
+    const docker = readFileSync(join(out, "Dockerfile"), "utf8")
+    if (host === "overlay") {
+      expect(readFileSync(join(out, "tool-host.tgz"))).toEqual(readFileSync(bundle.path))
+      expect(docker).toContain(bundle.digest)
+    }
     const files = (await sh(`git --git-dir=all.git ls-tree -r --name-only ${capture.commit}`)).split("\n")
     expect([files.includes("new.txt"), files.includes(".env"), files.includes("x.log")]).toEqual([true, false, false])
     expect(await sh("grep -c 'user:token\\|A=secret' Dockerfile project/start.json || true")).toBe("Dockerfile:0\nproject/start.json:0")
@@ -239,16 +244,21 @@ describe.skipIf(process.platform === "win32")("what is sent for the machines of 
     const prepare = async () => prepareMachineStart({ landings: home.landings, capture: await home.capture("a"), image, share })
     {
       await using start = await prepare()
-      expect([start.objects.kind, start.files.runsSetup, start.difference.commits]).toEqual(["bytes", false, 0])
+      expect([start.objects.kind, start.files.runsSetup]).toEqual(["bytes", false])
     }
-    home.write("package.json", '{"name":"other"}\n')
     home.write("large", crypto.getRandomValues(new Uint8Array(60_000)))
     for (let part = 0; part < 25; part += 1) home.write(`large-${part}`, crypto.getRandomValues(new Uint8Array(60_000)))
+    {
+      await using start = await prepare()
+      expect([start.objects.kind, start.files.runsSetup]).toEqual(["address", false])
+      expect(shared).toHaveLength(1)
+      expect(shared[0]).toBeGreaterThan(0)
+    }
+    home.write("package.json", '{"name":"other"}\n')
     await home.git("commit", "-qam", "later")
     {
       await using start = await prepare()
-      expect([start.objects.kind, start.files.runsSetup, start.difference.commits, shared.length]).toEqual(["address", true, 1, 1])
-      expect(start.difference.bytes).toBe(shared[0]!)
+      expect([start.objects.kind, start.files.runsSetup]).toEqual(["address", true])
     }
     // The upload is deleted after its use.
     expect(shared.at(-1)).toBe(0)

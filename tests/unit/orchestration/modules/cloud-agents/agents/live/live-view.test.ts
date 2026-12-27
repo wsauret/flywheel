@@ -28,7 +28,7 @@ function computer() {
   /** The account's watch of its data root, which hears of each write at once here. */
   const { onAccountFile, heard } = createAccountFileHints()
   return {
-    clock,
+    clock, write,
     runtime: (projectRoot = "/project") => createLiveRecorder({ store: { read, async write(...entry) {
       await write(...entry)
       heard(liveFile("installed"))
@@ -163,14 +163,14 @@ describe("what a runtime found", () => {
   })
 
   test("an outdated image is asked for once, and not again after a newer build", async () => {
-    const { runtime, view } = computer()
-    const recorder = runtime()
-    recorder.outdated(["bytes"])
-    await recorder.leave()
+    const { write, view } = computer()
+    const before = { machines: {}, ended: { day: NOON, ranMs: {} } }
+    await write("/source", { ...before, outdated: { reasons: ["bytes", "age", "commits"], at: NOON } })
+    await write("/project", { ...before, outdated: { reasons: ["bytes", "recipe"], at: NOON } })
     const asked: string[] = []
     const ask = (projectRoot: string, reasons: readonly string[]): void => { asked.push(`${projectRoot} ${reasons.join(", ")}`) }
     ;(await account(view())).followOutdated(ask)
-    expect(asked).toEqual(["/project bytes"])
+    expect(asked).toEqual(["/project recipe"])
     ;(await account(view(), NOON + 1)).followOutdated(ask)
     expect(asked).toHaveLength(1)
   })
