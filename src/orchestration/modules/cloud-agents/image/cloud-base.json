@@ -1,5 +1,5 @@
 {
-  "image": "ghcr.io/wsauret/flywheel-cloud-base@sha256:b264cd71ec7097647d7c11dd051600b884f5572fc85121e536badc5f2f7ba8aa",
+  "image": "ghcr.io/wsauret/flywheel-cloud-base@sha256:ac5ed6822db512c53bb1eb0e5d3fb06b6a46bfc22e2b5bf9cb795d55d4084823",
   "runtime": "1.4.4",
-  "digest": "2cd4c9ffdd0b05d4"
+  "digest": "43878c3f7ac74082"
 }
