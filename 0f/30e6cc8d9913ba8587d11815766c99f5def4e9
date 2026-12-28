@@ -1,0 +1,86 @@
+docs/product-intent/interaction.md
+  h_4b47e9e4a8b456 469
+src/orchestration/agent-runtime/tools/definitions/workflow-launch.ts
+  h_4b47e9e4a8b456 7,94
+src/orchestration/modules/experiments/experiment-command.ts
+  h_4b47e9e4a8b456 95
+src/orchestration/modules/provider-github-copilot/module.ts
+  h_4b47e9e4a8b456 22
+src/orchestration/modules/subagents.ts
+  h_4b47e9e4a8b456 340
+src/orchestration/modules/subscription-usage/notification-materializer.ts
+  h_4b47e9e4a8b456 46-48,51
+src/protocol/client/auth/provider-account-copy.ts
+  h_4b47e9e4a8b456 37-44,46,53
+src/protocol/modules/subscription-usage.ts
+  h_4b47e9e4a8b456 539-541
+src/protocol/settings/setting-catalog.ts
+  h_4b47e9e4a8b456 110,117
+src/tui/modals/auth/auth-modal.tsx
+  h_4b47e9e4a8b456 16,82,383,386,388,395-397,584-589
+src/tui/modules/subscription-usage/modal.tsx
+  h_4b47e9e4a8b456 10,154,170,204-207
+src/tui/modules/workflows/card-viewer.tsx
+  h_4b47e9e4a8b456 4,254,258-265,268,273-274,276
+src/workflows/docs/configuration.md
+  h_4b47e9e4a8b456 298
+tests/e2e/tui-subscription-spend-consent.sh
+  h_4b47e9e4a8b456 255,297-299
+tests/unit/orchestration/agent-runtime/tools/sessions/ask-user.test.ts
+  h_4b47e9e4a8b456 20,325,343,349
+tests/unit/orchestration/app-service/definitions/commands/command-invoke-service.test.ts
+  h_4b47e9e4a8b456 284
+tests/unit/orchestration/modules/experiments/experiment-command.test.ts
+  h_4b47e9e4a8b456 223
+tests/unit/orchestration/modules/subscription-usage/notification-materializer.test.ts
+  h_4b47e9e4a8b456 131,151,156-158
+tests/unit/tui/components/workflow-card-viewer.test.tsx
+  h_4b47e9e4a8b456 303-309
+tests/unit/tui/modals/auth/auth-modal-capability-render.test.tsx
+  h_4b47e9e4a8b456 60-61,64-65,67,73-75,81-82,86,91-92,137-138,155,191-193,195
+tests/unit/tui/modals/auth/auth-modal-render.test.tsx
+  h_4b47e9e4a8b456 191-206
+tests/unit/tui/modals/settings/settings-modal-auth.test.ts
+  h_4b47e9e4a8b456 19
+tests/unit/tui/modules/subscription-usage/modal.test.tsx
+  h_4b47e9e4a8b456 242
+webview/src/app/composer/menus/command-panel.tsx
+  h_4b47e9e4a8b456 452
+webview/src/app/sheets/providers/provider-view-model.ts
+  h_4b47e9e4a8b456 6,124-125
+webview/src/app/sheets/providers/providers-sheet.tsx
+  h_4b47e9e4a8b456 12,490
+webview/src/app/sheets/settings/capability-preset-interaction-fixture.ts
+  h_4b47e9e4a8b456 18,143
+webview/src/app/sheets/settings/instructions/built-in-instructions-fixture.tsx
+  h_4b47e9e4a8b456 11,37
+webview/src/app/sheets/settings/settings-sheet.tsx
+  h_4b47e9e4a8b456 17-18,35-37
+webview/src/app/sheets/sheet.test.ts
+  h_4b47e9e4a8b456 12,38-47
+webview/src/modules/subscription-usage/sheet.tsx
+  h_4b47e9e4a8b456 7,272
+webview/src/modules/subscription-usage/usage-format.test.ts
+  h_4b47e9e4a8b456 70
+webview/src/modules/subscription-usage/usage-format.ts
+  h_4b47e9e4a8b456 101,104
+webview/src/modules/workflows/stability-fixture.tsx
+  h_4b47e9e4a8b456 23,334
+webview/src/styles/command-panel.css
+  h_4b47e9e4a8b456 64,67
+webview/src/test-support/pointer.ts
+  h_4b47e9e4a8b456 1-9
+webview/src/test-support/render-ownership-host-fixture.ts
+  h_4b47e9e4a8b456 310
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "0f30e6cc8d9913ba8587d11815766c99f5def4e9",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
