@@ -22,21 +22,20 @@ const { mountCloudAgents }: typeof import("./sheet-fixture.js") = await importBu
 test("the setup asks once, with the account that the plan shows, and the work can be left", async () => {
   const sheet = mountCloudAgents(newProjectView)
   try {
-    assert.match(sheet.text(), /so many can run at once without slowing this computer/)
+    assert.match(sheet.text(), /so many can work at once without slowing this computer/)
     await sheet.click("Set up")
     assert.match(sheet.text(), /AWS account111122223333/)
-    assert.equal(sheet.named("Global")?.properties["aria-checked"], true)
-    assert.match(sheet.text(), /files and Git history/)
-    assert.match(sheet.text(), /This computer must stay on and connected while agents work/)
-    assert.equal(sheet.named(".env")?.properties["aria-checked"], false)
-    await sheet.click(".env")
-    assert.equal(sheet.named(".env")?.properties["aria-checked"], true)
+    assert.equal(sheet.named("Each project you open")?.properties["aria-checked"], true)
+    assert.match(sheet.text(), /files and Git history go to this AWS account.*credentials that the project's tools need.*Machines need this computer/)
+    assert.equal(sheet.named("Upload .env")?.properties["aria-checked"], false)
+    await sheet.click("Upload .env")
+    assert.equal(sheet.named("Upload .env")?.properties["aria-checked"], true)
     assert.deepEqual(sheet.sent(), [])
-    await sheet.click(`Set up account ${CLOUD_AGENTS_ACCOUNT} globally`)
+    await sheet.click("Set up cloud agents")
     assert.deepEqual(sheet.sent(), [{ type: "cloud_agents.start_setup", confirmedAccount: CLOUD_AGENTS_ACCOUNT, profile: "default", region: "us-west-2", environmentFiles: [".env"], automatic: true }])
     sheet.publish({ ...newProjectView, work: { kind: "setup", startedAt: Date.now() } })
     await sheet.settle()
-    assert.match(sheet.text(), /Setting up the AWS account.*You can close this\. The work goes on\./)
+    assert.match(sheet.text(), /Setting up the AWS account.*You can close this window\./)
   } finally { sheet.dispose() }
 })
 
@@ -44,7 +43,7 @@ test("the setup argument of the command opens the confirmation and starts nothin
   const sheet = mountCloudAgents(newProjectView, { argument: "setup" })
   try {
     await sheet.settle()
-    assert.ok(sheet.named(`Set up account ${CLOUD_AGENTS_ACCOUNT} globally`))
+    assert.ok(sheet.named("Set up cloud agents"))
     assert.deepEqual(sheet.sent(), [])
   } finally { sheet.dispose() }
 })
@@ -53,13 +52,13 @@ test("Project scope survives a new snapshot and sends no global grant", async ()
   const sheet = mountCloudAgents(newProjectView)
   try {
     await sheet.click("Set up")
-    const project = sheet.named("Project")
-    await sheet.click("Project")
+    const project = sheet.named("This project")
+    await sheet.click("This project")
     sheet.publish({ ...newProjectView })
     await sheet.settle()
-    assert.equal(sheet.named("Project"), project)
+    assert.equal(sheet.named("This project"), project)
     assert.equal(project?.properties["aria-checked"], true)
-    await sheet.click(`Set up account ${CLOUD_AGENTS_ACCOUNT}`)
+    await sheet.click("Set up cloud agents")
     assert.deepEqual(sheet.sent(), [{ type: "cloud_agents.start_setup", confirmedAccount: CLOUD_AGENTS_ACCOUNT, profile: "default", region: "us-west-2", environmentFiles: [] }])
   } finally { sheet.dispose() }
 })
@@ -71,8 +70,8 @@ test("automatic setup shows progress and a failure before the project has a save
   const sheet = mountCloudAgents({ ...view, setup: { ...setup, state: "preparing" } })
   try {
     await sheet.settle()
-    assert.match(sheet.text(), /Checking this project/)
-    assert.equal(sheet.named("Set up"), undefined)
+    assert.match(sheet.text(), /Setting up this projectAgents run on this computer until it is ready/)
+    assert.equal(sheet.paragraph("Run agents on machines in your own AWS account"), undefined)
     sheet.publish({ ...view, setup: { ...setup, state: "failed", problem: { message: "Cannot read this repository." } } })
     await sheet.settle()
     assert.match(sheet.text(), /Cannot read this repository/)
@@ -82,7 +81,7 @@ test("automatic setup shows progress and a failure before the project has a save
   } finally { sheet.dispose() }
 })
 
-test("a project can opt out and follow the global default again only at the same destination", async () => {
+test("a project that is turned on again follows automatic setup only at the same destination", async () => {
   const { project } = failedBuildView
   assert.ok(project)
   const automatic = { account: project.account, region: project.region, profile: project.profile }
@@ -90,22 +89,22 @@ test("a project can opt out and follow the global default again only at the same
   const sheet = mountCloudAgents({ ...view, project: { ...project, inherited: true } })
   try {
     await sheet.settle()
-    const placement = sheet.named("Run this project's agents")
-    assert.match(sheet.text(), /Follows the global default/)
-    await sheet.click("Run this project's agents")
+    const placement = sheet.named("Run this project's new agents")
+    await sheet.click("Run this project's new agents")
     const local = { ...view, project: { ...project, agents: "this-computer" as const } }
     sheet.publish(local)
     await sheet.settle()
-    assert.equal(sheet.named("Run this project's agents"), placement)
-    assert.match(sheet.text(), /Project override/)
-    await sheet.click("Follow global default")
+    assert.equal(sheet.named("Run this project's new agents"), placement)
+    await sheet.click("Run this project's new agents")
     sheet.publish({ ...local, automatic: { ...automatic, region: "us-east-1" } })
     await sheet.settle()
-    assert.equal(sheet.named("Follow global default"), undefined)
-    await sheet.click("Disable global setup")
+    assert.match(sheet.text(), /Set up each project you openIn AWS account 111122223333, us-east-1/)
+    await sheet.click("Run this project's new agents")
+    await sheet.click("Set up each project you open")
     assert.deepEqual(sheet.sent(), [
       { type: "cloud_agents.place", agents: "this-computer" },
       { type: "cloud_agents.place", agents: "default" },
+      { type: "cloud_agents.place", agents: "cloud-machines" },
       { type: "cloud_agents.automatic", enabled: false, confirmedAccount: project.account, region: "us-east-1" },
     ])
   } finally { sheet.dispose() }
@@ -130,18 +129,19 @@ test("a failed build starts the setup again and patches its progress in place, w
     await sheet.settle()
     assert.match(sheet.text(), /could not find libfoo/)
     assert.doesNotMatch(sheet.text(), /Browser login required/)
-    assert.ok(sheet.named("Setup details"))
-    await sheet.click("Show the log")
+    assert.ok(sheet.named("Machine access"))
+    await sheet.click("Show log")
     assert.match(sheet.text(), /E: Unable to locate package libfoo/)
-    const image = sheet.row("Machine image")
     await sheet.click("Try again")
+    assert.deepEqual(sheet.sent(), [])
+    await sheet.click("Build image")
     assert.deepEqual(sheet.sent(), [{ type: "cloud_agents.start_setup", confirmedAccount: CLOUD_AGENTS_ACCOUNT, region: "us-west-2", environmentFiles: [] }])
     assert.deepEqual([sheet.invoked, sheet.closed()], [[], 0])
     sheet.publish(setupView({ state: "repairing", builds: 1 }, failedBuildView.image))
     await sheet.settle()
     assert.match(sheet.text(), /correcting the setup script/)
     assert.doesNotMatch(sheet.text(), /could not find libfoo|Try again/)
-    assert.equal(sheet.row("Machine image"), image)
+    assert.ok(sheet.row("Machine image"))
   } finally { sheet.dispose() }
 })
 
@@ -149,7 +149,7 @@ test("a live update patches the machines, the switch, and the actions in place",
   const sheet = mountCloudAgents(runningView)
   try {
     await sheet.settle()
-    const kept = [sheet.row("Write the parser"), sheet.row("Machine image"), sheet.row("Today"), sheet.named("Run this project's agents"), sheet.named("Rebuild the image")]
+    const kept = [sheet.row("Write the parser"), sheet.row("Machine image"), sheet.row("Cost today"), sheet.named("Run this project's new agents"), sheet.named("Rebuild image")]
     assert.ok(kept.every((node) => node !== undefined))
     const { machines, project } = runningView
     assert.ok(machines && project)
@@ -168,9 +168,9 @@ test("a live update patches the machines, the switch, and the actions in place",
     })
     await sheet.settle()
     assert.match(sheet.text(), /3 machines/)
-    assert.match(sheet.text(), /running: bun run lint · up to 7\.8 of 8 GB memory, ran out of memory/)
-    assert.equal(sheet.named("Run this project's agents")?.properties["aria-checked"], false)
-    assert.deepEqual([sheet.row("Write the parser"), sheet.row("Machine image"), sheet.row("Today"), sheet.named("Run this project's agents"), sheet.named("Rebuild the image")], kept)
+    assert.match(sheet.text(), /bun run lint\. Ran out of memory \(7\.8 of 8 GB\)/)
+    assert.equal(sheet.named("Run this project's new agents")?.properties["aria-checked"], false)
+    assert.deepEqual([sheet.row("Write the parser"), sheet.row("Machine image"), sheet.row("Cost today"), sheet.named("Run this project's new agents"), sheet.named("Rebuild image")], kept)
   } finally { sheet.dispose() }
 })
 
@@ -185,24 +185,24 @@ test("a build that starts keeps the other actions, and machines that arrive, sta
       await sheet.settle()
       assert.equal(above(), first)
     }
-    const kept = [sheet.named("Change the account"), sheet.named("Remove from AWS")]
+    const kept = [sheet.named("Change account"), sheet.named("Remove from AWS")]
     assert.ok(kept.every((node) => node !== undefined))
     for (const image of [{ state: "building", startedAt: Date.now(), builtAt: 1 }, { state: "ready", builtAt: 1 }] as const) {
       sheet.publish({ ...runningView, image })
       await sheet.settle()
-      assert.deepEqual([sheet.named("Change the account"), sheet.named("Remove from AWS")], kept)
+      assert.deepEqual([sheet.named("Change account"), sheet.named("Remove from AWS")], kept)
     }
   } finally { sheet.dispose() }
 })
 
-test("Setup details stay read-only and current as notes and credential sources change", async () => {
+test("Machine access stays read-only and current as notes and credential sources change", async () => {
   const source = { kind: "file", path: ".config/service/token" } as const
   const access = { digest: "context", proposals: [{ source, purpose: "Read reports" }], gaps: ["Browser login required"] }
   const sheet = mountCloudAgents({ ...runningView, access })
   try {
     await sheet.settle()
     assert.doesNotMatch(sheet.text(), /Browser login required|Read reports|of 1 allowed|Review credentials/)
-    await sheet.click("Setup details")
+    await sheet.click("Machine access")
     const note = sheet.paragraph("Browser login required")
     assert.ok(note)
     const row = sheet.row("~/.config/service/token")
@@ -217,21 +217,21 @@ test("Setup details stay read-only and current as notes and credential sources c
     await sheet.settle()
     assert.doesNotMatch(sheet.text(), /List reports|Revoke all|Save selection/)
     assert.equal(sheet.paragraph("Browser login required"), note)
-    assert.doesNotMatch(sheet.text(), /Each new machine receives/)
+    assert.match(sheet.text(), /New machines get no credentials/)
     await sheet.click("Back")
-    await sheet.click("Setup details")
+    await sheet.click("Machine access")
     assert.match(sheet.text(), /Browser login required/)
     await sheet.click("Back")
     sheet.publish({ ...runningView, access: { ...access, gaps: [] } })
     await sheet.settle()
-    await sheet.click("Setup details")
+    await sheet.click("Machine access")
     assert.match(sheet.text(), /Read reports/)
-    assert.doesNotMatch(sheet.text(), /Browser login required|Notes for agents/)
+    assert.doesNotMatch(sheet.text(), /Browser login required|Not available on machines/)
     sheet.publish({ ...runningView, access: { ...access, gaps: [], proposals: [] } })
     await sheet.settle()
-    assert.match(sheet.text(), /No setup details/)
+    assert.match(sheet.text(), /New machines get no credentials/)
     await sheet.click("Back")
-    assert.equal(sheet.named("Setup details"), undefined)
+    assert.equal(sheet.named("Machine access"), undefined)
     assert.deepEqual(sheet.sent(), [])
   } finally { sheet.dispose() }
 })
@@ -240,14 +240,15 @@ test("a switched environment file keeps its control, and the build names the acc
   const sheet = mountCloudAgents(accountReadyView)
   try {
     await sheet.settle()
-    const file = sheet.named(".env")
+    await sheet.click("Build image")
+    const file = sheet.named("Upload .env")
     assert.equal(file?.properties["aria-checked"], false)
-    await sheet.click(".env")
+    await sheet.click("Upload .env")
     sheet.publish(allowingView(accountReadyView, ".env"))
     await sheet.settle()
-    assert.equal(sheet.named(".env"), file)
+    assert.equal(sheet.named("Upload .env"), file)
     assert.equal(file?.properties["aria-checked"], true)
-    await sheet.click("Build the image")
+    await sheet.click("Build image")
     assert.deepEqual(sheet.sent(), [{ type: "cloud_agents.allow_file", path: ".env", allowed: true }, { type: "cloud_agents.start_setup", confirmedAccount: CLOUD_AGENTS_ACCOUNT, region: "us-west-2", environmentFiles: [".env"] }])
   } finally { sheet.dispose() }
 })

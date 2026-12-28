@@ -1,4 +1,6 @@
 .cloud-agents-text { margin: 0; padding: var(--fw-s1) var(--fw-s2); font-size: var(--fw-text-sm); overflow-wrap: anywhere; }
+.cloud-agents-list { margin: 0; padding: var(--fw-s1) var(--fw-s2) var(--fw-s1) var(--fw-s5); font-size: var(--fw-text-sm); }
+.cloud-agents-list > li + li { margin-top: var(--fw-s1); }
 .cloud-agents-text.tone-muted { color: var(--fw-fg-muted); }
 .cloud-agents-text.tone-success { color: var(--fw-success); }
 .cloud-agents-text.tone-warning { color: var(--fw-warning); }

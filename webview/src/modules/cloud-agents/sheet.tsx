@@ -1,5 +1,5 @@
 import { Key } from "@solid-primitives/keyed"
-import { createEffect, createMemo, createSignal, on, onCleanup, Show, untrack, type JSX } from "solid-js"
+import { createEffect, createMemo, createSignal, Index, on, onCleanup, Show, untrack, type JSX } from "solid-js"
 import { formatClock, formatDateTime } from "../../../../src/protocol/client/format.js"
 import { CLOUD_AGENTS_COMMAND_NAME, cloudAgentsDomain } from "../../../../src/protocol/modules/cloud-agents.js"
 import { type CloudAgentsAction, cloudAgentsCountsTime, type CloudAgentsItem, cloudAgentsRows, cloudAgentsScreen, cloudAgentsStart } from "../../../../src/protocol/modules/cloud-agents/surface.js"
@@ -58,7 +58,7 @@ export function CloudAgentsSheet(props: { readonly argument?: string }) {
 
   return (
     // The full height holds the sheet still while what a page reads arrives. The short first page reads nothing.
-    <Sheet title={CLOUD_AGENTS_COMMAND_NAME} onClose={client.closeSheet} onBack={back() ? goBack : undefined} place={page()} fill={page() !== undefined && page() !== "intro"} contentRef={(element) => { content = element }}>
+    <Sheet title={screen()?.title ?? CLOUD_AGENTS_COMMAND_NAME} onClose={client.closeSheet} onBack={back() ? goBack : undefined} place={page()} fill={page() !== undefined && page() !== "intro"} contentRef={(element) => { content = element }}>
       <Show when={screen()} fallback={<SheetLoading />}>
         <div class="cloud-agents">
           <Key each={rows()} by="key">{(row) => <>
@@ -89,8 +89,10 @@ function ItemView(props: { readonly item: Exclude<CloudAgentsItem, CloudAgentsAc
   return <>
     <Show when={as("heading")}>{(item) => <div class="sheet-section">{item().text}</div>}</Show>
     <Show when={as("text")}>{(item) => <p class={`cloud-agents-text tone-${item().tone ?? "plain"}`} role={item().tone === "error" ? "alert" : undefined}>{item().text}</p>}</Show>
+    <Show when={as("list")}>{(item) => <ul class="cloud-agents-list"><Index each={item().entries}>{(entry) => <li>{entry()}</li>}</Index></ul>}</Show>
     <Show when={as("block")}>{(item) => <pre class="cloud-agents-block" tabIndex={0}>{item().text}</pre>}</Show>
     <Show when={as("fact")}>{(item) => <SheetRow label={item().label} value={item().value} detail={item().detail} tone={item().tone === "error" ? "error" : undefined} />}</Show>
+    <Show when={as("disclosure")}>{(item) => <SheetRow label={item().label} value={item().value} expanded={item().open} onClick={() => { props.driver.act(item().id, item().act) }} />}</Show>
     <Show when={as("choice")}>{(item) => <SettingRow label={item().label}>
       <SheetSegment picker={item().id !== "scope"} label={item().label} value={item().value ?? item().placeholder} options={item().options.map((value) => ({ value, label: value }))} onChange={(value) => { props.driver.choose(item().id, value) }} />
     </SettingRow>}</Show>

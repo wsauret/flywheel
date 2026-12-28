@@ -4,7 +4,7 @@ import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
 import { formatClock, formatDateTime } from "../../../../protocol/client/format.js"
 import type { CloudAgentsProblem, CloudAgentsView } from "../../../../protocol/modules/cloud-agents.js"
 import { decodeCloudAgentsAnswer, MachineRegistrationSchema, type CloudAgentsAccountAnswer, type CloudAgentsAccountRequest } from "../../../../protocol/modules/cloud-agents/account-requests.js"
-import { cloudAgentsAccessDisclosure, cloudAgentsPlanItems, cloudAgentsProblemItems, cloudAgentsRead, cloudAgentsScreen, type CloudAgentsItem, type CloudAgentsSurfaceState } from "../../../../protocol/modules/cloud-agents/surface.js"
+import { cloudAgentsConsentItems, cloudAgentsPlanItems, cloudAgentsProblemItems, cloudAgentsScreen, type CloudAgentsItem, type CloudAgentsSurfaceState } from "../../../../protocol/modules/cloud-agents/surface.js"
 import type { CliCommandContext } from "../../../module-contract/cli-contribution.js"
 import { CLOUD_AGENTS_USAGE } from "./usage.js"
 
@@ -71,7 +71,7 @@ export async function runCloudAgentsVerb(verb: Verb, args: readonly string[], co
     return undefined
   }
 
-  const screen = (view: CloudAgentsView, state: CloudAgentsSurfaceState): void => printItems(print, cloudAgentsScreen(view, state, { now: Date.now(), formatClock, formatDateTime, opensBrowser: false }).items, state.page === "files")
+  const screen = (view: CloudAgentsView, state: CloudAgentsSurfaceState): void => printItems(print, cloudAgentsScreen(view, state, { now: Date.now(), formatClock, formatDateTime, opensBrowser: false }).items)
   const status = async (): Promise<CloudAgentsView> => (await ask({ type: "status", projectRoot }, "view")).view
 
   function imageResult(view: CloudAgentsView | undefined, expected: string, expectedRegion: string): void {
@@ -101,7 +101,7 @@ export async function runCloudAgentsVerb(verb: Verb, args: readonly string[], co
     if (account === undefined) {
       printItems(print, [
         { kind: "fact", id: "profile", label: "AWS profile", value: chosen }, { kind: "fact", id: "region", label: "Region", value: plan.region },
-        ...cloudAgentsPlanItems(await status(), plan), cloudAgentsAccessDisclosure,
+        ...cloudAgentsPlanItems(await status(), plan), ...cloudAgentsConsentItems({}),
       ])
       print(`\nNothing was changed. To set up this account, run the command again with --account ${plan.account}.`)
       return
@@ -123,9 +123,7 @@ export async function runCloudAgentsVerb(verb: Verb, args: readonly string[], co
         if (!idle) fail()
         return
       }
-      const view = await status()
-      const reads = cloudAgentsRead(view, { page: "overview" })?.type === "cloud_agents.project_files"
-      screen(view, { page: "overview", ...(reads ? { files: (await ask({ type: "files", projectRoot }, "files")).files } : {}) })
+      screen(await status(), { page: "overview" })
       return
     }
     case "log": {
@@ -140,7 +138,7 @@ export async function runCloudAgentsVerb(verb: Verb, args: readonly string[], co
       if (account === undefined) {
         const { files } = await ask({ type: "files", projectRoot }, "files")
         if (files.kind === "problem") return problem(files.problem)
-        screen(before, { page: "files", files })
+        screen(before, { page: "image", files })
         print(`\nNothing was changed. To build the image in AWS account ${before.project.account}, run the command again with --account ${before.project.account}.`)
         return
       }
@@ -168,7 +166,7 @@ export async function runCloudAgentsVerb(verb: Verb, args: readonly string[], co
       if (view?.ended?.problem !== undefined) return problem(view.ended.problem)
       if (view === undefined) return
       const remaining = view.ended?.remaining ?? []
-      print(remaining.length === 0 ? `Flywheel removed the selected Cloud agents resources from AWS account ${account}.` : `Flywheel removed what it could. This is still in AWS account ${account}:`)
+      print(remaining.length === 0 ? `Removed from AWS account ${account}.` : `This is still in AWS account ${account}:`)
       for (const { object, reason } of remaining) print(`  ${object}: ${reason}`)
       if (remaining.length > 0) fail()
     }
@@ -194,16 +192,16 @@ function stepOf({ work, image, setup }: CloudAgentsView): string | undefined {
   }
 }
 
-/** The build preview asks for confirmation, so it includes the same cost and edit notices as the panel. */
-function printItems(print: (line: string) => void, items: readonly CloudAgentsItem[], previewBuild = false): void {
+function printItems(print: (line: string) => void, items: readonly CloudAgentsItem[]): void {
   for (const item of items) {
     switch (item.kind) {
       case "heading": print(`\n${item.text}`); break
-      case "text": if (previewBuild || item.ofAction !== true) print(item.text); break
-      case "block": print(item.text); break
+      case "text": case "block": print(item.text); break
+      case "list": for (const entry of item.entries) print(`- ${entry}`); break
       case "choice": print(`${item.label}: ${item.value ?? ""}`); break
+      case "disclosure": print(`${item.label}: ${item.value}`); break
       case "fact": print([item.label, item.value].filter((part) => part !== "").join(": ")); if (item.detail !== undefined) print(`  ${item.detail}`); break
-      case "switch": print(`${item.label}: ${item.on ? "yes" : "no"}\n  ${item.detail}`); break
+      case "switch": print(`${item.label}: ${item.on ? "yes" : "no"}`); if (item.detail !== undefined) print(`  ${item.detail}`); break
       case "action": break
     }
   }
