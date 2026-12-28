@@ -2,6 +2,7 @@ import type { Layer } from "effect"
 import type { Socket } from "effect/socket"
 
 import type { FrontendMutation } from "../../src/protocol/runtime/app-service-types.js"
+import type { RelayClient } from "../../src/protocol/modules/remote/relay-client.js"
 import type { MachinePicker, MachinePickerSnapshot } from "../../src/protocol/modules/remote/machine-picker.js"
 import type { ClientCommand, ClientSummary } from "../../src/protocol/client/host/host-contract.js"
 import type { InputReloadStorage } from "./client/input/input-reload-checkpoint.js"
@@ -65,6 +66,8 @@ export interface RemoteHostSnapshot extends MachinePickerSnapshot {
  *  is selected; the host adds what only its platform has. The client renders
  *  the list and the pairing screen from this and never learns a key. */
 export interface RemoteHostCapability extends MachinePicker<RemoteHostSnapshot> {
+  /** Sealed project actions on a paired machine, independent of selection. */
+  readonly projects?: Pick<RelayClient, "openProject" | "releaseProject" | "refreshRelease">
   /** Opens the camera and resolves with the first code it reads, or nothing if
    *  the person dismissed it. Present only where a camera exists. */
   readonly scan?: () => Promise<string | undefined>
@@ -162,6 +165,8 @@ export interface ClientHost {
   /** Registers what to call each time the runtime reports that it is still
    *  opening the project, for a host whose attach hears those reports. */
   readonly onRuntimeOpening?: (opening: () => void) => void
+  /** Registers how the local browser reports a release that only its HTTP probe can identify. */
+  readonly onProjectRelease?: (released: () => void) => void
   /** The identity of the client bundle this page loaded, as the page states
    *  it. The client offers it at every attach and the runtime refuses one that
    *  is not its own. Absent only for a page built together with its runtime. */

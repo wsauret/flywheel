@@ -67,4 +67,6 @@ test("account bridge closes a channel the account service refuses, with the refu
   const { messages } = await attach(t, Buffer.from('{"flywheel":"account.attach.failed","error":"project root is not a directory"}\n'))
 
   assert.deepEqual(messages, [{ type: "socket.closed", id: 4, error: "project root is not a directory" }])
+  const released = await attach(t, Buffer.from('{"flywheel":"account.attach.failed","error":"Released","refusal":{"kind":"project-released"}}\n'))
+  assert.deepEqual(released.messages, [{ type: "socket.closed", id: 4, error: "Released", refusal: { kind: "project-released" } }])
 })

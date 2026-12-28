@@ -53,8 +53,8 @@ function faviconHref(state: TabState): string {
 /** A tab that navigates away can keep its page alive in the browser's
  *  back-forward cache with the socket open, and that socket holds the project
  *  open. The client lets its connection go when the page hides, through the
- *  host's `releaseOnPageHide` capability, so the page loads again when the
- *  browser shows it again from that cache. */
+ *  host's `releaseOnPageHide` capability. Load the client again inside
+ *  the same page when the browser shows it from that cache. */
 export function reloadWhenRestoredFromCache(page: Pick<EventTarget, "addEventListener">, reload: () => void): void {
   page.addEventListener("pageshow", (event) => {
     if ("persisted" in event && event.persisted === true) reload()

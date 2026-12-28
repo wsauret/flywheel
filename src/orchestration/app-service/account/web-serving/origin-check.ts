@@ -1,3 +1,11 @@
+/** The lane of the page that sent this request, null for a legacy socket
+ *  without a lane, or undefined for a request outside the socket endpoint. */
+export function socketLane(url: URL): string | null | undefined {
+  if (url.pathname === "/socket") return url.searchParams.get("lane")
+  if (url.pathname.startsWith("/socket/")) return url.pathname.slice("/socket/".length)
+  return undefined
+}
+
 /** Whether a browser page may open the runtime's WebSocket: only a page the
  *  runtime itself served, which is the one origin `served` names. A loopback
  *  page on any other port is another program on this machine, and it has no

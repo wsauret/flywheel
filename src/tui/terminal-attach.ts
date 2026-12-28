@@ -10,7 +10,7 @@ import type { FaultReach, ReleaseInstall } from "../protocol/client/runtime/copy
  *  (PI-REMOTE-016): it never stops, replaces, or retires the remote machine's
  *  runtime, and the person sits at the terminal, not at the machine. */
 export type TerminalAttach =
-  | { readonly kind: "local"; readonly lane: ServeLane; readonly restart: () => Promise<never>; readonly confirmEnded: (since: number) => Promise<void> }
+  | { readonly kind: "local"; readonly lane: ServeLane; readonly restart: () => Promise<never>; readonly reopen?: () => void; readonly confirmEnded: (since: number) => Promise<void> }
   | { readonly kind: "relay"; readonly machine: string; readonly install: ReleaseInstallState; readonly log: string }
 
 /** The release a relay terminal installs because the machine refused it as

@@ -67,6 +67,7 @@ const refusingAccountPorts: Omit<Parameters<typeof createAccountModuleServiceOwn
   version: "0.0.0-test",
   registry: refusingProjectRegistry(),
   projects: {
+    release: refuse("projects.release"), released: refuse("projects.released"),
     open: refuse("projects.open"), close: refuse("projects.close"), closeFor: refuse("projects.closeFor"), state: refuse("projects.state"), project: refuse("projects.project"), slots: refuse("projects.slots"),
     watch: refuse("projects.watch"), openAdmission: refuse("projects.openAdmission"), closeAdmission: refuse("projects.closeAdmission"), dispose: refuse("projects.dispose"),
   },

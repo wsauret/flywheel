@@ -212,7 +212,11 @@ Not: Retiring a service on protocol difference or when its connection count reac
 
 ## ARCH-RUNTIME-032: A project left open continues at its next open
 
-A project that a service leaves with work continues at the next open. A service marks each project from its claim until it closes it with nothing left to do. The next service of that lane opens each marked project after listening and off the attach path, once the earlier service has let go. Whichever service opens the project first continues its work, at most once per cut, through ordinary resume.
+A project that a service leaves with work continues at the next open. A service marks each project from its claim until it closes it with nothing left to do. The next service of that lane opens each marked project not released in that lane after listening and off the attach path, once the earlier service has let go. Whichever service opens the project first continues its work, at most once per cut, through ordinary resume.
+
+## ARCH-RUNTIME-109: A release prevents automatic opens in that lane
+
+The account service waits for active work to finish, then records the release durably before closing the project, regardless of client holds. It confirms release only after it gives up ownership. Neither a reconnect, a saved work wake, an account task nor a service restart can reclaim the project. Only a successful open that a person requests in that lane clears the release.
 
 ## ARCH-RUNTIME-033: Running commands cross a replacement and are never rerun
 
@@ -328,7 +332,7 @@ Not: A second notification service inside each executor.
 
 ## ARCH-RUNTIME-053: The Remote module contributes one account-lifetime relay service
 
-While enabled and paired, the Remote module contributes one account-lifetime relay service. It announces each project's state and the machine placement, and serves admitted device channels without another coordinator. It routes remote wake and remote creation through the canonical account project lifecycle. A relay service that cannot start leaves the local surfaces served. Turning the module off closes its channels and releases only its project holds.
+While enabled and paired, the Remote module contributes one account-lifetime relay service. It announces each project's state and the machine placement, and serves admitted device channels without another coordinator. It routes remote wake, creation and release through the canonical account project lifecycle. A sealed request to the paired machine names only a project placement that machine offers. A relay service that cannot start leaves the local surfaces served. Turning the module off closes its channels and releases only its project holds.
 
 ## ARCH-RUNTIME-054: Modules register transports without the kernel naming them
 
@@ -524,7 +528,7 @@ The files of an execution directory are captured once for all agents that one st
 
 ## ARCH-RUNTIME-106: An account service runs model work as a task of a project's executor
 
-A module's account service that needs a model names a task that the same module contributes, and the project's executor runs it. The task opens a closed project, keeps it open, and does not delay a planned replacement. A task that the end of an executor or a project cut runs again in the next one, so it must be repeatable. A stop of the account service never reads as a failure of the task.
+A module's account service that needs a model names a task that the same module contributes, and the project's executor runs it. The task opens a closed project unless released, keeps it open, and does not delay a planned replacement. A task that the end of an executor or a project cut runs again in the next one, so it must be repeatable. A stop of the account service never reads as a failure of the task.
 Because: The account placement invokes no provider and no tool (ARCH-RUNTIME-010).
 
 ## ARCH-RUNTIME-107: The account service owns each unattended setup

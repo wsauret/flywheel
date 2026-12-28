@@ -6,6 +6,7 @@ import { join } from "node:path"
 import { test } from "node:test"
 import { Effect } from "effect"
 
+import { projectOpenIntent } from "../../../../src/protocol/runtime/account-attach.js"
 import { openNodeSocket } from "./node-socket.js"
 
 test("account socket sends attach before protocol bytes and preserves coalesced readiness bytes", async (t) => {
@@ -27,9 +28,11 @@ test("account socket sends attach before protocol bytes and preserves coalesced 
     rmSync(directory, { recursive: true, force: true })
   })
 
-  const first = await Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+  const intent = projectOpenIntent()
+  const dial = () => Effect.runPromise(Effect.scoped(Effect.gen(function*() {
     const stream = yield* openNodeSocket({
       socketPath,
+      takeOpen: intent.take,
       projectRoot: "/canonical/project",
       credential: "secret",
     })
@@ -43,6 +46,11 @@ test("account socket sends attach before protocol bytes and preserves coalesced 
     yield* Effect.promise(() => reader.cancel())
     return bytes
   })))
+  const first = await dial()
   assert.equal(received[0]!.toString(), '{"flywheel":"account.attach","intent":"runtime","projectRoot":"/canonical/project","credential":"secret"}\n')
   assert.deepEqual([...first!], [1, 2, 3])
+  intent.request()
+  await dial()
+  await dial()
+  assert.deepEqual(received.map((line) => JSON.parse(line.toString()).explicitOpen), [undefined, true, undefined])
 })

@@ -1,3 +1,4 @@
+import type { ServeLane } from "../../../../infra/platform/cli-subprocess.js"
 import type { Server } from "bun"
 
 import { errnoCode } from "../../../../infra/platform/files/system-error.js"
@@ -7,8 +8,8 @@ import type { AccountProject } from "../account-project-registry.js"
 import { brandTileSvg } from "../../../../protocol/client/brand.js"
 import { applyControlUiSecurityHeaders } from "./control-ui-csp.js"
 import { isReadHttpMethod, respondPlainText } from "./control-ui-http-utils.js"
-import { escapeHtml, renderFlywheelPage, renderLoadingCard } from "./flywheel-page.js"
-import { isServedHost, isServedOrigin } from "./origin-check.js"
+import { escapeHtml, projectStartingPage, projectStartRequest, renderFlywheelPage } from "./flywheel-page.js"
+import { isServedHost, isServedOrigin, socketLane } from "./origin-check.js"
 
 const log = Log.create({ service: "project-addresses" })
 
@@ -18,11 +19,14 @@ const HOSTNAME = "127.0.0.1"
  *  its runtime, opening, open, or closing, owns its address or is about to:
  *  this binds a free address only for a project that holds nothing. */
 export type ProjectAddressReading =
+  | { readonly kind: "released" }
   | { readonly kind: "asleep" }
   | { readonly kind: "failed"; readonly error: string }
   | { readonly kind: "held" }
 
 export interface ProjectAddressOptions {
+  readonly releasedElsewhere?: (id: ProjectId) => boolean
+  readonly lane?: ServeLane
   /** Every known project, with the name its page shows and the port of its address. */
   readonly list: () => readonly AddressedProject[]
   /** The project while the lists show it. */
@@ -55,7 +59,7 @@ export interface ProjectAddresses {
  *  nothing. A page load there, or a client of the page that knocks at the
  *  socket, starts the project. The address keeps answering while the project
  *  opens, and the project's endpoint takes it over when it binds, so the
- *  page's next reload lands on the client at the same address. */
+ *  page's next poll lands on the client at the same address. */
 export function keepProjectAddresses(options: ProjectAddressOptions): ProjectAddresses {
   const servers = new Map<ProjectId, Server<undefined>>()
   const refused = new Set<ProjectId>()
@@ -69,7 +73,9 @@ export function keepProjectAddresses(options: ProjectAddressOptions): ProjectAdd
     server.stop(true)
   }
   const hold = ({ id, address: { port } }: AddressedProject): void => {
-    if (stopped || servers.has(id) || options.reading(id).kind === "held") return
+    if (stopped || servers.has(id)) return
+    const { kind } = options.reading(id)
+    if (kind === "held" || kind === "released") return
     let server: Server<undefined>
     try {
       server = Bun.serve({ hostname: HOSTNAME, port, fetch: (request) => answer(request, id, `http://${HOSTNAME}:${server.port}`) })
@@ -96,10 +102,18 @@ export function keepProjectAddresses(options: ProjectAddressOptions): ProjectAdd
     const reading = options.reading(id)
     // A browser loads a page asking for HTML by name; a script or an image
     // asks for anything, and starts nothing.
-    const page = isReadHttpMethod(request.method) && url.pathname !== "/socket" && /\btext\/html\b/.test(request.headers.get("Accept") ?? "")
+    const lane = socketLane(url)
+    const page = isReadHttpMethod(request.method) && lane === undefined && /\btext\/html\b/.test(request.headers.get("Accept") ?? "")
     const name = escapeHtml(options.read(id)?.label ?? "This project")
+    const socket = lane !== undefined && isServedOrigin(request.headers.get("Origin"), origin)
+    const stale = socket && (lane === null ? options.releasedElsewhere?.(id) : lane !== options.lane)
+    const continuation = projectStartRequest(request, url, options.lane)
+    if (reading.kind === "released" || stale || continuation === "other") {
+      return respondPlainText(409, "Project released", headers)
+    }
+    if (continuation && reading.kind !== "failed") return new Response(null, { status: 204, headers })
     if (reading.kind === "failed") {
-      if (!page) return respondPlainText(503, `The project did not open: ${reading.error}`, headers)
+      if (!page && !continuation) return respondPlainText(503, `The project did not open: ${reading.error}`, headers)
       headers.set("Content-Type", "text/html; charset=utf-8")
       return new Response(renderFlywheelPage({
         title: `${name} | Flywheel`,
@@ -110,19 +124,15 @@ export function keepProjectAddresses(options: ProjectAddressOptions): ProjectAdd
     // The page's own client knocks at the socket when it reattaches, and the
     // browser names the page's origin there, so that knock is the client
     // asking for its project.
-    if (page || (url.pathname === "/socket" && isServedOrigin(request.headers.get("Origin"), origin))) options.wake(id)
+    if (page || socket) options.wake(id)
+    if (page) return projectStartingPage(headers, options.lane, `${name} | Flywheel`, `Starting ${name}.`)
     headers.set("Retry-After", "1")
-    if (!page) return respondPlainText(503, "The project is starting. Try again shortly.", headers)
-    headers.set("Content-Type", "text/html; charset=utf-8")
-    return new Response(renderFlywheelPage({
-      title: `${name} | Flywheel`,
-      refreshSeconds: 1,
-      body: renderLoadingCard("Starting Flywheel", `Starting ${name}.`),
-    }), { status: 503, headers })
+    return respondPlainText(503, "The project is starting. Try again shortly.", headers)
   }
 
   const unwatch = options.watch((id) => {
     const { kind } = options.reading(id)
+    if (kind === "released") return release(id)
     if (kind === "held") return
     const project = options.read(id)
     if (project !== undefined) hold(project)

@@ -28,8 +28,8 @@ describe("account runtime attach", () => {
       const attach = createAccountRuntimeAttach({ ...projectFolders(root), executionCwd: root, accountHome: root, userDataRoot: join(root, ".flywheel"), allowPersistentProcesses: true })
       expect(attach.lane).toBe(serveLaneFor(process.execPath))
       const credential = (await Bun.file(accountServeTokenPath(join(root, ".flywheel"), attach.lane)).text()).trim()
-      const accepted = createAccountAttachReader({ credential: Redacted.make(credential), canonicalizeProjectRoot: (projectRoot) => projectRoot }).push(attach.connectionPreface("/scratch/other-project"))
-      expect(accepted).toMatchObject({ kind: "accepted", intent: "runtime", projectRoot: "/scratch/other-project" })
+      const accepted = createAccountAttachReader({ credential: Redacted.make(credential), canonicalizeProjectRoot: (projectRoot) => projectRoot }).push(attach.connectionPreface("/scratch/other-project", undefined, "runtime", true))
+      expect(accepted).toMatchObject({ kind: "accepted", intent: "runtime", projectRoot: "/scratch/other-project", explicitOpen: true })
       expect(attach.socketPath).toBe(accountServeSocketPath(join(root, ".flywheel"), attach.lane))
     } finally { rmSync(root, { recursive: true, force: true }) }
   })

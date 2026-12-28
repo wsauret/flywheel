@@ -1,4 +1,5 @@
 import type { ServeLane } from "../../../../infra/platform/cli-subprocess.js"
+import { startRefusalOf } from "../../../../protocol/runtime/serve-handshake.js"
 import { ProjectFolderGoneError, type ProjectId } from "../../../../infra/projects/project-records.js"
 import { createOrderedLane } from "../../../../infra/async/ordered-lane.js"
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
@@ -25,9 +26,8 @@ export interface ProjectWakesOptions {
   readonly store: CapacityWakeStore
   /** Opens the project if needed and repairs an ended executor. Asks for
    *  execution if there is saved work or `capacityAt` is due. A wake that
-   *  rejects or leaves work owed is tried again, except with
-   *  `ProjectFolderGoneError`: no attempt can start the work before the
-   *  folder opens again, which wakes the project itself. */
+   *  rejects or leaves work owed is tried again unless the folder is gone
+   *  or the lane released it. Its next open wakes the project itself. */
   readonly wake: (project: ProjectId, capacityAt: number | null) => Promise<ProjectWakeResult>
   readonly clock?: WallClock
   /** The wait before the next attempt after `failures` failed wakes in a
@@ -131,8 +131,8 @@ export function createProjectWakes(options: ProjectWakesOptions): ProjectWakes {
       })
       left = answer
     } catch (error) {
-      if (error instanceof ProjectFolderGoneError) {
-        log.info("a project's saved work waits until its folder opens again", { projectId: project })
+      if (error instanceof ProjectFolderGoneError || startRefusalOf(error)?.kind === "project-released") {
+        log.info("a project's saved work waits until it opens again", { projectId: project, reason: error instanceof ProjectFolderGoneError ? "missing" : "released" })
         wake.waking = false
         wake.failures = 0
         return

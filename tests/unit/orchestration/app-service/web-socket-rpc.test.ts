@@ -21,6 +21,7 @@ describe("authenticated loopback web socket server", () => {
     const preferred = freePort()
     const runtime = ManagedRuntime.make(webSocketServerLayer({
       token: "secret",
+      lane: "installed",
       port: preferred,
       staticResponse: async () => new Response("static"),
       onListening: listening.resolve,
@@ -60,6 +61,8 @@ describe("authenticated loopback web socket server", () => {
           expect(yield* status({ Origin: endpoint.origin }, "/socket?token=secret")).toBe(403)
           // Authorization does not depend on readiness. Only an authorized
           // page can receive the transient response before sockets are accepted.
+          expect(yield* status({ Origin: endpoint.origin, ...token }, "/socket/dev")).toBe(409)
+          expect(yield* status({ Origin: endpoint.origin, ...token }, "/socket/installed")).toBe(ready ? 204 : 503)
           expect(yield* status({ Origin: endpoint.origin, Authorization: "Bearer secret" })).toBe(ready ? 204 : 503)
           expect(yield* status({ Origin: endpoint.origin, Authorization: "Bearer wrong" })).toBe(403)
           expect(yield* status({ Origin: "http://127.0.0.1:1", Authorization: "Bearer secret" })).toBe(403)
@@ -122,6 +125,32 @@ describe("authenticated loopback web socket server", () => {
       client?.close()
       await runtime.dispose()
     }
+  })
+
+  test("a release tells connected browser tabs to stop redialing before the address changes hands", async () => {
+    const listening = Promise.withResolvers<{ origin: string; port: number }>()
+    const runtime = ManagedRuntime.make(webSocketServerLayer({
+      token: "secret", port: 0, lane: "dev", released: () => true,
+      staticResponse: () => new Response("static"), onListening: listening.resolve,
+    }))
+    const closed = Promise.withResolvers<number>()
+    try {
+      await runtime.runPromise(Effect.scoped(Effect.gen(function*() {
+        const server = yield* SocketServer.SocketServer
+        const { origin } = yield* Effect.promise(() => listening.promise)
+        yield* Effect.forkScoped(server.run(() => Effect.never))
+        const opened = Promise.withResolvers<void>()
+        // oxlint-disable-next-line typescript/consistent-type-assertions -- boundary: Bun's Origin overload is absent from the DOM declaration
+        const client = new WebSocket(`${origin.replace("http", "ws")}/socket/dev`, ({ headers: { Origin: origin }, protocols: ["secret"] } satisfies Bun.WebSocketOptions) as never)
+        client.addEventListener("open", () => opened.resolve())
+        client.addEventListener("close", (event) => closed.resolve(event.code))
+        client.addEventListener("error", () => opened.reject(new Error("Could not open local socket")))
+        yield* Effect.promise(() => opened.promise)
+      })))
+    } finally {
+      await runtime.dispose()
+    }
+    expect(await closed.promise).toBe(4409)
   })
 
   test("binds an ephemeral port when the project's own port is taken", async () => {

@@ -1,7 +1,6 @@
 import { describe, expect, spyOn, test } from "bun:test"
 import { Effect, Redacted } from "effect"
 import * as fs from "node:fs"
-import { createHash } from "node:crypto"
 import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -14,13 +13,10 @@ import { createRemoteAccess, type RemoteAccess } from "../../../../../src/orches
 import * as control from "../../../../../src/orchestration/modules/remote/relay-control-channel.js"
 import * as pairing from "../../../../../src/orchestration/modules/remote/remote-pairing-store.js"
 import type { OwnedProcessExit } from "../../../../../src/infra/supervision/launch/owned-subprocess.js"
-import { createAccountProjectClone } from "../../../../../src/orchestration/app-service/account/project-management/account-project-clone.js"
 import { ensureRemoteIdentity } from "../../../../../src/orchestration/modules/remote/pairing/remote-identity.js"
-import { requestProjectCreation, resolveLegacyPlacement, type CreatedProject } from "../../../../../src/protocol/modules/remote/project-creation.js"
 import { asKeyPair, fromBase64Url, keyDigest, ownedBytes, parsePairingCodeUrl, toBase64Url, type OpenFrame, type RuntimeControlFrame } from "../../../../../src/protocol/modules/remote/relay-protocol.js"
-import { openPairingChannel, type DeviceIdentity } from "../../../../../src/protocol/modules/remote/relay-channel.js"
+import { openPairingChannel } from "../../../../../src/protocol/modules/remote/relay-channel.js"
 import { accountAt, temporaryDirectories, testDirectories } from "../../../../helpers/directories.js"
-import { fakeOwnedCommandRunner, ownedCommandResult } from "../../../../helpers/owned-command-fake.js"
 import { PendingRelaySocket, startRelayStub } from "./relay-stub.js"
 import { decodeRemoteAccountAnswer, type RemoteAccountAnswer, type RemoteAccountRequest } from "../../../../../src/protocol/modules/remote/account-requests.js"
 import { pairDevice } from "../../../../../src/protocol/modules/remote/relay-pairing.js"
@@ -333,12 +329,13 @@ describe("account relay service", () => {
     const registry = createAccountProjectRegistry(accountAt(root))
     registry.record({ projectRoot: root, label: "project" })
     const dials: string[] = []
+    const projects = idleProjects()
     const service = createAccountRelayService({
       userDataRoot: root,
       lane: "installed",
       version: "test",
       registry,
-      projects: { open: async () => ({ dispose: async () => {} }), close: async () => {}, closeFor: async () => { throw new Error("unexpected closeFor") }, state: () => undefined, project: () => undefined, slots: () => new Map(), watch: () => () => {}, openAdmission: () => false, closeAdmission: () => {}, dispose: async () => {} },
+      projects,
       projectClone: NO_CLONE,
       keepAwake: NO_KEEP_AWAKE,
       connectWebSocket: (url) => { dials.push(url); return new PendingRelaySocket() },
@@ -356,6 +353,7 @@ describe("account relay service", () => {
     } finally {
       watch.mockRestore()
       await service.dispose()
+      await projects.dispose()
       await registry.dispose()
     }
   })
@@ -420,87 +418,6 @@ describe("account relay service", () => {
       await service?.dispose()
       await registry.dispose()
       controls.mockRestore()
-    }
-  })
-
-  test("a paired device creates a project by naming a repository: the machine clones it, opens it, and names its placement", async () => {
-    const stub = startRelayStub()
-    const home = realpathSync(temporary("flywheel-account-relay-create-"))
-    const userDataRoot = join(home, ".flywheel")
-    const projectsRoot = join(home, "flywheel-projects")
-    const pair = asKeyPair(await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]))
-    const publicKey = new Uint8Array(await crypto.subtle.exportKey("raw", pair.publicKey))
-    const device: DeviceIdentity = { deviceId: await keyDigest(publicKey), publicKey, sign: async (bytes) => new Uint8Array(await crypto.subtle.sign("Ed25519", pair.privateKey, ownedBytes(bytes))) }
-    const identity = await ensureRemoteIdentity(userDataRoot, "installed")
-    await pairing.mutateRemotePairingStore(userDataRoot, "installed", (store) => {
-      store.relayUrl = stub.url
-      store.devices = [{ id: device.deviceId, label: "Laptop", publicKey: toBase64Url(publicKey), pairedAt: 0 }]
-    })
-    const registry = createAccountProjectRegistry(accountAt(userDataRoot))
-    const git = fakeOwnedCommandRunner(async (command) => {
-      mkdirSync(join(command.at(-1) ?? "", ".git"), { recursive: true })
-      return ownedCommandResult()
-    })
-    const projectClone = createAccountProjectClone({ projectsRoot, registry, run: git.run, searchPath: () => undefined })
-    const opened: string[] = []
-    const projects = createAccountService<{ dispose(): Promise<void> }>({
-      selectDirectories: registry.directories,
-      isAt: registry.isAt,
-      recordTrustedAttach: () => {},
-      openProject: async (_id, { projectRoot }) => { opened.push(projectRoot); return { dispose: async () => {} } },
-    })
-    projects.openAdmission()
-    const service = createAccountRelayService({ userDataRoot, lane: "installed", version: "test", registry, projects, projectClone, keepAwake: NO_KEEP_AWAKE })
-    try {
-      // A machine with no project yet still offers to create one, under the machine's name.
-      await until(() => stub.placements(identity.runtimeId).some((placement) => placement.id === identity.runtimeId))
-      expect(stub.placements(identity.runtimeId)).toEqual([expect.objectContaining({ id: identity.runtimeId, projectLabel: machineName("installed"), state: "live" })])
-      const opening: CreatedProject[] = []
-      const created = await requestProjectCreation({
-        relay: stub.url, runtimeId: identity.runtimeId, runtimePublicKey: toBase64Url(identity.publicKey), device, repository: "owner/tool",
-        onOpening: (project) => { opening.push(project) },
-      })
-      const projectRoot = join(projectsRoot, "tool")
-      expect(created).toEqual({ placementId: identity.placementId(projectRoot), projectLabel: "tool" })
-      expect(opening).toEqual([created])
-      expect(git.calls.map((call) => call.command.slice(-2))).toEqual([["https://github.com/owner/tool.git", projectRoot]])
-      expect(opened).toEqual([projectRoot])
-      expect(registry.list().map((project) => project.projectRoot)).toEqual([projectRoot])
-      // Nothing the device and the machine said crossed the relay in the clear.
-      const pumped = new TextDecoder().decode(Buffer.concat(stub.pumped))
-      expect(pumped).not.toContain("owner/tool")
-
-      // A device that saved the unkeyed id of an earlier release learns the project's current id, sealed.
-      const machine = { relay: stub.url, runtimeId: identity.runtimeId, runtimePublicKey: toBase64Url(identity.publicKey), device }
-      const legacy = createHash("sha256").update(projectRoot).digest("base64url")
-      expect(await resolveLegacyPlacement(machine, legacy)).toBe(identity.placementId(projectRoot))
-      expect(await resolveLegacyPlacement(machine, createHash("sha256").update("/elsewhere").digest("base64url"))).toBeUndefined()
-      expect(new TextDecoder().decode(Buffer.concat(stub.pumped))).not.toContain(legacy)
-
-      // A repository the machine refuses comes back as the machine's reason.
-      expect(String(await requestProjectCreation({
-        relay: stub.url, runtimeId: identity.runtimeId, runtimePublicKey: toBase64Url(identity.publicKey), device, repository: "/home/person/secret",
-        onOpening: () => {},
-      }).catch((error: unknown) => error))).toContain("Name a repository as owner/repo")
-      expect(git.calls).toHaveLength(1)
-
-      // A revocation the relay has not heard yet: the store decides at the open.
-      const read = pairing.readRemotePairingStore
-      const revoked = spyOn(pairing, "readRemotePairingStore").mockImplementation((root, lane) => ({ ...read(root, lane), devices: [] }))
-      try {
-        expect(await requestProjectCreation({
-          relay: stub.url, runtimeId: identity.runtimeId, runtimePublicKey: toBase64Url(identity.publicKey), device, repository: "owner/other",
-          onOpening: () => {},
-        }).then(() => "resolved", () => "refused")).toBe("refused")
-      } finally { revoked.mockRestore() }
-      expect(git.calls).toHaveLength(1)
-      expect(opened).toEqual([projectRoot])
-    } finally {
-      await service.dispose()
-      await projectClone.dispose()
-      await projects.dispose()
-      await registry.dispose()
-      stub.stop()
     }
   })
 

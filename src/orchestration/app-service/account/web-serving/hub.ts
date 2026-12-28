@@ -26,6 +26,7 @@ export interface AccountHubProject {
   readonly id: string
   readonly label: string
   readonly projectRoot: string
+  readonly released?: boolean
   readonly state: AccountHubProjectState
   readonly link?: string
   readonly error?: string
@@ -35,7 +36,7 @@ export interface AccountHubOptions {
   /** The lane whose fixed port and origin this hub serves. */
   readonly lane: ServeLane
   readonly listProjects: () => Promise<readonly AccountHubProject[]>
-  readonly openProject: (id: string) => Promise<string>
+  readonly openProject: (id: string, explicitOpen?: boolean) => Promise<string>
   /** Forgets one registered project so no surface offers it again until it is opened here. */
   readonly forgetProject: (id: string) => Promise<ForgetProjectOutcome>
   readonly key: HubKey
@@ -135,7 +136,7 @@ function renderList(projects: readonly AccountHubProject[], notice: HubNotice | 
     const name = escapeHtml(path === undefined ? project.label : `${project.label} (${project.projectRoot})`)
     const failed = project.state === "failed" || project.state === "unavailable"
     const failure = failed ? `<span role="alert">${escapeHtml(project.error ?? "Project failed to open")}</span>` : ""
-    const state = project.state === "asleep" || isChanging(project) ? `<span class="state">${project.state}</span>` : ""
+    const state = project.state === "asleep" || isChanging(project) ? `<span class="state">${project.released && project.state === "asleep" ? "released" : project.state}</span>` : ""
     const disabled = isChanging(project) ? " disabled aria-disabled=\"true\"" : ""
     const verb = failed ? "Retry" : "Open"
     const arrow = '<span aria-hidden="true">→</span>'
@@ -212,10 +213,10 @@ export function createAccountHubHandler(options: AccountHubOptions, origin: stri
     if (!starts.has(project.id) || project.state === "open" || isChanging(project)) return project
     return { ...project, state: "starting" }
   })
-  const start = (id: string): void => {
+  const start = (id: string, explicitOpen: boolean): void => {
     if (starts.has(id)) return
     starts.add(id)
-    void options.openProject(id).catch(() => {}).finally(() => {
+    void options.openProject(id, explicitOpen).catch(() => {}).finally(() => {
       starts.delete(id)
     })
   }
@@ -227,11 +228,12 @@ export function createAccountHubHandler(options: AccountHubOptions, origin: stri
     if (!project) return renderList(listed, "gone")
     if (project.state === "open" && project.link) return { link: project.link }
     if (project.state === "failed" || project.state === "unavailable") return renderList(listed, "failed")
-    if (project.state === "asleep") start(id)
+    if (project.state === "asleep" && project.released) return renderList(listed, undefined)
+    if (project.state === "asleep") start(id, false)
     return renderStarting(project)
   }
-  const open = (id: string): Promise<HubView> => {
-    start(id)
+  const open = (id: string, explicitOpen: boolean): Promise<HubView> => {
+    start(id, explicitOpen)
     return follow(id)
   }
   const forget = async (id: string): Promise<HubView> => {
@@ -247,7 +249,8 @@ export function createAccountHubHandler(options: AccountHubOptions, origin: stri
   const list = async (notice: HubNotice | undefined): Promise<HubView> => {
     const listed = await projects()
     const only = notice === undefined && listed.length === 1 ? listed[0] : undefined
-    if (only?.state === "asleep" || only?.state === "failed") return open(only.id)
+    if (only?.released) return renderList(listed, notice)
+    if (only?.state === "asleep" || only?.state === "failed") return open(only.id, false)
     if (only?.state === "open" || only?.state === "starting") return follow(only.id)
     return renderList(listed, notice)
   }
@@ -276,7 +279,7 @@ export function createAccountHubHandler(options: AccountHubOptions, origin: stri
     }
     if (!await options.key.admits(presented)) return refuse()
     const id = route?.[1] === undefined ? undefined : decodeURIComponent(route[1])
-    const view = id === undefined ? list(hubNotice(url)) : route?.[2] === "open" ? open(id) : route?.[2] === "forget" ? forget(id) : follow(id)
+    const view = id === undefined ? list(hubNotice(url)) : route?.[2] === "open" ? open(id, true) : route?.[2] === "forget" ? forget(id) : follow(id)
     return Response.json(await view, { headers })
   }
 }

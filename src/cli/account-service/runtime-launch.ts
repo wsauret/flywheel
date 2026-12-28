@@ -7,6 +7,7 @@ import { Log } from "../../infra/diagnostics/log.js"
 import { lockCommandSupervisorEntry } from "../../infra/supervision/launch/command-supervisor-entry.js"
 import { createLauncherScope, createProcessSupervisor, guardianCommand, type LauncherContext, type ProcessSupervisor } from "../../infra/process-supervisor.js"
 import { startupTrace } from "../../infra/diagnostics/startup-trace.js"
+import { projectOpenIntent } from "../../protocol/runtime/account-attach.js"
 import type { AttachedRuntimeClient } from "../../protocol/runtime/app-service-types.js"
 import type { SocketRuntimeClient } from "../../orchestration/app-service/account/connections/socket-runtime-client.js"
 import type { RemoteAttach } from "../../orchestration/module-contract/terminal-remote.js"
@@ -61,17 +62,18 @@ export function runtimeWorkerUrl(): string {
  *  the service for all of them. Only the first bytes of a connection name its
  *  project, by its canonical root, and by its id where the caller keeps one.
  *  A connection that only looks at a project starts no service either. */
-async function projectConnector(attach: AccountRuntimeAttach): Promise<(projectRoot: string, project?: ProjectId, intent?: "runtime" | "look") => SocketRuntimeClient> {
+async function projectConnector(attach: AccountRuntimeAttach): Promise<(projectRoot: string, project?: ProjectId, intent?: "runtime" | "look", takeOpen?: () => boolean) => SocketRuntimeClient> {
   startupTrace("socket runtime client start")
   const { createSocketRuntimeClient } = await import("../../orchestration/app-service/account/connections/socket-runtime-client.js")
-  return (projectRoot, project, intent = "runtime") => {
+  return (projectRoot, project, requestedIntent, takeOpen) => {
+    const intent = requestedIntent ?? "runtime"
     log.info("socket runtime client start", { projectRoot, ...(project === undefined ? {} : { projectId: project }), intent })
     const client = createSocketRuntimeClient({
       socketPath: attach.socketPath,
       // The terminal learns the identity from its startup attach and then
       // from each snapshot, so a reconnect's attach needs only to settle.
       ensureRuntime: intent === "look" ? async () => {} : (report) => attach.ensure(report).then(() => {}),
-      connectionPreface: () => attach.connectionPreface(projectRoot, project, intent),
+      connectionPreface: () => attach.connectionPreface(projectRoot, project, intent, takeOpen?.()),
     })
     startupTrace("socket runtime client created")
     return client
@@ -96,7 +98,7 @@ export interface TerminalRuntime {
   readonly project: ProjectConnection
   /** Connects another project of this machine by its id. Absent for a
    *  terminal on another machine, which shows one project. */
-  readonly connect?: (id: string) => ProjectConnection
+  readonly connect?: (id: string, restore?: boolean) => ProjectConnection
   /** The feed of every known project of this machine and its chats, absent
    *  for a terminal on another machine. */
   readonly feed?: TerminalFeed
@@ -109,21 +111,26 @@ export interface TerminalRuntime {
 }
 
 /** Connects the terminal to its projects through the account service. */
-export async function launchLocalRuntime(userDataRoot: string, { attach, attached, project: first }: Extract<TerminalLaunch, { readonly kind: "local" }>): Promise<TerminalRuntime> {
+export async function launchLocalRuntime(userDataRoot: string, { attach, attached, project: first, restore }: Extract<TerminalLaunch, { readonly kind: "local" }>): Promise<TerminalRuntime> {
   const connectClient = await projectConnector(attach)
   // An attach that fails shows its failure on the load screen; the card
   // then waits for the first snapshot of the attach that succeeds.
   const attachedIdentity = attached.then((identity) => identity && displayedRuntimeIdentity(identity), () => undefined)
   const open = new Set<{ readonly release: () => Promise<void> }>()
-  function connect(project: PlacedProject): ProjectConnection {
+  function connect(project: PlacedProject, restoring = false): ProjectConnection {
     const { id, root: projectRoot } = project
-    const appService = connectClient(projectRoot, id)
+    const intent = projectOpenIntent(!restoring)
+    const appService = connectClient(projectRoot, id, "runtime", intent.take)
     const connection: ProjectConnection = {
       id, projectRoot, appService, attachedIdentity,
       // An open can move the prompts while the terminal shows the project. The disk alone says where they are now, so no record is read again before the first frame.
       promptHistoryPath: () => resolveComposerHistoryPath(projectFolders(userDataRoot, project)),
       attach: {
         kind: "local", lane: attach.lane, restart: attach.restart,
+        reopen: () => {
+          intent.request()
+          appService.reconnect()
+        },
         confirmEnded: async (since) => {
           await attach.confirmEnded(projectRoot, since)
           appService.reconnect()
@@ -150,11 +157,11 @@ export async function launchLocalRuntime(userDataRoot: string, { attach, attache
     return looking
   }
   return {
-    project: connect(first),
-    connect(id) {
+    project: connect(first, restore),
+    connect(id, restoring) {
       const project = recordedProject(userDataRoot, entryName(id))
       if (project === undefined) throw new Error(`The project ${id} has no readable record on this machine.`)
-      return connect(project)
+      return connect(project, restoring)
     },
     feed: { connect: attach.connectFeed, forget: attach.forgetProject, look },
     accountProjects: attach.projects,
@@ -168,5 +175,5 @@ export async function launchLocalRuntime(userDataRoot: string, { attach, attache
 /** How the terminal reaches its project's runtime: the account service on
  *  this machine, or a remote machine through the relay (PI-REMOTE-016). */
 export type TerminalLaunch =
-  | { readonly kind: "local"; readonly attach: AccountRuntimeAttach; readonly attached: Promise<RuntimeIdentity | undefined>; readonly project: PlacedProject }
+  | { readonly kind: "local"; readonly restore?: boolean; readonly attach: AccountRuntimeAttach; readonly attached: Promise<RuntimeIdentity | undefined>; readonly project: PlacedProject }
   | { readonly kind: "relay"; readonly remote: RemoteAttach }

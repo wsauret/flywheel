@@ -11,6 +11,12 @@ const unavailable = (failure: Extract<HostPhase, { readonly kind: "unavailable" 
 const actionsOf = (page: ReturnType<typeof statusPage>) => page.actions.map((action) => action.id)
 
 describe("the panel while there is no client", () => {
+  test("a released project points to the editor command", () => {
+    const page = statusPage(unavailable({ kind: "start", failure: { kind: "startup_failed", error: "Released", refusal: { kind: "project-released" } } }))
+    assert.match(page.body, /Flywheel: Reconnect/)
+    assert.doesNotMatch(page.body, /project list/)
+  })
+
   test("distinguishes a runtime update, an extension update and a failed install", () => {
     // An older runtime is updated in a terminal; an older extension is
     // updated in the editor, and installing Flywheel again fixes neither.

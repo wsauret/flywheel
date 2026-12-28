@@ -1,10 +1,11 @@
+import type { ServeLane } from "../../../../infra/platform/cli-subprocess.js"
 import { realpath, stat } from "node:fs/promises"
 import { extname, isAbsolute, posix, relative, resolve, win32 } from "node:path"
 import { CLIENT_IDENTITY_PATTERN } from "../../../../protocol/runtime/client-identity.js"
 import type { ControlUiAssetState } from "./control-ui-assets"
 import { applyControlUiSecurityHeaders } from "./control-ui-csp"
 import { acceptsControlUiHtmlResponse, isReadHttpMethod, respondNotFound, respondPlainText } from "./control-ui-http-utils"
-import { escapeHtml, renderFlywheelPage, renderLoadingCard } from "./flywheel-page"
+import { escapeHtml, projectStartingPage, projectStartRequest, renderFlywheelPage } from "./flywheel-page"
 
 const IMMUTABLE_CACHE_CONTROL = "public, max-age=31536000, immutable"
 const HTML_CONTENT_TYPE = "text/html; charset=utf-8"
@@ -80,32 +81,31 @@ function isUnmodified(request: Request, lastModifiedMs: number): boolean {
 /** The answer while the client is still being built or located, and the
  *  terminal answer when it cannot be. A poller reads the status and the
  *  `Retry-After` header. A page load gets the same status in Flywheel's
- *  theme, and the preparing page reloads itself until the client is there. */
-function unservedResponse(state: Exclude<ControlUiAssetState, { kind: "resolved" }>, page: boolean): Response {
+ *  theme, and the preparing page polls until the client is there. */
+function unservedResponse(state: Exclude<ControlUiAssetState, { kind: "resolved" }>, page: boolean, lane?: ServeLane): Response {
   const headers = secureHeaders()
   headers.set("Cache-Control", "no-store")
-  if (state.kind === "preparing") headers.set("Retry-After", "1")
+  if (!page && state.kind === "preparing") headers.set("Retry-After", "1")
   const status = state.kind === "preparing" ? 503 : 500
   if (!page) {
     return respondPlainText(status, state.kind === "preparing"
       ? "The web client is being prepared. Try again shortly."
       : `The web client is unavailable: ${state.error}`, headers)
   }
+  if (state.kind === "preparing") return projectStartingPage(headers, lane, "Flywheel", "Preparing the web client.")
   headers.set("Content-Type", HTML_CONTENT_TYPE)
-  return new Response(state.kind === "preparing"
-    ? renderFlywheelPage({ title: "Flywheel", refreshSeconds: 1, body: renderLoadingCard("Starting Flywheel", "Preparing the web client.") })
-    : renderFlywheelPage({
-      title: "Flywheel",
-      style: "main{max-width:42ch}h1{font-size:15px}",
-      body: `<h1>The web client is unavailable</h1><p role="alert">${escapeHtml(state.error)}</p>`,
-    }), { status, headers })
+  return new Response(renderFlywheelPage({
+    title: "Flywheel",
+    style: "main{max-width:42ch}h1{font-size:15px}",
+    body: `<h1>The web client is unavailable</h1><p role="alert">${escapeHtml(state.error)}</p>`,
+  }), { status, headers })
 }
 
 /** The local page, served fresh on every request so a browser always gets the
  *  identity of the build the runtime serves now. */
 const PAGE_PATH = "local/index.html"
 
-async function pageResponse(root: string): Promise<Response> {
+async function pageResponse(root: string, lane?: ServeLane): Promise<Response> {
   const file = await resolveSafeFile(root, PAGE_PATH)
   if (!file) return respondNotFound(secureHeaders())
   const headers = secureHeaders()
@@ -113,7 +113,8 @@ async function pageResponse(root: string): Promise<Response> {
   headers.set("Cache-Control", "no-cache")
   // The server sends the headers of a HEAD answer alone, with the length
   // the GET body has.
-  return new Response(Bun.file(file.path), { status: 200, headers })
+  const page = await Bun.file(file.path).text()
+  return new Response(page.replace("{{lane}}", lane ?? ""), { status: 200, headers })
 }
 
 function fileResponse(request: Request, pathname: string, file: { path: string; size: number; mtimeMs: number }, immutable: boolean): Response {
@@ -166,15 +167,22 @@ function decodePathname(pathname: string): string | undefined {
  *  cache key, so the answer is immutable, and a page from another build asks
  *  under another identity, gets 404, and loads `/` again. The root serves the
  *  page and the files beside it (the manifest, the icons, the notices). */
-export async function serveControlUiStatic(request: Request, state: ControlUiAssetState): Promise<Response> {
+export async function serveControlUiStatic(request: Request, state: ControlUiAssetState, lane?: ServeLane): Promise<Response> {
   const url = new URL(request.url)
+  const continuation = projectStartRequest(request, url, lane)
+  if (continuation === "other") return respondPlainText(409, "Project released", secureHeaders())
+  if (continuation) {
+    if (state.kind === "preparing") return new Response(null, { status: 204, headers: secureHeaders() })
+    if (state.kind === "failed") return unservedResponse(state, true, lane)
+    return pageResponse(state.root, lane)
+  }
   const route = classifyControlUiRequest({
     pathname: url.pathname,
     method: request.method,
     accept: request.headers.get("Accept"),
   })
   if (route.kind === "not-control-ui") return respondNotFound(secureHeaders())
-  if (state.kind !== "resolved") return unservedResponse(state, route.kind === "serve" && route.spaFallback)
+  if (state.kind !== "resolved") return unservedResponse(state, route.kind === "serve" && route.spaFallback, lane)
 
   if (route.kind === "client") {
     if (route.identity !== state.identity) return respondNotFound(secureHeaders())
@@ -188,12 +196,12 @@ export async function serveControlUiStatic(request: Request, state: ControlUiAss
   const decoded = decodePathname(url.pathname)
   if (decoded === undefined) return respondNotFound(secureHeaders())
   const relativePath = decoded.slice(1)
-  if (relativePath === "") return pageResponse(state.root)
+  if (relativePath === "") return pageResponse(state.root, lane)
   if (!relativePath.includes("/")) {
     const file = await resolveSafeFile(state.root, relativePath)
     if (file) return fileResponse(request, relativePath, file, false)
   }
   const knownAsset = extname(relativePath) !== "" && extname(relativePath).toLowerCase() !== ".html"
-  if (!knownAsset && route.spaFallback) return pageResponse(state.root)
+  if (!knownAsset && route.spaFallback) return pageResponse(state.root, lane)
   return respondNotFound(secureHeaders())
 }

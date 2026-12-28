@@ -126,8 +126,9 @@ export interface ProjectExecutorClient {
    *  says whether it delays a replacement; empty means idle. Answers within
    *  one bound, and a concurrent read joins the read in flight. A read the
    *  executor misses or cannot do answers the latest list the generation
-   *  reported, or undefined while it has reported none. */
-  blockers(): Promise<readonly ReplacementBlocker[] | undefined>
+   *  reported, or undefined while it has reported none. A fresh read
+   *  never substitutes an old list when the executor misses the read. */
+  blockers(mode?: "fresh"): Promise<readonly ReplacementBlocker[] | undefined>
   /** Tells the executor the account's replacement state. */
   setReplacement(state: ReplacementState): Promise<void>
   /** Told when the executor reports, unasked, that its blockers changed, and
@@ -500,7 +501,7 @@ export function createProjectExecutorClient(input: {
     // A blockers read answers the latest list, as a read that missed its bound does.
     if (frame.kind === "command_failed") {
       log.warn("executor lifecycle command failed", { command: frame.command, id: frame.id, reason: frame.reason })
-      if (frame.id !== undefined && frame.command === "blockers" && frame.id === blockersRead?.id) blockersRead.reply.resolve(latestBlockers)
+      if (frame.id !== undefined && frame.command === "blockers" && frame.id === blockersRead?.id) blockersRead.reply.resolve(undefined)
     }
     if (frame.kind === "failed") {
       if (endingCause === undefined) endedByItself = true
@@ -759,17 +760,21 @@ export function createProjectExecutorClient(input: {
         })()
         return chatDefaultStart
       },
-      async blockers() {
+      async blockers(mode) {
         await runtimeReady
-        if (!active || !lifecycle) return []
+        if (!active || !lifecycle) return mode === "fresh" ? undefined : []
+        // An older request can predate work that finished admission just
+        // before a release check began. Only a later request can see it.
+        if (mode === "fresh" && blockersRead) await blockersRead.read
         if (!blockersRead) {
           const id = ++blockersRequestId
           const reply = Promise.withResolvers<readonly ReplacementBlocker[] | undefined>()
           const answer = lifecycle.send({ kind: "blockers", id }).then(() => reply.promise)
-          const read = deadline(answer, BLOCKERS_READ_MS).catch(() => latestBlockers).finally(() => { blockersRead = undefined })
+          const read = deadline(answer, BLOCKERS_READ_MS).catch(() => undefined).finally(() => { blockersRead = undefined })
           blockersRead = { id, reply, read }
         }
-        return blockersRead.read
+        const answer = await blockersRead.read
+        return mode === "fresh" ? answer : answer ?? latestBlockers
       },
       async setReplacement(state) {
         await runtimeReady

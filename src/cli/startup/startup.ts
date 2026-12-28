@@ -54,6 +54,8 @@ export interface CliStartup {
   /** How the terminal follows a protocol change; present with `attach`. */
   readonly handoff: TerminalHandoff | undefined
   /** The place a predecessor terminal handed this one, for the shell to restore. */
+  /** A predecessor asked for this attach, even when its saved place cannot be read. */
+  readonly restoring?: boolean
   readonly launchState: LaunchState | undefined
   /** Present exactly when this run's terminal opens a project on a remote
    *  machine through the relay (PI-REMOTE-016). It then has no `attach`:
@@ -255,6 +257,7 @@ export async function prepareCliStartup(rootAction: Exclude<RootCliAction, { kin
   let handoff: TerminalHandoff | undefined
   let launchState: LaunchState | undefined
   let timeline: ReturnType<typeof createStartupTimeline> | undefined
+  const handedPath = runsTerminal ? boundaries.env[LAUNCH_STATE_ENV] : undefined
   if (runsTerminal) {
     // Only the entry of a project says where its data is, so a log that opened
     // first would make a folder in a new project whose data is elsewhere.
@@ -279,7 +282,6 @@ export async function prepareCliStartup(rootAction: Exclude<RootCliAction, { kin
     startupTrace("log initialized")
     // A predecessor terminal names its place in this environment. The name
     // is consumed here, so no process this terminal starts inherits it.
-    const handedPath = boundaries.env[LAUNCH_STATE_ENV]
     if (handedPath !== undefined) {
       Reflect.deleteProperty(boundaries.env, LAUNCH_STATE_ENV)
       launchState = await takeHandedPlace(handedPath, project)
@@ -305,7 +307,7 @@ export async function prepareCliStartup(rootAction: Exclude<RootCliAction, { kin
     attached.then(() => endServiceReady(), () => endServiceReady("failed"))
   }
 
-  return { action: rootAction, directories, subcommand, allowPersistentProcesses, output, withdrawLiveBuild, project, attach, attached, handoff, launchState, timeline }
+  return { action: rootAction, directories, subcommand, allowPersistentProcesses, output, withdrawLiveBuild, project, attach, attached, handoff, launchState, timeline, restoring: handedPath !== undefined }
 }
 
 /** The terminal run mode for a project on a remote machine (PI-REMOTE-016).

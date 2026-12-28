@@ -262,8 +262,12 @@ test("concurrent blockers reads share a 1.5 s deadline and fall back to the late
 
   await host.lifecyclePeer()?.send({ kind: "blockers", blockers: [turnBlocker] })
   const next = client.blockers()
+  const fresh = client.blockers("fresh")
+  await host.clock.advance(1_500)
   await host.clock.advance(1_500)
   expect(await next).toEqual([turnBlocker])
+  expect(await fresh).toBeUndefined()
+  expect(host.blockersRequests).toHaveLength(3)
   await client.stop()
 })
 

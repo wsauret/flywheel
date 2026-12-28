@@ -3,6 +3,7 @@ import { join } from "node:path"
 
 import { createAccountProjectRegistry, type CapacityWakeStore } from "../../../../../../src/orchestration/app-service/account/account-project-registry.js"
 import { createProjectWakes, type ProjectWakeResult } from "../../../../../../src/orchestration/app-service/account/projects/project-wakes.js"
+import { ServeStartupFailure } from "../../../../../../src/protocol/runtime/serve-handshake.js"
 import { ProjectFolderGoneError, type ProjectId } from "../../../../../../src/infra/projects/project-records.js"
 import { DebugLog } from "../../../../../../src/infra/diagnostics/debug-log.js"
 import { projectAt, accountAt, temporaryDirectories } from "../../../../../helpers/directories.js"
@@ -96,13 +97,16 @@ describe("the account's project wakes", () => {
     }
   })
 
-  test("leave a project whose folder is gone until something wakes it, and keep its stored time", async () => {
+  test.each([
+    ["its folder is gone", new ProjectFolderGoneError("/gone")],
+    ["the lane released it", new ServeStartupFailure("Released", { kind: "project-released" })],
+  ] as const)("leave a project when %s until something wakes it, and keep its stored time", async (_reason, error) => {
     const clock = manualClock()
     const store = memoryStore([{ project: projectAt("/gone"), at: NOW }])
     let attempts = 0
     const wakes = createProjectWakes({ lane: "installed", store, clock, wake: async () => {
       attempts += 1
-      throw new ProjectFolderGoneError("/gone")
+      throw error
     } })
     try {
       wakes.start()

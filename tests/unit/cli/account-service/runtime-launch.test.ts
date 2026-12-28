@@ -64,6 +64,43 @@ test("a terminal finds the prompts of its first project without a look at its re
   }
 })
 
+test("a fresh terminal spends one Open, and a successor waits for the person before reopening", async () => {
+  await using cleanup = new AsyncDisposableStack()
+  const top = realpathSync(temporaryDirectory("flywheel-reopen-"))
+  const userDataRoot = join(top, "account")
+  mkdirSync(join(top, "alpha"))
+  const project = openProject(userDataRoot, join(top, "alpha"))
+  const socketPath = join(top, "serve.sock")
+  const attempts: string[] = []
+  const server = Bun.listen({
+    unix: socketPath,
+    socket: { data(socket, bytes) {
+      attempts.push(bytes.toString())
+      socket.write(encodeAccountAttachResponse({ kind: "failed", error: "Released", refusal: { kind: "project-released" } }))
+    } },
+  })
+  cleanup.defer(() => { server.stop(true) })
+  const attach: AccountRuntimeAttach = {
+    ...silentAttach, socketPath, ensure: async () => undefined,
+    connectionPreface: (_root, _project, _intent, explicitOpen) => new TextEncoder().encode(explicitOpen ? "open" : "attach"),
+  }
+  for (const restore of [false, true]) {
+    const terminal = await launchLocalRuntime(userDataRoot, { kind: "local", project, restore, attach, attached: Promise.resolve(undefined) })
+    cleanup.defer(() => terminal.dispose())
+    const { appService, attach: local } = terminal.project
+    const fault = Promise.withResolvers<void>()
+    const stop = appService.subscribe((event) => { if (event.type === "runtime.health" && event.health.kind === "faulted") fault.resolve() })
+    cleanup.defer(stop)
+    await fault.promise
+    expect(attempts.pop()).toBe(restore ? "attach" : "open")
+    if (local.kind !== "local") expect.unreachable("expected a local project")
+    else local.reopen?.()
+    await expect(appService.query({ type: "snapshot" })).rejects.toThrow()
+    expect(attempts.pop()).toBe("open")
+    await terminal.dispose()
+  }
+})
+
 test("a look at another project names it with its folder, asks for no start of the service, and fails when the project refuses it", async () => {
   await using cleanup = new AsyncDisposableStack()
   const top = realpathSync(temporaryDirectory("flywheel-look-"))

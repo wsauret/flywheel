@@ -1,6 +1,6 @@
 import { statSync } from "node:fs"
 import { runAccountShutdownBarrier } from "../runtime/runtime-shutdown.js"
-import type { ProjectServingClaim } from "../runtime/project-serving-lane.js"
+import { ServingHolderReleaseError, type ProjectServingClaim } from "../runtime/project-serving-lane.js"
 import type { StartupReached } from "../../../protocol/runtime/startup-steps.js"
 import { DebugLog } from "../../../infra/diagnostics/debug-log.js"
 import type { StartupDirectories } from "../../../infra/platform/files/directory-authorities.js"
@@ -9,7 +9,10 @@ import { errorDetail, errorMessage } from "../../../infra/diagnostics/error-mess
 import { Log } from "../../../infra/diagnostics/log.js"
 import { durationMs } from "../../../infra/diagnostics/operation-log.js"
 import { coalesceRepeats } from "../../../infra/diagnostics/repeat-coalescer.js"
-import { startRefusalOf } from "../../../protocol/runtime/serve-handshake.js"
+import { createKeyedLanes } from "../../../infra/async/ordered-lane.js"
+import { releaseBlocksWake, type ProjectReleaseStore } from "./account-project-registry.js"
+import { startRefusalText } from "../../../protocol/client/copy/start-failure-copy.js"
+import { ServeStartupFailure, startRefusalOf } from "../../../protocol/runtime/serve-handshake.js"
 
 const log = Log.create({ service: "account-service" })
 
@@ -28,7 +31,7 @@ const REFUSALS_WINDOW_MS = 24 * 60 * 60_000
 const UNCLAIMED: ProjectServingClaim = { release() {}, continues: false, leave() {} }
 
 /** Who asked for a project to open, which its open record names. */
-type ProjectOpenRequester = "client attach" | "browser" | "device wake" | "repository clone" | "saved work" | "storage reclaim" | "waiting chats join" | "module task"
+type ProjectOpenRequester = "explicit open" | "client attach" | "browser" | "device wake" | "repository clone" | "saved work" | "storage reclaim" | "waiting chats join" | "module task"
 /** What runs after a close while the project's slot still holds it closed. */
 interface CloseFollowUp {
   readonly step: StartupReached
@@ -36,7 +39,7 @@ interface CloseFollowUp {
 }
 
 /** Why a project closes, which its close record names. */
-type ProjectCloseReason = "idle" | "account service stopping" | "reopen after a failed close" | "storage reclaim" | "project folder moved" | "project ends" | "project joins another one" | "project gets another folder" | "waiting chats join"
+type ProjectCloseReason = "lane release" | "idle" | "account service stopping" | "reopen after a failed close" | "storage reclaim" | "project folder moved" | "project ends" | "project joins another one" | "project gets another folder" | "waiting chats join"
 
 type AccountProjectState = "opening" | "open" | "closing" | "failed"
 
@@ -44,7 +47,7 @@ interface AccountProjectRuntime {
   dispose(): Promise<void>
 }
 
-export interface AccountServiceOptions<Runtime extends AccountProjectRuntime> {
+export interface AccountServiceOptions<Runtime extends AccountProjectRuntime> extends ReleaseOptions<Runtime> {
   readonly powerReservation?: string
   /** Selects the directories of a project, once for each open. The claim and
    *  the runtime of that open receive this one value. Throws when the
@@ -72,6 +75,12 @@ export interface AccountService<Runtime extends AccountProjectRuntime> {
   /** Joins the one opening of the project. A project that is open where its
    *  folder no longer is closes there first. The reporter receives the latest step it reached and updates until this open settles. */
   open(id: ProjectId, requester?: ProjectOpenRequester, onStartupStep?: (reached: StartupReached) => void): Promise<Runtime>
+  /** Requests or cancels a release, or reads its status. A failed close
+   *  rejects until another request retries it. Only explicit open clears
+   *  the fence, and only after opening the project succeeds. */
+  release(id: ProjectId, action: ReleaseAction): Promise<ReleaseStatus>
+  /** Whether automatic opens are fenced, including during shutdown. */
+  released(id: ProjectId): boolean
   close(id: ProjectId, reason?: ProjectCloseReason): Promise<void>
   /** Closes the project, then runs `work` while its slot still holds the
    *  project's claim and every open of it waits, reporting `step` to each
@@ -146,6 +155,7 @@ export function createAccountService<Runtime extends AccountProjectRuntime>(opti
     return true
   }
   const closeAdmission = (): void => {
+    releases.stop()
     admission = "closed"
     admissionDecided.resolve()
     hub?.stop()
@@ -153,18 +163,29 @@ export function createAccountService<Runtime extends AccountProjectRuntime>(opti
   }
   const releaseClaim = (id: ProjectId): void => {
     const claim = claims.get(id)
+    try {
+      claim?.release()
+    } catch (error) {
+      if (!(error instanceof ServingHolderReleaseError)) claims.delete(id)
+      throw error
+    }
     claims.delete(id)
-    claim?.release()
   }
-  const transition = (id: ProjectId, slot: OwnedProjectSlot<Runtime> | undefined): { readonly error: unknown } | undefined => {
-    if (slot === undefined) projects.delete(id)
-    else projects.set(id, slot)
+  const transition = (id: ProjectId, next: OwnedProjectSlot<Runtime> | undefined): { readonly error: unknown } | undefined => {
+    let slot = next
     let releaseFailure: { readonly error: unknown } | undefined
     // The claim lives exactly as long as the slot holds a runtime or is about
     // to: a closed project and a failed open that kept nothing release it.
     if (slot === undefined || (slot.state === "failed" && slot.runtime === undefined)) {
-      try { releaseClaim(id) } catch (error) { releaseFailure = { error } }
+      try { releaseClaim(id) } catch (error) {
+        releaseFailure = { error }
+        if (claims.has(id)) {
+          slot = { state: "failed", error }
+        }
+      }
     }
+    if (slot === undefined) projects.delete(id)
+    else projects.set(id, slot)
     for (const listener of listeners) listener(id, slot)
     DebugLog.record({ type: "runtime.account_project.lifecycle", payload: { ...named(id), state: slot?.state ?? "closed" } })
     return releaseFailure
@@ -176,11 +197,23 @@ export function createAccountService<Runtime extends AccountProjectRuntime>(opti
     if (slot.reached) onStartupStep(slot.reached)
     return slot.opening.finally(() => { slot.stepListeners.delete(onStartupStep) })
   }
+  const checkAdmission = (id: ProjectId, requester?: ProjectOpenRequester, refresh = false): void => {
+    if (releases.readDecision(id, refresh) !== "released" || requester === "explicit open") return
+    const refusal = { kind: "project-released" } as const
+    throw new ServeStartupFailure(startRefusalText(refusal), refusal)
+  }
   const openProject = (id: ProjectId, requester?: ProjectOpenRequester, onStartupStep?: (reached: StartupReached) => void): Promise<Runtime> => {
     if (admission === "closed") return Promise.reject(new Error("Account service is closing"))
     if (admission === "starting") return admissionDecided.promise.then(() => openProject(id, requester, onStartupStep))
     if (powerReserved(options.powerReservation)) return Promise.reject(new Error("This machine is stopping. Try again after it starts."))
+    const commit = releases.committing(id)
+    if (commit) return commit.then(() => openProject(id, requester, onStartupStep))
     const current = projects.get(id)
+    // An executor ready before its transports asks to continue immediately.
+    // It can join a pending explicit open, but never claim a released project.
+    if (current?.state !== "open" && !(current?.state === "opening" && requester === "saved work")) {
+      try { checkAdmission(id, requester) } catch (error) { return Promise.reject(error) }
+    }
     const openedAt = roots.get(id)
     // The claim is in the project's data folder, which moved with the folder, so this service would find its own claim there.
     if ((current?.state === "opening" || current?.state === "open") && openedAt !== undefined && !options.isAt(id, openedAt)) {
@@ -194,7 +227,7 @@ export function createAccountService<Runtime extends AccountProjectRuntime>(opti
       if (current.reached) onStartupStep?.(current.reached)
       return current.closing.then(() => openProject(id, requester, onStartupStep))
     }
-    if (current?.state === "failed" && current.runtime) return closeProject(id, "reopen after a failed close").then(() => openProject(id, requester, onStartupStep))
+    if (current?.state === "failed" && (current.runtime || claims.has(id))) return closeProject(id, "reopen after a failed close").then(() => openProject(id, requester, onStartupStep))
 
     const started = performance.now()
     const openingCompletion = Promise.withResolvers<Runtime>()
@@ -211,6 +244,8 @@ export function createAccountService<Runtime extends AccountProjectRuntime>(opti
         DebugLog.record({ type: "account.project.open.accepted", payload: named(id) })
         const { claim, directories } = await options.claimProject?.(id) ?? { claim: UNCLAIMED, directories: selected }
         claims.set(id, claim)
+        // A predecessor can commit a release while this claim waits for it.
+        checkAdmission(id, requester, true)
         let opened = false
         // Rollback closes the state Worker too. That close must not replace
         // what the earlier service left, because this open did not complete.
@@ -221,9 +256,13 @@ export function createAccountService<Runtime extends AccountProjectRuntime>(opti
         }, openingClaim, (owned) => { slot.runtime = owned })
         slot.runtime = runtime
         options.recordTrustedAttach(id)
-        opened = true
         const latest = projects.get(id)
-        if (latest?.state === "opening" && latest.opening === opening) {
+        if (latest === slot) {
+          const committed = releases.opened(id, requester === "explicit open")
+          if (committed) await committed
+        }
+        opened = true
+        if (projects.get(id) === slot) {
           transition(id, { state: "open", runtime })
           DebugLog.record({ type: "account.project.open.ready", payload: named(id) })
         }
@@ -292,7 +331,7 @@ export function createAccountService<Runtime extends AccountProjectRuntime>(opti
     } else if (current?.state === "open" || current?.runtime) {
       retainedRuntime = current.runtime
       source = Promise.resolve(current.runtime)
-    } else if (after) {
+    } else if (after || claims.has(id)) {
       source = Promise.resolve(undefined)
     } else {
       return Promise.resolve()
@@ -334,8 +373,11 @@ export function createAccountService<Runtime extends AccountProjectRuntime>(opti
     return closing
   }
 
+  const releases = createProjectReleases(options, (id) => projects.get(id), (id) => closeProject(id, "lane release"))
   const service: AccountService<Runtime> = {
     open: openProject,
+    released: releases.released,
+    release: releases.release,
     close: closeProject,
     closeFor: closeProjectFor,
     state(id) { return projects.get(id)?.state },
@@ -353,7 +395,7 @@ export function createAccountService<Runtime extends AccountProjectRuntime>(opti
         const openings = [...projects.values()].flatMap((slot) => slot.state === "opening" ? [slot.opening.catch(() => undefined)] : [])
         const result = await runAccountShutdownBarrier({
           closeAdmission,
-          joinOpenings: () => Promise.all(openings).then(() => {}),
+          joinOpenings: async () => { await Promise.all([...openings, releases.settled()]) },
           flushWriters: options.flushWriters ?? (() => Promise.resolve()),
           projectBarriers: [...projects.keys()].map((id) => () => closeProject(id, "account service stopping")),
           closeSharedResources: options.closeSharedResources ?? (() => Promise.resolve()),
@@ -366,4 +408,166 @@ export function createAccountService<Runtime extends AccountProjectRuntime>(opti
   }
   hub = options.startHub?.(service)
   return service
+}
+
+type ReleaseStatus = "waiting" | "released" | "open" | "closed"
+type ReleaseAction = "request" | "cancel" | "status"
+
+interface ReleaseOptions<Runtime> {
+  /** The lane's durable record. An account without a registry lives only in memory. */
+  readonly releases?: ProjectReleaseStore
+  /** Holds admission closed if the executor is idle. The caller lifts the
+   *  hold only if it cannot commit the release. */
+  readonly reserveIdle?: (runtime: Runtime) => Promise<(() => void) | undefined>
+  readonly releasePollMs?: number
+  /** A predecessor may still hold a released project while this service starts. */
+  readonly laneHeld?: (id: ProjectId, includeRecovery: boolean) => boolean
+}
+
+/** The account serializes a project's release decisions separately from its
+ *  slot. The release survives the slot and clears only at a successful open. */
+function createProjectReleases<Runtime>(options: ReleaseOptions<Runtime>, project: (id: ProjectId) => ProjectSlot<Runtime> | undefined, close: (id: ProjectId) => Promise<void>) {
+  const local = new Map<ProjectId, "waiting" | "released">()
+  const store: ProjectReleaseStore = options.releases ?? {
+    read: (id) => local.get(id),
+    async write(id, state) {
+      if (state) local.set(id, state)
+      else local.delete(id)
+    },
+  }
+  function readDecision(id: ProjectId, refresh = false) {
+    const state = store.read(id, refresh)
+    if (state === "unreadable") throw new Error("This version cannot read the project's release record. Update Flywheel and try again.")
+    return state
+  }
+
+  const decisions = createKeyedLanes()
+  const pending = new Set<Promise<ReleaseStatus>>()
+  const commits = new Map<ProjectId, Promise<void>>()
+  const timers = new Map<ProjectId, ReturnType<typeof setTimeout>>()
+  const cancelling = new Set<ProjectId>()
+  const failures = new Map<ProjectId, unknown>()
+  let stopping = false
+
+  function disarm(id: ProjectId): void {
+    clearTimeout(timers.get(id))
+    timers.delete(id)
+  }
+
+  function arm(id: ProjectId): void {
+    if (stopping || timers.has(id)) return
+    // Executor change reports cover calls during replacement, not turns.
+    // Only a waiting release needs a periodic fresh idle report.
+    const timer = setTimeout(() => {
+      timers.delete(id)
+      void decide(id, "check").catch((error: unknown) => {
+        if (stopping) return
+        failures.set(id, error)
+        log.error("waiting project release failed", { projectId: id })
+      })
+    }, options.releasePollMs ?? 1_000)
+    timer.unref?.()
+    timers.set(id, timer)
+  }
+
+  function owns(slot: ProjectSlot<Runtime> | undefined): boolean {
+    return slot !== undefined && (slot.state !== "failed" || slot.runtime !== undefined || slot.error instanceof ServingHolderReleaseError)
+  }
+
+  function confirm(id: ProjectId): ReleaseStatus {
+    if (owns(project(id)) || options.laneHeld?.(id, false)) {
+      throw new Error("This lane still holds the project. Check its status again.")
+    }
+    return "released"
+  }
+
+  async function commit(id: ProjectId, resume: () => void): Promise<void> {
+    try {
+      await store.write(id, "released")
+    } catch (error) {
+      resume()
+      throw error
+    } finally {
+      commits.delete(id)
+    }
+    disarm(id)
+    log.info("project released from lane admission", { projectId: id })
+    await close(id)
+  }
+
+  function decide(id: ProjectId, action: ReleaseAction | "check"): Promise<ReleaseStatus> {
+    // Cancellation may arrive while the executor is answering an idle
+    // check. It still wins until the durable release starts.
+    if (action === "cancel") cancelling.add(id)
+    const decision = decisions.run(id, async (): Promise<ReleaseStatus> => {
+      if (action === "cancel") cancelling.delete(id)
+      if (stopping) throw new Error("Account service is closing")
+      const state = readDecision(id, action !== "check")
+      const slot = project(id)
+      const normal = owns(slot) ? "open" : "closed"
+      if (state === "released") {
+        if (slot?.state === "failed" && owns(slot)) {
+          if (action !== "request") throw slot.error
+          await close(id)
+        }
+        if (slot?.state === "closing") await slot.closing
+        return confirm(id)
+      }
+      if (action === "cancel" && state === "waiting") {
+        await store.write(id, undefined)
+        disarm(id)
+        failures.delete(id)
+        log.info("project release cancelled", { projectId: id })
+        return normal
+      }
+      if (action === "status" && failures.has(id)) throw failures.get(id)
+      if (action !== "request" && !(action === "check" && state === "waiting")) return state ?? normal
+      failures.delete(id)
+      const resume = slot?.state === "open" && options.reserveIdle ? await options.reserveIdle(slot.runtime) : () => {}
+      if (stopping) {
+        resume?.()
+        throw new Error("Account service is closing")
+      }
+      // The holder can be gone before the successor discovers the work it left.
+      const predecessor = normal === "closed" && options.laneHeld?.(id, true)
+      if (predecessor || !resume || cancelling.has(id) || slot?.state === "opening" || project(id) !== slot) {
+        resume?.()
+        if (state !== "waiting") {
+          await store.write(id, "waiting")
+          log.info("project release waits for work", { projectId: id })
+        }
+        arm(id)
+        return "waiting"
+      }
+      // A redial already waiting on an ordinary close must join this
+      // decision even if that close finishes before the write does.
+      const committed = Promise.resolve().then(() => commit(id, resume))
+      commits.set(id, committed)
+      await committed
+      return confirm(id)
+    })
+    pending.add(decision)
+    return decision.finally(() => { pending.delete(decision) })
+  }
+
+  return {
+    release: (id: ProjectId, action: ReleaseAction) => decide(id, action),
+    committing: (id: ProjectId) => commits.get(id),
+    released: (id: ProjectId, refresh = false) => releaseBlocksWake(store.read(id, refresh)),
+    readDecision,
+    settled: () => Promise.allSettled(pending),
+    opened(id: ProjectId, explicit: boolean): Promise<void> | undefined {
+      const state = readDecision(id)
+      if (state === "waiting") arm(id)
+      if (state === "released" && explicit) {
+        failures.delete(id)
+        return store.write(id, undefined)
+      }
+      return undefined
+    },
+    stop() {
+      stopping = true
+      for (const id of timers.keys()) disarm(id)
+    },
+  }
 }

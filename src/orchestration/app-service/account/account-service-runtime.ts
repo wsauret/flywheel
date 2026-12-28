@@ -24,7 +24,8 @@ import { layerMsgPack } from "../../../protocol/rpc/rpc-msgpack.js"
 
 import type { RuntimeServiceState } from "../../../protocol/runtime/app-service-types.js"
 import { RuntimeProtocolRpc } from "../../../protocol/rpc/runtime-protocol-schemas.js"
-import type { AccountProjectRegistry, CapacityWakeStore, ReleasedHandoffStore } from "./account-project-registry.js"
+import { laneHoldsProject } from "../runtime/project-serving-lane.js"
+import type { AccountProjectRegistry, AccountReleaseStore, CapacityWakeStore, ReleasedHandoffStore } from "./account-project-registry.js"
 import { createAccountProjectClone } from "./project-management/account-project-clone.js"
 import { createAccountService } from "./account-service.js"
 import { claimSettledProject } from "../place/settle-project-place.js"
@@ -66,17 +67,12 @@ const PROJECT_IDLE_GRACE_MS = 30_000
 
 interface ProjectRuntimeHolder { current?: ProjectRuntime }
 
-interface ProjectComposition extends Pick<ProjectRuntime, "held" | "attended" | "watchAttended"> {
+interface ProjectComposition extends Pick<ProjectRuntime, "held" | "attended" | "watchAttended" | "holdClient" | "onEnd" | "dispose"> {
   readonly composition: ProjectControlRuntime
   readonly continues: boolean
   readonly browserState: ProjectBrowserState | undefined
   readonly openBrowser: () => Promise<string>
-  /** `end` ends the holding connection when the project closes, as
-   *  `ProjectRuntime.holdClient` states. */
-  readonly holdClient: (end?: () => void) => () => void
-  readonly onEnd: ProjectRuntime["onEnd"]
   readonly restorePhoneHold?: () => void
-  readonly dispose: () => Promise<void>
 }
 
 export interface AccountServiceRuntime {
@@ -128,7 +124,7 @@ export interface AccountServiceRuntimeOptions extends AccountDirectories {
    *  loaded; the first project open takes it. The serve command owns it and
    *  disposes a Worker that no open took. */
   readonly stateStandby?: ProjectControlRuntimeOptions["stateStandby"]
-  readonly registry: AccountProjectRegistry & ReleasedHandoffStore & CapacityWakeStore
+  readonly registry: AccountProjectRegistry & ReleasedHandoffStore & CapacityWakeStore & AccountReleaseStore
   readonly version: string
   /** How long a project stays open after its last client leaves. A shorter
    *  override also bounds the grace of the session holds of a client that
@@ -281,7 +277,11 @@ export async function createAccountServiceRuntime(options: AccountServiceRuntime
   let webAddresses!: AccountWebAddresses
   const known = createProjectStates({ service: () => projects, registry: options.registry, forgotten: (id) => { webAddresses.release(id) } })
   const storageReclaims = createStorageReclaims({ projects: () => projects, maintenance })
+  const releases = options.registry.projectReleases(options.lane)
   const projects = createAccountService<ProjectComposition>({
+    releases,
+    reserveIdle: (project) => project.composition.reserveIdle(),
+    laneHeld: (id, includeRecovery) => laneHoldsProject(options.registry.folders(id).stateDir, options.lane, includeRecovery),
     selectDirectories: options.registry.directories,
     isAt: options.registry.isAt,
     claimProject: (id) => claimSettledProject(options, () => options.registry.present(id), options.lane, { run, buildProven: async () => await buildProof?.proven() ?? false, settle: maintenance.settlePlace, finishLeft: maintenance.finishLeft }),
@@ -324,11 +324,15 @@ export async function createAccountServiceRuntime(options: AccountServiceRuntime
         // A surface that holds the project redials its own address, so the
         // next service serves the project again also with no work to continue.
         onSavedWork({ cut, commands }) {
-          claim.leave(cut || commands || runtimeHolder.current?.held() ? (awakeForPhone(id) ? { awakeForPhone: true } : {}) : undefined)
+          const release = releases.read(id)
+          // The next service resumes a pending check with the work. A
+          // committed release leaves no wake just for attached clients.
+          const held = release === "waiting" || (release === undefined && runtimeHolder.current?.held())
+          claim.leave(cut || commands || held ? (release !== "released" && awakeForPhone(id) ? { awakeForPhone: true } : {}) : undefined)
           // An idle close can meet a turn that starts in the same moment, such
           // as one that a finished command wakes, and cut it. The wake opens
           // the project again once it has closed; a stopping service wakes none.
-          if (cut) wakes.wake(id)
+          if (cut && release !== "released") wakes.wake(id)
         },
         replacement: {
           state: () => replacement.state,
@@ -338,7 +342,7 @@ export async function createAccountServiceRuntime(options: AccountServiceRuntime
         // stop then, such as the rollback of a failed open, knows nothing of
         // the client that asked for the project, so it keeps every empty
         // chat (ARCH-RUNTIME-024).
-        clientsHold: () => runtimeHolder.current?.held() ?? true,
+        clientsHold: () => releases.read(id) !== undefined || (runtimeHolder.current?.held() ?? true),
         sessionHolds: { holdProject: () => runtimeHolder.current?.holdIfOpen(), projectIdleGraceMs: options.projectIdleGraceMs },
         webClient: assets.settle,
         updates,
@@ -371,7 +375,12 @@ export async function createAccountServiceRuntime(options: AccountServiceRuntime
         projectRoot,
         idleGraceMs: options.projectIdleGraceMs ?? PROJECT_IDLE_GRACE_MS,
         blockers: () => composition.blockers(),
-        onIdle: () => projects.close(id, "idle"),
+        async onIdle() {
+          // A pending release needs fresh proof of idle. Do not let the
+          // ordinary reaper close on an earlier report while it waits.
+          if (releases.read(id) === "waiting") projectRuntime.liveWorkChanged()
+          else await projects.close(id, "idle")
+        },
         async closeEndpoint() {
           browserClosing = true
           await restoringPhoneHold
@@ -418,9 +427,11 @@ export async function createAccountServiceRuntime(options: AccountServiceRuntime
           // the endpoint takes it over now.
           webAddresses.release(id)
           const endpoint = ManagedRuntime.make(projectProtocol(composition).pipe(Layer.provide(webSocketServerLayer({
+            lane: options.lane,
+            released: () => projects.released(id),
             token: webToken,
             port: address.port,
-            staticResponse: (request) => serveControlUiStatic(request, assets.prepare()),
+            staticResponse: (request) => serveControlUiStatic(request, assets.prepare(), options.lane),
             onListening: (listening) => { webPort = listening.port },
             onConnectionCountChanged: holdWebClients,
           }))))
@@ -453,20 +464,15 @@ export async function createAccountServiceRuntime(options: AccountServiceRuntime
         return browserStart
       }
       const project: ProjectComposition = {
+        ...projectRuntime,
         composition, continues: claim.continues,
         get browserState() { return browserState },
         openBrowser,
-        holdClient: (end) => projectRuntime.holdClient(end),
-        onEnd: (end) => projectRuntime.onEnd(end),
-        held: () => projectRuntime.held(),
-        attended: () => projectRuntime.attended(),
-        watchAttended: (listener) => projectRuntime.watchAttended(listener),
         ...(claim.awakeForPhone ? { restorePhoneHold: () => {
           restoringPhoneHold = accountModulesStarted.promise
             .then(async () => { await Promise.all(accountModules.services().map((service) => service.phoneKeepAwake?.hold(id))) })
             .catch((error: unknown) => { log.warn("the phone hold could not be restored", { projectId: id, error: errorMessage(error) }) })
         } } : {}),
-        dispose: () => projectRuntime.dispose(),
       }
       own(project)
       endStage = timeline.begin("transports")
@@ -605,7 +611,7 @@ export async function createAccountServiceRuntime(options: AccountServiceRuntime
       forgetProject: known.forget,
       openProject: async (folder, intent, connection, onStartupStep) => {
         const { id, project } = intent === "look" ? alreadyOpen(folder) : await openProjectOfClient(options.userDataRoot, options.registry, folder, (named) =>
-          projects.open(named, intent === "browser" ? "browser" : "client attach", onStartupStep))
+          projects.open(named, folder.explicitOpen === true ? "explicit open" : intent === "browser" ? "browser" : "client attach", onStartupStep))
         // The socket's handlers serve this composition alone, so the socket
         // ends when the project closes, as for Reclaim storage while a client
         // holds it. Its client then attaches again and meets the next open.
@@ -705,7 +711,7 @@ export async function createAccountServiceRuntime(options: AccountServiceRuntime
         lane: options.lane, registry: options.registry, signal: withdrawn.signal,
         found: (id) => {
           // Join an opening slot so a failed open still gets the wake's retry.
-          if (projects.state(id) !== "open") wakes.wake(id)
+          if (projects.state(id) !== "open" && !projects.released(id)) wakes.wake(id)
         },
       }),
       reportService: (state) => { faultReporting.update(state) },

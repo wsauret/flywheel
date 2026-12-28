@@ -30,7 +30,7 @@ function isHeadlessResult(result: MutationResult): result is Exclude<MutationRes
 /** Composes one ordinary command from what the lightweight entry settled:
  *  the run's directories, its live build registration, and for the terminal
  *  run mode the account service that is already starting. */
-export async function runCliCommand({ action, directories, subcommand, allowPersistentProcesses, output, withdrawLiveBuild, project, attach, attached, handoff, launchState, timeline, remote }: CliStartup): Promise<void> {
+export async function runCliCommand({ action, directories, subcommand, allowPersistentProcesses, output, withdrawLiveBuild, project, attach, attached, handoff, launchState, restoring, timeline, remote }: CliStartup): Promise<void> {
   let launcher: CliLauncher | undefined
   let persistentProcessManager: PersistentProcessManager | undefined
   let commandResult: MutationResult = undefined
@@ -45,7 +45,7 @@ export async function runCliCommand({ action, directories, subcommand, allowPers
     handoff?.release(() => created.dispose())
     handoff?.release(() => Log.closeGlobal())
     persistentProcessManager = createPersistentProcessManager()
-    const terminal: TerminalLaunch | undefined = remote !== undefined ? { kind: "relay", remote } : project !== undefined && attach !== undefined && attached !== undefined ? { kind: "local", project, attach, attached } : undefined
+    const terminal: TerminalLaunch | undefined = remote !== undefined ? { kind: "relay", remote } : project !== undefined && attach !== undefined && attached !== undefined ? { kind: "local", project, attach, attached, restore: restoring === true } : undefined
     commandResult = await runCommand(action.args, subcommand, directories, launcher, persistentProcessManager, allowPersistentProcesses, output, terminal, handoff, launchState, timeline)
   } catch (err) {
     failure = err

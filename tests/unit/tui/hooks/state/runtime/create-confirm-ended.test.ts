@@ -12,10 +12,15 @@ describe("the act that ends another system's hold", () => {
   it("is offered for that refusal alone, and not while the other one is known to run", () => {
     createRoot((dispose) => {
       const [health, setHealth] = createSignal<RuntimeHealth>({ kind: "healthy" })
-      const action = createConfirmEnded({ attach: local(async () => {}), health, showToast: () => {} })
+      const reopen = mock(() => {})
+      const action = createConfirmEnded({ attach: { ...local(async () => {}), reopen }, health, showToast: () => {} })
       expect(action()).toBeUndefined()
       setHealth({ kind: "faulted", since: 1, refusal: { kind: "state-from-older-release", stateEpoch: 1 } })
       expect(action()).toBeUndefined()
+      setHealth({ kind: "faulted", since: 1, refusal: { kind: "project-released" } })
+      expect(action()?.label).toBe("Open")
+      action()?.run()
+      expect(reopen).toHaveBeenCalledTimes(1)
       setHealth(REFUSED)
       expect(action()).toMatchObject({ label: "It has ended. Open the project", risk: "If it still runs, both can destroy the sessions of this project." })
       setHealth({ kind: "faulted", since: 1, refusal: { kind: "open-on-another-system", since: 7, running: true } })

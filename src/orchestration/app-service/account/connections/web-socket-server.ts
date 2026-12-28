@@ -3,8 +3,10 @@ import { Effect, Fiber, FiberSet, Layer, Scope } from "effect"
 import { NetAddress } from "effect/net"
 import { Socket, SocketServer } from "effect/socket"
 
+import type { ServeLane } from "../../../../infra/platform/cli-subprocess.js"
+import { PROJECT_RELEASED_CLOSE_CODE } from "../../../../protocol/runtime/serve-handshake.js"
 import { Log } from "../../../../infra/diagnostics/log.js"
-import { isServedHost, isServedOrigin } from "../web-serving/origin-check.js"
+import { isServedHost, isServedOrigin, socketLane } from "../web-serving/origin-check.js"
 import { authorizeToken, bearerToken } from "../web-serving/token-auth.js"
 
 /** The loopback browser placement of the runtime protocol server: a
@@ -15,14 +17,13 @@ import { authorizeToken, bearerToken } from "../web-serving/token-auth.js"
  *  `relay-socket-server.ts` from relay channels. This binds one HTTP listener
  *  on `127.0.0.1`, at the project's own port when that port is free, and
  *  answers only requests that name that address as their host: every path but
- *  `/socket` serves the web client's static files, and `/socket`
+ *  the socket endpoint serves the web client's static files, and the endpoint
  *  becomes a protocol connection only when the page's Origin is this
  *  listener's own and it presents the runtime's token as the WebSocket
  *  subprotocol. From the RPC protocol's side the three servings are the same
  *  thing: one accepted socket is one client with one handler fiber. */
 
 const HOSTNAME = "127.0.0.1"
-const SOCKET_PATH = "/socket"
 
 const log = Log.create({ service: "web-socket-server" })
 
@@ -38,6 +39,8 @@ const DROPPED_FRAME_CLOSE_CODE = 1013
 const DROPPED_FRAME_CLOSE_REASON = "frame dropped under backpressure"
 
 export interface WebSocketServerOptions {
+  readonly lane?: ServeLane
+  readonly released?: () => boolean
   readonly token: string
   /** The port to bind when it is free. Another program holding it is not a
    *  failure: the listener binds an ephemeral port instead and reports the
@@ -195,8 +198,10 @@ export function webSocketServerLayer(options: WebSocketServerOptions): Layer.Lay
         fetch(request, activeServer) {
           const served = `http://${HOSTNAME}:${activeServer.port}`
           if (!isServedHost(request.headers, served)) return forbidden()
-          if (new URL(request.url).pathname !== SOCKET_PATH) return options.staticResponse(request)
+          const lane = socketLane(new URL(request.url))
+          if (lane === undefined) return options.staticResponse(request)
           if (!admits(request, served, options.token)) return forbidden()
+          if (lane !== null && lane !== options.lane) return new Response("Project released", { status: 409 })
           if (!accept) return new Response("Service Unavailable", { status: 503 })
           if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") return admitted()
           const upgraded = activeServer.upgrade(request, { headers: { [TOKEN_PROTOCOL_HEADER]: options.token } })
@@ -232,7 +237,12 @@ export function webSocketServerLayer(options: WebSocketServerOptions): Layer.Lay
             connections.set(socket, { transport, handler: handlerFiber })
             publishCount()
           }
-          yield* Scope.addFinalizer(scope, Effect.sync(() => { accept = undefined }))
+          yield* Scope.addFinalizer(scope, Effect.sync(() => {
+            accept = undefined
+            if (options.released?.()) {
+              for (const socket of connections.keys()) socket.close(PROJECT_RELEASED_CLOSE_CODE)
+            }
+          }))
           // The server runs until its scope closes; the RPC protocol forks
           // this and owns that scope.
           return yield* Effect.never

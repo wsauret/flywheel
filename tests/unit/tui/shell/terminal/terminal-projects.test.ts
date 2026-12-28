@@ -30,7 +30,9 @@ function terminal(options: { readonly handed?: LaunchState; readonly remote?: bo
   const connected: string[] = []
   const released: string[] = []
   const answers = new Map<string, () => void>()
-  function connect(id: string): ProjectConnection {
+  const restores: string[] = []
+  function connect(id: string, restore = false): ProjectConnection {
+    if (restore) restores.push(id)
     connected.push(id)
     const held = <Result>(kind: string, result: Result) => () => new Promise<Result>((resolve) => { answers.set(`${id} ${kind}`, () => { resolve(result) }) })
     const appService: AttachedRuntimeClient = {
@@ -53,7 +55,7 @@ function terminal(options: { readonly handed?: LaunchState; readonly remote?: bo
     disposers.push(dispose)
     return createTerminalProjects({ first: connect(ALPHA), connect: options.remote ? undefined : connect, handed: options.handed })
   })
-  return { ...projects, connected, released, answer: (root: string, kind: string) => { answers.get(`${root} ${kind}`)?.() } }
+  return { ...projects, connected, restores, released, answer: (root: string, kind: string) => { answers.get(`${root} ${kind}`)?.() } }
 }
 
 /** A mounted view that names the chats in `titles`, or shows `rows`, and what it changes later. */
@@ -238,6 +240,7 @@ describe("a terminal that takes the place of another", () => {
 
     t.connectHanded()
     expect(t.connected).toEqual([ALPHA, BETA, GAMMA])
+    expect(t.restores).toEqual([BETA, GAMMA])
     expect(t.front()?.id).toBe(ALPHA)
     // Only the project in front gets the modal that was open.
     expect(t.projects().map((project) => project.handed().modal)).toEqual([{ kind: "theme" }, undefined, undefined])

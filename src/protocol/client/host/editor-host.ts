@@ -1,3 +1,4 @@
+import type { ServeStartRefusal } from "../../runtime/serve-handshake.js"
 import type { ClientCommand, ClientSummary } from "./host-contract.js"
 
 /** The messages between the editor's extension host and the client's webview.
@@ -65,7 +66,7 @@ export type HostMessage =
   | { readonly type: "socket.opening"; readonly id: number }
   | { readonly type: "socket.opened"; readonly id: number }
   | { readonly type: "socket.data"; readonly id: number; readonly bytes: Uint8Array }
-  | { readonly type: "socket.closed"; readonly id: number; readonly error?: string }
+  | { readonly type: "socket.closed"; readonly id: number; readonly error?: string; readonly refusal?: ServeStartRefusal }
   | { readonly type: "capability.result"; readonly requestId: number; readonly ok: true }
   | { readonly type: "capability.result"; readonly requestId: number; readonly ok: false; readonly error: string }
   | { readonly type: "command"; readonly command: ClientCommand }

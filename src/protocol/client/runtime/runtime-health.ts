@@ -22,13 +22,15 @@ export function refusalStands(health: RuntimeHealth): boolean {
   return openedElsewhere(health) !== undefined || projectLeft(health)
 }
 
-/** Whether the project that this client has open is not in its folder any
- *  more, because the folder has another place, another project has its path, or
- *  the project ended. No later attach can change that, so the client asks again
- *  only when the person does. */
+/** Whether this lane needs the person's permission to reopen the project. */
+export function projectReleased(health: RuntimeHealth | undefined): boolean {
+  return health?.kind === "faulted" && health.refusal?.kind === "project-released"
+}
+
+/** A project that left this path or lane waits for the person to open it again. */
 export function projectLeft(health: RuntimeHealth): boolean {
   const refusal = health.kind === "faulted" ? health.refusal?.kind : undefined
-  return refusal === "project-moved" || refusal === "project-replaced" || refusal === "project-ended"
+  return refusal === "project-released" || refusal === "project-moved" || refusal === "project-replaced" || refusal === "project-ended"
 }
 
 /** The refusal of a project that a Flywheel on another system may have open

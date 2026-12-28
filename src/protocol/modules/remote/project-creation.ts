@@ -2,7 +2,7 @@ import { Deferred, Effect, Schema, Stream } from "effect"
 import { Socket } from "effect/socket"
 
 import { attachDeviceChannel, type DeviceIdentity } from "./relay-channel.js"
-import { decodeJsonFrame, fromBase64Url, type Placement } from "./relay-protocol.js"
+import { decodeJsonFrame, fromBase64Url, RELAY_PROJECT_START_TIMEOUT_MS, type Placement } from "./relay-protocol.js"
 import { sealedSocket } from "./sealed-socket.js"
 
 /** Creating a project on a paired machine from a repository (PI-REMOTE-021).
@@ -14,8 +14,8 @@ import { sealedSocket } from "./sealed-socket.js"
  *  repository, and the machine answers when it has cloned it, then when it has
  *  opened it, or why it could not. The relay sees one more placement and
  *  ciphertext, so the relay contract does not change. The same channel also
- *  answers which project an earlier placement id names
- *  (`resolveLegacyPlacement`).
+ *  resolves legacy placement ids and carries project release, status,
+ *  cancellation and explicit open requests (PI-REMOTE-054).
  *
  *  The device never names a path on the machine. It names a repository
  *  (`repository-reference.ts`), and the machine derives the folder from the
@@ -41,8 +41,14 @@ const ProjectCreateRequestSchema = Schema.Struct({ type: Schema.Literal("project
  *  Devices still send this request. When `convertSelection` stops sending
  *  it, mark this schema and the machine handler with the last sender release. */
 const PlacementResolveRequestSchema = Schema.Struct({ type: Schema.Literal("placement.resolve"), placementId: Schema.NonEmptyString })
+const ProjectControlSchema = Schema.Struct({
+  type: Schema.Literal("project.control"),
+  placementId: Schema.NonEmptyString,
+  action: Schema.Literals(["request", "cancel", "status", "open"]),
+})
+export type ProjectAction = typeof ProjectControlSchema.Type["action"]
 /** The device's one request on the machine placement's channel. */
-const MachineRequestSchema = Schema.Union([ProjectCreateRequestSchema, PlacementResolveRequestSchema])
+const MachineRequestSchema = Schema.Union([ProjectCreateRequestSchema, PlacementResolveRequestSchema, ProjectControlSchema])
 export type MachineRequest = typeof MachineRequestSchema.Type
 
 /** The machine's answers, in order: `project.opening` once the clone is
@@ -56,10 +62,15 @@ const ProjectCreationAnswerSchema = Schema.Union([ProjectOpeningSchema, ProjectC
 /** The machine's answer to `placement.resolve`: the project's current
  *  placement id, or none when no recorded project has the earlier one. */
 const PlacementResolvedSchema = Schema.Struct({ type: Schema.Literal("placement.resolved"), placementId: Schema.optionalKey(Schema.NonEmptyString) })
-export type MachineAnswer = typeof ProjectCreationAnswerSchema.Type | typeof PlacementResolvedSchema.Type
+const ProjectStateSchema = Schema.Struct({ type: Schema.Literal("project.state"), state: Schema.Literals(["waiting", "released", "open", "closed"]) })
+const ProjectControlFailedSchema = Schema.Struct({ ...ProjectFailedSchema.fields, reason: Schema.optionalKey(Schema.Literal("held")) })
+const ProjectControlAnswerSchema = Schema.Union([ProjectStateSchema, ProjectControlFailedSchema])
+export type ProjectState = typeof ProjectStateSchema.Type["state"]
+export type MachineAnswer = typeof ProjectControlAnswerSchema.Type | typeof ProjectCreationAnswerSchema.Type | typeof PlacementResolvedSchema.Type
 
 const decodeOptions = { onExcessProperty: "error" } as const
 export const decodeMachineRequest = Schema.decodeUnknownSync(MachineRequestSchema, decodeOptions)
+const decodeProjectState = Schema.decodeUnknownSync(ProjectControlAnswerSchema, decodeOptions)
 const decodeProjectCreationAnswer = Schema.decodeUnknownSync(ProjectCreationAnswerSchema, decodeOptions)
 const decodePlacementResolved = Schema.decodeUnknownSync(PlacementResolvedSchema, decodeOptions)
 
@@ -115,13 +126,33 @@ export async function resolveLegacyPlacement(address: MachineChannelAddress, pla
   })
 }
 
+/** A sealed refusal from the machine, distinct from a lost reply. */
+export class ProjectControlFailure extends Error {
+  readonly reason: typeof ProjectControlFailedSchema.Type["reason"]
+
+  constructor(message?: string, options?: ErrorOptions & Pick<typeof ProjectControlFailedSchema.Type, "reason">) {
+    super(message, options)
+    this.reason = options?.reason
+  }
+}
+
+/** Controls one offered project without attaching to it. Only an explicit
+ *  open may undo a release. A channel failure leaves the outcome unknown:
+ *  query status rather than replaying the action. */
+export async function controlProject(address: MachineChannelAddress, placementId: string, action: ProjectAction): Promise<ProjectState> {
+  return machineExchange<ProjectState>(address, { type: "project.control", placementId, action }, "The machine stopped answering. Check the project status.", (text, settle) => {
+    const answer = decodeJsonFrame(decodeProjectState, text)
+    settle(answer.type === "project.failed" ? Effect.fail(new ProjectControlFailure(answer.message, answer)) : Effect.succeed(answer.state))
+  })
+}
+
 /** One request on the machine placement's sealed channel. `read` takes each
  *  answer's text and settles the outcome; an answer it cannot decode fails
  *  the exchange, and a channel that ends first fails it with `ended`. */
 async function machineExchange<A>(address: MachineChannelAddress, ask: MachineRequest, ended: string, read: (text: string, settle: (outcome: Effect.Effect<A, Error>) => void) => void): Promise<A> {
   const channel = await attachDeviceChannel(address.relay, address.runtimeId, machinePlacementId(address.runtimeId), address.device)
   try {
-    return await Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+    const exchange = Effect.scoped(Effect.gen(function*() {
       const inner = yield* Socket.fromTransformStream(Effect.succeed(channel.streams))
       const sealed = sealedSocket(inner, { role: "device", publicKey: address.device.publicKey, sign: address.device.sign }, { kind: "paired", publicKey: fromBase64Url(address.runtimePublicKey) })
       const outcome = yield* Deferred.make<A, Error>()
@@ -137,7 +168,10 @@ async function machineExchange<A>(address: MachineChannelAddress, ask: MachineRe
       yield* sealed.established
       yield* write(new TextEncoder().encode(JSON.stringify(ask)))
       return yield* Deferred.await(outcome)
-    })).pipe(Effect.mapError((cause) => cause instanceof Error ? cause : new Error(String(cause)))))
+    })).pipe(Effect.mapError((cause) => cause instanceof Error ? cause : new Error(String(cause))))
+    return await Effect.runPromise(ask.type === "project.control"
+      ? exchange.pipe(Effect.timeoutOrElse({ duration: RELAY_PROJECT_START_TIMEOUT_MS, orElse: () => Effect.fail(new Error(ended)) }))
+      : exchange)
   } finally {
     channel.ws.close(1000)
   }

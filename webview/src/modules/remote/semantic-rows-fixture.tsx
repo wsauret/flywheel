@@ -17,6 +17,11 @@ export function mountSemanticRows(kind: "remote" | "machines", initial: Semantic
       deviceId: "phone",
       snapshot,
       onChange(listener) { listeners.add(listener); return () => { listeners.delete(listener) } },
+      projects: {
+        refreshRelease: async (target) => { mounted.calls().push([target, "refresh"]) },
+        openProject: async (target) => { mounted.calls().push([target, "open"]) },
+        releaseProject: async (target, action) => { mounted.calls().push([target, action]) },
+      },
       select: (target) => { mounted.calls().push(target) },
       forget: async (id) => { mounted.calls().push(id) },
       setLabel: async (label) => { mounted.calls().push(label); await options.setLabel?.(label) },

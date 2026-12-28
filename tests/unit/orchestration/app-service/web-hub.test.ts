@@ -29,9 +29,9 @@ async function harness(initial: readonly AccountHubProject[], actions: Partial<P
     lane: "installed",
     key,
     listProjects: async () => state.projects,
-    openProject: async (id) => {
+    openProject: async (id, explicitOpen) => {
       opens.push(id)
-      return await actions.openProject?.(id) ?? ""
+      return await actions.openProject?.(id, explicitOpen) ?? ""
     },
     forgetProject: async (id) => {
       forgotten.push(id)
@@ -232,6 +232,21 @@ describe("opening a project", () => {
     expect(await hub.view("/projects/a")).toEqual({ body: "", link: "http://127.0.0.1:43110/#token=a" })
     expect((await hub.view("/projects/missing")).body).toContain("no longer on this list")
     expect(hub.opens).toEqual(["a"])
+  })
+
+  test("only the Open button can reopen a released project, not a refresh or a pending redirect", async () => {
+    const attempts: (boolean | undefined)[] = []
+    const hub = await harness([{ ...asleep("a"), released: true }], {
+      openProject: async (_id, explicitOpen) => { attempts.push(explicitOpen); return "" },
+    })
+    for (const path of ["/projects", "/projects/a"]) {
+      expect((await hub.view(path)).body).toContain('aria-label="Open a"')
+    }
+    expect(hub.opens).toEqual([])
+    await hub.view("/projects/a/open")
+    hub.state.projects = [asleep("a")]
+    await hub.view("/projects")
+    expect(attempts).toEqual([true, false])
   })
 
   test("the only known project opens or starts by itself, also after the service that was starting it is gone", async () => {

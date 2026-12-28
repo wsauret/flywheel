@@ -96,7 +96,7 @@ export function describeStartFailure(failure: StartFailure): string {
       return `Flywheel did not report where its background service listens (${failure.detail}).`
     case "startup_failed": {
       if (failure.refusal === undefined) return `Flywheel could not start: ${failure.error}`
-      const copy = startRefusalCopy(failure.refusal)
+      const copy = startRefusalCopy(failure.refusal, undefined, "editor")
       return `${copy.title} ${copy.remedy}`
     }
     case "exited":

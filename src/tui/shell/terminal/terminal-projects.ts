@@ -174,7 +174,7 @@ function joinedPlace(here: LaunchProjectPlace, there: LaunchProjectPlace): Launc
 export function createTerminalProjects(deps: {
   readonly first: ProjectConnection
   /** Connects another project. Absent for a terminal on another machine, which shows one project. */
-  readonly connect: ((id: string) => ProjectConnection) | undefined
+  readonly connect: ((id: string, restore?: boolean) => ProjectConnection) | undefined
   readonly handed: LaunchState | undefined
   /** The chat of the first project that the start of this terminal named. */
   readonly requested?: RequestedSession | undefined
@@ -241,11 +241,11 @@ export function createTerminalProjects(deps: {
 
   /** The project `id`, connected first when it is not. Its view mounts
    *  before this returns, unless the caller is inside a batch. */
-  function ensure(id: string): TerminalProject {
+  function ensure(id: string, restore = false): TerminalProject {
     const known = byId().get(id)
     if (known) return known
     if (deps.connect === undefined) throw new Error("A terminal on another machine shows one project.")
-    const connection = deps.connect(id)
+    const connection = deps.connect(id, restore)
     const project = open(connection)
     setProjects((list) => [...list, project])
     // The first project warms after the first frame (startTUI); a later one
@@ -330,7 +330,7 @@ export function createTerminalProjects(deps: {
    *  project. Call it once: a project that left later stays disconnected. */
   function connectHanded(): void {
     const unsent = [...places.values()].filter((place) => launchOutbox(place).length > 0)
-    for (const id of new Set([...terminal.tabs().map((tab) => tab.project), ...unsent.map((place) => place.project)])) ensure(id)
+    for (const id of new Set([...terminal.tabs().map((tab) => tab.project), ...unsent.map((place) => place.project)])) ensure(id, true)
   }
 
   /** What a successor takes for each project, also for one not connected yet. */

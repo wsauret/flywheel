@@ -1,5 +1,5 @@
 import { describe, expect, spyOn, test } from "bun:test"
-import { mkdirSync, rmdirSync, unlinkSync, writeFileSync, utimesSync } from "node:fs"
+import { mkdirSync, readdirSync, renameSync, rmdirSync, unlinkSync, writeFileSync, utimesSync } from "node:fs"
 import { join } from "node:path"
 
 import { Log } from "../../../../../src/infra/diagnostics/log.js"
@@ -240,6 +240,38 @@ describe("AccountService", () => {
     await expect(service.closeFor(projectAt("/broken"), "storage reclaim", { step: "storage-reclaim" }, async () => { ran = true })).rejects.toThrow("dispose failed")
     expect(ran).toBe(false)
     expect(service.state(projectAt("/broken"))).toBe("failed")
+  })
+
+  test("a holder removal failure retries the claim without disposing the project twice", async () => {
+    const root = directory("fw-release-holder-")
+    const id = projectAt(root)
+    let disposals = 0
+    const service = createAccountService({
+      selectDirectories: testDirectories,
+      isAt: () => true,
+      claimProject: async () => claimedAt(id, await claimProjectServing(testDirectories(root), "installed")),
+      openProject: async () => ({ async dispose() { disposals++ } }),
+      recordTrustedAttach() {},
+    })
+    service.openAdmission()
+    try {
+      await service.open(id)
+      const folder = join(root, ".flywheel")
+      const holder = readdirSync(folder).find((name) => name.startsWith("project-serving.installed.lock.shared.")) ?? expect.unreachable()
+      const file = join(folder, holder)
+      const parked = file + ".parked"
+      renameSync(file, parked)
+      mkdirSync(file)
+      await expect(service.release(id, "request")).rejects.toThrow()
+      rmdirSync(file)
+      renameSync(parked, file)
+      await expect(service.release(id, "status")).rejects.toThrow()
+      expect(await service.release(id, "request")).toBe("released")
+      expect(projectServingPids(projectStateDir(root), "installed")).toEqual([])
+      expect(disposals).toBe(1)
+    } finally {
+      await service.dispose()
+    }
   })
 
   test("a marker removal failure rejects the close and releases the disposed project", async () => {

@@ -146,19 +146,24 @@ export function relayChannelStreams(ws: RelayChannelSocket, timing: HeartbeatTim
   return { readable, writable, closed: ended.promise }
 }
 
-/** Settles once a dialed WebSocket is open, or fails with the close or error
- *  that arrived first. */
-function openWebSocket(ws: WebSocket, openTimeoutMs: number): Promise<WebSocket> {
-  return new Promise<WebSocket>((resolve, reject) => {
+/** Installs a device channel's handshake at open. A close, error or timeout
+ *  before open rejects the dial. */
+function openWebSocket<A>(url: string, opened: (socket: WebSocket) => Promise<A>): Promise<A> {
+  return new Promise<A>((resolve, reject) => {
+    const ws = new WebSocket(url)
     const timer = setTimeout(() => {
       ws.close(1000)
       reject(new Error("relay did not accept the connection in time"))
-    }, openTimeoutMs)
+    }, DEVICE_OPEN_TIMEOUT_MS)
     const settle = (outcome: () => void) => () => {
       clearTimeout(timer)
       outcome()
     }
-    ws.addEventListener("open", settle(() => resolve(ws)), { once: true })
+    // The relay challenge can arrive in the same turn as open, before even
+    // the first await resumes. Install the reader in the open listener.
+    ws.addEventListener("open", settle(() => {
+      try { resolve(opened(ws)) } catch (cause) { ws.close(1000); reject(cause) }
+    }), { once: true })
     ws.addEventListener("error", settle(() => reject(new Error("relay connection failed"))), { once: true })
     ws.addEventListener("close", settle(() => reject(new Error("relay closed the connection before it opened"))), { once: true })
   })
@@ -295,8 +300,11 @@ const DEVICE_OPEN_TIMEOUT_MS = 15_000
  *  refusal until that callback settles. Its signal cancels the wait when this
  *  socket attaches. A resolved callback rejects with `runtime_starting` so the
  *  caller can attach to the now-live runtime. */
-async function openDeviceChannel(relayUrl: string, runtimeId: string, answer: (nonce: string) => Promise<DeviceFrame>, waitForStarted?: (signal: AbortSignal) => Promise<void>): Promise<DeviceChannel> {
-  const ws = await openWebSocket(new WebSocket(`${relayUrl}/device/${runtimeId}`), DEVICE_OPEN_TIMEOUT_MS)
+function openDeviceChannel(relayUrl: string, runtimeId: string, answer: (nonce: string) => Promise<DeviceFrame>, waitForStarted?: (signal: AbortSignal) => Promise<void>): Promise<DeviceChannel> {
+  return openWebSocket(`${relayUrl}/device/${runtimeId}`, (ws) => attachChannel(ws, answer, waitForStarted))
+}
+
+function attachChannel(ws: WebSocket, answer: (nonce: string) => Promise<DeviceFrame>, waitForStarted?: (signal: AbortSignal) => Promise<void>): Promise<DeviceChannel> {
   ws.binaryType = "arraybuffer"
   const streams = relayChannelStreams(ws)
   const attached = Promise.withResolvers<DeviceChannel>()
@@ -372,9 +380,7 @@ export function watchPresence(relayUrl: string, runtimeId: string, device: Devic
     ended = true
     onEnd(reason)
   }
-  void (async () => {
-    const socket = await openWebSocket(new WebSocket(`${relayUrl}/device/${runtimeId}`), DEVICE_OPEN_TIMEOUT_MS).catch(() => undefined)
-    if (!socket) return end("error")
+  void openWebSocket(`${relayUrl}/device/${runtimeId}`, async (socket) => {
     ws = socket
     if (ended) {
       socket.close(1000)
@@ -403,7 +409,7 @@ export function watchPresence(relayUrl: string, runtimeId: string, device: Devic
       }, { once: true })
     })
     end("closed")
-  })()
+  }).catch(() => end("error"))
   return {
     close() {
       ended = true

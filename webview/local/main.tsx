@@ -18,6 +18,9 @@ reloadOnFreshLink(window, location, () => { location.reload() })
 const storedToken = consumeLocalBrowserToken(location, history)
 if (storedToken) {
   mountLocalClient(root, storedToken)
+  // The client disposes on pagehide. Reuse the cached page's lane instead
+  // of requesting HTML, which can start a different lane on the same port.
+  reloadWhenRestoredFromCache(window, () => { mountLocalClient(root, storedToken) })
 } else {
   showGate(root, "missing")
 }
@@ -27,15 +30,18 @@ const PROBE_MAX_MS = 10_000
 
 function mountLocalClient(host: HTMLElement, token: string): void {
   let health: RuntimeHealth = { kind: "healthy" }
+  let released: (() => void) | undefined
   let probing = false
   // The session owner resolves the opening address through detail. After that,
   // the address follows its selection, with one history entry per change.
   const initialSessionId = sessionFromPath(location.pathname)
   const address = createAddressFollower({ history, location })
+  const lifetime = new AbortController()
+  window.addEventListener("pagehide", () => { lifetime.abort() }, { once: true })
   window.addEventListener("popstate", () => {
     const sessionId = address.popped()
     if (sessionId !== undefined) handle.command({ type: "selectSession", sessionId })
-  })
+  }, { signal: lifetime.signal })
   // A connection that drops is usually a runtime restarting, and the same
   // token opens it again when it is back; the client reattaches on its own
   // and nothing here moves. Only a definite refusal means this page's token
@@ -44,11 +50,18 @@ function mountLocalClient(host: HTMLElement, token: string): void {
   // first seen and back with another token later, so the page keeps asking,
   // slower each time, for as long as the runtime stays lost.
   const probe = async (delay: number): Promise<void> => {
-    if (health.kind !== "faulted") {
+    if (lifetime.signal.aborted || health.kind !== "faulted") {
       probing = false
       return
     }
-    if (await tokenAdmitted(token) === "refused") {
+    const admission = await tokenAdmitted(token, fetch, host.dataset.lane)
+    if (lifetime.signal.aborted) return
+    if (admission === "released") {
+      probing = false
+      if (health.kind === "faulted") released?.()
+      return
+    }
+    if (admission === "refused") {
       handle.dispose()
       showGate(host, "refused")
       return
@@ -56,13 +69,14 @@ function mountLocalClient(host: HTMLElement, token: string): void {
     setTimeout(() => { void probe(Math.min(delay * 2, PROBE_MAX_MS)) }, delay)
   }
   const handle = mountClient(host, {
+    onProjectRelease: (report) => { released = report },
     surface: "web",
     inputScope: location.origin,
     inputStorage: localInputStorage(location.origin),
     ...(initialSessionId === undefined ? {} : { initialSessionId }),
     // The runtime admits the upgrade only when the subprotocol is its token and
     // echoes it back, so an empty token fails the handshake at the runtime.
-    socket: Socket.layerWebSocket(localSocketUrl(location.host), { protocols: token }).pipe(
+    socket: Socket.layerWebSocket(localSocketUrl(location.host, host.dataset.lane), { protocols: token }).pipe(
       Layer.provide(Socket.layerWebSocketConstructorGlobal),
     ),
     // The page states the identity of the bundle it loaded and the host
@@ -81,7 +95,7 @@ function mountLocalClient(host: HTMLElement, token: string): void {
       applyTabIdentity(document, summary)
       if (summary.ready) address.follow(summary.sessionId)
       health = summary.health
-      if (health.kind === "faulted" && !probing) {
+      if (health.kind === "faulted" && health.refusal?.kind !== "project-released" && !probing) {
         probing = true
         void probe(PROBE_FIRST_MS)
       }
@@ -89,7 +103,4 @@ function mountLocalClient(host: HTMLElement, token: string): void {
     // oxlint-disable-next-line no-console -- boundary: the browser console is the only diagnostics sink this page has
     onDiagnostic: (message, detail) => console.warn(message, detail),
   })
-  // The client released itself on pagehide (`releaseOnPageHide`), so a page
-  // the browser shows again from its back-forward cache has no client left.
-  reloadWhenRestoredFromCache(window, () => { location.reload() })
 }

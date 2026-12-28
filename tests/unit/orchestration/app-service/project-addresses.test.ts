@@ -12,11 +12,11 @@ afterEach(() => { for (const addresses of kept.splice(0)) addresses.stop() })
 
 /** One known project whose reading the test sets, an address on an
  *  ephemeral port, and a record of every wake. */
-function harness(initial: ProjectAddressReading = { kind: "asleep" }) {
+function harness(initial: ProjectAddressReading = { kind: "asleep" }, lane: "installed" | "dev" = "installed", port = 0) {
   let reading = initial
   let listed = true
   let label = "app <one>"
-  const project = () => ({ id: APP, label, address: { name: "/scratch/app", port: 0 } })
+  const project = () => ({ id: APP, label, address: { name: "/scratch/app", port } })
   const listeners = new Set<(id: ProjectId) => void>()
   const wakes: string[] = []
   const addresses = keepProjectAddresses({
@@ -28,6 +28,7 @@ function harness(initial: ProjectAddressReading = { kind: "asleep" }) {
       return () => { listeners.delete(listener) }
     },
     wake: (id) => { wakes.push(id) },
+    lane,
     hubOrigin: HUB,
   })
   kept.push(addresses)
@@ -55,19 +56,41 @@ const page = (origin: string, path = "/session/abc", site?: string) =>
   fetch(`${origin}${path}`, { headers: { Accept: "text/html", ...(site === undefined ? {} : { "Sec-Fetch-Site": site }) } })
 
 describe("a known project's address while the project is not open", () => {
-  test("an asleep project rejects a cross-site visit but starts and reloads for a bookmark", async () => {
+  test("an asleep project rejects a cross-site visit but starts once for a bookmark and polls without waking a successor", async () => {
     const project = harness()
     const origin = await project.origin()
     expect((await page(origin, "/", "cross-site")).status).toBe(403)
     expect(project.wakes).toEqual([])
 
-    const response = await page(origin)
+    const response = await page(origin, "/session/abc?view=chat")
     const body = await response.text()
     expect(response.status).toBe(503)
     expect(response.headers.get("Retry-After")).toBe("1")
-    expect(body).toContain(`<meta http-equiv="refresh" content="1">`)
+    expect(body).not.toContain(`http-equiv="refresh"`)
     expect(body).toContain("Starting app &lt;one&gt;.")
+    expect(response.url).toBe(`${origin}/session/abc?view=chat`)
+    const paths: (string | null)[] = []
+    new HTMLRewriter().on("script", {
+      element(element) {
+        // oxlint-disable-next-line unicorn/prefer-dom-node-dataset -- HTMLRewriter elements have no dataset.
+        paths.push(element.getAttribute("data-start"))
+      },
+    }).transform(body)
+    const [path] = paths
+    expect(path).toBe("/starting/installed")
+    const retry = () => fetch(`${origin}${path}`, { method: "POST" })
+    expect((await retry()).status).toBe(204)
+    project.set({ kind: "failed", error: "The project did not start." })
+    expect(await (await retry()).text()).toContain("The project did not start.")
     expect(project.wakes).toEqual([APP])
+
+    project.set({ kind: "released" })
+    const successor = harness({ kind: "asleep" }, "dev", Number(new URL(origin).port))
+    expect(await successor.origin()).toBe(origin)
+    expect((await retry()).status).toBe(409)
+    expect(successor.wakes).toEqual([])
+    expect((await page(origin)).status).toBe(503)
+    expect(successor.wakes).toEqual([APP])
   })
 
   test("a page loaded after the project got another name shows that name at the same address", async () => {
@@ -96,6 +119,24 @@ describe("a known project's address while the project is not open", () => {
     expect(project.wakes).toEqual([])
     expect((await fetch(`${origin}/socket`, { method: "POST", headers: { Origin: origin } })).status).toBe(503)
     expect(project.wakes).toEqual([APP])
+  })
+
+  test("a released address is free for another lane and a stale tab cannot wake the new listener", async () => {
+    const former = harness()
+    const origin = await former.origin()
+    const probe = (lane: string) => fetch(`${origin}/socket/${lane}`, { method: "POST", headers: { Origin: origin } })
+    former.set({ kind: "released" })
+    expect(former.addresses.origin(APP)).toBeUndefined()
+    await expect(probe("installed")).rejects.toThrow()
+    expect(former.wakes).toEqual([])
+
+    const successor = harness({ kind: "asleep" }, "dev", Number(new URL(origin).port))
+    expect(await successor.origin()).toBe(origin)
+    expect((await probe("installed")).status).toBe(409)
+    expect((await fetch(`${origin}/socket?lane=installed`, { method: "POST", headers: { Origin: origin } })).status).toBe(409)
+    expect(successor.wakes).toEqual([])
+    expect((await probe("dev")).status).toBe(503)
+    expect(successor.wakes).toEqual([APP])
   })
 
   test("a project that failed to open says why and links to the list, without starting again", async () => {

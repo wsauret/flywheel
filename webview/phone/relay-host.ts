@@ -72,6 +72,7 @@ export async function createRelayHost(store: DeviceStore, options: RelayClientOp
     pair: client.pair,
     setLabel: client.setLabel,
     select: client.select,
+    projects: { refreshRelease: client.refreshRelease, openProject: client.openProject, releaseProject: client.releaseProject },
     forget: client.forget,
     createProject: client.createProject,
     ...(options.scan ? { scan: options.scan } : {}),

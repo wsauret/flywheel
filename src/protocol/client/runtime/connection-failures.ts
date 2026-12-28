@@ -1,3 +1,4 @@
+import { PROJECT_RELEASED_CLOSE_CODE } from "../../runtime/serve-handshake.js"
 import { Socket } from "effect/socket"
 
 import { AccountAttachFailedError, type RuntimeProtocolRefusal } from "../../runtime/app-service-types.js"
@@ -29,7 +30,9 @@ export class RuntimeLaneLost extends Error {
  *  wrapped it: Effect's socket errors carry the dial failure under `reason`,
  *  ordinary errors under `cause`. */
 export function attachRefusal(error: unknown): AccountAttachFailedError | undefined {
-  return findCause(error, (cause): cause is AccountAttachFailedError => cause instanceof AccountAttachFailedError)
+  const refusal = findCause(error, (cause): cause is AccountAttachFailedError | Socket.SocketCloseError =>
+    cause instanceof AccountAttachFailedError || (cause instanceof Socket.SocketCloseError && cause.code === PROJECT_RELEASED_CLOSE_CODE))
+  return refusal instanceof Socket.SocketCloseError ? new AccountAttachFailedError("Project released", { kind: "project-released" }) : refusal
 }
 
 /** Whether a failed attempt could not open its socket at all: nothing

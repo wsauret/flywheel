@@ -1,5 +1,8 @@
 import type { ServeLane } from "../../infra/platform/cli-subprocess.js"
 
+/** A local browser receives this close before its lane gives up the project's address. */
+export const PROJECT_RELEASED_CLOSE_CODE = 4409
+
 interface ServeStartupProgress {
   readonly step: number
   readonly total: number
@@ -30,6 +33,8 @@ interface UnknownObject {
  *    closes it, or once a person says that it ended (the `confirm-ended`
  *    request of the account socket). `running` says that the kernel proves the
  *    owner to run, as it can for another container, so no person is asked.
+ *  - `project-released`: a person released the project from this lane. Only
+ *    an explicit open can take it back.
  *  - `project-moved`: the project that the client has open is at another path
  *    now, `projectRoot`, because its folder got another name or place. The
  *    person opens it there.
@@ -49,6 +54,7 @@ export type ServeStartRefusal =
   | { readonly kind: "state-from-older-release"; readonly stateEpoch: number }
   | { readonly kind: "open-on-another-system"; readonly since: number; readonly running: boolean }
   | { readonly kind: "project-moved"; readonly projectRoot: string }
+  | { readonly kind: "project-released" }
   | { readonly kind: "project-replaced" }
   | { readonly kind: "project-ended"; readonly joined?: string }
   | { readonly kind: "user-manager-unanswered" }
@@ -224,7 +230,7 @@ export function decodeServeStartRefusal(value: unknown): ServeStartRefusal | und
   if (value.kind === "state-from-older-release" && hasOnly(value, ["kind", "stateEpoch"]) && isSafeInteger(value.stateEpoch)) return { kind: value.kind, stateEpoch: value.stateEpoch }
   if (value.kind === "open-on-another-system" && hasOnly(value, ["kind", "since", "running"]) && typeof value.since === "number" && typeof value.running === "boolean") return { kind: value.kind, since: value.since, running: value.running }
   if (value.kind === "project-moved" && hasOnly(value, ["kind", "projectRoot"]) && typeof value.projectRoot === "string") return { kind: value.kind, projectRoot: value.projectRoot }
-  if (value.kind === "project-replaced" && hasOnly(value, ["kind"])) return { kind: value.kind }
+  if ((value.kind === "project-replaced" || value.kind === "project-released") && hasOnly(value, ["kind"])) return { kind: value.kind }
   if (value.kind === "project-ended" && hasOnly(value, ["kind"], ["joined"]) && (value.joined === undefined || typeof value.joined === "string")) return { kind: value.kind, ...(value.joined === undefined ? {} : { joined: value.joined }) }
   if (value.kind === "user-manager-unanswered" && hasOnly(value, ["kind"])) return { kind: value.kind }
   return undefined

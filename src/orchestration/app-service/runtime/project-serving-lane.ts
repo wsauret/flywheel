@@ -6,7 +6,7 @@ import type { ContainedDirectory } from "../../../infra/platform/files/descripto
 import type { ProjectFolders } from "../../../infra/platform/files/directory-authorities.js"
 import { openExistingStateDirectory, openStateDirectory, type ProjectStateDir } from "../../../infra/platform/files/project-state-directory.js"
 import { Log } from "../../../infra/diagnostics/log.js"
-import { registerSharedHolderIn, releaseSharedHolderIn, sharedHoldersIn, type SharedHold } from "../../../infra/process/locks/lock-steps.js"
+import { holderCount, registerSharedHolderIn, releaseSharedHolderIn, sharedHoldersIn, type SharedHold } from "../../../infra/process/locks/lock-steps.js"
 import { withLockIn } from "../../../infra/process/locks/ownership-file-lock.js"
 import { holderOnAnotherSystem, type ProjectHolder } from "../../../protocol/runtime/project-holder.js"
 import { refusalFromAnotherSystem, refuseOwnersOnOtherSystems } from "../../workspace-state/project-state-lease.js"
@@ -60,6 +60,20 @@ export function projectServingPids(stateDir: ProjectStateDir, lane: ServeLane): 
   return readFlywheelDirectory(stateDir, (flywheel) => sharedHoldersIn(flywheel, servingGate(lane), "inspect").pids) ?? []
 }
 
+function readMarker(flywheel: ContainedDirectory): OpenMarker | undefined {
+  const contents = flywheel.readFile(OPEN_MARKER, MARKER_LIMIT)?.toString("utf-8")
+  return contents === undefined ? undefined : Option.getOrUndefined(decodeMarker(contents))
+}
+
+/** A release needs proof that every holder of this lane is gone, including
+ *  this service, unreadable holders, and other process namespaces. Before
+ *  committing, also check for a predecessor's unconsumed recovery marker. */
+export function laneHoldsProject(stateDir: ProjectStateDir, lane: ServeLane, includeRecovery = false): boolean {
+  return readFlywheelDirectory(stateDir, (flywheel) =>
+    holderCount(sharedHoldersIn(flywheel, servingGate(lane), "inspect")) > 0 || (includeRecovery && readMarker(flywheel)?.lane === lane)
+  ) ?? false
+}
+
 /** Which other process has the project open now: the service of a lane, a
  *  headless run, or a process on another system, and never this process. A
  *  holder whose record cannot be read counts, because it is not proven gone,
@@ -97,10 +111,7 @@ export class ProjectHeldError extends Error {
  *  again, or nothing. Waits while such a service still closes the project. */
 export async function leftOpen(stateDir: ProjectStateDir, lane: ServeLane, signal: AbortSignal): Promise<Pick<OpenMarker, "awakeForPhone"> | undefined> {
   for (;;) {
-    const marker = readFlywheelDirectory(stateDir, (flywheel) => {
-      const contents = flywheel.readFile(OPEN_MARKER, MARKER_LIMIT)?.toString("utf-8")
-      return contents === undefined ? undefined : Option.getOrUndefined(decodeMarker(contents))
-    })
+    const marker = readFlywheelDirectory(stateDir, readMarker)
     if (signal.aborted || marker?.lane !== lane) return undefined
     const pids = projectServingPids(stateDir, lane)
     // The account can join its own opener without waiting on that opener's executor.
@@ -150,8 +161,13 @@ function refuseExecutionHolder(flywheel: ContainedDirectory, projectRoot: string
   throw new ProjectHeldError(`${projectRoot} is open in ${owner} (${holders.join("; ")}); close it there or open it from that lane`)
 }
 
+/** The serving claim is still needed to retry removal of its holder. */
+export class ServingHolderReleaseError extends Error {
+  override readonly name = "ServingHolderReleaseError"
+}
+
 /** Owns the claim's directory until release, including failed acquisition. */
-async function claimProjectExecution(project: ProjectFolders, acquire: (flywheel: ContainedDirectory, register: (gate: string) => void) => Promise<void>, beforeRelease: (flywheel: ContainedDirectory) => void = () => {}): Promise<() => void> {
+async function claimProjectExecution(project: ProjectFolders, acquire: (flywheel: ContainedDirectory, register: (gate: string) => void) => Promise<void>, beforeRelease?: (flywheel: ContainedDirectory) => void): Promise<() => void> {
   const flywheel = openFlywheelDirectory(project)
   let hold: SharedHold | undefined
   try {
@@ -164,18 +180,28 @@ async function claimProjectExecution(project: ProjectFolders, acquire: (flywheel
     }
     throw error
   }
+  let first = true
   return () => {
     if (!hold) return
+    let markerFailure: { error: unknown } | undefined
     try {
-      beforeRelease(flywheel)
-    } finally {
-      try {
-        releaseSharedHolderIn(flywheel, hold)
-      } finally {
-        hold = undefined
-        flywheel.close()
-      }
+      if (first) beforeRelease?.(flywheel)
+    } catch (error) {
+      markerFailure = { error }
     }
+    first = false
+    try {
+      releaseSharedHolderIn(flywheel, hold)
+    } catch (cause) {
+      // Only an account claim has a marker and a slot for a later retry.
+      if (beforeRelease) throw new ServingHolderReleaseError("The project holder could not be removed", { cause })
+      hold = undefined
+      flywheel.close()
+      throw cause
+    }
+    hold = undefined
+    flywheel.close()
+    if (markerFailure) throw markerFailure.error
   }
 }
 

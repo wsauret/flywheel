@@ -75,15 +75,15 @@
    sentence, so it wraps instead of ending in an ellipsis. */
 .placement.creating { cursor: default; border-style: dashed; }
 .placement.creating:hover { background: var(--fw-input-bg); }
-.placement.creating .placement-detail { white-space: normal; }
+.placement-detail.plain { white-space: normal; overflow-wrap: anywhere; font-family: inherit; }
+.placement-action { flex: none; max-width: 40%; overflow-wrap: anywhere; }
 .new-project-open { align-self: flex-start; }
 .new-project-form {
   display: flex;
   gap: var(--fw-s2);
 }
-.placement-detail.plain { font-family: inherit; }
 .placement-detail.warn { color: var(--fw-warning); }
-.placement-name { grid-area: name; font-weight: 600; }
+.placement-name { grid-area: name; overflow-wrap: anywhere; font-weight: 600; }
 .placement-version { grid-area: version; color: var(--fw-fg-muted); font-size: var(--fw-text-xs); }
 .placement-detail {
   grid-area: detail;

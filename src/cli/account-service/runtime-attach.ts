@@ -81,7 +81,7 @@ export interface AccountRuntimeAttach {
    *  the project or only looks at one that is open. `projectRoot` is canonical.
    *  With `project`, the service refuses the connection when the folder there
    *  is not that project any more. */
-  readonly connectionPreface: (projectRoot: string, project?: ProjectId, intent?: "runtime" | "look") => Uint8Array
+  readonly connectionPreface: (projectRoot: string, project?: ProjectId, intent?: "runtime" | "look", explicitOpen?: boolean) => Uint8Array
   /** Finds, starts, or replaces the lane's service, and resolves once one
    *  this client can speak to listens, with that service's identity record:
    *  the service this client reached after any cutover or launch. The record
@@ -203,9 +203,10 @@ export function createAccountRuntimeAttach(options: AccountRuntimeAttachOptions,
   return {
     lane,
     socketPath,
-    connectionPreface: (projectRoot, project, intent = "runtime") => new TextEncoder().encode(encodeAccountAttach({
+    connectionPreface: (projectRoot, project, intent = "runtime", explicitOpen = false) => new TextEncoder().encode(encodeAccountAttach({
       intent,
       projectRoot,
+      ...(intent === "runtime" && explicitOpen ? { explicitOpen } : {}),
       ...(project === undefined ? {} : { project }),
       credential: Redacted.value(credential),
     })),
@@ -220,6 +221,7 @@ export function createAccountRuntimeAttach(options: AccountRuntimeAttachOptions,
     openProject() {
       return requestAccountAnswer(socketPath, new TextEncoder().encode(encodeAccountAttach({
         intent: "browser",
+        explicitOpen: true,
         projectRoot: options.projectRoot,
         credential: Redacted.value(credential),
       })), (response) => response.kind === "browser" ? { answer: response.link } : undefined, "The account service closed before the project was ready")

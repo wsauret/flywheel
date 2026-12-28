@@ -2,6 +2,7 @@ import { createHash } from "node:crypto"
 import { Cause, Deferred, Effect, Exit, Scope, Stream } from "effect"
 import { Socket } from "effect/socket"
 
+import { ProjectHeldError, projectHolder } from "../../app-service/runtime/project-serving-lane.js"
 import type { ServeLane } from "../../../infra/platform/cli-subprocess.js"
 import type { AccountProjectClone } from "../../app-service/account/project-management/account-project-clone.js"
 import type { ProjectId } from "../../../infra/projects/project-records.js"
@@ -142,7 +143,9 @@ export function createAccountRelayService(options: {
   })
   const dormant = (id: ProjectId): boolean => {
     const slot = options.projects.project(id)
-    return slot === undefined || (slot.state === "failed" && slot.runtime === undefined)
+    // A close can fail after withdrawing its live control. Keep that fenced
+    // project reachable for another release attempt, not for device wake.
+    return slot === undefined || (slot.state === "failed" && (slot.runtime === undefined || options.projects.released(id)))
   }
 
   /** The relay admits a device by the list it last heard, which can trail a
@@ -196,6 +199,10 @@ export function createAccountRelayService(options: {
         send({ type: "decline", channelId: frame.channelId, reason: "start_failed" })
         return
       }
+      if (options.projects.released(project.id)) {
+        send({ type: "decline", channelId: frame.channelId, reason: "start_failed" })
+        return
+      }
       await trackOpening((async () => {
         send({ type: "decline", channelId: frame.channelId, reason: "starting" })
         const started = performance.now()
@@ -242,6 +249,30 @@ export function createAccountRelayService(options: {
     return { cloned, opened }
   }
 
+  /** Resolve only ids that this pairing currently offers. A saved id, a
+   *  project name, or the other lane's id confers no authority here. */
+  const controlProject = async (device: PairedDevice, runtime: RemoteIdentity, request: Extract<MachineRequest, { type: "project.control" }>): Promise<MachineAnswer> => {
+    if (pairedDevice(device.id)?.publicKey !== device.publicKey) return { type: "project.failed", message: "Pair this device with the machine again." }
+    const project = options.registry.list().find((entry) => runtime.placementId(entry.address.name) === request.placementId)
+    if (!project) return { type: "project.failed", message: "This machine no longer offers that project. Choose it again in Machines." }
+    const { id } = project
+    try {
+      if (request.action !== "open") return { type: "project.state", state: await options.projects.release(id, request.action) }
+      await trackOpening(Promise.all([options.projects.open(id, "explicit open"), holdAwake(id)]).then(() => {}))
+      return { type: "project.state", state: "open" }
+    } catch (cause) {
+      if (request.action !== "open") return { type: "project.failed", message: "Could not confirm release. Check the project status and try again." }
+      await releaseAwake(id)
+      if (cause instanceof ProjectHeldError) {
+        const owner = projectHolder(options.registry.folders(id).stateDir)
+        if (owner === "installed" || owner === "dev") {
+          return { type: "project.failed", reason: "held", message: `This project is open in the ${owner} lane. In Machines, choose Release under ${machineName(owner)}, then open it here.` }
+        }
+      }
+      return { type: "project.failed", message: "Could not start Flywheel on this machine. Open the project to try again." }
+    }
+  }
+
   /** One device's channel to the machine placement: seal it to the device's
    *  recorded key, read its one request, and answer as the creation moves. */
   const handleMachineOpen = (frame: OpenFrame): Effect.Effect<void> => Effect.scoped(Effect.gen(function*() {
@@ -267,9 +298,11 @@ export function createAccountRelayService(options: {
     // A device that left meanwhile hears nothing; the creation goes on.
     const answer = (message: MachineAnswer) => write(new TextEncoder().encode(JSON.stringify(message))).pipe(Effect.ignore)
     yield* sealed.established.pipe(Effect.timeoutOrElse({ duration: CREATE_REQUEST_TIMEOUT_MS, orElse: () => Effect.fail(new Error("the device did not complete the handshake in time")) }))
-    const asked = yield* Deferred.await(request).pipe(Effect.timeoutOrElse({ duration: CREATE_REQUEST_TIMEOUT_MS, orElse: () => Effect.fail(new Error("the device did not name a repository in time")) }))
+    const asked = yield* Deferred.await(request).pipe(Effect.timeoutOrElse({ duration: CREATE_REQUEST_TIMEOUT_MS, orElse: () => Effect.fail(new Error("the device did not send a request in time")) }))
     machineChannelFailures.end(device.id)
-    if (asked.type === "placement.resolve") {
+    if (asked.type === "project.control") {
+      yield* answer(yield* Effect.promise(() => controlProject(device, runtimeIdentity, asked)))
+    } else if (asked.type === "placement.resolve") {
       // Releases before 2026-11-25 announced the unkeyed SHA-256 of the root,
       // which a device's saved selection still holds. Current devices retry
       // unanswered requests, so this handler must outlive the sender.

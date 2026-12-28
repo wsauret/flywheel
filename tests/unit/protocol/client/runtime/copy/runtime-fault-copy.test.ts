@@ -4,6 +4,17 @@ import { runtimeHealth } from "../../../../../../src/protocol/client/runtime/run
 import { RUNTIME_PROTOCOL_VERSION } from "../../../../../../src/protocol/runtime-liveness.js"
 
 describe("runtime notice copy", () => {
+  test("a released project names only the reopen action available in this host", () => {
+    const released = { kind: "faulted", since: 1, refusal: { kind: "project-released" } } as const
+    const browser = runtimeFaultCopy(released, undefined, "web")
+    expect(browser.remedy).toContain("flywheel web")
+    expect(browser.remedy).toContain("project list")
+    expect(browser.remedy).not.toContain("Reconnect")
+    const editor = runtimeFaultCopy(released, undefined, "editor")
+    expect(editor.remedy).toContain("Flywheel: Reconnect")
+    expect(editor.remedy).not.toContain("project list")
+  })
+
   // The connection keeps reattaching while the fault shows, so the notice
   // says so first and names the reset only for a notice that stays.
   test("a lost runtime says that Flywheel keeps trying, then names the remedy for its lane", () => {

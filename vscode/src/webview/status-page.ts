@@ -100,7 +100,7 @@ function failurePage(failure: HostFailure): StatusPage {
 function startFailurePage(failure: Extract<HostFailure, { readonly kind: "start" }>["failure"]): StatusPage {
   if (failure.kind === "startup_failed") {
     if (failure.refusal === undefined) return { title: "Flywheel could not start", body: failure.error, actions: [RETRY, LOG] }
-    const { title, remedy } = startRefusalCopy(failure.refusal)
+    const { title, remedy } = startRefusalCopy(failure.refusal, undefined, "editor")
     return { title, body: remedy, actions: [RETRY, LOG] }
   }
   const body = describeStartFailure(failure)

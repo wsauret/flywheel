@@ -64,6 +64,28 @@ import { createSessionAutoDelete } from "./session-auto-delete.js"
 import { PROJECT_CLOSING } from "./project-control-interrupt.js"
 import type { ProjectTaskRequest } from "../../../module-contract/module-project-task.js"
 
+/** A fresh idle report is valid only if no work was admitted during the read.
+ *  Reserve the idle interval through the durable decision and shutdown. */
+export function createReleaseAdmission() {
+  let revision = 0
+  let active = 0
+  let reserved = false
+  return {
+    enter(): Disposable {
+      if (reserved) throw new Error(PROJECT_CLOSING)
+      revision++
+      active++
+      return { [Symbol.dispose]() { active-- } }
+    },
+    async reserve(idle: () => Promise<boolean>): Promise<(() => void) | undefined> {
+      const before = revision
+      if (active || !await idle() || revision !== before) return undefined
+      reserved = true
+      return () => { reserved = false }
+    },
+  }
+}
+
 /** What a project's store saved for an executor to take up: work that an
  *  exit cut, and commands that an earlier build handed over. */
 interface ProjectSavedWork {
@@ -267,6 +289,7 @@ export async function createProjectControlRuntime(options: ProjectControlRuntime
     const projectBlocker = (reason: ReplacementBlockerReason): ReplacementBlocker => ({ projectRoot: directories.projectRoot, projectLabel, reason })
     let chatDefault: RuntimeChatDefault = { kind: "pending" }
     let publicClientAttached = false
+    const admission = createReleaseAdmission()
     let stopping = false
     const executionListeners = new Set<(event: FrontendEvent) => void>()
     let repairOutput: (() => Promise<void>) | undefined
@@ -304,8 +327,8 @@ export async function createProjectControlRuntime(options: ProjectControlRuntime
         return createProjectExecutorClient({
           async admit() {
             startupTrace("executor generation admit start")
-            const admission = await generationControl.run(() => state.execution({ kind: "generation.admit", projectId, generation: next }))
-            if (admission.kind !== "ok") throw new Error("Executor write generation was not admitted")
+            const admitted = await generationControl.run(() => state.execution({ kind: "generation.admit", projectId, generation: next }))
+            if (admitted.kind !== "ok") throw new Error("Executor write generation was not admitted")
             startupTrace("executor generation admitted")
           },
           directories, projectId, projectLabel, addressName: project.address.name, generation: next,
@@ -454,6 +477,7 @@ export async function createProjectControlRuntime(options: ProjectControlRuntime
           await record.owner.closed
           throw new Error(PROJECT_CLOSING)
         }
+        using _attach = command.type === "session.activate" ? admission.enter() : undefined
         const taken = await onGeneration(record, (runtime) => runtime.dispatch(command))
         if (taken) return taken.answer
       }
@@ -527,6 +551,7 @@ export async function createProjectControlRuntime(options: ProjectControlRuntime
         publicClientAttached = active
         if (active) startChatDefault(generations.current)
       },
+      admitMutation: admission.enter,
       onClientAction() { lastClientAction = Date.now() },
       accountModules: routes, bus, onError, updates: options.updates, service: options.service,
       sessionHolds: options.sessionHolds,
@@ -568,6 +593,14 @@ export async function createProjectControlRuntime(options: ProjectControlRuntime
         autoDelete.start()
       },
       blockers: runtimeBlockers,
+      /** Freeze admission only after the current generation proves idle. */
+      reserveIdle: () => admission.reserve(async () => {
+        const record = generations.current
+        const hold = generations.replacementHold()
+        if (hold !== "live") return hold === undefined
+        const report = await record.owner.blockers("fresh")
+        return report?.length === 0 && generations.current === record && generations.replacementHold() === "live"
+      }),
       syncReplacement: () => syncReplacement(generations.current),
       /** The account's wake repairs an ended executor and leaves it paused
        *  when nothing is due. When work is due, the runtime asks for a restart
@@ -575,6 +608,7 @@ export async function createProjectControlRuntime(options: ProjectControlRuntime
        *  The wake waits on each generation that serves, so one proven wedged
        *  is ended. During a replacement, the successor continues the work. */
       async continueSavedWork(capacityAt: number | null = null): Promise<ProjectWakeResult> {
+        using _work = admission.enter()
         const release = generations.awaitAnswer("continuation")
         try {
           if (await generations.repairPaused() && (capacityAt === null || capacityAt > Date.now())) {
@@ -589,6 +623,7 @@ export async function createProjectControlRuntime(options: ProjectControlRuntime
        *  its one run through a lost transport. A generation that ends during the task leaves it to the next one, because a
        *  task can be repeated (ARCH-RUNTIME-106). A close of the project rejects it with `ProjectExecutionStopping`. */
       async runTask(task: ProjectTaskRequest, signal: AbortSignal) {
+        using _work = admission.enter()
         const runOnce = async () => {
           const record = await awaitWithAbortSignal(generations.serving("runtime"), signal)
           signal.throwIfAborted()

@@ -1,6 +1,7 @@
 import { Effect, Layer, Scope } from "effect"
 import { Socket } from "effect/socket"
 
+import { AccountAttachFailedError } from "../../src/protocol/runtime/app-service-types.js"
 import type { HostMessage, ViewMessage } from "../../src/protocol/client/host/editor-host.js"
 
 /** The webview's runtime transport: an Effect `Socket` over `postMessage`.
@@ -16,7 +17,7 @@ import type { HostMessage, ViewMessage } from "../../src/protocol/client/host/ed
 interface ChannelHandlers {
   readonly opened: () => void
   readonly data: (bytes: Uint8Array) => void
-  readonly closed: (error?: string) => void
+  readonly closed: (error?: Error) => void
 }
 
 /** The view's end of the bridge, shared by the socket layer and the host shell:
@@ -54,7 +55,7 @@ export class ViewBridge {
         this.channels.get(message.id)?.data(message.bytes)
         return true
       case "socket.closed":
-        this.channels.get(message.id)?.closed(message.error)
+        this.channels.get(message.id)?.closed(message.error === undefined ? undefined : message.refusal === undefined ? new Error(message.error) : new AccountAttachFailedError(message.error, message.refusal))
         return true
       default:
         return false
@@ -86,14 +87,14 @@ function openChannel(bridge: ViewBridge): Effect.Effect<OpenChannel, Socket.Sock
         data: (bytes) => readController?.enqueue(bytes),
         closed: (error) => {
           if (!opened) {
-            resume(Effect.fail(new Socket.SocketError({ reason: new Socket.SocketOpenError({ kind: "Unknown", cause: new Error(error ?? "channel closed before it opened") }) })))
+            resume(Effect.fail(new Socket.SocketError({ reason: new Socket.SocketOpenError({ kind: "Unknown", cause: error ?? new Error("channel closed before it opened") }) })))
             return
           }
           // A close after open ends the read side; the RPC layer treats that
           // as the lane ending and reconnects on a fresh channel.
           try {
             if (error === undefined) readController?.close()
-            else readController?.error(new Error(error))
+            else readController?.error(error)
           } catch {
             // Already closed: the stream reached its end on its own.
           }

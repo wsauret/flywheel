@@ -2,7 +2,10 @@ import type { ServeLane } from "../../../../infra/platform/cli-subprocess.js"
 import type { RuntimeHealth, RuntimeProtocolRefusal } from "../../../runtime/app-service-types.js"
 import { RUNTIME_PROTOCOL_VERSION } from "../../../runtime-liveness.js"
 import type { ServeStartRefusal } from "../../../runtime/serve-handshake.js"
+import { HOST_ACTION_NAMES } from "../../host/host-action-names.js"
 import { refusalStands } from "../runtime-health.js"
+
+type FaultSurface = "web" | "editor" | "phone"
 
 export interface RuntimeFaultCopy {
   /** A fault needs the person to act; a warning says that Flywheel is already acting. */
@@ -160,9 +163,9 @@ export const openedElsewhereAt = (since: number): string => `It opened the proje
 /** The notice for a start that the service refused with a named cause,
  *  whose remedy is not the lane reset alone. A held hub port names the reset
  *  for the case that the program on it is an earlier Flywheel, and the
- *  command that names any other program. Each host that starts the service shows these
- *  words, the editor's included. */
-export function startRefusalCopy(refusal: ServeStartRefusal, reach?: FaultReach): Pick<RuntimeFaultCopy, "tone" | "title" | "remedy"> {
+ *  command that names any other program. The surface selects the action
+ *  that can reopen a released project. */
+export function startRefusalCopy(refusal: ServeStartRefusal, reach?: FaultReach, surface?: FaultSurface): Pick<RuntimeFaultCopy, "tone" | "title" | "remedy"> {
   switch (refusal.kind) {
     case "address-access":
       return {
@@ -193,6 +196,16 @@ export function startRefusalCopy(refusal: ServeStartRefusal, reach?: FaultReach)
         tone: "fault",
         title: `Flywheel cannot open this project: ${FLYWHEEL_ON_ANOTHER_SYSTEM}, may have it open.`,
         remedy: `${openedElsewhereAt(refusal.since)} Close it there, then open the project again.`,
+      }
+    case "project-released":
+      return {
+        tone: "fault",
+        title: "This project was released from this lane.",
+        remedy: surface === "editor"
+          ? `Run Flywheel: ${HOST_ACTION_NAMES["flywheel.reconnect"]} from the Command Palette.`
+          : surface === "web"
+            ? "Run `flywheel web` in a terminal, then choose Open for this project in the project list."
+            : "To use it here again, open it from the project list or start Flywheel in its folder.",
       }
     case "project-moved":
       return {
@@ -267,7 +280,7 @@ function protocolRefusalCopy(refusal: RuntimeProtocolRefusal, reach: FaultReach 
  *  process is ready. A background service that keeps stopping soon after it
  *  starts asks nothing either, and its notice goes once the service has run
  *  for a minute. */
-export function runtimeFaultCopy(health: Exclude<RuntimeHealth, { kind: "healthy" }>, reach?: FaultReach): RuntimeFaultCopy {
+export function runtimeFaultCopy(health: Exclude<RuntimeHealth, { kind: "healthy" }>, reach?: FaultReach, surface?: FaultSurface): RuntimeFaultCopy {
   switch (health.kind) {
     case "crash_loop":
       return {
@@ -298,7 +311,7 @@ export function runtimeFaultCopy(health: Exclude<RuntimeHealth, { kind: "healthy
       if (health.refusal?.kind === "protocol-mismatch") return protocolRefusalCopy(health.refusal, reach)
       if (health.refusal?.kind === "project-open") return { ...projectOpenCopy(firstLine(health.cause)), detail: faultDetail(reach) }
       if (health.refusal !== undefined) {
-        const copy = startRefusalCopy(health.refusal, reach)
+        const copy = startRefusalCopy(health.refusal, reach, surface)
         // No log explains a refusal that stands, and it interrupted no work here.
         return refusalStands(health) ? copy : { ...copy, detail: faultDetail(reach) }
       }

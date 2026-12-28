@@ -8,7 +8,7 @@ A user opens a project's sessions in their own browser with one command on the m
 
 ## PI-LOCAL-002: The page is reachable only from that machine, through the project's own link
 
-The runtime listens for the browser on the loopback address alone. Each known project has its own link, the same on every start and never shared with another project, and only a page opened through that link can connect. A browser that opened the link once reaches the project again from a bookmark, a new tab, a reload, or a tab left open across a runtime restart, without the command. Opening the link of a known project that is asleep starts it, and the page says it is starting until the project serves.
+The runtime listens for the browser on the loopback address alone. Each project has a stable link of its own, and only a page opened through that link can connect. A bookmark, a new tab, a reload or a tab left open across a restart reaches the project without the command. Opening an asleep project's link starts it and shows progress. A tab for installed Flywheel cannot start a project in development Flywheel, or vice versa. Neither can reopen a released project automatically. The person can open it again from the project list or with the web command.
 
 ## PI-LOCAL-006: A project page that cannot reach its project says why
 
@@ -24,7 +24,7 @@ In the browser, the address names the session in view. A reload, a bookmark, or 
 
 ## PI-LOCAL-005: One fixed local address reaches every open project
 
-A machine has one fixed local address that lists every known project and tells open, asleep, starting, and closing projects apart. The address opens an open project and starts an asleep project before opening it. With exactly one known project, the address opens or starts it directly, and retries it once when it failed to start. With no known project, the address says how to open one. A browser that Flywheel's web command never opened sees only how to use that command.
+A machine has one fixed local address that lists every known project and tells open, asleep, released, starting, and closing projects apart. It opens an open project and starts an asleep project before opening it. With one known project, it opens or starts it directly and retries once on failure. A released project waits for the person to choose Open, even if it is the only project. With no project, the address says how to open one. A browser that Flywheel's web command never opened sees only how to use that command.
 
 ## PI-LOCAL-007: The project list offers Retry and Remove for projects that do not open
 

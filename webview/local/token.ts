@@ -31,11 +31,16 @@ function tokenKeyForOrigin(origin: string): string {
   return `${TOKEN_KEY_PREFIX}${new URL(origin).origin}`
 }
 
+function socketPath(lane?: string): string {
+  // Older listeners wake on /socket regardless of the query string.
+  return lane ? `/socket/${encodeURIComponent(lane)}` : "/socket"
+}
+
 /** The local runtime's WebSocket URL. The token is not part of it: the page
  *  presents the token as the WebSocket subprotocol, which stays out of every
  *  place a URL is recorded. */
-export function localSocketUrl(host: string): string {
-  return `ws://${host}/socket`
+export function localSocketUrl(host: string, lane?: string): string {
+  return `ws://${host}${socketPath(lane)}`
 }
 
 /** Reads the stored token for an origin. Storage failures return no token. */
@@ -114,11 +119,13 @@ export function reloadOnFreshLink(page: Pick<EventTarget, "addEventListener">, l
 export async function tokenAdmitted(
   token: string,
   fetcher: (input: string, init: RequestInit) => Promise<Response> = fetch,
-): Promise<"admitted" | "refused" | "unreachable"> {
+  lane?: string,
+): Promise<"admitted" | "refused" | "released" | "unreachable"> {
   try {
     // A same-origin GET omits Origin. POST lets the browser supply it for admission.
-    const response = await fetcher("/socket", { method: "POST", headers: { Authorization: `Bearer ${token}` } })
+    const response = await fetcher(socketPath(lane), { method: "POST", headers: { Authorization: `Bearer ${token}` } })
     if (response.status === 204) return "admitted"
+    if (response.status === 409) return "released"
     if (response.status === 403) return "refused"
     return "unreachable"
   } catch {

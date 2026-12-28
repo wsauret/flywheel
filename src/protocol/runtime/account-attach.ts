@@ -29,13 +29,28 @@ export interface ClientBundle {
   readonly identity: string
 }
 
+/** One authorization to reopen a released project. Spend it before sending
+ *  the attach, so a lost answer cannot replay it on a later connection. */
+export function projectOpenIntent(initial = false) {
+  let explicitOpen = initial
+  return {
+    request() { explicitOpen = true },
+    take(): boolean {
+      const requested = explicitOpen
+      explicitOpen = false
+      return requested
+    },
+  }
+}
+
 export type AccountAttach =
   /** Opens the project, for `runtime` to attach its protocol on the
    *  connection, and for `browser` to get a link for the person's browser.
    *  `project` is the id of the project that the client has open. When the
    *  folder is not that project any more, the service refuses with
-   *  `project-moved`, `project-replaced`, or `project-ended`. */
-  | { readonly intent: "runtime" | "browser"; readonly projectRoot: string; readonly project?: string; readonly credential: string }
+   *  `project-moved`, `project-replaced`, or `project-ended`. Only the first
+   *  attach for a person's Open sets `explicitOpen`, never a redial. */
+  | { readonly intent: "runtime" | "browser"; readonly explicitOpen?: boolean; readonly projectRoot: string; readonly project?: string; readonly credential: string }
   /** Attaches the protocol to a project that is open now, only to read it, as
    *  the preview of a session list does. It opens no project, holds none open,
    *  and counts as no use of one. A project that is not open refuses it, and
@@ -84,7 +99,7 @@ export interface AccountModuleRequest {
 type AccountAttachReadResult =
   | { readonly kind: "pending" }
   | { readonly kind: "rejected" }
-  | { readonly kind: "accepted"; readonly intent: "runtime" | "browser" | "look"; readonly projectRoot: string; readonly project?: string; readonly remainder: Uint8Array }
+  | { readonly kind: "accepted"; readonly intent: "runtime" | "browser" | "look"; readonly explicitOpen?: boolean; readonly projectRoot: string; readonly project?: string; readonly remainder: Uint8Array }
   | { readonly kind: "accepted"; readonly intent: "confirm-ended"; readonly projectRoot: string; readonly since: number; readonly remainder: Uint8Array }
   | { readonly kind: "accepted"; readonly intent: "cutover"; readonly remainder: Uint8Array }
   | { readonly kind: "accepted"; readonly intent: "restart"; readonly remainder: Uint8Array }
@@ -223,7 +238,7 @@ export function createAccountAttachReader(options: {
         settled = "accepted"
         return parsed.intent === "confirm-ended"
           ? { kind: "accepted", intent: parsed.intent, projectRoot, since: parsed.since, remainder }
-          : { kind: "accepted", intent: parsed.intent, projectRoot, ...(parsed.project === undefined ? {} : { project: parsed.project }), remainder }
+          : { kind: "accepted", intent: parsed.intent, projectRoot, ...(parsed.intent !== "look" && parsed.explicitOpen ? { explicitOpen: true } : {}), ...(parsed.project === undefined ? {} : { project: parsed.project }), remainder }
       } catch {
         settled = "rejected"
         return { kind: "rejected" }
@@ -460,9 +475,11 @@ function decodeAttach(bytes: Uint8Array): AccountAttach | undefined {
     return { intent: "confirm-ended", projectRoot: value.projectRoot, since: value.since, credential: value.credential }
   }
   if ((value.intent === "runtime" || value.intent === "browser" || value.intent === "look") && typeof value.projectRoot === "string") {
-    const { intent, projectRoot, project, credential } = value
-    if (keys === 4) return { intent, projectRoot, credential }
-    if (keys === 5 && typeof project === "string" && project.length > 0) return { intent, projectRoot, project, credential }
+    const { intent, projectRoot, project, credential, explicitOpen } = value
+    if (project !== undefined && (typeof project !== "string" || !project)) return undefined
+    if (explicitOpen !== undefined && (intent === "look" || typeof explicitOpen !== "boolean")) return undefined
+    if (keys !== 4 + Number(project !== undefined) + Number(explicitOpen !== undefined)) return undefined
+    return { intent, projectRoot, credential, ...(project === undefined ? {} : { project }), ...(explicitOpen ? { explicitOpen } : {}) }
   }
   return undefined
 }

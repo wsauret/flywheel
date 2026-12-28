@@ -1,5 +1,6 @@
 import { createRoot, createSelector, createSignal } from "solid-js"
 
+import { projectReleased } from "../../../src/protocol/client/runtime/runtime-health.js"
 import type { RuntimeConnection } from "../../../src/protocol/client/runtime/connection.js"
 import type { AgentInputAnswer } from "../../../src/protocol/session/question-protocol-types.js"
 import type { ChatSearchRequest, ChatSearchResult, ProjectFileEntry, TranscriptSearchRequest, TranscriptSearchResult } from "../../../src/protocol/transcript/transcript-protocol-types.js"
@@ -485,7 +486,10 @@ export function createClientActions(deps: ClientActionDeps): ClientActions {
         return outcome
       }, row)
     },
-    reconnect: () => perform(actionKey("reconnect"), reconnected),
+    reconnect: () => perform(actionKey("reconnect"), () => {
+      if (projectReleased(deps.connection.health) && commands?.has("flywheel.reconnect")) return commands.run("flywheel.reconnect")
+      return reconnected()
+    }),
     canOpenFiles: capabilities.openFile !== undefined,
     openFile(path, executionCwd) {
       // Paths in a transcript are relative to the directory that their call

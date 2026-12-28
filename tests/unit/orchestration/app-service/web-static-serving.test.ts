@@ -16,7 +16,7 @@ const temporaryDirectory = temporaryDirectories()
 async function makeRoot() {
   const root = join(temporaryDirectory("flywheel-web-static-"), "client")
   await mkdir(join(root, "local"), { recursive: true })
-  await writeFile(join(root, "local", "index.html"), '<html><body><div id="root">Flywheel</div></body></html>')
+  await writeFile(join(root, "local", "index.html"), '<html><body><div id="root" data-lane="{{lane}}">Flywheel</div></body></html>')
   await writeFile(join(root, "local", "webview.js"), "console.log('asset')")
   await writeFile(join(root, "favicon.svg"), "<svg></svg>")
   return root
@@ -55,7 +55,7 @@ describe("Bun Response static serving", () => {
 
   test("serves an uncached page with a same-origin security policy", async () => {
     const root = await makeRoot()
-    const page = await serveControlUiStatic(request("/"), resolved(root))
+    const page = await serveControlUiStatic(request("/"), resolved(root), "dev")
 
     expect(page.status).toBe(200)
     expect(page.headers.get("content-type")).toBe("text/html; charset=utf-8")
@@ -65,7 +65,7 @@ describe("Bun Response static serving", () => {
     expect(csp).not.toContain("ws:")
     expect(csp).not.toContain("https://")
     expect(csp).not.toContain("unsafe-eval")
-    expect(await page.text()).toContain("Flywheel")
+    expect(await page.text()).toContain('data-lane="dev">Flywheel')
   })
 
   test("supports HEAD and Last-Modified revalidation", async () => {
@@ -131,12 +131,21 @@ describe("Bun Response static serving", () => {
 
   test("a page load while the client is prepared gets a themed page that retries by itself", async () => {
     const navigation = { headers: { Accept: "text/html,application/xhtml+xml" } }
-    const preparing = await serveControlUiStatic(request("/session/s-1", navigation), { kind: "preparing" })
+    const visit = request("/session/s-1?view=chat", navigation)
+    const retry = request("/starting/dev", { method: "POST" })
+    const ready = resolved(await makeRoot())
+    expect((await serveControlUiStatic(retry, ready, "installed")).status).toBe(409)
+    expect((await serveControlUiStatic(retry, { kind: "preparing" }, "dev")).status).toBe(204)
+    const opened = await serveControlUiStatic(retry, ready, "dev")
+    expect(opened.status).toBe(200)
+    expect(await opened.text()).toContain('data-lane="dev">Flywheel')
+    const preparing = await serveControlUiStatic(visit, { kind: "preparing" }, "dev")
     expect(preparing.status).toBe(503)
     expect(preparing.headers.get("retry-after")).toBe("1")
     expect(preparing.headers.get("content-type")).toBe("text/html; charset=utf-8")
     const page = await preparing.text()
-    expect(page).toContain('<meta http-equiv="refresh" content="1">')
+    expect(page).not.toContain('http-equiv="refresh"')
+    expect(page).toContain('data-start="/starting/dev"')
     expect(page).toContain("background:var(--fw-bg)")
     expect(page).toContain("Preparing the web client.")
 

@@ -41,7 +41,7 @@ export interface TUIOptions {
   project: ProjectConnection
   /** Connects another project of this machine by its id. Absent for a
    *  terminal on another machine, which shows one project. */
-  connect?: ((id: string) => ProjectConnection) | undefined
+  connect?: ((id: string, restore?: boolean) => ProjectConnection) | undefined
   /** The feed of every known project of this machine and its chats. Absent for
    *  a terminal on another machine. */
   feed?: TerminalFeed | undefined

@@ -100,6 +100,7 @@ describe("local browser token", () => {
   })
 
   test("the local WebSocket URL carries no token", () => {
+    expect(localSocketUrl("127.0.0.1:4312", "dev")).toBe("ws://127.0.0.1:4312/socket/dev")
     expect(localSocketUrl("127.0.0.1:4312")).toBe("ws://127.0.0.1:4312/socket")
   })
 
@@ -119,6 +120,8 @@ describe("local browser token", () => {
     expect(asked.map(({ input }) => input)).toEqual(["/socket", "/socket", "/socket"])
     expect(asked.map(({ init }) => init.method)).toEqual(["POST", "POST", "POST"])
     expect(asked.every(({ init }) => new Headers(init.headers).get("Authorization") === "Bearer secret")).toBe(true)
+    expect(await tokenAdmitted("secret", answering(409), "dev")).toBe("released")
+    expect(asked.at(-1)?.input).toBe("/socket/dev")
   })
 
   test("a fresh link opened in the same tab loads the page again, and another fragment change does not", () => {

@@ -1,3 +1,4 @@
+import { AccountAttachFailedError } from "../../../../src/protocol/runtime/app-service-types.js"
 import net from "node:net"
 import { Duplex } from "node:stream"
 import { Effect, Layer, Scope } from "effect"
@@ -10,6 +11,8 @@ import {
 export interface RuntimeSocketTarget {
   readonly socketPath: string
   readonly projectRoot: string
+  /** Only the host connection consumes a person's Reconnect request. */
+  readonly takeOpen?: () => boolean
   readonly credential: string
 }
 
@@ -47,7 +50,7 @@ export function openNodeSocket(target: RuntimeSocketTarget, onOpening?: () => vo
             pending.removeListener("data", onData)
             pending.removeListener("error", fail)
             if (result.kind === "failed") {
-              fail(new Error(result.error))
+              fail(new AccountAttachFailedError(result.error, result.refusal))
               return
             }
             // This connection offers no client identity, so a mismatch is as
@@ -63,7 +66,7 @@ export function openNodeSocket(target: RuntimeSocketTarget, onOpening?: () => vo
           pending.once("connect", () => {
             pending.setNoDelay(true)
             pending.write(
-              encodeAccountAttach({ intent: "runtime", projectRoot: target.projectRoot, credential: target.credential }),
+              encodeAccountAttach({ intent: "runtime", projectRoot: target.projectRoot, credential: target.credential, ...(target.takeOpen?.() ? { explicitOpen: true } : {}) }),
             )
           })
           pending.once("error", fail)

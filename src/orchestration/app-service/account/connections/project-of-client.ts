@@ -8,7 +8,7 @@ const log = Log.create({ service: "account-connections" })
 
 type Registry = Pick<AccountProjectRegistry, "directories" | "find" | "open">
 /** A folder as a client names it, with the project that it has open there. */
-export interface FolderOfClient { readonly projectRoot: string; readonly project?: string }
+export interface FolderOfClient { readonly projectRoot: string; readonly project?: string; readonly explicitOpen?: boolean }
 
 /** Opens the project of the folder that a client names. One that ends while
  *  the open waits is asked for again: the folder is another project then. */

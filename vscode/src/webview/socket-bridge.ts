@@ -5,6 +5,7 @@ import {
   encodeAccountAttach,
 } from "../../../src/protocol/runtime/account-attach.js"
 import type { HostMessage, ViewMessage } from "../../../src/protocol/client/host/editor-host.js"
+import type { ServeStartRefusal } from "../../../src/protocol/runtime/serve-handshake.js"
 import type { RuntimeSocketTarget } from "../runtime/connection/node-socket.js"
 
 /** The extension host's half of the byte pump.
@@ -68,7 +69,7 @@ export class SocketBridge {
       const result = readiness.push(bytes)
       if (result.kind === "pending" || result.kind === "starting") return
       if (result.kind === "failed") {
-        this.settle(id, result.error)
+        this.settle(id, result.error, result.refusal)
         socket.destroy()
         return
       }
@@ -93,10 +94,10 @@ export class SocketBridge {
   }
 
   /** Reports the end of a channel exactly once, whichever event says so first. */
-  private settle(id: number, error?: string): void {
+  private settle(id: number, error?: string, refusal?: ServeStartRefusal): void {
     if (!this.channels.has(id)) return
     this.channels.delete(id)
-    this.post(error === undefined ? { type: "socket.closed", id } : { type: "socket.closed", id, error })
+    this.post(error === undefined ? { type: "socket.closed", id } : { type: "socket.closed", id, error, ...(refusal === undefined ? {} : { refusal }) })
   }
 
   /** Ends every channel without reporting it to the page, which has gone. */

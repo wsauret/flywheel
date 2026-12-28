@@ -17,6 +17,7 @@ import type { ProfileStateStore } from "../executor/execution/module-service-hos
 import { type FormerProject, formerListTaken, formerProjects, newcomersAtFormerPorts, newsOfFormerProjects, recordFormerListTaken } from "./former-projects.js"
 
 const HANDOFF_IN_FLIGHT_KIND = "account.replacement_handoff"
+const RELEASE_IN_FLIGHT_KIND = "account.project_release"
 const CAPACITY_WAKE_IN_FLIGHT_KIND = "account.project_wake"
 /** The wakes that releases up to v0.1.7 keep, by the project's path. */
 const FORMER_WAKE_IN_FLIGHT_KIND = "account.capacity_wake"
@@ -156,13 +157,30 @@ export interface CapacityWakeStore {
   recordCapacityWake(lane: ServeLane, project: ProjectId, at: number | null): Promise<void>
 }
 
+/** One release decision per lane and project. No row means normal admission. */
+export interface ProjectReleaseStore {
+  /** Only a predecessor can change a row behind this service. Refresh
+   *  across the claim that waits for it or a person's direct request. */
+  read(id: ProjectId, refresh?: boolean): "waiting" | "released" | "unreadable" | undefined
+  write(id: ProjectId, state: "waiting" | "released" | undefined): Promise<void>
+}
+
+/** Unknown records must not let a redial claim a project. */
+export function releaseBlocksWake(state: ReturnType<ProjectReleaseStore["read"]>): boolean {
+  return state === "released" || state === "unreadable"
+}
+
+export interface AccountReleaseStore {
+  projectReleases(lane: ServeLane): ProjectReleaseStore
+}
+
 interface AccountProjectRegistryOptions extends AccountDirectories {
   readonly now?: () => number
   /** How often the changes of the records are read without a report of the watch. Default: `REVALIDATE_MS`. */
   readonly revalidateMs?: number
 }
 
-export function createAccountProjectRegistry(options: AccountProjectRegistryOptions): AccountProjectRegistry & ReleasedHandoffStore & CapacityWakeStore {
+export function createAccountProjectRegistry(options: AccountProjectRegistryOptions): AccountProjectRegistry & ReleasedHandoffStore & CapacityWakeStore & AccountReleaseStore {
   const { userDataRoot } = options
   const now = options.now ?? Date.now
   const dbFile = accountEventStoreDbFile(userDataRoot)
@@ -374,6 +392,39 @@ export function createAccountProjectRegistry(options: AccountProjectRegistryOpti
     watch(listener) {
       watchers.add(listener)
       return () => { watchers.delete(listener) }
+    },
+    projectReleases(lane) {
+      const scope = laneScope(lane)
+      // The hub reads every project. Load once, then advance on each write.
+      const records = new Map<ProjectId, "waiting" | "released" | "unreadable">()
+      function take({ key, payload: { version, state } }: InFlightRecord): void {
+        const id = entryName(key)
+        if (version === 1 && (state === "waiting" || state === "released")) records.set(id, state)
+        else {
+          if (records.get(id) !== "unreadable") log.warn("the project's release record cannot be read", { lane, projectId: id })
+          records.set(id, "unreadable")
+        }
+      }
+      for (const row of store.readInFlight(scope, RELEASE_IN_FLIGHT_KIND)) take(row)
+      return {
+        read(id, refresh) {
+          if (refresh) {
+            const row = store.readInFlight(scope, RELEASE_IN_FLIGHT_KIND, id).find(({ key }) => key === id)
+            if (row) take(row)
+            else records.delete(id)
+          }
+          return records.get(id)
+        },
+        async write(id, state) {
+          if (state === undefined) {
+            await store.dropInFlight(scope, RELEASE_IN_FLIGHT_KIND, id)
+            records.delete(id)
+          } else {
+            await store.putInFlight(scope, RELEASE_IN_FLIGHT_KIND, id, { version: 1, state })
+            records.set(id, state)
+          }
+        },
+      }
     },
     releasedHandoffs(lane) {
       return store.readInFlight(laneScope(lane), HANDOFF_IN_FLIGHT_KIND).flatMap((row) => {

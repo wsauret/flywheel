@@ -62,6 +62,10 @@ On a phone, a session opens at recent messages or the reader's saved place witho
 
 When the machine's account service is installed and the machine is awake, a paired phone lists every project this machine has opened from any local or remote surface. It shows each project as open or asleep and opens an asleep project with one tap. The row says Flywheel is starting until the project reports open, and says when Flywheel could not open it. A device is offered only projects the machine has opened and never names a path on the machine.
 
+## PI-REMOTE-054: A paired phone can release a project from installed or development Flywheel
+
+In Machines, a person can release an open project without opening it on the phone. The confirmation names the project and identifies installed or development Flywheel. During active work, the person sees that release is waiting and can use normal work controls or cancel the request. Otherwise the project closes at once, even with clients attached. The project stays listed with its history and drafts. Disconnected clients do not reopen it. The person chooses where to open it next. If the other copy of Flywheel has the project open, the phone explains how to release it there.
+
 ## PI-REMOTE-021: A paired device can create a project from a repository
 
 A paired device can create a project on the machine by naming a repository to clone, and the machine then offers it like any project it has opened. The machine clones only over https or ssh, with its own git credentials and never a prompt. It clones into a new folder named for the repository, numbered when that name is taken. The clone finishes even if the device leaves.
@@ -80,7 +84,7 @@ The account service's login startup is an explicit action named Process initiati
 
 ## PI-REMOTE-010: A paired phone opens straight into its session
 
-Opening the app on a phone that has paired and chosen a project shows a Flywheel loading screen and then the session itself. The loading screen shows the app's icon with its mark in motion and names the project and machine it opens. Pairing instructions appear only when the phone has no paired machine, or when the relay reports that the remembered machine is offline or no longer offers the project.
+Opening the app on a phone that has paired and chosen a project shows a Flywheel loading screen and then the session itself. If the project was released, the person chooses whether to open it again. The loading screen shows the app's icon with its mark in motion and names the project and machine it opens. Pairing instructions appear only when the phone has no paired machine, or when the relay reports that the remembered machine is offline or no longer offers the project.
 
 ## PI-REMOTE-028: Tapping a phone notification opens what it is about
 

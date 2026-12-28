@@ -92,6 +92,8 @@ export interface ProjectControlClientOptions extends ProjectInterruptOptions {
    *  client sends by itself does not count, so an attached client that nobody
    *  uses stays silent however often it reconnects. */
   readonly onClientAction?: () => void
+  /** A mutation holds off lane release until its result settles. */
+  readonly admitMutation?: () => Disposable
   /** Update state is account-wide: this facade answers it from the account's
    *  one coordinator and publishes each view it hears, and never asks the
    *  executor (ARCH-PROTOCOL-043). */
@@ -480,6 +482,7 @@ export function createProjectControlClient(options: ProjectControlClientOptions)
     }
     const session = await state.sessions.read(command.sessionId)
     if (session?.kind !== "chat") return { result: paused ? { ok: true, sessionId: command.sessionId } : await dispatchToExecutor(command), attach: false }
+    using _work = options.admitMutation?.()
     await state.sessions.updateLifecycleState(command.sessionId, "active")
     const row = await catalogRow(command.sessionId)
     if (!row) return { result: { ok: false, error: `Unable to activate ${command.sessionId}` }, attach: false }
@@ -642,6 +645,13 @@ export function createProjectControlClient(options: ProjectControlClientOptions)
   function dispatch<C extends FrontendMutation>(command: C, connection?: SessionHolder): Promise<MutationResult<C>>
   async function dispatch(command: FrontendMutation, connection?: SessionHolder): Promise<MutationResult<FrontendMutation>> {
     if (closing) throw new Error("Project control client is closed")
+    using _work = options.admitMutation?.()
+    // Check admission now, but do not hold it while a tab waits for a
+    // replacement. Its lifecycle write and executor attach each enter again.
+    if (command.type === "session.activate") return mutate(command, connection)
+    return await mutate(command, connection)
+  }
+  async function mutate(command: FrontendMutation, connection?: SessionHolder): Promise<MutationResult<FrontendMutation>> {
     if (isClientAction(command, connection)) options.onClientAction?.()
     // Holds change before the first await, so a release that a connection
     // sends right after its activation always finds the hold.

@@ -272,6 +272,7 @@ describe("prepareCliStartup", () => {
       const startup = await prepareCliStartup({ kind: "run", args: [] }, recordingBoundaries([], { [LAUNCH_STATE_ENV]: missing }))
       expect(startup?.launchState).toBeUndefined()
       expect(startup?.attach).toBeDefined()
+      expect(startup?.restoring).toBe(true)
       expect(warn).toHaveBeenCalledWith("the previous terminal's place was not restored", { reason: expect.stringContaining("could not be read") })
     } finally { warn.mockRestore() }
   })

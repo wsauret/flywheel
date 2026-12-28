@@ -45,9 +45,30 @@ export const terminalRemote: TerminalRemote = {
 
 async function chooseWith(client: RelayClient, request: TerminalRemoteRequest): Promise<TerminalRemoteChoice> {
   const handed = handedSelection(request.handed, client.snapshot())
-  const choice = handed === undefined ? await ask(client, request) : chosen(client, handed)
-  if (choice === undefined) return { kind: "cancelled" }
-  return await openChosen(client, choice, request)
+  if (handed) {
+    client.select(handed)
+    return openChosen(client, handed, request)
+  }
+  for (;;) {
+    const choice = await ask(client, request)
+    if (!choice) return { kind: "cancelled" }
+    if (!("selection" in choice)) return openChosen(client, choice, request)
+    const { selection, name } = choice
+    // Open before handing off an install, but never from the handoff itself.
+    const result = await fittedChoice(client, () => selection, request)
+    const runtime = client.snapshot().runtimes.find(item => item.runtimeId === selection.runtimeId)
+    if (runtime?.placements.some(item => item.id === selection.placementId && item.state === "dormant")) {
+      request.print(`Opening ${name}...`)
+      try {
+        await client.openProject(selection)
+      } catch (cause) {
+        request.print(cause instanceof Error ? cause.message : String(cause))
+        continue
+      }
+    }
+    client.select(selection)
+    return result
+  }
 }
 
 /** Settles how this terminal's release fits the release that the machine of
@@ -57,6 +78,11 @@ async function chooseWith(client: RelayClient, request: TerminalRemoteRequest): 
  *  runs an earlier release. Rejects with a message a person can act on when
  *  no release this terminal can install reaches the machine's. */
 export async function openChosen(client: RelayClient, choice: RemoteSelection, request: Pick<TerminalRemoteRequest, "terminal" | "print">): Promise<Exclude<TerminalRemoteChoice, { readonly kind: "cancelled" }>> {
+  // A legacy selection can be replaced with its current id while waiting.
+  return fittedChoice(client, snapshot => snapshot.selected ?? choice, request)
+}
+
+async function fittedChoice(client: RelayClient, selected: (snapshot: MachinePickerSnapshot) => RemoteSelection, request: Pick<TerminalRemoteRequest, "terminal" | "print">): Promise<Exclude<TerminalRemoteChoice, { readonly kind: "cancelled" }>> {
   let said: string | undefined
   const say = (line: string): void => {
     if (line === said) return
@@ -65,9 +91,7 @@ export async function openChosen(client: RelayClient, choice: RemoteSelection, r
   }
   for (;;) {
     const snapshot = client.snapshot()
-    // The client replaces a choice that names the project by an id an
-    // earlier release gave it with the project's current id.
-    const selection = snapshot.selected ?? choice
+    const selection = selected(snapshot)
     const runtime = snapshot.runtimes.find((candidate) => candidate.runtimeId === selection.runtimeId)
     if (runtime === undefined) throw new Error("The chosen machine is no longer paired with this terminal.")
     const placement = projectPlacements(runtime).find((candidate) => candidate.id === selection.placementId)
@@ -91,12 +115,6 @@ export async function openChosen(client: RelayClient, choice: RemoteSelection, r
     }
     await nextChange(client)
   }
-}
-
-/** Makes `selection` the chosen project, and answers it. */
-function chosen(client: RelayClient, selection: RemoteSelection): RemoteSelection {
-  client.select(selection)
-  return selection
 }
 
 function startingProject(snapshot: MachinePickerSnapshot, selection: RemoteSelection): boolean {
@@ -173,7 +191,7 @@ function creationLine(creation: RemoteCreation): string {
  *  name, and answers the chosen project. An empty answer chooses the project
  *  opened last; with none to take, it checks the paired machines again, or
  *  ends the prompt with no choice when no machine is paired. */
-async function ask(client: RelayClient, request: TerminalRemoteRequest): Promise<RemoteSelection | undefined> {
+async function ask(client: RelayClient, request: TerminalRemoteRequest): Promise<ProjectChoice | RemoteSelection | undefined> {
   await presenceSettled(client)
   for (;;) {
     const view = pickerView(client.snapshot())
@@ -188,7 +206,7 @@ async function ask(client: RelayClient, request: TerminalRemoteRequest): Promise
         : `Choose a project [1-${view.choices.length}]${view.last === undefined ? "" : `, press Enter for ${view.last.name}`}, or paste a pairing link: `
     const answer = await request.prompt(question)
     if (answer === "") {
-      if (view.last !== undefined) return chosen(client, view.last.selection)
+      if (view.last !== undefined) return view.last
       if (view.lines.length === 0) return undefined
       await presenceSettled(client)
       continue
@@ -199,7 +217,7 @@ async function ask(client: RelayClient, request: TerminalRemoteRequest): Promise
         request.print(`${answer} is not a choice.`)
         continue
       }
-      if (choice.kind === "project") return chosen(client, choice.selection)
+      if (choice.kind === "project") return choice
       const created = await createProject(client, request, choice)
       if (created !== undefined) return created
       continue
@@ -316,7 +334,7 @@ function remoteAttach(client: RelayClient, selection: RemoteSelection, machine: 
         }
         const status: RuntimeStartupStatus = start.status === "starting"
           ? { kind: "phase", label: `Starting Flywheel for ${placement.projectLabel} on ${machine}` }
-          : { kind: "failed", error: `Flywheel on ${machine} could not open ${placement.projectLabel}.` }
+          : { kind: "failed", error: start.message ?? `Flywheel on ${machine} could not open ${placement.projectLabel}.` }
         if (status.kind === reported) return
         reported = status.kind
         for (const listener of listeners) listener({ type: "runtime.startup", status })

@@ -32,6 +32,8 @@ function serviceHolding(slot: ProjectSlot<Runtime> | undefined): AccountService<
     open: async () => { throw new Error("this test opens no project") },
     close: async () => {},
     closeFor: async () => { throw new Error("this test closes no project") },
+    release: async () => "closed",
+    released: () => false,
     state: () => undefined,
     project: () => slot,
     slots: () => new Map(),
@@ -45,9 +47,9 @@ function serviceHolding(slot: ProjectSlot<Runtime> | undefined): AccountService<
 /** The hub's listing of the one registered project while the service holds
  *  `slot` for it and the web client's files are in `assets`. The addresses
  *  stop before they read the registry, so no project address binds. */
-async function hubReading(slot: ProjectSlot<Runtime> | undefined, assets: ControlUiAssetState): Promise<AccountHubProject | undefined> {
+async function hubReading(slot: ProjectSlot<Runtime> | undefined, assets: ControlUiAssetState, released = false): Promise<AccountHubProject | undefined> {
   let hub: AccountHubOptions | undefined
-  const service = serviceHolding(slot)
+  const service = { ...serviceHolding(slot), released: () => released }
   const registry = { list: () => [record], read: () => record, folders: () => projectFolders(record.projectRoot), forget: () => {}, watch: () => () => {} }
   startAccountWebAddresses({
     lane: "installed",
@@ -67,6 +69,7 @@ async function hubReading(slot: ProjectSlot<Runtime> | undefined, assets: Contro
 
 describe("the hub's view of a project", () => {
   test("stays starting until the web client can be served, then opens with its link", async () => {
+    expect(await hubReading(undefined, resolved, true)).toMatchObject({ state: "asleep", released: true })
     expect(await hubReading(undefined, resolved)).toMatchObject({ state: "asleep" })
     expect(await hubReading({ state: "opening", opening: Promise.resolve(runtime) }, resolved)).toMatchObject({ state: "starting" })
     // The composition is open but the client's files are still being located
@@ -114,6 +117,10 @@ describe("a project's own address follows its record", () => {
     const watchers = new Set<(id: ProjectId) => void>()
     const registry = {
       list: () => listed ? [project] : [],
+      projectReleases: (lane: string) => ({
+        read: (id: ProjectId, refresh?: boolean) => refresh && id === project.id && lane === "dev" && releasedElsewhere ? "released" as const : undefined,
+        write: async () => { throw new Error("unexpected write") },
+      }),
       read: () => listed ? project : undefined,
       folders: () => projectFolders(project.projectRoot),
       forget: () => {},
@@ -126,7 +133,9 @@ describe("a project's own address follows its record", () => {
       listed = shown
       for (const watcher of watchers) watcher(project.id)
     }
-    const service = serviceHolding(undefined)
+    let releasedElsewhere = false
+    const requests: ProjectId[] = []
+    const service = { ...serviceHolding(undefined), open: async (id: ProjectId) => { requests.push(id); return runtime } }
     const addresses = startAccountWebAddresses({
       lane: "installed",
       hubKeyPath: "/scratch/hub.web-token",
@@ -141,6 +150,13 @@ describe("a project's own address follows its record", () => {
       expect(await answers()).toBe("refused")
       recorded(true)
       expect(await answers()).toBe(503)
+      const redial = (search: string) => fetch(`${origin}/socket${search}`, { method: "POST", headers: { Origin: origin } })
+      await redial("")
+      releasedElsewhere = true
+      expect((await redial("")).status).toBe(409)
+      expect((await redial("?lane=dev")).status).toBe(409)
+      await redial("?lane=installed")
+      expect(requests).toEqual([project.id, project.id])
       recorded(false)
       expect(await answers()).toBe("refused")
       holder = "dev"

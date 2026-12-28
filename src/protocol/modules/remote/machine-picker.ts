@@ -28,6 +28,14 @@ export interface RemoteRuntimeSummary {
 export interface RemoteStart {
   readonly selection: RemoteSelection
   readonly status: "starting" | "failed"
+  readonly message?: string
+}
+
+/** The outcome of an action on a paired lane, retained across picker mounts. */
+export interface ProjectControl {
+  readonly selection: RemoteSelection
+  readonly status: "request" | "cancel" | "status" | "open" | "waiting" | "released" | "failed" | "retry" | "openFailed"
+  readonly message?: string
 }
 
 /** A project this device asked a machine to create from a repository: the
@@ -49,6 +57,7 @@ export interface MachinePickerSnapshot {
   readonly runtimes: readonly RemoteRuntimeSummary[]
   readonly selected: RemoteSelection | undefined
   readonly start?: RemoteStart
+  readonly controls?: readonly ProjectControl[]
   readonly creation?: RemoteCreation
   readonly pairing: RemotePairing
 }

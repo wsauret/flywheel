@@ -1,6 +1,6 @@
 import type { ServeLane } from "../../../infra/platform/cli-subprocess.js"
 import { entryName, type ProjectId } from "../../../infra/projects/project-records.js"
-import type { AccountProjectRegistry } from "./account-project-registry.js"
+import { releaseBlocksWake, type AccountProjectRegistry, type AccountReleaseStore, type ProjectReleaseStore } from "./account-project-registry.js"
 import type { AccountService, ProjectSlot } from "./account-service.js"
 import type { ProjectReading, ProjectStates } from "./known/project-states.js"
 import { projectOpenFailure } from "../project-state/project-state-errors.js"
@@ -37,8 +37,9 @@ function hubProject(
   known: ProjectReading,
   slot: ProjectSlot<Pick<BrowserProject, "browserState">> | undefined,
   assets: ControlUiAssetState,
+  released: boolean,
 ): AccountHubProject {
-  const project = { id: known.id, label: known.label, projectRoot: known.projectRoot }
+  const project = { id: known.id, label: known.label, projectRoot: known.projectRoot, ...(released ? { released } : {}) }
   const failure = shownFailure(known.state, slot)
   if (failure !== undefined) return { ...project, state: "failed", error: failure }
   if (slot?.state !== "open") return { ...project, state: known.state.kind === "starting" || known.state.kind === "closing" ? known.state.kind : "asleep" }
@@ -53,8 +54,9 @@ function hubProject(
 /** A project's own address reads its slot: a slot that holds a runtime owns
  *  the address or is about to, and only a project that holds nothing leaves
  *  the address free for the service to answer at. */
-function addressReading(state: ProjectReading["state"] | undefined, slot: ProjectSlot<unknown> | undefined): ProjectAddressReading {
+function addressReading(state: ProjectReading["state"] | undefined, slot: ProjectSlot<unknown> | undefined, released: boolean): ProjectAddressReading {
   if (slot !== undefined && (slot.state !== "failed" || slot.runtime !== undefined)) return { kind: "held" }
+  if (released) return { kind: "released" }
   const error = shownFailure(state, slot)
   return error === undefined ? { kind: "asleep" } : { kind: "failed", error }
 }
@@ -64,7 +66,7 @@ export interface AccountWebAddressOptions<Runtime extends BrowserProject> {
   /** The file that keeps the hub's browser key. */
   readonly hubKeyPath: string
   readonly service: AccountService<Runtime>
-  readonly registry: Pick<AccountProjectRegistry, "list" | "read" | "watch">
+  readonly registry: Pick<AccountProjectRegistry, "list" | "read" | "watch"> & Partial<AccountReleaseStore>
   readonly known: Pick<ProjectStates, "list" | "read" | "forget">
   readonly assets: Pick<ControlUiAssets, "prepare" | "openable">
   readonly startHub?: (options: AccountHubOptions) => Hub
@@ -92,11 +94,11 @@ export function startAccountWebAddresses<Runtime extends BrowserProject>(options
   const hub = (options.startHub ?? startAccountHub)({
     lane: options.lane,
     key,
-    listProjects: async () => known.list().map((project) => hubProject(project, service.project(project.id), assets.prepare())),
-    openProject: async (named) => {
+    listProjects: async () => known.list().map((project) => hubProject(project, service.project(project.id), assets.prepare(), service.released(project.id))),
+    openProject: async (named, explicitOpen) => {
       const project = registry.read(entryName(named))
       if (!project) throw new Error("Project is not registered")
-      const runtime = await service.open(project.id)
+      const runtime = await service.open(project.id, explicitOpen ? "explicit open" : "browser")
       const release = runtime.holdClient()
       try {
         const link = await runtime.openBrowser()
@@ -108,10 +110,18 @@ export function startAccountWebAddresses<Runtime extends BrowserProject>(options
     },
     forgetProject: async (id) => known.forget(id),
   })
+  // Only older pages omit their lane. The other service owns its release
+  // record, so only a fresh read can tell whether this is a stale redial.
+  let otherReleases: ProjectReleaseStore | undefined
   const addresses = keepProjectAddresses({
+    lane: options.lane,
+    releasedElsewhere(id) {
+      otherReleases ??= registry.projectReleases?.(options.lane === "dev" ? "installed" : "dev")
+      return releaseBlocksWake(otherReleases?.read(id, true))
+    },
     list: registry.list,
     read: registry.read,
-    reading: (id) => addressReading(known.read(id)?.state, service.project(id)),
+    reading: (id) => addressReading(known.read(id)?.state, service.project(id), service.released(id)),
     watch: (listener) => {
       const stops = [
         service.watch((id) => { listener(id) }),

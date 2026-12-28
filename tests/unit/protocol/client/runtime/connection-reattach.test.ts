@@ -507,6 +507,7 @@ describe("runtime connection health", () => {
     { kind: "open-on-another-system", since: 1, running: false },
     { kind: "project-moved", projectRoot: "/work/renamed" },
     { kind: "project-replaced" },
+    { kind: "project-released" },
     { kind: "project-ended", joined: "app" },
   ] as const) test(`a ${refusal.kind} refusal, which only a person can end, stays through each attach the connection makes, and ends when the person asks again`, async () => {
     const backoff = heldBackoff()

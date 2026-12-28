@@ -224,6 +224,7 @@ describe("creating a project on a paired machine from the terminal", () => {
   const restores: (() => void)[] = []
   let laptop: string
   /** Reports the machine's placements to the terminal, as the relay does. */
+  let initialProject: Placement
   let report: (placements: readonly Placement[]) => void
 
   beforeEach(async () => {
@@ -232,9 +233,10 @@ describe("creating a project on a paired machine from the terminal", () => {
     await store.putRuntime({ runtimeId, publicKey: "AA", relay: "wss://relay.example.test", label: "box", pairedAt: 0 })
     // The terminal opened a project before, so the picker remembers one.
     await store.setSelection({ runtimeId, placementId: project.id })
+    initialProject = project
     const watch = spyOn(channel, "watchPresence").mockImplementation((_relay, _runtime, _device, onPlacements) => {
       report = onPlacements
-      queueMicrotask(() => onPlacements([machinePlacement, project]))
+      queueMicrotask(() => onPlacements([machinePlacement, initialProject]))
       return { close() {} }
     })
     restores.push(() => watch.mockRestore())
@@ -252,6 +254,33 @@ describe("creating a project on a paired machine from the terminal", () => {
       print: (line) => { printed.push(line) },
     })
   }
+
+  test("only a picker choice asks the machine to reopen a released project, not a terminal handoff", async () => {
+    initialProject = { ...project, state: "dormant" }
+    using request = spyOn(creating, "controlProject").mockRejectedValueOnce(new Error("Release it from the other lane first.")).mockResolvedValue("open")
+    const handed = await terminalRemote.choose({ userDataRoot: laptop, terminal: terminalRelease, handed: `${runtimeId}.${project.id}`, prompt: async () => "", print: () => {} })
+    if (handed.kind !== "attach") throw new Error("expected an attach")
+    handed.attach.close()
+    expect(request).not.toHaveBeenCalled()
+    const printed: string[] = []
+    const choice = await choose(["", "1"], printed)
+    if (choice.kind !== "attach") throw new Error("expected an attach")
+    choice.attach.close()
+    expect(printed.slice(5, 8)).toEqual(["Opening flywheel on box...", "Release it from the other lane first.", "Projects on paired machines:"])
+    expect(printed.filter(line => line.startsWith("Choose a project"))).toHaveLength(2)
+    expect(request).toHaveBeenCalledTimes(2)
+    expect(request).toHaveBeenCalledWith(expect.objectContaining({ runtimeId }), project.id, "open")
+  })
+
+  test("a deliberate dormant choice opens only after the terminal can attach or install", async () => {
+    initialProject = { ...project, version: "0.3.0", state: "dormant" }
+    using request = spyOn(creating, "controlProject").mockResolvedValue("open")
+    const pick = (terminal: ReleaseSide) => terminalRemote.choose({ userDataRoot: laptop, terminal, prompt: async () => "1", print: () => {} })
+    await expect(pick({ version: undefined, protocolVersion: RUNTIME_PROTOCOL_VERSION - 1 })).rejects.toThrow("from source")
+    expect(request).not.toHaveBeenCalled()
+    expect(await pick({ version: "0.2.0", protocolVersion: RUNTIME_PROTOCOL_VERSION - 1 })).toMatchObject({ kind: "install", handoff: "machine.project" })
+    expect(request).toHaveBeenCalledTimes(1)
+  })
 
   test("names a repository, shows the clone and the start as the phone does, and opens the new project once the machine reports it open", async () => {
     const created: Placement = { id: "created", projectLabel: "tool", version: "test", protocolVersion: RUNTIME_PROTOCOL_VERSION, state: "live" }

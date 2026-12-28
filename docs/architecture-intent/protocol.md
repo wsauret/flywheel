@@ -38,7 +38,7 @@ Because: A cold project open can run a historical migration for longer than any 
 
 ## ARCH-PROTOCOL-007: Hub and project addresses never mutate on a plain read
 
-A plain read of the account hub names no project and changes nothing. The hub wakes a project only for a request that it admits (ARCH-PROTOCOL-083), and only a ready project gives its token-bearing link. A known project's own address starts that project only for a page load or a same-origin socket request and refuses cross-site requests. Each address answers only for its exact host, and an open project's page states nothing of the project before its key is admitted. Known projects claim distinct stable ports, so no two share an origin or its stored browser key.
+A plain hub read names no project and changes nothing. Only an admitted request wakes a project (ARCH-PROTOCOL-083). Only a ready project gives its token-bearing link. A project address starts the project only for a page load or same-origin socket request and refuses cross-site requests. Automatic browser reconnects cannot wake another lane or a released project. Each address answers only for its exact host. A project page reveals nothing about the project before key admission. Projects have distinct stable ports, so no two share an origin or its stored browser key.
 
 ## ARCH-PROTOCOL-083: The account hub admits only a browser that holds its key
 
@@ -188,7 +188,7 @@ Not: Porting the client per host, or letting a host keep its own session state.
 
 ## ARCH-PROTOCOL-032: One relay device client serves every relay-reached client
 
-The Remote module's protocol home holds the device side of the relay as one client. Every client reaching a runtime through the relay uses it for pairing, presence, the machine and project picker, wake, project creation, and the sealed socket. It holds no device storage. Its host supplies the device key, paired machines, and last selection through one device store contract. Turning Remote off removes its contributions, and the kernel loopback browser path remains.
+The Remote module's protocol home holds the device side of the relay as one client. Every client reaching a runtime through the relay uses it for pairing, presence, the machine and project picker, wake, project creation and release, and the sealed socket. It holds no device storage. Its host supplies the device key, paired machines, and last selection through one device store contract. Turning Remote off removes its contributions, and the kernel loopback browser path remains.
 Not: A per-client relay implementation, or device storage inside the shared relay client.
 
 ## ARCH-PROTOCOL-033: Protocol domains are declared once, and every installed module has a protocol runtime

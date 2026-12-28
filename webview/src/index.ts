@@ -167,6 +167,9 @@ function mountLoadedClient(root: HTMLElement, host: ClientHost, scope: () => str
     onClientMismatch: () => { void reload.replace() },
   })
   host.onRuntimeOpening?.(connection.opening)
+  host.onProjectRelease?.(() => {
+    if (connection.health.kind === "faulted") connection.fault("Project released", { kind: "project-released" })
+  })
   const stopTouchActivation = installTouchActivation(root)
   const historyPlaces = createHistoryPlaces(history, checkpoint && { sessionId: checkpoint.composer?.sessionId, openedFrom: checkpoint.openedFrom })
   const session = createRuntimeSession({

@@ -12,6 +12,7 @@ import { changeProject, openProject, projectsDir, recordedProject, type ProjectI
 import { asAsyncEventWriter } from "../../../../../src/infra/substrate/store/event-store-types"
 import { createSqliteEventStore } from "../../../../../src/infra/substrate/store/sqlite-event-store"
 import { createAccountProjectRegistry } from "../../../../../src/orchestration/app-service/account/account-project-registry"
+import { createAccountService } from "../../../../../src/orchestration/app-service/account/account-service"
 import { listedProjects } from "../../../../../src/orchestration/app-service/account/known/known-projects"
 import { accountAt, temporaryDirectories } from "../../../../helpers/directories"
 
@@ -453,6 +454,38 @@ describe("an account that v0.1.7 wrote", () => {
     expect(projects.read(opened.id)).toMatchObject({ label: "First", lastAttachedAt: 10, address: { name: firstProject, port: claimProjectWebPort(firstProject, new Set()) } })
     expect(projects.list()).toHaveLength(2)
   })
+})
+
+it("an unreadable release fences only that project and stays intact on open and release", async () => {
+  const { userDataRoot, firstProject, secondProject } = fixture()
+  const accounts = registry(userDataRoot)
+  const first = accounts.open(firstProject).id
+  const second = accounts.open(secondProject).id
+  accounts.register(first)
+  accounts.register(second)
+  const store = createSqliteEventStore(accountEventStoreDbFile(userDataRoot))
+  try {
+    await store.putInFlight("serve:installed", "account.project_release", first, { version: 99 })
+    const rows = store.readInFlight("serve:installed", "account.project_release")
+    const service = createAccountService({
+      selectDirectories: accounts.directories, isAt: accounts.isAt, recordTrustedAttach: accounts.register,
+      releases: accounts.projectReleases("installed"),
+      openProject: async () => ({ async dispose() {} }),
+    })
+    service.openAdmission()
+    try {
+      expect(accounts.list().filter(({ id }) => !service.released(id)).map(({ id }) => id)).toEqual([second])
+      expect(service.released(first)).toBe(true)
+      await service.open(second, "browser")
+      await expect(service.open(first, "explicit open")).rejects.toThrow("Update Flywheel")
+      await expect(service.release(first, "request")).rejects.toThrow("Update Flywheel")
+      expect(store.readInFlight("serve:installed", "account.project_release")).toEqual(rows)
+    } finally {
+      await service.dispose()
+    }
+  } finally {
+    store.close()
+  }
 })
 
 describe("the handoff rows of v0.1.7", () => {

@@ -10,6 +10,8 @@ import { openSheetCommand, type ClientCommand } from "../../src/protocol/client/
 import { summarizeProviders } from "../../src/protocol/client/providers/provider-summary.js"
 import { installedLauncherPath, updateRepository } from "../../src/protocol/installation.js"
 import { createAuthNotificationCoordinator } from "./providers/auth-notification-coordinator.js"
+import { projectReleased } from "../../src/protocol/client/runtime/runtime-health.js"
+import { projectOpenIntent } from "../../src/protocol/runtime/account-attach.js"
 import { nodeSocketLayer } from "./runtime/connection/node-socket.js"
 import { MINIMUM_RUNTIME_VERSION, resolveRuntime } from "./runtime/runtime-resolver.js"
 import { createRuntimeRecovery } from "./runtime/runtime-recovery.js"
@@ -43,6 +45,7 @@ const FILE_ROWS = 50
  *  reconciles chat state. */
 interface LiveRuntime {
   readonly connection: RuntimeConnection
+  reconnect(): void
   dispose(): Promise<void>
 }
 
@@ -183,7 +186,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       output.appendLine(`${message}${detail === undefined ? "" : `: ${String(detail)}`}`)
     }
     const recovery = createRuntimeRecovery({ ensure: () => ensureAccountRuntime(supervision(ready.runtime.executable, target.projectRoot)), log: output })
-    const connection = createRuntimeConnection({ socket: nodeSocketLayer(target, () => connection.opening()), onDiagnostic: logDiagnostic, ensureRuntime: recovery.ensureRuntime })
+    const intent = projectOpenIntent()
+    const connection = createRuntimeConnection({ socket: nodeSocketLayer({ ...target, takeOpen: intent.take }, () => connection.opening()), onDiagnostic: logDiagnostic, ensureRuntime: recovery.ensureRuntime })
     const coordinator = createAuthNotificationCoordinator({
       connection,
       isForegroundSafe: () => vscode.window.state.focused && panel.latestSummary?.busy !== true,
@@ -199,7 +203,10 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         recovery.observeState(state)
         // A client the account service could not name mounts once the
         // service answers again; nothing else on screen has to change.
-        if (state === "connected") panel.retryClient()
+        if (state === "connected") {
+          panel.retryClient()
+          if (projectReleased(panel.latestSummary?.health)) panel.command({ type: "ensureConnected" })
+        }
       }),
       connection.onHealthChange(paintStatus),
       // The setup checklist's provider step reads the runtime's own auth
@@ -218,6 +225,12 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     panel.show({ kind: "client", target, ensureRuntime: recovery.ensureRuntime })
     return {
       connection,
+      reconnect() {
+        // The host opens once. The panel follows only after that succeeds.
+        if (projectReleased(connection.health) || projectReleased(panel.latestSummary?.health)) intent.request()
+        else panel.command({ type: "reconnect" })
+        connection.reconnect()
+      },
       async dispose() {
         for (const stop of stops) stop()
         for (const summary of summaries) summary.dispose()
@@ -364,10 +377,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         await start()
         return
       }
-      // Two connections, one runtime: the host's own and the client's. Both
-      // drop their attach and take the next one.
-      live.connection.reconnect()
-      panel.command({ type: "reconnect" })
+      live.reconnect()
       void vscode.window.showInformationMessage("Reconnecting to Flywheel.")
     }),
     // The client's command panel is the one settings surface; the palette

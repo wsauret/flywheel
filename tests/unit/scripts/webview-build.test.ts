@@ -55,10 +55,10 @@ describe("shared Solid browser build", () => {
     const identity = createHash("sha256").update("").digest("hex")
     expect(JSON.parse(await readFile(join(outdir, "client.json"), "utf8"))).toEqual({ identity })
     const page = await readFile(join(outdir, "local", "index.html"), "utf8")
-    expect(page).toContain(`<div id="root" data-client-identity="${identity}" data-host-contract="${HOST_CONTRACT_VERSION}"></div>`)
+    expect(page).toContain(`<div id="root" data-lane="{{lane}}" data-client-identity="${identity}" data-host-contract="${HOST_CONTRACT_VERSION}"></div>`)
     expect(page).toContain(`<link rel="stylesheet" href="/client/${identity}/local/webview.css">`)
     expect(page).toContain(`<script type="module" src="/client/${identity}/local/webview.js"></script>`)
-    expect(page).not.toContain("{{")
+    expect(page.replace('data-lane="{{lane}}"', "")).not.toContain("{{")
     expect(JSON.parse(await readFile(join(outdir, "manifest.webmanifest"), "utf8"))).toMatchObject({
       name: "Flywheel", display: "standalone", start_url: "/", description: expect.stringContaining(packageManifest.version),
       icons: [{ src: "/icon.svg" }, { src: "/icon-192.png" }, { src: "/icon-512.png" }],

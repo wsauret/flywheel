@@ -1,6 +1,7 @@
 import { Redacted, type Schema } from "effect"
 import { join } from "node:path"
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
+import type { FolderOfClient } from "./project-of-client.js"
 import { startRefusalOf } from "../../../../protocol/runtime/serve-handshake.js"
 import { startupPhase, type StartupReached } from "../../../../protocol/runtime/startup-steps.js"
 import {
@@ -109,7 +110,7 @@ export function createAccountSocketRouter<Connection extends object | string | n
   readonly heartbeatIntervalMs?: number
   /** Opens the project of the folder, or for a `look` finds it open already.
    *  `project` is the id of the project that the client expects there. */
-  readonly openProject: (folder: { readonly projectRoot: string; readonly project?: string }, intent: "runtime" | "browser" | "look", connection: Connection, onStartupStep?: (reached: StartupReached) => void) => Promise<AccountProjectConnection>
+  readonly openProject: (folder: FolderOfClient, intent: "runtime" | "browser" | "look", connection: Connection, onStartupStep?: (reached: StartupReached) => void) => Promise<AccountProjectConnection>
 }): AccountSocketRouter<Connection> {
   const connections = new Map<Connection, ConnectionAdmission>()
   const encoder = new TextEncoder()
