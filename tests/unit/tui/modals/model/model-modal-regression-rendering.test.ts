@@ -305,23 +305,6 @@ describe("model modal rendering structure", () => {
     })).toBe("Saved: lost-model");
   });
 
-  test("an explicit pair matching inheritance stays unmarked", () => {
-    const matchingPair = {
-      slot: roleSlot("reviewer-design"),
-      label: "Design",
-      model: "gpt-6.1-sol",
-      effort: "low",
-      modelSource: "explicit",
-      matchesInheritedPair: true,
-      configured: { kind: "absent" },
-    } as const;
-    const content = styledTextContent(modelAssignmentText(matchingPair, false, theme, 12, 32));
-
-    expect(content).toEndWith("gpt-6.1-sol Low");
-    expect(content).not.toContain("inherited");
-    expect(displayWidth(content)).toBeLessThanOrEqual(32);
-  });
-
   test("an assignment says fast after its effort only while the serving route runs fast", () => {
     const row = { ...fakeRow("chat", "Chat"), matchesInheritedPair: true, model: "gpt-6.3-astra", effort: "medium", speed: "fast" } as const;
     const text = modelAssignmentText({ ...row, runsFast: true }, false, theme, 12, 52);
@@ -330,25 +313,6 @@ describe("model modal rendering structure", () => {
     expect(styledTextContent(modelAssignmentText(row, false, theme, 12, 52))).toEndWith("gpt-6.3-astra Medium");
     // The label yields space, so the speed is never cut.
     expect(styledTextContent(modelAssignmentText({ ...row, runsFast: true }, false, theme, 12, 30))).toEndWith("gpt-6.3-astra Medium fast");
-  });
-
-  test("an effort change alone gets a muted mark", () => {
-    const differentPair = {
-      slot: roleSlot("reviewer-design"),
-      label: "Design",
-      model: "gpt-6.1-sol",
-      effort: "low",
-      modelSource: "inherited",
-      matchesInheritedPair: false,
-      configured: { kind: "absent" },
-    } as const;
-    const text = modelAssignmentText(differentPair, false, theme, 12, 46);
-    const content = styledTextContent(text);
-    expect(content).toEndWith("gpt-6.1-sol Low  set by you");
-    expect(text.chunks.at(-1)?.fg).toEqual(theme.textMuted);
-    expect(content).not.toContain("↳");
-    expect(content).not.toContain("pinned");
-    expect(content).not.toContain("default");
   });
 
   test("reviewer subtype picker shows the inherited model and effort", () => {
@@ -521,23 +485,24 @@ describe("model modal rendering structure", () => {
     expect(content).toContain("Low");
   });
 
-  /** The column where the model of each row starts, in the order of the rows, as the Models list draws them. */
-  async function assignmentColumns(models: ReadonlyMap<string, string>, width: number, scope: ModelModalState["scope"]) {
+  /** The Models list at a terminal width. A role that `models` does not name runs on gpt-6.3-astra. */
+  async function assignmentFrame(models: ReadonlyMap<string, string>, width: number, scope: ModelModalState["scope"]): Promise<string> {
     const [{ testRender }, { createComponent }, { ThemeProvider }, { ModelModal }] = await Promise.all([
       import("../../../../helpers/tui-render.js"), import("solid-js/web"),
       import("../../../../../src/tui/context/theme.js"), import("../../../../../src/tui/modals/model/model-modal.js"),
     ]);
-    const row = (roleId: string, label: string, effort: "low" | "medium" | "xhigh", matchesInheritedPair: boolean) =>
-      ({ ...fakeRow(roleId, label), model: models.get(roleId) ?? "gpt-6.3-astra", effort, matchesInheritedPair });
+    const row = (roleId: string, label: string, effort: "low" | "medium" | "xhigh") =>
+      ({ ...fakeRow(roleId, label), model: models.get(roleId) ?? "gpt-6.3-astra", effort });
     const state: ModelModalState = {
       view: { kind: "assignments" }, scope, scopeToggleAvailable: false, modelOptions: [], highestInputPrice: 0,
       query: "", pendingEfforts: new Map(), cursor: 0, loading: false, confirmReset: false,
       assignmentItems: [
-        { kind: "assignment", row: row("chat", "Chat", "medium", true), depth: 0 },
-        { kind: "assignment", row: row("reviewer", "Reviewer", "xhigh", true), depth: 1, disclosure: { id: "reviewer", interaction: "primary-and-disclosure", expanded: true } },
-        { kind: "assignment", row: row("reviewer-design", "Design", "low", false), depth: 2 },
-        { kind: "assignment", row: row("explorer", "Explorer", "low", false), depth: 1 },
-        { kind: "assignment", row: row("title-generation", "Title Generation", "low", true), depth: 1 },
+        { kind: "assignment", row: row("chat", "Chat", "medium"), depth: 0 },
+        { kind: "assignment", row: row("reviewer", "Reviewer", "xhigh"), depth: 1, disclosure: { id: "reviewer", interaction: "primary-and-disclosure", expanded: true } },
+        { kind: "assignment", row: row("reviewer-design", "Design", "low"), depth: 2 },
+        { kind: "assignment", row: row("explorer", "Explorer", "low"), depth: 1 },
+        { kind: "assignment", row: row("title-generation", "Title Generation", "low"), depth: 1 },
+        { kind: "assignment", row: row("script-model-call", "Script Model Calls", "medium"), depth: 1 },
       ],
     };
     const result = await testRender(() => createComponent(ThemeProvider, {
@@ -546,22 +511,32 @@ describe("model modal rendering structure", () => {
     }), { width, height: 30 });
     try {
       await result.renderOnce();
-      return result.captureCharFrame().split("\n").map((line) => line.search(/gpt-|claude-/)).filter((column) => column >= 0);
+      return result.captureCharFrame();
     } finally { result.renderer.destroy(); }
   }
 
+  /** The column where the model of each row starts, in the order of the rows. */
+  const modelColumns = (frame: string) => frame.split("\n").map((line) => line.search(/gpt-|claude-/)).filter((column) => column >= 0);
+
+  test("a long model leaves every role name whole", async () => {
+    const long = "deepseek-v4.1-flash-1214";
+    const frame = await assignmentFrame(new Map([["title-generation", long], ["script-model-call", long]]), 65, "session");
+    expect(frame).toMatch(/Title Generation +deepseek-v4\.1-flash-1214 Low +│/);
+    expect(frame).toMatch(/Script Model Calls +deepseek-v4\.1-flash-1214 Medium +│/);
+  });
+
   test.each([["session", 80], ["session", 60], ["session", 54], ["session", 50], ["session", 47], ["workflow", 100], ["workflow", 70]] as const)("every %s assignment starts its model in one column at %i terminal columns", async (scope, width) => {
     const models = new Map([["reviewer", "gpt-6.2-sol"], ["reviewer-design", "gpt-6.2-sol"], ["explorer", "gpt-6-luna"]]);
-    const columns = await assignmentColumns(models, width, scope);
-    expect(columns).toHaveLength(5);
+    const columns = modelColumns(await assignmentFrame(models, width, scope));
+    expect(columns).toHaveLength(6);
     expect(new Set(columns).size).toBe(1);
   });
 
   test("a model name too long for the column takes the space of its own label only", async () => {
-    const columns = await assignmentColumns(new Map([["explorer", "claude-opus-5.5-preview-1101"]]), 54, "session");
-    expect(columns).toHaveLength(5);
-    const [chat, reviewer, design, explorer, title] = columns;
-    expect([reviewer, design, title]).toEqual([chat, chat, chat]);
+    const columns = modelColumns(await assignmentFrame(new Map([["explorer", "claude-opus-5.5-preview-1101"]]), 47, "session"));
+    expect(columns).toHaveLength(6);
+    const [chat, reviewer, design, explorer, title, script] = columns;
+    expect([reviewer, design, title, script]).toEqual([chat, chat, chat, chat]);
     expect(explorer).toBeLessThan(chat!);
   });
 

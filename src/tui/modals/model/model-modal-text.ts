@@ -5,50 +5,46 @@ import type { ModelAssignmentRow, ModelOptionRow, ModelSelectionEffort } from ".
 import type { RuntimeAuthView } from "../../../protocol/auth/auth-status-protocol-types.js"
 import { isModelTierReference } from "../../../protocol/auth/model-tier-reference.js"
 import { SELECTABLE_EFFORTS } from "../../../infra/providers/llm/models/reasoning-effort.js"
-import { FAST_UNAVAILABLE, formatTokenPrice, modelAssignmentMark } from "../../../protocol/client/format.js"
+import { FAST_UNAVAILABLE, formatTokenPrice } from "../../../protocol/client/format.js"
 import { wrapHints } from "../../terminal/hint-lines.js"
 import { fastSwitchOn } from "./model-modal-cost.js"
 import type { ModelModalState } from "./model-modal-types.js"
 
 const ASSIGNMENT_CURSOR_AND_SEPARATORS = 3
 
-/** What an assignment row states after its label: the model, its effort and speed, and a mark for a personal choice. */
-function assignmentPair(row: ModelAssignmentRow, auth: RuntimeAuthView | undefined, workflow: boolean) {
+/** What an assignment row states after its label: the model, its effort and its speed. */
+function assignmentPair(row: ModelAssignmentRow, auth: RuntimeAuthView | undefined) {
   // Tiers are config vocabulary, never display vocabulary. A row that resolved
   // to a tier ref means no provider listing existed, so the row names the
-  // missing precondition instead; effort and source suffixes would read as if
-  // a real model were assigned, so they are suppressed with it.
+  // missing precondition instead; an effort would read as if a real model were
+  // assigned, so it is suppressed with it.
   const unresolved = isModelTierReference(row.model)
-  const mark = unresolved ? undefined : modelAssignmentMark(row, workflow)
-  const sourceLabel = mark ? `  ${mark}` : ""
   const model = unresolved ? unresolvedAssignmentLabel(auth) : row.model
   const effortSuffix = unresolved ? "" : `${row.effort === undefined ? "" : ` ${effortDisplayLabel(row.effort)}`}${row.runsFast ? " fast" : ""}`
-  return { model, effortSuffix, sourceLabel }
+  return { model, effortSuffix }
 }
 
 /** The cells that a row of `width` cells leaves for its label when it states its pair in full. Negative when the pair alone is wider. */
-export function assignmentLabelRoom(row: ModelAssignmentRow, width: number, auth: RuntimeAuthView | undefined, workflow = false): number {
-  const { model, effortSuffix, sourceLabel } = assignmentPair(row, auth, workflow)
-  return width - ASSIGNMENT_CURSOR_AND_SEPARATORS - displayWidth(model) - displayWidth(effortSuffix) - displayWidth(sourceLabel)
+export function assignmentLabelRoom(row: ModelAssignmentRow, width: number, auth: RuntimeAuthView | undefined): number {
+  const { model, effortSuffix } = assignmentPair(row, auth)
+  return width - ASSIGNMENT_CURSOR_AND_SEPARATORS - displayWidth(model) - displayWidth(effortSuffix)
 }
 
-export function modelAssignmentText(row: ModelAssignmentRow, selected: boolean, theme: TuiTheme, labelWidth: number, width: number, labelStyle: "plain" | "heading" = "plain", auth?: RuntimeAuthView, workflow = false): StyledText {
+export function modelAssignmentText(row: ModelAssignmentRow, selected: boolean, theme: TuiTheme, labelWidth: number, width: number, labelStyle: "plain" | "heading" = "plain", auth?: RuntimeAuthView): StyledText {
   const headingLabel = labelStyle === "heading"
-  const { model, effortSuffix, sourceLabel } = assignmentPair(row, auth, workflow)
+  const { model, effortSuffix } = assignmentPair(row, auth)
   // Exact model identity affects capability and cost, so the assignment label yields space first.
-  const fixedWidth = ASSIGNMENT_CURSOR_AND_SEPARATORS - (headingLabel ? 1 : 0) + displayWidth(effortSuffix) + displayWidth(sourceLabel)
+  const fixedWidth = ASSIGNMENT_CURSOR_AND_SEPARATORS - (headingLabel ? 1 : 0) + displayWidth(effortSuffix)
   const fieldsWidth = Math.max(0, width - fixedWidth)
   const renderedLabelWidth = Math.min(labelWidth + (headingLabel ? 1 : 0), Math.max(0, fieldsWidth - displayWidth(model)))
   const renderedLabel = truncateToWidth(row.label, renderedLabelWidth)
   const labelText = `${headingLabel ? "" : " "}${renderedLabel}${" ".repeat(renderedLabelWidth - displayWidth(renderedLabel))}`
   const modelLabel = truncateToWidth(model, fieldsWidth - renderedLabelWidth)
-  const chunks: TextChunk[] = [
+  return new StyledText([
     stFg(selected ? theme.primary : theme.textMuted)(selected ? ">" : " "),
     headingLabel ? stBold(stFg(theme.text)(labelText)) : stFg(theme.text)(labelText),
     stFg(theme.textSubtle)(` ${modelLabel}${effortSuffix}`),
-  ]
-  if (sourceLabel) chunks.push(stFg(theme.textMuted)(sourceLabel))
-  return new StyledText(chunks)
+  ])
 }
 
 const METER_CELLS = SELECTABLE_EFFORTS.length

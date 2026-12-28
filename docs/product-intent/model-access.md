@@ -86,9 +86,9 @@ When a recoverable authentication or provider-configuration condition blocks aut
 
 Provider requests identify Flywheel consistently wherever the provider permits application attribution, while required provider compatibility identities remain intact.
 
-## PI-MODEL-008: Model lists mark only what the person changed
+## PI-MODEL-008: Model lists give their width to roles and models
 
-A list of model assignments says set by you beside a role whose own setting gives it another model or effort than it would inherit. Every other role shows its model and effort without a mark.
+A list of model assignments shows each role's name, model, and effort. The terminal adds no mark for a role that the person changed, because the mark took the cells of the role names; the model picker of the role marks its default and current models. A web or phone list, which wraps a long name instead of cutting it, says set by you beside a role whose own setting gives it another model or effort than it would inherit.
 
 ## PI-MODEL-009: Provider controls target exact accounts
 

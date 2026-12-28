@@ -56,14 +56,12 @@ export function ModelModal(props: ModelModalProps) {
   const assignments = createMemo(() => props.state.assignmentItems)
   const options = createMemo(() => props.state.modelOptions)
   const auth = createMemo(() => props.state.auth)
-  // One subscription for every row: a row reads a boolean, not the whole state.
-  const workflowScope = createMemo(() => props.state.scope === "workflow")
   // Assignment rows can use the full area inside the frame except the viewport gap and scroll bar.
   const footerWidth = createMemo(() => modalWidth() - MODAL_FRAME_HORIZONTAL_INSET)
   const contentWidth = createMemo(() => view().kind === "assignments" ? footerWidth() - 3 : modelModalContentWidth(modalWidth()))
   const rows = createMemo(() => {
     const current = view()
-    if (current.kind === "assignments") return assignmentRows(assignments(), contentWidth(), workflowScope(), auth())
+    if (current.kind === "assignments") return assignmentRows(assignments(), contentWidth(), auth())
     return modelRows(options())
   })
   const rowKeys = createMemo(() => rows().map(rowKey))
@@ -77,7 +75,7 @@ export function ModelModal(props: ModelModalProps) {
   const selectedPrice = createMemo(() => { const option = selectedModel(); return option && shownPrice(option, props.state.pendingSpeed) })
   const fastOn = createMemo(() => { const option = selectedModel(); return option !== undefined && fastSwitchOn(option, props.state.pendingSpeed) })
   const fastHover = useHoverHighlight()
-  // One subscription for every row, as for the scope: a change of the highlighted model redraws no mark.
+  // One subscription for every row: a change of the highlighted model redraws no mark.
   const pendingSpeed = createMemo(() => props.state.pendingSpeed)
   // Reserve the tallest offer across the list so moving the cursor never shifts the rows (PI-INTERACTION-062).
   // On a short terminal the line ends early after the state, because the prices above it already follow the speed.
@@ -145,7 +143,7 @@ export function ModelModal(props: ModelModalProps) {
               return current.kind === "model" && current.option.model !== null ? props.state.pendingEfforts.get(current.option.model) : undefined
             })
             const rowWidth = createMemo(() => row().kind === "assignment" ? rowContentWidth(rowPaddingLeft(row()), contentWidth()) : contentWidth())
-            const rowContent = createMemo(() => rowText(row(), isSelected(), theme, rowWidth(), auth(), pendingEffort(), workflowScope(), pendingSpeed()))
+            const rowContent = createMemo(() => rowText(row(), isSelected(), theme, rowWidth(), auth(), pendingEffort(), pendingSpeed()))
             return (
               <box selectable={false} backgroundColor={isSelected() ? theme.backgroundElement : undefined} paddingLeft={rowPaddingLeft(row())} paddingRight={row().kind === "assignment" ? 0 : 1} onMouseDown={() => selectRow(row(), index(), props.onSelect)}>
                 <text selectable={false} ref={(el: TextRenderable) => { createEffect(() => { el.content = rowContent() }) }} overflow="hidden" wrapMode="none" />
@@ -199,7 +197,7 @@ function rowKey(row: ModalRow, index: number): string {
   return `spacer:${index}`
 }
 
-function assignmentRows(items: readonly ModelAssignmentItem[], contentWidth: number, workflow: boolean, auth: ModelModalState["auth"]): ModalRow[] {
+function assignmentRows(items: readonly ModelAssignmentItem[], contentWidth: number, auth: ModelModalState["auth"]): ModalRow[] {
   const assignments = items.flatMap((item) => item.kind === "assignment" ? [item] : [])
   // One label column for the whole list, so every model starts in the same
   // column: the widest label sets it, and the row with the least room for a
@@ -208,7 +206,7 @@ function assignmentRows(items: readonly ModelAssignmentItem[], contentWidth: num
   const widestLabel = Math.max(ASSIGNMENT_LABEL_CELLS.standard, ...assignments.map((item) => itemPaddingLeft(item) + displayWidth(item.row.label)))
   const leastRoom = Math.min(...assignments.map((item) => {
     const indent = itemPaddingLeft(item)
-    return indent + assignmentLabelRoom(item.row, rowContentWidth(indent, contentWidth) - displayWidth(disclosureTrailer(item)), auth, workflow)
+    return indent + assignmentLabelRoom(item.row, rowContentWidth(indent, contentWidth) - displayWidth(disclosureTrailer(item)), auth)
   }))
   const labelWidth = Math.max(ASSIGNMENT_LABEL_CELLS.least, Math.min(widestLabel, leastRoom))
   return items.map((item) => ({
@@ -279,8 +277,8 @@ function emptyText(state: ModelModalState): string {
   return state.loading ? "Loading model assignments..." : state.workflowEmpty ?? "No model assignments found."
 }
 
-function rowText(row: ModalRow, selected: boolean, theme: TuiTheme, width: number, auth: ModelModalState["auth"], pendingEffort?: ModelSelectionEffort, workflow = false, pendingSpeed?: ModelModalState["pendingSpeed"]): StyledText {
-  if (row.kind === "assignment") return assignmentText(row.item, selected, theme, row.labelWidth, width, auth, workflow)
+function rowText(row: ModalRow, selected: boolean, theme: TuiTheme, width: number, auth: ModelModalState["auth"], pendingEffort?: ModelSelectionEffort, pendingSpeed?: ModelModalState["pendingSpeed"]): StyledText {
+  if (row.kind === "assignment") return assignmentText(row.item, selected, theme, row.labelWidth, width, auth)
   if (row.kind === "model-tier") return tierText(row.tier, theme)
   if (row.kind === "model") {
     return modelText(row.option, selected, theme, width, row.column, pendingEffort, pendingSpeed)
@@ -298,7 +296,7 @@ function disclosureTrailer(item: ModelAssignmentItem): string {
   return item.disclosure === undefined ? "" : ` ${modalDisclosureMarker(item.disclosure)}`
 }
 
-function assignmentText(item: ModelAssignmentItem, selected: boolean, theme: TuiTheme, labelWidth: number, width: number, auth: ModelModalState["auth"], workflow: boolean): StyledText {
+function assignmentText(item: ModelAssignmentItem, selected: boolean, theme: TuiTheme, labelWidth: number, width: number, auth: ModelModalState["auth"]): StyledText {
   if (item.kind === "available") {
     const label = `${selected ? ">" : " "} ${KERNEL_COMMAND_NAMES.available} ›`
     return new StyledText([stBold(stFg(theme.primary)(label))])
@@ -307,7 +305,7 @@ function assignmentText(item: ModelAssignmentItem, selected: boolean, theme: Tui
   if (item.kind === "heading") return new StyledText([stBold(stFg(theme.textMuted)(` ${item.title}`))])
   const { row } = item
   const trailer = disclosureTrailer(item)
-  const text = modelAssignmentText(row, selected, theme, labelWidth, width - displayWidth(trailer), row.slot.roleId === "chat" ? "heading" : "plain", auth, workflow)
+  const text = modelAssignmentText(row, selected, theme, labelWidth, width - displayWidth(trailer), row.slot.roleId === "chat" ? "heading" : "plain", auth)
   if (trailer === "") return text
   return new StyledText([...text.chunks, stFg(selected ? theme.primary : theme.textMuted)(trailer)])
 }
