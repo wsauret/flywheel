@@ -34,6 +34,9 @@ describe("web tool display", () => {
     expect(row({ open: { ref_id: "https://a.com/x" } }).detail).toBe("Open a.com/x");
     expect(row({ action: "search", query: "bun release notes" }).detail).toBe('Search "bun release notes"');
     expect(row({ action: "open", url: "https://a.com/x" }).detail).toBe("Open a.com/x");
+    expect(row({ search_query: [{ query: "bun" }, { q: "exa" }], click: [{ url: "view3", id: 2 }] }).detail).toBe('Search "bun" +2 more');
+    expect(row({ open: '[{"url":"https://a.com/x","line":"12"}]' }).detail).toBe("Open a.com/x");
+    expect(row({ find: { url: "view3", text: "updates" } }, "Release notes").detail).toBe('Find "updates" in Release notes');
   });
 
   it("keeps its neutral name while the input is absent, cut, or unreadable", () => {

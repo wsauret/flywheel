@@ -198,8 +198,40 @@ describe("web call conversion", () => {
     });
   });
 
+  it("reads alternate keys in mixed operation lists and reports the keys without their values", async () => {
+    const { commands, result } = await dispatched({
+      search_query: [{ q: "bun" }, { query: "releases", recency: "5", domains: ["bun.com"] }],
+      open: '[{"url":"https://bun.com/blog","line":"12"}]',
+      find: { url: "view3", text: "updates" },
+      click: [{ url: "view4", id: "0" }],
+      response_length: "short",
+    });
+    expect(commands).toEqual([{
+      search_query: [{ q: "bun" }, { q: "releases", recency: 5, domains: ["bun.com"] }],
+      open: [{ ref_id: "https://bun.com/blog", lineno: 12 }],
+      find: [{ ref_id: "view3", pattern: "updates" }],
+      click: [{ ref_id: "view4", id: 0 }],
+      response_length: "short",
+    }]);
+    expect(result.outcome).toBe("ok");
+    for (const [path, from, to] of [
+      ["search_query.1", "query", "q"], ["open.0", "url", "ref_id"], ["open.0", "line", "lineno"],
+      ["find.0", "url", "ref_id"], ["find.0", "text", "pattern"], ["click.0", "url", "ref_id"],
+    ]) expect(result.content).toContain(`\`${path}.${from}\` was read as \`${path}.${to}\``);
+    expect(result.content).not.toMatch(/bun|releases|view3|updates|view4|12/);
+  });
+
   it("refuses a call whose operation is not clear and returns the contract", async () => {
-    for (const input of [{ action: "search", url: "https://a.com/x" }, { action: "search", query: "x", open: [{ ref_id: "search1" }] }, { action: "open", url: "" }, { action: "find", query: "x" }]) {
+    for (const input of [
+      { action: "search", url: "https://a.com/x" }, { action: "search", query: "x", open: [{ ref_id: "search1" }] }, { action: "open", url: "" }, { action: "find", query: "x" },
+      { search_query: [{ q: "a", query: "b" }] },
+      { open: [{ url: "view1", ref_id: "view2" }] },
+      { open: [{ ref_id: "view1", line: 1, lineno: 2 }] },
+      { find: [{ url: "view1", text: "a", pattern: "b" }] },
+      { search_query: [{ query: "a" }, { q: "b", limit: 1 }] },
+      { open: [{ url: "view1", line: "1.5" }] },
+      { find: [{ url: "view1", text: "a" }, null] },
+    ]) {
       const { commands, result } = await dispatched(input);
       expect(commands).toEqual([]);
       expect(result).toMatchObject({ outcome: "error", content: expect.stringContaining("Contract of the web tool.") });

@@ -2,7 +2,7 @@ import { isRecord } from "../../../../guards/record.js";
 import { readJsonValue } from "../../../../providers/llm/json-parse.js";
 import { strField, type ToolInput } from "../detail-helpers.js";
 import type { ToolDisplay } from "../types.js";
-import { declaredWebCall, WEB_OPERATION_KINDS, type WebOperationKind } from "../web-call.js";
+import { declaredWebCall, declaredWebOperation, WEB_OPERATION_KINDS, type WebOperationKind } from "../web-call.js";
 
 /** The operations of one list. A recorded call keeps what the model sent, which can be the list or an entry as JSON
  *  text, or one entry without its list. Dispatch reads each of these before the call runs. */
@@ -49,7 +49,7 @@ export const webDisplay: ToolDisplay = {
   getPresentation: (input, _executionCwd, context) => {
     const call: ToolInput = declaredWebCall(input) ?? input;
     const [first, ...further] = WEB_OPERATION_KINDS.flatMap((kind) =>
-      operations(call[kind]).flatMap((operation) => operationText(kind, operation, context?.targetDescription) ?? []));
+      operations(call[kind]).flatMap((operation) => operationText(kind, declaredWebOperation(kind, operation), context?.targetDescription) ?? []));
     if (first === undefined) return "input_not_ready";
     return { name: "Web", detail: further.length === 0 ? first : `${first} +${further.length} more` };
   },

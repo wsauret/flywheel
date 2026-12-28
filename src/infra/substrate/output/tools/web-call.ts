@@ -6,6 +6,25 @@ export const WEB_OPERATION_KINDS = ["search_query", "open", "find", "click"] as 
 
 export type WebOperationKind = (typeof WEB_OPERATION_KINDS)[number];
 
+const operationKeys = {
+  search_query: [["query", "q"]],
+  open: [["url", "ref_id"], ["line", "lineno"]],
+  find: [["url", "ref_id"], ["text", "pattern"]],
+  click: [["url", "ref_id"]],
+} as const;
+
+/** Read an operation as dispatch and the recorded row do. Leave conflicting and unknown keys for schema validation. */
+export function declaredWebOperation(kind: WebOperationKind, entry: ToolInput, renamed?: (from: string, to: string) => void): ToolInput {
+  let result = entry;
+  for (const [from, to] of operationKeys[kind]) {
+    if (!Object.hasOwn(entry, from) || Object.hasOwn(entry, to)) continue;
+    const { [from]: value, ...rest } = result;
+    result = { ...rest, [to]: value };
+    renamed?.(from, to);
+  }
+  return result;
+}
+
 /** The declared form of a call that names its one operation in an `action` field, as models write it before they read
  *  the contract: `{action: "search", query}` or `{action: "open", url}`. Undefined for every other input, one with a
  *  further key included, because its meaning is not clear. The tool converts a live call with this reader, and the row

@@ -5,10 +5,12 @@
  * provider's backend, and no fetched page content ever executes locally.
  */
 
-import { declaredWebCall } from "../../../infra/substrate/output/tools/web-call.js";
+import { isRecord } from "../../../infra/guards/record.js";
+import { declaredWebCall, declaredWebOperation, WEB_OPERATION_KINDS } from "../../../infra/substrate/output/tools/web-call.js";
 import type { WebOperationOutcome, WebSearchPort, WebSearchCommand, WebSearchResponse } from "../web-search/types.js";
 import { UNKNOWN_REFERENCE, webOperations, WebSearchError } from "../web-search/types.js";
-import type { AdvertisedTool, RuntimeTool, ToolResult } from "./types.js";
+import { coerceToolInput, describeInputRepair } from "./input/coerce-input.js";
+import type { AdvertisedTool, RuntimeTool, RuntimeToolInput, ToolResult } from "./types.js";
 
 /** The web tool as the model sees it, whichever retrieval provider serves it. */
 export const WEB_TOOL_DEFINITION: AdvertisedTool = {
@@ -94,9 +96,33 @@ export function createWebTool(webSearch: WebSearchPort): RuntimeTool {
     ...WEB_TOOL_DEFINITION,
     async prepareAdmission(input) {
       const declared = declaredWebCall(input);
-      if (declared === undefined) return {};
-      const [action, field, list] = "open" in declared ? ["open", "url", "open"] : ["search", "query", "search_query"];
-      return { repair: { input: declared, notice: `Note: \`action: "${action}"\` with \`${field}\` was read as one entry of \`${list}\`.` } };
+      if (declared !== undefined) {
+        const [action, field, list] = "open" in declared ? ["open", "url", "open"] : ["search", "query", "search_query"];
+        return { repair: { input: declared, notice: `Note: \`action: "${action}"\` with \`${field}\` was read as one entry of \`${list}\`.` } };
+      }
+      const notices: string[] = [];
+      const changed: RuntimeToolInput = {};
+      for (const kind of WEB_OPERATION_KINDS) {
+        const value = input[kind];
+        const entries: unknown[] = Array.isArray(value) ? value : [value];
+        let list: unknown[] | undefined;
+        for (const [index, entry] of entries.entries()) {
+          if (!isRecord(entry)) continue;
+          const operation = declaredWebOperation(kind, entry, (from, to) => {
+            notices.push(describeInputRepair({ kind: "renamed_key", from, path: `${kind}.${index}.${to}` }));
+          });
+          if (operation === entry) continue;
+          list ??= [...entries];
+          list[index] = operation;
+        }
+        if (!list) continue;
+        if (!Array.isArray(value)) notices.push(describeInputRepair({ kind: "wrapped_in_array", path: kind }));
+        changed[kind] = list;
+      }
+      if (!notices.length) return {};
+      // Dispatch could not coerce values under undeclared keys, such as a line number sent as text.
+      const coerced = coerceToolInput(changed, WEB_TOOL_DEFINITION.inputSchema, repair => notices.push(describeInputRepair(repair)));
+      return { repair: { input: { ...input, ...coerced }, notice: notices.join("\n") } };
     },
     async execute(input, context): Promise<ToolResult> {
       // SAFETY: the dispatcher validated input against this tool's inputSchema, which is the JSON Schema rendering of WebSearchCommand.
