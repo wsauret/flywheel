@@ -1,0 +1,22 @@
+src/agent-skills/design-by-experiment/SKILL.md
+  h_4b47e9e4a8b456 29-32,50
+src/orchestration/modules/workflows/definitions/skills/workflow-authoring/SKILL.md
+  h_4b47e9e4a8b456 9,21-24,27
+src/orchestration/modules/workflows/definitions/skills/workflow-authoring/examples/compare-experiments.workflow.yaml
+  h_4b47e9e4a8b456 1-9,11,17-20,28,30-31,34,36-53,56,58-59,63-87,91-110,114-117,119-120
+tests/integration/orchestration/workflow-authoring-examples.test.ts
+  h_4b47e9e4a8b456 12,168-176,264,282,405-417
+tests/unit/workflows/workflow-authoring-skill.test.ts
+  h_4b47e9e4a8b456 14,23,34,108-154
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "cb1f5661e1a95a3ac0e97fd380e6bc4693acb22e",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
