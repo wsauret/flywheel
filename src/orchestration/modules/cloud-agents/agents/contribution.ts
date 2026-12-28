@@ -1,9 +1,9 @@
 /** The module's execution environments, as the kernel opens them (ARCH-STRUCTURE-048). What a project without cloud agents
  *  needs is here, and everything else loads at the first agent on a machine. */
 
-import { lstat, realpath } from "node:fs/promises"
+import { realpath } from "node:fs/promises"
 import { resolve } from "node:path"
-import { errnoCode } from "../../../../infra/platform/files/system-error.js"
+import { managedHost } from "../control/managed-installation.js"
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
 import { Log } from "../../../../infra/diagnostics/log.js"
 import { ownedCommandRunner } from "../../../../infra/owned-command.js"
@@ -32,17 +32,6 @@ interface CloudEnvironments extends ModuleExecutionEnvironments {
   /** Whether a new agent of the project starts on a cloud machine unless its own launch keeps it on the project's
    *  computer: this runtime serves the project, its setting says cloud machines, and an image serves it. */
   placesOnMachines(projectRoot: string): boolean
-}
-
-async function managedHost(): Promise<boolean> {
-  if (process.platform !== "linux") return false
-  try {
-    const marker = await lstat("/etc/flywheel/managed-host")
-    return marker.isFile() && marker.uid === 0 && (marker.mode & 0o022) === 0
-  } catch (error) {
-    if (errnoCode(error) === "ENOENT") return false
-    throw error
-  }
 }
 
 export function createCloudEnvironments(lane: ServeLane, ports: ProjectAgentsPorts & { managedHost?: () => Promise<boolean> } = {}): CloudEnvironments {

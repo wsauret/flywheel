@@ -1,10 +1,11 @@
 import { REGION_NAME, xmlValues, type AwsClient } from "../aws/aws-client.js"
 import { AwsError, isRefusal, unlessAbsent } from "../aws/aws-error.js"
+import { makeIdentityCertificates } from "../aws/identity/certificates.js"
 import type { CloudIdentity } from "../aws/identity/identity-store.js"
 import { BUILD_ROLE, bucketName, bucketPrefix, buildRolePolicy, buildRoleTrust, OWN_TAG, personPolicy, SERVICE_LINKED_ROLE } from "./account-objects.js"
 import { ForeignObject, type AccountObject } from "./foreign-object.js"
 import { createRole, deleteRole, hasOwnTag, inspectRole, writeRolePolicy } from "./iam-role.js"
-import { createIdentity, inspectIdentity } from "./identity-objects.js"
+import { inspectIdentity, registerIdentity } from "./identity-objects.js"
 
 /** Why Flywheel does not set up an account. `leftBehind` names each object that this setup made and could not delete
  *  again. */
@@ -33,24 +34,34 @@ export async function inspectAccount(aws: AwsClient, { account, installation, id
 /** Makes the bucket, the build role, and the cloud identity, or adopts those that Flywheel made before. When it is
  *  refused on the way, it deletes what it made, so that nothing stays. */
 export async function createAccountObjects(aws: AwsClient, owner: SetupOwner): Promise<{ readonly kind: "ready"; readonly identity: CloudIdentity } | SetupRefusal> {
+  return setup(aws, owner, undefined, (anchor) => anchor.state === "ready" && owner.identity ? owner.identity : makeIdentityCertificates(anchor.name))
+}
+
+/** A managed installation supplies only its public authority. Never mint or replace its keys here. */
+export function registerMachineObjects(aws: AwsClient, account: string, installation: string, authority: string) {
+  return setup(aws, { account, installation, identity: undefined }, authority, () => ({ authority }))
+}
+
+async function setup<T extends { readonly authority: string }>(aws: AwsClient, owner: SetupOwner, managedAuthority: string | undefined, certificates: (anchor: AccountObject) => T) {
   const { account } = owner
   const undos: { readonly object: string; readonly undo: () => Promise<void> }[] = []
   const made = (object: string, undo: () => Promise<void>): void => { undos.push({ object, undo }) }
   const result = await refusing(account, async () => {
     // Everything is read first, so that a foreign object stops the setup before it makes anything.
-    const [bucket, role, found] = await Promise.all([inspectBucket(aws, account), inspectBuildRole(aws, account), inspectIdentity(aws, account, owner.installation, owner.identity)])
+    const [bucket, role, found] = await Promise.all([inspectBucket(aws, account), inspectBuildRole(aws, account), inspectIdentity(aws, account, owner.installation, owner.identity, managedAuthority)])
     // The build role comes first, because the right to make roles is the one that a person most often lacks. The role of
     // the identity cannot, because it names its trust anchor.
     const builder = { name: BUILD_ROLE, description: "Builds the machine images of Flywheel cloud machines", tags: { [OWN_TAG.key]: OWN_TAG.value }, policy: buildRolePolicy(account) }
     if (role.state === "absent" && await createRole(aws, builder, buildRoleTrust(account))) made(`role ${BUILD_ROLE}`, () => deleteRole(aws, BUILD_ROLE))
     if (role.state !== "ready") await writeRolePolicy(aws, builder)
-    const identity = await createIdentity(aws, account, owner.installation, owner.identity, found, made)
+    const issued = certificates(found.objects.anchor)
+    const registration = await registerIdentity(aws, account, owner.installation, issued.authority, managedAuthority !== undefined, found, made)
     if (bucket.state === "absent" && await createBucket(aws, bucket.name)) made(`bucket ${bucket.name}`, async () => { await aws.s3("DeleteBucket", "DELETE", [bucket.name]) })
     if (bucket.state !== "ready") {
       await aws.s3("PutBucketPublicAccessBlock", "PUT", [bucket.name], { query: { publicAccessBlock: "" }, body: PUBLIC_ACCESS_BLOCK })
       await aws.s3("PutLifecycleConfiguration", "PUT", [bucket.name], { query: { lifecycle: "" }, body: EXPIRY })
     }
-    return { kind: "ready" as const, identity }
+    return { kind: "ready" as const, identity: { ...issued, ...registration } }
   })
   if (result.kind === "ready") return result
   const undone = await Promise.allSettled(undos.map(({ undo }) => undo()))

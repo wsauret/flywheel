@@ -9,6 +9,8 @@ import type { ServeLane } from "../../../../infra/platform/cli-subprocess.js"
 import type { AccountModuleService } from "../../../app-service/account/projects/account-module-services.js"
 import type { RuntimeConfigOwner } from "../../../config/runtime-config-owner.js"
 import { inspectRemoval, removeAccountObjects, type RemovalInspection, type RemovalReport } from "./account-removal.js"
+import type { MachineCertificateSchema, MachineRegistration } from "../../../../protocol/modules/cloud-agents/account-requests.js"
+import { acceptRegistration, prepareMachine } from "./managed-installation.js"
 import { isImageIn } from "../account/account-objects.js"
 import { createAccountObjects, inspectAccount, type SetupRefusal } from "../account/account-setup.js"
 import type { AccountObject } from "../account/foreign-object.js"
@@ -96,6 +98,10 @@ export interface CloudMachinesAccountService extends AccountModuleService {
     /** Keeps a setup that waits for other work in the account from starting. */
     readonly signal?: AbortSignal
   }): Promise<SetupResult>
+  /** Returns the managed installation's public authority, never the signing key. */
+  machineCertificate(): Promise<typeof MachineCertificateSchema.Type>
+  /** Proves a registration against AWS before publishing the identity and project. */
+  registerMachine(projectRoot: string, registration: MachineRegistration): Promise<void>
   /** The person's choice for a project, or undefined for one that is not set up. */
   project(projectRoot: string): CloudAgentsProject | undefined
   /** Every project that is set up, by canonical root. */
@@ -146,6 +152,7 @@ export interface CloudMachinesAccountServiceOptions {
   readonly lane: ServeLane
   readonly config: Pick<RuntimeConfigOwner, "snapshot" | "mutateSection">
   readonly launcher: Pick<LauncherScope, "spawnOwned">
+  readonly managedMachine?: () => Promise<string>
   readonly cli?: AwsCli
   /** The person's sign-in of a profile. */
   readonly signIn?: (profile: string) => AwsCredentialSource
@@ -207,12 +214,12 @@ export function createCloudMachinesAccountService(options: CloudMachinesAccountS
   }
 
   /** Waits until AWS accepts a new or changed identity. */
-  async function firstSession(place: CloudPlace): Promise<void> {
+  async function firstSession(place: CloudPlace, source?: AwsCredentialSource): Promise<void> {
     // The earlier credentials would hide that AWS does not accept the identity yet.
     sessions.delete(keyOf(place))
     for (let polls = 1; ; polls += 1) {
       try {
-        await identityOf(place).current()
+        await (source ?? identityOf(place)).current()
         refusals.delete(keyOf(place))
         return
       } catch (error) {
@@ -221,6 +228,29 @@ export function createCloudMachinesAccountService(options: CloudMachinesAccountS
         await sleep(FIRST_SESSION_POLL_MS, stop.signal)
       }
     }
+  }
+
+  async function recordSetup(projectRoot: string, destination: AccountChoice & CloudPlace, environmentFiles?: readonly string[], automatic?: true): Promise<void> {
+    await edit(projectRoot, (before, current) => {
+      if (automatic) {
+        requireAvailable(destination, current, before)
+        // A restart can replay the original confirmation after a later edit or opt-out.
+        if (before) return {}
+      }
+      const project = {
+        ...destination,
+        agents: before?.agents ?? (automatic ? "default" : "cloud-machines"),
+        environment_files: environmentFiles ?? (before && sameDestination(before, destination) ? before.environment_files : []),
+      } as const
+      return automatic ? { project, automatic: destination } : { project }
+    })
+    // A refused identity stops the follower of a build, and this setup can have repaired it.
+    followRunningBuilds()
+  }
+
+  async function managedIdentity() {
+    if (options.lane !== "installed") throw new Error("Managed setup requires the installed Flywheel service.")
+    return prepareMachine(store, identities, options.managedMachine)
   }
 
   const projects = (): ReadonlyMap<string, CloudAgentsProject> => cloudAgentsProjects(options.config)
@@ -319,7 +349,7 @@ export function createCloudMachinesAccountService(options: CloudMachinesAccountS
     for (const [projectRoot, project] of projects()) {
       if (project.account === place.account && project.region === place.region) await edit(projectRoot, () => ({ project: null }))
     }
-    if (identities.read(place) !== undefined) await identities.write(place, undefined)
+    if (identities.regions(place.account).includes(place.region)) await identities.write(place, undefined)
     sessions.delete(keyOf(place))
   }
 
@@ -355,22 +385,23 @@ export function createCloudMachinesAccountService(options: CloudMachinesAccountS
       if (result.kind !== "ready") return result
       await identities.write(place, result.identity)
       await firstSession(place)
-      await edit(projectRoot, (before, current) => {
-        if (automatic) {
-          requireAvailable(destination, current, before)
-          // A restart can replay the original confirmation after a later edit or opt-out.
-          if (before) return {}
-        }
-        const project = {
-          ...destination,
-          agents: before?.agents ?? (automatic ? "default" : "cloud-machines"),
-          environment_files: environmentFiles ?? (before && sameDestination(before, destination) ? before.environment_files : []),
-        } as const
-        return automatic ? { project, automatic: destination } : { project }
-      })
-      // A refused identity stops the follower of a build, and this setup can have repaired it.
-      followRunningBuilds()
+      await recordSetup(projectRoot, destination, environmentFiles, automatic)
       return { kind: "ready" }
+    }),
+    machineCertificate: () => accountLane.run(async () => {
+      const { machine, authority } = await managedIdentity()
+      return { ...machine, authority }
+    }),
+    registerMachine: (projectRoot, registration) => accountLane.run(async () => {
+      const prepared = await managedIdentity()
+      const identity = acceptRegistration(prepared, registration)
+      const { account, region } = prepared.machine
+      const place = { account, region }
+      requireAvailable(place, undefined, cloudAgentsProject(options.config, projectRoot))
+      await firstSession(place, createCloudIdentityCredentials({ place, identity: () => identity, signal: stop.signal, fetch: request }))
+      await identities.write(place, identity)
+      await recordSetup(projectRoot, { ...place, profile: registration.profile })
+      log.info("cloud machine account setup ended", { region, outcome: "registered" })
     }),
     project: (projectRoot) => cloudAgentsProject(options.config, projectRoot),
     projects,

@@ -2,7 +2,7 @@ import { isDeepStrictEqual } from "node:util"
 import { Option, Schema } from "effect"
 import { xmlValues, type AwsClient } from "../aws/aws-client.js"
 import { isRefusal, unlessAbsent } from "../aws/aws-error.js"
-import { OWN_TAG, ROLE_POLICY, type PolicyDocument, type Tags } from "./account-objects.js"
+import { INSTALLATION_TAG, OWN_TAG, ROLE_POLICY, type PolicyDocument, type Tags } from "./account-objects.js"
 import { ForeignObject, type AccountObject } from "./foreign-object.js"
 
 /** One role of Flywheel's, with everything that it must have and nothing more. */
@@ -15,11 +15,12 @@ export interface OwnRole {
 
 /** Finds a role and compares it with what it must be. `trust` says who can take it, and what another trust means: a
  *  role that no longer fits, or one that is not ours to use. A role without its policy is incomplete. */
-export async function inspectRole(aws: AwsClient, expected: Pick<OwnRole, "name" | "policy">, trust: { readonly document: PolicyDocument | undefined; readonly otherwise: "incomplete" | "foreign" }): Promise<AccountObject> {
+export async function inspectRole(aws: AwsClient, expected: Pick<OwnRole, "name" | "policy">, trust: { readonly document: PolicyDocument | undefined; readonly otherwise: "incomplete" | "foreign"; readonly installation?: string }): Promise<AccountObject> {
   const { name } = expected
   const role = await unlessAbsent(() => aws.iam("GetRole", { RoleName: name }), "NoSuchEntity")
   if (role === undefined) return { kind: "role", name, state: "absent" }
   if (!hasOwnTag(role)) throw notOurs(name)
+  if (trust.installation !== undefined && !hasTag(role, INSTALLATION_TAG, trust.installation)) throw notOurs(name)
   const [inline, attached] = await Promise.all([aws.iam("ListRolePolicies", { RoleName: name }), aws.iam("ListAttachedRolePolicies", { RoleName: name })])
   const policies = xmlValues(inline, "member")
   const policy = policies.includes(ROLE_POLICY) ? xmlValues(await aws.iam("GetRolePolicy", { RoleName: name, PolicyName: ROLE_POLICY }), "PolicyDocument")[0] : undefined
@@ -65,8 +66,14 @@ export async function deleteOwnRole(aws: AwsClient, name: string): Promise<void>
 const notOurs = (name: string): ForeignObject => new ForeignObject({ kind: "role", name }, `The role ${name} exists, but Flywheel did not make it.`)
 
 /** Whether the tags of a bucket or a role hold ours. S3 writes the key of a tag before its value, and IAM after it. */
-export const hasOwnTag = (xml: string): boolean =>
-  new RegExp(`<Key>${OWN_TAG.key}</Key>\\s*<Value>${OWN_TAG.value}</Value>|<Value>${OWN_TAG.value}</Value>\\s*<Key>${OWN_TAG.key}</Key>`).test(xml)
+export const hasOwnTag = (xml: string): boolean => hasTag(xml, OWN_TAG.key, OWN_TAG.value)
+
+function hasTag(xml: string, key: string, value: string): boolean {
+  for (const [, tag = ""] of xml.matchAll(/<(?:member|Tag)>(.*?)<\/(?:member|Tag)>/gs)) {
+    if (xmlValues(tag, "Key")[0] === key && xmlValues(tag, "Value")[0] === value) return true
+  }
+  return false
+}
 
 const decodeDocument = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown))
 /** Whether IAM's URL-encoded policy text states the same as `expected`. */

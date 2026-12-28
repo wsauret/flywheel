@@ -43,7 +43,7 @@ function hostFactory({ directories, launcher }: Pick<CliCommandContext, "directo
 }
 
 /** The verb on this process's terminal, browser, launcher, and exit status. */
-async function runMachineSetupCommand(args: readonly string[], context: Pick<CliCommandContext, "directories" | "launcher" | "prompt" | "cancelledPromptStatus" | "machineSetups" | "machineEstimates">): Promise<void> {
+async function runMachineSetupCommand(args: readonly string[], context: Pick<CliCommandContext, "directories" | "launcher" | "prompt" | "cancelledPromptStatus" | "machineSetups" | "machineEstimates" | "machineEnrollments">): Promise<void> {
   const { directories } = context
   const profileSend = { ...profileSendDependencies(context), keepsFreePlan: true }
   const runCommand = ownedCommandRunner(context.launcher.scope)
@@ -82,6 +82,7 @@ async function runMachineSetupCommand(args: readonly string[], context: Pick<Cli
     runCommand,
     machineSetups: context.machineSetups ?? [],
     machineEstimates: context.machineEstimates ?? [],
+    machineEnrollments: context.machineEnrollments ?? [],
     cancelledPromptStatus: context.cancelledPromptStatus,
     repository: updateRepository(),
     openClient: () => openTerminalRelayClient(directories.userDataRoot),

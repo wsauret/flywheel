@@ -2,7 +2,7 @@ import { Redacted, Schema } from "effect"
 import type { ServeLane } from "../../../../../infra/platform/cli-subprocess.js"
 import { accountAuthDir, accountSecretFile } from "../../../../../infra/platform/files/paths.js"
 import { lockedJsonStorePath, mutateLockedJsonStore, readLockedJsonStore, type LockedJsonStoreOptions } from "../../../../../infra/providers/auth/store/locked-json-store.js"
-import type { IdentityCertificates } from "./certificates.js"
+import { makeIdentityCertificates, type IdentityCertificates } from "./certificates.js"
 
 /** With what one installation runs cloud machines in one account and region (ARCH-BOUNDARIES-019). */
 export interface CloudIdentity extends IdentityCertificates {
@@ -33,6 +33,8 @@ export interface CloudPlace { readonly account: string; readonly region: string 
 export interface CloudIdentityStore {
   /** Throws for a file that this release cannot read. */
   read(place: CloudPlace): CloudIdentity | undefined
+  /** Reuses a pending key across service restarts. Only write publishes a usable identity. */
+  prepare(place: CloudPlace, role: string, name: string): Promise<IdentityCertificates>
   /** The regions of `account` that have an identity. */
   regions(account: string): readonly string[]
   /** Replaces the identity of one place. Undefined forgets it. */
@@ -56,7 +58,24 @@ export function createCloudIdentityStore(userDataRoot: string, lane: ServeLane):
     return state.tag === "valid" ? state.value : new Map()
   }
   return {
-    read: (place) => read().get(keyOf(place)),
+    read(place) {
+      const identity = read().get(keyOf(place))
+      return identity?.trustAnchorArn ? identity : undefined
+    },
+    async prepare(place, role, name) {
+      const key = keyOf(place)
+      const existing = read().get(key)
+      if (existing !== undefined) {
+        if (existing.roleArn !== role) throw new Error("The stored cloud identity belongs to another installation.")
+        return existing
+      }
+      // The account lane serializes setup. Empty ARNs mean that AWS has not issued them yet.
+      const certificates = makeIdentityCertificates(name)
+      await mutateLockedJsonStore(options, identities => {
+        identities.set(key, { ...certificates, roleArn: role, trustAnchorArn: "", profileArn: "" })
+      })
+      return certificates
+    },
     regions: (account) => [...read().keys()].filter((place) => place.startsWith(`${account}/`)).map((place) => place.slice(account.length + 1)),
     async write(place, identity) {
       await mutateLockedJsonStore(options, (identities) => {

@@ -2,7 +2,6 @@ import { isDeepStrictEqual } from "node:util"
 import { Schema } from "effect"
 import type { AwsClient } from "../aws/aws-client.js"
 import { unlessAbsent } from "../aws/aws-error.js"
-import { makeIdentityCertificates } from "../aws/identity/certificates.js"
 import { SESSION_SECONDS } from "../aws/identity/identity-credentials.js"
 import type { CloudIdentity } from "../aws/identity/identity-store.js"
 import { IDENTITY_PREFIX, identityName, identityPolicy, identityTags, identityTrust, INSTALLATION_TAG, OWN_TAG, roleArn } from "./account-objects.js"
@@ -42,18 +41,23 @@ const identityRole = (account: string, region: string, installation: string): Ow
 
 /** Finds the cloud identity of an installation in the client's region, and changes nothing. `own` is the identity that
  *  this computer holds: an anchor with another certificate is ours but no longer fits. */
-export async function inspectIdentity(aws: AwsClient, account: string, installation: string, own: CloudIdentity | undefined): Promise<FoundIdentity> {
+export async function inspectIdentity(aws: AwsClient, account: string, installation: string, own: CloudIdentity | undefined, managedAuthority?: string): Promise<FoundIdentity> {
   const name = identityName(installation, aws.region)
   const [anchors, profiles] = await Promise.all([listTrustAnchors(aws), listProfiles(aws)])
-  const anchor = await requireOwn(aws, "trust-anchor", anchors.filter((found) => found.name === name), ({ trustAnchorArn }) => trustAnchorArn, ({ trustAnchorArn }) => trustAnchorArn === own?.trustAnchorArn)
-  const profile = await requireOwn(aws, "profile", profiles.filter((found) => found.name === name), ({ profileArn }) => profileArn, ({ profileArn }) => profileArn === own?.profileArn)
+  const managed = managedAuthority !== undefined
+  const matches = anchors.filter((found) => found.name === name)
+  if (managed && matches.some(anchor => certificateText(anchor.source.sourceData.x509CertificateData) !== certificateText(managedAuthority))) {
+    throw new ForeignObject({ kind: "trust-anchor", name }, `A different certificate is already registered for ${name}.`)
+  }
+  const anchor = await requireOwn(aws, "trust-anchor", matches, ({ trustAnchorArn }) => trustAnchorArn, ({ trustAnchorArn }) => trustAnchorArn === own?.trustAnchorArn, managed ? installation : undefined)
+  const profile = await requireOwn(aws, "profile", profiles.filter((found) => found.name === name), ({ profileArn }) => profileArn, ({ profileArn }) => profileArn === own?.profileArn, managed ? installation : undefined)
   if (anchor?.enabled === false) throw new ForeignObject({ kind: "trust-anchor", name }, `The trust anchor ${name} is turned off in IAM Roles Anywhere. Turn it on there, or delete it.`)
   if (profile !== undefined && !(profile.enabled && isDeepStrictEqual(profile.roleArns, [roleArn(account, name)]) && !profile.managedPolicyArns?.length && !profile.sessionPolicy)) {
     throw new ForeignObject({ kind: "profile", name }, `The profile ${name} in IAM Roles Anywhere is turned off or has other settings than Flywheel gave it.`)
   }
   // The role names its trust anchor, so a new anchor needs a new trust. Only this installation has a role of this name.
-  const role = await inspectRole(aws, identityRole(account, aws.region, installation), { document: anchor && identityTrust(name, anchor.trustAnchorArn), otherwise: "incomplete" })
-  const fits = anchor !== undefined && own !== undefined && anchor.trustAnchorArn === own.trustAnchorArn && certificateText(anchor.source.sourceData.x509CertificateData) === certificateText(own.authority)
+  const role = await inspectRole(aws, identityRole(account, aws.region, installation), { document: anchor && identityTrust(name, anchor.trustAnchorArn), otherwise: managed ? "foreign" : "incomplete", ...(managed ? { installation } : {}) })
+  const fits = managed || anchor !== undefined && own !== undefined && anchor.trustAnchorArn === own.trustAnchorArn && certificateText(anchor.source.sourceData.x509CertificateData) === certificateText(own.authority)
   return {
     objects: {
       anchor: { kind: "trust-anchor", name, state: anchor === undefined ? "absent" : fits ? "ready" : "incomplete" },
@@ -65,14 +69,12 @@ export async function inspectIdentity(aws: AwsClient, account: string, installat
   }
 }
 
-/** Makes what `found` lacks, or adopts what is there, and answers the whole identity. A trust anchor that does not fit
- *  gets the certificate of a new key, which ends the old one. `made` receives how to undo each creation. */
-export async function createIdentity(aws: AwsClient, account: string, installation: string, own: CloudIdentity | undefined, found: FoundIdentity, made: (object: string, undo: () => Promise<void>) => void): Promise<CloudIdentity> {
+/** Installs a public authority. Only a local setup may replace existing trust. */
+export async function registerIdentity(aws: AwsClient, account: string, installation: string, authority: string, managed: boolean, found: FoundIdentity, made: (object: string, undo: () => Promise<void>) => void) {
   const role = identityRole(account, aws.region, installation)
   const { name } = role
   const tags = Object.entries(role.tags).map(([key, value]) => ({ key, value }))
-  const certificates = found.objects.anchor.state === "ready" && own !== undefined ? own : makeIdentityCertificates(name)
-  const source = { sourceType: "CERTIFICATE_BUNDLE", sourceData: { x509CertificateData: certificates.authority } }
+  const source = { sourceType: "CERTIFICATE_BUNDLE", sourceData: { x509CertificateData: authority } }
 
   const createTrustAnchor = async (): Promise<string> => {
     const { trustAnchor } = await aws.rolesAnywhere("CreateTrustAnchor", "POST", ["trustanchors"], Schema.Struct({ trustAnchor: TrustAnchorSchema }), { body: { name, enabled: true, source, tags } })
@@ -85,18 +87,22 @@ export async function createIdentity(aws: AwsClient, account: string, installati
     return profile.profileArn
   }
 
-  if (found.anchor !== undefined && found.objects.anchor.state === "incomplete") {
+  if (!managed && found.anchor !== undefined && found.objects.anchor.state === "incomplete") {
     await aws.rolesAnywhere("UpdateTrustAnchor", "PATCH", ["trustanchor", found.anchor.trustAnchorId], NothingSchema, { body: { source } })
   }
   const trustAnchorArn = found.anchor?.trustAnchorArn ?? await createTrustAnchor()
   if (found.objects.role.state !== "ready") {
     const trust = identityTrust(name, trustAnchorArn)
     if (found.objects.role.state === "absent" && await createRole(aws, role, trust)) made(`role ${name}`, () => deleteRole(aws, name))
-    else await aws.iam("UpdateAssumeRolePolicy", { RoleName: name, PolicyDocument: JSON.stringify(trust) })
+    else if (!managed) await aws.iam("UpdateAssumeRolePolicy", { RoleName: name, PolicyDocument: JSON.stringify(trust) })
+    else if (found.objects.role.state === "absent") {
+      // A simultaneous setup may have created the role against a different anchor.
+      throw new ForeignObject({ kind: "role", name }, `The role ${name} changed during setup. Repeat setup.`)
+    }
     await writeRolePolicy(aws, role)
   }
   const profileArn = found.profile?.profileArn ?? await createProfile()
-  return { authority: certificates.authority, key: certificates.key, trustAnchorArn, profileArn, roleArn: roleArn(account, name) }
+  return { trustAnchorArn, profileArn, roleArn: roleArn(account, name) }
 }
 
 /** The names of Flywheel's cloud identities in the client's region, with the installation that made each. */
@@ -121,9 +127,11 @@ export async function removeIdentity(aws: AwsClient, name: string): Promise<void
 }
 
 /** The first of `found`, or the one that this computer uses. Throws when one of them is not ours. */
-async function requireOwn<T extends { readonly name: string }>(aws: AwsClient, kind: AccountObject["kind"], found: readonly T[], arnOf: (object: T) => string, isUsed: (object: T) => boolean): Promise<T | undefined> {
+async function requireOwn<T extends { readonly name: string }>(aws: AwsClient, kind: AccountObject["kind"], found: readonly T[], arnOf: (object: T) => string, isUsed: (object: T) => boolean, installation?: string): Promise<T | undefined> {
   for (const object of found) {
-    if ((await readTags(aws, arnOf(object))).get(OWN_TAG.key) !== OWN_TAG.value) throw new ForeignObject({ kind, name: object.name }, `IAM Roles Anywhere has a ${kind === "profile" ? "profile" : "trust anchor"} ${object.name}, but Flywheel did not make it.`)
+    const tags = await readTags(aws, arnOf(object))
+    if (installation !== undefined && tags.get(INSTALLATION_TAG) !== installation) throw new ForeignObject({ kind, name: object.name }, `The ${kind} ${object.name} belongs to another installation.`)
+    if (tags.get(OWN_TAG.key) !== OWN_TAG.value) throw new ForeignObject({ kind, name: object.name }, `IAM Roles Anywhere has a ${kind === "profile" ? "profile" : "trust anchor"} ${object.name}, but Flywheel did not make it.`)
   }
   return found.find(isUsed) ?? found[0]
 }

@@ -80,7 +80,7 @@ if [ -f ${POWER_RESERVATION} ] && [ "$(cat ${POWER_RESERVATION})" = ${token} ]; 
 
 /** Issue a setup-only identity. Remove its private half on every exit. The
  *  server expires its authorization even if setup loses the connection. */
-export async function openAccess(aws: Aws, id: string, options: HostOptions): Promise<{ instance: string; ssh: SshCommand; guard(command: string): string; cleanup(): Promise<void> }> {
+export async function openAccess(aws: Aws, id: string, options: HostOptions, account: string): Promise<{ instance: string; ssh: SshCommand; guard(command: string): string; cleanup(): Promise<void> }> {
   const directory = mkdtempSync(join(tmpdir(), "flywheel-ec2-"))
   const identity = join(directory, "identity")
   const known = join(directory, "hosts")
@@ -110,7 +110,8 @@ cloud-init status --wait >&2
 command -v git >/dev/null || dnf -y install git >&2
 aws --version | grep -q '^aws-cli/2'
 install -d -m 755 /etc/flywheel
-touch /etc/flywheel/managed-host
+printf '%s\\n' ${shellQuoted(JSON.stringify({ account, region: options.region, instance: id }))} > /etc/flywheel/managed-host
+chmod 644 /etc/flywheel/managed-host
 runuser -u ec2-user -- sh -c ${shellQuoted(authorize)}
 cat /etc/ssh/ssh_host_ed25519_key.pub`, options.signal)
     if (host === "busy") throw new Error(`Another setup or power change is in progress on ${id}. Retry when it finishes.`)

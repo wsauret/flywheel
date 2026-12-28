@@ -6,7 +6,24 @@ import { AccountPlanSchema, ProjectFilesSchema, RemovalPlanSchema, ViewSchema } 
 const at = { projectRoot: Schema.NonEmptyString }
 const choice = { profile: Schema.optionalKey(Schema.NonEmptyString), region: Schema.optionalKey(Schema.NonEmptyString) }
 const confirmedAccount = Schema.NonEmptyString
+/** Public records exchanged over the managed machine's authenticated SSH connection. */
+export const MachineDestinationSchema = Schema.Struct({
+  account: Schema.String.check(Schema.isPattern(/^\d{12}$/)),
+  region: Schema.NonEmptyString,
+  instance: Schema.String.check(Schema.isPattern(/^i-[a-f0-9]+$/)),
+})
+export const MachineCertificateSchema = Schema.Struct({ ...MachineDestinationSchema.fields, authority: Schema.NonEmptyString })
+export const MachineRegistrationSchema = Schema.Struct({
+  ...MachineCertificateSchema.fields,
+  profile: Schema.NonEmptyString,
+  trustAnchorArn: Schema.NonEmptyString,
+  profileArn: Schema.NonEmptyString,
+})
+export type MachineRegistration = typeof MachineRegistrationSchema.Type
+
 const RequestSchema = Schema.Union([
+  Schema.Struct({ type: Schema.Literal("machine-certificate"), ...at }),
+  Schema.Struct({ type: Schema.Literal("register-machine"), ...at, registration: MachineRegistrationSchema }),
   Schema.Struct({ type: Schema.Literal("status"), ...at }),
   Schema.Struct({ type: Schema.Literal("idle"), ...at }),
   Schema.Struct({ type: Schema.Literal("log"), ...at }),
@@ -22,6 +39,7 @@ export type CloudAgentsAccountRequest = typeof RequestSchema.Type
 /** Each request gets one answer of its own kind. `set-up`, `build`, and `remove` get `refused`, or a `view` at each
  *  change until their work ended. The work goes on when the request leaves first. */
 const AnswerSchema = Schema.Union([
+  Schema.Struct({ type: Schema.Literal("machine-certificate"), certificate: MachineCertificateSchema }),
   Schema.Struct({ type: Schema.Literal("idle"), idle: Schema.Boolean }),
   Schema.Struct({ type: Schema.Literal("view"), view: ViewSchema }),
   Schema.Struct({ type: Schema.Literal("log"), log: Schema.NullOr(Schema.String) }),

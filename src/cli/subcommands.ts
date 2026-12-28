@@ -359,8 +359,9 @@ function moduleNounDispatch(name: string, noun: InstalledCliNoun, catalog: reado
     const prompt: CliCommandContext["prompt"] = async (question, options) => (readline ??= await import("./readline-prompt.js")).promptFromReadline(question, options)
     const cancelledPromptStatus: CliCommandContext["cancelledPromptStatus"] = (cause) => readline !== undefined && cause instanceof readline.PromptCancelled ? readline.promptCancelledExitCode(cause) : undefined
     const machineSetups = modules.contributions.flatMap(({ domain, value }) => domain === "cli" && value.machineSetup ? [value.machineSetup] : [])
+    const machineEnrollments = modules.installedContributions.flatMap(({ domain, value }) => domain === "cli" && value.machineEnrollment ? [value.machineEnrollment] : [])
     const machineEstimates = modules.installedContributions.flatMap(({ domain, value }) => domain === "cli" && value.machineEstimate ? [value.machineEstimate] : [])
-    await selected.verb.run(selected.args, { directories, launcher, resources, accountRequest, prompt, cancelledPromptStatus, enabledModuleIds: modules.enabledModuleIds, machineSetups, machineEstimates })
+    await selected.verb.run(selected.args, { directories, launcher, resources, accountRequest, prompt, cancelledPromptStatus, enabledModuleIds: modules.enabledModuleIds, machineSetups, machineEstimates, machineEnrollments })
   }
 }
 

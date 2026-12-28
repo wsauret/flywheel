@@ -4,25 +4,16 @@ import { CLOUD_AGENTS_USAGE } from "./usage.js"
 /** The code of a verb loads only when a person or an agent runs it. */
 function verb(name: "status" | "setup" | "build" | "log" | "remove", syntax: string, description: string): CliVerb {
   return { syntax, description, run: async (args: readonly string[], context: CliCommandContext) => {
-    // The SSH caller can relay an SSO device code. Other logins need a shell on the machine.
-    if (name === "setup" && args.length === 3 && args[0] === "--resolve-sign-in" && args[1] === "--profile" && args[2]) {
-      const { ownedCommandRunner } = await import("../../../../infra/owned-command.js")
-      const { createAwsCli } = await import("../aws/aws-cli.js")
-      const cli = createAwsCli({ run: ownedCommandRunner(context.launcher.scope), loginShellPath: () => undefined })
-      const { command, profile } = await cli.signInOf(args[2])
-      if (command[1] === "sso") console.log(profile)
-      else {
-        console.error(`Sign in on the machine with aws login for profile ${profile}.`)
-        process.exitCode = 1
-      }
-      return
-    }
     await (await import("./verbs.js")).runCloudAgentsVerb(name, args, context)
   } }
 }
 
 export const cloudAgentsNoun = {
   usage: CLOUD_AGENTS_USAGE,
+  async machineEnrollment(host, project, run) {
+    const { enrollMachine } = await import("./machine-enrollment.js")
+    await enrollMachine(host, project, { run, loginShellPath: () => undefined })
+  },
   async machineEstimate(region) {
     const { machineHourPrice } = await import("../account/machine-price.js")
     const price = await machineHourPrice(region, fetch, new AbortController().signal)

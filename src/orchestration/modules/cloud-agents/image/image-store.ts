@@ -60,7 +60,7 @@ export interface ImageStore {
   /** The one image that a project has in an account and region. */
   imageOf(projectRoot: string, place: CloudPlace): { readonly arn: string; readonly image: StoredImage } | undefined
   /** Makes the installation's identity when there is none yet. */
-  identify(): Promise<string>
+  identify(initial?: string): Promise<string>
   /** Replaces the record of one image. Undefined forgets it. */
   update(arn: string, change: (image: StoredImage | undefined) => StoredImage | undefined): Promise<void>
   /** Records that AWS lost the image `lost` and that `image` takes its place. It is one write, so the project has an image
@@ -91,9 +91,9 @@ export function createImageStore(userDataRoot: string, lane: ServeLane): ImageSt
       for (const [arn, image] of known()) if (image.projectRoot === projectRoot && image.gone !== true && isImageIn(arn, place)) return { arn, image }
       return undefined
     },
-    async identify() {
+    async identify(initial) {
       let identity = ""
-      await mutateLockedJsonStore(options, ({ installation }) => { identity = installation })
+      await mutateLockedJsonStore(initial === undefined ? options : { ...options, empty: () => ({ installation: initial, images: new Map() }) }, ({ installation }) => { identity = installation })
       return identity
     },
     async update(arn, change) {

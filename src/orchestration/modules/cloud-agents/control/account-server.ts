@@ -15,7 +15,7 @@ export interface CloudAgentsAccount extends AccountModuleService {
 export function createCloudAgentsAccount(account: CloudMachinesAccountService, control: CloudAgentsControl): CloudAgentsAccount {
   return {
     account, control,
-    serveRequest: serveCloudAgentsRequests(control),
+    serveRequest: serveCloudAgentsRequests(account, control),
     async dispose() {
       await Promise.all([control.dispose(), account.dispose()])
     },
@@ -23,7 +23,7 @@ export function createCloudAgentsAccount(account: CloudMachinesAccountService, c
 }
 
 /** Serves `flywheel cloud-agents`. */
-function serveCloudAgentsRequests(control: CloudAgentsControl): AccountModuleRequestServer {
+function serveCloudAgentsRequests(account: CloudMachinesAccountService, control: CloudAgentsControl): AccountModuleRequestServer {
   return async (raw, send, withdrawn) => {
     const request = decodeCloudAgentsRequest(raw)
     const { projectRoot } = request
@@ -56,6 +56,13 @@ function serveCloudAgentsRequests(control: CloudAgentsControl): AccountModuleReq
     const works = (): boolean => control.view(projectRoot).work !== null
 
     switch (request.type) {
+      case "machine-certificate": return await answer({ type: "machine-certificate", certificate: await account.machineCertificate() })
+      case "register-machine": {
+        const { account: confirmedAccount, region } = request.registration
+        await account.registerMachine(projectRoot, request.registration)
+        const environmentFiles = account.project(projectRoot)?.environment_files ?? []
+        return await follow(control.startSetup(projectRoot, { confirmedAccount, region, environmentFiles, ensureImage: true }), () => control.builds(projectRoot))
+      }
       case "idle": return await answer({ type: "idle", idle: control.idle() })
       case "status":
         // Nothing tells a command about a price that arrives after its answer.

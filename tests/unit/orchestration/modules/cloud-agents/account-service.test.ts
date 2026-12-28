@@ -62,6 +62,16 @@ describe("account setup", () => {
     expect(aws.calls).toEqual([])
   })
 
+  test("scoped removal forgets an unfinished managed registration and leaves another installation alone", async () => {
+    const other = await computer()
+    await other.setUp()
+    const { service } = await computer(other.aws, { managedMachine: async () => JSON.stringify({ account: ACCOUNT, region: REGION, instance: "i-0123456789abcdef0" }) })
+    const certificate = await service.machineCertificate()
+    await service.remove(REMOVAL)
+    expect((await service.machineCertificate()).authority).not.toBe(certificate.authority)
+    expect(other.aws.anchors.map(anchor => anchor.trustAnchorArn)).toEqual([other.identity()?.trustAnchorArn ?? "none"])
+  })
+
   test("the plan shows the account, five objects, the role that AWS adds, and the price, and creates nothing", async () => {
     const { aws, service } = await computer()
     const plan = await service.plan(CHOICE)

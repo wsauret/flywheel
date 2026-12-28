@@ -57,7 +57,7 @@ export interface CloudAgentsControl {
   /** Starts the unattended setup of the project, or joins the one that runs (PI-CLOUD-024). With `profile` it first sets up
    *  the AWS account. Without it, it goes on in the account that the project uses, and refuses a confirmation that no longer
    *  fits the project. Nothing goes to another account or region, and no untracked environment file that is not confirmed. */
-  startSetup(projectRoot: string, confirmed: { readonly confirmedAccount: string; readonly region: string; readonly environmentFiles: readonly string[]; readonly profile?: string | undefined; readonly automatic?: true | undefined }): CloudAgentsDone
+  startSetup(projectRoot: string, confirmed: { readonly ensureImage?: true; readonly confirmedAccount: string; readonly region: string; readonly environmentFiles: readonly string[]; readonly profile?: string | undefined; readonly automatic?: true | undefined }): CloudAgentsDone
   /** Asks for a new image in the background, because the one that serves is outdated or gone (PI-CLOUD-003). It answers at
    *  once and never throws. It builds once for all asks that come while a build runs, with the environment files that the
    *  person allowed, and only for a project whose image the person built before. After a failure it waits (`mayRetry`),
@@ -480,7 +480,7 @@ export function createCloudAgentsControl({ account, prepareImage, machines, buil
       if (started.ok && jobs.accountWork(projectRoot) !== undefined) jobs.forgetFailure(projectRoot)
       return started
     },
-    startSetup(projectRoot, { confirmedAccount, region, environmentFiles, profile, automatic }) {
+    startSetup(projectRoot, { confirmedAccount, region, environmentFiles, profile, automatic, ensureImage }) {
       if (jobs.running(projectRoot) && !jobs.checking(projectRoot)) return DONE
       if (working.has(projectRoot)) return refused("Work in the AWS account runs for this project. Wait until it ends.")
       const confirmed: ConfirmedSetup = { account: confirmedAccount, region, environmentFiles }
@@ -494,7 +494,7 @@ export function createCloudAgentsControl({ account, prepareImage, machines, buil
         if (isBusy(projectRoot)) return refused(BUILD_RUNS)
       } else if (building.has(projectRoot)) return refused(BUILD_RUNS)
       ended.delete(projectRoot)
-      jobs.start(projectRoot, profile === undefined ? confirmed : { ...confirmed, profile, ...(automatic ? { automatic } : {}) })
+      jobs.start(projectRoot, profile === undefined ? confirmed : { ...confirmed, profile, ...(automatic ? { automatic } : {}) }, ensureImage)
       return DONE
     },
     build(projectRoot, confirmedAccount) {

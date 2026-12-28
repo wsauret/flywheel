@@ -1,4 +1,5 @@
 import type { Redacted } from "effect"
+import type { OwnedCommandRunner } from "../../infra/owned-command.js"
 import type { StartupDirectories } from "../../infra/platform/files/directory-authorities.js"
 import type { LauncherContext } from "../../infra/process-supervisor.js"
 import type { PersistentProcessManager } from "../../infra/supervision/persistent/persistent-process-manager.js"
@@ -31,6 +32,17 @@ export interface MachineSetupHost {
 /** Sends the module's own settings and reports each result on this computer. */
 export type MachineSetupContribution = (directories: StartupDirectories, host: MachineSetupHost) => Promise<void>
 
+/** The local CLI verified this destination and the person confirmed it before SSH opened. */
+export interface MachineProject {
+  readonly root: string
+  readonly instance: string
+  readonly account: string
+  readonly region: string
+  readonly profile: string
+}
+
+type MachineEnrollment = (host: MachineSetupHost, project: MachineProject, run: OwnedCommandRunner) => Promise<void>
+
 /** What one `flywheel <noun> <verb>` runs against: the directory authorities
  *  the composition root selected (ARCH-DIRECTORIES-003), the launcher generation it owns,
  *  its process resources, and the lane's account service. */
@@ -42,6 +54,8 @@ export interface CliCommandContext {
   readonly enabledModuleIds: readonly string[]
   /** Settings senders of the enabled CLI nouns. */
   readonly machineSetups?: readonly MachineSetupContribution[]
+  /** Installed modules enroll a managed project through its guarded SSH connection. */
+  readonly machineEnrollments?: readonly MachineEnrollment[]
   /** Regional charges to show before the person accepts a managed project. */
   readonly machineEstimates?: readonly ((region: string) => Promise<string>)[]
   /** Sends `request` to the noun's module service in the lane's one account
@@ -96,6 +110,7 @@ export interface CliVerb extends CliVerbSummary {
  *  noun. Composition rejects two modules that claim one noun. */
 export interface CliNounContribution {
   readonly machineSetup?: MachineSetupContribution
+  readonly machineEnrollment?: MachineEnrollment
   readonly machineEstimate?: (region: string) => Promise<string>
   /** The noun's usage: help prints it to stdout, also the help of a verb that does not answer help itself, and a
    *  missing or unknown verb prints it to stderr. */

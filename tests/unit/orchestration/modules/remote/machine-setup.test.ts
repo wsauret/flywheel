@@ -29,11 +29,11 @@ const REFUSED = "The machine could not read me/private. Check the name, and give
 interface Script { readonly say?: readonly string[]; readonly questions?: readonly string[]; readonly output?: readonly string[]; readonly status: number }
 
 /** What a command of setup is for, by text that only it holds. */
-const KINDS = [["signin", "aws sso login"], ["setup", "cloud-agents setup --ensure-image"], ["pair", "remote pair"], ["github", "gh auth"], ["github", "auth login"], ["inspect", "--inspect-project"], ["tools", "mise"], ["receive", "--receive"], ["identity", "git config"]] as const
+const KINDS = [["pair", "remote pair"], ["github", "gh auth"], ["github", "auth login"], ["inspect", "--inspect-project"], ["tools", "mise"], ["receive", "--receive"], ["identity", "git config"]] as const
 
 /** The machine behind SSH, with its account home at `home`. It answers each
  *  command by what the command is for, and the real receiver takes uploads. */
-function fakeSsh(scripts: { readonly signin?: Script; readonly build?: Script; readonly pair?: Script; readonly github?: Script; readonly inspect?: Script | ((placement: string) => Script); readonly tools?: Script; readonly home?: string; readonly cutAfterParts?: number } = {}) {
+function fakeSsh(scripts: { readonly enrollmentError?: string; readonly pair?: Script; readonly github?: Script; readonly inspect?: Script | ((placement: string) => Script); readonly tools?: Script; readonly home?: string; readonly cutAfterParts?: number } = {}) {
   const home = scripts.home ?? machineHome(temporary("fw-machine-"))
   const loopback = loopbackHost(home, scripts.cutAfterParts === undefined ? {} : { cutAfterParts: scripts.cutAfterParts })
   const runs: { readonly kind: string; readonly command: readonly string[]; readonly env: SshCommand["env"]; readonly answers: string[]; ended: boolean }[] = []
@@ -47,7 +47,6 @@ function fakeSsh(scripts: { readonly signin?: Script; readonly build?: Script; r
     if (kind === "receive") return await loopback.host.start(last, terminal, stdin)
     const inspect = scripts.inspect ?? TARGET
     const answer = new Map<string, Script>([
-      ["signin", scripts.signin ?? { status: 0 }], ["setup", scripts.build ?? { status: 0 }],
       ["pair", scripts.pair ?? PAIRING], ["github", scripts.github ?? SIGNED_IN], ["tools", scripts.tools ?? { status: 0 }],
       ["inspect", typeof inspect === "function" ? inspect(last) : inspect],
     ])
@@ -64,7 +63,7 @@ function fakeSsh(scripts: { readonly signin?: Script; readonly build?: Script; r
     for (const line of script.output ?? []) terminal.output(line)
     return { exited: Promise.resolve(script.status), end }
   }
-  return { runner, runs, home, kinds: () => runs.map(({ kind }) => kind) }
+  return { runner, runs, home, enrollmentError: scripts.enrollmentError, kinds: () => runs.map(({ kind }) => kind) }
 }
 
 /** What the fake prompt answers to stand for Ctrl+C, and the rejection it makes. */
@@ -86,6 +85,10 @@ function setup(client: ReturnType<typeof fakeClient>, ssh: ReturnType<typeof fak
   const projectRoot = join(accountHome, "project")
   const deps: MachineSetupDependencies<typeof client> = {
     directories: { accountHome, userDataRoot: join(accountHome, ".flywheel"), projectRoot, executionCwd: projectRoot },
+    machineEnrollments: [async (_host, target) => {
+      if (ssh.enrollmentError) throw new Error(ssh.enrollmentError)
+      sent.push(JSON.stringify(target))
+    }],
     runCommand: async (command) => ({ stdout: command.at(-1) === "user.name" ? "Ann O'Hara\n" : "", stdoutBytes: new Uint8Array(), stderr: "", exitCode: 0, timedOut: false }),
     print: (line) => { printed.push(line) },
     error: (line) => { errors.push(line) },
@@ -207,7 +210,7 @@ describe("managed AWS machine", () => {
     expect(ssh.runs).toEqual([])
   })
 
-  test("a confirmed clone uses the managed connection, signs in and enrolls the target project before opening", async () => {
+  test("a confirmed clone uses the managed connection, uses local AWS access and enrolls the target project before opening", async () => {
     const ssh = fakeSsh()
     const { aws, events } = managed(ssh)
     const run = setup(fakeClient(), ssh, [ACCOUNT])
@@ -218,17 +221,15 @@ describe("managed AWS machine", () => {
     expect(run.asked).toHaveLength(1)
     expect(run.sent).toContain("profile team-2 as team-2-there")
     expect(readFileSync(join(ssh.home, ".aws/config"), "utf8")).toBe("[profile sandbox]\nsso_session = team\n")
-    expect(ssh.kinds()).toEqual(["pair", "identity", "github", "receive", "tools", "signin", "setup"])
+    expect(ssh.kinds()).toEqual(["pair", "identity", "github", "receive", "tools"])
     for (const { command } of ssh.runs) expect(command[1]).toBe("managed")
-    const command = ssh.runs.at(-1)?.command.at(-1)
-    expect(command).toContain(`cd '${ssh.home}/second'`)
-    expect(command).toContain("--profile 'sandbox' --region 'us-east-2'")
-    expect(command).toContain(ACCOUNT)
+    expect(JSON.parse(run.sent.at(-1) ?? "{}")).toEqual({ root: `${ssh.home}/second`, profile: "sandbox", region: "us-east-2", account: ACCOUNT, instance: "i-1234" })
+    expect(JSON.stringify([ssh.runs, run.sent, run.printed])).not.toContain("fixture-key")
     expect(run.opened).toHaveLength(1)
   })
 
-  test("fresh setup requires the planned account, reports the target sign-in failure and leaves the project reachable", async () => {
-    const ssh = fakeSsh({ signin: { status: 1, say: ["No SSO profile"] } })
+  test("fresh setup requires the planned account, reports a registration failure and leaves the project reachable", async () => {
+    const ssh = fakeSsh({ enrollmentError: "Cannot register the machine" })
     const { aws, events } = managed(ssh)
     const run = setup(fakeClient(), ssh, [], { interactive: false })
     const config = "[profile sandbox]\nsso_session = team\nsso_account_id = 123456789012\nsso_role_name = Builder\n[sso-session team]\nsso_region = us-east-2\nsso_start_url = https://example.test/start\n"
@@ -239,19 +240,16 @@ describe("managed AWS machine", () => {
     expect(await runMachineSetup([...args, "--account", "000000000000"], { ...run.deps, aws })).toBe(1)
     expect(events).not.toContain("ensure")
     expect(await runMachineSetup([...args, "--account", ACCOUNT], { ...run.deps, aws })).toBe(1)
-    expect(ssh.kinds()).toEqual(["pair", "github", "inspect", "receive", "tools", "signin"])
+    expect(ssh.kinds()).toEqual(["pair", "github", "inspect", "receive", "tools"])
     expect(readFileSync(join(ssh.home, ".aws/config"), "utf8")).toBe(config)
-    expect(run.errors.join("\n")).toContain("No SSO profile")
-    expect(run.errors.join("\n")).toContain("aws configure sso")
-    expect(run.errors.join("\n")).toContain("aws ssm start-session --target i-1234 --profile 'sandbox' --region 'us-east-2'")
-    expect(run.errors.join("\n")).toContain("sudo -iu ec2-user")
+    expect(run.errors).toContain("Cannot register the machine")
     expect(run.printed.join("\n")).toContain("flywheel --remote")
     expect(events.at(-1)).toBe("cleanup")
     expect(run.sent).toEqual([])
   })
 
   test.each(["registration", "image build"])("retry after interruption at %s prepares the same clone and keeps its edits", async stage => {
-    const ssh = fakeSsh({ build: { status: 1, output: ["No model access"] } })
+    const ssh = fakeSsh({ enrollmentError: "No model access" })
     const { aws } = managed(ssh)
     const run = setup(fakeClient(), ssh, [ACCOUNT])
     const deps = withProjects(run)
@@ -262,7 +260,7 @@ describe("managed AWS machine", () => {
     }
     expect(await runMachineSetup(args, { ...deps, aws, runSsh })).toBe(1)
     if (stage === "registration") expect(run.errors).toContain("Connection lost before preparation")
-    else expect(run.printed).toContain("No model access")
+    else expect(run.errors).toContain("No model access")
     expect(run.opened).toEqual([])
     const root = join(ssh.home, "second")
     save(join(root, "b.txt"), "target edit")
@@ -270,7 +268,8 @@ describe("managed AWS machine", () => {
     const next = setup(fakeClient({ machine: box({ projects: [placement("kept", "second")] }) }), again, [ACCOUNT])
     expect(await runMachineSetup(args, { ...next.deps, directories: deps.directories, projects: deps.projects, aws })).toBe(0)
     expect(next.opened).toEqual([`${MACHINE}.kept`])
-    expect(again.kinds().slice(-3)).toEqual(["tools", "signin", "setup"])
+    expect(again.kinds().at(-1)).toBe("tools")
+    expect(next.sent.at(-1)).toContain("i-1234")
     expect(readFileSync(join(root, "b.txt"), "utf8")).toBe("target edit")
   })
 

@@ -1,7 +1,8 @@
 import { afterEach } from "bun:test"
 import { BUILD_ROLE } from "../../../../../src/orchestration/modules/cloud-agents/account/account-objects.js"
 import type { AwsCli } from "../../../../../src/orchestration/modules/cloud-agents/aws/aws-cli.js"
-import { createCloudAgentsAccount } from "../../../../../src/orchestration/modules/cloud-agents/control/account-server.js"
+import { runCloudAgentsVerb } from "../../../../../src/orchestration/modules/cloud-agents/cli/verbs.js"
+import { createCloudAgentsAccount, type CloudAgentsAccount } from "../../../../../src/orchestration/modules/cloud-agents/control/account-server.js"
 import { type AccountChoice, createCloudMachinesAccountService } from "../../../../../src/orchestration/modules/cloud-agents/control/account-service.js"
 import { type CloudAgentsControl, createCloudAgentsControl } from "../../../../../src/orchestration/modules/cloud-agents/control/cloud-agents-control.js"
 import type { LiveMachines, PrepareImage } from "../../../../../src/orchestration/modules/cloud-agents/control/ports.js"
@@ -9,7 +10,7 @@ import type { WriteScript } from "../../../../../src/orchestration/modules/cloud
 import { createAccessStore } from "../../../../../src/orchestration/modules/cloud-agents/control/access-store.js"
 import { createSetupStore } from "../../../../../src/orchestration/modules/cloud-agents/control/setup-store.js"
 import { createRuntimeConfigOwner } from "../../../../../src/orchestration/config/runtime-config-owner.js"
-import { temporaryDirectories } from "../../../../helpers/directories.js"
+import { temporaryDirectories, testDirectories } from "../../../../helpers/directories.js"
 import { ACCOUNT, fakeAws, REGION, signIn } from "./_fake-aws.js"
 
 export const PROJECT = "/work/app"
@@ -42,7 +43,21 @@ export const prepared: PrepareImage = async () => ({
   archive: async () => ({ file: new Blob(["zip"]), inputs: INPUTS, [Symbol.asyncDispose]: async () => {} }),
 })
 
+/** Runs one verb of the noun as the command line does, over the same request server, and gives what it printed. */
+export function noun(account: CloudAgentsAccount, projectRoot = PROJECT) {
+  return async (verb: Parameters<typeof runCloudAgentsVerb>[0], ...args: readonly string[]) => {
+    const lines: string[] = []
+    process.exitCode = 0
+    await runCloudAgentsVerb(verb, args, {
+      directories: testDirectories(projectRoot),
+      accountRequest: async (request, onAnswer) => { await account.serveRequest?.(request, async (answer) => { onAnswer(answer) }, new AbortController().signal) },
+    }, (line) => { lines.push(line) })
+    return { text: lines.join("\n"), exitCode: process.exitCode }
+  }
+}
+
 interface ComputerOptions {
+  readonly managedMachine?: () => Promise<string>
   readonly machines?: LiveMachines
   readonly prepareImage?: PrepareImage
   readonly writeScript?: WriteScript
@@ -86,7 +101,7 @@ export function cloudComputers() {
     function start() {
       const service = createCloudMachinesAccountService({
         userDataRoot, lane: "installed", config, cli, launcher: { spawnOwned: () => { throw new Error("no program starts") } },
-        signIn: () => signIn(), fetch: aws.fetch, openBucket: aws.openBucket, sleep: async (_ms, signal) => { await Bun.sleep(0); signal.throwIfAborted() },
+        ...(options.managedMachine ? { managedMachine: options.managedMachine } : { signIn: () => signIn() }), fetch: aws.fetch, openBucket: aws.openBucket, sleep: async (_ms, signal) => { await Bun.sleep(0); signal.throwIfAborted() },
       })
       const control = createCloudAgentsControl({ ...ports, account: service })
       const account = createCloudAgentsAccount(service, control)

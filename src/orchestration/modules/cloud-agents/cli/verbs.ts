@@ -1,16 +1,17 @@
 import { parseArgs } from "node:util"
+import { Option, Schema } from "effect"
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
 import { formatClock, formatDateTime } from "../../../../protocol/client/format.js"
 import type { CloudAgentsProblem, CloudAgentsView } from "../../../../protocol/modules/cloud-agents.js"
-import { decodeCloudAgentsAnswer, type CloudAgentsAccountAnswer, type CloudAgentsAccountRequest } from "../../../../protocol/modules/cloud-agents/account-requests.js"
+import { decodeCloudAgentsAnswer, MachineRegistrationSchema, type CloudAgentsAccountAnswer, type CloudAgentsAccountRequest } from "../../../../protocol/modules/cloud-agents/account-requests.js"
 import { cloudAgentsAccessDisclosure, cloudAgentsPlanItems, cloudAgentsProblemItems, cloudAgentsRead, cloudAgentsScreen, type CloudAgentsItem, type CloudAgentsSurfaceState } from "../../../../protocol/modules/cloud-agents/surface.js"
 import type { CliCommandContext } from "../../../module-contract/cli-contribution.js"
 import { CLOUD_AGENTS_USAGE } from "./usage.js"
 
 type Verb = "status" | "setup" | "build" | "log" | "remove"
-const OPTIONS = { "check-idle": { type: "boolean" }, "ensure-image": { type: "boolean" }, account: { type: "string" }, profile: { type: "string" }, region: { type: "string" }, everyone: { type: "boolean" } } as const
+const OPTIONS = { "check-idle": { type: "boolean" }, "ensure-image": { type: "boolean" }, "machine-certificate": { type: "boolean" }, "machine-registration": { type: "string" }, account: { type: "string" }, profile: { type: "string" }, region: { type: "string" }, everyone: { type: "boolean" } } as const
 const TAKES = {
-  status: ["check-idle"], log: [], build: ["account"], setup: ["account", "profile", "region", "ensure-image"], remove: ["account", "profile", "region", "everyone"],
+  status: ["check-idle"], log: [], build: ["account"], setup: ["account", "profile", "region", "ensure-image", "machine-certificate", "machine-registration"], remove: ["account", "profile", "region", "everyone"],
 } satisfies { [V in Verb]: readonly string[] }
 
 function readOptions(verb: Verb, args: readonly string[]) {
@@ -26,6 +27,7 @@ export async function runCloudAgentsVerb(verb: Verb, args: readonly string[], co
   let options: ReturnType<typeof readOptions>
   try {
     options = readOptions(verb, args)
+    if ((options["machine-certificate"] || options["machine-registration"] !== undefined) && Object.keys(options).length !== 1) throw new Error("Machine setup takes one request at a time.")
   } catch (error) {
     console.error(`${errorMessage(error)}\n\n${CLOUD_AGENTS_USAGE}`)
     process.exitCode = 2
@@ -72,7 +74,28 @@ export async function runCloudAgentsVerb(verb: Verb, args: readonly string[], co
   const screen = (view: CloudAgentsView, state: CloudAgentsSurfaceState): void => printItems(print, cloudAgentsScreen(view, state, { now: Date.now(), formatClock, formatDateTime, opensBrowser: false }).items, state.page === "files")
   const status = async (): Promise<CloudAgentsView> => (await ask({ type: "status", projectRoot }, "view")).view
 
+  function imageResult(view: CloudAgentsView | undefined, expected: string, expectedRegion: string): void {
+    if (!view) return
+    const issue = view.ended?.problem ?? view.identityProblem ?? view.setup?.problem ?? view.image?.failure
+    if (issue) return problem(issue)
+    if (view.project?.account !== expected || view.project.region !== expectedRegion || view.image?.state !== "ready") {
+      return problem({ message: "The selected account and region have no ready image for this project. Check /cloud-agents and repeat setup." })
+    }
+    print("The machine image is ready.")
+    if (view.project.agents !== "cloud-machines") print("This project still uses this computer. Choose cloud machines in /cloud-agents to change it.")
+  }
+
   async function setupAccount(): Promise<void> {
+    if (options["machine-certificate"]) {
+      const answer = await ask({ type: "machine-certificate", projectRoot }, "machine-certificate")
+      return print(JSON.stringify(answer.certificate))
+    }
+    if (options["machine-registration"] !== undefined) {
+      const decoded = Schema.decodeUnknownOption(Schema.fromJsonString(MachineRegistrationSchema), { onExcessProperty: "error" })(options["machine-registration"])
+      if (Option.isNone(decoded)) return problem({ message: "Invalid machine registration." })
+      const registration = decoded.value
+      return imageResult(await follow({ type: "register-machine", projectRoot, registration }), registration.account, registration.region)
+    }
     const { plan, profile: chosen } = await ask({ type: "account-plan", projectRoot, ...place }, "account-plan")
     if (plan.kind === "problem") return problem(plan.problem)
     if (account === undefined) {
@@ -85,15 +108,7 @@ export async function runCloudAgentsVerb(verb: Verb, args: readonly string[], co
     }
     if (options["ensure-image"]) {
       const view = await follow({ type: "set-up", projectRoot, profile: chosen, region: plan.region, confirmedAccount: account, ensureImage: true })
-      if (!view) return
-      const issue = view.ended?.problem ?? view.identityProblem ?? view.setup?.problem ?? view.image?.failure
-      if (issue) return problem(issue)
-      if (view.project?.account !== account || view.project.region !== plan.region || view.image?.state !== "ready") {
-        return problem({ message: "The selected account and region have no ready image for this project. Check /cloud-agents and repeat setup." })
-      }
-      print("The machine image is ready.")
-      if (view.project.agents !== "cloud-machines") print("This project still uses this computer. Choose cloud machines in /cloud-agents to change it.")
-      return
+      return imageResult(view, account, plan.region)
     }
     const view = await follow({ type: "set-up", projectRoot, profile: chosen, region: plan.region, confirmedAccount: account })
     if (view?.ended?.problem !== undefined) return problem(view.ended.problem)

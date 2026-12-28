@@ -1,4 +1,3 @@
-import { redactSecrets } from "../../../../../infra/redact-secrets.js"
 import type { MachineSetupHost } from "../../../../module-contract/cli-contribution.js"
 import type { SshCommand } from "../../terminal/ssh-run.js"
 
@@ -63,33 +62,4 @@ export async function confirmAccount(account: string, destination: AwsDestinatio
   if (expectedAccount !== undefined || await prompt?.(`Type AWS account ${account} to continue (Enter: cancel) `) === account) return true
   print(`Nothing changed. To proceed, run the command again with --account ${account}.`)
   return false
-}
-
-/** The machine authenticates with its own AWS CLI. Only a device code and
- *  browser link cross SSH, never a credential from the initiating computer. */
-export async function enrollMachineProject(host: MachineSetupHost, root: string, destination: AwsDestination, account: string, instance: string): Promise<void> {
-  const profile = host.shellQuoted(destination.profile)
-  const options = `--profile ${profile} --region ${host.shellQuoted(destination.region)}`
-  const flywheel = `cd ${host.shellQuoted(root)} && "$HOME/.local/bin/flywheel" cloud-agents`
-  const confirmed = `--account ${host.shellQuoted(account)}`
-  const run = async (command: string, failure: string): Promise<void> => {
-    const operation = await host.start(command, { output: (line) => host.print(redactSecrets(line)), say: (line) => host.error(redactSecrets(line)) })
-    try {
-      if (await operation.exited !== 0) throw new Error(failure)
-    } finally {
-      await operation.end()
-    }
-  }
-  host.print(`Checking AWS profile ${destination.profile} on the machine. If AWS shows a code, use the link to sign in there.`)
-  const shell = `aws ssm start-session --target ${instance} ${options}`
-  const recovery = `Run \`${shell}\` here, then \`sudo -iu ec2-user\` in that session. Configure the profile there with \`aws configure sso --profile ${profile}\` if missing, or sign in to its source profile. Verify account ${account} with \`aws sts get-caller-identity ${options}\`. Then repeat setup here.`
-  await run(`export AWS_EC2_METADATA_DISABLED=true AWS_PAGER=''
-identity() { aws sts get-caller-identity ${options} --query Account --output text; }
-current=$(identity) || {
-  owner=$("$HOME/.local/bin/flywheel" cloud-agents setup --resolve-sign-in --profile ${profile}) || exit 1
-  aws sso login --profile "$owner" --no-browser --use-device-code || exit 1
-  current=$(identity) || exit 1
-}
-test "$current" = ${host.shellQuoted(account)}`, recovery)
-  await run(`${flywheel} setup --ensure-image ${options} ${confirmed}`, `The machine image is not ready. Check access to AWS account ${account}, model access and /cloud-agents on the machine, then repeat setup.`)
 }

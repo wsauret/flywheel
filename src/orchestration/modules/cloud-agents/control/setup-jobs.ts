@@ -53,7 +53,7 @@ export interface SetupJobs {
   checking(projectRoot: string): Promise<void> | undefined
   interruptCheck(projectRoot: string): void
   /** Starts the one setup of the project. The caller made sure that none runs and that no build does. */
-  start(projectRoot: string, confirmed: ConfirmedSetup): void
+  start(projectRoot: string, confirmed: ConfirmedSetup, ensureImage?: boolean): void
   /** Joins pending work and never retries a failed setup. Only a project following this default can start. */
   openProject(projectRoot: string, destination: Pick<ConfirmedSetup, "account" | "region">): void
   /** Checks guidance for an active project without packing it or starting a build unless the script changes. */
@@ -114,7 +114,7 @@ export function createSetupJobs({ store, account, prepareImage, setUpAccount, bu
     return { setupScript, ...(privateFiles === undefined ? {} : { privateFiles }), reason: failure.reason, log: failure.log }
   }
 
-  async function work(projectRoot: string, run: Run): Promise<Outcome> {
+  async function work(projectRoot: string, run: Run, ensureImage: boolean): Promise<Outcome> {
     const { setup: { profile, automatic, ...started }, checking } = run
     const ends = AbortSignal.any([signal, run.cut.signal])
     // A removal of the account waits for this setup, and the account does one thing at a time. So a wait for the account
@@ -204,7 +204,7 @@ export function createSetupJobs({ store, account, prepareImage, setUpAccount, bu
         // The executor checks eligibility and reads the script. Capture only the files we will build.
         const answer = await assess({})
         if (answer.kind === "blocked") return failed({ message: answer.reason })
-        if (profile !== undefined && image(projectRoot)?.state === "ready" && answer.kind === "kept") return { kind: "ready" }
+        if ((profile !== undefined || ensureImage) && image(projectRoot)?.state === "ready" && answer.kind === "kept") return { kind: "ready" }
         return { kind: "capture", assessed: true }
       }
       return { kind: "capture", assessed: resumed }
@@ -252,7 +252,7 @@ export function createSetupJobs({ store, account, prepareImage, setUpAccount, bu
           log.info("cloud agents setup builds again, because the failed build had other private files", { builds })
           outdated = true
         } else {
-          if (profile !== undefined && image(projectRoot)?.state === "ready" && answer.kind === "kept") return { kind: "ready" }
+          if ((profile !== undefined || ensureImage) && image(projectRoot)?.state === "ready" && answer.kind === "kept") return { kind: "ready" }
           assessed = true
         }
         continue
@@ -285,7 +285,7 @@ export function createSetupJobs({ store, account, prepareImage, setUpAccount, bu
     }
   }
 
-  function begin(projectRoot: string, setup: StoredSetup, checking = false): void {
+  function begin(projectRoot: string, setup: StoredSetup, { checking = false, ensureImage = false } = {}): void {
     const { promise: ended, resolve } = Promise.withResolvers<void>()
     const run: Run = { setup, checking, state: setup.builds === 0 ? "preparing" : "building", cut: new AbortController(), ended }
     runs.set(projectRoot, run)
@@ -297,7 +297,7 @@ export function createSetupJobs({ store, account, prepareImage, setUpAccount, bu
       let outcome: Outcome
       try {
         if (!checking) await store.write(projectRoot, setup)
-        outcome = await work(projectRoot, run)
+        outcome = await work(projectRoot, run, ensureImage)
       } catch (error) {
         // The record of a setup that a stop cut stays, and the next start goes on from it.
         if (signal.aborted) return
@@ -351,10 +351,10 @@ export function createSetupJobs({ store, account, prepareImage, setUpAccount, bu
       const run = runs.get(projectRoot)
       if (run?.checking) run.cut.abort(new Error("Explicit setup replaced the guidance check."))
     },
-    start(projectRoot, confirmed) {
+    start(projectRoot, confirmed, ensureImage = false) {
       this.interruptCheck(projectRoot)
       log.info("cloud agents setup started", { region: confirmed.region, setsUpAccount: confirmed.profile !== undefined, inherited: confirmed.inherited === true })
-      begin(projectRoot, { ...confirmed, startedAt: now(), builds: 0 })
+      begin(projectRoot, { ...confirmed, startedAt: now(), builds: 0 }, { ensureImage })
     },
     openProject(projectRoot, { account: number, region }) {
       const project = account.project(projectRoot)
@@ -365,7 +365,7 @@ export function createSetupJobs({ store, account, prepareImage, setUpAccount, bu
       const previous = setups.get(projectRoot)
       if (runs.has(projectRoot) || (previous && previous.guidance === undefined)) return
       const { account: number, region, inherited, environment_files: environmentFiles } = project
-      begin(projectRoot, { account: number, region, environmentFiles, ...(inherited ? { inherited } : {}), guidance: null, builds: 0, startedAt: now() }, true)
+      begin(projectRoot, { account: number, region, environmentFiles, ...(inherited ? { inherited } : {}), guidance: null, builds: 0, startedAt: now() }, { checking: true })
     },
     async withdrawInactive() {
       const ending: Promise<void>[] = []

@@ -26,10 +26,10 @@ import { localClone, machineProject, projectRepository, requestedRepositoryName 
 import { installRepositoryTools, repositoryToolsCommand } from "./machine-repository-tools.js"
 import { sendExport, type TransferResult } from "./clone/machine-transfer.js"
 import { projectToSendThrough } from "./profile-send.js"
-import { confirmAccount, enrollMachineProject, machineOptions, type AwsDestination, type ManagedMachine, type ManagedMachineFactory } from "./aws/managed-machine.js"
+import { confirmAccount, machineOptions, type AwsDestination, type ManagedMachine, type ManagedMachineFactory } from "./aws/managed-machine.js"
 import { MACHINE_SETUP_USAGE } from "./usage.js"
 
-export interface MachineSetupDependencies<Client extends SetupClient> extends PairingSteps, Pick<CliCommandContext, "directories" | "machineSetups" | "machineEstimates"> {
+export interface MachineSetupDependencies<Client extends SetupClient> extends PairingSteps, Pick<CliCommandContext, "directories" | "machineSetups" | "machineEstimates" | "machineEnrollments"> {
   readonly aws?: ManagedMachineFactory
   /** Runs Git on this computer. */
   readonly runCommand: OwnedCommandRunner
@@ -186,7 +186,10 @@ export async function runMachineSetup<Client extends SetupClient>(args: readonly
     if (managed && host) {
       if (project) deps.print(OPEN_LATER)
       if (!complete) return 1
-      if (prepared.root) await enrollMachineProject(host, prepared.root, managed.destination, managed.account, managed.connection.instance)
+      if (prepared.root) {
+        const { account, destination: { profile, region }, connection: { instance } } = managed
+        for (const enroll of deps.machineEnrollments ?? []) await enroll(host, { root: prepared.root, account, profile, region, instance }, deps.runCommand)
+      }
       const { connection } = managed
       managed = undefined
       await connection.cleanup()
@@ -261,7 +264,7 @@ async function prepareManaged(request: SetupRequest, destination: AwsDestination
       for (const path of privatePaths) deps.print(`  Private file: ${path}`)
     }
   }
-  deps.print("The machine signs in separately. AWS credentials stay here. Stop the machine to end compute charges. Disk charges continue.")
+  deps.print("This computer registers the machine. AWS credentials stay here. Stop the machine to end compute charges. Disk charges continue.")
   if (source || repository) {
     deps.print("Cloud agents for this project: create a machine identity and build resources, upload project files and Git history to AWS and build a private image. A model can edit the setup script using your plan or API key. Workers receive identified project credentials. Builds and workers cost extra.")
     for (const estimate of deps.machineEstimates ?? []) deps.print(await estimate(destination.region))

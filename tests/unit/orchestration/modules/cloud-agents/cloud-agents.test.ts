@@ -6,8 +6,7 @@ import { composeAccountModuleProtocolRuntimes } from "../../../../../src/orchest
 import { BUILD_ROLE } from "../../../../../src/orchestration/modules/cloud-agents/account/account-objects.js"
 import { createAwsCli } from "../../../../../src/orchestration/modules/cloud-agents/aws/aws-cli.js"
 import { cloudAgentsModule } from "../../../../../src/orchestration/modules/cloud-agents/module.js"
-import { runCloudAgentsVerb } from "../../../../../src/orchestration/modules/cloud-agents/cli/verbs.js"
-import { createCloudAgentsAccount, type CloudAgentsAccount } from "../../../../../src/orchestration/modules/cloud-agents/control/account-server.js"
+import { createCloudAgentsAccount } from "../../../../../src/orchestration/modules/cloud-agents/control/account-server.js"
 import { createCloudAgentsControl } from "../../../../../src/orchestration/modules/cloud-agents/control/cloud-agents-control.js"
 import type { PrepareImage } from "../../../../../src/orchestration/modules/cloud-agents/control/ports.js"
 import { createCloudAgentsService } from "../../../../../src/orchestration/modules/cloud-agents/service.js"
@@ -15,26 +14,25 @@ import type { CloudAgentsView } from "../../../../../src/protocol/modules/cloud-
 import { failedBuildView, runningView } from "../../../../fixtures/cloud-agents.js"
 import { testDirectories } from "../../../../helpers/directories.js"
 import { fakeOwnedCommandRunner, ownedCommandResult } from "../../../../helpers/owned-command-fake.js"
-import { buildRuns, CHOICE, cloudComputers, endBuild, INPUTS, NO_MACHINES, prepared, PROJECT, setUp } from "./_cloud-computer.js"
+import { buildRuns, CHOICE, cloudComputers, endBuild, INPUTS, NO_MACHINES, noun, prepared, PROJECT, setUp } from "./_cloud-computer.js"
 import { ACCOUNT, type fakeAws, REGION } from "./_fake-aws.js"
 
 const { computer, running } = cloudComputers()
 afterEach(() => { process.exitCode = 0 })
 
-/** Runs one verb of the noun as the command line does, over the same request server, and gives what it printed. */
-function noun(account: CloudAgentsAccount, projectRoot = PROJECT) {
-  return async (verb: Parameters<typeof runCloudAgentsVerb>[0], ...args: readonly string[]) => {
-    const lines: string[] = []
-    process.exitCode = 0
-    await runCloudAgentsVerb(verb, args, {
-      directories: testDirectories(projectRoot),
-      accountRequest: async (request, onAnswer) => { await account.serveRequest?.(request, async (answer) => { onAnswer(answer) }, new AbortController().signal) },
-    }, (line) => { lines.push(line) })
-    return { text: lines.join("\n"), exitCode: process.exitCode }
-  }
-}
-
 describe("flywheel cloud-agents", () => {
+  test("a managed host issues only a public certificate without AWS sign-in, even after a restart", async () => {
+    const machine = { account: ACCOUNT, region: REGION, instance: "i-0123456789abcdef0" }
+    const { account, aws, start } = await computer({ managedMachine: async () => JSON.stringify(machine) })
+    const result = await noun(account)("setup", "--machine-certificate")
+    expect(result.exitCode).toBe(0)
+    expect(JSON.parse(result.text)).toEqual({ ...machine, authority: expect.stringContaining("BEGIN CERTIFICATE") })
+    expect(result.text).not.toContain("PRIVATE KEY")
+    await account.dispose()
+    expect(await noun(start().account)("setup", "--machine-certificate")).toEqual(result)
+    expect(aws.calls).toEqual([])
+  })
+
   test("remote setup joins one durable image build and the host stays busy across projects until it ends", async () => {
     const { aws, account, packed } = await computer()
     const run = noun(account)

@@ -66,7 +66,7 @@ export function managedHost(options: HostOptions) {
     return createHash("sha256").update(JSON.stringify([account, region, stack?.StackId, id, disk?.VolumeId, deleteDisk])).digest("hex").slice(0, 24)
   }
 
-  async function running(create: boolean, canInstall = true): Promise<string> {
+  async function running(create: boolean, canInstall = true) {
     let current = await inspect()
     if (!current.stack) {
       if (current.disk) throw new Error(`${current.summary} Recover the retained disk or explicitly remove it before creating another host.`)
@@ -82,7 +82,7 @@ export function managedHost(options: HostOptions) {
     if (!id || !["running", "pending", "stopped"].includes(state)) throw new Error(`${current.summary} Check the stack and retry when stable.`)
     if (state === "stopped") await aws("ec2", "start-instances", ["--instance-ids", id])
     if (state !== "running") await aws("ec2", "wait", ["instance-running", "--instance-ids", id])
-    return id
+    return { id, account: current.account }
   }
 
   return {
@@ -97,9 +97,10 @@ export function managedHost(options: HostOptions) {
       if (local.platform === "win32") throw new Error("Setup over SSH needs macOS or Linux on this computer.")
       const missing = ["ssh", "ssh-keygen", "mkfifo", sessionManager].filter(tool => !local.which(tool))
       if (missing.length) throw new Error(`Install ${missing.join(", ")} on this computer and repeat setup.`)
-      return openAccess(aws, await running(true, canInstall), options)
+      const { id, account } = await running(true, canInstall)
+      return openAccess(aws, id, options, account)
     },
-    async start() { return `${await running(false)} is running.` },
+    async start() { return `${(await running(false)).id} is running.` },
     async stop() {
       const { id, state, summary } = await inspect()
       if (state === "stopped") return summary
