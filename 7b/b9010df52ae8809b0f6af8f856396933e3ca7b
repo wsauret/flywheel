@@ -1,0 +1,22 @@
+src/infra/substrate/output/tools/displays/web.ts
+  h_4b47e9e4a8b456 5,52
+src/infra/substrate/output/tools/web-call.ts
+  h_4b47e9e4a8b456 9-27
+src/orchestration/agent-runtime/tools/web.ts
+  h_4b47e9e4a8b456 8-9,12-13,99-125
+tests/unit/infra/substrate/output/tools/web-display.test.ts
+  h_4b47e9e4a8b456 37-39
+tests/unit/orchestration/agent-runtime/tools/web.test.ts
+  h_4b47e9e4a8b456 201-223,225-234
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "7bb9010df52ae8809b0f6af8f856396933e3ca7b",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
