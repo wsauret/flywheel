@@ -119,6 +119,13 @@ export function formatTokens(n: number, options: { preserveDecimal?: boolean } =
   return `${formatFixed(n / 1_000_000, options.preserveDecimal)}M`
 }
 
+/** What the current response streamed so far, as a live activity line shows it: an estimate from its characters, and
+ *  nothing before the first. ↑ says that the session waits on the model, ↓ that output arrived. */
+export function formatStreamedTokens(chars: number, waiting: boolean): string | undefined {
+  const tokens = Math.round(chars / 4)
+  return tokens > 0 ? `${waiting ? "↑" : "↓"} ${formatTokens(tokens, { preserveDecimal: true })} tokens` : undefined
+}
+
 function formatFixed(n: number, preserveDecimal = false): string {
   const fixed = n.toFixed(1)
   return preserveDecimal ? fixed : fixed.replace(/\.0$/, "")

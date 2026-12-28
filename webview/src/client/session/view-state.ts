@@ -156,6 +156,8 @@ export interface ClientViewState {
    *  work is (thinking, generating, executing) instead of a generic "working". */
   readonly activity?: FrontendActivity
   readonly activityStartedAt?: number | null
+  /** The characters that the selected session's current response has streamed. */
+  readonly streamingOutputChars: number
   /** What the selected session waits on while it is parked on a reply,
    *  such as "Waiting on parent"; the status row shows it. */
   readonly waitingOn?: string
@@ -427,6 +429,7 @@ function buildViewState(session: SessionState, lists: SessionSummaryLists, needs
     interruptible: isInterruptible(status),
     ...(session.activity === undefined ? {} : { activity: session.activity }),
     ...(status === undefined ? {} : { activityStartedAt: status.activityStartedAt }),
+    streamingOutputChars: transcript?.view.streamingOutputChars ?? 0,
     ...waitingOnOf(status, summaryOf(lists, session.sessionId)?.parentSessionId),
     ...(status === undefined ? {} : { processStatus: status, activeTime: status }),
     ...(session.projectRoot === undefined ? {} : { projectRoot: session.projectRoot }),

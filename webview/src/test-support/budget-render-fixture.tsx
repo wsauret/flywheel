@@ -84,6 +84,7 @@ function state(budget: BudgetSummary = LOADING_BUDGET, health: RuntimeHealth = {
     transcriptAvailable: true,
     settledOutputPosition: 0,
     appliedOutputPosition: 0,
+    streamingOutputChars: 0,
     busy: false,
     interruptible: false,
     windowCurrent: true,

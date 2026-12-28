@@ -20,11 +20,10 @@ import { workflowCard } from "../../../../src/protocol/client/work/workflow/work
 import { workflowOutline } from "../../../../src/protocol/client/work/workflow/workflow-outline.js"
 import { ModuleCounts } from "../../app/sessions/counts/module-counts.js"
 import { SettingsSheet } from "../../app/sheets/settings/settings-sheet.js"
-import { withPointer } from "../../test-support/pointer.js"
 import { StatusSheet } from "../../app/sheets/workspace/status-sheet.js"
 import type { PanelSettings } from "../../client/session-settings.js"
 import type { LoadedWorkflowView, WorkflowAgentLive } from "../../../../src/protocol/session/workflow-view-protocol-types.js"
-import { createElement, insert, nodes, textContent } from "../../test-support/render-ownership-host-fixture.js"
+import { createElement, insert, nodes, textContent, withPointer } from "../../test-support/render-ownership-host-fixture.js"
 import { actionOwner } from "../../app/action-owner-fixture.js"
 import type { RoleAssignmentView } from "../../../../src/protocol/auth/role-protocol-types.js"
 

@@ -10,7 +10,7 @@ import { Markdown } from "./blocks/text/markdown-view.js"
 import type { FileChangeBody } from "../../../../src/protocol/client/chat/transcript/file-change-body.js"
 import { FileDiff } from "./blocks/text/file-diff.js"
 import { createElement, insert, MemoryElement, textContent, nodes } from "../../test-support/render-ownership-host-fixture.js"
-import { ActivityStatus } from "./activity/activity-status.js"
+import { ActivityStatus, type ActivityState } from "./activity/activity-status.js"
 import { Transcript } from "./transcript.js"
 import { FindBar } from "./reading/find-bar.js"
 import { FindProvider } from "./reading/find-target.js"
@@ -290,16 +290,9 @@ export function mountTimedRows(initial: readonly FrontendOutputBlock[]) {
   })
 }
 
-interface ActivityFrame {
+type ActivityFrame = Omit<ActivityState, "streamingOutputChars"> & Partial<Pick<ActivityState, "streamingOutputChars">> & {
   readonly sessionId: string | undefined
-  readonly activity: import("../../../../src/protocol/runtime/app-service-types.js").FrontendActivity
-  readonly transcriptAvailable: boolean
-  readonly atTail: boolean
-  readonly settledOutputPosition: import("../../../../src/protocol/session/status-protocol-types.js").StatusView["settledOutputPosition"]
-  readonly appliedOutputPosition: number | null
   readonly transcriptText: string
-  readonly waitingOn?: string
-  readonly activityStartedAt?: number | null
   readonly now?: number
 }
 
@@ -417,13 +410,7 @@ export function mountActivityStatus(initial: ActivityFrame = DEFAULT_ACTIVITY_FR
       children: (_sessionId: string) => createComponent(TranscriptClock.Provider, {
         value: { now: () => frame().now ?? Date.now(), end: () => undefined },
         get children() { return createComponent(ActivityStatus, {
-          get activity() { return frame().activity },
-          get startedAt() { return frame().activityStartedAt },
-          get transcriptAvailable() { return frame().transcriptAvailable },
-          get atTail() { return frame().atTail },
-          get settledOutputPosition() { return frame().settledOutputPosition },
-          get appliedOutputPosition() { return frame().appliedOutputPosition },
-          get waitingOn() { return frame().waitingOn },
+          get state() { return { streamingOutputChars: 0, ...frame() } },
         }) },
       }),
     }))
@@ -455,6 +442,7 @@ export function mountActivityStatus(initial: ActivityFrame = DEFAULT_ACTIVITY_FR
       statusHidden: () => status()?.properties["aria-hidden"] === true,
       statusNode: status,
       statusText,
+      statusCount: () => nodes(root).find(node => node.tag === "span" && textContent(node).endsWith(" tokens")),
       /** Runs a transition on the row, as a browser does while the row collapses or opens, until the test ends it. */
       transition() {
         const row = status()

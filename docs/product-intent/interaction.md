@@ -466,7 +466,7 @@ Queued and sent messages show one marker per attachment and preview attached ima
 
 ## PI-INTERACTION-032: Thinking progress stays honest
 
-While a model thinks, the terminal shows elapsed thinking time and any live output progress the provider exposes. It never presents a placeholder as a measured token count. The count that rises beside the activity stays, because its movement shows the person that the model works and has not stalled. When thinking is visible, its muted preview reads Thinking while running and Thought when finished.
+While a model thinks, every client shows elapsed thinking time and any live output progress the provider exposes. None presents a placeholder as a measured token count. The token count that rises beside the activity shows the person that the model works and has not stalled. When thinking is visible, its muted preview reads Thinking while running and Thought when finished.
 
 ## PI-INTERACTION-033: Overflowing terminal tabs follow horizontal scrolling
 

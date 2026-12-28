@@ -1,4 +1,4 @@
-import { formatActivity, formatElapsed, formatTokens } from "../../../protocol/client/format.js"
+import { formatActivity, formatElapsed, formatStreamedTokens } from "../../../protocol/client/format.js"
 import type { ConnectionState, StreamPhase } from "../../../infra/substrate/events/output-blocks.js"
 import type { SessionNotice } from "../../../infra/substrate/events/session-notice.js"
 import { noticeSpinnerStatus } from "./spinner-status-notice.js"
@@ -29,7 +29,7 @@ function activityLabel(activity: StreamPhase | null): string {
 
 interface SegmentInputs {
   activity: StreamPhase | null
-  estimatedTokens: number
+  streamedChars: number
   thinkingElapsedMs: number | null
   completedThinkingMs: number | null
 }
@@ -57,11 +57,8 @@ function buildSegments(s: SegmentInputs): MetadataSegment[] {
     segs.push({ text: `for ${formatElapsed(s.thinkingElapsedMs)}`, colored: false })
   }
 
-  if (s.estimatedTokens > 0) {
-    // ↑ means waiting for the first token; ↓ means response tokens are streaming.
-    const arrow = s.activity === "waiting" ? "↑" : "↓"
-    segs.push({ text: `${arrow} ${formatTokens(s.estimatedTokens, { preserveDecimal: true })} tokens`, colored: false })
-  }
+  const streamed = formatStreamedTokens(s.streamedChars, s.activity === "waiting")
+  if (streamed !== undefined) segs.push({ text: streamed, colored: false })
 
   if (s.completedThinkingMs !== null && s.completedThinkingMs >= 2000) {
     segs.push({ text: `thought for ${formatElapsed(s.completedThinkingMs)}`, colored: false })
@@ -183,7 +180,7 @@ export function buildStatus(state: AnimationState, live: BuildStatusInputs): Spi
       ...processSegments,
       ...buildSegments({
         activity,
-        estimatedTokens: Math.round(state.displayedChars / 4),
+        streamedChars: state.displayedChars,
         thinkingElapsedMs: null,
         completedThinkingMs: null,
       }),
@@ -197,7 +194,7 @@ export function buildStatus(state: AnimationState, live: BuildStatusInputs): Spi
     ...processSegments,
     ...buildSegments({
       activity,
-      estimatedTokens: Math.round(state.displayedChars / 4),
+      streamedChars: state.displayedChars,
       thinkingElapsedMs,
       completedThinkingMs: activity === "thinking" ? null : state.completedThinkingMs,
     }),

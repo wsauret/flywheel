@@ -11,11 +11,10 @@ import { ConfirmDialog } from "../../dialogs/dialogs.js"
 import { CapabilitiesSheet } from "./capabilities-sheet.js"
 import { SettingsSheet } from "./settings-sheet.js"
 import { SheetSegment } from "../controls.js"
-import { createElement, insert, nodes, textContent } from "../../../test-support/render-ownership-host-fixture.js"
+import { createElement, insert, nodes, textContent, withPointer } from "../../../test-support/render-ownership-host-fixture.js"
 import { createClientActions } from "../../../client/actions.js"
 import { fakeClient, fakeRuntimeSession, fakeViewState } from "../../client-context-fixture.js"
 import { fakeRuntimeConnection } from "../../../test-support/runtime-connection-fixture.js"
-import { withPointer } from "../../../test-support/pointer.js"
 
 export function mountProfileChoices() {
   return createRoot((dispose) => {

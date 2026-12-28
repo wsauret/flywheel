@@ -1,25 +1,16 @@
 import { createEffect, createSignal, on, onCleanup, Show, useContext } from "solid-js"
 
-import { isActiveActivity, type FrontendActivity } from "../../../../../src/protocol/runtime/app-service-types.js"
-import { formatActivity, formatElapsed } from "../../../../../src/protocol/client/format.js"
+import { isActiveActivity } from "../../../../../src/protocol/runtime/app-service-types.js"
+import { formatActivity, formatElapsed, formatStreamedTokens } from "../../../../../src/protocol/client/format.js"
 import type { ClientViewState } from "../../../client/session/view-state.js"
 import { TranscriptClock } from "../reading/row-time.js"
 
-interface ActivityStatusProps {
-  readonly startedAt?: number | null | undefined
-  readonly activity?: FrontendActivity
-  readonly atTail: boolean
-  readonly transcriptAvailable: boolean
-  readonly settledOutputPosition: ClientViewState["settledOutputPosition"]
-  readonly appliedOutputPosition: number | null
-  /** What the session waits on while it is parked on a reply ("Waiting on
-   *  parent"), which the row shows in place of an activity. */
-  readonly waitingOn?: string | undefined
-}
+/** What the activity row reads of the open session's view. */
+export type ActivityState = Pick<ClientViewState, "activity" | "activityStartedAt" | "waitingOn" | "streamingOutputChars" | "atTail" | "transcriptAvailable" | "settledOutputPosition" | "appliedOutputPosition">
 
 /** Shows current activity until the transcript applies the settled output cursor.
  *  The row stays mounted while the session is idle, hidden and without text. */
-export function ActivityStatus(props: ActivityStatusProps) {
+export function ActivityStatus(props: { readonly state: ActivityState }) {
   type Lifecycle = "active" | "holding" | "exiting"
   const [lifecycle, setLifecycle] = createSignal<Lifecycle>("exiting")
   const [verb, setVerb] = createSignal("")
@@ -58,7 +49,7 @@ export function ActivityStatus(props: ActivityStatusProps) {
   }
 
   createEffect(on(
-    () => [props.activity, props.transcriptAvailable, props.atTail, props.settledOutputPosition, props.appliedOutputPosition, props.waitingOn] as const,
+    () => [props.state.activity, props.state.transcriptAvailable, props.state.atTail, props.state.settledOutputPosition, props.state.appliedOutputPosition, props.state.waitingOn] as const,
     ([activity, transcriptAvailable, atTail, settled, applied, waitingOn]) => {
       if (waitingOn !== undefined) {
         cancelExit()
@@ -84,7 +75,9 @@ export function ActivityStatus(props: ActivityStatusProps) {
   ))
 
   onCleanup(cancelExit)
-  const elapsed = () => lifecycle() !== "active" || props.startedAt == null ? undefined : Math.max(0, (sharedClock?.now() ?? Date.now()) - props.startedAt)
+  const elapsed = () => lifecycle() !== "active" || props.state.activityStartedAt == null ? undefined : Math.max(0, (sharedClock?.now() ?? Date.now()) - props.state.activityStartedAt)
+  // The count rises while output arrives, which shows that the model works. A parked session streams nothing.
+  const streamed = () => lifecycle() !== "active" || props.state.waitingOn !== undefined ? undefined : formatStreamedTokens(props.state.streamingOutputChars, props.state.activity === "waiting")
 
   return (
     <div ref={element => { row = element }} class="activity-status" classList={{ hidden: lifecycle() === "exiting" }} aria-hidden={lifecycle() === "exiting"}>
@@ -92,6 +85,7 @@ export function ActivityStatus(props: ActivityStatusProps) {
         <span class="working-marker" />
         <span>{verb()}</span>
         <Show when={elapsed() !== undefined}><span>{formatElapsed(elapsed()!)}</span></Show>
+        <Show when={streamed()}>{(tokens) => <span>{tokens()}</span>}</Show>
       </div>
     </div>
   )

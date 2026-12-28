@@ -27,6 +27,27 @@ describe("mounted activity settlement", () => {
     }
   })
 
+  test("the streamed token count rises in place beside a running activity, and only there", () => {
+    const frame = { sessionId: "session-a", activity: "thinking", activityStartedAt: 1000, now: 13000, transcriptAvailable: true, atTail: true, settledOutputPosition: null, appliedOutputPosition: 1, transcriptText: "" } as const
+    const mounted = mountActivityStatus(frame)
+    try {
+      assert.equal(mounted.statusText(), "Thinking…12s", "no count before the first output")
+      mounted.setFrame({ ...frame, streamingOutputChars: 400 })
+      assert.equal(mounted.statusText(), "Thinking…12s↓ 100 tokens")
+      const count = mounted.statusCount()
+      assert.ok(count)
+      mounted.setFrame({ ...frame, streamingOutputChars: 4800 })
+      assert.equal(mounted.statusText(), "Thinking…12s↓ 1.2k tokens")
+      assert.equal(mounted.statusCount(), count, "a new count changes the text of the same node")
+      mounted.setFrame({ ...frame, activity: "waiting", streamingOutputChars: 4800 })
+      assert.equal(mounted.statusText(), "Waiting…12s↑ 1.2k tokens")
+      mounted.setFrame({ ...frame, activity: "idle", waitingOn: "Waiting on parent", streamingOutputChars: 4800 })
+      assert.equal(mounted.statusText(), "Waiting on parent12s")
+    } finally {
+      mounted.dispose()
+    }
+  })
+
   test("a session parked on a reply shows what it waits on, and the row exits when the wait ends", () => {
     const parked = { sessionId: "session-a", activity: "idle", transcriptAvailable: true, atTail: true, settledOutputPosition: 1, appliedOutputPosition: 1, transcriptText: "" } as const
     const mounted = mountActivityStatus({ ...parked, waitingOn: "Waiting on parent" })

@@ -223,7 +223,7 @@ describe("view state activity anchors", () => {
     const selected = session({
       sessionId: "selected",
       statuses,
-      transcript: transcript({ appliedOutputPosition: 10 }),
+      transcript: transcript({ appliedOutputPosition: 10, streamingOutputChars: 4800 }),
     })
 
     const frame = buildViewState(selected)
@@ -231,6 +231,7 @@ describe("view state activity anchors", () => {
     assert.equal(frame.activityStartedAt, 0)
     assert.equal(frame.settledOutputPosition, 12)
     assert.equal(frame.appliedOutputPosition, 10)
+    assert.equal(frame.streamingOutputChars, 4800)
     const missing = buildViewState(session({ sessionId: "selected", statuses: new Map() }))
     assert.equal(missing.settledOutputPosition, null)
     assert.equal(missing.appliedOutputPosition, null)

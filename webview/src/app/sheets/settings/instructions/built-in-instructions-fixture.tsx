@@ -2,13 +2,12 @@ import { createRoot, createSignal, Show, type Component } from "solid-js"
 
 import { PROMPT_SECTION_SWITCHES, type PromptSectionPreview } from "../../../../../../src/protocol/settings/prompt-sections.js"
 import type { InlineSettingAction } from "../../../../client/settings-actions.js"
-import { createElement, insert, nodes, textContent, type FixtureEvent } from "../../../../test-support/render-ownership-host-fixture.js"
+import { createElement, insert, nodes, textContent, type FixtureEvent, withPointer } from "../../../../test-support/render-ownership-host-fixture.js"
 import { fakeRuntimeConnection } from "../../../../test-support/runtime-connection-fixture.js"
 import { settle } from "../../../../test-support/session-connection-fixture.js"
 import { ClientContext } from "../../../client-context.js"
 import { fakeClient, fakeClientActions, fakePanelSettings, fakeViewState } from "../../../client-context-fixture.js"
 import { SettingsSheet } from "../settings-sheet.js"
-import { withPointer } from "../../../../test-support/pointer.js"
 
 type FixtureNode = ReturnType<typeof createElement>
 

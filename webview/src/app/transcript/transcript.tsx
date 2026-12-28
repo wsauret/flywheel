@@ -718,17 +718,7 @@ export function Transcript(props: { readonly phoneSelection?: boolean; readonly 
           </Key>
 
           <Show when={state().sessionId} keyed>
-            {(_selectedSessionId) => (
-              <ActivityStatus
-                activity={state().activity}
-                transcriptAvailable={state().transcriptAvailable}
-                atTail={state().atTail}
-                settledOutputPosition={state().settledOutputPosition}
-                appliedOutputPosition={state().appliedOutputPosition}
-                waitingOn={state().waitingOn}
-                startedAt={state().activityStartedAt}
-              />
-            )}
+            {(_selectedSessionId) => <ActivityStatus state={state()} />}
           </Show>
           <div class="transcript-clearance" aria-hidden="true" />
         </div>
