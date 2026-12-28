@@ -1,0 +1,40 @@
+docs/product-intent/interaction.md
+  h_4b47e9e4a8b456 469
+src/protocol/client/format.ts
+  h_4b47e9e4a8b456 122-128
+src/tui/components/activity/spinner-status-animation.ts
+  h_4b47e9e4a8b456 1,32,60-61,183,197
+webview/src/app/sheets/settings/capability-preset-interaction-fixture.ts
+  h_4b47e9e4a8b456 14
+webview/src/app/sheets/settings/instructions/built-in-instructions-fixture.tsx
+  h_4b47e9e4a8b456 5
+webview/src/app/transcript/activity/activity-settlement.test.ts
+  h_4b47e9e4a8b456 30-50
+webview/src/app/transcript/activity/activity-status.tsx
+  h_4b47e9e4a8b456 3-4,8-9,13,52,78-80,88
+webview/src/app/transcript/render-ownership-fixture.ts
+  h_4b47e9e4a8b456 13,293,413,445
+webview/src/app/transcript/transcript.tsx
+  h_4b47e9e4a8b456 721
+webview/src/client/session/view-state.test.ts
+  h_4b47e9e4a8b456 226,234
+webview/src/client/session/view-state.ts
+  h_4b47e9e4a8b456 159-160,432
+webview/src/modules/workflows/stability-fixture.tsx
+  h_4b47e9e4a8b456 26
+webview/src/test-support/budget-render-fixture.tsx
+  h_4b47e9e4a8b456 87
+webview/src/test-support/render-ownership-host-fixture.ts
+  h_4b47e9e4a8b456 402-411
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "4ae13ad57621574719866a7efec33fbb392944c2",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
