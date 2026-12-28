@@ -1,0 +1,32 @@
+docs/product-intent/agent-methods.md
+  h_4b47e9e4a8b456 51,79-83
+src/agent-skills/design-by-experiment/SKILL.md
+  h_4b47e9e4a8b456 1-48
+src/agent-skills/design/SKILL.md
+  h_4b47e9e4a8b456 26-29,34,38
+src/agent-skills/research/SKILL.md
+  h_4b47e9e4a8b456 27-37
+src/orchestration/agent-runtime/request/prompt/model-chat-body.ts
+  h_4b47e9e4a8b456 99-106,109,419
+tests/unit/orchestration/agent-runtime/capability-render-matrix.test.ts
+  h_4b47e9e4a8b456 566,576,581
+tests/unit/orchestration/agent-runtime/request/prompt/model-chat-body.test.ts
+  h_4b47e9e4a8b456 387-406
+tests/unit/workflows/built-in-skill-capability-branches.test.ts
+  h_4b47e9e4a8b456 44,60-63,82-96
+tests/unit/workflows/built-in-skills.test.ts
+  h_4b47e9e4a8b456 39,199-218,224,233-236
+tests/unit/workflows/definitions/skill-corpus-boundary.test.ts
+  h_4b47e9e4a8b456 62
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "768694a5144ca22319665c5872a9800fe3c18422",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
