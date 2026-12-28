@@ -1,6 +1,7 @@
 import { Schema } from "effect"
 import { PersistenceWriteRefused } from "../../../../infra/substrate/store/event-store-types.js"
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
+import { InvariantViolation } from "../../../../infra/guards/invariant.js"
 import { AccessProviderIdSchema } from "../../../../infra/providers/llm/access/access-provider.js"
 import type { ProviderErrorCopy, ProviderRecovery } from "../../../../infra/providers/llm/errors/provider-error-copy.js"
 import { RefusedPartKindSchema } from "../../../../infra/providers/llm/content-substitution.js"
@@ -89,11 +90,18 @@ export class EnvironmentUnavailable extends Error {
   override readonly name = "EnvironmentUnavailable"
 }
 
-/** Whether `err` ends the run for a reason of its own that is no failed request: a broken handoff contract, work that
- *  cannot land, or an execution environment that is of no use any more. The run rejects with it unchanged, because as
- *  an api_error it would read as the provider's failure and could start the run again. */
-export function endsRunLocally(err: unknown): err is HandoffCorrectionExhausted | WorkNotLanded | EnvironmentUnavailable {
+/** The run rejects with local failures unchanged. Treating unreadable history or a failed handoff, landing or
+ *  workspace as an api_error would blame the provider and could start the same run again. */
+export function endsRunLocally(err: unknown): err is HandoffCorrectionExhausted | WorkNotLanded | EnvironmentUnavailable | (InvariantViolation & { kind: "schema-mismatch" }) {
   return err instanceof HandoffCorrectionExhausted || err instanceof WorkNotLanded || err instanceof EnvironmentUnavailable
+    || (err instanceof InvariantViolation && err.kind === "schema-mismatch")
+}
+
+/** Explain a local failure without exposing the saved record or its schema. */
+export function localFailureMessage(error: Error): string {
+  return error instanceof InvariantViolation
+    ? `Flywheel could not resume this turn because it could not read local history at record ${error.eventPosition}.`
+    : error.message
 }
 
 /** Maps an error that crossed a provider request onto the typed runtime

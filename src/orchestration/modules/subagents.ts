@@ -273,7 +273,7 @@ export const subagentsModule = {
   runtime: { handle: subagentsRuntime, create: createSubagentsRuntime },
   service: { handle: subagentContinuationService, create: createSubagentContinuationService },
   workspaceMigrations: [
-    { phase: "stored-facts", order: 30, label: "child runs v4 and resumes v2", run: ({ dbFile }) => { migrateRunRecords(dbFile) } },
+    { phase: "stored-facts", order: 30, label: "child runs v4 with cloud agents and resumes v2", run: ({ dbFile }) => { migrateRunRecords(dbFile) } },
     { phase: "stored-facts", order: 31, label: "subagent completions v6", run: ({ dbFile }) => { migrateCompletions(dbFile) } },
   ],
   facts: { prefixes: ["child_run.", "subagent."], sessionSchemas: () => SubagentRunFactSchemas, folders: [{ type: "child_run.created", path: ["executionCwd"] }] },

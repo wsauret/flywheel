@@ -8,7 +8,7 @@ import { PersistenceWriteRefused } from "../../../infra/substrate/store/event-st
 import { wakeInput, type AgentLoopWakeInput, type TurnEndedContext } from "../../../infra/substrate/events/agent-loop-events.js"
 import { randomUUID } from "node:crypto"
 
-import { endsRunLocally } from "../../agent-runtime/llm/routing/runtime-errors.js"
+import { endsRunLocally, localFailureMessage } from "../../agent-runtime/llm/routing/runtime-errors.js"
 import { createAgentGeneration } from "../../agent-runtime/runner/turn-host/host.js"
 import type { AgentHostContextOptions } from "../../agent-runtime/runner/turn-host/types.js"
 import { reportPersistenceWriteRefusal, resolveProviderNotices } from "../../agent-runtime/runner/agent-resilience.js"
@@ -456,7 +456,7 @@ export function createChatRunnerLifecycle(lifecycleInput: ChatRunnerLifecycleInp
           reportPersistenceWriteRefusal(err, { pushSystemMessage: (notice, level) => { session.pushSystemMessage(notice, Date.now(), { level }); session.flush() } })
         }
         if (!runnerStarted) userInputAfterStartupStop ??= mailbox.observeUserInput()
-        if (!state.ended && endsRunLocally(err)) workspaceFailure(err.message)
+        if (!state.ended && endsRunLocally(err)) workspaceFailure(localFailureMessage(err))
         else if (!state.ended && !(err instanceof PersistenceWriteRefused)) log.warn("agent turn exited unexpectedly", { error: errorMessage(err) })
         // Even on failure, completed messages already buffered must land:
         // committed pending writes are preserved across abort.
