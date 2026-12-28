@@ -193,7 +193,7 @@ function rowKey(row: ModalRow, index: number): string {
   const item = row.item
   if (item.kind === "available") return item.kind
   if (item.kind === "assignment") return `role:${item.row.slot.roleId}`
-  if (item.kind === "heading") return `heading:${item.title}`
+  if (item.kind === "heading") return item.section ? `section:${item.title}` : `heading:${item.title}`
   return `spacer:${index}`
 }
 

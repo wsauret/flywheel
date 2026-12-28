@@ -602,6 +602,10 @@ In the terminal and on the web client, the parent session shows every workflow i
 
 From launch, the card lists every phase that the workflow can reach, in run order, by its short id. Pointing at a phase shows its longer name. Each stream phase and each repeat round shows as its own phase, and each later round carries its number, such as "verify · round 2". A phase that repairs what a check found belongs to the round of the check that it leads to. A phase that may not run reads "if needed" until an earlier phase decides, and a phase that the workflow can no longer reach reads skipped.
 
+## PI-INTERACTION-267: A section groups related workflow phases
+
+A workflow can group consecutive phases under a lowercase section heading. Workflow cards and model settings show the heading once above its visible members. A section changes no work, progress count, control, or model choice.
+
 ## PI-INTERACTION-162: Workflow progress reads as chits and a count
 
 Equal chits show each agent’s state by color, then a count of agents that finished well. A failed agent never reads as done. A phase with an unknown list shows no chits and counts as one unit until the list arrives. Each repeat round adds its units. While the run goes on, an agent held by its own interrupt counts as interrupted on the plan bar, its phase line, and the agent view. When agents outnumber a phase's chit slots, its chits fill in proportion with at least one per present state, and the exact count follows.

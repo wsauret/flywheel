@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 import { fileURLToPath } from "node:url"
 import { importBuiltModule } from "../../../test-support/import-built-module.js"
+import { textContent } from "../../../test-support/render-ownership-host-fixture.js"
 import { loadSolidFixture } from "../../../test-support/solid-transform.js"
 import type { LoadedWorkflowView } from "../../../../../src/protocol/session/workflow-view-protocol-types.js"
 import type { RuntimeAuthView } from "../../../../../src/protocol/auth/auth-status-protocol-types.js"
@@ -24,6 +25,7 @@ const fixture: typeof import("./card-screen-fixture.js") = await importBuiltModu
 test("workflow Models confirms a run-only reset, reports a refusal and refreshes the same rows on retry", async () => {
   const slot = { kind: "role", roleId: "brief:build" } as const
   const inherited = { kind: "role", roleId: "brief:review" } as const
+  const checks = { kind: "role", roleId: "brief:checks" } as const
   const configured = { kind: "absent" } as const
   const writes: unknown[] = []
   let explicit = true
@@ -31,12 +33,14 @@ test("workflow Models confirms a run-only reset, reports a refusal and refreshes
   const mounted = fixture.mountRunModels({
     queries: {
       "workflow.modelRecords": () => ({ records: [
-        { phaseId: "phase", definitionId: "build", roleId: slot.roleId },
-        { phaseId: "phase", definitionId: "review", roleId: inherited.roleId },
+        { section: "prepare", phaseId: "prepare", definitionId: "build", roleId: slot.roleId },
+        { section: "prepare", phaseId: "prepare", definitionId: "review", roleId: inherited.roleId },
+        { section: "prepare", phaseId: "checks", definitionId: "checks", roleId: checks.roleId },
       ] }),
       modelAssignments: () => [
         { slot, label: "build", model: "test", effort: "low", modelSource: explicit ? "explicit" : "default", matchesInheritedPair: false, configured },
         { slot: inherited, label: "review", model: "test", effort: "high", modelSource: reviewExplicit ? "explicit" : "default", matchesInheritedPair: !reviewExplicit, configured },
+        { slot: checks, label: "checks", model: "test", effort: "low", modelSource: "default", matchesInheritedPair: true, configured },
       ],
     },
     mutations: { "model.reset_assignments": request => {
@@ -50,6 +54,9 @@ test("workflow Models confirms a run-only reset, reports a refusal and refreshes
   const settle = async () => { for (let i = 0; i < 20; i++) await Promise.resolve() }
   try {
     await settle()
+    const headings = mounted.headings()
+    assert.deepEqual(headings.map(textContent), ["prepare"])
+    assert.equal(mounted.button("checks")?.parent?.properties["data-section"], "prepare")
     const row = mounted.button("build")
     assert.ok(row)
     assert.match(mounted.text(), /set by you/)
@@ -68,7 +75,7 @@ test("workflow Models confirms a run-only reset, reports a refusal and refreshes
     mounted.confirmations[1]!.answer(true)
     await settle()
     assert.equal(mounted.text().match(/set by you/g)?.length, 2)
-    const resetAll = { type: "model.reset_assignments", scope: { kind: "workflow", workflowId: "run-42" }, slots: [slot, inherited], expected: { [slot.roleId]: configured, [inherited.roleId]: configured } }
+    const resetAll = { type: "model.reset_assignments", scope: { kind: "workflow", workflowId: "run-42" }, slots: [slot, inherited, checks], expected: { [slot.roleId]: configured, [inherited.roleId]: configured, [checks.roleId]: configured } }
     assert.deepEqual(writes, [resetAll])
     assert.equal(mounted.reports[0]?.severity, "warning")
     assert.match(mounted.reports[0]!.message, /Run unavailable/)
@@ -76,6 +83,7 @@ test("workflow Models confirms a run-only reset, reports a refusal and refreshes
     mounted.confirmations[2]!.answer(true)
     await settle()
     assert.deepEqual(writes, [resetAll, resetAll])
+    assert.equal(mounted.headings()[0], headings[0])
     assert.ok(mounted.button("build") === row, "the model row was replaced")
     assert.equal(mounted.button("Reset all"), undefined)
     assert.doesNotMatch(mounted.text(), /set by you/)
@@ -255,6 +263,37 @@ const AUTH: RuntimeAuthView = {
   profile: { id: "home", displayName: "Home", source: "default", availableProfiles: [{ id: "home", displayName: "Home" }, { id: "work", displayName: "Work" }] },
   subscriptionSpendConsent: { kind: "available", profileId: "home", usageGeneration: 0, authorityIncarnation: "test", authorityRevision: 0, accounts: [] },
 }
+
+test("a section keeps its heading when an earlier phase gains a model", async () => {
+  const running = workflowDetail({ workflowId: "run-42", workflowState: "running", auth: AUTH })
+  const records = ["scan", "quality", "tests"].map(definitionId => ({
+    section: "review", phaseId: definitionId === "scan" ? "scan" : "review", definitionId, roleId: `brief:${definitionId}`,
+  }))
+  let available = false
+  const mounted = fixture.mountRunModels({
+    queries: {
+      "workflow.modelRecords": () => ({ records }),
+      modelAssignments: () => records.slice(available ? 0 : 1).map(({ definitionId, roleId }) => ({
+        slot: { kind: "role", roleId }, label: definitionId, model: "test", effort: "low", modelSource: definitionId === "scan" ? "default" : "explicit", matchesInheritedPair: false, configured: { kind: "absent" },
+      } as const)),
+    },
+    mutations: { "auth.catalog.refresh": () => ({ ok: true }) },
+  }, running)
+  try {
+    await new Promise<void>(resolve => { setImmediate(resolve) })
+    assert.deepEqual(mounted.headings().map(textContent), ["review"])
+    const heading = mounted.headings()[0]
+    const row = mounted.button("quality")
+    assert.ok(row)
+    available = true
+    mounted.publish({ ...running, auth: { ...AUTH, eligibilityRevision: 2 } })
+    await new Promise<void>(resolve => { setImmediate(resolve) })
+    assert.ok(mounted.button("scan"))
+    assert.ok(mounted.headings()[0] === heading, "the section heading was replaced")
+    assert.deepEqual(mounted.headings().map(textContent), ["review", "review"])
+    assert.ok(mounted.button("quality") === row)
+  } finally { mounted.dispose() }
+})
 
 test("workflow Models leads with the profile while the run can start agents and another profile exists, also when it lists no agent", async () => {
   const settle = async () => { for (let i = 0; i < 20; i++) await Promise.resolve() }

@@ -8,7 +8,7 @@ import { CLOUD_AGENTS_SETUP_BUILDS, memoryGB, type cloudAgentsProtocol, type Clo
 
 type CloudAgentsMutation = ProtocolMutationRequest<ProtocolMutationOf<readonly [typeof cloudAgentsProtocol]>>
 type Plan = Extract<CloudAgentsAccountPlan, { readonly kind: "plan" }>
-type Page = "access" | "overview" | "account" | "files" | "removal" | "automatic"
+type Page = "access" | "overview" | "account" | "image" | "removal" | "automatic"
 export type CloudAgentsChoice = "profile" | "region" | "scope"
 
 /** What one opening of the surface holds. An absent answer is one that is not read yet. */
@@ -28,6 +28,8 @@ export interface CloudAgentsSurfaceState {
   /** The removal also takes what other installations made. */
   readonly everyone?: boolean
   readonly showsLog?: boolean
+  /** The setup names each AWS resource that it makes. */
+  readonly showsResources?: boolean
   readonly log?: string
   /** The person asked for the shown reading again. It stays in view until the new one arrives. */
   readonly again?: boolean
@@ -48,6 +50,7 @@ export type CloudAgentsAct =
   /** Reads what the page shows again. */
   | { readonly type: "again" }
   | { readonly type: "log" }
+  | { readonly type: "resources" }
   | { readonly type: "everyone" }
   | { readonly type: "send"; readonly mutation: CloudAgentsMutation }
   /** `subject` names the text in the notice that says it was copied. */
@@ -60,13 +63,15 @@ type Tone = "muted" | "success" | "warning" | "error"
 /** One part of the surface. Its id is stable while the thing that it shows exists, so a client patches it in place. */
 export type CloudAgentsItem =
   | { readonly kind: "heading"; readonly id: string; readonly text: string }
-  /** `ofAction` marks what an action beside it does, which a surface without actions leaves out. */
-  | { readonly kind: "text"; readonly id: string; readonly text: string; readonly tone?: Tone; readonly ofAction?: true }
+  | { readonly kind: "text"; readonly id: string; readonly text: string; readonly tone?: Tone }
   | { readonly kind: "fact"; readonly id: string; readonly label: string; readonly value: string; readonly detail?: string; readonly tone?: Tone }
+  | { readonly kind: "list"; readonly id: string; readonly entries: readonly string[] }
+  /** A fact whose parts open below it. */
+  | { readonly kind: "disclosure"; readonly id: string; readonly label: string; readonly value: string; readonly open: boolean; readonly act: CloudAgentsAct }
   /** Exact text that a person reads or copies, such as a policy or a log. */
   | { readonly kind: "block"; readonly id: string; readonly text: string }
   | { readonly kind: "choice"; readonly id: CloudAgentsChoice; readonly label: string; readonly value: string | undefined; readonly options: readonly string[]; readonly placeholder: string }
-  | { readonly kind: "switch"; readonly id: string; readonly label: string; readonly detail: string; readonly on: boolean; readonly working: boolean; readonly act: CloudAgentsAct }
+  | { readonly kind: "switch"; readonly id: string; readonly label: string; readonly detail?: string; readonly on: boolean; readonly working: boolean; readonly act: CloudAgentsAct }
   | { readonly kind: "action"; readonly id: string; readonly label: string; readonly look: "primary" | "plain" | "danger"; readonly working: boolean; readonly act: CloudAgentsAct }
 
 /** What the shown page still has to read, or undefined. `cloud_agents.build_log` is a query and the others are
@@ -88,7 +93,7 @@ export function cloudAgentsRead(view: CloudAgentsView, state: CloudAgentsSurface
   }
   if (page === "removal") return due(state.removal) ? { type: "cloud_agents.removal_plan" } : undefined
   if (page === "intro") return undefined
-  if (due(state.files) && showsFiles(view, page)) return { type: "cloud_agents.project_files" }
+  if (page === "image" && due(state.files)) return { type: "cloud_agents.project_files" }
   return state.showsLog === true && state.log === undefined ? { type: "cloud_agents.build_log" } : undefined
 }
 
@@ -122,19 +127,20 @@ export function actOnCloudAgents(state: CloudAgentsSurfaceState, act: CloudAgent
     case "again": return state.page === "account" && state.plan?.kind === "plan" ? without(state, "files") : { ...state, again: true }
     case "allow": return { ...state, allowed: act.files }
     case "log": return { ...without(state, "log"), showsLog: state.showsLog !== true }
+    case "resources": return { ...state, showsResources: state.showsResources !== true }
     case "everyone": return { ...state, everyone: state.everyone !== true }
     default: return state
   }
 }
 
 export function chooseInCloudAgents(state: CloudAgentsSurfaceState, choice: CloudAgentsChoice, value: string): CloudAgentsSurfaceState {
-  if (choice === "scope") return { ...state, scope: value === "Global" ? "Global" : "Project" }
+  if (choice === "scope") return { ...state, scope: value === SCOPES.Global ? "Global" : "Project" }
   return choice === "profile" ? { ...without(state, "plan", "region", "refusal", "allowed"), profile: value } : { ...without(state, "plan", "refusal", "allowed"), region: value }
 }
 
 /** The state after the runtime answered the act of an item: `refusal` when it did not do it. */
 export function cloudAgentsAnswered(state: CloudAgentsSurfaceState, refusal: string | undefined): CloudAgentsSurfaceState {
-  if (state.page === "automatic" && state.pending === "enable-global" && refusal === undefined) return { page: "overview" }
+  if (state.page === "automatic" && state.pending === "enable-automatic" && refusal === undefined) return { page: "overview" }
   return { ...without(state, "pending", "refusal"), ...(refusal === undefined ? {} : { refusal }) }
 }
 
@@ -143,7 +149,7 @@ export function cloudAgentsAnswered(state: CloudAgentsSurfaceState, refusal: str
  *  reader then sees there how it ends. */
 export function cloudAgentsWorkChanged({ ended }: CloudAgentsView, state: CloudAgentsSurfaceState, change: { readonly workEnded: boolean; readonly setupStarted: boolean }): CloudAgentsSurfaceState {
   const done = change.workEnded && ended !== null && ended.kind !== "sign-in" && ended.problem === undefined
-  const asked = change.setupStarted && (state.page === "account" || state.page === "files")
+  const asked = change.setupStarted && (state.page === "account" || state.page === "image")
   return { ...withoutReadings(state), page: done || asked ? "overview" : state.page }
 }
 
@@ -166,10 +172,6 @@ function shownPage(view: CloudAgentsView, state: CloudAgentsSurfaceState): Page 
   return state.page === "account" || view.work?.kind === "setup" || view.work?.kind === "sign-in" ? "account" : "intro"
 }
 
-/** Whether the page shows what goes to AWS: on its own page, and on the overview while no image serves and none is made. */
-const showsFiles = (view: CloudAgentsView, page: Page): boolean =>
-  page === "files" || (page === "overview" && view.image?.builtAt === undefined && (view.image?.state === "none" || view.image?.state === "failed") && !setupRuns(view))
-
 export const setupRuns = ({ setup }: CloudAgentsView): boolean => setup !== undefined && setup.state !== "failed"
 
 /** Whether the setup of an account also has to make the project's image, which then belongs to the same confirmation. */
@@ -178,6 +180,8 @@ const lacksImage = ({ project, image }: CloudAgentsView, { account, region }: Pl
 
 export interface CloudAgentsScreen {
   readonly page: Page | "intro"
+  /** What a page behind the first one is for. */
+  readonly title?: string
   readonly items: readonly CloudAgentsItem[]
   /** The page that Back goes to. Absent on the first one, and while a page shows only work that runs, which a person
    *  leaves by closing the surface. */
@@ -205,8 +209,8 @@ export function cloudAgentsScreen(view: CloudAgentsView, state: CloudAgentsSurfa
     ...(state.refusal === undefined ? [] : [text("refusal", state.refusal, "error")]),
   ].map((item) => (item.kind === "switch" || item.kind === "action") && (item.id === state.pending || (state.again === true && item.kind === "action" && item.act.type === "again")) ? { ...item, working: true } : item)
   const first = page === "intro" || page === "overview"
-  const onlyWork = view.work !== null && page !== "files" && page !== "access"
-  return { page, items, ...(first || onlyWork ? {} : { back: { type: "page", page: "overview" } }) }
+  const onlyWork = view.work !== null && page !== "image" && page !== "access"
+  return { page, ...(first ? {} : { title: TITLES[page](view) }), items, ...(first || onlyWork ? {} : { back: { type: "page", page: "overview" } }) }
 }
 
 export type CloudAgentsAction = Extract<CloudAgentsItem, { readonly kind: "action" }>
@@ -263,13 +267,13 @@ export function cloudAgentsProblemItems(id: string, problem: CloudAgentsProblem,
 const WORK_TEXT = {
   "sign-in": "Waiting for the AWS sign-in in your browser",
   setup: "Setting up the AWS account",
-  removal: "Removing Flywheel's machines, images, and AWS objects",
+  removal: "Removing from AWS",
 } as const
+const CAN_CLOSE = "You can close this window."
 
 /** The work that runs, which goes on without the surface. */
 const workItems = (view: CloudAgentsView, { now, formatClock }: CloudAgentsReader): readonly CloudAgentsItem[] => view.work === null ? [] : [
-  { kind: "fact", id: "work", label: WORK_TEXT[view.work.kind], value: formatClock(now - view.work.startedAt), detail: "You can close this. The work goes on." },
-  ...globalItems(view),
+  { kind: "fact", id: "work", label: WORK_TEXT[view.work.kind], value: formatClock(now - view.work.startedAt), detail: CAN_CLOSE },
 ]
 
 /** Why the last work failed, or what the last removal did. A person who closed the surface meanwhile reads it here. */
@@ -277,32 +281,31 @@ function endedItems({ ended }: CloudAgentsView, reader: CloudAgentsReader): read
   if (ended?.problem !== undefined) return cloudAgentsProblemItems("ended", ended.problem, reader)
   if (ended?.kind !== "removal") return []
   const remaining = ended.remaining ?? []
-  return remaining.length === 0 ? [text("removed", "Flywheel removed the selected Cloud agents resources. Remote machines and their disks stay.", "success")] : [
-    text("removed", "Flywheel removed what it could. This is still in your AWS account:", "warning"),
+  return remaining.length === 0 ? [text("removed", "Removed from AWS.", "success")] : [
+    text("removed", "This is still in your AWS account:", "warning"),
     ...remaining.map(({ object, reason }): CloudAgentsItem => ({ kind: "fact", id: `remaining-${object}`, label: object, value: "", detail: reason })),
   ]
 }
 
-const machinePrice = ({ usdPerMachineHour }: CloudAgentsView): string =>
-  `Each machine costs ${usdPerMachineHour === null ? "a few cents" : `about $${usdPerMachineHour.toFixed(2)}`} an hour at AWS list prices, only while it runs.`
-
 function introItems(view: CloudAgentsView, _state: CloudAgentsSurfaceState, reader: CloudAgentsReader): readonly CloudAgentsItem[] {
-  if (setupRuns(view)) return [text("checking", "Checking this project for automatic setup. Agents run on this computer until the image is ready."), ...globalItems(view)]
+  const running = progress(view)
+  if (setupRuns(view) && running !== undefined) return [
+    { kind: "fact", id: "checking", label: "Setting up this project", value: running.doing, detail: UNTIL_READY },
+    ...automaticItems(view),
+  ]
   if (view.setup?.problem) return [
     ...cloudAgentsProblemItems("failure", view.setup.problem, reader),
     action("retry", "Try again", { type: "page", page: "account" }, "primary"),
-    ...globalItems(view),
+    ...automaticItems(view),
   ]
+  const { usdPerMachineHour: price } = view
   return [
     ...endedItems(view, reader),
-    text("what", "Agents work on small machines in your own AWS account, so many can run at once without slowing this computer."),
-    text("price", machinePrice(view), "muted"),
+    text("what", `Run agents on machines in your own AWS account, so many can work at once without slowing this computer. A machine costs ${price === null ? "a few cents" : `from $${price.toFixed(2)}`} an hour while it runs.`),
     action("start", "Set up", { type: "page", page: "account" }, "primary"),
-    ...globalItems(view),
+    ...automaticItems(view),
   ]
 }
-
-const OBJECT_STATE = { new: "new", repaired: "will be repaired", kept: "already there" } as const
 
 function accountItems(view: CloudAgentsView, state: CloudAgentsSurfaceState, reader: CloudAgentsReader): readonly CloudAgentsItem[] {
   if (view.work !== null) return workItems(view, reader)
@@ -317,59 +320,70 @@ function accountItems(view: CloudAgentsView, state: CloudAgentsSurfaceState, rea
     ...(ended === undefined ? [] : cloudAgentsProblemItems("ended", ended, reader)),
     ...(plan === undefined ? [text("reading", "Reading the AWS account...", "muted")]
       : plan.kind === "problem" ? cloudAgentsProblemItems("problem", plan.problem, reader, "Check again")
-        : [...cloudAgentsPlanItems(view, plan), ...confirmationItems(view, state, plan, profile ?? "", reader)]),
+        : [...cloudAgentsPlanItems(view, plan, state.showsResources === true), ...confirmationItems(view, state, plan, profile ?? "", reader)]),
   ]
 }
 
-/** What a setup makes in the AWS account, and its price. */
-export function cloudAgentsPlanItems(view: CloudAgentsView, plan: Plan): readonly CloudAgentsItem[] {
+/** What a setup makes in the AWS account, and its price. `named` lists each resource. */
+export function cloudAgentsPlanItems(view: CloudAgentsView, plan: Plan, named = true): readonly CloudAgentsItem[] {
   const { account, region, objects, usdPerMachineHour } = plan
   const before = view.project !== null && (view.project.account !== account || view.project.region !== region) ? view.project : undefined
+  const changed = objects.filter(({ state }) => state !== "kept")
   return [
     { kind: "fact", id: "account", label: "AWS account", value: account },
-    { kind: "fact", id: "price", label: "Price", value: `$${usdPerMachineHour.toFixed(2)} for one machine hour`, detail: "AWS list price of 2 GB and 1 vCPU. A machine that needs more for a time costs more." },
-    heading("objects", "What Flywheel makes in the account"),
-    ...objects.map(({ purpose, name, state }): CloudAgentsItem => ({ kind: "fact", id: `object-${name}`, label: purpose, value: OBJECT_STATE[state], detail: name })),
-    text("stay-on", "This computer must stay on and connected while agents work. Without it their machines pause after 5 minutes and end an hour later."),
-    ...(before === undefined ? [] : [text("before", `What Flywheel made in account ${before.account}, ${before.region}, stays there. To delete it, go back and remove it first.`, "warning")]),
+    { kind: "fact", id: "price", label: "Machine price", value: `from $${usdPerMachineHour.toFixed(2)} an hour while it runs` },
+    changed.length === 0 ? { kind: "fact", id: "resources", label: "New AWS resources", value: "none" }
+      : { kind: "disclosure", id: "resources", label: "New AWS resources", value: String(changed.length), open: named, act: { type: "resources" } },
+    ...(named ? changed.map(({ purpose, name, state }): CloudAgentsItem => ({ kind: "fact", id: `object-${name}`, label: name, value: state === "repaired" ? "repair" : "", detail: purpose })) : []),
+    ...(before === undefined ? [] : [text("before", `The resources in account ${before.account}, ${before.region} stay there. To delete them, go back and remove them first.`, "warning")]),
   ]
 }
 
-export const cloudAgentsAccessDisclosure = text("account-access", "After setup, each new machine automatically receives the credentials that setup identifies for project tools, including new needs found later. All processes on the machine can use them. Delivery is separate from the image.")
-
-/** The same permission applies whether the person chooses Global at setup or later. */
-function globalConsent({ account, region }: { readonly account: string; readonly region: string }): readonly CloudAgentsItem[] {
+/** What the person agrees to when they set up an account, build an image, or turn on automatic setup (PI-CLOUD-024). */
+export function cloudAgentsConsentItems({ model = "Your default model", projects = "one", rebuilds = false }: { readonly model?: string | undefined; readonly projects?: "one" | "opened"; readonly rebuilds?: boolean }): readonly CloudAgentsItem[] {
   return [
-    text("global-upload", `Flywheel automatically sets up new and existing projects you open on this computer. It uploads their files and Git history to AWS account ${account} in ${region}. Project choices take priority.`),
-    text("global-script", "A model reads project files and can write or repair .agents/setup. Changes stay uncommitted. Each project keeps its own permissions for untracked .env files. None go by default."),
-    text("global-access", "Automatic credential delivery applies to each of these projects."),
-    text("global-cost", "AWS charges for builds and machines. The model uses your plan or API key. Agents start locally until the image is ready."),
+    heading("consent", projects === "one" ? "What happens" : "What happens for each project you open"),
+    { kind: "list", id: "consent-list", entries: [
+      "The project files and Git history go to this AWS account. A .env file goes only if you turn it on.",
+      `${model} reads the project, except .env files, and writes or corrects the setup script, which installs the project's tools. It uses your plan or API key.`,
+      // The person agreed to these at the setup, and a rebuild does not change them.
+      ...(rebuilds ? [] : [
+        "Each machine gets the credentials that the project's tools need, now and later. Every process on it can read them.",
+        "Machines need this computer. When it is off or offline, they pause after 5 minutes and end an hour later.",
+      ]),
+      `AWS charges for ${rebuilds ? "" : "the machines and for "}up to ${CLOUD_AGENTS_SETUP_BUILDS} image builds.`,
+    ] },
   ]
 }
 
-function automaticItems(view: CloudAgentsView, _state: CloudAgentsSurfaceState, reader: CloudAgentsReader): readonly CloudAgentsItem[] {
+function automaticConsentItems(view: CloudAgentsView, _state: CloudAgentsSurfaceState, reader: CloudAgentsReader): readonly CloudAgentsItem[] {
   const { project } = view
   if (project === null) return []
   if (view.work !== null) return workItems(view, reader)
   return [
-    heading("global", "Global setup"),
-    ...globalConsent(project),
-    cloudAgentsAccessDisclosure,
-    action("cancel-global", "Cancel", { type: "page", page: "overview" }),
-    action("enable-global", "Enable global setup", { type: "send", mutation: { type: "cloud_agents.automatic", enabled: true, confirmedAccount: project.account, region: project.region } }, "primary"),
+    { kind: "fact", id: "account", label: "AWS account", value: `${project.account}, ${project.region}` },
+    ...cloudAgentsConsentItems({ projects: "opened" }),
+    action("cancel-automatic", "Cancel", { type: "page", page: "overview" }),
+    action("enable-automatic", "Turn on", { type: "send", mutation: { type: "cloud_agents.automatic", enabled: true, confirmedAccount: project.account, region: project.region } }, "primary"),
   ]
 }
 
-function globalItems({ automatic, project, work }: CloudAgentsView): readonly CloudAgentsItem[] {
-  if (automatic === undefined) return project === null || work !== null ? [] : [
-    action("offer-global", "Set up projects automatically", { type: "page", page: "automatic" }),
-  ]
-  const { account, region } = automatic
-  return [
-    { kind: "fact", id: "global", label: "Global setup", value: `${account}, ${region}`, detail: "Flywheel sets up projects as you open them. Project choices take priority." },
-    action("disable-global", "Disable global setup", { type: "send", mutation: { type: "cloud_agents.automatic", enabled: false, confirmedAccount: account, region } }),
-  ]
+/** Whether Flywheel also sets up the other projects. Turning it on asks first. */
+function automaticItems({ automatic, project }: CloudAgentsView): readonly CloudAgentsItem[] {
+  if (automatic === undefined && project === null) return []
+  const elsewhere = automatic !== undefined && project !== null && !sameDestination(automatic, project)
+  return [{
+    kind: "switch", id: "automatic", label: "Set up each project you open", on: automatic !== undefined, working: false,
+    ...(elsewhere ? { detail: `In AWS account ${automatic.account}, ${automatic.region}` } : {}),
+    act: automatic === undefined ? { type: "page", page: "automatic" }
+      : { type: "send", mutation: { type: "cloud_agents.automatic", enabled: false, confirmedAccount: automatic.account, region: automatic.region } },
+  }]
 }
+
+interface Destination { readonly account: string; readonly region: string }
+const sameDestination = (left: Destination, right: Destination): boolean => left.account === right.account && left.region === right.region
+
+const SCOPES = { Global: "Each project you open", Project: "This project" } as const
 
 /** The one confirmation of a setup, below what it makes in the account: what goes there, what a model can do, and what
  *  that costs (PI-CLOUD-024). For a project whose image serves it covers the account alone, so it starts no build. */
@@ -378,8 +392,7 @@ function confirmationItems(view: CloudAgentsView, state: CloudAgentsSurfaceState
   const first = view.project === null && view.automatic === undefined
   const scope = state.scope ?? "Global"
   const global = first && scope === "Global"
-  const confirm = (mutation: CloudAgentsMutation): CloudAgentsItem =>
-    action("set-up", `Set up account ${account}${global ? " globally" : ""}`, { type: "send", mutation }, "primary")
+  const confirm = (mutation: CloudAgentsMutation): CloudAgentsItem => action("set-up", "Set up cloud agents", { type: "send", mutation }, "primary")
   if (!lacksImage(view, plan)) return [confirm({ type: "cloud_agents.set_up", profile, region, confirmedAccount: account })]
   const { files } = state
   if (files === undefined) return [text("reading-files", "Reading the project's files...", "muted")]
@@ -388,87 +401,56 @@ function confirmationItems(view: CloudAgentsView, state: CloudAgentsSurfaceState
   const allowed = (state.allowed ?? before).filter((path) => files.environmentFiles.includes(path))
   return [
     ...projectFilesItems(files, new Set(allowed), (path, on) => ({ type: "allow", files: on ? [...allowed, path] : allowed.filter((file) => file !== path) })),
-    ...setupTextItems(files.setupScript, files.model),
-    ...(first ? [
-      { kind: "choice" as const, id: "scope" as const, label: "Scope", options: ["Global", "Project"], value: scope, placeholder: "" },
-      ...(global ? globalConsent(plan) : [text("project-only", "Only this project uses this setup. Agents start locally until the image is ready.")]),
-    ] : []),
+    ...(first ? [{ kind: "choice" as const, id: "scope" as const, label: "Projects", options: Object.values(SCOPES), value: SCOPES[scope], placeholder: "" }] : []),
+    ...cloudAgentsConsentItems({ model: files.model, projects: global ? "opened" : "one" }),
     confirm({ type: "cloud_agents.start_setup", profile, region, confirmedAccount: account, environmentFiles: allowed, ...(global ? { automatic: true as const } : {}) }),
   ]
 }
 
-function buildDisclosure(mode: "create" | "update" | "rebuild", model = "your default model"): CloudAgentsItem {
-  const check = `${mode === "rebuild" ? "When you rebuild" : "Before the first build"}, ${model} checks the project's tools and access.`
-  const script = mode === "create" ? "It writes .agents/setup, the script that installs what the project needs." : "It can edit .agents/setup before that build."
-  return { kind: "text", id: "setup-does", ofAction: true, text: `${check} ${script} It uses your plan or API key. AWS charges for each build, and at most ${CLOUD_AGENTS_SETUP_BUILDS} run. Changes stay uncommitted.` }
-}
-
-/** What the person allows a setup to do, in the words of every page that starts one. */
-function setupTextItems(hasScript: boolean, model = "your default model"): readonly CloudAgentsItem[] {
-  return [
-    buildDisclosure(hasScript ? "update" : "create", model),
-    cloudAgentsAccessDisclosure,
-    { kind: "text", id: "setup-limits", ofAction: true, tone: "muted", text: `The model identifies credentials by name. It reads no environment file or common login file. Flywheel builds the image in a few minutes. If a build fails, ${model} gets the log and corrects the script. Flywheel masks private file values in that log.` },
-  ]
-}
-
-function filesItems(view: CloudAgentsView, state: CloudAgentsSurfaceState, reader: CloudAgentsReader): readonly CloudAgentsItem[] {
-  const { files } = state
-  if (files === undefined) return [text("reading", "Reading the project's files...", "muted")]
-  if (files.kind === "problem") return cloudAgentsProblemItems("files-problem", files.problem, reader, "Check again")
-  return [
-    ...projectFilesItems(files, new Set(view.project?.environmentFiles), (path, on) => ({ type: "send", mutation: { type: "cloud_agents.allow_file", path, allowed: on } })),
-    // On the overview, the retry of a setup that failed stands beside its reason.
-    ...(isBuilding(view) || setupRuns(view) || (hasFailed(view) && state.page === "overview") ? [] : buildItems(view, files)),
-  ]
-}
-
-/** What goes to AWS. `allow` is the act that lets one environment file go there or keeps it here. */
+/** What goes to AWS, and the script that the build runs. `allow` is the act that lets one environment file go there or keeps it here. */
 function projectFilesItems(files: Extract<CloudAgentsProjectFiles, { readonly kind: "files" }>, allowed: ReadonlySet<string>, allow: (path: string, on: boolean) => CloudAgentsAct): readonly CloudAgentsItem[] {
   return [
-    heading("files-heading", "What goes to your AWS account"),
-    { kind: "fact", id: "files", label: "Project files", value: `${plural(files.files, "file")}, ${formatStorageBytes(files.bytes)}`, detail: "Tracked and new files with the Git history. Ignored files stay on this computer." },
-    ...files.environmentFiles.map((path): CloudAgentsItem => {
-      const on = allowed.has(path)
-      return {
-        kind: "switch", id: `file-${path}`, label: path, on, working: false,
-        detail: on ? "Goes to your AWS account with the image" : "Stays on this computer",
-        act: allow(path, !on),
-      }
-    }),
-    { kind: "fact", id: "script", label: "Setup script", value: files.setupScript ? ".agents/setup" : "missing", detail: "Installs what the project needs on each machine." },
+    { kind: "fact", id: "files", label: "Project files to upload", value: `${plural(files.files, "file")}, ${formatStorageBytes(files.bytes)}` },
+    ...files.environmentFiles.map((path): CloudAgentsItem => ({ kind: "switch", id: `file-${path}`, label: `Upload ${path}`, on: allowed.has(path), working: false, act: allow(path, !allowed.has(path)) })),
+    { kind: "fact", id: "script", label: "Setup script", value: files.setupScript ? ".agents/setup" : ".agents/setup, not written yet" },
+  ]
+}
+
+/** The question before a build, which also starts a setup again after it failed. It carries what the page shows. */
+function imagePageItems(view: CloudAgentsView, state: CloudAgentsSurfaceState, reader: CloudAgentsReader): readonly CloudAgentsItem[] {
+  const { files } = state
+  const { project, image } = view
+  if (project === null) return []
+  if (files === undefined) return [text("reading", "Reading the project's files...", "muted")]
+  if (files.kind === "problem") return cloudAgentsProblemItems("files-problem", files.problem, reader, "Check again")
+  const { account: confirmedAccount, region } = project
+  const environmentFiles = project.environmentFiles.filter((path) => files.environmentFiles.includes(path))
+  const again = image?.builtAt !== undefined
+  return [
+    { kind: "fact", id: "account", label: "AWS account", value: `${confirmedAccount}, ${region}` },
+    ...projectFilesItems(files, new Set(project.environmentFiles), (path, on) => ({ type: "send", mutation: { type: "cloud_agents.allow_file", path, allowed: on } })),
+    ...cloudAgentsConsentItems({ model: files.model, rebuilds: again }),
+    ...(isBuilding(view) || setupRuns(view) ? [] : [action("build", again ? "Rebuild image" : "Build image", {
+      type: "send",
+      mutation: again && !hasFailed(view) ? { type: "cloud_agents.build", confirmedAccount } : { type: "cloud_agents.start_setup", confirmedAccount, region, environmentFiles },
+    }, "primary")]),
   ]
 }
 
 const hasFailed = ({ image, setup }: CloudAgentsView): boolean => setup?.state === "failed" || image?.state === "failed"
 const isBuilding = ({ image }: CloudAgentsView): boolean => image?.state === "packing" || image?.state === "uploading" || image?.state === "building"
 
-const rebuild = (confirmedAccount: string, look: "primary" | "plain") =>
-  action("build", "Rebuild the image", { type: "send", mutation: { type: "cloud_agents.build", confirmedAccount } }, look)
-
-/** A setup is offered only with everything that its confirmation covers, and it carries what the page shows. */
-function buildItems(view: CloudAgentsView, files: CloudAgentsProjectFiles | undefined): readonly CloudAgentsItem[] {
-  const { project, image } = view
-  if (project === null) return []
-  const { account: confirmedAccount, region } = project
-  if (files?.kind !== "files") return []
-  if (image?.builtAt !== undefined && !hasFailed(view)) return [buildDisclosure("rebuild", files.model), rebuild(confirmedAccount, "primary")]
-  const environmentFiles = project.environmentFiles.filter((path) => files.environmentFiles.includes(path))
-  return [
-    { kind: "text", id: "setup-place", ofAction: true, text: `The image goes to AWS account ${confirmedAccount} in ${region}. ${machinePrice(view)}` },
-    ...setupTextItems(files.setupScript, files.model),
-    action("start-setup", hasFailed(view) ? "Try again" : "Build the image", { type: "send", mutation: { type: "cloud_agents.start_setup", confirmedAccount, region, environmentFiles } }, "primary"),
-  ]
-}
-
 /** What the image or its setup does now, or undefined when it is at rest. */
 function progress(view: CloudAgentsView): { readonly doing: string; readonly since: number | undefined } | undefined {
   const { image, setup } = view
-  const phase = image?.state === "packing" ? "packing the files" : image?.state === "uploading" ? "uploading" : image?.state === "building" ? "building" : undefined
+  const phase = image?.state === "packing" ? "packing files" : image?.state === "uploading" ? "uploading" : image?.state === "building" ? "building" : undefined
   if (setup === undefined || setup.state === "failed") return phase === undefined ? undefined : { doing: phase, since: image?.startedAt }
-  const doing = { preparing: "checking the project's tools and access", repairing: "correcting the setup script", building: phase ?? "starting a build" }[setup.state]
+  const doing = { preparing: "checking tools", repairing: "correcting the setup script", building: phase ?? "starting" }[setup.state]
   return { doing, since: setup.startedAt }
 }
+
+const LOCAL_UNTIL_READY = "Agents run on this computer until it is ready."
+const UNTIL_READY = `${LOCAL_UNTIL_READY} ${CAN_CLOSE}`
 
 function imageItems(view: CloudAgentsView, state: CloudAgentsSurfaceState, reader: CloudAgentsReader): readonly CloudAgentsItem[] {
   const { image, setup } = view
@@ -477,90 +459,82 @@ function imageItems(view: CloudAgentsView, state: CloudAgentsSurfaceState, reade
   const { builtAt } = image
   const running = progress(view)
   const failed = running === undefined && hasFailed(view)
-  const serves = builtAt === undefined ? undefined : `built ${formatDateTime(builtAt, now)}`
+  const built = builtAt === undefined ? undefined : formatDateTime(builtAt, now)
   // The failure of a build that a setup corrects now is no news. One that Flywheel does not follow any more is.
   const failure = setupRuns(view) ? undefined : setup?.problem === undefined ? image.failure : { ...setup.problem, hasLog: setup.hasLog === true }
-  const count = setup !== undefined && setupRuns(view) && setup.builds > 0 ? `Build ${setup.builds} of at most ${CLOUD_AGENTS_SETUP_BUILDS}. ` : ""
+  // The first build is what the person expects. Each later one costs again.
+  const count = setup !== undefined && setupRuns(view) && setup.builds > 1 ? `Build ${setup.builds} of at most ${CLOUD_AGENTS_SETUP_BUILDS}. ` : ""
+  const detail = running === undefined ? built === undefined ? LOCAL_UNTIL_READY : failed ? `Agents use the image from ${built}.` : undefined
+    : `${count}${built === undefined ? UNTIL_READY : `Agents use the image from ${built} until then.`}`
   return [
     {
       kind: "fact", id: "image", label: "Machine image",
-      value: running !== undefined ? `${running.doing}, ${formatClock(now - (running.since ?? now))}` : failed ? setup === undefined ? "build failed" : "setup failed" : serves ?? "not built yet",
-      ...(failed ? { tone: "error" as const } : {}),
-      detail: running === undefined && !failed && serves !== undefined ? "Flywheel rebuilds it by itself when the project changed enough."
-        : serves !== undefined ? `${count}Agents start on the image ${serves}.`
-          : running === undefined ? "Until there is one, agents run on this computer."
-            : `${count}This takes some minutes. You can close this. Until it is ready, agents run on this computer.`,
+      value: running !== undefined ? `${running.doing}, ${formatClock(now - (running.since ?? now))}` : failed ? "failed" : built === undefined ? "not built" : `built ${built}`,
+      ...(failed ? { tone: "error" as const } : {}), ...(detail === undefined ? {} : { detail }),
     },
     ...(failure === undefined ? [] : [
       ...cloudAgentsProblemItems("failure", failure, reader),
-      ...(failure.hasLog ? [action("log", state.showsLog === true ? "Hide the log" : "Show the log", { type: "log" })] : []),
+      ...(failed ? [action("retry", "Try again", { type: "page", page: "image" }, "primary")] : []),
+      ...(failure.hasLog ? [action("log", state.showsLog === true ? "Hide log" : "Show log", { type: "log" })] : []),
       ...(failure.hasLog && state.showsLog === true ? [{ kind: "block" as const, id: "log-text", text: state.log ?? "Reading the log..." }] : []),
     ]),
+    ...(running === undefined && !failed && built === undefined ? [action("build-first", "Build image", { type: "page", page: "image" }, "primary")] : []),
   ]
 }
 
-const MACHINE_STATE = { starting: "starting", running: "running", suspended: "paused", ending: "ending" } as const
-
-function machineDetail({ state, detail, memory }: CloudAgentsMachine): string {
-  const activity = detail === undefined ? MACHINE_STATE[state] : `${MACHINE_STATE[state]}: ${detail}`
-  if (!memory) return activity
-  return `${activity} · up to ${memoryGB(memory.peakBytes)} of ${memoryGB(memory.totalBytes)} GB memory${memory.kills ? ", ran out of memory" : ""}`
+/** What the person must know about one machine beside its time and cost: that it does not run, what its agent does, or
+ *  that its memory is or was short (PI-CLOUD-026). */
+function machineDetail({ state, detail, memory }: CloudAgentsMachine): string | undefined {
+  const at = memory && `${memoryGB(memory.peakBytes)} of ${memoryGB(memory.totalBytes)} GB`
+  const parts = [
+    ...(state === "running" ? [] : [{ starting: "Starting", suspended: "Paused", ending: "Ending" }[state]]),
+    ...(detail === undefined ? [] : [detail]),
+    ...(memory === undefined ? [] : memory.kills > 0 ? [`Ran out of memory (${at})`] : memory.peakBytes / memory.totalBytes >= 0.9 ? [`Used ${at} memory`] : []),
+  ]
+  return parts.length === 0 ? undefined : parts.join(". ")
 }
 
 function machineItems({ machines, usdPerMachineHour }: CloudAgentsView, { now, formatClock }: CloudAgentsReader): readonly CloudAgentsItem[] {
   if (machines === null) return [heading("machines", "Machines"), text("no-machines", "Reading the machines...", "muted")]
   const { rows, today } = machines
   return [
-    heading("machines", rows.length === 0 ? "Machines" : plural(rows.length, "machine")),
-    {
-      kind: "fact", id: "today", label: "Today",
-      ...(today === null ? { value: "not known yet", detail: "AWS has not given its price." }
-        : { value: estimatedCost(today.usd + today.usdPerHour * Math.max(0, now - today.at) / 3_600_000), detail: "Estimate for all projects on this computer, at the baseline price" }),
-    },
-    ...(rows.length === 0 ? [text("no-machines", "No machine runs now.", "muted")] : rows.map((machine): CloudAgentsItem => ({
-      kind: "fact", id: `machine-${machine.id}`, label: machine.agent,
-      value: [formatClock(cloudMachineRanMs(machine, now)), ...(usdPerMachineHour === null ? [] : [estimatedCost(cloudMachineCost(machine, usdPerMachineHour, now))])].join(" · "),
-      detail: machineDetail(machine),
-    }))),
+    heading("machines", rows.length === 0 ? "No machine runs now" : plural(rows.length, "machine")),
+    { kind: "fact", id: "today", label: "Cost today, all projects", value: today === null ? "not known yet" : estimatedCost(today.usd + today.usdPerHour * Math.max(0, now - today.at) / 3_600_000) },
+    ...rows.map((machine): CloudAgentsItem => {
+      const detail = machineDetail(machine)
+      return {
+        kind: "fact", id: `machine-${machine.id}`, label: machine.agent,
+        value: [formatClock(cloudMachineRanMs(machine, now)), ...(usdPerMachineHour === null ? [] : [estimatedCost(cloudMachineCost(machine, usdPerMachineHour, now))])].join(" · "),
+        ...(detail === undefined ? {} : { detail }),
+      }
+    }),
   ]
 }
 
 function overviewItems(view: CloudAgentsView, state: CloudAgentsSurfaceState, reader: CloudAgentsReader): readonly CloudAgentsItem[] {
-  const { project, image, identityProblem, setup } = view
+  const { project, image, identityProblem, setup, automatic, access } = view
   if (project === null) return []
   if (view.work !== null) return workItems(view, reader)
   const on = project.agents === "cloud-machines"
-  const follows = project.inherited === true
-  const same = view.automatic?.account === project.account && view.automatic.region === project.region
-  const source = follows ? "Follows the global default. " : view.automatic === undefined ? "" : "Project override. "
-  const hasMachines = !showsFiles(view, "overview")
+  const onAgain = automatic !== undefined && sameDestination(automatic, project) ? "default" : "cloud-machines"
   const canRebuild = image?.state === "ready" && setup === undefined
   return [
-    ...(identityProblem === null ? [] : [text("identity", identityProblem.message, "error"), ...(setupRuns(view) ? [] : [action("repair", "Repair the setup", { type: "page", page: "account" }, "primary")])]),
+    ...(identityProblem === null ? [] : [text("identity", identityProblem.message, "error"), ...(setupRuns(view) ? [] : [action("repair", "Repair setup", { type: "page", page: "account" }, "primary")])]),
     // Only the setup and the removal need a sign-in, and their own pages say how it ended.
     ...(view.ended?.kind === "sign-in" ? [] : endedItems(view, reader)),
     {
-      kind: "switch", id: "placement", label: "Run this project's agents on machines", on, working: false,
-      detail: source + (on ? `Subagents and workflow agents that start ${image?.builtAt === undefined ? "after the machine image is ready" : "from now on"} run in your AWS account. Your session stays here.`
-        : "Subagents and workflow agents that start from now on run on this computer."),
-      act: { type: "send", mutation: { type: "cloud_agents.place", agents: on ? "this-computer" : "cloud-machines" } },
+      kind: "switch", id: "placement", label: "Run this project's new agents on AWS", on, working: false,
+      act: { type: "send", mutation: { type: "cloud_agents.place", agents: on ? "this-computer" : onAgain } },
     },
-    ...(same && !follows ? [action("follow", "Follow global default", { type: "send", mutation: { type: "cloud_agents.place", agents: "default" } })] : []),
+    ...automaticItems(view),
+    { kind: "fact", id: "account", label: "AWS account", value: `${project.account}, ${project.region}` },
     ...imageItems(view, state, reader),
-    // Beside an image that serves, the machines have the place of the files, so the retry has a page of its own.
-    ...(!hasFailed(view) || setupRuns(view) || isBuilding(view) ? [] : hasMachines ? [action("retry", "Try again", { type: "page", page: "files" }, "primary")] : buildItems(view, state.files)),
-    ...(hasMachines ? [] : filesItems(view, state, reader)),
-    heading("aws", "AWS"),
-    ...(canRebuild ? [buildDisclosure("rebuild")] : []),
-    { kind: "fact", id: "account", label: "Account", value: `${project.account}, ${project.region}`, detail: `Set up with the profile ${project.profile}` },
-    ...(canRebuild ? [rebuild(project.account, "plain")] : []),
-    ...(!hasMachines ? [] : [action("show-files", "What goes to AWS", { type: "page", page: "files" })]),
-    ...(setupRuns(view) ? [] : [action("change", "Change the account", { type: "page", page: "account" })]),
+    ...(canRebuild ? [action("rebuild", "Rebuild image", { type: "page", page: "image" })] : []),
+    ...(setupRuns(view) ? [] : [action("change", "Change account", { type: "page", page: "account" })]),
     action("remove", "Remove from AWS", { type: "page", page: "removal" }),
-    ...globalItems(view),
-    // The assessment and machines arrive with the first watch. Keep them below the account controls.
-    ...(view.access?.proposals.length || view.access?.gaps.length ? [action("details", "Setup details", { type: "page", page: "access" })] : []),
-    ...(hasMachines ? machineItems(view, reader) : []),
+    // The assessment and the machines arrive with the first watch, so they move no control before them.
+    ...(access?.proposals.length || access?.gaps.length ? [action("access", "Machine access", { type: "page", page: "access" })] : []),
+    ...(image?.builtAt === undefined && !view.machines?.rows.length ? [] : machineItems(view, reader)),
   ]
 }
 
@@ -573,20 +547,15 @@ function removalItems(view: CloudAgentsView, state: CloudAgentsSurfaceState, rea
   const everyone = others > 0 && state.everyone === true
   const { images, machines } = everyone ? removal.everyone : removal.own
   return [
-    heading("goes", `What goes from account ${account}`),
+    { kind: "fact", id: "account", label: "AWS account", value: account },
     { kind: "fact", id: "images", label: "Machine images", value: String(images) },
     { kind: "fact", id: "running", label: "Running machines", value: String(machines), ...(machines === 0 ? {} : { detail: "They end, also while their agents work." }) },
-    { kind: "fact", id: "identity", label: "AWS identity", value: everyone ? "of every installation" : "of this computer" },
-    ...(others === 0 || everyone ? [{ kind: "fact" as const, id: "shared", label: "Bucket and build role", value: "both" }] : []),
-    ...(projects.length === 0 ? [] : [{ kind: "fact" as const, id: "projects", label: "Projects", value: String(projects.length), detail: `Agents run on this computer again in ${projects.join(", ")}` }]),
-    ...(others === 0 ? [] : [
-      text("others", `${plural(others, "other Flywheel installation uses", "other Flywheel installations use")} this account${everyone ? "" : ", so the bucket and the build role stay"}.`, "warning"),
-      { kind: "switch" as const, id: "everyone", label: "Also remove what they made", on: everyone, working: false, detail: "Their cloud agents then stop working.", act: { type: "everyone" as const } },
-    ]),
-    text("kept", "Remote machines and their disks stay. The role AWSServiceRoleForRolesAnywhere stays. AWS made it, and other tools can use it.", "muted"),
+    ...(projects.length === 0 ? [] : [text("projects", `Agents of ${projects.join(", ")} run on this computer again.`)]),
+    ...(others === 0 ? [] : [{ kind: "switch" as const, id: "everyone", label: `Also remove ${plural(others, "other installation")} of Flywheel`, on: everyone, working: false, detail: everyone ? "Cloud agents stop working there." : "The shared bucket and build role stay.", act: { type: "everyone" as const } }]),
+    text("kept", "Remote machines and their disks stay.", "muted"),
     ...(view.ended?.kind === "removal" && view.ended.problem !== undefined ? cloudAgentsProblemItems("ended", view.ended.problem, reader) : []),
-    action("cancel-removal", "Keep it", { type: "page", page: "overview" }),
-    action("confirm-removal", `Remove from account ${account}`, { type: "send", mutation: { type: "cloud_agents.remove", confirmedAccount: account, ...(everyone ? { everyone: true as const } : {}) } }, "danger"),
+    action("cancel-removal", "Cancel", { type: "page", page: "overview" }),
+    action("confirm-removal", "Remove from AWS", { type: "send", mutation: { type: "cloud_agents.remove", confirmedAccount: account, ...(everyone ? { everyone: true as const } : {}) } }, "danger"),
   ]
 }
 
@@ -599,21 +568,23 @@ function credentialItem({ source, purpose }: AccessProposal): CloudAgentsItem {
   }
 }
 
-function accessItems({ access, project }: CloudAgentsView): readonly CloudAgentsItem[] {
-  const items: CloudAgentsItem[] = []
-  if (project && access?.proposals.length) {
-    items.push(
-      heading("sources", `Credential sources for AWS account ${project.account}, ${project.region}`),
-      text("delivery", "Each new machine receives current values after setup. Existing machines keep what they received until they stop."),
-      ...access.proposals.map(credentialItem),
-    )
-  }
-  if (access?.gaps.length) {
-    items.push(heading("notes", "Notes for agents"), ...access.gaps.map((note, index) => text(`note-${index}`, note)))
-  }
-  return items.length ? items : [text("empty", "No setup details for this project.")]
+function accessItems({ access }: CloudAgentsView): readonly CloudAgentsItem[] {
+  const { proposals = [], gaps = [] } = access ?? {}
+  return [
+    heading("sources", proposals.length === 0 ? "New machines get no credentials" : "Credentials that new machines get"),
+    ...proposals.map(credentialItem),
+    ...(gaps.length === 0 ? [] : [heading("gaps", "Not available on machines"), ...gaps.map((note, index) => text(`note-${index}`, note))]),
+  ]
 }
 
-const PAGES = { access: accessItems, intro: introItems, overview: overviewItems, automatic: automaticItems, account: accountItems, files: filesItems, removal: removalItems } satisfies {
+const TITLES = {
+  account: ({ project }) => project === null ? "Set up" : "Change account",
+  image: ({ image }) => image?.builtAt === undefined ? "Build image" : "Rebuild image",
+  automatic: () => "Set up each project",
+  access: () => "Machine access",
+  removal: () => "Remove from AWS",
+} as const satisfies { readonly [Shown in Exclude<Page, "overview">]: (view: CloudAgentsView) => string }
+
+const PAGES = { access: accessItems, intro: introItems, overview: overviewItems, automatic: automaticConsentItems, account: accountItems, image: imagePageItems, removal: removalItems } satisfies {
   readonly [Shown in Page | "intro"]: (view: CloudAgentsView, state: CloudAgentsSurfaceState, reader: CloudAgentsReader) => readonly CloudAgentsItem[]
 }

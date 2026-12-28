@@ -1,5 +1,7 @@
 import { describe, expect, it } from "bun:test"
-import type { AgentGroupBlock, WorkflowCard } from "../../../../../../src/infra/substrate/events/output-blocks.js"
+import { Schema } from "effect"
+import { WorkflowCardSchema, type AgentGroupBlock, type WorkflowCard } from "../../../../../../src/infra/substrate/events/output-blocks.js"
+import { workflowsProtocol } from "../../../../../../src/protocol/modules/workflows.js"
 import { workflowCard, workflowCardHeaderParts, workflowCardLines, workflowCardNotice, workflowCardTime, workflowPlanAbsence, workflowViewCardStatus, type WorkflowCardChoices, type WorkflowCardLine } from "../../../../../../src/protocol/client/work/workflow/workflow-card.js"
 import { workflowOutline } from "../../../../../../src/protocol/client/work/workflow/workflow-outline.js"
 import type { LoadedWorkflowView, WorkflowAgentLive, WorkflowTreeNode } from "../../../../../../src/protocol/session/workflow-view-protocol-types.js"
@@ -345,6 +347,32 @@ describe("the workflow card", () => {
     expect(settled).toHaveLength(8)
     expect(settled.at(-1)).toBe("done s20")
     expect(lines(card(phasesView(8, 2))).slice(0, -1)).toHaveLength(8)
+  })
+
+  it("starts a section at its first visible phase on the wire card and the full plan", () => {
+    const view = phasesView(20, 10)
+    const nodes = view.tree.nodes.map(node => node.kind === "phase" && ["s9", "s10", "s11"].includes(node.phaseId) ? { ...node, section: "review" } : node)
+    const patch = Schema.decodeUnknownSync(workflowsProtocol.domains[1].patch)({ kind: "workflow_view.updated", workflowView: { ...view, tree: { nodes } } })
+    if (patch.kind !== "workflow_view.updated" || patch.workflowView.attemptsStatus !== "loaded") throw new Error("Expected a loaded plan")
+    const outline = workflowOutline(patch.workflowView)
+    for (const size of ["inline", "full"] as const) {
+      const plan = workflowCard(outline, { settled: false, size })
+      const codec = WorkflowCardSchema
+      const received = Schema.decodeUnknownSync(codec)(Schema.encodeSync(codec)(plan))
+      const drawn = workflowCardLines(received, { status: "active", live: [] })
+      const phases = drawn.filter(line => line.kind === "phase")
+      expect(phases.filter(line => line.sectionStart).map(line => line.title)).toEqual([size === "inline" ? "s10" : "s9"])
+      expect(phases.filter(line => line.section === "review").map(line => line.title)).toEqual(size === "inline" ? ["s10", "s11"] : ["s9", "s10", "s11"])
+      expect(drawn.map(lineText)).toEqual(lines(workflowCard(workflowOutline(view), { settled: false, size })))
+    }
+  })
+
+  it("keeps expanded and counted agents under the section of their phase", () => {
+    const view = listsView([10, 2, 1])
+    const nodes = view.tree.nodes.map(node => node.kind === "phase" && node.phaseId !== "p3" ? { ...node, section: "verify" } : node)
+    const drawn = workflowCardLines(card({ ...view, tree: { nodes } }), { status: "active", live: [] })
+    expect(drawn.find(line => line.kind === "counted")).toMatchObject({ section: "verify", expands: true })
+    expect(drawn.filter(line => line.kind === "agent" && line.section === "verify")).toHaveLength(8)
   })
 })
 

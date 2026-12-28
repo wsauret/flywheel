@@ -100,7 +100,8 @@ describe("a repeat that switches lists", () => {
     const root = vm.events().find(event => event.type === "workflow.control.initialized");
     if (!root) throw new Error("Missing initialized root");
     const { type, actor, payload, version } = root;
-    expect(parseWorkflowSessionFact({ type, actor, payload, version }).version).toBe(15);
+    expect(parseWorkflowSessionFact({ type, actor, payload, version }).version).toBe(16);
+    expect(parseWorkflowSessionFact({ type, actor, payload, version: 15 }).payload).toEqual(payload);
     expect(() => parseWorkflowSessionFact({ type, actor, payload, version: 14 })).toThrow("next");
   });
 

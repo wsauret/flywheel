@@ -16,11 +16,15 @@ for (const inline of [true, false]) {
     try {
       assert.match(mounted.text(), /worker-model high/)
       assert.doesNotMatch(mounted.text(), /wrong-chat/)
+      const headings = mounted.headings()
+      assert.deepEqual(headings.map(textContent), ["find"])
+      assert.equal(headings[0]?.tag, "div")
       const labels = mounted.modelNodes()
       assert.ok(labels.length > 0)
       const phase = mounted.row()
       const cells = mounted.cells()
       assert.ok(phase)
+      assert.equal(phase.properties["data-section"], "find")
       assert.equal(cells.length, 2)
       assert.match(textContent(phase), /worker-model highcloud/)
       assert.doesNotMatch(textContent(cells[0]!), /cloud/)
@@ -36,6 +40,7 @@ for (const inline of [true, false]) {
       assert.ok(labels.every(node => mounted.modelNodes().includes(node)))
       await mounted.refresh()
       assert.ok(labels.every(node => mounted.modelNodes().includes(node)))
+      assert.equal(mounted.headings()[0], headings[0])
       assert.equal(mounted.row(), phase)
       assert.equal(mounted.cells()[0], cells[0])
       if (inline) {

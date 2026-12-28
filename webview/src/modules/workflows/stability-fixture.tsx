@@ -234,9 +234,9 @@ export function mountWorkflowIdentity(inline = false) {
     const root = createElement("root")
     const attempt = { id: "one", sessionId: "worker", definitionId: "agent", briefId: "x", name: "One", status: "running" as const }
     const [view, setView] = createSignal<LoadedWorkflowView>({ attempts: [attempt, ...["leaf", "leaf-2"].map(id => ({ ...attempt, id, sessionId: id, definitionId: "survey", briefId: "survey" }))], attemptsStatus: "loaded", state: "running", tree: { nodes: [
-      { id: "one:phase", kind: "phase", form: "single", phaseId: "agent", label: "One", parentId: null, disposition: "running" },
+      { id: "one:phase", kind: "phase", form: "single", phaseId: "agent", section: "find", label: "One", parentId: null, disposition: "running" },
       { id: "one", kind: "agent", definitionId: "agent", label: "One", parentId: "one:phase", disposition: "running", attempts: 1, currentAttemptId: "one" },
-      { id: "map:phase:1", kind: "phase", form: "list", phaseId: "survey", label: "Survey", parentId: null, disposition: "running", list: { id: "map", expanded: true }, join: { reducer: "collect@1", state: "pending", slots: 2, completed: 0, failed: 0, pending: 2, missing: 0 } },
+      { id: "map:phase:1", kind: "phase", form: "list", phaseId: "survey", section: "find", label: "Survey", parentId: null, disposition: "running", list: { id: "map", expanded: true }, join: { reducer: "collect@1", state: "pending", slots: 2, completed: 0, failed: 0, pending: 2, missing: 0 } },
       { id: "leaf", currentAttemptId: "leaf", kind: "agent", definitionId: "survey", label: "Survey", parentId: "map:phase:1", disposition: "running", attempts: 1, item: { nodeId: "branch", key: "target", label: "Target", ordinal: 1, text: "target" } },
       { id: "leaf-2", currentAttemptId: "leaf-2", kind: "agent", definitionId: "survey", label: "Survey", parentId: "map:phase:1", disposition: "running", attempts: 1, item: { nodeId: "branch-2", key: "other", label: "Other", ordinal: 2, text: "other" } },
     ], currentAgentNodeId: "one" } })
@@ -262,6 +262,7 @@ export function mountWorkflowIdentity(inline = false) {
     return {
       dispose: disposeRoot,
       text: () => textContent(root),
+      headings: () => nodes(root).filter(node => node.properties.class === "workflow-card-section"),
       modelNodes: () => nodes(root).filter(node => node.properties.class === "workflow-card-model"),
       mixPlacement: () => setMixed(true),
       changeModel: () => {

@@ -1,4 +1,4 @@
-import { Result, Schema, SchemaIssue } from "effect";
+import { Array as Arr, Result, Schema, SchemaIssue } from "effect";
 import * as yaml from "js-yaml";
 import { errorMessage } from "../../../infra/diagnostics/error-message.js";
 import type { AssetLocation } from "../../definitions/definition-assets.js";
@@ -21,10 +21,11 @@ import {
   streams,
   topNodeId,
   walkPhases,
-  WorkflowDefinitionSchema,
+  WorkflowFileSchema,
   type AgentRecordKeys,
   type AuthoredWorkflow,
   type PhaseLocation,
+  type PhaseOrRepeat,
   type WorkflowDefinition,
   type WorkflowPhase,
 } from "../../schema/workflow-schema.js";
@@ -68,11 +69,13 @@ function entryAt(document: unknown, segments: readonly (string | number)[]): str
   let rest = segments.slice(2);
   if (!isNode(entry)) return undefined;
   if (Array.isArray(entry.phases)) {
+    const container = "repeat" in entry ? repeatLabel(topIndex)
+      : typeof entry.section === "string" ? `Section "${entry.section}"` : undefined;
     const index = rest[0] === "phases" ? rest[1] : undefined;
-    if (typeof index !== "number") return repeatLabel(topIndex);
+    if (typeof index !== "number") return container;
     entry = entry.phases[index];
     rest = rest.slice(2);
-    if (!isNode(entry)) return repeatLabel(topIndex);
+    if (!isNode(entry)) return container;
   }
   const agentIndex = rest[0] === "agents" ? rest[1] : undefined;
   const agents = entry.agents;
@@ -129,8 +132,30 @@ export interface WorkflowPhaseLocations {
   readonly byNodeId: ReadonlyMap<string, { readonly label: string; readonly keyPath: string }>;
 }
 
-function phasePath(location: PhaseLocation): string {
-  return location.repeat === undefined ? `phases.${location.topIndex}` : `phases.${location.topIndex}.phases.${location.index}`;
+// Keep authored positions for diagnostics, never in execution ids or saved records.
+const sourcePositions = new WeakMap<PhaseOrRepeat, { topIndex: number; member?: number }>();
+
+function normalizeFile(file: typeof WorkflowFileSchema.Type): AuthoredWorkflow {
+  const phases = Arr.flatMap(file.phases, (entry, topIndex): AuthoredWorkflow["phases"] => {
+    if (!("section" in entry)) {
+      sourcePositions.set(entry, { topIndex });
+      return [entry];
+    }
+    return Arr.map(entry.phases, (phase, member) => {
+      const normalized = { ...phase, section: entry.section };
+      sourcePositions.set(normalized, { topIndex, member });
+      return normalized;
+    });
+  });
+  return { ...file, phases };
+}
+
+/** The authored file path of a phase, independent of its execution index. */
+export function phasePath(phase: WorkflowPhase, location: PhaseLocation): string {
+  const source = sourcePositions.get(location.repeat?.entry ?? phase);
+  const top = `phases.${source?.topIndex ?? location.topIndex}`;
+  const member = location.repeat === undefined ? source?.member : location.index;
+  return member === undefined ? top : `${top}.phases.${member}`;
 }
 
 export function workflowPhaseLocations(workflow: Pick<WorkflowDefinition, "id" | "phases">): WorkflowPhaseLocations {
@@ -145,10 +170,14 @@ export function workflowPhaseLocations(workflow: Pick<WorkflowDefinition, "id" |
     if (nodeId !== undefined && !byNodeId.has(nodeId)) byNodeId.set(nodeId, { label, keyPath });
   };
   for (const [topIndex, entry] of workflow.phases.entries()) {
-    if (isRepeat(entry)) place(repeatLabel(topIndex), `phases.${topIndex}`, topNodeId(workflow.id, topIndex));
+    if (!isRepeat(entry)) continue;
+    const authored = sourcePositions.get(entry)?.topIndex ?? topIndex;
+    const keyPath = `phases.${authored}`;
+    byLabel.set(repeatLabel(topIndex), keyPath);
+    byNodeId.set(topNodeId(workflow.id, topIndex), { label: repeatLabel(authored), keyPath });
   }
   walkPhases(workflow.phases, (phase, location) => {
-    const keyPath = phasePath(location);
+    const keyPath = phasePath(phase, location);
     // A stream phase after its first compiles to no node of its own: the
     // list node of its stream holds its agents.
     const head = heads.get(phase);
@@ -206,7 +235,11 @@ function locatedMessage(file: string, message: string, locations: WorkflowPhaseL
   const place = /^((?:Phase|Agent) "[^"]+"|Repeat \d+) ([\s\S]*)$/u.exec(unprefixed);
   if (place?.[1] !== undefined && place[2] !== undefined) {
     const keyPath = locations.byLabel.get(place[1]);
-    if (keyPath !== undefined) return locatedAt(file, place[1], keyPath, place[2], place[1].startsWith("Repeat "));
+    if (keyPath !== undefined) {
+      const repeat = place[1].startsWith("Repeat ");
+      const label = repeat ? repeatLabel(Number(keyPath.slice("phases.".length))) : place[1];
+      return locatedAt(file, label, keyPath, place[2], repeat);
+    }
   }
   return { file, keyPath: "(root)", message };
 }
@@ -261,12 +294,12 @@ export function decodeWorkflowFile(input: { readonly file: string; readonly cont
     })),
     ...repaired.repairs,
   ];
-  const decoded = decodeStrictly(WorkflowDefinitionSchema)(document);
-  if (Result.isSuccess(decoded)) return { ok: true, definition: decoded.success, repairs };
+  const decoded = decodeStrictly(WorkflowFileSchema)(document);
+  if (Result.isSuccess(decoded)) return { ok: true, definition: normalizeFile(decoded.success), repairs };
   const diagnostics = nestedRepeats(file, document, issueDiagnostics(file, document, decoded.failure.issue));
-  const recovered = Schema.decodeUnknownResult(WorkflowDefinitionSchema, { onExcessProperty: "ignore", errors: "all" })(document);
+  const recovered = Schema.decodeUnknownResult(WorkflowFileSchema, { onExcessProperty: "ignore", errors: "all" })(document);
   // A shape defect is not an excess key, so later checks have no definition.
-  return { ok: false, diagnostics, ...(Result.isSuccess(recovered) ? { recovered: { definition: recovered.success, repairs } } : {}) };
+  return { ok: false, diagnostics, ...(Result.isSuccess(recovered) ? { recovered: { definition: normalizeFile(recovered.success), repairs } } : {}) };
 }
 
 export type WorkflowFileLoad =
@@ -308,7 +341,7 @@ export function loadDecodedWorkflow(input: {
     }
   };
   walkPhases(definition.phases, (phase, location) => {
-    const path = phasePath(location);
+    const path = phasePath(phase, location);
     checkOutput(phase.phase, location.label, path, phase);
     for (const [index, agent] of namedAgents(phase).entries()) {
       checkOutput(agent.agent, agentLabel(agent.agent), `${path}.agents.${index}`, agent);

@@ -416,9 +416,12 @@ export function compileWorkflowControl(
 ): CommittedWorkflowControl {
   const compiled = compileWorkflowGraph(workflow, agents, guardrailLimits, launchInput);
   admitStructure(workflow.id, judgedStructure(workflow.id, compiled, launchInput));
+  const sections = workflow.phases.flatMap((entry) =>
+    isRepeat(entry) || entry.section === undefined ? [] : [[entry.phase, entry.section] as const]);
   return parseCommittedWorkflowControl({
     definitionIdentity: buildDefinitionIdentity(workflow, agents, identityOptions),
     workflowName: workflow.name,
+    ...(sections.length === 0 ? {} : { phaseSections: Object.fromEntries(sections) }),
     graph: compiled.graph,
     attempts: compiled.attempts,
     frontier: compiled.frontier,

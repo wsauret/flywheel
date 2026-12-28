@@ -1,4 +1,4 @@
-import { workflowModelRowLabel } from "../../../protocol/client/work/workflow/workflow-model-settings.js"
+import { workflowModelPhaseHeading, workflowModelRowLabel, type WorkflowModelSettings } from "../../../protocol/client/work/workflow/workflow-model-settings.js"
 import type { ModelAssignmentRow } from "../../../protocol/auth/model-assignment-protocol-types.js"
 import { DEFAULT_ROLES, parentRoleId, ROLE_GROUP_ORDER } from "../../../orchestration/config/roles.js"
 import type { ModelAssignmentContent, ModelAssignmentItem, ModelModalState } from "./model-modal-types.js"
@@ -28,20 +28,29 @@ export function canResetAssignments(state: ModelModalState): boolean {
     || state.assignmentItems.some(item => item.kind === "assignment" && item.row.modelSource === "explicit"))
 }
 
-/** Only a phase with several records needs a heading above them. */
+/** A phase with several records needs a heading unless its section already names it. */
 export function buildWorkflowModelItems(
-  phases: readonly { readonly phaseId: string; readonly rows: readonly ModelAssignmentRow[] }[],
+  phases: WorkflowModelSettings["phases"],
   assignments: readonly ModelAssignmentRow[],
 ): readonly ModelAssignmentItem[] {
   const current = new Map(assignments.map((row) => [row.slot.roleId, row]))
   const items: ModelAssignmentItem[] = []
   for (const [index, phase] of phases.entries()) {
-    const rows = phase.rows.map((row) => ({ ...(current.get(row.slot.roleId) ?? row), label: workflowModelRowLabel(phase, row) }))
-    const leaves = visibleLeaves(rows.map((row) => ({ kind: "assignment", row })))
-    if (rows.length === 1) {
-      if ((phases[index - 1]?.rows.length ?? 0) > 1) items.push(...visibleLeaves([{ kind: "spacer" }]))
-      items.push(...leaves)
-    } else appendHeadedItems(items, phase.phaseId, leaves)
+    const previous = phases[index - 1]
+    const depth = phase.section ? 1 : 0
+    const multiple = phase.rows.length > 1
+    if (previous && (previous.section !== phase.section || multiple || previous.rows.length > 1)) {
+      items.push({ kind: "spacer", depth: 0 })
+    }
+    if (phase.sectionStart && phase.section) items.push({ kind: "heading", title: phase.section, section: true, depth: 0 })
+    const headed = workflowModelPhaseHeading(phase)
+    if (headed) items.push({ kind: "heading", title: phase.phaseId, depth })
+    for (const row of phase.rows) {
+      items.push({
+        kind: "assignment", depth: headed && phase.section ? 2 : depth,
+        row: { ...(current.get(row.slot.roleId) ?? row), label: workflowModelRowLabel(phase, row) },
+      })
+    }
   }
   return items
 }

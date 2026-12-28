@@ -5,6 +5,7 @@ import {
   WorkflowControlV12Schema,
   WorkflowControlV13Schema,
   WorkflowControlV14Schema,
+  WorkflowControlV15Schema,
   type CommittedWorkflowControl,
 } from "./committed-control.js";
 import { DefinitionIdentityMismatchSchema } from "../provenance/definition-identity-mismatch.js";
@@ -62,7 +63,8 @@ const WorkflowControlInitializedV13FactSchema = initializedFact(13, () => Workfl
 // joins pin, and the seed list of a join.
 const WorkflowControlInitializedV14FactSchema = initializedFact(14, () => WorkflowControlV14Schema);
 // Version 15 pins the source of later rounds on a list template.
-const WORKFLOW_CONTROL_INITIALIZED_VERSION = 15;
+const WorkflowControlInitializedV15FactSchema = initializedFact(15, () => WorkflowControlV15Schema);
+const WORKFLOW_CONTROL_INITIALIZED_VERSION = 16;
 const WorkflowControlInitializedFactSchema = initializedFact(WORKFLOW_CONTROL_INITIALIZED_VERSION, () => CommittedWorkflowControlSchema);
 /** The `recovered` root fact at `version`: the recovery record with the
  *  control that `control` decodes, which is the control of the `initialized`
@@ -87,7 +89,8 @@ function recoveredFact<const V extends number, C extends Schema.Top & Schema.Dec
 const WorkflowControlRecoveredV12FactSchema = recoveredFact(12, () => WorkflowControlV12Schema);
 const WorkflowControlRecoveredV13FactSchema = recoveredFact(13, () => WorkflowControlV13Schema);
 const WorkflowControlRecoveredV14FactSchema = recoveredFact(14, () => WorkflowControlV14Schema);
-const WORKFLOW_CONTROL_RECOVERED_VERSION = 15;
+const WorkflowControlRecoveredV15FactSchema = recoveredFact(15, () => WorkflowControlV15Schema);
+const WORKFLOW_CONTROL_RECOVERED_VERSION = 16;
 const WorkflowControlRecoveredFactSchema = recoveredFact(WORKFLOW_CONTROL_RECOVERED_VERSION, () => CommittedWorkflowControlSchema);
 // A list expansion: the item nodes, agent nodes, edges, and join it added,
 // the count of the items that it admitted, and the context entries every
@@ -220,10 +223,12 @@ export const WorkflowControlFactSchemas = [
   WorkflowControlInitializedV12FactSchema,
   WorkflowControlInitializedV13FactSchema,
   WorkflowControlInitializedV14FactSchema,
+  WorkflowControlInitializedV15FactSchema,
   WorkflowControlInitializedFactSchema,
   WorkflowControlRecoveredV12FactSchema,
   WorkflowControlRecoveredV13FactSchema,
   WorkflowControlRecoveredV14FactSchema,
+  WorkflowControlRecoveredV15FactSchema,
   WorkflowControlRecoveredFactSchema,
   GroupExpandedFactSchema,
   GroupExpansionRejectedFactSchema,

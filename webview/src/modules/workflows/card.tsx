@@ -83,13 +83,14 @@ function agentAction(line: Pick<AgentLine, "agentNodeId" | "state" | "opens" | "
   return line.configures ? { kind: "configure", agentNodeId: line.agentNodeId } : undefined
 }
 
-/** One phase with the agent lines and the counted line under it. */
-type Section =
+/** A heading keeps its identity when the inline fold moves past its first phase. */
+type CardRow =
+  | { readonly kind: "heading"; readonly label: string }
   | { readonly kind: "line"; readonly line: TextLine }
   | { readonly kind: "phase"; readonly line: PhaseLine; readonly tree: (AgentLine | CountedLine)[] }
 
-function sections(lines: readonly WorkflowCardLine[]): readonly Section[] {
-  const out: Section[] = []
+function cardRows(lines: readonly WorkflowCardLine[]): readonly CardRow[] {
+  const out: CardRow[] = []
   for (const line of lines) {
     if (line.kind === "bar") continue
     if (line.kind === "agent" || line.kind === "counted") {
@@ -97,6 +98,7 @@ function sections(lines: readonly WorkflowCardLine[]): readonly Section[] {
       if (last?.kind === "phase") last.tree.push(line)
       continue
     }
+    if (line.kind === "phase" && line.sectionStart && line.section) out.push({ kind: "heading", label: line.section })
     out.push(line.kind === "phase" ? { kind: "phase", line, tree: [] } : { kind: "line", line })
   }
   return out
@@ -104,8 +106,17 @@ function sections(lines: readonly WorkflowCardLine[]): readonly Section[] {
 
 const counted = (line: AgentLine | CountedLine): CountedLine | undefined => line.kind === "counted" ? line : undefined
 const agentLine = (line: AgentLine | CountedLine): AgentLine | undefined => line.kind === "agent" ? line : undefined
-const phaseSection = (section: Section): Extract<Section, { kind: "phase" }> | undefined => section.kind === "phase" ? section : undefined
-const plainLine = (section: Section): Extract<Section, { kind: "line" }>["line"] | undefined => section.kind === "line" ? section.line : undefined
+const heading = (row: CardRow) => row.kind === "heading" ? row : undefined
+const phaseRow = (row: CardRow) => row.kind === "phase" ? row : undefined
+const plainLine = (row: CardRow) => row.kind === "line" ? row.line : undefined
+
+function rowKey(row: CardRow): string {
+  switch (row.kind) {
+    case "heading": return `heading:${row.label}`
+    case "phase": return lineKey(row.line)
+    case "line": return row.line.kind
+  }
+}
 
 /** The attributes of a line that a person can select on the full-size
  *  card: one item of the tree, which the keys move to and focus. */
@@ -210,7 +221,7 @@ function PhaseView(props: { readonly line: PhaseLine; readonly upcoming: boolean
   )
   return <>
     <button type="button" class={`workflow-card-phase state-${props.line.state}${props.upcoming ? " wide-only" : ""}`} aria-disabled={!opens() || undefined} tabindex={opens() ? 0 : -1}
-      aria-expanded={props.line.toggles ? props.line.expanded : undefined} title={title()}
+      data-section={props.line.section} aria-expanded={props.line.toggles ? props.line.expanded : undefined} title={title()}
       {...treeItem(lineKey(props.line), props.full, props.items)}
       onClick={(event) => props.act(event, props.line)}>{content()}</button>
     <Show when={props.tree.length > 0}>
@@ -308,7 +319,12 @@ export function WorkflowCard(props: {
     if (!phases.length) return
     const names = phases.map(phase => workflowPhaseTitle(phase))
     if (!props.outline && props.card.after) names.push(`${props.card.after} more`)
-    return { keys: new Set(phases.map(phase => phase.key)), label: `Next: ${names.join(", ")}` }
+    const keys = new Set(phases.map(phase => phase.key))
+    const visibleSections = new Set<string>()
+    for (const line of lines()) {
+      if (line.kind === "phase" && line.section && !keys.has(line.key)) visibleSections.add(line.section)
+    }
+    return { keys, visibleSections, label: `Next: ${names.join(", ")}` }
   })
   const bar = createMemo(() => lines().find((line): line is BarLine => line.kind === "bar"))
   const selectable = createMemo(() => lines().filter((line): line is PhaseLine | AgentLine | CountedLine => line.kind === "phase" || line.kind === "agent" || line.kind === "counted"))
@@ -377,11 +393,15 @@ export function WorkflowCard(props: {
       <Show when={props.full === undefined}>{planBar()}</Show>
       {/* Lines keep their place as the run moves, so a live update rewrites
           only the text that changed and a pointer keeps its hover. */}
-      <Key each={sections(lines())} by={section => section.kind === "phase" ? section.line.key : section.line.kind}>
-        {(section) => (
+      <Key each={cardRows(lines())} by={rowKey}>
+        {(row) => (
           <Switch>
-            <Match when={phaseSection(section())}>{(phase) => <PhaseView line={phase().line} upcoming={upcoming()?.keys.has(phase().line.key) === true} tree={phase().tree} now={props.now} act={act} full={props.full} items={items} />}</Match>
-            <Match when={plainLine(section())}>{(line) => <div class={textClass(line(), !!upcoming())} role={line().kind === "notice" ? "status" : undefined}>{line().text}</div>}</Match>
+            <Match when={heading(row())}>{(section) =>
+              <div class={upcoming()?.visibleSections.has(section().label) === false ? "workflow-card-section wide-only" : "workflow-card-section"}
+                onClick={event => event.stopPropagation()}>{section().label}</div>
+            }</Match>
+            <Match when={phaseRow(row())}>{(phase) => <PhaseView line={phase().line} upcoming={upcoming()?.keys.has(phase().line.key) === true} tree={phase().tree} now={props.now} act={act} full={props.full} items={items} />}</Match>
+            <Match when={plainLine(row())}>{(line) => <div class={textClass(line(), !!upcoming())} role={line().kind === "notice" ? "status" : undefined}>{line().text}</div>}</Match>
           </Switch>
         )}
       </Key>

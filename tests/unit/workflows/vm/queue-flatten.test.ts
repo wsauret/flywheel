@@ -210,8 +210,9 @@ describe("the operational tree of a workflow with a phase or a list", () => {
   });
 
   it("projects list phases from launch through expansion, a failed item and the settled join", () => {
-    const control = mapControl();
+    const control = { ...mapControl(), phaseSections: { plan: "build", implement: "build", review: "check", tail: "check" } };
     const launch = flattenWorkflowView(control, mapBindings).tree;
+    expect(launch.nodes.filter((node) => node.kind === "phase").map(({ section }) => section)).toEqual(["build", "build", "check", "check"]);
     expect(shownMap(launch)).toEqual(["plan:pending", "implement:pending", "review:pending", "tail:pending"]);
     expect(launch.nodes.map(({ id, kind, parentId }) => [id, kind, parentId])).toEqual([
       [`${PLAN}:phase`, "phase", null], [PLAN, "agent", `${PLAN}:phase`], [IMPLEMENT, "phase", null], [REVIEW, "phase", null], [`${TAIL}:phase`, "phase", null], [TAIL, "agent", `${TAIL}:phase`],
@@ -224,6 +225,8 @@ describe("the operational tree of a workflow with a phase or a list", () => {
     const outcome = mapOutcome(items("a", "b", "c"), new Set([attemptOf(stage(2, 1))]));
     const planned = drive(control, outcome, (committed) => committed.graph.nodes.some(({ kind }) => kind === "item"));
     const expanded = flattenWorkflowView(planned, mapBindings).tree;
+    expect(nodeOf(expanded, IMPLEMENT)).toHaveProperty("section", "build");
+    expect(nodeOf(expanded, REVIEW)).toHaveProperty("section", "check");
     expect(shownMap(expanded)).toEqual(["plan:completed", "implement:pending", "implement:pending", "implement:pending", "review:pending", "review:pending", "review:pending", "tail:pending"]);
     expect(nodeOf(expanded, stage(2, 1))).toMatchObject({ kind: "agent", label: "Implement", parentId: IMPLEMENT, attempts: 1, currentAttemptId: attemptOf(stage(2, 1)), item: { nodeId: branch(2), key: "b", label: "Item b", ordinal: 2, text: '{"id":"b","title":"Item b"}' } });
     expect(nodeOf(expanded, stage(2, 2))).toMatchObject({ kind: "agent", label: "Review", parentId: REVIEW, item: { nodeId: branch(2), key: "b" } });

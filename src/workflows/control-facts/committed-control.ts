@@ -72,9 +72,17 @@ export const WorkflowControlV14Schema = Schema.Struct({
   graph: WorkflowGraphV14Schema,
 });
 
-export const CommittedWorkflowControlSchema = Schema.Struct({
+// Version 15 predates section headings. Replay keeps its strict root reader.
+export const WorkflowControlV15Schema = Schema.Struct({
   ...WorkflowControlV14Schema.fields,
   graph: WorkflowGraphSchema,
+});
+
+export const CommittedWorkflowControlSchema = Schema.Struct({
+  ...WorkflowControlV15Schema.fields,
+  /** Display metadata by phase id, independent of the execution graph.
+   *  Multiple phases of one list can belong to different sections. */
+  phaseSections: Schema.optionalKey(Schema.Record(IdSchema, IdSchema)),
 });
 
 export type CommittedWorkflowControl = typeof CommittedWorkflowControlSchema.Type;

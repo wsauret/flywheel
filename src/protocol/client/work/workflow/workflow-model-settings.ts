@@ -11,15 +11,21 @@ import { modelSeatLabel } from "../../../auth/role-protocol-types.js"
 import type { RuntimeAuthView } from "../../../auth/auth-status-protocol-types.js"
 import type { RuntimeClient } from "../../../runtime/app-service-types.js"
 import type { WorkflowTree } from "../../../session/workflow-view-protocol-types.js"
+import { workflowSection, type WorkflowSection } from "./workflow-outline.js"
 
 /** How a run-wide choice affects sessions that have already started. */
 export const WORKFLOW_MODEL_CONTEXT = "A change also reaches running agents on their next request, except those with a model of their own."
 
 /** One phase of the settings: its declared records in run order. Each row's
  *  `label` is the record id. */
-interface WorkflowModelSettingsPhase {
+interface WorkflowModelSettingsPhase extends WorkflowSection {
   readonly phaseId: string
   readonly rows: readonly ModelAssignmentRow[]
+}
+
+/** A section replaces a matching phase heading only when they are adjacent. */
+export function workflowModelPhaseHeading(phase: WorkflowModelSettingsPhase): boolean {
+  return phase.rows.length > 1 && !(phase.sectionStart && phase.section === phase.phaseId)
 }
 
 /** A simple phase shares its row with its record. Keep both names when they differ. */
@@ -44,15 +50,15 @@ export async function readWorkflowModelSettings(client: Pick<RuntimeClient, "que
   const { records } = await client.query({ type: "workflow.modelRecords", workflowId })
   const rows = records.length === 0 ? [] : await client.query({ type: "modelAssignments", scope: { kind: "workflow", workflowId }, slots: records.map(({ roleId }) => ({ kind: "role" as const, roleId })) })
   const bySeat = new Map(rows.map((row) => [row.slot.roleId, row]))
-  const phases: { phaseId: string; rows: ModelAssignmentRow[] }[] = []
+  const phases: (WorkflowSection & { phaseId: string; rows: ModelAssignmentRow[] })[] = []
   const byRecord = new Map<string, ModelAssignmentRow>()
   for (const record of records) {
     const row = bySeat.get(record.roleId)
     if (row === undefined) continue
     byRecord.set(record.definitionId, row)
-    const phase = phases.at(-1)?.phaseId === record.phaseId ? phases.at(-1) : undefined
-    if (phase) phase.rows.push(row)
-    else phases.push({ phaseId: record.phaseId, rows: [row] })
+    const previous = phases.at(-1)
+    if (previous?.phaseId === record.phaseId) previous.rows.push(row)
+    else phases.push({ phaseId: record.phaseId, ...workflowSection(record.section, previous?.section), rows: [row] })
   }
   return { declares: records.length > 0, phases, records: byRecord }
 }

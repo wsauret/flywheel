@@ -82,6 +82,62 @@ describe("the path of a workflow file", () => {
     expect(relative.verification.result).not.toBe("invalid")
   })
 
+  it("keeps one stream and the same node ids across section boundaries", async () => {
+    const { sessionDir, dir } = session()
+    const scan = { phase: "scan", over: "input.files", brief: "Scan." }
+    const check = { phase: "check", over: "scan", brief: "Check." }
+    const judge = { phase: "judge", over: "check", brief: "Judge." }
+    const report = { phase: "report", brief: "Report.", reads: ["judge"] }
+    const file = (name: string, phases: unknown[]) => write(dir, name, JSON.stringify({
+      id: "inspect", name: "Inspect", phases,
+      input: { fields: { files: { type: "list", description: "Files.", max: 3, of: { type: "string" } } } },
+    }))
+    const section = { section: "check", phases: [check, judge] }
+    const launch = async (path: string) => {
+      const result = await loadPathWorkflow({ path, sessionDir, revision, authority: fullAuthority() })
+      if (!result.ok) throw new Error(JSON.stringify(result.diagnostics))
+      return compileWorkflowControl(result.workflow, resolveWorkflowAgents(result.workflow), { skills: revision.skills })
+    }
+    const flat = await launch(file("flat.workflow.yaml", [scan, check, judge, report]))
+    const grouped = await launch(file("grouped.workflow.yaml", [scan, section, report]))
+    expect(grouped.graph.nodes.map(({ id }) => id)).toEqual(flat.graph.nodes.map(({ id }) => id))
+    expect(grouped.definitionIdentity).toEqual(flat.definitionIdentity)
+    const joined = { ...scan, join: { reducer: "collect" } }
+    for (const [index, phases] of [[joined, section], [{ section: "scan", phases: [joined] }, check]].entries()) {
+      const invalid = await refusal({ path: file(`join-${index}.workflow.yaml`, phases), sessionDir })
+      expect(invalid.diagnostics).toContainEqual(expect.objectContaining({
+        keyPath: index === 0 ? "phases.0.join" : "phases.0.phases.0.join",
+        message: expect.stringContaining("a stream phase follows"),
+      }))
+    }
+  })
+
+  it("keeps authored paths inside adjacent sections and after them", async () => {
+    const { sessionDir, dir } = session()
+    const path = write(dir, "places.workflow.yaml", `id: places
+name: Places
+phases:
+  - section: review
+    phases:
+      - { phase: first, brief: First. }
+      - { phase: second, brief: Second. }
+  - section: verify
+    phases:
+      - { phase: third, brief: Third., reads: [missing] }
+  - repeat: { each: absent.items }
+    phases:
+      - { phase: work, brief: Work., reads: [missing] }
+  - { phase: report, brief: Report., reads: [missing] }
+`)
+    const result = await refusal({ path, sessionDir })
+    expect(result.diagnostics?.map(({ entry, keyPath }) => [entry, keyPath])).toEqual(expect.arrayContaining([
+      ['Phase "third"', "phases.1.phases.0.reads"],
+      ["Repeat 3", "phases.2.repeat.each"],
+      ['Phase "work"', "phases.2.phases.0.reads"],
+      ['Phase "report"', "phases.3.reads"],
+    ]))
+  })
+
   it("serves another file read before a long launch verification ends", async () => {
     const { sessionDir, dir } = session()
     const path = write(dir, "survey.workflow.yaml", SURVEY)

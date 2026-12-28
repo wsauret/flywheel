@@ -256,6 +256,7 @@ export interface WorkflowPhase extends WorkflowActiveTime {
   readonly form: WorkflowTreePhase["form"]
   /** The phase id that the workflow file declares. */
   readonly phaseId: string
+  readonly section?: string
   /** The round of a phase of a repeat. */
   readonly round?: number
   /** The authored name with its round, for a tooltip or a title. */
@@ -281,6 +282,17 @@ export interface WorkflowPhase extends WorkflowActiveTime {
   /** The settled join, in the words that close the phase. */
   readonly join?: SummaryPart
   readonly coverage?: SummaryPart
+}
+
+export interface WorkflowSection {
+  readonly section?: string
+  readonly sectionStart?: boolean
+}
+
+/** Compare visible phases only. An inline fold or a missing model can hide the first member. */
+export function workflowSection(section: string | undefined, previous: string | undefined): WorkflowSection {
+  if (section === undefined) return {}
+  return section === previous ? { section } : { section, sectionStart: true }
 }
 
 /** The name that every surface shows for a phase: its id, with its round,
@@ -419,6 +431,7 @@ function outlinePhase(fold: Fold, node: WorkflowTreePhase): UncountedPhase {
     key: node.id,
     form: node.form,
     phaseId: node.phaseId,
+    ...(node.section === undefined ? {} : { section: node.section }),
     ...(node.round === undefined ? {} : { round: node.round.number }),
     name: `${node.label}${round}`,
     agents,

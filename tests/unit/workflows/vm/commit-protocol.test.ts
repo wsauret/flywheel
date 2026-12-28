@@ -4,6 +4,8 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { WorkflowCommitStorageError } from "../../../../src/workflows/vm/host/commit-host.js"
 import { replayWorkflowControl } from "../../../../src/workflows/vm/recovery/fact-fold.js"
+import { declaredAgentRecords } from "../../../../src/workflows/run/declared-agent-records.js"
+import { workflowTree } from "../../../../src/workflows/vm/view/view-tree.js"
 import { closedSqliteWriter, SqliteVmDriver } from "./_sqlite-vm-driver.js"
 import { testSkillRevision } from "../../../helpers/skill-fixtures.js"
 import { loadedWorkflow } from "../../../helpers/workflow-files.js"
@@ -28,15 +30,19 @@ const record = (id: string) => ({ brief: `Do the ${id} work.`, name: id, writes:
 const phaseWorkflow = loadedWorkflow({
   id: "sqlite-phases",
   name: "SQLite phases",
-  phases: [{ phase: "build", agents: [{ agent: "left", ...record("left") }, { agent: "right", ...record("right") }] }, { phase: "ship", ...record("ship") }],
-})
+  phases: [{ phase: "build", section: "release", agents: [{ agent: "left", ...record("left") }, { agent: "right", ...record("right") }] }, { phase: "ship", section: "release", ...record("ship") }],
+}, { layer: "session" })
 
 describe("SQLite workflow VM commit protocol", () => {
   it("stores phase containers in the current root and replays their opening and settlement from stored facts", async () => {
     const vm = driver({ workflow: phaseWorkflow, skills: testSkillRevision([]) })
     await vm.initialize()
     const root = vm.events().find(({ type }) => type === "workflow.control.initialized")
-    expect(root?.version).toBe(15)
+    expect(vm.queue()?.tree.nodes.filter((node) => node.kind === "phase").map(({ section }) => section)).toEqual(["release", "release"])
+    expect(declaredAgentRecords(await vm.lineage(), phaseWorkflow.id).map(({ definitionId, section }) => [definitionId, section])).toEqual([
+      ["left", "release"], ["right", "release"], ["ship", "release"],
+    ])
+    expect(root?.version).toBe(16)
     expect(vm.committed.graph.nodes.map(({ kind }) => kind)).toEqual(["phase", "agent", "agent", "agent"])
     for (let step = 0; step < 2; step += 1) {
       await vm.startAttempt("after")
@@ -46,6 +52,7 @@ describe("SQLite workflow VM commit protocol", () => {
     expect(vm.committed.graph.nodes.map(({ state }) => state._tag)).toEqual(["completed", "completed", "completed", "ready"])
     const { committed, pending } = vm.freshState().context
     expect(committed).toEqual(vm.committed)
+    expect(workflowTree(committed)).toEqual(vm.queue()!.tree)
     expect(pending).toBeNull()
   })
 

@@ -1,7 +1,7 @@
 /** @jsxImportSource @opentui/solid */
 import type { ScrollBoxRenderable } from "@opentui/core"
 import { Key } from "@solid-primitives/keyed"
-import { createEffect, createMemo, createRoot, createSignal, on, onCleanup, Show, untrack, type JSX } from "solid-js"
+import { createEffect, createMemo, createRoot, createSignal, Index, on, onCleanup, Show, untrack, type JSX } from "solid-js"
 import { errorMessage } from "../../../infra/diagnostics/error-message.js"
 import { formatClock, formatDateTime } from "../../../protocol/client/format.js"
 import { lostWithLane } from "../../../protocol/client/runtime/connection-failures.js"
@@ -24,9 +24,9 @@ import { BOLD } from "../../terminal/text-attributes.js"
 import type { TuiControllerHost } from "../../tui-module.js"
 
 type Host = Pick<TuiControllerHost, "client" | "onLane" | "read" | "modal" | "enabled" | "clipboard" | "showToast" | "runtimeOpensBrowser">
-type Control = Extract<CloudAgentsItem, { readonly kind: "choice" | "switch" | "action" }>
+type Control = Extract<CloudAgentsItem, { readonly kind: "choice" | "switch" | "disclosure" | "action" }>
 
-const isControl = (item: CloudAgentsItem): item is Control => item.kind === "choice" || item.kind === "switch" || item.kind === "action"
+const isControl = (item: CloudAgentsItem): item is Control => item.kind === "choice" || item.kind === "switch" || item.kind === "disclosure" || item.kind === "action"
 
 /** One opening: the shared driver holds what the surface shows, and this holds the cursor and the open list of choices. */
 function createCloudAgentsModel(host: Host, argument: string | undefined, close: () => void) {
@@ -113,7 +113,7 @@ type CloudAgentsModel = ReturnType<typeof createCloudAgentsModel>
 
 /** Lines that belong together stay together: the facts under their heading, and what a problem says with its advice. */
 function startsGroup(previous: CloudAgentsRow | undefined, row: CloudAgentsRow): boolean {
-  const kind = (of: CloudAgentsRow) => of.item === undefined ? "actions" : of.item.kind === "text" || of.item.kind === "block" ? "prose" : of.item.kind === "heading" ? "heading" : "facts"
+  const kind = (of: CloudAgentsRow) => of.item === undefined ? "actions" : of.item.kind === "text" || of.item.kind === "list" || of.item.kind === "block" ? "prose" : of.item.kind === "heading" ? "heading" : "facts"
   if (previous === undefined || kind(previous) === "heading") return false
   return kind(previous) !== kind(row)
 }
@@ -138,7 +138,8 @@ function CloudAgentsModal(props: { readonly model: CloudAgentsModel }) {
   }))
   // A page keeps one height while what it reads arrives, so nothing on it moves. The short first page has no reading.
   const height = () => props.model.page() === "intro" ? undefined : listMaxHeight()
-  return <ModalFrame title={CLOUD_AGENTS_COMMAND_NAME} width={modalWidth()} onClose={props.model.close} back={props.model.canGoBack() ? { label: "Back", onPress: props.model.back } : undefined}>
+  const title = () => { const page = props.model.screen()?.title; return page === undefined ? CLOUD_AGENTS_COMMAND_NAME : `${CLOUD_AGENTS_COMMAND_NAME} › ${page}` }
+  return <ModalFrame title={title()} width={modalWidth()} onClose={props.model.close} back={props.model.canGoBack() ? { label: "Back", onPress: props.model.back } : undefined}>
     <box height={1} />
     <Show when={props.model.list()} fallback={<>
       <Show when={props.model.screen()} fallback={<text fg={theme.textMuted}>Loading cloud agents...</text>}>
@@ -183,10 +184,11 @@ function ItemView(props: { readonly item: Exclude<CloudAgentsItem, CloudAgentsAc
         ? item.options.map((option) => option === item.value ? `[${option}]` : option).join(" / ")
         : `${item.value ?? item.placeholder} ›`, valueColor: item.value === undefined ? theme.textMuted : theme.text, detail: undefined }
       case "switch": return { label: item.label, value: item.working ? "saving..." : item.on ? "On" : "Off", valueColor: item.working || !item.on ? theme.textMuted : theme.success, detail: item.detail }
+      case "disclosure": return { label: item.label, value: `${item.value} ${item.open ? "▾" : "▸"}`, valueColor: theme.text, detail: undefined }
       default: return undefined
     }
   })
-  const control = () => props.item.kind === "choice" || props.item.kind === "switch" ? props.item.id : undefined
+  const control = () => props.item.kind === "choice" || props.item.kind === "switch" || props.item.kind === "disclosure" ? props.item.id : undefined
   const selected = () => control() !== undefined && props.model.selected() === control()
   const prose = () => props.item.kind === "text" || props.item.kind === "heading" ? props.item : undefined
   return <>
@@ -195,6 +197,9 @@ function ItemView(props: { readonly item: Exclude<CloudAgentsItem, CloudAgentsAc
       const tone = () => { const current = shown(); return current.kind === "text" ? current.tone : undefined }
       return <box paddingLeft={GUTTER}><text fg={color(tone())} attributes={heading() ? BOLD : undefined} wrapMode="word">{shown().text}</text></box>
     }}</Show>
+    <Show when={props.item.kind === "list" ? props.item : undefined}>{(list) =>
+      <Index each={list().entries}>{(entry) => <box flexDirection="row" paddingLeft={GUTTER}><text flexShrink={0} fg={theme.text}>{"- "}</text><text flexShrink={1} fg={theme.text} wrapMode="word">{entry()}</text></box>}</Index>
+    }</Show>
     <Show when={props.item.kind === "block" ? props.item : undefined}>{(block) =>
       <box marginLeft={GUTTER} paddingLeft={1} paddingRight={1} backgroundColor={theme.backgroundElement}><text fg={theme.text} wrapMode="char">{block().text}</text></box>
     }</Show>

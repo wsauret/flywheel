@@ -14,7 +14,7 @@ export type ModelAssignmentContent =
   | { kind: "available" }
   | { kind: "assignment"; row: ModelAssignmentRow }
   | { kind: "spacer" }
-  | { kind: "heading"; title: string }
+  | { kind: "heading"; title: string; section?: true }
 
 export type ModelAssignmentItem = ModalDisclosureItem<ModelAssignmentContent>
 

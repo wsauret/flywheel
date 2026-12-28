@@ -42,6 +42,38 @@ it.each([100, 70])("aligns and styles inline rows, showing a shared model once a
   expect(spans.filter(({ text }) => text === "api").every(({ fg }) => fg.equals(resolvedTheme.agentName))).toBe(true)
 })
 
+it.each([42, 45, 100])("groups visible phases under one static heading at %i columns", async width => {
+  const outline = timedFanoutOutline(FANOUT.lanes)
+  const phases = outline.phases.map(phase => ["scout", "probe", "check"].includes(phase.phaseId) ? { ...phase, section: "inspect" } : phase)
+  const card = workflowCard({ ...outline, phases }, { settled: false })
+  const actions: WorkflowCardAction[] = []
+  let hovered = false
+  const render = await testRender(() => <ThemeProvider mode="dark"><box onMouseUp={() => actions.push({ kind: "phase", key: "parent" })}
+    onMouseOver={() => { hovered = true }} onMouseMove={() => { hovered = true }} onMouseOut={() => { hovered = false }}>
+    <WorkflowCardBox card={card} status="active" live={[]} width={width} now={() => 302_000} hovered={false}
+      theme={resolvedTheme} onAction={action => actions.push(action)} />
+  </box></ThemeProvider>, { width, height: 20 })
+  renders.push(render)
+  await render.flush()
+  const rows = render.captureCharFrame().split("\n").map(row => row.trimEnd())
+  const heading = rows.findIndex(row => row.includes("inspect"))
+  expect(rows.filter(row => row.includes("inspect"))).toEqual([width < 44 ? "inspect" : "│ inspect".padEnd(width - 1) + "│"])
+  const span = render.captureSpans().lines[heading]!.spans.find(part => part.text === "inspect")!
+  expect(span.fg.equals(resolvedTheme.textMuted)).toBe(true)
+  expect(span.attributes).toBe(TextAttributes.BOLD)
+  expect(rows[heading + 1]).toStartWith(width < 44 ? "  ✓ 1 done › ● probe" : "│   ✓ scout")
+  expect(rows.find(row => row.includes("● api"))).toStartWith(width < 44 ? "  ├ ● api" : "│     ├ ● api")
+  await render.mockMouse.moveTo(4, heading + 1)
+  expect(hovered).toBe(true)
+  await render.mockMouse.moveTo(4, heading)
+  expect(hovered).toBe(false)
+  await render.mockMouse.click(4, heading)
+  expect(actions).toEqual([])
+  const y = rows.findIndex(row => row.includes("● probe"))
+  await render.mockMouse.click(rows[y]!.indexOf("probe"), y)
+  expect(actions).toEqual([{ kind: "phase", key: phases[1]!.key }])
+})
+
 it.each([42, 45, 100])("keeps duplicate item keys visible at %i columns and reads no models on a clock tick", async width => {
   const outline = timedFanoutOutline(FANOUT.reviews)
   const phases = outline.phases.map(phase => phase.phaseId !== "review" ? phase : { ...phase,

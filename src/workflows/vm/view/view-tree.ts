@@ -205,11 +205,18 @@ function toRound(nodeId: string, repeatNodeId: string, number: number): string {
   return place === null ? nodeId : inRound(`${repeatNodeId}:round:1${place.rest}`, repeatNodeId, number, place.run);
 }
 
+function sectionOf(control: CommittedWorkflowControl, phaseId: string) {
+  const section = control.phaseSections?.[phaseId];
+  // A valid phase id such as "constructor" can name an inherited property.
+  return typeof section === "string" ? { section } : {};
+}
+
 /** A phase of one agent around `agent`. */
-function singlePhase(agent: WorkflowTreeAgent, parentId: string | null, round: WorkflowTreePhase["round"]): WorkflowTreeNode[] {
+function singlePhase(control: CommittedWorkflowControl, agent: WorkflowTreeAgent, parentId: string | null, round: WorkflowTreePhase["round"]): WorkflowTreeNode[] {
   const id = `${agent.id}:phase`;
   const phase: WorkflowTreePhase = {
     id, kind: "phase", form: "single", phaseId: agent.definitionId, label: agent.label, parentId,
+    ...sectionOf(control, agent.definitionId),
     disposition: agent.disposition, ...(agent.reason === undefined ? {} : { reason: agent.reason }),
     ...(round === undefined ? {} : { round }),
   };
@@ -281,6 +288,7 @@ export function workflowTree(control: CommittedWorkflowControl): WorkflowTree {
       const disposition = settledByList ? own : phaseAgentsDisposition(agents);
       const phase: WorkflowTreePhase = {
         id, kind: "phase", form: "list", phaseId: definitionId, label: name, parentId, disposition,
+        ...sectionOf(control, definitionId),
         ...(disposition === "skipped" || disposition === "failed" ? reasonOf(list) : {}),
         ...(round === undefined ? {} : { round }),
         list: { id: list.id, expanded },
@@ -294,12 +302,13 @@ export function workflowTree(control: CommittedWorkflowControl): WorkflowTree {
     const round = treeRound(control, node);
     switch (node.kind) {
       case "agent":
-        return singlePhase(treeAgent(control, node, attemptsOf(node.id)), parentId, round);
+        return singlePhase(control, treeAgent(control, node, attemptsOf(node.id)), parentId, round);
       case "phase": {
         const join = isJoinNode(node) ? treeJoin(control, node, dispositions) : undefined;
         const disposition = containerDisposition(node);
         const phase: WorkflowTreePhase = {
           id: node.id, kind: "phase", form: "parallel", phaseId: node.phaseId, label: node.name, parentId, disposition,
+          ...sectionOf(control, node.phaseId),
           ...(disposition === "failed" || disposition === "skipped" ? reasonOf(node) : {}),
           ...(round === undefined ? {} : { round }),
           ...(join === undefined ? {} : { join }),
@@ -341,7 +350,7 @@ export function workflowTree(control: CommittedWorkflowControl): WorkflowTree {
           id: toRound(agent.id, repeat.id, number), kind: "agent", definitionId: agent.definitionId, label: agent.name, parentId: phaseId, disposition, attempts: 0,
         });
         switch (node.kind) {
-          case "agent": return singlePhase(planned(node, ""), repeat.id, round);
+          case "agent": return singlePhase(control, planned(node, ""), repeat.id, round);
           case "phase": {
             const agents = agentsOf(node).map((agent) => planned(agent, id));
             return [{ id, kind: "phase", form: "parallel", phaseId: node.phaseId, label: node.name, parentId: repeat.id, disposition, round }, ...agents];

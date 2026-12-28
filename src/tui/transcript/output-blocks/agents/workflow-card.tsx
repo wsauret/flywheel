@@ -1,6 +1,6 @@
 /** @jsxImportSource @opentui/solid */
 
-import { StyledText, bg as stBg, fg as stFg, type MouseEvent, type RGBA, type TextChunk } from "@opentui/core"
+import { StyledText, bg as stBg, bold as stBold, fg as stFg, type MouseEvent, type RGBA, type TextChunk } from "@opentui/core"
 import { useRenderer } from "@opentui/solid"
 import { createMemo, Index } from "solid-js"
 import type { AgentGroupBlock, WorkflowAgentState, WorkflowCard } from "../../../../infra/substrate/events/output-blocks.js"
@@ -75,6 +75,7 @@ export type WorkflowCardAction =
  *  pointer is over it. */
 export interface WorkflowCardRow {
   readonly key: string
+  readonly heading?: true
   readonly action?: WorkflowCardAction
   /** The phase of an agent line of the full-size card, where Left moves. */
   readonly phaseKey?: string
@@ -155,8 +156,8 @@ function cardLayout(lines: readonly WorkflowCardLine[], inner: number, slots: La
   const phases = lines.filter((line): line is PhaseLine => line.kind === "phase")
   const half = Math.floor((inner - TIME_WIDTH - 1) / 2)
   const identityWidth = Math.min(half, Math.max(0,
-    ...phases.map(line => 2 + displayWidth(phaseTitle(line)) + (line.chits ? 1 + chunksWidth(workflowChitChunks(line.chits, slots.phase, theme)) : 0)),
-    ...agents.map(line => TREE_INDENT.length + 4 + displayWidth(line.label)),
+    ...phases.map(line => (line.section ? GAP.length : 0) + 2 + displayWidth(phaseTitle(line)) + (line.chits ? 1 + chunksWidth(workflowChitChunks(line.chits, slots.phase, theme)) : 0)),
+    ...agents.map(line => (line.section ? GAP.length : 0) + TREE_INDENT.length + 4 + displayWidth(line.label)),
   ))
   const columns = new Map<string, { model: number; placement: number; role: number }>()
   for (const [key, rows] of Map.groupBy(agents, line => line.phaseKey)) {
@@ -286,6 +287,40 @@ function countedRow(line: Extract<WorkflowCardLine, { readonly kind: "counted" }
   }
 }
 
+function sectionRow(section: string, width: number, theme: WorkflowCardTheme): WorkflowCardRow {
+  return {
+    key: `section:${section}`,
+    heading: true,
+    content: () => fitChunks([stBold(stFg(theme.textMuted)(section))], width),
+  }
+}
+
+function indented(row: WorkflowCardRow, theme: WorkflowCardTheme): WorkflowCardRow {
+  return { ...row, content: hovered => [stFg(theme.text)(GAP), ...row.content(hovered)] }
+}
+
+/** Reserve the indent inside the identity column so the details and times stay aligned. */
+function planRows(lines: readonly WorkflowCardLine[], layout: Layout, input: Pick<WorkflowCardInput, "theme" | "now">): WorkflowCardRow[] {
+  const { theme } = input
+  const nested = { ...layout, inner: layout.inner - GAP.length, identityWidth: layout.identityWidth - GAP.length }
+  const rows: WorkflowCardRow[] = []
+  for (const line of lines) {
+    if (line.kind === "bar") continue
+    if (line.kind === "notice" || line.kind === "fold") {
+      const color = line.kind === "notice" ? theme.warning : toneColor(line.tone, theme)
+      rows.push({ key: line.kind === "notice" ? "notice" : `fold:${line.text}`, content: () => fitChunks([stFg(color)(line.text)], layout.inner) })
+      continue
+    }
+    if (line.kind === "phase" && line.sectionStart && line.section) rows.push(sectionRow(line.section, layout.inner, theme))
+    const space = line.section ? nested : layout
+    const row = line.kind === "phase" ? phaseRow(line, space, input)
+      : line.kind === "agent" ? agentRow(line, space, input)
+        : countedRow(line, space, theme)
+    rows.push(line.section ? indented(row, theme) : row)
+  }
+  return rows
+}
+
 /** The plan bar in `width` columns: its chits in `slots`, then its label,
  *  short on a narrow card. A label that does not fit drops whole parts,
  *  never a cut word: first the units that run or an interrupt holds, which
@@ -331,16 +366,7 @@ function workflowCardRows(input: WorkflowCardInput, lines: readonly WorkflowCard
   const rows: WorkflowCardRow[] = [{ key: "top", content: () => [stFg(border)(`╭${"─".repeat(width - 2)}╮`)] }]
   const bar = lines.find((line) => line.kind === "bar")
   if (bar !== undefined) rows.push(framed({ key: "bar", content: () => fitChunks(barChunks(bar, slots.plan, !wide, layout.inner, theme), layout.inner) }))
-  for (const line of lines) {
-    switch (line.kind) {
-      case "notice": rows.push(framed({ key: "notice", content: () => fitChunks([stFg(theme.warning)(line.text)], layout.inner) })); break
-      case "fold": rows.push(framed({ key: `fold:${line.text}`, content: () => fitChunks([stFg(toneColor(line.tone, theme))(line.text)], layout.inner) })); break
-      case "phase": rows.push(framed(phaseRow(line, layout, input))); break
-      case "agent": rows.push(framed(agentRow(line, layout, input))); break
-      case "counted": rows.push(framed(countedRow(line, layout, theme))); break
-      case "bar": break
-    }
-  }
+  for (const row of planRows(lines, layout, input)) rows.push(framed(row))
   rows.push({ key: "bottom", content: () => [stFg(border)(`╰${"─".repeat(width - 2)}╯`)] })
   return rows
 }
@@ -349,13 +375,14 @@ function workflowCardRows(input: WorkflowCardInput, lines: readonly WorkflowCard
  *  folds the plan around the phase that needs attention, that phase's
  *  chits or newest call, and its agents with their times. */
 function narrowRows(lines: readonly WorkflowCardLine[], input: WorkflowCardInput): readonly WorkflowCardRow[] {
-  const { theme, width } = input
+  const { theme } = input
   const slots = CHIT_SLOTS.terminalCompact
   const phases = lines.filter((line): line is PhaseLine => line.kind === "phase")
   const attention = phases.findIndex(({ state }) => state === "running" || state === "parked" || state === "failed")
   const unsettled = phases.findIndex(({ state }) => !settled(state))
   const focus = attention >= 0 ? attention : unsettled >= 0 ? unsettled : phases.length - 1
   const phase = phases[focus]
+  const width = input.width - (phase?.section ? GAP.length : 0)
   const before = input.card.before + Math.max(0, focus)
   const after = input.card.after + Math.max(0, phases.length - focus - 1)
   const separator = stFg(theme.textMuted)(" › ")
@@ -369,26 +396,28 @@ function narrowRows(lines: readonly WorkflowCardLine[], input: WorkflowCardInput
   const bar = lines.find((line): line is Extract<WorkflowCardLine, { readonly kind: "bar" }> => line.kind === "bar")
   const action = phase && phaseAction(phase)
   const rows: WorkflowCardRow[] = [
-    ...(bar === undefined ? [] : [{ key: "bar", content: () => fitChunks(barChunks(bar, slots.plan, true, width, theme), width) }]),
     { key: "fold", ...(action ? { action } : {}), content: () => fitChunks(parts.flatMap((part, index) => index === 0 ? part : [separator, ...part]), width) },
   ]
-  if (phase === undefined) return rows
-  if (phase.chits !== undefined) {
+  if (phase?.chits !== undefined) {
     const time = workflowCardTime(phase, input.now)
     const units = phase.chits
     const figures = [phase.count, phase.environment, units.running > 0 ? `${units.running} running` : undefined, units.parked > 0 ? `${units.parked} interrupted` : undefined, time === "" ? undefined : time].filter((part): part is string => part !== undefined)
     rows.push({ key: "focus", content: () => fitChunks([...workflowChitChunks(units, slots.phase, theme), stFg(theme.textMuted)(` ${figures.join(" · ")}`)], width) })
-  } else if (phase.activity !== undefined || phase.detail !== undefined) {
+  } else if (phase && (phase.activity !== undefined || phase.detail !== undefined)) {
     rows.push({ key: "focus", content: () => fitChunks([stFg(theme.text)(GAP), ...environmentChunks(phase.environment, theme), ...phaseQuietChunks(phase, theme)], width) })
   }
-  const own = lines.filter((line): line is AgentLine | Extract<WorkflowCardLine, { readonly kind: "counted" }> => (line.kind === "agent" || line.kind === "counted") && line.phaseKey === phase.key)
+  const own = lines.filter((line): line is AgentLine | Extract<WorkflowCardLine, { readonly kind: "counted" }> => (line.kind === "agent" || line.kind === "counted") && line.phaseKey === phase?.key)
   const longest = Math.max(0, ...own.map((line) => line.kind === "agent" ? 4 + displayWidth(line.label) : 0))
   const identityWidth = Math.min(longest + GAP.length, Math.floor((width - TIME_WIDTH - 1) / 2))
   // A narrow card has no room for a model: it keeps each agent's name, its
   // sentence while it runs, and its time.
   const layout: Layout = { inner: width, slots, identityWidth, columns: new Map(), indent: "" }
   for (const line of own) rows.push(line.kind === "counted" ? countedRow(line, layout, theme) : agentRow(line, layout, input, line.detail?.kind === "activity" || (line.state === "running" && line.detail?.kind === "state")))
-  return rows
+  // Only the focused phase survives this fold, even when it was not the section's first visible phase.
+  return [
+    ...(bar === undefined ? [] : [{ key: "bar", content: () => fitChunks(barChunks(bar, slots.plan, true, input.width, theme), input.width) }]),
+    ...(phase?.section ? [sectionRow(phase.section, input.width, theme), ...rows.map(row => indented(row, theme))] : rows),
+  ]
 }
 
 /** What the full-size card reads beyond the inline card's input: the
@@ -415,34 +444,24 @@ export function workflowFullCardRows(input: WorkflowFullCardInput): WorkflowFull
   const inner = Math.max(24, input.width) - MARK_WIDTH
   const slots = CHIT_SLOTS.terminalFull
   const layout = cardLayout(lines, inner, slots, theme, true)
-  const rows: WorkflowCardRow[] = []
-  let bar: WorkflowCardRow | undefined
-  for (const line of lines) {
-    if (line.kind === "bar") {
-      bar = { key: "bar", content: () => [stFg(theme.text)(" ".repeat(MARK_WIDTH)), ...fitChunks(barChunks(line, Math.min(slots.plan, Math.floor(inner / 2)), false, inner, theme), inner)] }
-      continue
-    }
-    if (line.kind === "notice" || line.kind === "fold") continue
-    const row = line.kind === "phase" ? phaseRow(line, layout, input)
-      : line.kind === "agent" ? agentRow(line, layout, input)
-        : countedRow(line, layout, theme)
-    rows.push({
-      ...row,
-      content: hovered => {
-        const selected = input.selected() === row.key
-        const chunks = [stFg(theme.text)(selected ? "> " : " ".repeat(MARK_WIDTH)), ...row.content(hovered)]
-        return selected ? chunks.map(chunk => stBg(theme.backgroundElement)(chunk)) : chunks
-      },
-    })
-  }
+  const progress = lines.find(line => line.kind === "bar")
+  const bar = progress && { key: "bar", content: () => [stFg(theme.text)(" ".repeat(MARK_WIDTH)), ...fitChunks(barChunks(progress, Math.min(slots.plan, Math.floor(inner / 2)), false, inner, theme), inner)] }
+  const rows = planRows(lines, layout, input).map((row): WorkflowCardRow => ({
+    ...row,
+    content: hovered => {
+      const selected = input.selected() === row.key
+      const chunks = [stFg(theme.text)(selected ? "> " : " ".repeat(MARK_WIDTH)), ...row.content(hovered)]
+      return selected ? chunks.map(chunk => stBg(theme.backgroundElement)(chunk)) : chunks
+    },
+  }))
   return { rows, bar }
 }
 
 /** The rows of a workflow card. Selecting an agent that started opens it
  *  through `onAction`, as does selecting a phase of one agent; selecting
  *  any other phase expands or folds it, and selecting
- *  its counted line lists every agent in place. Any other click falls
- *  through to the card, which opens the workflow. */
+ *  its counted line lists every agent in place. Section headings ignore clicks.
+ *  Other clicks fall through to the card, which opens the workflow. */
 export function WorkflowCardBox(props: Omit<WorkflowCardInput, "now"> & {
   readonly now: () => number
   readonly onAction?: ((action: WorkflowCardAction) => void) | undefined
@@ -461,14 +480,19 @@ export function WorkflowCardBox(props: Omit<WorkflowCardInput, "now"> & {
         {(row) => {
           const hover = useHoverHighlight(() => row().action !== undefined && props.onAction !== undefined, hitsDrawnContent)
           const content = createMemo(() => new StyledText([...row().content(hover.hovered())]))
+          const track = (event: MouseEvent) => {
+            if (row().heading) return event.stopPropagation()
+            hover.handlers.onMouseMove(event)
+          }
           const press = (event: MouseEvent) => {
+            if (row().heading) return event.stopPropagation()
             const action = row().action
             if (action === undefined || props.onAction === undefined || !hitsDrawnContent(event) || hasSelectedCells(renderer.getSelection())) return
             event.stopPropagation()
             props.onAction(action)
           }
           return (
-            <box flexShrink={0} {...hover.handlers} onMouseUp={press}>
+            <box flexShrink={0} onMouseOver={track} onMouseMove={track} onMouseOut={hover.handlers.onMouseOut} onMouseUp={press}>
               <text ref={bindStyledTextContent(content)} wrapMode="none" overflow="hidden" />
             </box>
           )

@@ -154,7 +154,15 @@ const WorkflowPhaseSchema = Schema.Struct({
     agents.length >= 2 || "agents names at least 2 agents; a phase of one agent needs no agents key"))),
   ...AgentRecordFields,
 });
-export type WorkflowPhase = typeof WorkflowPhaseSchema.Type;
+const SectionLabelSchema = Schema.NonEmptyString.check(Schema.makeFilter((id) =>
+  isWorkflowLocalId(id) || `a section label must be a lowercase phase-style name: ${JSON.stringify(id)}`));
+
+/** Only normalized phases carry their section. A file declares it on the wrapper. */
+const RecordedPhaseSchema = Schema.Struct({
+  ...WorkflowPhaseSchema.fields,
+  section: Schema.optionalKey(SectionLabelSchema),
+});
+export type WorkflowPhase = typeof RecordedPhaseSchema.Type;
 
 /** The loop of a repeat: rounds while a field is not empty, or one round for
  *  each item of a list, one after another. */
@@ -190,14 +198,10 @@ export type WorkflowRepeat = typeof WorkflowRepeatSchema.Type;
 
 export type PhaseOrRepeat = WorkflowPhase | WorkflowRepeat;
 
-/** The element of each kind of a `phases` list. */
-export interface PhaseOrRepeatByKind {
-  readonly phase: WorkflowPhase;
-  readonly repeat: WorkflowRepeat;
-}
-export type PhaseOrRepeatKind = keyof PhaseOrRepeatByKind;
-
-const PhaseOrRepeatSchema = keyedUnion({ repeat: WorkflowRepeatSchema, phase: WorkflowPhaseSchema });
+const WorkflowSectionSchema = Schema.Struct({
+  section: SectionLabelSchema.check(Schema.isMaxLength(32)),
+  phases: phaseList(WorkflowPhaseSchema),
+});
 
 export function isRepeat(entry: PhaseOrRepeat): entry is WorkflowRepeat {
   return "repeat" in entry;
@@ -232,7 +236,7 @@ const WorkflowGuardrailsSchema = Schema.Struct({
   max_inserts: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 500 }))),
 });
 
-export const WorkflowDefinitionSchema = Schema.Struct({
+const WorkflowFields = {
   id: Schema.String,
   name: Schema.NonEmptyString,
   description: Schema.optionalKey(Schema.String),
@@ -247,8 +251,26 @@ export const WorkflowDefinitionSchema = Schema.Struct({
    *  the decoded input as part of the request, and `over: input.<field>`
    *  runs a phase over one of its list fields. */
   input: Schema.optionalKey(OutputRefSchema),
-  /** The phases and repeats of the workflow, in run order. */
-  phases: phaseList(PhaseOrRepeatSchema),
+};
+
+/** File syntax. Sections and repeats can hold only ordinary phases. */
+export const WorkflowFileSchema = Schema.Struct({
+  ...WorkflowFields,
+  phases: phaseList(keyedUnion({ repeat: WorkflowRepeatSchema, phase: WorkflowPhaseSchema, section: WorkflowSectionSchema })).check(Schema.makeFilter((entries) => {
+    const labels = new Set<string>();
+    for (const [index, entry] of entries.entries()) {
+      if (!("section" in entry)) continue;
+      if (labels.has(entry.section)) return { path: [index, "section"], issue: "section labels must be unique" };
+      labels.add(entry.section);
+    }
+    return true;
+  })),
+});
+
+/** The flat definition that a run records, in execution order. */
+export const WorkflowDefinitionSchema = Schema.Struct({
+  ...WorkflowFields,
+  phases: phaseList(keyedUnion({ repeat: WorkflowRepeatSchema, phase: RecordedPhaseSchema })),
 });
 
 /** One workflow as its document states it, after the schema decode. */

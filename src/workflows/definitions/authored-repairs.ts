@@ -141,16 +141,24 @@ function withoutDefaultJoin(phase: RawNode, next: unknown, at: string, repairs: 
   return rest;
 }
 
-/** One `phases` list, top-level or of a repeat, with each element repaired. */
-function repairPhaseList(list: readonly unknown[], at: string, repairs: AuthoredRepair[], isCommaFragment: IsCommaFragment): unknown[] {
-  return list.map((entry, index) => isNode(entry) ? repairPhaseOrRepeat(entry, list[index + 1], `${at}.${index}`, repairs, isCommaFragment) : entry);
+/** A section does not break a stream. Check joins against the next phase
+ *  across either edge of the section, but never across a repeat. */
+function repairPhaseList(list: readonly unknown[], at: string, repairs: AuthoredRepair[], isCommaFragment: IsCommaFragment, following?: RawNode): unknown[] {
+  return list.map((entry, index) => {
+    if (!isNode(entry)) return entry;
+    const next = index + 1 < list.length ? list[index + 1] : following;
+    const successor = isNode(next) && "section" in next && Array.isArray(next.phases) ? next.phases[0] : next;
+    const path = `${at}.${index}`;
+    if (Array.isArray(entry.phases)) {
+      const after = "section" in entry && isNode(successor) ? successor : undefined;
+      return { ...entry, phases: repairPhaseList(entry.phases, `${path}.phases`, repairs, isCommaFragment, after) };
+    }
+    return repairPhase(entry, successor, path, repairs, isCommaFragment);
+  });
 }
 
-/** One element of a `phases` list: a phase with its join, its own record,
- *  and each named agent's record repaired, or a repeat with each of its
- *  phases. `next` is the element that follows it in its list. */
-function repairPhaseOrRepeat(entry: RawNode, next: unknown, at: string, repairs: AuthoredRepair[], isCommaFragment: IsCommaFragment): RawNode {
-  if (Array.isArray(entry.phases)) return { ...entry, phases: repairPhaseList(entry.phases, `${at}.phases`, repairs, isCommaFragment) };
+/** A phase with its join, its own record and each named agent's record repaired. */
+function repairPhase(entry: RawNode, next: unknown, at: string, repairs: AuthoredRepair[], isCommaFragment: IsCommaFragment): RawNode {
   const phase = repairRecord(withoutDefaultJoin(entry, next, at, repairs), at, repairs, isCommaFragment);
   if (!Array.isArray(phase.agents)) return phase;
   return { ...phase, agents: phase.agents.map((agent, index) => isNode(agent) ? repairRecord(agent, `${at}.agents.${index}`, repairs, isCommaFragment) : agent) };

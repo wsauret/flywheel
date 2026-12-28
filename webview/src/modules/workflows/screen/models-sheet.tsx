@@ -4,7 +4,7 @@ import { Key } from "@solid-primitives/keyed"
 import type { EffortOptionRow, ModelAssignmentRow, ModelOptionRow, RuntimeSaveModelEffortMutation } from "../../../../../src/protocol/auth/model-assignment-protocol-types.js"
 import { modelAssignmentMark } from "../../../../../src/protocol/client/format.js"
 import { modelSeatLabel } from "../../../../../src/protocol/auth/role-protocol-types.js"
-import { catalogRevision, readWorkflowModelSettings, WORKFLOW_MODEL_CONTEXT, workflowModelRowLabel, workflowModelSettingsEmptyText } from "../../../../../src/protocol/client/work/workflow/workflow-model-settings.js"
+import { catalogRevision, readWorkflowModelSettings, WORKFLOW_MODEL_CONTEXT, workflowModelPhaseHeading, workflowModelRowLabel, type WorkflowModelSettings, workflowModelSettingsEmptyText } from "../../../../../src/protocol/client/work/workflow/workflow-model-settings.js"
 import { workflowRunConfigurable, workflowRunState } from "../../../../../src/protocol/client/work/workflow/workflow-card.js"
 import type { WorkflowDetail } from "../../../../../src/protocol/modules/workflows.js"
 import type { WorkflowSurface } from "../../../../../src/protocol/client/work/workflow/workflow-surface.js"
@@ -134,6 +134,12 @@ export function WorkflowModelsSheet(props: {
   const optionsPage = () => { const current = page(); return current.kind === "options" ? current : undefined }
   const effortPage = () => { const current = page(); return current.kind === "effort" ? current : undefined }
   const shown = () => (settings.error === undefined ? settings.latest : undefined)
+  type Phase = WorkflowModelSettings["phases"][number]
+  type Entry = { key: string; phase: Phase; heading?: never } | { key: string; heading: string; phase?: never }
+  const entries = createMemo(() => shown()?.phases.flatMap<Entry>(phase => {
+    const row = { key: phase.phaseId, phase }
+    return phase.sectionStart && phase.section ? [{ key: `section:${phase.section}`, heading: phase.section }, row] : [row]
+  }) ?? [])
   const records = createMemo(() => Array.from(shown()?.records.values() ?? []))
   const resetKey = () => actionKey("workflows.model-reset", props.workflowId)
   const reset = () => {
@@ -173,14 +179,16 @@ export function WorkflowModelsSheet(props: {
           <Show when={shown()} fallback={<SheetLoading />}>
             <Show when={(shown()?.phases.length ?? 0) > 0} fallback={<SheetEmpty>{workflowModelSettingsEmptyText(shown()!)}</SheetEmpty>}>
               <div class="sheet-row-detail">{WORKFLOW_MODEL_CONTEXT}</div>
-              <Key each={shown()?.phases ?? []} by={(phase) => phase.phaseId}>
-                {(phase) => <div class="workflow-model-phase">
-                  <Show when={phase().rows.length > 1}><div class="sheet-section">{phase().phaseId}</div></Show>
-                  <Key each={phase().rows} by={(row) => row.slot.roleId}>
-                    {(row) => <SheetRow label={workflowModelRowLabel(phase(), row())} value={modelSeatLabel(row())} mark={modelAssignmentMark(row(), true)}
-                      rowRef={element => focusRow(row(), element)} disabled={props.host.actions.working(resetKey())} working={props.host.actions.working(recordKey(row()))} onClick={() => openRecord(row())} />}
-                  </Key>
-                </div>}
+              <Key each={entries()} by="key">
+                {entry => <Show when={entry().phase} fallback={<div class="sheet-section">{entry().heading}</div>}>
+                  {phase => <div class="workflow-model-phase" data-section={phase().section}>
+                    <Show when={workflowModelPhaseHeading(phase())}><div class="sheet-section">{phase().phaseId}</div></Show>
+                    <Key each={phase().rows} by={(row) => row.slot.roleId}>
+                      {(row) => <SheetRow label={workflowModelRowLabel(phase(), row())} value={modelSeatLabel(row())} mark={modelAssignmentMark(row(), true)}
+                        rowRef={element => focusRow(row(), element)} disabled={props.host.actions.working(resetKey())} working={props.host.actions.working(recordKey(row()))} onClick={() => openRecord(row())} />}
+                    </Key>
+                  </div>}
+                </Show>}
               </Key>
               <Show when={records().some(row => row.modelSource === "explicit")}>
                 <SheetRow label="Reset all model choices…" tone="warn" working={props.host.actions.working(resetKey())} onClick={reset} />

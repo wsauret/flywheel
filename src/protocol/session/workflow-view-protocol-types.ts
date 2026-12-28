@@ -182,6 +182,8 @@ export interface WorkflowTreePhase extends WorkflowTreeNodeFields {
   readonly form: "single" | "parallel" | "list"
   /** The phase id that the workflow file declares. */
   readonly phaseId: string
+  /** The display group of consecutive phases, independent of the control tree. */
+  readonly section?: string
   /** The round of a phase that a round of a repeat holds. */
   readonly round?: WorkflowTreeRound
   /** The list of a `list` phase: its control node, and whether it read its
