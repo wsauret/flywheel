@@ -1,0 +1,36 @@
+docs/architecture-intent/workflows.md
+  h_4b47e9e4a8b456 160
+docs/product-intent/agent-methods.md
+  h_4b47e9e4a8b456 85-88,535,545,547
+src/orchestration/modules/workflows/definitions/skills/workflow-authoring/SKILL.md
+  h_4b47e9e4a8b456 2,27,46,52,56-57,310
+src/orchestration/modules/workflows/definitions/skills/workflow-authoring/examples/swarm.workflow.yaml
+  h_4b47e9e4a8b456 1-95
+src/orchestration/session/control/children/child-workflow-candidate.ts
+  h_4b47e9e4a8b456 4,27,142,154-155
+src/workflows/schema/workflow-schema.ts
+  h_4b47e9e4a8b456 236-237
+src/workflows/vm/recovery/workflow-completion.ts
+  h_4b47e9e4a8b456 16,37,75-80,202,281,284-285,303-304,330,336-337,339-342,425-465,468,471-475,502,504,520,522,525-527,529-530,557-558,570
+tests/integration/orchestration/workflow-authoring-examples.test.ts
+  h_4b47e9e4a8b456 15,169,275,280,300-302,306,324,329,339,411-420
+tests/unit/orchestration/session/chat-workflow-completion-recovery.test.ts
+  h_4b47e9e4a8b456 41-45,51,242-291
+tests/unit/workflows/vm/recovery/workflow-completion.test.ts
+  h_4b47e9e4a8b456 3,14,69-74,280-318,467-473
+tests/unit/workflows/vm/recovery/workflow-join-completion.test.ts
+  h_4b47e9e4a8b456 1-160
+tests/unit/workflows/workflow-authoring-skill.test.ts
+  h_4b47e9e4a8b456 11,109-135
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "d02241a29ebf783126b6caacb9f15caaac83cd66",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
