@@ -11,6 +11,7 @@ import { acceptAgentOutput } from "../../../src/workflows/output-contract/accept
 import { envelopeKeys } from "../../../src/workflows/output-contract/grammar.js"
 import { workflowCompletionContent } from "../../../src/workflows/vm/recovery/workflow-completion.js"
 import { REGISTERED_REDUCERS } from "../../../src/workflows/reducers/registry.js"
+import { offeredSkillResources, readSkillResource } from "../../../src/workflows/skills/skill-context.js"
 import { decodeWorkflowFile } from "../../../src/workflows/vm/admission/workflow-file.js"
 import {
   MAX_ATTEMPTS_CEILING, WorkflowDefinitionSchema, agentRecords,
@@ -19,6 +20,7 @@ import {
 import { temporaryDirectories } from "../../helpers/directories.js"
 import { repoDefinitions } from "../../helpers/project-definitions.js"
 import { loadedWorkflow, stagedWorkflowContent } from "../../helpers/workflow-files.js"
+import { bodyFor, bundled } from "./_bundled-skills.js"
 
 const temporary = temporaryDirectories()
 const SKILL_DIR = join(import.meta.dir, "..", "..", "..", "src", "orchestration", "modules", "workflows", "definitions", "skills", "workflow-authoring")
@@ -29,6 +31,7 @@ const loadExample = (example: string) => loadedWorkflow(yaml.load(read(`examples
 
 /** The tool results of the submitting agent, which its quotes must occur in. */
 const TOOL_RESULTS = [
+  { toolUseId: "toolu_score", toolName: "bash", text: "scan: 0 hits / 5 requests" },
   { toolUseId: "toolu_read", toolName: "read", text: "11|storage.save(draft)\n12|editor.clear(draft)" },
   { toolUseId: "toolu_bash", toolName: "bash", text: "error: no device attached\n[exit code: 1]" },
 ]
@@ -101,6 +104,53 @@ describe("the workflow-authoring reference", () => {
       expect(await accept({ ...decided, evidence: ["editor.discard(draft)"] })).toMatchObject({ ok: false, problems: [{ path: "evidence.0" }] })
     })
   }
+
+  it("offers a runnable comparison for local work only when the caller can launch it", () => {
+    const skill = bundled.get("workflow-authoring")
+    if (!skill) throw new Error("Missing workflow-authoring")
+    const path = "examples/compare-experiments.workflow.yaml"
+    const local = ["web", "subagent"]
+    const available = (off: string[]) => {
+      const has = (term: string) => !off.includes(term)
+      const offered = offeredSkillResources(skill, has).some(resource => resource.path === path)
+      expect(bodyFor(skill, off).includes(path)).toBe(offered)
+      expect(bodyFor(bundled.get("design-by-experiment"), off).includes("`workflow-authoring`")).toBe(offered)
+      return offered
+    }
+    expect(available(local)).toBe(true)
+    for (const tool of ["workflow", "bash", "read", "list"]) expect(available([...local, tool])).toBe(false)
+    const resource = readSkillResource(skill, path, 0, WORKFLOW_FILE_MAX_BYTES, term => !local.includes(term))
+    expect(loadedWorkflow(yaml.load(resource.content)).id).toBe("compare-experiments")
+  })
+
+  it("keeps measured zeros distinct from unscored cases in a comparison", async () => {
+    const comparison = loadExample("compare-experiments")
+    const accept = exampleOutput(comparison, "trials")
+    const trial = (...results: UnknownRecord[]) => accept({ summary: "Replay", results })
+    const attempt = { name: "baseline", protocol: "Replay traces with score.js", prediction: "Scans miss.", deviations: [] }
+    const hits = { name: "hits", value: 0, unit: "hits" }
+    const measures = [{ ...hits, denominator: null }, { name: "hit rate", value: 0, unit: "%", denominator: 5 }]
+    const scan = { case: "scan", result: "All misses.", measures, evidence: ["scan: 0 hits / 5 requests"] }
+    const partial = { ...attempt, observations: [scan], missing: ["hot: no trace"] }
+    const blocked = { ...attempt, name: "recency", protocol: "Not run.", observations: [], missing: ["Excluded by project constraints."] }
+    expect(await trial(partial, blocked)).toMatchObject({
+      ok: true, notes: [], payload: { results: [{ name: "baseline", observations: [{ measures, evidence: [{ verified: true }] }] }, blocked] },
+    })
+    expect(await trial(blocked)).toMatchObject({ ok: true })
+    for (const results of [[], [partial, partial]]) {
+      expect(await trial(...results)).toMatchObject({ ok: false, problems: [{ path: "results" }] })
+    }
+    expect(await trial({ ...partial, observations: [{ ...scan, evidence: [] }] }))
+      .toMatchObject({ ok: false, problems: [{ path: "results.0.observations.0.evidence" }] })
+    expect(await trial({ ...partial, observations: [{ ...scan, measures: [hits] }] }))
+      .toMatchObject({ ok: false, problems: [{ path: "results.0.observations.0.measures.0.denominator" }] })
+    const decision = {
+      summary: "Incomplete.", verdict: "inconclusive", comparison: "No hot trace.", gaps: partial.missing,
+      scorecard: "| Trace | Hits |\n| --- | --- |\n| scan | 0/5 |\n| hot | missing |",
+      recommendation: "Defer.", reversal: "A gain on hot without a scan regression.", followup: ["Restore hot and replay both."],
+    }
+    expect(await exampleOutput(comparison, "evaluate")(decision)).toMatchObject({ ok: true, notes: [], payload: decision })
+  })
 
   it("carries gaps through repair even when the verifier has no further edits to request", async () => {
     const verify = exampleOutput(buildReview, "verify")
