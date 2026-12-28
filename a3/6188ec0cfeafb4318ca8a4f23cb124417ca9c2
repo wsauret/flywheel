@@ -1,0 +1,62 @@
+docs/architecture-intent/runtime.md
+  h_4b47e9e4a8b456 64,66,514
+docs/guide.md
+  h_4b47e9e4a8b456 109-110
+docs/product-intent/cloud-machines.md
+  h_4b47e9e4a8b456 63,71
+src/orchestration/agent-runtime/runner/agent-environment.ts
+  h_4b47e9e4a8b456 148,151
+src/orchestration/app-service/executor/execution/capacity-wait-continuation.ts
+  h_4b47e9e4a8b456 6,86,181-182,203
+src/orchestration/modules/cloud-agents/agents/contribution.ts
+  h_4b47e9e4a8b456 25,73-76,102
+src/orchestration/modules/cloud-agents/agents/life/agent-machine.ts
+  h_4b47e9e4a8b456 341-342,346,350-363,367
+src/orchestration/modules/cloud-agents/agents/life/agent-state.ts
+  h_4b47e9e4a8b456 17,158-159,165,174-192,228,239
+src/orchestration/modules/cloud-agents/agents/life/machine-holds.ts
+  h_4b47e9e4a8b456 67-92,94-107,109,134,150,165,167,178,188-192
+src/orchestration/modules/cloud-agents/agents/life/machine-launch.ts
+  h_4b47e9e4a8b456 258,260-261
+src/orchestration/modules/cloud-agents/agents/placement.ts
+  h_4b47e9e4a8b456 14,27-29,71-72,94,103-105
+src/orchestration/modules/cloud-agents/agents/project-agents.ts
+  h_4b47e9e4a8b456 16,22,39,63,89-91,94-102,106,109,111-207,224-247,249,255,261-268,271,292,295-299,325-326,331,334-344,359-360,362,364-365,367-381,384-397,401-402,404-411,426-427,450,469
+src/orchestration/modules/subagents/execution/child-execution.ts
+  h_4b47e9e4a8b456 60,603,606-612,704-705
+src/orchestration/session/control/capacity-wait.ts
+  h_4b47e9e4a8b456 34,182-183,229,233-234,335-356,367,379,398,402-404,406-407
+src/orchestration/workflow-host/execution/agent-callback.ts
+  h_4b47e9e4a8b456 34,47,185,347,353,355-356,358-360,362,366-371,564,574,621,623-634,640,642-656,661
+tests/integration/orchestration/modules/cloud-agents/agents/_cloud-project.ts
+  h_4b47e9e4a8b456 160,163-170,195,236,251,254,256
+tests/integration/orchestration/modules/cloud-agents/agents/project-agents.test.ts
+  h_4b47e9e4a8b456 4-5,10,111,117,120,125-130,176,228-232,234,246-251,253,268-385,394
+tests/unit/orchestration/modules/cloud-agents/agents/life/_agent-project.ts
+  h_4b47e9e4a8b456 137-141,144-145,147
+tests/unit/orchestration/modules/cloud-agents/agents/life/interrupted-launch.test.ts
+  h_4b47e9e4a8b456 1-75
+tests/unit/orchestration/modules/subagents/subagent-execution-environment.test.ts
+  h_4b47e9e4a8b456 23-27,38,225-257
+tests/unit/orchestration/workflow-host/_workflow-agent-interruption-fixture.ts
+  h_4b47e9e4a8b456 19-20,99,104,118-126,130,260
+tests/unit/orchestration/workflow-host/worker-callback.test.ts
+  h_4b47e9e4a8b456 3,26,184,190,192-195,198-206,211-214,218,220,229,232,235,238,240,242-244,254
+tests/unit/orchestration/workflow-host/worker-conversation-tree.test.ts
+  h_4b47e9e4a8b456 474-478,480-496
+tests/unit/orchestration/workflow-host/worker-execution-environment.test.ts
+  h_4b47e9e4a8b456 14-15,72-76,80-97
+tests/unit/orchestration/workflow-host/workflow-agent-recovery.test.ts
+  h_4b47e9e4a8b456 6,52-59,71-75,99-100,104,113,120-123
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "a36188ec0cfeafb4318ca8a4f23cb124417ca9c2",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
