@@ -1,0 +1,20 @@
+website/public/recordings/hero-narrow.json
+  h_4b47e9e4a8b456 1
+website/public/recordings/hero.json
+  h_4b47e9e4a8b456 1
+website/public/recordings/return-narrow.json
+  h_4b47e9e4a8b456 1
+website/public/recordings/return.json
+  h_4b47e9e4a8b456 1
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "b4d6f17e07b0eed612798a70ebcca3e9a543e6f9",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
