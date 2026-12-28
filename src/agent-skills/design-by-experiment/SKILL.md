@@ -26,12 +26,12 @@ Cache costly inputs once. Keep outputs by case and the scoring procedure for rep
 Replay the current approach first, or the simplest viable baseline if none exists. Diagnose baseline failures against the inputs, scoring rule and real behavior. Stop here only if the evidence rules out the alternatives, not just because the baseline passes.
 
 ## Compare mechanisms
+
+Consider different representations, owners or algorithms before tuning one. For substantial improvements, set an ambitious stretch target relative to the baseline. Include a contender that tests the structural change needed to reach it. Use the original decision rule to score it. If options share a doubtful premise, include one that breaks it. Exclude an option before building only with concrete evidence that rules it out.
 {{if:workflow&skill:workflow-authoring&bash&read&list}}
 
-For a substantial comparison, load `workflow-authoring` after checking the baseline and launch its comparison pattern if offered and permitted. Pass the frozen cases, scorer, baseline evidence and decision rule. This is the comparison, not a second run.
+For a substantial comparison, load `workflow-authoring` after checking the baseline and launch its comparison pattern if offered and permitted. Pass the alternatives, frozen cases, scorer, baseline evidence and decision rule. This is the comparison, not a second run.
 {{end}}
-
-Consider different representations, owners or algorithms before tuning one. If options share a doubtful premise, include one that breaks it. Exclude an option before building only with concrete evidence that rules it out.
 
 Build the smallest working version of every plausible alternative. Isolate the difference and exercise the real component that decides the claim. Run related variants in one harness with one builder. Keep results for each variant. Split only independent work. Run it in parallel when safe, but protect timed runs from contention.
 
