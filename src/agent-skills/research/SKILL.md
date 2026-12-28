@@ -24,9 +24,17 @@ If the request or assignment ends at research or synthesis, or testing is unavai
 
 Prefer empirical evidence over static reasoning: analyze available data, run actual code paths, and use focused experiments in scratch. Before paid experiments, state the spend and prove the setup with the smallest paid run. Respect consent and budget limits.
 
-Run a simple test inline. Test the deciding predictions against the real system, including every failure case from synthesis that could change the choice. Compare alternatives on identical workloads, conditions and criteria fixed before testing.
-{{if:web&workflow&bash}}
-For substantial competing prototypes after Discover, launch a separate workflow. Adapt `examples/compare-experiments.workflow.yaml` from `workflow-authoring` to the synthesis you read. Use the synthesis model selection rule for independent evaluation. Require it to challenge assumptions, check comparability and inspect measured results, not vote on proposals. Wait for and check its evidence before deciding. Recover incomplete comparisons as for synthesis or report the gap.
+Run a simple test inline. Test the deciding predictions against the real system, including every failure case from synthesis that could change the choice.
+{{if:skill:design-by-experiment}}
+For competing designs, load `design-by-experiment` to set up and score one comparison, not a second run.
+{{else}}
+Compare alternatives on identical workloads, conditions and criteria fixed before testing.
+{{end}}
+{{if:web&workflow&skill:workflow-authoring&bash&read&list}}
+For substantial competing prototypes after Discover, run the comparison in a workflow instead of inline when project rules permit. Use the synthesis model selection rule for independent evaluation. Require the evaluator to challenge assumptions, check comparability and inspect measured results, not vote on proposals. Wait for and check its evidence before deciding. Recover incomplete comparisons as for synthesis or report the gap.
+{{end}}
+{{if:web&workflow&skill:workflow-authoring&bash&read&list&!skill:design-by-experiment}}
+Adapt the comparison pattern if `workflow-authoring` offers it.
 {{end}}
 
 Before recommending, check the proposed winner against every measured case. Report any case that reverses the choice, even in a short answer. State the condition, the observed difference and which alternative works there. If a required case fails, reject the proposal or revise and retest it. Never carry a recommendation from synthesis past contrary measurements.

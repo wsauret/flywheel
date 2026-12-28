@@ -59,7 +59,7 @@ describe("production core skill boundary", () => {
     }).skills();
 
     expect([...revision.corePackages.keys()].sort()).toEqual([
-      "code-review", "code-review-method", "codebase-orientation", "data-integrity-review-principles", "design", "elegance-review-principles",
+      "code-review", "code-review-method", "codebase-orientation", "data-integrity-review-principles", "design", "design-by-experiment", "elegance-review-principles",
       "implementation", "implementation-planning", "interface-design", "mechanism-verification", "performance-review-principles", "plan-review",
       "research", "root-cause-analysis", "security-review-principles", "surface-mapping",
       "systematic-debugging", "test-driven-development", "uat", "verification",

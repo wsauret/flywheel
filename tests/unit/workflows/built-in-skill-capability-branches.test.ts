@@ -41,7 +41,7 @@ describe("capability branches of bundled skill packages", () => {
     const explorers = "Dispatch one `explorer` per facet in its enumerative mode, all in one turn.";
     const workflow = "run two or more facets as one workflow instead of any other dispatch for them";
     const sequential = "Research the facets one at a time.";
-    const comparison = "examples/compare-experiments.workflow.yaml";
+    const comparison = "comparison pattern";
     const routes = (off: readonly string[]) => {
       const body = bodyFor(research, off);
       expect(body).not.toMatch(/\{\{(?:if:|else\}|end\})/);
@@ -57,7 +57,10 @@ describe("capability branches of bundled skill packages", () => {
       expect(body).toContain("web({search_query:");
       expect(body.includes("Start each discovery brief with `Discover mode`")).toBe(!off.includes("workflow"));
       expect(body.includes("persona: explorer")).toBe(hasExplorer && !off.includes("workflow"));
-      expect(body.includes(comparison)).toBe(!off.includes("workflow") && !off.includes("bash"));
+      const trials = !off.some((term) => ["workflow", "bash", "read", "list", "skill:workflow-authoring"].includes(term));
+      expect(body.includes("synthesis model selection rule for independent evaluation")).toBe(trials);
+      expect(body.includes("run the comparison in a workflow")).toBe(trials);
+      expect(bodyFor(research, [...off, "skill:design-by-experiment"]).includes(comparison)).toBe(trials);
       expect(body.includes("model: powerful")).toBe(!off.includes("workflow"));
       expect(body.includes("effort: xhigh")).toBe(!off.includes("workflow"));
       if (!hasExplorer) {
@@ -76,6 +79,21 @@ describe("capability branches of bundled skill packages", () => {
     expect(offline).not.toContain("web({search_query:");
     expect(offline).not.toContain("launch the Discover workflow");
     expect(offline).toContain("report the gap");
+    const measured = bodyFor(research);
+    const scoring = measured.indexOf("load `design-by-experiment`");
+    expect(scoring).toBeGreaterThan(measured.indexOf("read the complete synthesis before choosing a test"));
+    expect(scoring).toBeLessThan(measured.indexOf("run the comparison in a workflow"));
+    expect(measured).toContain("one comparison, not a second run");
+    expect(measured).not.toContain(comparison);
+    expect(measured).not.toContain("compare-experiments.workflow.yaml");
+    const withoutScoring = bodyFor(research, ["skill:design-by-experiment"]);
+    expect(withoutScoring).not.toContain("design-by-experiment");
+    expect(withoutScoring).toContain("identical workloads, conditions and criteria");
+    expect(withoutScoring).toContain("run the comparison in a workflow instead of inline");
+    expect(withoutScoring).toContain("comparison pattern if `workflow-authoring` offers it");
+    for (const missing of ["skill:workflow-authoring", "read", "list"]) {
+      expect(routes([missing])).toEqual([explorers, workflow]);
+    }
     // With both routes, the workflow paragraph takes precedence over the per-facet dispatch.
     expect(routes([])).toEqual([explorers, workflow]);
     expect(routes(["bash"])).toEqual([explorers, workflow]);

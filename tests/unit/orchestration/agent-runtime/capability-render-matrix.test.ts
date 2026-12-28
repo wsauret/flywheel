@@ -563,6 +563,7 @@ describe("capability render matrix", () => {
         roster: prompt.includes("# Subagents"),
         localCheck: prompt.includes("a nearby working case"),
         investigation: prompt.includes("a fresh subagent"),
+        sharedAssumption: prompt.includes("options share a questionable assumption"),
       };
     };
 
@@ -572,10 +573,12 @@ describe("capability render matrix", () => {
     expect(allOff.tools).toContain("workflow");
     expect(allOff.localCheck).toBe(true);
     expect(allOff.investigation).toBe(false);
+    expect(allOff.sharedAssumption).toBe(false);
     const explorerOn = await chatWith(everyType.filter((type) => type !== "explorer"));
     expect(explorerOn.tools).toContain("subagent");
     expect(explorerOn.roster).toBe(true);
     expect(explorerOn.investigation).toBe(true);
+    expect(explorerOn.sharedAssumption).toBe(true);
     expect((await chatWith(everyType.filter((type) => type !== "general"))).investigation).toBe(true);
     const advisorOnly = await chatWith(everyType.filter((type) => type !== "advisor"));
     expect(advisorOnly.tools).toContain("subagent");

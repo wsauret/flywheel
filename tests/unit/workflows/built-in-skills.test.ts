@@ -36,6 +36,7 @@ const EXPECTED_IDS = [
   "codebase-orientation",
   "data-integrity-review-principles",
   "design",
+  "design-by-experiment",
   "elegance-review-principles",
   "experiment-charter",
   "experiment-finalize",
@@ -195,12 +196,32 @@ describe("bundled skill packages", () => {
     expect(debugging?.dependencies).not.toContain("design");
   });
 
+  it("compares working alternatives without requiring delegation or starting delivery", () => {
+    const comparison = renderSkillClosure(["design-by-experiment"], revision, "Comparison", () => false);
+    expect(renderedSkillIds(comparison)).toEqual(["design-by-experiment"]);
+    const prompt = comparison.join("\n");
+    expect(prompt).not.toContain("Discover");
+    expect(prompt).toContain("case IDs, units and acceptable equivalents");
+    expect(prompt).toContain("Fix the denominator for each rate");
+    expect(prompt).toContain("one independent scorer or precise scoring rule for every option");
+    expect(prompt).toContain("Replay the current approach first");
+    expect(prompt).toContain("Diagnose baseline failures");
+    expect(prompt).toContain("Build the smallest working version of every plausible alternative");
+    expect(prompt).toContain("Run related variants in one harness");
+    expect(prompt).toContain("results for each variant");
+    expect(prompt).toContain("the baseline and each alternative on the same cases");
+    expect(prompt).toContain("rerun every affected option");
+    expect(prompt).toContain("An untested option has not lost");
+    expect(prompt).toContain("A comparison alone does not authorize delivery");
+    expect(bodyFor(bundled.get("design-by-experiment"))).toContain("finish synthesis before local trials");
+  });
+
   it("prefers empirical design evidence over educated guesses", () => {
     const design = bundled.get("design");
     const research = bundled.get("research");
 
     // The spike precedes every design: code claims cite code, every other load-bearing claim rests on a spike.
-    for (const phrase of ["Prefer observed behavior over educated guesses", "analyze representative data", "disposable proof-of-concept tests", "remaining inference", "rests on what a spike observed", "Prototype competing shapes only when inspection cannot tell the viable shapes apart", "Your confidence after a code survey is never proof", "changes the approach before you show any design", "returns that finding with its evidence, and only evidence-supported alternatives, instead of a design", "labeled untested theory", "A decisive no-change conclusion completes the request without approval or delivery"]) {
+    for (const phrase of ["Prefer observed behavior over educated guesses", "analyze representative data", "disposable proof-of-concept tests", "remaining inference", "rests on what a spike observed", "Your confidence after a code survey is never proof", "changes the approach before you show any design", "returns that finding with its evidence, and only evidence-supported alternatives, instead of a design", "labeled untested theory", "A decisive no-change conclusion completes the request without approval or delivery"]) {
       expect(design?.body).toContain(phrase);
     }
     for (const shell of [true, false]) {
@@ -209,6 +230,10 @@ describe("bundled skill packages", () => {
       expect(prompt).not.toContain("say what each test checks while it runs");
       expect(prompt.includes("command summary")).toBe(shell);
     }
+    const withComparison = renderSkillClosure(["design"], revision, "Design", () => true);
+    expect(renderedSkillIds(withComparison)).toEqual(["design"]);
+    expect(withComparison.join("\n")).toContain("load `design-by-experiment` before selecting a design");
+    expect(bodyFor(design, ["skill:design-by-experiment"])).not.toContain("design-by-experiment");
     expect(research?.body).toContain("Prefer empirical evidence over static reasoning");
     expect(research?.body).toContain("run actual code paths");
     expect(research?.body).toContain("focused experiments in scratch");

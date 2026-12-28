@@ -48,7 +48,7 @@ When two or more fixes fail the same check, the agent identifies any assumption 
 
 ## PI-AGENT-191: Chat seeks evidence that distinguishes alternatives
 
-When work stops yielding new information or a consequential choice remains disputed, chat looks for a case that distinguishes the alternatives and a nearby behavior to preserve. When independent investigation is worth its cost, a fresh agent gets the requirements and observations without the main agent's preferred explanation. Otherwise chat investigates directly. The original chat checks the evidence against the person's goal and decides how to proceed.
+When progress stalls, plausible options share a questionable assumption, or a consequential choice remains disputed, chat seeks a case that distinguishes the alternatives and a nearby behavior to preserve. When independent evidence is worth its cost, a fresh agent gets the requirements and observations without the main agent's preferred explanation. Otherwise chat investigates directly. The original chat checks the evidence against the person's goal and decides how to proceed.
 
 ## PI-AGENT-192: Review challenges repeated corrections even when checks pass
 
@@ -76,7 +76,11 @@ After Discover, Flywheel checks the synthesis before choosing or running experim
 
 ## PI-AGENT-095: Designs are spiked before the user sees them
 
-Before Flywheel shows a design, it tests its diagnosis and design as hypotheses with throwaway probes of feasibility and mechanism against real code and systems. When inspection cannot tell viable approaches apart, it prototypes and compares them, with each probe's summary stating what it tests. The design backs each claim about code with a line that the agent read itself and every other claim with a spike observation, and labels an unsupported claim as untested theory. A disproving spike changes the approach before the user sees it. A spike showing the request is infeasible returns that finding with evidence.
+Before Flywheel shows a design, it tests its diagnosis and design as hypotheses with throwaway probes of feasibility and mechanism against real code and systems. Each probe's summary states what it tests. The design backs each claim about code with a line that the agent read itself and every other claim with a spike observation, and labels an unsupported claim as untested theory. A disproving spike changes the approach before the user sees it. A spike showing the request is infeasible returns that finding with evidence.
+
+## PI-AGENT-196: Flywheel measures competing designs before choosing
+
+When measurements can change a choice, Flywheel tests the baseline and prototypes every plausible alternative unless concrete evidence rules it out. All options share representative cases, units and an independent scoring rule. Small comparisons stay local. Substantial comparisons get independent evaluation, with or without outside research. Project evidence and approval rules apply. Flywheel reports gains, regressions and gaps, recommends the best result meeting the person's constraints and priorities, and leaves unresolved tradeoffs to them. Routine work needs no comparison. One fact needs one probe.
 
 ## PI-AGENT-188: A design states what its builder cannot find out
 

@@ -96,8 +96,17 @@ const session = (has: CapabilityCheck): string => `# This session
 - Your replies render as GitHub-flavored Markdown.
 - ${longSessionRule(`Flywheel resets the context, and you continue from your session notes${has("recall") ? " and the recorded history" : ""}`)}`;
 
+function comparisonCue(has: CapabilityCheck): readonly SectionRun[] {
+  if (!has("skill:design-by-experiment")) return [];
+  const pattern = has("workflow") && has("skill:workflow-authoring") && has("bash") && has("read") && has("list")
+    ? " For substantial trials that need independent evaluation, use the comparison pattern if `workflow-authoring` offers it and the procedure permits it."
+    : "";
+  return inSection("method", has, "- **Choosing between approaches.** When a real test can decide which design, algorithm or rule works best, first load `design-by-experiment`. Do this before writing or running any trial, even for advice only. Follow the user's and project's instructions, including a procedure named by path." + pattern);
+}
+
 const acting = (has: CapabilityCheck): readonly SectionRun[] => joinRuns([
   inSection("basics", has, "# Acting"),
+  comparisonCue(has),
   inSection("autonomy", has, `- ${ACT_WHEN_READY}`, `- ${KEEP_GOING}`),
   inSection("permissions", has, `- ${PERMISSION_THRESHOLD}${publishes(has) ? PUBLICATION_AUTHORITY : ""}`, `- ${PERMISSION_SCOPE}`),
   inSection("method", has, "- Use a tool only when the task needs it."),
@@ -407,7 +416,7 @@ function commitments(has: CapabilityCheck, host: ChatHost): readonly SectionRun[
     : "review it yourself against the intent and those deviations, noting drift beside defects";
   const ask = has("ask_user") ? (host.statesAskRule ? ` ${ASK_USER_DISCUSSION_RULE}` : "") : ` ${NUMBERED_OPTIONS}`;
   const investigation = has("subagent") && (has("type:general") || has("type:explorer"))
-    ? " When progress stalls or a consequential choice remains disputed, use a fresh subagent if independent evidence could change your next move. Ask for the distinguishing case, not a second opinion. Supply missing constraints and observations without copying the conversation or suggesting your preferred explanation. Check the result against the goal and decide yourself. If no suitable agent can help, run the check yourself."
+    ? " When progress stalls, options share a questionable assumption, or a consequential choice remains disputed, use a fresh subagent if independent evidence could change your next move. Ask for the distinguishing case, not a second opinion. Supply missing constraints and observations without copying the conversation or suggesting your preferred explanation. Check the result against the goal and decide yourself. If no suitable agent can help, run the check yourself."
     : "";
   const design = has("skill:design");
   const designStates = design ? ", as the `design` skill states" : "";

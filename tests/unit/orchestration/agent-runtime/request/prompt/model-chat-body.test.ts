@@ -384,6 +384,26 @@ describe("chat body", () => {
     expect(designed).toContain("start design: load the `design` skill.");
     expect(designed).toContain("A request to design, plan, brainstorm, or assess feasibility");
     expect(designed).toContain("If the user objects to this proactive routing, save that preference to memory.");
+    expect(designed).not.toContain("design-by-experiment");
+    const comparison = build("claude-sonnet-5.5", { tools: [spec("skill")], skills: ["design-by-experiment"] });
+    const compare = comparison.indexOf("first load `design-by-experiment`");
+    expect(compare).toBeGreaterThan(comparison.indexOf("# Acting"));
+    expect(compare).toBeLessThan(comparison.indexOf("# Finishing the work"));
+    const trialTools = ["skill", "workflow", "bash", "read", "list"];
+    const trialSkills = ["design-by-experiment", "workflow-authoring"];
+    const trialPrompt = (off?: string) => build("claude-sonnet-5.5", {
+      tools: trialTools.filter((tool) => tool !== off).map((tool) => spec(tool)),
+      skills: trialSkills.filter((skill) => skill !== off),
+    });
+    const independent = trialPrompt();
+    expect(independent).toContain("including a procedure named by path");
+    expect(independent).toContain("comparison pattern if `workflow-authoring` offers it and the procedure permits it");
+    expect(trialPrompt("design-by-experiment")).not.toContain("Choosing between approaches");
+    for (const missing of ["workflow", "workflow-authoring", "bash", "read", "list"]) {
+      const local = trialPrompt(missing);
+      expect(local).toContain("first load `design-by-experiment`");
+      expect(local).not.toContain("comparison pattern");
+    }
   });
 
   it("adds each model's guidance blocks to the base in its order, a later family version inheriting the newest earlier entry", () => {
