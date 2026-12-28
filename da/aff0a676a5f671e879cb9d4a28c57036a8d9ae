@@ -1,0 +1,20 @@
+src/orchestration/modules/cloud-agents/agents/life/agent-state.ts
+  h_4b47e9e4a8b456 17,139,176-181,183-188
+src/orchestration/modules/cloud-agents/agents/life/machine-holds.ts
+  h_4b47e9e4a8b456 64-79
+tests/integration/orchestration/modules/cloud-agents/agents/_cloud-project.ts
+  h_4b47e9e4a8b456 6,70,92-93,158,161
+tests/integration/orchestration/modules/cloud-agents/agents/project-agents.test.ts
+  h_4b47e9e4a8b456 6,218-270
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "daaff0a676a5f671e879cb9d4a28c57036a8d9ae",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
