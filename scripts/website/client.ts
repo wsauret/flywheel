@@ -24,21 +24,9 @@ export async function startClient(shell: TmuxApp): Promise<void> {
   await shows(shell, READY_PROMPT)
 }
 
-/** A real account can start with a notification, such as one about its subscriptions, which would cover the start of a
- *  clip. It arrives some seconds after the prompt. A dismissal holds in every client of the project. */
-export async function dismissNotifications(client: TmuxApp): Promise<void> {
-  await Bun.sleep(5_000)
-  await client.sendText("/notifications")
-  const listed = (pane: string) => pane.includes("No notifications") || pane.includes("d dismiss")
-  await client.pollPane("the notifications", listed, 15_000)
-  for (let tries = 0; tries < 10 && !client.capture().includes("No notifications"); tries++) await press(client, "d")
-  await client.pollPane("the last notification to go", (pane) => pane.includes("No notifications"), 5_000)
-  await press(client, "Escape")
-}
-
 /** The prompt takes text before the settings of a new account are loaded, and until then the client refuses the command. */
 export async function closeFirstRunTips(client: TmuxApp): Promise<void> {
-  for (let tries = 0; tries < 5 && client.capture().includes("Tip:"); tries++) {
+  for (let tries = 0; tries < 20 && client.capture().includes("Tip:"); tries++) {
     await client.sendText("/font dismiss")
     await Bun.sleep(1_500)
   }

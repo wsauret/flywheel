@@ -7,7 +7,7 @@ import sharp from "sharp"
 import { openTuiUatWeb, startTuiUat, stopTuiUat, type TuiUatOptions, type TuiUatSandbox } from "../uat/harness.js"
 import type { TmuxApp } from "../uat/tmux-driver.js"
 import { browser } from "./browser.js"
-import { closeFirstRunTips, dismissNotifications, press, startClient, type } from "./client.js"
+import { closeFirstRunTips, press, startClient, type } from "./client.js"
 import { refusePrivate, type Publish } from "./publish.js"
 import { fastForward, plainText, toRecording, type Beat, type Frame } from "./recording.js"
 import { writeProject } from "./staged-account.js"
@@ -18,8 +18,9 @@ const REQUEST = "Review this branch before I merge it, as a workflow. One review
 const WIDE = { columns: 110, rows: 30 }
 const NARROW = { columns: 58, rows: 34 }
 /** The agents run on the Mac of the person who records. The harness keeps their shells away from its desktop, and this
- *  setting takes away the tool that controls apps. */
-const CONFIG = `disabled_modules = ["computer-use"]
+ *  setting takes away the tool that controls apps. It also turns off notifications, because a real account can raise one
+ *  about its subscriptions at any time, which would cover a part of a clip. */
+const CONFIG = `disabled_modules = ["computer-use", "project-notifications"]
 
 [notifications]
 desktop = false
@@ -32,6 +33,8 @@ const FILM_INTERVAL_MS = 125
  *  card, where a phone cuts it off. */
 const CARD_IN_CHAT = /⚙ [^\n]*↗ Open[^\n]*\n[^\n]*╭[^\n]*\n[^\n]*▰/
 const CARD_OPEN = /esc back/
+/** The first line of the card in the chat, which has its name and the button that opens it. */
+const CARD_HEAD = /⚙ [^\n]*↗ Open/
 const PHASE_DONE = /│ +>? *✓ /
 const SECOND_PHASE_DONE = /│ +>? *✓ [^\n]*\n[^\n]*│ +✓ /
 const ALL_AT_WORK_IN_CHAT = /· (\d+) running[^\n]*\n(?:[^\n]*✓ [^\n]*\n)?[^\n]*● [^\n]*\b0\/\1\b/
@@ -151,6 +154,8 @@ async function openBrowsers({ root }: TuiUatSandbox): Promise<void> {
 
 async function photographBrowsers(take: string): Promise<void> {
   await Promise.all(BROWSERS.map(async ({ size }) => {
+    await browser(size, ["eval", `document.querySelector(".workflow-card")?.closest(".block")?.scrollIntoView({ block: "nearest" })`])
+    await Bun.sleep(500)
     await browser(size, ["screenshot", join(take, `web-${size}.png`)])
     refusePrivate(`the ${size} picture`, [await browser(size, ["get", "text", "body"])])
   }))
@@ -165,10 +170,23 @@ async function returnToWorkingChat(client: TmuxApp): Promise<void> {
   await client.pollPane("the chat", (pane) => !pane.includes("ctrl+e rename"), 15_000)
 }
 
+/** Scrolls up to the card of the run, because the main agent can write on below it while the others work. */
+async function scrollToCard(client: TmuxApp): Promise<void> {
+  for (let turns = 0; turns < 200 && !CARD_HEAD.test(client.capture()); turns++) {
+    client.mouse("wheel-up", 20, 10)
+    await Bun.sleep(120)
+  }
+  await client.pollPane("the card of the run", (pane) => CARD_HEAD.test(pane), 1_000)
+}
+
+/** Clicks until the card is open: new lines in the chat can move the button away between the look and the click. */
 async function openCard(client: TmuxApp): Promise<void> {
-  await client.pollPane("the card of the run", (pane) => /⚙ [^\n]*↗ Open/.test(pane), RUN_LIMIT_MS)
-  client.clickText("↗ Open", true)
-  await client.pollPane("the opened card", (pane) => CARD_OPEN.test(pane), 15_000)
+  for (let tries = 0; tries < 10 && !CARD_OPEN.test(client.capture()); tries++) {
+    await scrollToCard(client)
+    client.clickText("↗ Open", true)
+    for (let waits = 0; waits < 20 && !CARD_OPEN.test(client.capture()); waits++) await Bun.sleep(100)
+  }
+  await client.pollPane("the opened card", (pane) => CARD_OPEN.test(pane), 1_000)
 }
 
 /** Films one run in four terminals and photographs two browsers, into the folder `take`. It refuses a folder that holds
@@ -196,23 +214,29 @@ export async function recordTake(take: string, stage: Omit<TuiUatOptions, "confi
 
     await startClient(narrow)
     await closeFirstRunTips(narrow)
-    await dismissNotifications(narrow)
 
     films.push(new Film(wide, join(take, `wide${FILM_SUFFIX}`)))
     await Bun.sleep(900)
     await startClient(wide)
     await type(wide, request)
     await press(wide, "Enter")
-    await Bun.sleep(4_000)
-    await returnToWorkingChat(narrow)
-    for (const client of [back, backNarrow]) {
-      await startClient(client)
-      await returnToWorkingChat(client)
+    const openOthers = async () => {
+      await Bun.sleep(4_000)
+      await returnToWorkingChat(narrow)
+      for (const client of [back, backNarrow]) {
+        await startClient(client)
+        await returnToWorkingChat(client)
+      }
+      films.push(new Film(narrow, join(take, `narrow${FILM_SUFFIX}`)), new Film(back, join(take, `return${FILM_SUFFIX}`)), new Film(backNarrow, join(take, `return-narrow${FILM_SUFFIX}`)))
+      await openBrowsers(app.sandbox)
     }
-    films.push(new Film(narrow, join(take, `narrow${FILM_SUFFIX}`)), new Film(back, join(take, `return${FILM_SUFFIX}`)), new Film(backNarrow, join(take, `return-narrow${FILM_SUFFIX}`)))
-    await openBrowsers(app.sandbox)
+    // The card opens as soon as it shows, before anything that the main agent writes can push it out of view.
+    const openFirstCard = async () => {
+      await wide.pollPane("the card of the run", (pane) => CARD_HEAD.test(pane), RUN_LIMIT_MS)
+      await openCard(wide)
+    }
+    await Promise.all([openOthers(), openFirstCard()])
 
-    await openCard(wide)
     await wide.pollPane("the reviewers at work", (pane) => running(pane) >= 3, RUN_LIMIT_MS)
     await Bun.sleep(20_000)
     await openCard(narrow)
@@ -226,6 +250,7 @@ export async function recordTake(take: string, stage: Omit<TuiUatOptions, "confi
     for (const client of [back, backNarrow]) {
       await startClient(client)
       await returnToWorkingChat(client)
+      await scrollToCard(client)
     }
     // The films stop before the last answer of the chat, which nobody has read yet.
     await wide.pollPane("the end of the run", (pane) => RUN_DONE.test(pane), RUN_LIMIT_MS)

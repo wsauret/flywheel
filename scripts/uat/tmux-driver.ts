@@ -56,7 +56,7 @@ export class PanePollError extends Error {
   }
 }
 
-export type SgrMouseAction = "hover" | "press" | "release"
+export type SgrMouseAction = "hover" | "press" | "release" | "wheel-up"
 
 export interface TmuxApp {
   /** Whether the session still holds the app pane, independent of its reaper. */
@@ -145,6 +145,7 @@ export function encodeSgrMouse(action: SgrMouseAction, column: number, row: numb
     throw new Error("mouse coordinates must be positive integers")
   }
   if (action === "hover") return `\u001b[<35;${column};${row}M`
+  if (action === "wheel-up") return `\u001b[<64;${column};${row}M`
   return `\u001b[<0;${column};${row}${action === "press" ? "M" : "m"}`
 }
 

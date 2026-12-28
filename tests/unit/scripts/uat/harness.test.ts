@@ -207,6 +207,7 @@ describe("TUI UAT driver", () => {
 
   it("encodes hover and rejects zero-based mouse coordinates", () => {
     expect(encodeSgrMouse("hover", 12, 7)).toBe("\u001b[<35;12;7M")
+    expect(encodeSgrMouse("wheel-up", 12, 7)).toBe("\u001b[<64;12;7M")
     expect(() => encodeSgrMouse("press", 0, 1)).toThrow("positive")
   })
 
