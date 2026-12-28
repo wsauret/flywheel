@@ -32,8 +32,8 @@ const FILM_INTERVAL_MS = 125
  *  card, where a phone cuts it off. */
 const CARD_IN_CHAT = /⚙ [^\n]*↗ Open[^\n]*\n[^\n]*╭[^\n]*\n[^\n]*▰/
 const CARD_OPEN = /esc back/
-const PHASE_DONE = /│ +▸? *✓ /
-const SECOND_PHASE_DONE = /│ +▸? *✓ [^\n]*\n[^\n]*│ +✓ /
+const PHASE_DONE = /│ +>? *✓ /
+const SECOND_PHASE_DONE = /│ +>? *✓ [^\n]*\n[^\n]*│ +✓ /
 const ALL_AT_WORK_IN_CHAT = /· (\d+) running[^\n]*\n(?:[^\n]*✓ [^\n]*\n)?[^\n]*● [^\n]*\b0\/\1\b/
 const ALL_AT_WORK = /● [^\n]*\b0\/(\d+)\b[\s\S]*· \1 running/
 const FIRST_CHECK_DONE = /✓ [^\n]*\n[^\n]*● [^\n]*\b[1-9]\d*\/\d+/

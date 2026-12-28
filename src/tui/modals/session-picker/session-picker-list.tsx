@@ -51,9 +51,22 @@ function listChromeRows(width: number, renaming: boolean, capped: boolean): numb
   return 3 + (renaming ? width - 4 < TAB_TITLE_LABEL.length ? 4 : 3 : 0) + (capped ? 1 : 0) + footerLines(width)
 }
 
-/** Give the list twelve lines for groups and sessions before sharing space with a preview. */
-export function sessionListMinHeight(width: number, renaming: boolean, capped: boolean): number {
-  return listChromeRows(width, renaming, capped) + 12
+/** The lines that groups and sessions get before a preview shares the space. */
+const LIST_LINES_BEFORE_PREVIEW = 12
+
+/** The lines that `rows` need of those that the list gets before a preview. */
+export function sessionListLines(rows: readonly PickerRow[], width: number): number {
+  let lines = 0
+  for (const row of rows) {
+    lines += pickerRowLines(row, width)
+    if (lines >= LIST_LINES_BEFORE_PREVIEW) return LIST_LINES_BEFORE_PREVIEW
+  }
+  return lines
+}
+
+/** The height of a list pane that shows `lines` lines of groups and sessions. */
+export function sessionListMinHeight(width: number, renaming: boolean, capped: boolean, lines: number): number {
+  return listChromeRows(width, renaming, capped) + lines
 }
 
 export function SessionPickerList(props: SessionPickerListProps): JSX.Element {

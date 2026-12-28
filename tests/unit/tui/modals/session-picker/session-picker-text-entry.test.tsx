@@ -2,7 +2,7 @@
 
 import { testRender } from "../../../../helpers/tui-render.js"
 import { describe, expect, it } from "bun:test"
-import { createRoot } from "solid-js"
+import { createRoot, createSignal } from "solid-js"
 import type { TextEditorPresentation } from "../../../../../src/tui/terminal/keymap/text-entry.js"
 import type { SessionModalAction } from "../../../../../src/tui/hooks/overlays/modals/session/use-session-modal-types.js"
 import type { SessionPickerResult } from "../../../../../src/tui/modals/session-picker/picker-types.js"
@@ -141,7 +141,7 @@ describe("session picker text entry", () => {
       import("../../../../../src/tui/context/theme.js"),
       import("../../../../../src/tui/context/tick-pool-context.js"),
     ])
-    const field = activeChatField(20)
+    const field = { ...activeChatField(20), filterQuery: "" }
     const lanes = fakeLanes()
     const rendered = await testRender(() => <ThemeProvider mode="dark"><TickPoolProvider>
       <SessionModal
@@ -178,4 +178,43 @@ describe("session picker text entry", () => {
     }
   })
 
+  it.each([[110, 30], [44, 30], [44, 24]])("gives a preview the lines that a short list leaves free in a %ix%i terminal, and a search moves nothing", async (width, height) => {
+    const [{ SessionModal }, { ThemeProvider }, { TickPoolProvider }] = await Promise.all([
+      import("../../../../../src/tui/modals/session-picker/session-modal.js"),
+      import("../../../../../src/tui/context/theme.js"),
+      import("../../../../../src/tui/context/tick-pool-context.js"),
+    ])
+    const listed = { ...activeChatField(3), filterQuery: "" }
+    const [field, setField] = createSignal(listed)
+    const lanes = fakeLanes()
+    const rendered = await testRender(() => <ThemeProvider mode="dark"><TickPoolProvider>
+      <SessionModal
+        {...field()}
+        cursor={0}
+        navigationRevision={0}
+        appService={{ query: () => new Promise<never>(() => {}), onLane: lanes.onLane }}
+        onClose={() => {}}
+        onRowClick={() => {}}
+        onOpenFromPreview={() => {}}
+        inputPlaceholder="Search"
+        renaming={false}
+        renamePresentation={() => presentation}
+        statusView={() => undefined}
+        chatMark={() => undefined}
+        now={0}
+      />
+    </TickPoolProvider></ThemeProvider>, { width, height })
+    try {
+      const previewLine = async () => {
+        await rendered.flush()
+        return rendered.captureCharFrame().split("\n").findIndex((line) => line.includes("Loading Preview"))
+      }
+      const before = await previewLine()
+      expect(before).toBeGreaterThan(0)
+      setField({ ...listed, filterQuery: "1", result: { ...listed.result, rows: listed.result.rows.slice(0, 1) } })
+      expect(await previewLine()).toBe(before)
+    } finally {
+      rendered.renderer.destroy()
+    }
+  })
 })

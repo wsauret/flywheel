@@ -5,7 +5,7 @@ import { computeResponsivePaneLayout } from "@tui/components/modal/modal-layout"
 import { useModalDimensions } from "@tui/components/modal/use-modal-dimensions"
 import { ModalFrame, MODAL_FRAME_HORIZONTAL_INSET } from "@tui/components/modal/modal-frame"
 import { MODAL_FRAME_WIDTHS } from "@tui/components/modal/modal-copy"
-import { SessionPickerList, sessionListMinHeight } from "./session-picker-list.js"
+import { SessionPickerList, sessionListLines, sessionListMinHeight } from "./session-picker-list.js"
 import { SessionPreviewPane } from "./session-preview-pane.js"
 import { useSessionPreview, type SessionPreviewAppService, type SessionPreviewReader } from "./use-session-preview.js"
 import type { SessionModalAction } from "../../hooks/overlays/modals/session/use-session-modal-types.js"
@@ -50,9 +50,12 @@ const SESSION_MODAL_MAX_HEIGHT = 64
 export function SessionModal(props: SessionModalProps) {
   const { theme } = useTheme()
   const { modalWidth, listMaxHeight, termWidth } = useModalDimensions(MODAL_FRAME_WIDTHS.session, { reservedRows: SESSION_MODAL_RESERVED_ROWS, maxHeight: SESSION_MODAL_MAX_HEIGHT })
+  const contentWidth = createMemo(() => Math.max(0, modalWidth() - MODAL_FRAME_HORIZONTAL_INSET))
+  // A search keeps the lines of the whole list, so the panes hold still while the person types.
+  const listLines = createMemo<number>((whole) =>
+    props.filterQuery.trim() ? whole : Math.max(whole, sessionListLines(props.result.rows, contentWidth())), 0)
   const layout = createMemo(() => {
-    const contentWidth = Math.max(0, modalWidth() - MODAL_FRAME_HORIZONTAL_INSET)
-    const panes = computeResponsivePaneLayout(termWidth(), contentWidth, listMaxHeight(), sessionListMinHeight(contentWidth, props.renaming, props.result.capped), 2)
+    const panes = computeResponsivePaneLayout(termWidth(), contentWidth(), listMaxHeight(), sessionListMinHeight(contentWidth(), props.renaming, props.result.capped, listLines()), 2)
     // Keep at least five lines of transcript below a reading, or give the list the whole pane.
     return panes.mode === "stacked" && (panes.previewHeight < 6 || !props.result.rows.length)
       ? { ...panes, listHeight: listMaxHeight(), previewHeight: 0 }

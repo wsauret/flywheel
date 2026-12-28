@@ -89,7 +89,7 @@ describe("SessionPreviewPane", () => {
           },
         })
       },
-    }), { width: 44, height: 30 })
+    }), { width: 44, height: 20 })
     try {
       await rendered.renderOnce()
       for (let i = 0; i < 6; i++) await Bun.sleep(30)
@@ -150,7 +150,7 @@ describe("SessionPreviewPane", () => {
         else expect(preview.scrollTop).toBeGreaterThan(readingOffset)
         expect(rendered.captureCharFrame()).toContain("reading line 9")
       }
-      rendered.resize(44, 30)
+      rendered.resize(44, 20)
       await paint()
       expect(rendered.captureCharFrame()).not.toContain("reading line")
       rendered.resize(119, 40)
