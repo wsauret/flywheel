@@ -169,13 +169,20 @@ export function createSqliteEventReadSurface(db: Database, counter?: StoreReadCo
     const typePredicates = types !== undefined && query.aggregateIds === undefined && (hint === " indexed by event_type_idx" || hint === " indexed by event_aggregate_type_position_idx")
       ? types.map((_, i) => `type = $t${i}`)
       : [types === undefined ? undefined : `type in (${types.map((_, i) => `$t${i}`).join(", ")})`]
+    // A typed page across aggregates must sort across index ranges. Sort
+    // only positions in the covering index, then fetch the page by rowid.
+    // A session filter needs the event row even to select positions.
+    const pageByPosition = aggregateIds !== undefined && hint === " indexed by event_aggregate_type_position_idx"
+      && query.sessionId === undefined && query.limit !== undefined && query.limit > 0
     const selects = typePredicates.map((typePredicate) => {
       const predicates = typePredicate === undefined ? where : [...where, typePredicate]
-      return `select ${columns} from event${hint}${predicates.length === 0 ? "" : ` where ${predicates.join(" and ")}`}`
+      return `select ${pageByPosition ? "position" : columns} from event${hint}${predicates.length === 0 ? "" : ` where ${predicates.join(" and ")}`}`
     })
+    const ordered = `${selects.join(" union all ")} order by ${order} ${direction}${limit}`
+    const sql = pageByPosition ? `select ${columns} from event not indexed where position in (${ordered}) order by position ${direction}` : ordered
     // db.query, not db.prepare: cached statements are finalized at close, which
     // the store's WAL-sidecar cleanup depends on.
-    return db.query<Row, [SqlParameters]>(`${selects.join(" union all ")} order by ${order} ${direction}${limit}`).all(parameters)
+    return db.query<Row, [SqlParameters]>(sql).all(parameters)
   }
 
   const selectMaxPosition = db.query<{ position: number }, []>(

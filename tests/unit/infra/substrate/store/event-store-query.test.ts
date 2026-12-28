@@ -40,6 +40,8 @@ const cases: Array<{ query: FactQuery; positions: number[] }> = [
   { query: { aggregateId: "conversation:alpha", fromSeq: 1 }, positions: [4] },
   { query: { aggregateIds: ["conversation:beta", "conversation:alpha"], types: ["wanted"] }, positions: [1, 4, 5] },
   { query: { aggregateIds: ["conversation:beta", "conversation:other"], types: ["wanted", "other"], afterPosition: 2, limit: 1 }, positions: [3] },
+  { query: { aggregateIds: ["conversation:alpha", "conversation:beta"], types: ["wanted", "other"], beforePosition: 5, order: "desc", limit: 2 }, positions: [4, 3] },
+  { query: { aggregateIds: ["conversation:alpha", "conversation:beta"], types: ["wanted"], afterPosition: 4, beforePosition: 5, limit: 2 }, positions: [] },
   { query: { aggregateIds: [], types: ["wanted"] }, positions: [] },
   { query: { aggregateIds: ["conversation:alpha", "conversation:beta", "conversation:alpha"], types: ["wanted"], order: "desc", limitPerAggregate: 1 }, positions: [5, 4] },
   { query: { aggregateIds: ["conversation:beta", "conversation:alpha"], types: ["wanted", "other"], afterPosition: 1, limitPerAggregate: 1 }, positions: [3, 4] },
@@ -106,6 +108,20 @@ test("bounded queries use the existing rowid, aggregate, type, and session index
     for (const step of probe.plan) expect(plan).toContain(step)
     expect(plan).not.toContain("TEMP B-TREE")
   }
+})
+
+test("a typed multi-aggregate page selects positions from the covering index and fetches rows by primary key", () => {
+  const members = { aggregateIds: ["conversation:alpha", "conversation:beta"], types: ["wanted", "other"], beforePosition: 6, limit: 2 }
+  using query = spyOn(db, "query")
+  const first = reader.read({ ...members, afterPosition: 0 })
+  expect(first.map((fact) => fact.position)).toEqual([1, 3])
+  expect(reader.read({ ...members, afterPosition: 3 }).map((fact) => fact.position)).toEqual([4, 5])
+  const sql = query.mock.calls.at(-1)?.[0]
+  if (typeof sql !== "string") throw new TypeError("Expected a cached SQLite query")
+  const parameters = { $a0: "conversation:alpha", $a1: "conversation:beta", $t0: "wanted", $t1: "other", $position: 3, $beforePosition: 6 }
+  const plan = db.query<{ detail: string }, [SqlParameters]>(`explain query plan ${sql}`).all(parameters).map((row) => row.detail)
+  expect(plan).toContain("SEARCH event USING COVERING INDEX event_aggregate_type_position_idx (aggregate_id=? AND type=? AND position>? AND position<?)")
+  expect(plan).toContain("SEARCH event USING INTEGER PRIMARY KEY (rowid=?)")
 })
 
 test("a per-aggregate bound seeks each aggregate's newest rows and never scans its history", () => {
