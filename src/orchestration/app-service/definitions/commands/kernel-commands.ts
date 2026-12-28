@@ -20,39 +20,39 @@ const chat = (rank: number) => ({ group: "chat", rank }) as const
  *  a selectable capability. Menu ranks interleave with the ranks modules give
  *  their own commands. */
 const KERNEL_COMMANDS: readonly KernelCommand[] = [
-  { id: "effort", title: KERNEL_COMMAND_NAMES.effort, description: "Choose the model and effort of the session or agent in view", aliases: [], menu: top(20), opens: "models", target: { kind: "transcript-in-view" } },
+  { id: "effort", title: KERNEL_COMMAND_NAMES.effort, description: "Change the model and effort of this session or agent", aliases: [], menu: top(20), opens: "models", target: { kind: "transcript-in-view" } },
   fastCommand,
-  { id: "model", title: KERNEL_COMMAND_NAMES.model, description: "Choose each role's model and effort", aliases: [], menu: top(30), opens: "models" },
-  { id: "available", title: KERNEL_COMMAND_NAMES.available, description: "Choose which models Flywheel can use from a provider account", aliases: [], opens: "provider-models" },
-  { id: "auth", title: KERNEL_COMMAND_NAMES.auth, description: "Sign in to a model provider, add an API key, or review paid use", aliases: SETTINGS_COMMAND_ALIASES.auth, menu: top(40), opens: "settings", target: { kind: "place", place: "authentication" } },
+  { id: "model", title: KERNEL_COMMAND_NAMES.model, description: "Choose the model and effort of each role", aliases: [], menu: top(30), opens: "models" },
+  { id: "available", title: KERNEL_COMMAND_NAMES.available, description: "Choose which models Flywheel can use", aliases: [], opens: "provider-models" },
+  { id: "auth", title: KERNEL_COMMAND_NAMES.auth, description: "Sign in, add an API key, or allow paid use", aliases: SETTINGS_COMMAND_ALIASES.auth, menu: top(40), opens: "settings", target: { kind: "place", place: "authentication" } },
   { id: "settings", title: KERNEL_COMMAND_NAMES.settings, description: "Change how Flywheel looks and works", aliases: ["config"], menu: top(50), opens: "settings" },
   {
     id: "bg",
     title: KERNEL_COMMAND_NAMES.bg,
-    description: "Show the work this session runs in the background",
+    description: "Show what this session runs in the background",
     aliases: ["tasks"],
     menu: top(70),
     providers: (modules) => modules.backgroundWorkProducerIds,
     opens: "background",
   },
-  { id: "status", title: KERNEL_COMMAND_NAMES.status, description: "Version, model, account, and connection health", aliases: [], menu: top(100), opens: "status" },
-  { id: "profile", title: KERNEL_COMMAND_NAMES.profile, description: "Pick or name a profile for this session, new sessions or both", aliases: [], menu: top(110), opens: "auth-profiles" },
+  { id: "status", title: KERNEL_COMMAND_NAMES.status, description: "See the version, model, spend, and project details", aliases: [], menu: top(100), opens: "status" },
+  { id: "profile", title: KERNEL_COMMAND_NAMES.profile, description: "Choose the profile for this session or new ones", aliases: [], menu: top(110), opens: "auth-profiles" },
   {
     id: "doctor",
     title: KERNEL_COMMAND_NAMES.doctor,
-    description: "Check what Flywheel needs from this machine and report what to repair",
+    description: "Check this machine and say what to repair",
     aliases: [],
     menu: top(120),
     opens: "doctor",
   },
-  { id: "header", title: KERNEL_COMMAND_NAMES.header, description: "Choose what the header shows, and in what order", aliases: SETTINGS_COMMAND_ALIASES.header, opens: "header" },
-  { id: "shortcuts", title: KERNEL_COMMAND_NAMES.shortcuts, description: "Show the keyboard shortcut reference", aliases: ["hotkeys", "keybindings"], menu: top(140), opens: "keyboard-shortcuts" },
+  { id: "header", title: KERNEL_COMMAND_NAMES.header, description: "Choose what the header shows", aliases: SETTINGS_COMMAND_ALIASES.header, opens: "header" },
+  { id: "shortcuts", title: KERNEL_COMMAND_NAMES.shortcuts, description: "List keyboard shortcuts", aliases: ["hotkeys", "keybindings"], menu: top(140), opens: "keyboard-shortcuts" },
   { id: "new", title: KERNEL_COMMAND_NAMES.new, description: "Start a new session", aliases: [], menu: chat(10), opens: "new-chat" },
-  { id: "sessions", title: KERNEL_COMMAND_NAMES.sessions, description: "Manage sessions", aliases: [], menu: chat(20), opens: "sessions" },
+  { id: "sessions", title: KERNEL_COMMAND_NAMES.sessions, description: "Find, open, rename, or delete sessions", aliases: [], menu: chat(20), opens: "sessions" },
   {
     id: "compact",
     title: KERNEL_COMMAND_NAMES.compact,
-    description: "Compact the context of this session",
+    description: "Shorten what this session sends to the model",
     aliases: [],
     menu: chat(40),
     reading: "context-window",
@@ -61,14 +61,14 @@ const KERNEL_COMMANDS: readonly KernelCommand[] = [
       return await host.session.compact() ? { kind: "none" } : { kind: "warning", message: NO_COMPACTION_CONTEXT }
     },
   },
-  { id: "resume", title: KERNEL_COMMAND_NAMES.resume, description: "Continue an interrupted session from where it stopped", aliases: [], menu: chat(50), opens: "resume" },
-  { id: "attach", title: KERNEL_COMMAND_NAMES.attach, description: "Pick files or photos on this computer to send with your message", aliases: [], menu: chat(60), opens: "attach-files" },
-  { id: "find", title: KERNEL_COMMAND_NAMES.find, description: "Find words in session transcripts, starting with any words that follow the command", aliases: ["search"], menu: chat(70), opens: "find" },
-  { id: "copy", title: KERNEL_COMMAND_NAMES.copy, description: "Copy the last answer, or one of its code blocks by number", aliases: [], menu: chat(75), opens: "copy" },
+  { id: "resume", title: KERNEL_COMMAND_NAMES.resume, description: "Continue an interrupted session", aliases: [], menu: chat(50), opens: "resume" },
+  { id: "attach", title: KERNEL_COMMAND_NAMES.attach, description: "Add files or photos to your message", aliases: [], menu: chat(60), opens: "attach-files" },
+  { id: "find", title: KERNEL_COMMAND_NAMES.find, description: "Search the text of this session or all sessions", aliases: ["search"], menu: chat(70), opens: "find" },
+  { id: "copy", title: KERNEL_COMMAND_NAMES.copy, description: "Copy the last answer, or one of its code blocks", aliases: [], menu: chat(75), opens: "copy" },
   {
     id: "fork",
     title: KERNEL_COMMAND_NAMES.fork,
-    description: "Fork this session into a new one",
+    description: "Copy this session into a new one",
     aliases: [],
     execute: async (host) => {
       if (!host.session) return { kind: "warning", message: "No active session" }
@@ -78,7 +78,7 @@ const KERNEL_COMMANDS: readonly KernelCommand[] = [
   // A client surface, not a handler: Close session is the published session.close
   // that every client already sends, so it never waits behind a command of
   // the chat and works while the project's runtime is paused.
-  { id: "close", title: KERNEL_COMMAND_NAMES.close, description: "End this session's work now and close it; Resume can continue its turn", aliases: [], menu: chat(80), opens: "close-chat" },
+  { id: "close", title: KERNEL_COMMAND_NAMES.close, description: "Stop this session's work and close it", aliases: [], menu: chat(80), opens: "close-chat" },
   { id: "help", title: KERNEL_COMMAND_NAMES.help, description: "List every command", aliases: [], opens: "commands", menu: { group: "more", rank: 10 } },
   ...STARTUP_COMMANDS,
 ]

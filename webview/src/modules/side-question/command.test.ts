@@ -30,7 +30,7 @@ test("side question: typed slash arguments and the menu entry invoke the command
     assert.deepEqual(mounted.commands, [{ name: SIDE_QUESTION_COMMAND, args: "Explain this" }])
     assert.deepEqual(mounted.sent, [])
     mounted.type(`/${SIDE_QUESTION_COMMAND}`)
-    assert.deepEqual(mounted.selected(), ["Side question"])
+    assert.deepEqual(mounted.selected(), [`/${SIDE_QUESTION_COMMAND}`])
     mounted.enter()
     assert.deepEqual(mounted.commands.at(-1), { name: SIDE_QUESTION_COMMAND, args: undefined })
     assert.equal(mounted.text(), "")

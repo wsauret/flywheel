@@ -1351,35 +1351,35 @@
       {
         "id": "usage",
         "title": "Usage",
-        "description": "View subscription usage and request spend",
+        "description": "See what is left of your plans and what you spent",
         "aliases": [],
         "keybinding": null
       },
       {
         "id": "effort",
         "title": "Effort",
-        "description": "Choose the model and effort of the session or agent in view",
+        "description": "Change the model and effort of this session or agent",
         "aliases": [],
         "keybinding": null
       },
       {
         "id": "fast",
         "title": "Fast mode",
-        "description": "Switch faster replies on or off for the session or agent in view",
+        "description": "Turn faster replies on or off for this session or agent",
         "aliases": [],
         "keybinding": null
       },
       {
         "id": "model",
         "title": "Models",
-        "description": "Choose each role's model and effort",
+        "description": "Choose the model and effort of each role",
         "aliases": [],
         "keybinding": null
       },
       {
         "id": "auth",
         "title": "Authentication",
-        "description": "Sign in to a model provider, add an API key, or review paid use",
+        "description": "Sign in, add an API key, or allow paid use",
         "aliases": [
           "login"
         ],
@@ -1397,14 +1397,14 @@
       {
         "id": "notifications",
         "title": "Notifications",
-        "description": "View project notifications",
+        "description": "Read notices about this project",
         "aliases": [],
         "keybinding": null
       },
       {
         "id": "bg",
         "title": "Background work",
-        "description": "Show the work this session runs in the background",
+        "description": "Show what this session runs in the background",
         "aliases": [
           "tasks"
         ],
@@ -1413,7 +1413,7 @@
       {
         "id": "remote",
         "title": "Remote access",
-        "description": "Pair a phone or a browser and manage remote access",
+        "description": "Use Flywheel from your phone or another browser",
         "aliases": [
           "pair",
           "phone"
@@ -1423,42 +1423,42 @@
       {
         "id": "mcp",
         "title": "MCP servers",
-        "description": "View MCP server status and reauthenticate",
+        "description": "Check, repair, or turn off MCP servers",
         "aliases": [],
         "keybinding": null
       },
       {
         "id": "status",
         "title": "Status",
-        "description": "Version, model, account, and connection health",
+        "description": "See the version, model, spend, and project details",
         "aliases": [],
         "keybinding": null
       },
       {
         "id": "profile",
         "title": "Active profile",
-        "description": "Pick or name a profile for this session, new sessions or both",
+        "description": "Choose the profile for this session or new ones",
         "aliases": [],
         "keybinding": null
       },
       {
         "id": "doctor",
         "title": "Doctor",
-        "description": "Check what Flywheel needs from this machine and report what to repair",
+        "description": "Check this machine and say what to repair",
         "aliases": [],
         "keybinding": null
       },
       {
         "id": "stats",
         "title": "Stats",
-        "description": "View session statistics",
+        "description": "See tokens, cost, and speed",
         "aliases": [],
         "keybinding": null
       },
       {
         "id": "shortcuts",
         "title": "Keyboard shortcuts",
-        "description": "Show the keyboard shortcut reference",
+        "description": "List keyboard shortcuts",
         "aliases": [
           "hotkeys",
           "keybindings"
@@ -1475,35 +1475,35 @@
       {
         "id": "sessions",
         "title": "Sessions",
-        "description": "Manage sessions",
+        "description": "Find, open, rename, or delete sessions",
         "aliases": [],
         "keybinding": "stable-chord"
       },
       {
         "id": "compact",
         "title": "Compact session",
-        "description": "Compact the context of this session",
+        "description": "Shorten what this session sends to the model",
         "aliases": [],
         "keybinding": null
       },
       {
         "id": "resume",
         "title": "Resume",
-        "description": "Continue an interrupted session from where it stopped",
+        "description": "Continue an interrupted session",
         "aliases": [],
         "keybinding": "stable-chord"
       },
       {
         "id": "attach",
         "title": "Attach files",
-        "description": "Pick files or photos on this computer to send with your message",
+        "description": "Add files or photos to your message",
         "aliases": [],
         "keybinding": null
       },
       {
         "id": "find",
         "title": "Find in transcripts",
-        "description": "Find words in session transcripts, starting with any words that follow the command",
+        "description": "Search the text of this session or all sessions",
         "aliases": [
           "search"
         ],
@@ -1512,14 +1512,14 @@
       {
         "id": "copy",
         "title": "Copy answer",
-        "description": "Copy the last answer, or one of its code blocks by number",
+        "description": "Copy the last answer, or one of its code blocks",
         "aliases": [],
         "keybinding": null
       },
       {
         "id": "close",
         "title": "Close session",
-        "description": "End this session's work now and close it; Resume can continue its turn",
+        "description": "Stop this session's work and close it",
         "aliases": [],
         "keybinding": null
       },
@@ -1533,14 +1533,14 @@
       {
         "id": "available",
         "title": "Available models",
-        "description": "Choose which models Flywheel can use from a provider account",
+        "description": "Choose which models Flywheel can use",
         "aliases": [],
         "keybinding": null
       },
       {
         "id": "header",
         "title": "Header",
-        "description": "Choose what the header shows, and in what order",
+        "description": "Choose what the header shows",
         "aliases": [
           "statusline"
         ],
@@ -1549,28 +1549,28 @@
       {
         "id": "fork",
         "title": "Fork session",
-        "description": "Fork this session into a new one",
+        "description": "Copy this session into a new one",
         "aliases": [],
         "keybinding": null
       },
       {
         "id": "theme",
         "title": "Theme",
-        "description": "Switch theme",
+        "description": "Choose the color theme",
         "aliases": [],
         "keybinding": null
       },
       {
         "id": "font",
         "title": "Font",
-        "description": "Check or install the recommended terminal font: status, install, dismiss, or reset",
+        "description": "Check or install the recommended terminal font",
         "aliases": [],
         "keybinding": null
       },
       {
         "id": "clear",
         "title": "Clear",
-        "description": "Open a new session tab",
+        "description": "Open a new session and keep this one",
         "aliases": [
           "reset"
         ],
@@ -1579,7 +1579,7 @@
       {
         "id": "restart",
         "title": "Restart",
-        "description": "Restart Flywheel in place and keep your tabs, drafts, and running work",
+        "description": "Restart Flywheel and keep running work",
         "aliases": [],
         "keybinding": null
       },
@@ -1595,63 +1595,63 @@
       {
         "id": "btw",
         "title": "Side question",
-        "description": "Ask the question that follows the command on the side, without interrupting the session",
+        "description": "Ask something on the side without interrupting",
         "aliases": [],
         "keybinding": null
       },
       {
         "id": "cloud-agents",
         "title": "Cloud agents",
-        "description": "Run agents on machines in your AWS account: set up, see what runs and what it costs, and remove",
+        "description": "Run agents on machines in your AWS account",
         "aliases": [],
         "keybinding": null
       },
       {
         "id": "context",
         "title": "Context",
-        "description": "Show what the session sends to the model, part by part, with the size and the text of each part",
+        "description": "Show what this session sends to the model",
         "aliases": [],
         "keybinding": null
       },
       {
         "id": "experiment",
         "title": "Experiment",
-        "description": "Run an experiment loop: design <goal>, start, off, clear, finalize, override, or dashboard",
+        "description": "Improve something by measuring each change",
         "aliases": [],
         "keybinding": null
       },
       {
         "id": "learn",
         "title": "Learn",
-        "description": "Run the learning review on this session now",
+        "description": "Look for lessons in this session now",
         "aliases": [],
         "keybinding": null
       },
       {
         "id": "memory",
         "title": "Memory",
-        "description": "Run memory maintain to propose a memory curation and choose what to apply, or memory history to list memory writes",
+        "description": "Tidy saved memories, or list what was saved",
         "aliases": [],
         "keybinding": null
       },
       {
         "id": "papercuts",
         "title": "Papercuts",
-        "description": "Drain project papercuts in this session, with any words that follow the command as direction",
+        "description": "Fix the small problems that agents noted",
         "aliases": [],
         "keybinding": null
       },
       {
         "id": "persistent",
         "title": "Persistent",
-        "description": "Show or set how deeply this session or agent verifies its work: auto, on, or off",
+        "description": "Set how deeply agents check their work",
         "aliases": [],
         "keybinding": null
       },
       {
         "id": "reclaim-storage",
         "title": "Reclaim storage",
-        "description": "Show how much space this project's Flywheel store can give back, and reclaim it",
+        "description": "Free disk space that this project uses",
         "aliases": [
           "vacuum"
         ],
@@ -1660,7 +1660,7 @@
       {
         "id": "report",
         "title": "Report a bug",
-        "description": "Send a bug report with an optional note",
+        "description": "Send a bug report",
         "aliases": [],
         "keybinding": null
       }
@@ -1669,28 +1669,28 @@
       {
         "id": "effort",
         "title": "Effort",
-        "description": "Choose the model and effort of the session or agent in view",
+        "description": "Change the model and effort of this session or agent",
         "aliases": [],
         "keybinding": null
       },
       {
         "id": "fast",
         "title": "Fast mode",
-        "description": "Switch faster replies on or off for the session or agent in view",
+        "description": "Turn faster replies on or off for this session or agent",
         "aliases": [],
         "keybinding": null
       },
       {
         "id": "model",
         "title": "Models",
-        "description": "Choose each role's model and effort",
+        "description": "Choose the model and effort of each role",
         "aliases": [],
         "keybinding": null
       },
       {
         "id": "auth",
         "title": "Authentication",
-        "description": "Sign in to a model provider, add an API key, or review paid use",
+        "description": "Sign in, add an API key, or allow paid use",
         "aliases": [
           "login"
         ],
@@ -1708,28 +1708,28 @@
       {
         "id": "status",
         "title": "Status",
-        "description": "Version, model, account, and connection health",
+        "description": "See the version, model, spend, and project details",
         "aliases": [],
         "keybinding": null
       },
       {
         "id": "profile",
         "title": "Active profile",
-        "description": "Pick or name a profile for this session, new sessions or both",
+        "description": "Choose the profile for this session or new ones",
         "aliases": [],
         "keybinding": null
       },
       {
         "id": "doctor",
         "title": "Doctor",
-        "description": "Check what Flywheel needs from this machine and report what to repair",
+        "description": "Check this machine and say what to repair",
         "aliases": [],
         "keybinding": null
       },
       {
         "id": "shortcuts",
         "title": "Keyboard shortcuts",
-        "description": "Show the keyboard shortcut reference",
+        "description": "List keyboard shortcuts",
         "aliases": [
           "hotkeys",
           "keybindings"
@@ -1746,35 +1746,35 @@
       {
         "id": "sessions",
         "title": "Sessions",
-        "description": "Manage sessions",
+        "description": "Find, open, rename, or delete sessions",
         "aliases": [],
         "keybinding": "stable-chord"
       },
       {
         "id": "compact",
         "title": "Compact session",
-        "description": "Compact the context of this session",
+        "description": "Shorten what this session sends to the model",
         "aliases": [],
         "keybinding": null
       },
       {
         "id": "resume",
         "title": "Resume",
-        "description": "Continue an interrupted session from where it stopped",
+        "description": "Continue an interrupted session",
         "aliases": [],
         "keybinding": "stable-chord"
       },
       {
         "id": "attach",
         "title": "Attach files",
-        "description": "Pick files or photos on this computer to send with your message",
+        "description": "Add files or photos to your message",
         "aliases": [],
         "keybinding": null
       },
       {
         "id": "find",
         "title": "Find in transcripts",
-        "description": "Find words in session transcripts, starting with any words that follow the command",
+        "description": "Search the text of this session or all sessions",
         "aliases": [
           "search"
         ],
@@ -1783,14 +1783,14 @@
       {
         "id": "copy",
         "title": "Copy answer",
-        "description": "Copy the last answer, or one of its code blocks by number",
+        "description": "Copy the last answer, or one of its code blocks",
         "aliases": [],
         "keybinding": null
       },
       {
         "id": "close",
         "title": "Close session",
-        "description": "End this session's work now and close it; Resume can continue its turn",
+        "description": "Stop this session's work and close it",
         "aliases": [],
         "keybinding": null
       },
@@ -1804,14 +1804,14 @@
       {
         "id": "available",
         "title": "Available models",
-        "description": "Choose which models Flywheel can use from a provider account",
+        "description": "Choose which models Flywheel can use",
         "aliases": [],
         "keybinding": null
       },
       {
         "id": "header",
         "title": "Header",
-        "description": "Choose what the header shows, and in what order",
+        "description": "Choose what the header shows",
         "aliases": [
           "statusline"
         ],
@@ -1820,28 +1820,28 @@
       {
         "id": "fork",
         "title": "Fork session",
-        "description": "Fork this session into a new one",
+        "description": "Copy this session into a new one",
         "aliases": [],
         "keybinding": null
       },
       {
         "id": "theme",
         "title": "Theme",
-        "description": "Switch theme",
+        "description": "Choose the color theme",
         "aliases": [],
         "keybinding": null
       },
       {
         "id": "font",
         "title": "Font",
-        "description": "Check or install the recommended terminal font: status, install, dismiss, or reset",
+        "description": "Check or install the recommended terminal font",
         "aliases": [],
         "keybinding": null
       },
       {
         "id": "clear",
         "title": "Clear",
-        "description": "Open a new session tab",
+        "description": "Open a new session and keep this one",
         "aliases": [
           "reset"
         ],
@@ -1850,7 +1850,7 @@
       {
         "id": "restart",
         "title": "Restart",
-        "description": "Restart Flywheel in place and keep your tabs, drafts, and running work",
+        "description": "Restart Flywheel and keep running work",
         "aliases": [],
         "keybinding": null
       },

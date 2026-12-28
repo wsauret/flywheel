@@ -1,3 +1,4 @@
+import { textContent } from "../../test-support/render-ownership-host-fixture.js"
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { UNKNOWN_COMMAND_NOTICE } from "../../../../src/protocol/client/commands/slash-route.js"
@@ -7,7 +8,8 @@ test("Tab preserves an exact alias and Send runs its canonical command", () => {
   const mounted = mountComposerSubmission()
   try {
     mounted.type("/examine")
-    assert.deepEqual(mounted.selected(), ["Review"])
+    assert.deepEqual(mounted.selected(), ["/review"])
+    assert.match(textContent(mounted.rows()[0]!), /Probe a change · also \/examine$/)
     mounted.key("Tab")
     assert.equal(mounted.text(), "/examine ")
     assert.deepEqual(mounted.commands, [])
@@ -22,16 +24,16 @@ test("the arrow selection overrides an exact token for completion and execution"
   const mounted = mountComposerSubmission()
   try {
     mounted.type("/status")
-    assert.deepEqual(mounted.labels(), ["Status", "Inspect"])
-    assert.deepEqual(mounted.selected(), ["Status"])
+    assert.deepEqual(mounted.labels(), ["/status", "/inspect"])
+    assert.deepEqual(mounted.selected(), ["/status"])
     mounted.key("ArrowDown")
-    assert.deepEqual(mounted.selected(), ["Inspect"])
+    assert.deepEqual(mounted.selected(), ["/inspect"])
     mounted.key("Tab")
     assert.equal(mounted.text(), "/inspect ")
     assert.deepEqual(mounted.commands, [])
     mounted.type("/status")
     mounted.key("ArrowUp")
-    assert.deepEqual(mounted.selected(), ["Inspect"])
+    assert.deepEqual(mounted.selected(), ["/inspect"])
     mounted.enter()
     assert.deepEqual(mounted.commands, [{ name: "inspect", args: undefined }])
     assert.deepEqual(mounted.opened, [])
@@ -43,7 +45,7 @@ test("Tab completes a label prefix to its token, then Enter opens that surface",
   const mounted = mountComposerSubmission()
   try {
     mounted.type("/key")
-    assert.deepEqual(mounted.selected(), ["Keyboard shortcuts"])
+    assert.deepEqual(mounted.selected(), ["/shortcuts"])
     mounted.key("Tab")
     assert.equal(mounted.text(), "/shortcuts ")
     assert.deepEqual(mounted.opened, [])
@@ -56,15 +58,15 @@ test("Tab completes a label prefix to its token, then Enter opens that surface",
 test("Enter opens the ranked surface for search terms and exact tokens", () => {
   const mounted = mountComposerSubmission({ activeModel: { model: "session-model", effort: "high" } })
   try {
-    // The token "compact" holds the text; the title "Active profile" starts with it.
+    // The token "compact" holds the text; the title "/profile" starts with it.
     mounted.type("/ac")
-    assert.deepEqual(mounted.selected(), ["Compact session"])
+    assert.deepEqual(mounted.selected(), ["/compact"])
     for (const [query, label, surface] of [
-      ["/credentials", "Authentication", "providers"],
-      ["/offered models", "Available models", "provider-models"],
-      ["/search", "Find in transcripts", "find"],
-      ["/model", "Models", "models"],
-      ["/effort", "Effort", "model"],
+      ["/credentials", "/auth", "providers"],
+      ["/offered models", "/available", "provider-models"],
+      ["/search", "/find", "find"],
+      ["/model", "/model", "models"],
+      ["/effort", "/effort", "model"],
     ] as const) {
       mounted.type(query)
       assert.deepEqual(mounted.selected(), [label], query)
@@ -292,8 +294,7 @@ test("a bare slash opens on the top commands with no Most used, and background c
   try {
     mounted.type("/")
     assert.deepEqual(mounted.sections(), ["Common", "Settings", "Session", "More"])
-    // Skills answer to typing only.
-    assert.deepEqual(mounted.labels().filter((label) => label.startsWith("/")), [])
+    assert.ok(mounted.labels().includes("/status"))
     mounted.type("/s")
     const rows = mounted.rows()
     const labels = mounted.labels()
@@ -306,19 +307,19 @@ test("a bare slash opens on the top commands with no Most used, and background c
     assert.deepEqual(mounted.selected(), selected)
     assert.ok(mounted.rows().every((row, index) => row === rows[index]))
     mounted.type("/")
-    const statusIndex = mounted.labels().indexOf("Status")
+    const statusIndex = mounted.labels().indexOf("/status")
     for (let index = 0; index < statusIndex; index += 1) mounted.key("ArrowDown")
     const statusRow = mounted.rows()[statusIndex]
-    assert.deepEqual(mounted.selected(), ["Status"])
+    assert.deepEqual(mounted.selected(), ["/status"])
     for (const pending of [true, false]) {
       mounted.publishBackground(pending)
-      assert.equal(mounted.labels().includes("Background work"), pending)
-      assert.deepEqual(mounted.selected(), ["Status"])
+      assert.equal(mounted.labels().includes("/bg"), pending)
+      assert.deepEqual(mounted.selected(), ["/status"])
       assert.equal(mounted.rows().find((row) => row.properties["aria-selected"] === true), statusRow)
     }
     mounted.publishBackground(true)
     mounted.type("/background")
-    assert.deepEqual(mounted.selected(), ["Background work"])
+    assert.deepEqual(mounted.selected(), ["/bg"])
     mounted.enter()
     assert.deepEqual(mounted.opened, ["background"])
   } finally { mounted.dispose() }
@@ -334,7 +335,7 @@ test("a typed skill id is unknown text: refused and kept unless a built-in match
       submit()
       assert.deepEqual([mounted.text(), mounted.reports.at(-1), mounted.commands], [text, UNKNOWN_COMMAND_NOTICE, []])
     }
-    assert.deepEqual([mounted.reports.length, mounted.labels()], [3, ["Experiment"]])
+    assert.deepEqual([mounted.reports.length, mounted.labels()], [3, ["/experiment"]])
     mounted.enter()
     assert.deepEqual([mounted.sent, mounted.commands.map((command) => command.name)], [[], ["experiment"]])
   } finally { mounted.dispose() }

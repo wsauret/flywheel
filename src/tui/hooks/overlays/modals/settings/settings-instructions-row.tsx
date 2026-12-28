@@ -104,6 +104,7 @@ export function createInstructionSwitches(input: {
       onActivate: () => open("publishing"),
       finds: PROMPT_SECTION_RESULTS.map(({ id, label, description, topic, section }) => ({
         kind: "picker", id, label, description, topic, unavailableReason,
+        valueTone: () => promptSectionState(section, saved()).on ? "primary" : "textMuted",
         value: () => promptSectionState(section, saved()).on ? "On" : "Off",
         onActivate: () => open(section),
       })),

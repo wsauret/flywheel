@@ -59,6 +59,6 @@ export const definitionOverridesModule = {
       },
     } },
     { domain: "tools", id: "definition_overrides", value: { kind: "tool", name: "definition_overrides", declaration: definitionOverrides } },
-    { domain: "settings", id: "definition-overrides", value: { control: "binary", topic: "Agents & workflows", shortcutRank: 190, label: "Definition overrides", description: "Let agents review upstream updates to overridden definitions" } },
+    { domain: "settings", id: "definition-overrides", value: { control: "binary", topic: "Agents & workflows", shortcutRank: 190, label: "Definition overrides", description: "Let agents compare your definitions with new versions from Flywheel." } },
   ],
 } as const satisfies FirstPartyModule

@@ -1,4 +1,3 @@
-import type { CommandUse } from "../../../../src/protocol/commands/command-usage-protocol-types.js"
 import type { PendingQuestionView, WaitingSessionsView } from "../../../../src/protocol/session/question-protocol-types.js"
 import type { UnreadChatsView } from "../../../../src/protocol/session/unread-protocol-types.js"
 import type { ListedTurns } from "../../../../src/protocol/client/session/session-list-groups.js"
@@ -172,8 +171,6 @@ export interface ClientViewState {
   readonly git: GitView
   /** The open session's branch, when its execution directory is on one. */
   readonly branch?: string
-  /** Account-global slash-command use counts, ranked by the runtime. */
-  readonly commandUsage: readonly CommandUse[]
   /** The model, effort, and speed the composer names: the running agent's in a workflow, or
    *  the chat's. Absent until the runtime has resolved a seat. */
   readonly activeModel?: ActiveModel
@@ -438,7 +435,6 @@ function buildViewState(session: SessionState, lists: SessionSummaryLists, needs
     ...(session.runtimeBuildId === undefined ? {} : { runtimeBuildId: session.runtimeBuildId }),
     git: session.git,
     ...(branch === undefined ? {} : { branch }),
-    commandUsage: session.commandUsage,
     ...(session.activeModel === undefined ? {} : { activeModel: session.activeModel }),
   }
 }

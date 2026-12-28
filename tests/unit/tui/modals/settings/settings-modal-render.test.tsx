@@ -12,6 +12,7 @@ import { createModalStack } from "../../../../../src/tui/components/modal-stack.
 import { createSettingsModalController } from "../../../../../src/tui/hooks/overlays/modals/settings/settings-modal-controller.js"
 import { settingCatalogRow } from "../../../../../src/protocol/settings/setting-catalog.js"
 import { moduleProtocolRows } from "../../../../../src/orchestration/module-contract/module-catalog.js"
+import { createModal, moduleRuntime, rowOf } from "./_settings-modal-fixtures.js"
 
 const [{ testRender }, { ThemeProvider }, { SettingsModal }, { createComponent }] = await Promise.all([
   import("../../../../helpers/tui-render.js"),
@@ -170,11 +171,11 @@ describe("SettingsModal controlled input", () => {
 })
 
 const ALL_KINDS: SettingsRow[] = [
-  cycle("thinking", "Show thinking", "YES"),
-  cycle("diff-standard", "Diff colours", "NO"),
+  { ...cycle("thinking", "Show thinking", "On"), valueTone: () => "primary" },
+  { ...cycle("build", "Show build", "Off"), valueTone: () => "textMuted" },
   unavailableCycle("updates", "Automatic updates", "The runtime has not published its update status yet"),
-  cycle("diff", "Diff colours", "Theme"),
-  cycle("workflows", "Workflows", "Ask first"),
+  cycle("diff", "Diff colors", "Theme"),
+  { ...cycle("workflows", "Workflows", "Ask first"), valueTone: () => "primary" },
   editRow("threshold", "Auto compact at", "300k"),
   { kind: "action", id: "font", label: "Font", value: () => "Installed", onActivate: noOp },
   { kind: "picker", id: "theme", label: "Theme", value: () => "flywheel", onActivate: noOp },
@@ -200,7 +201,7 @@ describe("SettingsModal list rendering", () => {
       const frame = result.captureCharFrame()
       // Each probe is the value text itself, which identifies its row line
       // unambiguously; the cycle's "Theme" value is above the picker row.
-      const values = ["‹ YES ›", "‹ NO ›", "N/A", "‹ Theme ›", "‹ Ask first ›", "300k", "Installed", "flywheel", "2 on", "→"]
+      const values = ["‹ On ›", "‹ Off ›", "N/A", "‹ Theme ›", "‹ Ask first ›", "300k", "Installed", "flywheel", "2 on", "→"]
       const columns = values.map((value) => valueColumn(lineContaining(frame, value), value))
       expect(new Set(columns).size).toBe(1)
       expect(frame).toContain("←→ change")
@@ -209,8 +210,8 @@ describe("SettingsModal list rendering", () => {
       const spans = result.captureSpans().lines.flatMap((line) => line.spans)
       const primaryReference = spans.find((span) => span.text === "Settings")
       const mutedReference = spans.find((span) => span.text.includes("←→ change"))
-      const on = spans.find((span) => span.text === "‹ YES ›")
-      const off = spans.find((span) => span.text === "‹ NO ›")
+      const on = spans.find((span) => span.text === "‹ On ›")
+      const off = spans.find((span) => span.text === "‹ Off ›")
       const unavailable = spans.find((span) => span.text === "N/A")
       if (!primaryReference || !mutedReference || !on || !off || !unavailable) throw new Error("Missing styled settings span")
       expect(on.fg.equals(primaryReference.fg)).toBe(true)
@@ -231,11 +232,62 @@ describe("SettingsModal list rendering", () => {
     }
   })
 
+  it("keeps account health beside the switch even on a narrow terminal", async () => {
+    const rows = [
+      { ...cycle("one", "Provider", "On"), account: () => ({ text: "Connected", tone: "healthy" } as const) },
+      { ...cycle("two", "Search", "On"), account: () => ({ text: "Not connected", tone: "muted" } as const) },
+      { ...cycle("three", "Subscription", "On"), account: () => ({ text: "Needs attention", tone: "warning" } as const) },
+    ]
+    const result = await renderSettings(rows, { width: 44 })
+    try {
+      await result.renderOnce()
+      const theme = resolveTheme(flywheelTheme, "dark")
+      const lines = result.captureSpans().lines
+      for (const [text, color] of [["Connected", theme.success], ["Not connected", theme.textMuted], ["Needs attention", theme.warning]] as const) {
+        const line = lines.find(candidate => candidate.spans.some(span => span.text.trimEnd().endsWith(text) && span.fg.equals(color)))
+        expect(line?.spans.map(span => span.text).join("") ?? "").toContain("‹ On ›")
+      }
+    } finally { result.renderer.destroy() }
+  })
+
+  it("keeps provider names distinct and shows the full selected reading at 44 columns", async () => {
+    const rows: SettingsRow[] = [
+      ...["Anthropic API Key", "Anthropic Subscription", "Google Antigravity", "Google API Key"].map(label => ({
+        ...cycle(label, label, "On"), account: () => ({ text: "Not connected", tone: "muted" } as const),
+      })),
+      { kind: "navigation", id: "auth", label: "Authentication", scopeMark: () => "Personal", onActivate: noOp },
+    ]
+    const result = await renderSettings(rows, { width: 44, cursor: 1 })
+    try {
+      await result.renderOnce()
+      const frame = result.captureCharFrame()
+      for (const name of ["Anthropic API", "Anthropic S", "Google An", "Google AP"]) expect(lineContaining(frame, name)).toContain("‹ On ›")
+      expect(lineContaining(frame, "Authentication")).toContain(" · Personal")
+      expect(frame.replaceAll("│", "").replace(/\s+/g, " ")).toContain("Anthropic Subscription: On Not connected")
+    } finally { result.renderer.destroy() }
+  })
+
+  it("wraps a run override below the saved switch and its clipped name", async () => {
+    const { row, dispose } = createRoot(disposeRoot => {
+      const runtime = moduleRuntime({ persistentProcesses: { persisted: false, effective: true, forcedByCli: true } })
+      const { modal } = createModal({ runtime })
+      modal.openSettingsModal()
+      return { row: rowOf(modal, "allow-persistent-processes"), dispose: disposeRoot }
+    })
+    const result = await renderSettings([row], { width: 44 })
+    try {
+      await result.renderOnce()
+      const reading = result.captureCharFrame().replaceAll("│", "").replace(/\s+/g, " ")
+      expect(reading).toContain("Allow persistent processes: Off")
+      expect(reading).toContain("On for this run by the command line. The switch sets the stored setting for future runs.")
+    } finally { result.renderer.destroy(); dispose() }
+  })
+
   it("shows the topic index, focused examples, and Back inside a topic", async () => {
     const modals = createModalStack()
     const rows: SettingsRow[] = [
       { kind: "navigation", id: "auth", label: "Authentication", onActivate: noOp },
-      { kind: "group", id: "appearance", label: "Appearance & notifications", description: "Theme, colours, thinking", rows: () => [cycle("thinking", "Show thinking", "YES")] },
+      { kind: "group", id: "appearance", label: "Appearance & notifications", description: "Theme, colours, thinking", rows: () => [cycle("thinking", "Show thinking", "On")] },
     ]
     const { controller, dispose } = createRoot((disposeRoot) => ({
       controller: createSettingsModalController({ rows: () => rows, modal: modals, renderModal: () => "modal", blocked: () => false }),
@@ -279,16 +331,16 @@ describe("SettingsModal list rendering", () => {
 
   it("renders warning markers in yellow without shifting the value column", async () => {
     const result = await renderSettings([
-      cycle("thinking", "Show thinking", "NO", true),
-      cycle("diff-standard", "Diff colours", "YES"),
+      cycle("thinking", "Show thinking", "Off", true),
+      cycle("diff-standard", "Diff colors", "On"),
     ])
 
     try {
       await result.renderOnce()
       const frame = result.captureCharFrame()
       const warningLine = lineContaining(frame, "[!] Show thinking")
-      const normalLine = lineContaining(frame, "Diff colours")
-      expect(valueColumn(warningLine, "‹ NO ›")).toBe(valueColumn(normalLine, "‹ YES ›"))
+      const normalLine = lineContaining(frame, "Diff colors")
+      expect(valueColumn(warningLine, "‹ Off ›")).toBe(valueColumn(normalLine, "‹ On ›"))
 
       const marker = result.captureSpans().lines.flatMap((line) => line.spans).find((span) => span.text === "[!] ")
       if (!marker) throw new Error("Missing warning marker span")
@@ -302,8 +354,8 @@ describe("SettingsModal list rendering", () => {
 
   it("keeps every control value visible in one column at the minimum terminal width", async () => {
     const result = await renderSettings([
-      cycle("thinking", "Thinking Visibility", "YES"),
-      cycle("tools", "Tool Output Visibility", "NO"),
+      cycle("thinking", "Thinking Visibility", "On"),
+      cycle("tools", "Tool Output Visibility", "Off"),
       unavailableCycle("updates", "Automatic Update Policy", "not published yet"),
       cycle("diff", "Diff Color Selection", "Alt"),
       editRow("threshold", "Auto compact at", "42"),
@@ -313,7 +365,7 @@ describe("SettingsModal list rendering", () => {
     try {
       await result.renderOnce()
       const frame = result.captureCharFrame()
-      const values = ["‹ YES ›", "‹ NO ›", "N/A", "‹ Alt ›", "42", "→"]
+      const values = ["‹ On ›", "‹ Off ›", "N/A", "‹ Alt ›", "42", "→"]
       const columns = values.map((value) => valueColumn(lineContaining(frame, value), value))
       expect(new Set(columns).size).toBe(1)
       expect(frame).toContain("...")
@@ -330,7 +382,7 @@ describe("SettingsModal list rendering", () => {
       { kind: "single-select", id: project.id, label: project.label, scopeMark: () => "flywheel", value: () => "None", options: () => [], currentId: () => undefined, onSelect: noOp },
       { kind: "cycle", id: "show-build", label: "Show build", value: () => "Off", onActivate: noOp, onStep: noOp },
       { kind: "cycle", id: "attribution", label: "Git AI attribution", scopeMark: () => "Personal", value: () => "On", onActivate: noOp, onStep: noOp },
-      { kind: "cycle", id: "thinking", label: "Show thinking", value: () => "NO", onActivate: noOp, onStep: noOp },
+      { kind: "cycle", id: "thinking", label: "Show thinking", value: () => "Off", onActivate: noOp, onStep: noOp },
     ]
     const result = await renderSettings([], { width: 96, cursor: 2, view: { kind: "list", presentation: presentation(""), rows } })
     try {
@@ -340,7 +392,7 @@ describe("SettingsModal list rendering", () => {
       expect(lineContaining(frame, "Show build")).not.toContain("·")
       expect(lineContaining(frame, "Git AI attribution")).toContain("Git AI attribution · Personal")
       expect(lineContaining(frame, "Show thinking")).not.toContain("·")
-      const columns = ["‹ Off ›", "‹ On ›", "‹ NO ›"].map((value) => valueColumn(lineContaining(frame, value), value))
+      const columns = ["‹ Off ›", "‹ On ›", "‹ Off ›"].map((value) => valueColumn(lineContaining(frame, value), value))
       expect(new Set(columns).size).toBe(1)
       const mark = result.captureSpans().lines.flatMap((line) => line.spans).find((span) => span.text.includes("flywheel"))
       expect(mark?.fg.equals(resolveTheme(flywheelTheme, "dark").textMuted)).toBe(true)
@@ -353,7 +405,7 @@ describe("SettingsModal list rendering", () => {
     const autoDeleteRow = settingCatalogRow("auto-delete-session-days")
     const rows = (profileValue: string): SettingsVisibleRow[] => [
       { kind: "single-select", id: "auth-profile", label: "Active profile", value: () => profileValue, options: () => [], currentId: () => undefined, onSelect: noOp },
-      { kind: "cycle", id: "idle", label: "Idle compaction", value: () => "YES", onActivate: noOp, onStep: noOp },
+      { kind: "cycle", id: "idle", label: "Idle compaction", value: () => "On", onActivate: noOp, onStep: noOp },
       { kind: "edit", id: autoDeleteRow.id, label: autoDeleteRow.label, scopeMark: () => "flywheel", value: () => "Off", edit: { hint: "hint", current: () => "0", initialDraft: () => "", submit: () => ({ ok: true }) } },
     ]
     const lines = async (width: number, profileValue: string, cursor = 0): Promise<{ autoDelete: string; profile: string }> => {
@@ -390,14 +442,14 @@ describe("SettingsModal list rendering", () => {
     // 72-column modal leaves one column too few for both.
     const rows: SettingsVisibleRow[] = [
       { kind: "cycle", id: "attribution", label: "Git AI attribution", value: () => "Off · Personal (environment)", onActivate: noOp, onStep: noOp },
-      { kind: "cycle", id: "persistent", label: "Allow persistent processes", value: () => "NO", onActivate: noOp, onStep: noOp },
+      { kind: "cycle", id: "persistent", label: "Allow persistent processes", value: () => "Off", onActivate: noOp, onStep: noOp },
     ]
     const result = await renderSettings([], { width: 72, cursor: 0, view: { kind: "list", presentation: presentation(""), rows } })
     try {
       await result.renderOnce()
       const frame = result.captureCharFrame()
       expect(frame).toContain("‹ Off · Personal (environment) ›")
-      expect(valueColumn(lineContaining(frame, "‹ NO ›"), "‹ NO ›")).toBe(valueColumn(lineContaining(frame, "‹ Off"), "‹ Off"))
+      expect(valueColumn(lineContaining(frame, "‹ Off ›"), "‹ Off ›")).toBe(valueColumn(lineContaining(frame, "‹ Off"), "‹ Off"))
     } finally {
       result.renderer.destroy()
     }
@@ -421,7 +473,7 @@ describe("SettingsModal list rendering", () => {
   it("reveals the cursor on first paint in long narrow topic and search lists, then returns to the index", async () => {
     const rows: SettingsRow[] = Array.from({ length: 10 }, (_, index) => ({
       kind: "group", id: String(index), label: index === 1 ? "Appearance & notifications" : `Topic ${index}`,
-      rows: () => Array.from({ length: 16 }, (_item, child) => cycle(`${index}:${child}`, `Item ${index}:${child}`, "YES")),
+      rows: () => Array.from({ length: 16 }, (_item, child) => cycle(`${index}:${child}`, `Item ${index}:${child}`, "On")),
     }))
     rows.unshift({ kind: "navigation", id: "auth", label: "Authentication", onActivate: noOp })
     const { controller, modals, dispose } = createRoot((disposeRoot) => {
@@ -497,7 +549,7 @@ describe("SettingsModal list rendering", () => {
   it("activates every interactive row kind from its mouse hit area", async () => {
     const activations: number[] = []
     const result = await renderSettings([
-      cycle("diff", "Diff colours", "Theme"),
+      cycle("diff", "Diff colors", "Theme"),
       { kind: "action", id: "font", label: "Font", value: () => "Installed", onActivate: noOp },
       { kind: "picker", id: "theme", label: "Theme", value: () => "flywheel", onActivate: noOp },
       { kind: "navigation", id: "models", label: "Models", onActivate: noOp },
@@ -506,7 +558,7 @@ describe("SettingsModal list rendering", () => {
 
     try {
       await result.renderOnce()
-      for (const label of ["Diff colours", "Font", "flywheel", "Models", "Auto compact at"]) {
+      for (const label of ["Diff colors", "Font", "flywheel", "Models", "Auto compact at"]) {
         await clickText(result, label)
       }
       expect(activations).toEqual([0, 1, 2, 3, 4])

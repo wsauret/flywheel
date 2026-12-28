@@ -34,7 +34,7 @@ export function openImageViewer(viewer: ViewerContext, image: UserMessageImage, 
         <Button label="+" onPress={increase} disabled={zoom() >= 16} />
         <Button label="Close" onPress={() => handle.close()} />
       </box>
-      <text fg={theme.textMuted}>Arrows scroll · +/- zoom · 0 fits · Esc closes</text>
+      <text fg={theme.textMuted}>arrows scroll · +/- zoom · 0 fit · esc close</text>
     </ModalFrame>
   }, {
     onKey: (event) => {

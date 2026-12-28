@@ -1,4 +1,5 @@
 import { createSignal, onCleanup } from "solid-js"
+import type { ScrollBoxRenderable } from "@opentui/core"
 import { mcpClientAction, mcpDescriptionLabel, mcpDescriptionProblem, mcpDomain, mcpEnabledAction, mcpProjectEnabledAction, mcpRemovable, mcpRepairAction, type McpStatusRow } from "../../../protocol/modules/mcp.js"
 import { projectNameOf } from "../../../protocol/client/format.js"
 import type { ListModalKeyEvent } from "../../components/modal/select/modal-list-keys.js"
@@ -40,6 +41,11 @@ export function createMcpOperations(host: Pick<TuiSurfaceHost, "client" | "showT
 /** Each opening owns its cursor, review and description edit; protocol rows remain the authority. */
 export function createMcpList(host: Pick<TuiSurfaceHost, "read" | "client" | "showToast" | "close"> & Pick<TuiControllerHost, "projectRoot">, operations = createMcpOperations(host)) {
   const [review, setReview] = createSignal<McpRemovalState>()
+  let reviewViewport: ScrollBoxRenderable | undefined
+  const attachReview = (viewport: ScrollBoxRenderable) => {
+    reviewViewport = viewport
+    onCleanup(() => { reviewViewport = undefined })
+  }
   const [editing, setEditing] = createSignal<McpDescriptionEdit>()
   const editor = createControlledTextEditor({
     value: () => editing()?.value ?? "",
@@ -71,7 +77,7 @@ export function createMcpList(host: Pick<TuiSurfaceHost, "read" | "client" | "sh
     const row = selected()
     if (!row || held()) return
     const action = projectOnly ? mcpProjectEnabledAction(row, project()) : mcpEnabledAction(row, project())
-    if (action) operations.run(`${action.enabled ? "Enabling" : "Disabling"} ${row.name}...`, { type: "mcp.setEnabled", server: row.name, scope: action.scope, enabled: action.enabled, expected: row.expected }, `${row.name} ${action.enabled ? "enabled" : "disabled"}`, () => active)
+    if (action) operations.run(`Turning ${action.enabled ? "on" : "off"} ${row.name}...`, { type: "mcp.setEnabled", server: row.name, scope: action.scope, enabled: action.enabled, expected: row.expected }, `${row.name} ${action.enabled ? "on" : "off"}`, () => active)
   }
   const setClient = () => {
     const row = selected()
@@ -131,6 +137,8 @@ export function createMcpList(host: Pick<TuiSurfaceHost, "read" | "client" | "sh
     if (state) {
       event.preventDefault?.()
       if (name === "escape" || name === "q") cancel()
+      else if (name === "up" || name === "k") reviewViewport?.scrollBy(-1)
+      else if (name === "down" || name === "j") reviewViewport?.scrollBy(1)
       else if (name === "left" || name === "right" || name === "tab") setReview({ ...state, focus: state.focus === 0 ? 1 : 0 })
       else if (name === "return" || name === "enter") { if (state.focus === 0) cancel(); else confirm() }
       return true
@@ -151,7 +159,7 @@ export function createMcpList(host: Pick<TuiSurfaceHost, "read" | "client" | "sh
     event.preventDefault?.()
     return true
   }
-  return { rows, project, claudeAiConnectors, cursor, selected, select, navigationRevision: selection.revision, pending, review, repair, setEnabled, setClient, describe, description, cancelDescription, saveDescription, paste, toggleClaudeAiConnectors, remove, cancel, confirm, close, key }
+  return { rows, project, claudeAiConnectors, cursor, selected, select, navigationRevision: selection.revision, pending, review, attachReview, repair, setEnabled, setClient, describe, description, cancelDescription, saveDescription, paste, toggleClaudeAiConnectors, remove, cancel, confirm, close, key }
 }
 
 export type McpList = ReturnType<typeof createMcpList>

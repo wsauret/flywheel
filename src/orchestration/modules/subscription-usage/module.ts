@@ -14,9 +14,9 @@ export const subscriptionUsageModule = {
   protocol: moduleProtocol({ contract: subscriptionUsageProtocol, create: createSubscriptionUsageProtocol }),
   contributions: [
     { domain: "config", id: subscriptionUsageConfigSection.key, value: subscriptionUsageConfigSection },
-    { domain: "commands", id: USAGE_COMMAND, value: { id: USAGE_COMMAND, title: USAGE_COMMAND_NAME, description: "View subscription usage and request spend", aliases: [], menu: { group: "top", rank: 10 }, opens: USAGE_SURFACE } },
-    { domain: "commands", id: USAGE_STATS_COMMAND, value: { id: USAGE_STATS_COMMAND, title: USAGE_STATS_COMMAND_NAME, description: "View session statistics", aliases: [], menu: { group: "top", rank: 130 }, opens: USAGE_STATS_SURFACE } },
-    { domain: "settings", id: "subscription-usage", value: { control: "binary", topic: "Usage & costs", shortcutRank: 230, label: "Usage", description: "Inspect subscription allowances and request spend" } },
-    { domain: "settings", id: "subscription-usage-alert-thresholds", value: { control: "config-number-list", scope: "profile", section: subscriptionUsageConfigSection.key, key: "alert_thresholds", defaultValue: DEFAULT_USAGE_ALERT_THRESHOLDS, suffix: "%", topic: "Usage & costs", label: "Usage alert thresholds", description: "Ascending usage percentages for alerts. Empty disables alerts.", min: 1, max: 100 } },
+    { domain: "commands", id: USAGE_COMMAND, value: { id: USAGE_COMMAND, title: USAGE_COMMAND_NAME, description: "See what is left of your plans and what you spent", aliases: [], menu: { group: "top", rank: 10 }, opens: USAGE_SURFACE } },
+    { domain: "commands", id: USAGE_STATS_COMMAND, value: { id: USAGE_STATS_COMMAND, title: USAGE_STATS_COMMAND_NAME, description: "See tokens, cost, and speed", aliases: [], menu: { group: "top", rank: 130 }, opens: USAGE_STATS_SURFACE } },
+    { domain: "settings", id: "subscription-usage", value: { control: "binary", topic: "Usage & costs", shortcutRank: 230, label: "Usage", description: "Show the Usage and Stats screens and usage alerts." } },
+    { domain: "settings", id: "subscription-usage-alert-thresholds", value: { control: "config-number-list", scope: "profile", section: subscriptionUsageConfigSection.key, key: "alert_thresholds", defaultValue: DEFAULT_USAGE_ALERT_THRESHOLDS, suffix: "%", topic: "Usage & costs", label: "Usage alert thresholds", description: "Warn at these percentages of a limit. Empty turns alerts off.", min: 1, max: 100 } },
   ],
 } as const satisfies FirstPartyModule

@@ -103,15 +103,15 @@ describe("session picker text entry", () => {
     })
   }
 
-  const FULL_HINTS = ["ctrl+d delete", "ctrl+e rename", "ctrl+y copy session ID", "ctrl+r resume", "ctrl+t mark unread", "ctrl+x close session", "enter open", "esc close"]
-  const SHORT_HINTS = ["ctrl+d delete", "ctrl+e rename", "ctrl+y copy ID", "ctrl+r resume", "ctrl+t unread", "ctrl+x close session", "enter open", "esc close"]
+  const FULL_HINTS = ["ctrl+d delete", "ctrl+e rename", "ctrl+y copy session id", "ctrl+r resume", "ctrl+t mark unread", "ctrl+x close session", "enter open", "esc close"]
+  const SHORT_HINTS = ["ctrl+d delete", "ctrl+e rename", "ctrl+y copy id", "ctrl+r resume", "ctrl+t unread", "ctrl+x close session", "enter open", "esc close"]
 
   // Each footer line wider than this list would be cut by the frame.
   it.each([
     { width: 142, visible: 10, footer: [FULL_HINTS.join(" · ")] },
     { width: 130, visible: 10, footer: [SHORT_HINTS.join(" · ")] },
-    { width: 67, visible: 9, footer: ["ctrl+d delete · ctrl+e rename · ctrl+y copy ID · ctrl+r resume", "ctrl+t unread · ctrl+x close session · enter open · esc close"] },
-    { width: 40, visible: 7, footer: ["ctrl+d delete · ctrl+e rename", "ctrl+y copy ID · ctrl+r resume", "ctrl+t unread · ctrl+x close session", "enter open · esc close"] },
+    { width: 67, visible: 9, footer: ["ctrl+d delete · ctrl+e rename · ctrl+y copy id · ctrl+r resume", "ctrl+t unread · ctrl+x close session · enter open · esc close"] },
+    { width: 40, visible: 7, footer: ["ctrl+d delete · ctrl+e rename", "ctrl+y copy id · ctrl+r resume", "ctrl+t unread · ctrl+x close session", "enter open · esc close"] },
   ])("reserves room for all footer actions at $width columns", async ({ width, footer, visible }) => {
     const lines = (await renderPickerFrame({ ...activeChatField(20), rowWidth: width, height: 14 })).trimEnd().split("\n").map((line) => line.trim())
     expect(lines.filter((line) => /Chat \d+/.test(line))).toHaveLength(visible)

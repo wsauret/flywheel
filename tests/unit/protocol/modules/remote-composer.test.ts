@@ -44,9 +44,10 @@ describe("Remote composer presence", () => {
       expect(remoteProtocol.composer.status(unanswered(view))).toEqual([{ id: "remote", text: "remote control…", action }])
     }
     expect(moduleRows("status", unanswered(attached), ["remote"], [remoteProtocol])).toEqual([
-      { id: "remote-relay", label: "Remote relay", value: "not attached; the relay dropped the machine", action },
-      { id: "remote-devices", label: "Paired devices", value: "1 paired, 0 attached", action },
+      { id: "remote", label: "Remote access", value: "not attached; the relay dropped the machine · 1 paired, 0 attached", action },
     ])
+    const dropped = { ...paired, connection: "reconnecting" as const, lastError: "Relay refused this machine" }
+    expect(moduleRows("status", read(dropped), ["remote"], [remoteProtocol])[0]?.hint).toBe(dropped.lastError)
     expect(unanswered(attached)(remoteDomain)?.devices.map((device) => device.attached)).toEqual([false])
     expect(remoteProtocol.composer.status(unanswered({ ...paired, connection: "off" }))).toEqual([])
   })
@@ -59,7 +60,9 @@ describe("Remote composer presence", () => {
   })
 
   it("removes retained status and chrome immediately when the selection disables the module", () => {
-    expect(moduleRows("status", read(paired), ["remote"], [remoteProtocol])).toHaveLength(2)
+    expect(moduleRows("status", read(paired), ["remote"], [remoteProtocol])).toEqual([{ id: "remote", label: "Remote access", value: "Connected to relay · 1 paired, 0 attached", action }])
+    expect(moduleRows("status", read({ ...paired, connection: "connecting" }), ["remote"], [remoteProtocol])[0]?.value).toBe("Connecting to relay · 1 paired, 0 attached")
+    expect(moduleRows("status", read(EMPTY_REMOTE_VIEW), ["remote"], [remoteProtocol])[0]?.value).toBe("off")
     expect(moduleRows("status", read(paired), [], [remoteProtocol])).toEqual([])
     expect(moduleRows("settings", read(paired), [], [remoteProtocol])).toEqual([])
     expect(moduleComposerStatus(read(paired), [], "terminal", [remoteProtocol])).toEqual([])

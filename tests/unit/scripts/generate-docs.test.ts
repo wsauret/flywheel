@@ -91,7 +91,9 @@ describe("generated user documentation", () => {
   });
 
   test("renders command placeholders as code, not HTML", () => {
-    expect(renderCommandReference()).toContain("| Run an experiment loop: design `<goal>`, start, off, clear, finalize, override, or dashboard |");
+    const command = { id: "experiment", title: "Experiment", description: "Design <goal>", aliases: [], opens: "experiment" };
+    const page = renderCommandReference([{ id: "experiments", dependencies: [], contributions: [{ domain: "commands", id: command.id, value: command }] }]);
+    expect(page).toContain("| Design `<goal>` |");
   });
 
   test("rejects missing metadata", () => {

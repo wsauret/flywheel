@@ -105,7 +105,7 @@ export interface ClientActions {
   /** Whether this command or an alias runs here, including while waiting
    *  for a New chat the person already started. Reactive. */
   commandWorking(sessionId: string | undefined, name: string, args?: string): boolean
-  /** Reports one dispatch of a slash command to the runtime's shared ranking. */
+  /** Records a command for the terminal menu ranking. */
   recordCommandUse(name: string): void
   /** Routes a typed slash token by the session's command catalog, through the
    *  rule every client shares (`routeSlashToken`): a token the catalog lists

@@ -12,7 +12,7 @@ import type { UpdateAutoInstall, UpdateStatus, UpdateStatusView } from "../../..
 
 const ROWS: StatusRow[] = [
   { label: "Session", value: "s1 · active", copy: "s1" },
-  { label: "Working Directory", value: "/repo" },
+  { label: "Working directory", value: "/repo" },
   { label: "Debug", value: "flywheel events search --session s1 --errors" },
 ]
 const PAPERCUTS: StatusRow = { label: "Papercuts", value: "3 waiting", action: { kind: "command", id: "papercuts" } }
@@ -33,7 +33,7 @@ interface Harness {
   readonly dispose: () => void
 }
 
-function harness(rows: readonly StatusRow[] = ROWS, outcome: CopyOutcome = "clipboard"): Harness {
+function harness(rows: readonly StatusRow[] | (() => readonly StatusRow[]) = ROWS, outcome: CopyOutcome = "clipboard"): Harness {
   const copied: string[] = []
   const toasts: string[] = []
   const activated: ModuleRowAction[] = []
@@ -43,7 +43,7 @@ function harness(rows: readonly StatusRow[] = ROWS, outcome: CopyOutcome = "clip
     const hook = useStatusModal({
       modal,
       renderModal: () => null,
-      rows: () => rows,
+      rows: typeof rows === "function" ? rows : () => rows,
       copy: async (text) => { copied.push(text); return outcome },
       activate: (action) => { activated.push(action) },
       showToast: ({ message }) => { toasts.push(message) },
@@ -150,6 +150,36 @@ describe("useStatusModal", () => {
     h.dispose()
   })
 
+  it("follows a highlighted action through row changes and clears a removed pick", async () => {
+    const storage = { id: "reclaim-storage", label: "Storage", value: "1 MB", action: { kind: "surface", id: "reclaim-storage" } } as const
+    const [rows, publish] = createSignal<readonly StatusRow[]>([PAPERCUTS, storage, ...ROWS])
+    const h = harness(rows)
+    try {
+      h.hook.openStatusModal()
+      h.sendKey("down")
+      h.sendKey("down")
+      publish([{ ...storage, value: "2 MB" }, ...ROWS])
+      expect(h.hook.statusCursor()).toBe(0)
+      h.sendKey("c")
+      publish([PAPERCUTS, storage, ...ROWS])
+      h.sendKey("return")
+      await settle()
+      expect(h.copied).toEqual(["2 MB"])
+      expect(h.activated).toEqual([storage.action])
+
+      h.hook.openStatusModal()
+      h.sendKey("down")
+      publish([storage, ...ROWS])
+      expect(h.hook.statusCursor()).toBe(-1)
+      publish([PAPERCUTS, storage, ...ROWS])
+      h.sendKey("c")
+      h.sendKey("return")
+      await settle()
+      expect(h.copied).toEqual(["2 MB"])
+      expect(h.activated).toEqual([storage.action])
+    } finally { h.dispose() }
+  })
+
   it("finishes a copy started by a closed modal but drops its feedback", async () => {
     const h = harness()
     h.hook.openStatusModal()
@@ -168,28 +198,25 @@ describe("statusRows", () => {
   it("identifies the foreground session, its debug command and its working directory within the project", () => {
     const rows = statusRows({
       sessionId: "abc123",
-      sessionKind: "chat",
-      sessionState: "active",
       modelLabel: "claude",
+      accountHome: "/home/me",
       activeSessionCount: 1,
       sessionCount: 3,
       appVersion: "1.0.0",
-      projectRoot: "/repo",
-      executionCwd: "/repo/packages/pkg",
+      projectRoot: "/home/me/repo",
+      executionCwd: "/home/me/repo/packages/pkg",
       update: updateView(AUTO_INSTALL_ON),
     })
     const session = rows.find((row) => row.label === "Session")
     expect(session?.copy).toBe("abc123")
-    expect(session?.value).toBe("abc123 · active")
+    expect(session?.value).toBe("abc123")
     expect(rows.find((row) => row.label === "Debug")?.value).toBe("flywheel events search --session abc123 --errors")
-    expect(rows.find((row) => row.label === "Project Root")?.value).toBe("/repo")
-    expect(rows.find((row) => row.label === "Working Directory")?.value).toBe("/repo/packages/pkg")
+    expect(rows.find((row) => row.label === "Project root")).toMatchObject({ value: "~/repo", copy: "/home/me/repo" })
+    expect(rows.find((row) => row.label === "Working directory")).toMatchObject({ value: "~/repo/packages/pkg", copy: "/home/me/repo/packages/pkg" })
   })
 
   it("keeps project identity without a foreground session, copy target, debug command or working directory", () => {
     const rows = statusRows({
-      sessionKind: null,
-      sessionState: null,
       activeSessionCount: 0,
       sessionCount: 0,
       appVersion: "1.0.0",
@@ -200,15 +227,15 @@ describe("statusRows", () => {
     expect(rows.find((row) => row.label === "Session")?.value).toBe("none")
     expect(rows.find((row) => row.label === "Session")?.copy).toBeUndefined()
     expect(rows.some((row) => row.label === "Debug")).toBe(false)
-    expect(rows.find((row) => row.label === "Project Root")?.value).toBe("/repo")
-    expect(rows.some((row) => row.label === "Working Directory")).toBe(false)
+    expect(rows.find((row) => row.label === "Project root")?.value).toBe("/repo")
+    expect(rows.some((row) => row.label === "Working directory")).toBe(false)
   })
 
   it("labels the known cost subtotal when pricing is unavailable", () => {
     const rows = statusRows({
       sessionId: "abc123",
-      sessionKind: "chat",
-      sessionState: "active",
+      sessionSource: "durable",
+      working: true,
       budget: { totalsLoading: false, tokens: 100, cost: 1.25, billedCost: 0.5, priceUnavailable: true, contextPercent: 10, contextPromptTokens: 50 },
       activeSessionCount: 1,
       sessionCount: 1,
@@ -218,18 +245,18 @@ describe("statusRows", () => {
       update: updateView(AUTO_INSTALL_ON),
     })
 
-    expect(rows.find((row) => row.label === "Usage")?.value).toBe("100 tokens · $0.50 · ~$0.75 · price unavailable")
+    expect(rows.some((row) => row.label === "Working directory")).toBe(false)
+    expect(rows[0]?.value).toBe("abc123 · Working")
+    expect(rows.find((row) => row.label === "Spend")?.value).toBe("100 tokens · $0.50 · ~$0.75 · price unavailable")
   })
 
   it.each([
     [{ tokens: 100, cost: 1.25, billedCost: 0.5, contextPercent: 10, contextPromptTokens: 50 }, "25% used · 50 tokens · totals updating", "100 tokens · $0.50 · ~$0.75 · price unavailable · totals updating"],
     [{ tokens: 100, cost: 0.004, billedCost: 0, contextPercent: 10, contextPromptTokens: 50 }, "25% used · 50 tokens · totals updating", "100 tokens · price unavailable · totals updating"],
-    [{ tokens: 0, cost: 0, billedCost: 0, contextPercent: 0, contextPromptTokens: 0 }, "0% used · 0 tokens · totals updating", "no usage yet · totals updating"],
+    [{ tokens: 0, cost: 0, billedCost: 0, contextPercent: 0, contextPromptTokens: 0 }, "0% used · 0 tokens · totals updating", "0 tokens · price unavailable · totals updating"],
   ])("keeps the last known statistics and marks them while they are recalculated", (known, context, usage) => {
     const rows = statusRows({
       sessionId: "abc123",
-      sessionKind: "chat",
-      sessionState: "active",
       context: contextGaugeCopy({ ...known, compactionThreshold: 200 }, true),
       budget: { totalsLoading: false, totalsUpdating: true, priceUnavailable: true, ...known },
       activeSessionCount: 1,
@@ -240,25 +267,25 @@ describe("statusRows", () => {
       update: undefined,
     })
     expect(rows.find((row) => row.label === "Context")?.value).toBe(context)
-    expect(rows.find((row) => row.label === "Usage")?.value).toBe(usage)
+    expect(rows.find((row) => row.label === "Spend")?.value).toBe(usage)
   })
 
-  it("marks recorded context until exact live totals replace it, without marking Usage", () => {
+  it("marks recorded context until exact live totals replace it, without marking Spend", () => {
     createRoot((dispose) => {
       try {
         const [budget, setBudget] = createSignal<BudgetView>()
         const row = chatRow({ lifecycleState: "inactive", totalsUpdating: true, contextPromptTokens: 64_800 })
         const header = headerDisplay({ signals: { foregroundSummary: () => row, budgetView: budget } })
         const value = (label: string) => statusRows({
-          sessionId: row.id, sessionKind: row.kind, sessionState: row.lifecycleState,
+          sessionId: row.id,
           budget: budget(), context: header.contextCopy(), activeSessionCount: 0, sessionCount: 1,
           appVersion: "1.0.0", projectRoot: "/repo", executionCwd: "/repo", update: undefined,
         }).find((item) => item.label === label)?.value
         expect(value("Context")).toBe("24% used · 64,800 tokens · totals updating")
-        expect(value("Usage")).toBe("no usage yet")
+        expect(value("Spend")).toBe("no usage yet")
         setBudget({ totalsLoading: true })
         expect(value("Context")).toBe("24% used · 64,800 tokens · totals updating")
-        expect(value("Usage")).toBe("totals loading")
+        expect(value("Spend")).toBe("totals loading")
         setBudget(readyBudget({ contextPromptTokens: 27_000 }))
         expect(value("Context")).toBe("10% used · 27,000 tokens")
       } finally { dispose() }
@@ -268,8 +295,7 @@ describe("statusRows", () => {
   it("replaces every aggregate statistic while totals load", () => {
     const rows = statusRows({
       sessionId: "abc123",
-      sessionKind: "chat",
-      sessionState: "inactive",
+      sessionSource: "durable",
       budget: { totalsLoading: true },
       activeSessionCount: 0,
       sessionCount: 1,
@@ -279,16 +305,15 @@ describe("statusRows", () => {
       update: undefined,
     })
 
+    expect(rows[0]?.value).toBe("abc123 · Loaded from history")
     expect(rows.find((row) => row.label === "Context")?.value).toBe("totals loading")
-    expect(rows.find((row) => row.label === "Usage")?.value).toBe("totals loading")
+    expect(rows.find((row) => row.label === "Spend")?.value).toBe("totals loading")
   })
 
   // A row that reported the durable value alone would contradict what the
   // runtime is actually doing for the rest of this run.
   it("names the environment override rather than the durable value it holds off", () => {
     const rows = statusRows({
-      sessionKind: null,
-      sessionState: null,
       activeSessionCount: 0,
       sessionCount: 0,
       appVersion: "1.0.0",
@@ -302,8 +327,6 @@ describe("statusRows", () => {
   it("reports a disabled update policy", () => {
     const rows = statusRows({
       sessionId: "abc123",
-      sessionKind: "chat",
-      sessionState: "active",
       activeSessionCount: 1,
       sessionCount: 1,
       appVersion: "1.0.0",
@@ -321,8 +344,6 @@ describe("statusRows", () => {
   // quiet about it, so this row is where the terminal says it.
   it("names a release that could not start on this machine before the policy, and only that state", () => {
     const updates = (status: UpdateStatus) => statusRows({
-      sessionKind: null,
-      sessionState: null,
       activeSessionCount: 0,
       sessionCount: 0,
       appVersion: "1.0.0",
@@ -339,8 +360,6 @@ describe("statusRows", () => {
 
   it("omits the Updates row until the runtime publishes its policy", () => {
     const rows = statusRows({
-      sessionKind: null,
-      sessionState: null,
       activeSessionCount: 0,
       sessionCount: 0,
       appVersion: "1.0.0",

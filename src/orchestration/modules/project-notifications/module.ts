@@ -37,13 +37,13 @@ export const projectNotificationsModule = {
     { domain: "commands", id: NOTIFICATIONS_COMMAND, value: {
       id: NOTIFICATIONS_COMMAND,
       title: NOTIFICATIONS_COMMAND_NAME,
-      description: "View project notifications",
+      description: "Read notices about this project",
       aliases: [],
       menu: { group: "top", rank: 60 },
       opens: NOTIFICATIONS_SURFACE,
     } },
-    { domain: "settings", id: "project-notifications", value: { control: "binary", topic: "Appearance & notifications", shortcutRank: 240, label: "Notifications", description: "Keep what Flywheel needs you to know, across restarts" } },
-    { domain: "settings", id: "project-notifications-desktop", value: { control: "config-boolean", setting: "notificationsDesktop", topic: "Appearance & notifications", label: "Desktop notifications", description: "Notify on the desktop when a session asks a question or stops", host: "browser" } },
+    { domain: "settings", id: "project-notifications", value: { control: "binary", topic: "Appearance & notifications", shortcutRank: 240, label: "Notifications", description: "Show notices about this project and keep them after a restart." } },
+    { domain: "settings", id: "project-notifications-desktop", value: { control: "config-boolean", setting: "notificationsDesktop", topic: "Appearance & notifications", label: "Desktop notifications", description: "Notify you on the desktop when a session asks a question or stops.", host: "browser" } },
   ],
   observers: [{
     seam: "notify",

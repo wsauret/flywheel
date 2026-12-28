@@ -216,12 +216,12 @@ export function SheetField(props: {
 
 /** A row that carries an in-place control on the right and, under the label,
  *  the detail and any diagnostic the runtime reported for the value. */
-export function SettingRow(props: { readonly label: string; readonly mark?: string | undefined; readonly detail?: string; readonly problem?: string; readonly children: JSX.Element }) {
+export function SettingRow(props: { readonly label: string; readonly mark?: string | undefined; readonly detail?: string; readonly detailTone?: "healthy" | "warning" | "muted" | undefined; readonly problem?: string; readonly children: JSX.Element }) {
   return (
     <div class="sheet-row setting-row" classList={{ "has-problem": props.problem !== undefined }}>
       <span class="sheet-row-main">
         <span class="sheet-row-name"><span class="sheet-row-label">{props.label}</span><ScopeMark mark={props.mark} /></span>
-        <Show when={props.detail}><span class="sheet-row-detail">{props.detail}</span></Show>
+        <Show when={props.detail}><span class="sheet-row-detail" data-tone={props.detailTone}>{props.detail}</span></Show>
         <Show when={props.problem}>{(problem) => <span class="sheet-row-problem">{problem()}</span>}</Show>
       </span>
       <span class="setting-control">{props.children}</span>

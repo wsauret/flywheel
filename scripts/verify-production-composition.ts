@@ -55,7 +55,7 @@ function parseProbeOutput(text: string): typeof ProbeOutputSchema.Type {
  *  constant, so the exclusion is a property of the entry, and this is where
  *  it is proved. */
 export const DEVELOPMENT_BUILD_MARKERS: readonly string[] = [
-  "Flywheel's own benchmark, simulator, and report tooling",
+  "Run benchmarks, use the simulator, and review bug reports.",
   "flywheel-uat/SKILL.md",
 ];
 

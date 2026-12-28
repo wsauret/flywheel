@@ -70,12 +70,12 @@ export function mountComposerSubmission(options: { readonly inputScope?: string;
       { id: "usage", title: "Usage", description: "Usage", aliases: [], opens: "usage" },
       { id: "find", title: "Find in transcripts", description: "Search the transcripts", aliases: ["search"], opens: "find", menu: { group: "chat", rank: 200 } },
       { id: "inspect", title: "Inspect", description: "View service status and reauthenticate", aliases: [] },
-      { id: "stats", title: "Stats", description: "View session statistics", aliases: [] },
+      { id: "stats", title: "Stats", description: "See tokens, cost, and speed", aliases: [] },
       { id: "review", title: "Review", description: "Probe a change", aliases: ["probe", "examine"] },
       { id: "help", title: "Commands", description: "Every command", aliases: [], opens: "commands", menu: { group: "more", rank: 10 } },
       { id: "profile", title: "Active profile", description: "Switch the credential profile", aliases: [], opens: "auth-profiles" },
       { id: "auth", title: "Authentication", description: "Sign in", aliases: ["login"], opens: "settings", target: { kind: "place", place: "authentication" } },
-      { id: "available", title: "Available models", description: "Choose which models Flywheel can use from a provider account", aliases: [], opens: "provider-models" },
+      { id: "available", title: "Available models", description: "Choose which models Flywheel can use", aliases: [], opens: "provider-models" },
     ],
     offCommands: [{ id: "drain", aliases: ["sweep"], modules: ["Papercuts"] }],
   }
@@ -89,7 +89,7 @@ export function mountComposerSubmission(options: { readonly inputScope?: string;
     settledOutputPosition: null, appliedOutputPosition: 1, startBlockIndex: 0,
     builtInCommands: roster.builtInCommands,
     offCommands: roster.offCommands,
-    commandUsage: [{ name: "inspect", count: 3 }], providers: [], busy: false, interruptible: false,
+    providers: [], busy: false, interruptible: false,
     roleAssignments: (sessionId) => {
       // The runtime has no role reading for item "unread".
       const selection = sessionId === "child" ? { model: "child-model", effort: "medium" } : sessionId.startsWith("member-") && sessionId !== "member-unread" ? { model: "gpt-6-luna", effort: "high" } : undefined

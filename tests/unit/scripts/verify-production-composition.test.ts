@@ -25,8 +25,8 @@ describe("production composition verifier arguments", () => {
 
 describe("release build development markers", () => {
   test("names the development descriptor and its definition bundle when a build carries them", () => {
-    const build = new TextEncoder().encode(`prelude "flywheel-uat/SKILL.md" rest "Flywheel's own benchmark, simulator, and report tooling"`);
-    expect(findDevelopmentMarkers(build)).toEqual(["Flywheel's own benchmark, simulator, and report tooling", "flywheel-uat/SKILL.md"]);
+    const build = new TextEncoder().encode(`prelude "flywheel-uat/SKILL.md" rest "Run benchmarks, use the simulator, and review bug reports."`);
+    expect(findDevelopmentMarkers(build)).toEqual(["Run benchmarks, use the simulator, and review bug reports.", "flywheel-uat/SKILL.md"]);
   });
 
   test("finds nothing in a build that only mentions the module", () => {
@@ -35,6 +35,6 @@ describe("release build development markers", () => {
 
   test("detects the committed development descriptor", async () => {
     const descriptor = await Bun.file(new URL("../../../src/orchestration/modules/development/module.ts", import.meta.url)).bytes();
-    expect(findDevelopmentMarkers(descriptor)).toEqual(["Flywheel's own benchmark, simulator, and report tooling"]);
+    expect(findDevelopmentMarkers(descriptor)).toEqual(["Run benchmarks, use the simulator, and review bug reports."]);
   });
 });

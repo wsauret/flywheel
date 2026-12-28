@@ -59,13 +59,13 @@ describe("StatusModal", () => {
     try {
       await rendered.renderOnce()
       expect(words()).toContain(`Definitions 1 overridden ${sentence} Row 0 reading`)
-      expect(words()).toContain("Esc closes. ╰")
+      expect(words()).toContain("esc close ╰")
       expect(words()).not.toContain("Row 23")
       setCursor(rows.length - 1)
       await rendered.renderOnce()
       await rendered.renderOnce()
       expect(words()).toContain("Row 23 reading")
-      expect(words()).toContain("Esc closes. ╰")
+      expect(words()).toContain("esc close ╰")
     } finally {
       rendered.renderer.destroy()
       await rendered.renderer.closed

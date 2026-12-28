@@ -136,11 +136,11 @@ export const developmentModule = {
     { domain: "tools", id: "benchmark", value: { kind: "tool", name: "benchmark", declaration: benchmark } },
     { domain: "tools", id: "ios_simulator", value: { kind: "tool", name: "ios_simulator", declaration: iosSimulator } },
     { domain: "definitions", id: "development", value: { kind: "bundle", root: fileURLToPath(new URL("definitions", import.meta.url)) } },
-    { domain: "settings", id: "development", value: { control: "binary", topic: "Tools & permissions", shortcutRank: 190, label: "Development tools", description: "Flywheel's own benchmark, simulator, and report tooling" } },
+    { domain: "settings", id: "development", value: { control: "binary", topic: "Tools & permissions", shortcutRank: 190, label: "Development tools", description: "Run benchmarks, use the simulator, and review bug reports." } },
     { domain: "commands", id: "bug-report-triage", value: {
       id: "bug-report-triage",
       title: "Bug report triage",
-      description: "Triage the open reports of the private bug report repository",
+      description: "Review incoming bug reports",
       aliases: [],
       execute: async (host) => host.session
         ? host.session.startMethod({ skill: "bug-report-triage", label: "/bug-report-triage" })

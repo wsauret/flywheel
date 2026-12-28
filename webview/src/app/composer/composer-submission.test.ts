@@ -593,7 +593,7 @@ test("agent views run transcript commands and open surfaces but refuse unknown a
       // under the command's own token, and the draft stays. Enter on an exact token picks its command menu row, which
       // refuses the same way as the send control.
       mounted.type("/compact")
-      assert.deepEqual(mounted.selected(), ["Compact session"])
+      assert.deepEqual(mounted.selected(), ["/compact"])
       mounted.enter()
       assert.equal(mounted.text(), "/compact")
       assert.equal(mounted.reports.pop(), `/compact works in a session, not in this ${view}`)
@@ -607,7 +607,7 @@ test("agent views run transcript commands and open surfaces but refuse unknown a
       assert.equal(mounted.text(), "")
       const before = mounted.commands.length
       mounted.type("/pers")
-      assert.deepEqual(mounted.selected(), ["Persistent"])
+      assert.deepEqual(mounted.selected(), ["/persistent"])
       mounted.enter()
       assert.equal(mounted.text(), "")
       mounted.type("/persistent on")

@@ -108,7 +108,7 @@ test("provider setup retains its focused button and reads the latest provider de
   } finally { mounted.dispose() }
 })
 
-test("Commands keeps built-in rows in menu order, folds alias usage and filters the updated catalog", () => {
+test("Commands keeps built-in rows in menu order, shows only the matching alias and filters the updated catalog", () => {
   const builtInCommands = [
     { id: "fork", title: "Fork session", description: "Fork", aliases: [] },
     { id: "available", title: "Available models", description: "Choose models", aliases: [], opens: "provider-models" },
@@ -117,20 +117,17 @@ test("Commands keeps built-in rows in menu order, folds alias usage and filters 
     { id: "shortcuts", title: "Keyboard shortcuts", description: "Chords", aliases: [], opens: "keyboard-shortcuts", menu: { group: "top" as const, rank: 200 } },
     { id: "status", title: "Status", description: "Status", aliases: [], opens: "status", menu: { group: "top" as const, rank: 100 } },
   ]
-  // The usage record keeps the tokens of skills that earlier releases ran.
-  const initial = { builtInCommands, commandUsage: [{ name: "build", count: 2 }, { name: "auth", count: 4 }, { name: "login", count: 3 }, { name: "learned.conventions", count: 5 }] }
+  const initial = { builtInCommands }
   const mounted = semantic.mountSemanticRows("commands", initial)
   try {
     const text = mounted.text()
     const sections = ["Common", "Session", "More"].map((title) => text.indexOf(title))
     assert.ok(sections.every((index, at) => index >= 0 && index > (sections[at - 1] ?? -1)), text)
-    // No command list shows a skill or the uses recorded for its token.
-    assert.ok(!text.includes("Skills") && !text.includes("/build") && !text.includes("/learned.conventions") && !/[235] uses/.test(text), text)
     const order = ["/status", "/shortcuts", "/new", "/fork"].map((name) => text.indexOf(name))
     assert.deepEqual(order, order.toSorted((a, b) => a - b))
     assert.ok(order.every((index) => index >= 0), text)
-    // One row per command, with its uses summed and its alias as a hint.
-    assert.deepEqual([/7 uses/.test(text), /Also \/login/.test(text), text.split("Authentication").length], [true, true, 2], text)
+    assert.doesNotMatch(text, /uses|Authentication|\/login/)
+    assert.match(text, /\/authSign in/)
     const field = () => mounted.elements().find(node => node.properties["aria-label"] === "Search commands")
     const input = field()
     const button = mounted.button("/available")
@@ -153,6 +150,7 @@ test("Commands keeps built-in rows in menu order, folds alias usage and filters 
     ] as const) {
       search({ currentTarget: { value } })
       assert.ok(mounted.button(token), value)
+      assert.equal(mounted.text().includes("also /login"), value === "/LoGin")
       assert.equal(mounted.button("/fork"), undefined)
     }
   } finally { mounted.dispose() }

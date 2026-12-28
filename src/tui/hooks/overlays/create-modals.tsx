@@ -1,7 +1,7 @@
 /** @jsxImportSource @opentui/solid */
 
 import type { SignInPage } from "../../terminal-attach.js"
-import { batch, createMemo, createSignal, type Accessor } from "solid-js"
+import { batch, createEffect, createSignal, on, onCleanup, type Accessor } from "solid-js"
 import type { SessionCatalogRow, AttachedRuntimeClient, RuntimeClient } from "../../../protocol/runtime/app-service-types.js"
 import type { RuntimeAuthView } from "../../../protocol/auth/auth-status-protocol-types.js"
 import type { RuntimeAuthProfileScope } from "../../../protocol/auth/auth-profile-selection-protocol-types.js"
@@ -13,6 +13,7 @@ import type { KernelSurfaceTable } from "../../commands/command-surfaces.js"
 import type { CommandSpec } from "../../commands/command-types.js"
 import type { ModalContext } from "../../components/modal-stack.js"
 import { openExternalUrl } from "../../../infra/substrate/output/notify/open-external-url.js"
+import { isWorkingStatus } from "../../../protocol/session/status-protocol-types.js"
 import type { LauncherScope } from "../../../infra/process-supervisor.js"
 import type { Clipboard } from "../../terminal/clipboard.js"
 import type { HeaderDisplay } from "../state/create-header-display.js"
@@ -329,6 +330,7 @@ export function createModalModals(deps: ModalsDeps) {
           result={backgroundModal.backgroundModalResult()}
           cursor={backgroundModal.backgroundModalCursor()}
           navigationRevision={backgroundModal.backgroundModalNavigationRevision()}
+          hasWork={backgroundModal.backgroundModalHasWork()}
           filter={backgroundModal.backgroundModalFilter()}
           empty={backgroundModal.backgroundModalEmpty()}
           tail={backgroundModal.backgroundModalTail}
@@ -349,38 +351,44 @@ export function createModalModals(deps: ModalsDeps) {
     return backgroundModal
   })
   const status = kernelModal("status", () => kernelModalControllers.status(), ({ statusRows, useStatusModal }) => {
-    const foregroundBudget = () => {
+    const statusModalRows = () => {
       const sessionId = signals.foregroundId()
-      return sessionId ? signals.budgetView(sessionId) : undefined
+      const foreground = signals.foregroundStatus()
+      return [
+        ...statusRows({
+          sessionId,
+          accountHome: deps.directories.accountHome,
+          sessionSource: sessionId ? services.sessionDetails.view(sessionId)?.source : undefined,
+          working: isWorkingStatus(foreground),
+          activity: foreground?.activity,
+          modelLabel: signals.activeModelLabel(),
+          budget: sessionId ? signals.budgetView(sessionId) : undefined,
+          context: deps.header.contextCopy(),
+          activeSessionCount: deps.activeSessionCount(),
+          sessionCount: signals.sessionCount(),
+          appVersion: deps.appVersion,
+          projectRoot: signals.projectRoot(),
+          executionCwd: signals.sessionExecutionCwd(),
+          update: signals.updateStatus(),
+        }),
+        ...deps.moduleStatusRows(),
+      ]
     }
-    const statusModalRows = createMemo(() => [
-      ...statusRows({
-        sessionId: signals.foregroundId(),
-        sessionKind: signals.sessionKind(),
-        sessionState: signals.sessionState(),
-        modelLabel: signals.activeModelLabel(),
-        budget: foregroundBudget(),
-        context: deps.header.contextCopy(),
-        activeSessionCount: deps.activeSessionCount(),
-        sessionCount: signals.sessionCount(),
-        appVersion: deps.appVersion,
-        projectRoot: signals.projectRoot(),
-        executionCwd: signals.sessionExecutionCwd(),
-        update: signals.updateStatus(),
-      }),
-      ...deps.moduleStatusRows(),
-    ])
     const statusModal = useStatusModal({
       onOpen: deps.refreshModuleStatus,
       modal,
-      renderModal: () => (
-        <LazyStatusModal
-          rows={statusModalRows()}
+      renderModal: (rows) => {
+        // Listed sessions normally need only the catalog, which does not say who supplied the history.
+        createEffect(on(signals.foregroundId, (id) => {
+          if (id) onCleanup(services.sessionDetails.retain(id).release)
+        }))
+        return <LazyStatusModal
+          rows={rows()}
           cursor={statusModal.statusCursor()}
           onRowClick={statusModal.selectStatusRow}
           onClose={() => statusModal.closeStatusModal()}
         />
-      ),
+      },
       rows: statusModalRows,
       copy: (text) => clipboard.copy(text),
       activate: deps.activateModuleRow,

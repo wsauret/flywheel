@@ -16,7 +16,7 @@ describe("useSettingsModal auth profiles", () => {
       expect(modal.settingsView()).toMatchObject({ label: "Privacy & reporting" })
       const row = rowOf(modal, "allow-training-routes")
       expect(row.label).toBe("Allow training routes")
-      expect(row.description).toBe("Let providers train on requests sent through contributor routes.")
+      expect(row.description).toBe("Use contributor routes whose providers may train on what you send.")
       expect(valueOf(modal, "allow-training-routes")).toBe("Off")
       expect(row.scopeMark?.()).toBe("Default")
 

@@ -6,7 +6,7 @@ import { createEffect, createMemo, createSignal, on, Show } from "solid-js"
 import type { BuiltInCommandDescriptor } from "../../../../../src/protocol/commands/command-catalog-protocol-types.js"
 import { CAPABILITIES_DETAIL } from "../../../../../src/protocol/client/capabilities.js"
 import { moduleMenuRows } from "../../sheets/module-menu-rows.js"
-import { catalogSummary, COMMAND_MENU_SECTIONS } from "../../../client/commands/command-choices.js"
+import { catalogSummary, commandDetail, COMMAND_MENU_SECTIONS } from "../../../client/commands/command-choices.js"
 import { searchCommands } from "../../../../../src/protocol/settings/setting-catalog.js"
 import type { PanelSettings } from "../../../client/session-settings.js"
 import { offeredControls, sessionNoun, summaryOf } from "../../../client/session/view-state.js"
@@ -28,8 +28,7 @@ import "../../../styles/command-panel.css"
  *  command covers, such as copying the session ID.
  *
  *  The current value sits right-aligned; toggles and settings change in
- *  place without closing the panel; descriptions exist for hover and search,
- *  never as list text; and the long tail of rows is `filterOnly`, hidden
+ *  place without closing the panel; commands show their descriptions; and the long tail of rows is `filterOnly`, hidden
  *  until the user types.
  *
  *  A row that needs the host, such as the editor's file picker, appears only
@@ -44,7 +43,7 @@ export interface PanelRow {
   readonly label: string
   /** What a setting row applies to, after its name, when that is not every project (PI-INTERACTION-199). */
   readonly mark?: string | undefined
-  /** Hover tooltip and search text. Never rendered in the list. */
+  /** Search text, shown beside a command or on hover for other rows. */
   readonly description?: string
   /** Current value, right-aligned in a secondary colour. */
   readonly value?: string
@@ -158,7 +157,9 @@ function buildGroups(deps: PanelDeps, settingRows: () => readonly InPlaceSetting
     const reading = shortcut ? undefined : commandReading(client, command)
     const refusal = commandRefusal(client, command)
     return [{
-      ...(shortcut ?? { label: command.title, description: command.description }),
+      ...shortcut,
+      label: command.title,
+      description: command.description,
       id: `command:${command.id}`,
       command: command.id,
       tokens: [command.id, ...command.aliases],
@@ -309,14 +310,16 @@ export function createCommandPanel(deps: PanelDeps) {
     const query = deps.query()
     if (query === undefined) return []
     const rows = buildGroups(deps, settingRows).flatMap(group => group.rows.map(row => ({ row, title: group.title })))
-    const ranked = !query.trim() ? rows.filter(({ row }) => !row.filterOnly) : searchCommands(rows.map(({ row, title }) => ({
+    const searchable = rows.map(({ row, title }) => ({
       row, title, label: row.label, topic: row.topic ?? "", scopeMark: row.mark,
       tokens: row.tokens ?? [], keywords: row.keywords?.join(" ") ?? "", description: row.description ?? "",
-    })), query)
-    return ranked.map(({ row, title }, flatIndex) => ({
-      ...row,
+    }))
+    const ranked = !query.trim() ? searchable.filter(({ row }) => !row.filterOnly) : searchCommands(searchable, query)
+    return ranked.map((item, flatIndex) => ({
+      ...item.row,
+      ...(item.row.command ? { label: `/${item.row.command}`, description: commandDetail(item, query) ?? "" } : {}),
       flatIndex,
-      section: ranked[flatIndex - 1]?.title === title ? undefined : title,
+      section: ranked[flatIndex - 1]?.title === item.title ? undefined : item.title,
     }))
   })
   const activeIndex = createMemo(() => visible().findIndex((row) => row.id === selectedId()))
@@ -431,7 +434,7 @@ export function createCommandPanel(deps: PanelDeps) {
                   aria-selected={row().id === selectedId()}
                   aria-busy={row().working || undefined}
                   data-active={row().id === selectedId()}
-                  title={row().description}
+                  title={row().command ? undefined : row().description}
                   onMouseEnter={() => {
                     const query = deps.query()?.toLowerCase()
                     if (query && visible()[0]?.tokens?.includes(query)) return
@@ -441,7 +444,10 @@ export function createCommandPanel(deps: PanelDeps) {
                   onMouseDown={(event) => event.preventDefault()}
                   onClick={() => pick(row())}
                 >
-                  <span class="panel-label">{row().label}<Show when={row().mark}>{(mark) => <span class="panel-label-suffix"> · {mark()}</span>}</Show></span>
+                  <span class="panel-copy">
+                    <span class="panel-label">{row().label}<Show when={row().mark}>{(mark) => <span class="panel-label-suffix"> · {mark()}</span>}</Show></span>
+                    <Show when={row().command && row().description}>{description => <span class="panel-description"> {description()}</span>}</Show>
+                  </span>
                   {/* One virtual column for whatever a row shows on the
                       right, so values and toggles line up down the panel
                       instead of each ending at its own width. */}

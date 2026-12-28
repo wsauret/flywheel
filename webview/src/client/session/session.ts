@@ -1,6 +1,5 @@
 import type { ChatSearchRequest, ChatSearchResult, ProjectFilesRequest, ProjectFilesResult, TranscriptSearchRequest, TranscriptSearchResult } from "../../../../src/protocol/transcript/transcript-protocol-types.js"
 import { blockIdentity } from "../../../../src/protocol/transcript/block-identity.js"
-import type { CommandUse } from "../../../../src/protocol/commands/command-usage-protocol-types.js"
 import type { CommandOutcome } from "../../../../src/protocol/commands/command-catalog-protocol-types.js"
 import { isActiveActivity, type FrontendActivity, type FrontendEvent, type FrontendMutation, type RuntimeTransportHealth, type SessionCatalogRow, type SessionRow, type SessionTitlePatch } from "../../../../src/protocol/runtime/app-service-types.js"
 import { createWorkspaceStatusViews, WORKSPACE_STATUS_DOMAINS } from "./workspace/workspace-status-views.js"
@@ -79,7 +78,7 @@ export interface RuntimeSession extends SessionState, SessionInput {
   sessionDetail(sessionId: string): SessionRow | undefined
   /** Refresh workspace settings and the seats targeted by a mutation. Defaults to the shown seat. */
   refreshSettings(scope?: RuntimeAuthProfileWriteScope): Promise<void>
-  /** Reports one dispatch of a slash command, so every client ranks by it. */
+  /** Records a command for the terminal menu ranking. */
   recordCommandUse(name: string): Promise<void>
   /** The row this page holds for a session: its catalog row, or the detail
    *  of a held child. Undefined for a session the page holds no row for. */
@@ -196,7 +195,6 @@ export function createRuntimeSession(options: RuntimeSessionOptions): RuntimeSes
   let transportHealth: RuntimeTransportHealth = connection.health
   let initialSessionId = options.initialSessionId
   let git: GitView = { directories: {} }
-  let commandUsage: readonly CommandUse[] = []
   let disposed = false
 
   // Every resident's readers listen through the residency, which makes a
@@ -493,7 +491,6 @@ export function createRuntimeSession(options: RuntimeSessionOptions): RuntimeSes
   const readWorkspace = createWorkspaceReader({ connection, isDisposed: () => disposed, changed: emit })
 
   const refreshGit = () => readWorkspace("git", () => connection.query({ type: "gitSnapshot" }), (snapshot) => { git = { directories: snapshot.git.directories } })
-  const refreshCommandUsage = () => readWorkspace("command usage", () => connection.query({ type: "commandUsageSnapshot" }), (snapshot) => { commandUsage = snapshot.usage.uses })
 
   // The seat in use depends on which providers are usable, so a landed auth
   // patch reads it again; a read answers with the seat's own read beside it.
@@ -552,7 +549,7 @@ export function createRuntimeSession(options: RuntimeSessionOptions): RuntimeSes
       initialSessionId = undefined
       openTranscript(known, { address: true })
     }
-    for (const read of [refreshCatalog, refreshCommands, refreshWorkspaceSettings, refreshGit, refreshCommandUsage]) void read()
+    for (const read of [refreshCatalog, refreshCommands, refreshWorkspaceSettings, refreshGit]) void read()
   }
   const stopLanes = connection.onLane(() => { if (!disposed) seedWorkspace() })
 
@@ -577,10 +574,6 @@ export function createRuntimeSession(options: RuntimeSessionOptions): RuntimeSes
     }
     if (event.patch.cursor.domain === "git") {
       void refreshGit()
-      return
-    }
-    if (event.patch.cursor.domain === "commandUsage") {
-      void refreshCommandUsage()
       return
     }
     if (event.patch.cursor.domain === "commands") {
@@ -619,7 +612,6 @@ export function createRuntimeSession(options: RuntimeSessionOptions): RuntimeSes
     get runtimeVersion() { return catalog.runtimeVersion },
     get runtimeBuildId() { return catalog.runtimeBuildId },
     get git() { return git },
-    get commandUsage() { return commandUsage },
     get activeModel() { return currentSeat().activeModel },
     async recordCommandUse(name) {
       await connection.dispatch({ type: "command_usage.record", name })

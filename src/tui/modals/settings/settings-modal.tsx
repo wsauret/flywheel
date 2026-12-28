@@ -14,7 +14,6 @@ import { ModalFooter } from "../../components/modal/modal-footer.js"
 import { MODAL_CONTROL_COPY, MODAL_FRAME_WIDTHS } from "../../components/modal/modal-copy.js"
 import { ControlledTextField } from "../../components/controls/controlled-text-field.js"
 import { useKeyedListScroll } from "../../components/modal/scroll/use-keyed-list-scroll.js"
-import { WORKFLOWS_MODE_LABELS } from "../../../protocol/client/capabilities.js"
 import { createModalScrollController } from "../../components/modal/scroll/modal-scroll-controller.js"
 import { fittedScopeMark, scopeMarkText } from "./scope-mark.js"
 import { KERNEL_COMMAND_NAMES } from "../../../protocol/commands/command-names.js"
@@ -57,10 +56,9 @@ export function SettingsModal(props: SettingsModalProps) {
   const rowContentWidth = createMemo(() => Math.max(0, modalWidth() - 9))
   const valueColumn = createMemo(() => {
     const rows = visibleItems()
-    const widestLabel = Math.max(0, ...rows.map((row) => displayWidth(row.label) + displayWidth(scopeMarkText(row.scopeMark?.())) + (row.warning === undefined ? 0 : 4)))
-    const widestValue = Math.max(0, ...rows.map((row) => displayWidth(displayValue(row))))
-    // A value states the setting, so labels give up columns first; they keep
-    // at least half the row, and only a value wider than that is cut. A value
+    const widestLabel = Math.max(0, ...rows.map(fullLabelWidth))
+    const widestValue = Math.max(0, ...rows.map(row => displayWidth(displayValue(row))))
+    // Labels keep at least half the row. A value
     // that is cut anyway also gives up the columns that a whole scope mark
     // beside a short name needs (PI-INTERACTION-199), down to a recognizable value.
     const half = Math.floor(rowContentWidth() / 2)
@@ -69,17 +67,29 @@ export function SettingsModal(props: SettingsModalProps) {
     const labelColumn = wholeValueColumn >= half ? wholeValueColumn : Math.max(half, Math.min(widestMarkedLabel + 4, rowContentWidth() - MIN_RECOGNIZABLE_WIDTH))
     return Math.max(4, Math.min(widestLabel + 4, labelColumn))
   })
+  // A connection state can borrow space from its own name, never from
+  // another row's scope or the part that distinguishes two providers.
+  const rowColumn = (row: SettingsVisibleRow) => {
+    const column = valueColumn()
+    if (!row.account?.()) return column
+    const available = rowContentWidth() - valueWidth(row)
+    if (available >= column) return column
+    if (available >= fullLabelWidth(row) + 4) return available
+    if (row.scopeMark?.() || row.warning || available < MIN_RECOGNIZABLE_WIDTH) return column
+    const clipped = truncateToWidth(row.label, available - 4)
+    return visibleItems().some(other => other !== row && truncateToWidth(other.label, available - 4) === clipped) ? column : available
+  }
   const footerDescription = createMemo(() => {
     const row = visibleItems()[props.cursor]
     if (!row) return ""
-    if (row.kind === "group" && row.warning) return `${row.description}\n[!] ${row.warning}`
+    const column = rowColumn(row)
+    const clipped = fullLabelWidth(row) + 4 > column || valueWidth(row) > rowContentWidth() - column
+    const mark = scopeMarkText(row.scopeMark?.())
+    const reading = clipped ? `${row.label}${mark}: ${[rowValue(row), row.account?.()?.text].filter(Boolean).join(" ")}` : undefined
     const reason = refusalReason(row)
-    if (reason) return reason
-    if (row.warning) return `[!] ${row.warning}`
-    const valueClipped = displayWidth(displayValue(row)) > rowContentWidth() - valueColumn()
-    const markClipped = row.scopeMark?.() && displayWidth(scopeMarkText(row.scopeMark?.())) + Math.min(displayWidth(row.label), MIN_RECOGNIZABLE_WIDTH) + 4 > valueColumn()
-    if (valueClipped || markClipped) return `${row.label}${scopeMarkText(row.scopeMark?.())}: ${rowValue(row)}\n${row.description ?? ""}`
-    return row.description ?? ""
+    const warning = row.warning ? `[!] ${row.warning}` : undefined
+    const description = row.kind === "group" || (!reason && !warning) ? row.description : undefined
+    return [reading, row.override?.(), reason, description, !reason && warning].filter(Boolean).join("\n")
   })
   // The description wraps, so the list gives up each line past the first
   // and the whole modal still fits the terminal.
@@ -143,7 +153,7 @@ export function SettingsModal(props: SettingsModalProps) {
                 <Index each={visibleItems()} fallback={<text fg={theme.textMuted}>{view().presentation.value.trim() ? "No matches" : "No settings"}</text>}>
                   {(row, index) => <>
                     <Show when={heading(index)}>{label => <text fg={theme.textMuted} wrapMode="none">{`  ${label()}`}</text>}</Show>
-                    <SettingsModalRow row={row()} index={index} cursor={props.cursor} valueColumn={valueColumn()} onActivate={props.onActivate} />
+                    <SettingsModalRow row={row()} index={index} cursor={props.cursor} valueColumn={rowColumn(row())} width={rowContentWidth()} onActivate={props.onActivate} />
                   </>}
                 </Index>
               </scrollbox>
@@ -215,10 +225,10 @@ function markSelected(result: FilteredResult<string>, selectedIds: readonly stri
   }
 }
 
-function SettingsModalRow(props: { row: SettingsVisibleRow; index: number; cursor: number; valueColumn: number; onActivate: (index: number) => void }) {
+function SettingsModalRow(props: { row: SettingsVisibleRow; index: number; cursor: number; valueColumn: number; width: number; onActivate: (index: number) => void }) {
   const { theme } = useTheme()
   const active = createMemo(() => props.cursor === props.index)
-  const content = createMemo(() => new StyledText(rowChunks(props.row, active(), theme, props.valueColumn)))
+  const content = createMemo(() => new StyledText(rowChunks(props.row, active(), theme, props.valueColumn, props.width)))
 
   return (
     <box selectable={false} backgroundColor={active() ? theme.backgroundElement : undefined} paddingLeft={2} paddingRight={1} onMouseDown={() => props.onActivate(props.index)}>
@@ -230,7 +240,7 @@ function SettingsModalRow(props: { row: SettingsVisibleRow; index: number; curso
   )
 }
 
-function rowChunks(row: SettingsVisibleRow, active: boolean, theme: ReturnType<typeof useTheme>["theme"], valueColumn: number): TextChunk[] {
+function rowChunks(row: SettingsVisibleRow, active: boolean, theme: ReturnType<typeof useTheme>["theme"], valueColumn: number, width: number): TextChunk[] {
   const marker = stFg(active ? theme.primary : theme.textMuted)(active ? ">" : " ")
   const warning = row.warning === undefined ? "" : "[!] "
   const labelWidth = Math.max(0, valueColumn - 4 - displayWidth(warning))
@@ -239,7 +249,8 @@ function rowChunks(row: SettingsVisibleRow, active: boolean, theme: ReturnType<t
   const mark = fittedScopeMark(row.scopeMark?.(), labelWidth - Math.min(displayWidth(row.label), MIN_RECOGNIZABLE_WIDTH))
   const label = truncateToWidth(row.label, labelWidth - displayWidth(mark))
   const gap = " ".repeat(Math.max(2, valueColumn - 2 - displayWidth(warning) - displayWidth(label) - displayWidth(mark)))
-  const value = rowValue(row)
+  const account = valueColumn + valueWidth(row) <= width ? row.account?.() : undefined
+  const tone = row.unavailableReason?.() ? "textMuted" : row.valueTone?.() ?? (active ? "primary" : "textMuted")
 
   return [
     marker,
@@ -248,7 +259,8 @@ function rowChunks(row: SettingsVisibleRow, active: boolean, theme: ReturnType<t
     settingsLabelChunk(label, active, theme),
     ...(mark === "" ? [] : [stFg(theme.textMuted)(mark)]),
     stFg(theme.text)(gap),
-    stFg(valueColor(value, active, theme))(displayValue(row)),
+    stFg(theme[tone])(displayValue(row)),
+    ...(account ? [stFg(account.tone === "healthy" ? theme.success : account.tone === "warning" ? theme.warning : theme.textMuted)(` ${account.text}`)] : []),
   ]
 }
 
@@ -266,15 +278,13 @@ function displayValue(row: SettingsVisibleRow): string {
   return row.kind === "cycle" && row.onStep !== undefined && refusalReason(row) === undefined ? `‹ ${value} ›` : value
 }
 
-/** YES, On, Ask first, NO, Off, None, N/A, and the CLI-forced policy label
- *  are the status vocabulary every row shares, so they keep one colour
- *  wherever the cursor is; any other value follows the cursor. Ask first and
- *  a CLI-forced policy are effective capabilities, so they read as enabled;
- *  None is a disabled numeric limit, so it reads as off. */
-function valueColor(value: string, active: boolean, theme: ReturnType<typeof useTheme>["theme"]) {
-  if (value === "YES" || value === WORKFLOWS_MODE_LABELS.ask || value === "On" || value.startsWith("On - ") || value === "On for this run via CLI") return theme.primary
-  if (value === "NO" || value === "Off" || value === "None" || value === "N/A") return theme.textMuted
-  return active ? theme.primary : theme.textMuted
+function fullLabelWidth(row: SettingsVisibleRow): number {
+  return displayWidth(row.label) + displayWidth(scopeMarkText(row.scopeMark?.())) + (row.warning === undefined ? 0 : 4)
+}
+
+function valueWidth(row: SettingsVisibleRow): number {
+  const account = row.account?.()
+  return displayWidth(displayValue(row)) + (account ? 1 + displayWidth(account.text) : 0)
 }
 
 function settingsLabelChunk(label: string, active: boolean, theme: ReturnType<typeof useTheme>["theme"]): TextChunk {

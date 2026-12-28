@@ -115,7 +115,7 @@ export function RemoteModal(props: RemoteModalProps) {
   const initiationDetail = () => {
     const state = view()?.processInitiation
     if (state === undefined) return ""
-    return props.processInitiationPending ? `${state} · ${state === "unavailable" ? "repair" : "change"} in progress` : initiationReading(state)
+    return initiationReading(state, props.processInitiationPending)
   }
   // A reading too wide for the detail column goes under its label, where it
   // wraps whole hints, so its key is never cut (PI-INTERACTION-192).
@@ -207,9 +207,10 @@ export function RemoteModal(props: RemoteModalProps) {
 }
 
 /** Whether a phone can start a runtime here while nothing is running, and how to change that. */
-function initiationReading(state: NonNullable<RuntimeRemoteView["processInitiation"]>): string {
-  if (state === "unavailable") return "unavailable · press i to repair"
-  return state === "on" ? "on · press i to turn off" : "off · press i to turn on"
+function initiationReading(state: NonNullable<RuntimeRemoteView["processInitiation"]>, pending: boolean): string {
+  const value = state === "on" ? "On" : state === "off" ? "Off" : "unavailable"
+  const action = state === "unavailable" ? "repair" : state === "on" ? "turn off" : "turn on"
+  return pending ? `${value} · ${state === "unavailable" ? "repair" : "change"} in progress` : `${value} · press i to ${action}`
 }
 
 function deviceReading(device: RuntimeRemoteView["devices"][number]): string {

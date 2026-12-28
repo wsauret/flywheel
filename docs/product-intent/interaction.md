@@ -314,7 +314,7 @@ On the web client a bare slash opens a menu of settings and frequent actions in 
 
 ## PI-INTERACTION-083: The terminal command menu ranks commands by account-wide use
 
-The terminal's command menu ranks commands by how often the person used each one. Command use counts cover the whole account, and the web Commands sheet shows them.
+The terminal's command menu ranks commands by how often the person used each one. Command use counts cover the whole account, and no client shows them.
 
 ## PI-INTERACTION-018: Links remain one interactive target
 
@@ -968,7 +968,7 @@ In the terminal, one key selects the lowest row in view that a click would open.
 
 ## PI-INTERACTION-081: Each command and setting has one name and one way in
 
-The terminal, desktop web, phone, and editor offer every command under the same name, slash token, and aliases. The name appears in menus, palettes, and the heading of the surface it opens. Each command accepts the same arguments and performs the same action. An unknown command keeps its text in the prompt with the same notice on every client. Settings shows the same sections, order, row names, choices, and effects. Device permissions and the choice of terminal alert belong to their host.
+The terminal, desktop web, phone, and editor offer every command under the same name, slash token, and aliases. Each accepts the same arguments and performs the same action. A command list shows each command with one short sentence about its effect. The name heads the surface it opens. Search covers names and aliases, and shows an alias that alone matched. An unknown command keeps its text in the prompt with the same notice on every client. Settings shows the same sections, order, row names, choices, and effects. Device permissions and the choice of terminal alert belong to their host.
 
 ## PI-INTERACTION-082: Leaving a session ends no work, and Close session ends it now
 

@@ -42,8 +42,8 @@ export const remoteModule = {
     // loads only for a launch that offers or opens a project on one.
     { domain: "terminalRemote", id: "remote", value: { load: async () => (await import("./terminal/terminal-remote.js")).terminalRemote } },
     { domain: "config", id: remoteConfigSection.key, value: remoteConfigSection },
-    { domain: "commands", id: REMOTE_COMMAND, value: { id: REMOTE_COMMAND, title: REMOTE_COMMAND_NAME, description: "Pair a phone or a browser and manage remote access", aliases: REMOTE_COMMAND_ALIASES, menu: { group: "top", rank: 80 }, opens: REMOTE_SURFACE } },
-    { domain: "settings", id: "remote", value: { control: "binary", topic: "Remote devices", shortcutRank: 250, label: "Enable remote access", description: "Access this machine from paired devices" } },
-    { domain: "settings", id: "remote-keep-awake", value: { control: "config-boolean", section: remoteConfigSection.key, key: "keep_awake", defaultValue: true, topic: "Remote devices", label: "Keep Awake For Phone", description: "Keep this machine awake while a phone uses a runtime it started?" } },
+    { domain: "commands", id: REMOTE_COMMAND, value: { id: REMOTE_COMMAND, title: REMOTE_COMMAND_NAME, description: "Use Flywheel from your phone or another browser", aliases: REMOTE_COMMAND_ALIASES, menu: { group: "top", rank: 80 }, opens: REMOTE_SURFACE } },
+    { domain: "settings", id: "remote", value: { control: "binary", topic: "Remote devices", shortcutRank: 250, label: "Enable remote access", description: "Let paired phones and browsers use this machine." } },
+    { domain: "settings", id: "remote-keep-awake", value: { control: "config-boolean", section: remoteConfigSection.key, key: "keep_awake", defaultValue: true, topic: "Remote devices", label: "Keep awake for phone", description: "Keep this machine awake while a project opened by phone stays open." } },
   ],
 } as const satisfies FirstPartyModule

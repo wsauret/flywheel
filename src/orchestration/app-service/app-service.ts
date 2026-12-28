@@ -157,7 +157,7 @@ export interface FlywheelAppServiceDeps extends AuthMutationDeps, SettingsMutati
 
   readonly subscriptionSpendConsent: { mutate(mutation: SubscriptionSpendConsentMutation): Promise<SubscriptionSpendConsentMutationResult> }
   readonly gitAiAttribution: GitAiAttributionProjection
-  /** Account-global slash-command use counts, the ranking every client shares. */
+  /** All clients record command use. The terminal ranks its menus by these counts. */
   readonly commandUsage: CommandUsageProjection
   /** Executes built-in commands in this composition, the one that published their descriptors. */
   readonly commandInvoke: CommandInvokeService

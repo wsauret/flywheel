@@ -144,9 +144,18 @@
 .sheet-row-button:hover:not([aria-disabled="true"]) { background: var(--fw-list-hover); }
 .sheet-row-button[aria-disabled="true"] { color: var(--fw-fg-muted); cursor: default; }
 .sheet-row-main { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
-/* A row's column of text buttons keeps the width of its longest label, and the text beside it wraps in the rest. */
-.sheet-row-actions { flex: 0 0 auto; display: flex; flex-direction: column; gap: var(--fw-s1); }
-.sheet-row-actions > button { white-space: nowrap; }
+.mcp-summary { display: flex; align-items: center; }
+/* Reserve progress beside the name, not above the actions a person just pressed. */
+.mcp-disclosure { flex: 1; min-width: 0; position: relative; }
+.mcp-disclosure .sheet-row-name { padding-inline-end: 5em; }
+.mcp-disclosure [role="status"] { position: absolute; inset: 7px var(--fw-s2) auto auto; pointer-events: none; }
+.mcp-summary [data-state="failed"] { color: var(--fw-error); }
+.mcp-summary [data-state="needs_auth"] { color: var(--fw-warning); }
+.mcp-summary > .secondary { flex: 0 0 auto; max-width: 48%; }
+/* Line up with the name: the row padding, the fold mark, and its gap. */
+.mcp-server > :not(.mcp-summary) { padding: var(--fw-s1) var(--fw-s2) var(--fw-s1) calc(var(--fw-s2) + 10px + var(--fw-s3)); overflow-wrap: anywhere; }
+.sheet-row-actions { display: flex; flex-wrap: wrap; gap: var(--fw-s1); }
+.sheet-row-actions > button { min-width: 0; overflow-wrap: anywhere; }
 .sheet-row-label { font-weight: 500; overflow-wrap: anywhere; }
 .sheet-row-topic { color: var(--fw-fg-muted); font-size: var(--fw-text-xs); overflow-wrap: anywhere; }
 .sheet-row-topic.tone-warn,
@@ -172,7 +181,9 @@
   word-break: break-word;
   white-space: pre-line;
 }
-.status-reading { display: flex; align-items: center; min-width: 0; }
+.sheet-row-detail[data-tone="healthy"] { color: var(--fw-success); }
+.sheet-row-detail[data-tone="warning"] { color: var(--fw-warning); }
+.status-reading { display: flex; align-items: center; min-width: 0; min-height: 44px; }
 .status-reading > .ghost { width: 44px; height: 44px; }
 /* Keep the update and restart lines in place while their readings change.
    A longer failure still shows in full. */

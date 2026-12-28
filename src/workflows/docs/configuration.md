@@ -25,7 +25,7 @@ Flywheel writes the release last dismissed in the welcome notice. Users must not
 - Application: `next-request`. Applies when the next provider request captures configuration.
 - Application: `use-time-revalidate`. Revalidates from disk when the protected operation starts.
 
-Let selected processes outlive Flywheel; you must stop them.
+Let chosen processes keep running after Flywheel ends. You must stop them.
 
 ```toml
 allow_persistent_processes = false
@@ -295,7 +295,7 @@ region = "example"
 - Default: `"auto"`
 - Application: `live`. Applies to the running interface immediately.
 
-Connect borders in Terminal.app; Auto detects the terminal.
+Connects broken borders in Terminal.app.
 
 ```toml
 compatible_rendering = "auto"
@@ -431,7 +431,7 @@ output_limit = 1
 - Default: `"theme"`
 - Application: `live`. Applies to the running interface immediately.
 
-Theme tints, or the standard green and red every diff tool uses.
+Use the colors of the theme, or standard green and red.
 
 ```toml
 diff_colors = "theme"
@@ -462,7 +462,7 @@ disabled_modules = []
 - Default: `[]`
 - Application: `next-request`. Applies when the next provider request captures configuration.
 
-Turn off sections of the instructions that Flywheel gives its agents.
+Turn off parts of the instructions that Flywheel gives its agents.
 
 ```toml
 disabled_prompt_sections = []
@@ -522,7 +522,7 @@ foreground_bash_hold_seconds = 240
 - Application: `live`. Applies to the running interface immediately.
 - Application: `use-time-revalidate`. Revalidates from disk when the protected operation starts.
 
-Save notes and reset large idle sessions before cache expiry.
+Compact a large idle session before its cache expires.
 
 ```toml
 idle_compaction = true
@@ -1829,7 +1829,7 @@ desktop = true
 - Default: `500000`
 - Application: `next-request`. Applies when the next provider request captures configuration.
 
-Compact after this many context tokens. 0 turns it off.
+Compact a session at this many tokens. 0 turns it off.
 
 ```toml
 proactive_compaction_threshold = 500000
@@ -2823,7 +2823,7 @@ require_workflow_confirmation = false
 - Application: `next-request`. Applies when the next provider request captures configuration.
 - Application: `use-time-revalidate`. Revalidates from disk when the protected operation starts.
 
-Refuse Bash commands that write outside the project.
+Block known writes outside the project, worktrees, and .flywheel folders.
 
 ```toml
 shell_write_guard = true
@@ -2837,7 +2837,7 @@ shell_write_guard = true
 - Default: `false`
 - Application: `live`. Applies to the running interface immediately.
 
-Show the backend build id on the welcome card.
+Show the build ID on the welcome card.
 
 ```toml
 show_build = false
@@ -3028,7 +3028,7 @@ auto_install = true
 - Default: `"chatgpt"`
 - Application: `next-request`. Applies when the next provider request captures configuration.
 
-The first web retrieval provider Flywheel tries.
+The web search that Flywheel tries first.
 
 ```toml
 [web_search]
@@ -3060,7 +3060,7 @@ max_attempts = 50
 - Default: `"nord"`
 - Application: `live`. Applies to the running interface immediately.
 
-Write tool colors only. Markdown keeps the interface theme.
+Code colors in the Write preview.
 
 ```toml
 write_syntax_theme = "nord"

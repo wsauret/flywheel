@@ -23,6 +23,7 @@ export function createGitAiAttributionRow(input: {
     label: input.row.label,
     description: input.row.description,
     scopeMark: input.row.scopeMark,
+    valueTone: () => input.enabled() ? "primary" : "textMuted",
     value: () => {
       if (input.enabled() !== true) return "Off"
       const reading = gitAiAttributionReading(input.status())
@@ -48,7 +49,7 @@ export function createGitAiAttributionRow(input: {
           return result.ok ? { ok: true } : { ok: false, error: { message: result.error.message } }
         },
         label: input.row.label,
-        success: `${input.row.label} ${next ? "enabled" : "disabled"}`,
+        success: `${input.row.label} ${next ? "on" : "off"}`,
       })
     }),
   }

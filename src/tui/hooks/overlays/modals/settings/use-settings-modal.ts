@@ -400,6 +400,7 @@ export function useSettingsModal(deps: SettingsModalDeps): SettingsModalHook {
     }],
     "project-profile": () => [{
       kind: "single-select", ...named("project-profile"),
+      valueTone: () => deps.auth()?.profile.projectBinding === undefined ? "textMuted" : undefined,
       value: () => {
         const profile = deps.auth()?.profile
         const binding = profile?.projectBinding
@@ -441,10 +442,11 @@ export function useSettingsModal(deps: SettingsModalDeps): SettingsModalHook {
     }],
     "auto-install": () => [{
       kind: "cycle", ...named("auto-install"),
-      value: () => {
+      valueTone: () => deps.updateStatus()?.autoInstall.persisted ? "primary" : "textMuted",
+      value: () => deps.updateStatus()?.autoInstall.persisted ? "On" : "Off",
+      override: () => {
         const policy = deps.updateStatus()?.autoInstall
-        if (!policy) return "NO"
-        return policy.persisted && policy.forcedOff ? "Off for this run via environment" : yesNo(policy.persisted)
+        return policy && autoInstallCopy(policy).override
       },
       unavailableReason: () => deps.updateStatus() ? undefined : UPDATE_POLICY_PENDING,
       // oxlint-disable-next-line solid/reactivity -- boundary: callback becomes a keyboard event handler.
@@ -464,6 +466,7 @@ export function useSettingsModal(deps: SettingsModalDeps): SettingsModalHook {
     }],
     "proactive-compaction-threshold": () => [{
       kind: "edit", ...named("proactive-compaction-threshold"),
+      valueTone: () => settings.values.proactiveCompactionThreshold === 0 ? "textMuted" : undefined,
       value: () => settings.values.proactiveCompactionThreshold === 0 ? "None" : formatTokens(settings.values.proactiveCompactionThreshold),
       edit: {
         hint: "Compact after this many input tokens. Enter 0 to turn it off.",
@@ -482,6 +485,7 @@ export function useSettingsModal(deps: SettingsModalDeps): SettingsModalHook {
       const days = () => settings.projectSetting("autoDeleteSessionDays")
       return [{
         kind: "edit", ...row,
+        valueTone: () => days() === 0 ? "textMuted" : undefined,
         value: () => { const current = days(); return current === undefined ? "N/A" : formatAutoDeleteSessionDays(current) },
         unavailableReason: () => days() === undefined ? configPendingReason() : undefined,
         edit: {
@@ -514,10 +518,11 @@ export function useSettingsModal(deps: SettingsModalDeps): SettingsModalHook {
     },
     "allow-persistent-processes": () => [{
       kind: "cycle", ...named("allow-persistent-processes"),
-      value: () => {
+      valueTone: () => deps.capabilities.view()?.persistentProcesses.persisted ? "primary" : "textMuted",
+      value: () => deps.capabilities.view()?.persistentProcesses.persisted ? "On" : "Off",
+      override: () => {
         const policy = deps.capabilities.view()?.persistentProcesses
-        if (!policy) return "NO"
-        return !policy.persisted && policy.effective && policy.forcedByCli ? "On for this run via CLI" : yesNo(policy.persisted)
+        return policy && persistentProcessesCopy(policy).override
       },
       // oxlint-disable-next-line solid/reactivity -- boundary: callback becomes a keyboard event handler.
       ...cycleRowActions(() => {
@@ -654,6 +659,3 @@ export function useSettingsModal(deps: SettingsModalDeps): SettingsModalHook {
     selectSettingsOption: controller.selectOption,
   }
 }
-
-
-const yesNo = (value: boolean) => value ? "YES" : "NO"

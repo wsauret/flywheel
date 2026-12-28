@@ -49,26 +49,46 @@ describe("built-in command definitions", () => {
         const row = rows.find(option => option.id === command.id)
         expect(row?.value).toBe(`/${command.id}`)
         expect(row?.title).toBe(command.title)
-        expect(row?.footer?.split(" ")).toEqual([command.id, ...command.aliases].map(token => `/${token}`))
+        expect(command.description.length).toBeLessThanOrEqual(60)
       }
+      for (const width of [60, 44]) {
+        rendered.resize(width, 36)
+        modal.paste("/sessions")
+        await rendered.renderOnce()
+        expect(rendered.captureCharFrame()).toMatch(/> \/sessions +Find, open,.*… +ctrl\+s/)
+        modal.clear()
+        palette.openCommandPalette()
+        modal.paste("/login")
+        await rendered.renderOnce()
+        expect(rendered.captureCharFrame()).toMatch(/> \/auth\s+also \/login/)
+        modal.clear()
+        palette.openCommandPalette()
+        modal.paste("/shortcuts")
+        await rendered.renderOnce()
+        expect(rendered.captureCharFrame()).toMatch(/> \/shortcuts\s+List/)
+        expect(rendered.captureCharFrame()).not.toContain("/hotkeys")
+        modal.clear()
+        palette.openCommandPalette()
+      }
+      rendered.resize(110, 36)
       modal.paste("/restart")
       await rendered.renderOnce()
-      expect(rendered.captureCharFrame()).toMatch(/> \/restart\s+Restart/)
+      expect(rendered.captureCharFrame()).toMatch(/> \/restart\s+Restart Flywheel and keep running work/)
       modal.input({ name: "return" })
       expect(activations).toEqual(["/restart"])
     } finally { rendered.renderer.destroy(); await rendered.renderer.closed }
   })
 
-  it("includes the bound shortcut in the published command description", () => {
+  it("keeps the bound shortcut separate from the sentence", () => {
     const definitions = buildCommandDefinitions(id => id === "help" ? "ctrl+p" : "", [
       { id: "help", title: "Commands", description: "List every command", aliases: [], opens: "commands" },
     ])
-    expect(commandsToOptions(commandSpecs(definitions))[0]?.description).toBe("List every command (ctrl+p)")
+    expect(commandsToOptions(commandSpecs(definitions))[0]).toMatchObject({ description: "List every command", rightDetail: "ctrl+p" })
   })
 
   it("opens Usage through the module's published command outcome", async () => {
     expect(buildCommandDefinitions(() => "ctrl+u").some(({ spec }) => spec.id === "usage")).toBe(false)
-    const [definition] = bindRuntimeCommandDefinitions([{ id: "usage", title: "Usage", description: "View subscription usage and request spend", aliases: [] }], () => "")
+    const [definition] = bindRuntimeCommandDefinitions([{ id: "usage", title: "Usage", description: "See what is left of your plans and what you spent", aliases: [] }], () => "")
     if (!definition) throw new Error("Expected the module command binding")
     const { context, dispatch, openSurface } = commandContext({ kind: "open", surface: "usage" })
     expect(await definition.execute(context, undefined)).toBe(true)

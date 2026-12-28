@@ -79,7 +79,7 @@ export const LOGIN_QUESTION_COPY = {
   decline: "End waiting runs",
   starting: "Starting login…",
   cancelHint: "esc end waiting runs",
-  finishHint: "enter finish login  esc end waiting runs",
+  finishHint: "enter finish login · esc end waiting runs",
   lead: (question: RuntimeAuthLoginQuestion) => `Log in as ${question.accountDisplayName} in profile ${question.profileDisplayName}.`,
   detail: (question: RuntimeAuthLoginQuestion) => `${question.providerDisplayName} refused the login for ${question.accountDisplayName} in profile ${question.profileDisplayName}. Log in again to continue any waiting runs in this project. Choose "End waiting runs" to end them with the login error. Later runs on this account also end until a new login.`,
 } as const

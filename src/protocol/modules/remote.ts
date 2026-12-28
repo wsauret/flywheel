@@ -8,14 +8,12 @@ import type { RuntimePosition } from "../runtime/runtime-ui-protocol-types.js"
  *  whole on every change. */
 export type RemoteConnectionState = "off" | "connecting" | "connected" | "reconnecting"
 
-/** The relay attachment as a person reads it: attached or not, never the
- *  transport's own state. A lost attachment says so with its reason; the
- *  machine is already reattaching on its own. */
+/** Name the relay to distinguish the machine's connection from attached devices. */
 function relayReading(connection: RemoteConnectionState): string {
   switch (connection) {
-    case "connected": return "attached"
+    case "connected": return "Connected to relay"
     case "off": return "off"
-    case "connecting": return "not attached yet"
+    case "connecting": return "Connecting to relay"
     case "reconnecting": return "not attached; the relay dropped the machine"
   }
 }
@@ -170,10 +168,11 @@ export const remoteProtocol = defineProtocolModule({
     },
     status: (read) => {
       const view = read(remoteDomain)
-      return view === undefined ? [] : [
-        { id: "remote-relay", label: "Remote relay", value: relayReading(view.connection), action: open },
-        { id: "remote-devices", label: "Paired devices", value: `${view.devices.length} paired, ${view.attachedClients} attached`, action: open },
-      ]
+      if (!view) return []
+      const value = view.connection === "off" && view.devices.length === 0
+        ? "off"
+        : `${relayReading(view.connection)} · ${view.devices.length} paired, ${view.attachedClients} attached`
+      return [{ id: "remote", label: REMOTE_COMMAND_NAME, value, ...(view.lastError ? { hint: view.lastError, tone: "warning" as const } : {}), action: open }]
     },
   },
   composer: {

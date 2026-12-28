@@ -384,9 +384,11 @@ describe("useBackgroundModal", () => {
       press("g")
       expect(ids()).toEqual([])
       expect(modal.backgroundModalEmpty()).toBe("No active background work · a shows all")
+      expect(modal.backgroundModalHasWork()).toBe(true)
 
 
       setState({ status: "ready", rows: [] })
+      expect(modal.backgroundModalHasWork()).toBe(false)
       expect(modal.backgroundModalCursor()).toBe(0)
       dispose()
     })

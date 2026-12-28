@@ -45,13 +45,13 @@ export const papercutsModule = {
   protocol: moduleProtocol({ contract: papercutsProtocol, create: createPapercutsProtocol }),
   facts: { prefixes: ["papercut."], sessionSchemas: () => PapercutRecordedFactSchemas },
   contributions: [
-    { domain: "settings", id: "papercuts", value: { control: "binary", topic: "Agents & workflows", shortcutRank: 160, label: "Papercuts", description: "Log problems in the open repository; drain them with /papercuts" } },
+    { domain: "settings", id: "papercuts", value: { control: "binary", topic: "Agents & workflows", shortcutRank: 160, label: "Papercuts", description: "Let agents note small problems here. /papercuts works through them." } },
     { domain: "tools", id: papercutLogDefinition.name, value: { kind: "tool", name: papercutLogDefinition.name, declaration: declaration(papercutLogDefinition, 90) } },
     { domain: "tools", id: papercutDisposeDefinition.name, value: { kind: "tool", name: papercutDisposeDefinition.name, declaration: declaration(papercutDisposeDefinition, 91) } },
     { domain: "commands", id: "papercuts", value: {
       id: "papercuts",
       title: "Papercuts",
-      description: "Drain project papercuts in this session, with any words that follow the command as direction",
+      description: "Fix the small problems that agents noted",
       aliases: [],
       execute: async (host, argument) => {
         const session = host.session

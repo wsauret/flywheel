@@ -40,7 +40,9 @@ describe("useSettingsModal controls", () => {
       const { modal, settings, configDispatch } = createModal()
       modal.openSettingsModal()
 
+      expect(valueOf(modal, "diff-colors")).toBe("Theme")
       activate(modal, "diff-colors")
+      expect(valueOf(modal, "diff-colors")).toBe("Standard")
       expect(configDispatch).toHaveBeenLastCalledWith({ type: "config.mutate", setting: { id: "diffColors", expected: { kind: "value", value: "theme" }, desired: "standard" } })
       expect(settings.values.diffColors).toBe("standard")
 
@@ -58,15 +60,15 @@ describe("useSettingsModal controls", () => {
     })
   })
 
-  it("shows binary controls as YES or NO cycles", () => {
+  it("shows binary controls as On or Off cycles", () => {
     clearMocks()
     createRoot((dispose) => {
       const { modal } = createModal({ initialUpdateAutoInstall: true })
       modal.openSettingsModal()
 
-      for (const id of ["diff-colors", "show-thinking", "skills", "subagents", "learning", "background-commands", "auto-install"]) {
+      for (const id of ["show-thinking", "skills", "subagents", "learning", "background-commands", "auto-install"]) {
         expect(rowOf(modal, id).kind).toBe("cycle")
-        expect(["YES", "NO"]).toContain(valueOf(modal, id))
+        expect(["On", "Off"]).toContain(valueOf(modal, id))
       }
       dispose()
     })

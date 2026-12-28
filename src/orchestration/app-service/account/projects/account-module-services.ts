@@ -55,7 +55,7 @@ export interface AccountModuleService {
   readonly reportFault?: RuntimeFaultReporter
   /** Settles this module's dormant project resources before a live owner starts. */
   prepareProject?(projectRoot: string): Promise<void>
-  /** The module's Keep Awake For Phone references, one per project a phone
+  /** The module's Keep awake for phone references, one per project a phone
    *  woke. `held` answers whether the project's serving marker must keep it
    *  across a stop. `hold` takes it again when the service opens a project
    *  whose marker names it. */

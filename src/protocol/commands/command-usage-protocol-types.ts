@@ -1,14 +1,13 @@
 import type { RuntimePosition } from "../runtime/runtime-ui-protocol-types.js"
 
 /** One slash token and how many times a person has dispatched it. */
-export interface CommandUse {
+interface CommandUse {
   readonly name: string
   readonly count: number
 }
 
-/** Account-global slash-command usage: the one ranking source every client
- *  orders its command lists by. Sorted by count, then name, so a client takes
- *  the head for "most used" without sorting again. */
+/** Account-wide command use for terminal menu ranking, sorted by count,
+ *  then name. All clients record dispatches. */
 export interface CommandUsageView {
   readonly uses: readonly CommandUse[]
 }

@@ -63,8 +63,7 @@ export function createShellCommands(deps: ShellCommandsDeps) {
     offCommands: signals.offCommands,
     catalog: services.commandCatalogReadiness,
     agentInView: overlays.transcriptInView.currentAgent,
-    // The dispatcher knows a command ran; the runtime keeps the count so
-    // every client ranks by the same one.
+    // Only the dispatcher knows when a client-side command ran.
     recordUsage: createCommandUsageRecorder(deps.appService),
   })
   const commands = useCommands({

@@ -49,12 +49,12 @@ export const mcpModule = {
     { domain: "commands", id: MCP_COMMAND, value: {
       id: MCP_COMMAND,
       title: MCP_COMMAND_NAME,
-      description: "View MCP server status and reauthenticate",
+      description: "Check, repair, or turn off MCP servers",
       aliases: [],
       menu: { group: "top", rank: 90 },
       opens: MCP_SURFACE,
     } },
-    { domain: "settings", id: "mcp", value: { control: "binary", topic: "Tools & permissions", shortcutRank: 190, label: "MCP servers", description: "Connect external tool servers and offer their tools through code" } },
+    { domain: "settings", id: "mcp", value: { control: "binary", topic: "Tools & permissions", shortcutRank: 190, label: "MCP servers", description: "Connect MCP servers and let agents use their tools." } },
     { domain: "cli", id: "mcp", value: {
       usage: MCP_USAGE,
       leadingOptions: ["--local"],

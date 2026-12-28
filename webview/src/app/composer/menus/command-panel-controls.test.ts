@@ -102,6 +102,15 @@ test("typing chat, the old word, still finds the actions on the session in front
   } finally { mounted.dispose() }
 })
 
+test("typing the old name Discovery finds the File search switch and turns it on in place", async () => {
+  const mounted = await fixture.mountChildCommandPanel({ chat: true, settings: true, query: "discovery" })
+  try {
+    assert.deepEqual(mounted.labels(), ["File search"])
+    await mounted.pick("File search")
+    assert.deepEqual(mounted.settingWrites, [{ kind: "set-module", moduleId: "discovery", on: true }])
+  } finally { mounted.dispose() }
+})
+
 test("the catalog footer counts the commands the Commands sheet lists on this host, is a button, so it shows the press state, and a tap opens the Commands sheet", async () => {
   const fork = { id: "fork", title: "Fork session", description: "Fork", aliases: [] }
   // The reference remains available even on a host that takes no chords.
@@ -124,31 +133,31 @@ test("a bare slash keeps in-place settings in shortcut order between the top and
   try {
     const outline = mounted.outline()
     assert.deepEqual(outline.map((section) => section.section), ["Common", "Settings", "Session", "More"])
-    assert.deepEqual(outline[0]?.rows, ["Authentication", "Background work", "Keyboard shortcuts"])
+    assert.deepEqual(outline[0]?.rows, ["/auth", "/bg", "/shortcuts"])
     assert.deepEqual(outline[1]?.rows, [
-      "Active profile · This session", "Profile for this project · workspace", "Show build",
+      "/profile · This session", "Profile for this project · workspace", "Show build",
       "Git AI attribution · Default", "Allow training routes · Default", "Copilot limit · Default",
-      "Show thinking", "Write syntax theme", "Diff colours", "Compatible rendering", "Automatic updates", "Auto compact at",
+      "Show thinking", "Write syntax theme", "Diff colors", "Compatible rendering", "Automatic updates", "Auto compact at",
       "Idle compaction", "Auto-delete unused sessions · workspace", "Capabilities preset", "Workflow mode",
-      "Subagents", "Web search", "Restrict Bash writes", "Allow persistent processes", "Bash", "Steps",
+      "Subagents", "Web search", "Restrict Bash writes", "Allow persistent processes", "Bash", "Steps", "File search",
       "Web search provider", "Exa web search", "GitHub Copilot", "Enable remote access",
     ])
-    assert.deepEqual(outline[2]?.rows.slice(0, 2), ["New session", "Compact session"])
-    assert.deepEqual(outline[3]?.rows, ["Commands"])
+    assert.deepEqual(outline[2]?.rows.slice(0, 2), ["/new", "/compact"])
+    assert.deepEqual(outline[3]?.rows, ["/help"])
   } finally { mounted.dispose() }
   const typed = await fixture.mountChildCommandPanel({ builtInCommands: fixture.PUBLISHED_COMMANDS, query: "fork" })
   try {
-    assert.ok(typed.labels().includes("Fork session"), typed.labels().join(", "))
+    assert.ok(typed.labels().includes("/fork"), typed.labels().join(", "))
   } finally { typed.dispose() }
 })
 
 test("Close session is one row, the catalog command that /close finds, which closes the chat now and is refused in an agent's view", async () => {
-  const close = { id: "close", title: "Close session", description: "End this session's work now", aliases: [], opens: "close-chat", menu: { group: "chat", rank: 80 } } as const
+  const close = { id: "close", title: "Close session", description: "Stop this session's work and close it", aliases: [], opens: "close-chat", menu: { group: "chat", rank: 80 } } as const
   const closes = (dispatched: readonly unknown[]) => dispatched.filter((mutation) => typeof mutation === "object" && mutation !== null && "type" in mutation && mutation.type === "session.close")
   const chat = await fixture.mountChildCommandPanel({ builtInCommands: [close], chat: true, query: "close" })
   try {
-    assert.equal(chat.labels().filter((label) => label === "Close session").length, 1, chat.labels().join(", "))
-    await chat.pick("Close session")
+    assert.equal(chat.labels().filter((label) => label === "/close").length, 1, chat.labels().join(", "))
+    await chat.pick("/close")
     assert.deepEqual(closes(chat.dispatched), [{ type: "session.close", sessionId: "parent-chat" }])
   } finally { chat.dispose() }
   const agent = await fixture.mountChildCommandPanel({ builtInCommands: [close], query: "close" })
@@ -169,8 +178,8 @@ test("an in-place setting row shows its value and changes it from the keyboard w
     await mounted.key("Show thinking", "ArrowLeft")
     assert.deepEqual(mounted.settingWrites, [{ kind: "set-show-thinking", on: false }])
     // A choice shows its value's name, and the arrows step through its values either way.
-    assert.equal(mounted.control("Diff colours").value, "Theme")
-    await mounted.key("Diff colours", "ArrowRight")
+    assert.equal(mounted.control("Diff colors").value, "Theme")
+    await mounted.key("Diff colors", "ArrowRight")
     const themes = WRITE_SYNTAX_THEME_OPTIONS.map((option) => option.value)
     await mounted.key("Write syntax theme", "ArrowLeft")
     assert.deepEqual(mounted.settingWrites.slice(1), [{ kind: "set-diff-colors", mode: "standard" }, { kind: "set-write-syntax-theme", theme: themes.at(themes.indexOf("nord") - 1) }])
@@ -178,10 +187,10 @@ test("an in-place setting row shows its value and changes it from the keyboard w
     assert.equal(mounted.control("Auto compact at").value, "50,000")
     await mounted.key("Auto compact at", "Enter")
     assert.deepEqual(mounted.sheets, ["settings"])
-    await mounted.key("Active profile · This session", "ArrowRight")
+    await mounted.key("/profile · This session", "ArrowRight")
     await mounted.key("Profile for this project · workspace", "ArrowRight")
     assert.equal(mounted.settingWrites.length, 3)
-    await mounted.key("Active profile · This session", "Enter")
+    await mounted.key("/profile · This session", "Enter")
     await mounted.key("Profile for this project · workspace", "Enter")
     assert.deepEqual(mounted.sheets, ["settings", "profiles", "settings"])
     assert.equal(mounted.settingWrites.length, 3)
@@ -191,15 +200,15 @@ test("an in-place setting row shows its value and changes it from the keyboard w
 test("slash search keeps one Active profile command and counts one use per pick across Settings publication", async () => {
   const mounted = await fixture.mountChildCommandPanel({ builtInCommands: fixture.PUBLISHED_COMMANDS, query: "/PROFILE" })
   try {
-    const row = mounted.row("Active profile")
+    const row = mounted.row("/profile")
     assert.ok(row)
     const use = { type: "command_usage.record", name: "profile" }
     const before = mounted.dispatched.length
-    await mounted.pick("Active profile")
+    await mounted.pick("/profile")
     assert.deepEqual(mounted.dispatched.slice(before), [use])
     mounted.publishSettings()
-    const marked = "Active profile · This session"
-    assert.deepEqual(mounted.labels().filter(label => label.startsWith("Active profile")), [marked])
+    const marked = "/profile · This session"
+    assert.deepEqual(mounted.labels().filter(label => label.startsWith("/profile")), [marked])
     assert.equal(mounted.control(marked).value, "Default")
     await mounted.pick(marked)
     assert.deepEqual(mounted.dispatched.slice(before), [use, use])
@@ -212,13 +221,13 @@ test("Settings cannot supply a missing profile command and slash search offers A
   const builtInCommands = [{ id: "available", title: "Available models", aliases: [], description: "Choose models", opens: "provider-models" }]
   const mounted = await fixture.mountChildCommandPanel({ builtInCommands, settings: true, query: "available" })
   try {
-    assert.deepEqual(mounted.labels(), ["Available models"])
-    await mounted.pick("Available models")
+    assert.deepEqual(mounted.labels(), ["/available"])
+    await mounted.pick("/available")
     assert.deepEqual(mounted.sheets, ["provider-models"])
   } finally { mounted.dispose() }
   const missing = await fixture.mountChildCommandPanel({ builtInCommands, settings: true, query: "profile" })
   try {
-    assert.ok(!missing.labels().some(label => label.startsWith("Active profile")))
+    assert.ok(!missing.labels().some(label => label.startsWith("/profile")))
   } finally { missing.dispose() }
 })
 
@@ -226,13 +235,13 @@ test("the panel lists Background work only while background work runs, and no co
   const mounted = await fixture.mountChildCommandPanel({ builtInCommands: fixture.PUBLISHED_COMMANDS, background: 0 })
   try {
     const labels = mounted.labels()
-    assert.ok(labels.includes("Authentication"), labels.join(", "))
-    assert.ok(!labels.includes("Background work"), labels.join(", "))
+    assert.ok(labels.includes("/auth"), labels.join(", "))
+    assert.ok(!labels.includes("/bg"), labels.join(", "))
     // Usage is a module surface this host has not mounted.
-    assert.ok(!labels.includes("Usage"), labels.join(", "))
-    assert.ok(labels.includes("Keyboard shortcuts"), labels.join(", "))
-    await mounted.pick("Authentication")
-    await mounted.pick("Keyboard shortcuts")
+    assert.ok(!labels.includes("/usage"), labels.join(", "))
+    assert.ok(labels.includes("/shortcuts"), labels.join(", "))
+    await mounted.pick("/auth")
+    await mounted.pick("/shortcuts")
     assert.deepEqual(mounted.sheets, ["providers", "shortcuts"])
   } finally { mounted.dispose() }
 })

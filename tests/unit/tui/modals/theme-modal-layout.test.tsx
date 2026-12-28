@@ -22,7 +22,7 @@ it("keeps the theme frame in place while saving a highlight", async () => {
     const first = before.findIndex((line) => line.includes("> flywheel"))
     expect(first).toBeGreaterThanOrEqual(0)
     expect(before[first + 1]).toContain("twilight")
-    const footer = before.findIndex((line) => line.includes("enter/esc close"))
+    const footer = before.findIndex((line) => line.includes("esc close"))
     expect(footer).toBeGreaterThan(first + 1)
 
     setCursor(1)

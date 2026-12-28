@@ -1,3 +1,4 @@
+import type { providerStatusReading } from "../../../protocol/client/auth/auth-status-state.js"
 import type { Accessor } from "solid-js"
 import type { FilteredResult } from "../../components/modal/select/modal-select-types.js"
 import type { PersistedSettingDefinition } from "../../../orchestration/config/schema/setting-definitions.js"
@@ -65,6 +66,10 @@ interface InteractiveRow {
   description?: string
   /** Task terms from the catalog that the name and description do not cover. */
   keywords?: string
+  valueTone?: Accessor<"primary" | "textMuted" | undefined>
+  account?: Accessor<ReturnType<typeof providerStatusReading>>
+  /** What overrides the stored switch for this run, shown in the footer. */
+  override?: Accessor<string | undefined>
   tokens?: readonly string[]
   /** The controls inside this row's own view. No list shows them, and a settings search finds each one. */
   finds?: readonly (SettingsRow & { readonly topic: string })[]
@@ -163,13 +168,18 @@ interface SimpleSettingRowAdapter {
  *  feedback names the row as the catalog does. */
 export function simpleSettingRow(definition: SimpleDefinition, row: Pick<InteractiveRow, "id" | "label" | "scopeMark"> & { readonly description: string }, adapter: SimpleSettingRowAdapter): SettingsRow {
   const presentation = definition.presentation
+  const valueTone: NonNullable<InteractiveRow["valueTone"]> = () => {
+    const current = adapter.read(definition)
+    if (typeof current === "boolean") return current ? "primary" : "textMuted"
+    return current === "on" ? "primary" : current === "off" ? "textMuted" : undefined
+  }
   const formatEnumValue = (current: string): string => presentation.kind === "simple-enum"
     ? presentation.valueLabels?.[current] ?? current.replace(/^./, (character) => character.toUpperCase())
     : ""
   const value = (): string => {
     const current = adapter.read(definition)
-    if (presentation.kind === "simple-boolean") return current === true ? "YES" : "NO"
-    if (presentation.valueFormat === "yes-no") return current === presentation.values[1] ? "YES" : "NO"
+    if (presentation.kind === "simple-boolean") return current === true ? "On" : "Off"
+    if (presentation.valueFormat === "yes-no") return current === presentation.values[1] ? "On" : "Off"
     return typeof current === "string" ? formatEnumValue(current) : ""
   }
   const step = (direction: -1 | 1): void => {
@@ -184,9 +194,9 @@ export function simpleSettingRow(definition: SimpleDefinition, row: Pick<Interac
       return
     }
     const message = presentation.kind === "simple-boolean"
-      ? `${row.label} ${next ? "enabled" : "disabled"}`
+      ? `${row.label} ${next ? "on" : "off"}`
       : `${row.label} set to ${formatEnumValue(typeof next === "string" ? next : "")}`
     adapter.showFeedback({ message, variant: "success" })
   }
-  return { kind: "cycle", id: row.id, label: row.label, description: row.description, ...(row.scopeMark === undefined ? {} : { scopeMark: row.scopeMark }), value, ...cycleRowActions(step) }
+  return { kind: "cycle", id: row.id, label: row.label, description: row.description, ...(row.scopeMark === undefined ? {} : { scopeMark: row.scopeMark }), value, valueTone, ...cycleRowActions(step) }
 }

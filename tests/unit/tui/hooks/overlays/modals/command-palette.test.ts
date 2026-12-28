@@ -100,9 +100,9 @@ describe("useCommandPalette", () => {
       expect(rowIndex).toBeGreaterThanOrEqual(0)
       const newRow = rows[rowIndex]
       const exitRow = rows.find(r => r.kind === "option" && r.option.id === "exit")
-      expect(newRow?.kind === "option" ? newRow.option.description : undefined).toContain("ctrl+n")
+      expect(newRow?.kind === "option" ? newRow.option.rightDetail : undefined).toContain("ctrl+n")
       expect(exitRow?.kind).toBe("option")
-      expect(exitRow?.kind === "option" ? exitRow.option.description : undefined).not.toContain("ctrl+")
+      expect(exitRow?.kind === "option" ? exitRow.option.rightDetail : undefined).toBeUndefined()
       expect(rows.some(row => row.kind === "option" && row.option.id === "help")).toBe(false)
 
       palette.handleRowClick(rowIndex)

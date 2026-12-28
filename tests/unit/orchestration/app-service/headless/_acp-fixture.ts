@@ -62,7 +62,7 @@ const MODELS = [
 export const CHAT = { kind: "role", roleId: "chat" } as const
 
 /** The description the runtime's command catalog gives the compact command. */
-export const COMPACT_DESCRIPTION = "Compact the context of this session"
+export const COMPACT_DESCRIPTION = "Shorten what this session sends to the model"
 
 /** The model and effort of the session's chat seat. */
 interface Seat {

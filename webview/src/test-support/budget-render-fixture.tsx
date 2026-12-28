@@ -90,7 +90,6 @@ function state(budget: BudgetSummary = LOADING_BUDGET, health: RuntimeHealth = {
     projectRoot: "/tmp/project",
     git: { directories: {} },
     runtimeVersion: "test",
-    commandUsage: [],
   }
 }
 
@@ -183,10 +182,10 @@ export function mountCommandPanelBudget() {
       /** The ready budget with the trigger that the runtime published for the session. */
       setPublishedTrigger(compactionTriggerTokens: number) { setCurrent(withCompact({ ...READY_BUDGET, compactionTriggerTokens })) },
       spendRow: () => panelRow("Spend"),
-      compactRow: () => panelRow("Compact session"),
-      compactValue: () => withClass(panelRow("Compact session") ?? root, "panel-value"),
+      compactRow: () => panelRow("/compact"),
+      compactValue: () => withClass(panelRow("/compact") ?? root, "panel-value"),
       compactValueText: () => {
-        const value = withClass(panelRow("Compact session") ?? root, "panel-value")
+        const value = withClass(panelRow("/compact") ?? root, "panel-value")
         return value === undefined ? "" : textContent(value)
       },
     }
@@ -369,19 +368,10 @@ export function mountStatusBudget(nullableDetailBudget = false, source: "durable
         },
       },
     }
-    const roleView = (model: string) => ({
-      assignments: { chat: { model, effort: "high" } },
-      serving: { slot: { kind: "role", roleId: "chat" }, selection: { model, effort: "high" } },
-    } as const)
-    let publish: Parameters<ClientViewState["subscribeRoleAssignments"]>[1] | undefined
     const root = createElement("root")
     insert(root, createComponent(ClientContext.Provider, {
       value: {
-        ...client(() => ({
-          ...current(),
-          roleAssignments: () => roleView("chat-model"),
-          subscribeRoleAssignments: (_, listener) => { publish = listener; return () => { publish = undefined } },
-        }), query, () => { reconnects.push(1) }),
+        ...client(current, query, () => { reconnects.push(1) }),
         host: fakeClientHost({ capabilities: { writeClipboardText: async (text) => { copies.push(text) } } }),
         openSheet: (sheet) => { opened.push(sheet) },
       },
@@ -391,7 +381,9 @@ export function mountStatusBudget(nullableDetailBudget = false, source: "durable
       dispose,
       copies,
       opened,
-      changeModel: (model: string) => publish?.(roleView(model)),
+      setCwd: (executionCwd: string) => setCurrent(frame => ({ ...frame, executionCwd })),
+      copiesFor: () => nodes(root).map(node => String(node.properties["aria-label"])).filter(label => label.startsWith("Copy ")),
+      reconnect: () => nodes(root).find(node => node.tag === "button" && textContent(node) === "Reconnect"),
       copy(label: string) {
         const click = nodes(root).find((node) => node.properties["aria-label"] === `Copy ${label}`)?.properties.onClick
         if (typeof click !== "function") throw new TypeError(`Missing Copy ${label}`)
@@ -401,32 +393,27 @@ export function mountStatusBudget(nullableDetailBudget = false, source: "durable
       selectChild() { setCurrent((frame) => ({ ...frame, sessionId: "child", children: [fakeSessionSummary({ id: "child", kind: "subagent", title: "Child" })] })) },
       setReady() { setCurrent(state(READY_BUDGET)) },
       setBudget(budget: BudgetSummary) { setCurrent(state(budget)) },
-      setBusy(busy: boolean) { setCurrent((value) => ({ ...value, busy })) },
+      setWork(busy: boolean, working: boolean) { setCurrent((value) => ({ ...value, busy, activity: busy ? "generating" : "idle", sessions: [summary({ working })] })) },
       setHealth(health: RuntimeHealth) { setCurrent(state(LOADING_BUDGET, health)) },
-      runtimeRow: () => rowLabelled(root, "Runtime"),
+      runtimeRow: () => rowLabelled(root, "Connection"),
       runtimeText: () => {
-        const row = rowLabelled(root, "Runtime")
+        const row = rowLabelled(root, "Connection")
         return row === undefined ? "" : textContent(row)
       },
       /** The tone class the Runtime row's label carries. */
       runtimeTone: () => {
-        const label = nodes(rowLabelled(root, "Runtime") ?? root).find((node) => typeof node.properties.class === "string" && node.properties.class.split(" ").includes("sheet-row-label"))
+        const label = nodes(rowLabelled(root, "Connection") ?? root).find((node) => typeof node.properties.class === "string" && node.properties.class.split(" ").includes("sheet-row-label"))
         const classes = label?.properties.classList
         const tone = typeof classes === "object" && classes !== null ? Object.entries(classes).find(([name, on]) => on === true && name.startsWith("tone-"))?.[0] : undefined
         return tone?.slice("tone-".length)
       },
       reconnects: () => reconnects.length,
-      rolesText: () => {
-        const row = rowLabelled(root, "Roles")
-        return row === undefined ? "" : textContent(row)
-      },
       settle: async () => { for (let index = 0; index < 12; index += 1) await Promise.resolve() },
       text: () => textContent(root),
-      sessionDetail: () => withClass(rowNamed(root, "ID") ?? root, "sheet-row-detail"),
       spendValue: () => withClass(rowNamed(root, "Spend") ?? root, "sheet-row-value"),
       sessionDetailText: () => {
-        const detail = withClass(rowNamed(root, "ID") ?? root, "sheet-row-detail")
-        return detail === undefined ? "" : textContent(detail)
+        const mark = withClass(rowNamed(root, "ID") ?? root, "sheet-row-mark")
+        return mark === undefined ? "" : textContent(mark)
       },
       spendValueText: () => {
         const value = withClass(rowNamed(root, "Spend") ?? root, "sheet-row-value")

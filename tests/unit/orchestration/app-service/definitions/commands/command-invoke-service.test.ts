@@ -154,7 +154,7 @@ describe("command invocation", () => {
 
   test("a withheld kernel command names the modules that provide it while an available one runs", async () => {
     const { invoke: withoutProducers } = service({ moduleSelection: () => catalog(SHIPPED_MODULES, ["background-commands", "subagents", "workflows"]) })
-    expect(await withoutProducers(invocation({ id: "bg" }))).toEqual({ kind: "unavailable", message: '"/bg" needs one of the Background Commands, Subagents, or Workflows modules, which are off. Turn one on in Settings.' })
+    expect(await withoutProducers(invocation({ id: "bg" }))).toEqual({ kind: "unavailable", message: '"/bg" needs one of the Background commands, Subagents, or Workflows modules, which are off. Turn one on in Settings.' })
     const { invoke: uninstalled } = service({ moduleSelection: () => catalog([syntheticModule]) })
     expect(await uninstalled(invocation({ id: "bg" }))).toEqual({ kind: "unavailable", message: '"/bg" is not available to invoke' })
     const { invoke } = service()

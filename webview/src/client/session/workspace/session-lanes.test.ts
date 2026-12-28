@@ -75,7 +75,8 @@ test("the page reads nothing before its first lane, and the first lane reads eac
 
   fake.lanes.open()
   await settle()
-  for (const type of ["snapshot", "updateSnapshot", "commandCatalog", "gitSnapshot", "commandUsageSnapshot", "waitingSessionsSnapshot", "unreadChatsSnapshot"]) assert.equal(fake.count(type), 1, type)
+  assert.equal(fake.count("commandUsageSnapshot"), 0)
+  for (const type of ["snapshot", "updateSnapshot", "commandCatalog", "gitSnapshot", "waitingSessionsSnapshot", "unreadChatsSnapshot"]) assert.equal(fake.count(type), 1, type)
   session.dispose()
 })
 
@@ -235,7 +236,7 @@ test("a page that ends with no event reopens the chat its tab read last, and a p
 test("a workspace read lost with its lane shows no failure", async () => {
   const diagnostics: string[] = []
   const fake = laneConnection({ lose: [
-    "snapshot", "authStatusSnapshot", "updateSnapshot", "commandCatalog", "configSnapshot", "gitSnapshot", "commandUsageSnapshot", "waitingSessionsSnapshot", "unreadChatsSnapshot", "modelAssignments",
+    "snapshot", "authStatusSnapshot", "updateSnapshot", "commandCatalog", "configSnapshot", "gitSnapshot", "waitingSessionsSnapshot", "unreadChatsSnapshot", "modelAssignments",
     "moduleSnapshot", "gitAiAttributionSnapshot", "definitionStalenessSnapshot", "githubStatusSnapshot", "mcpStatusSnapshot", "papercutCountSnapshot", "projectNotificationSnapshot", "remoteSnapshot", "storageSnapshot", "cloudAgentsSnapshot",
   ] })
   const session = createRuntimeSession({ connection: fake.connection, onDiagnostic: (message) => { diagnostics.push(message) } })

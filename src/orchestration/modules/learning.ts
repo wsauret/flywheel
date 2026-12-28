@@ -208,18 +208,18 @@ export const learningModule = {
       render: ({ tools, memorySnapshot }) => memorySnapshot === null ? undefined : renderMemoryPromptFragment(memorySnapshot, tools.has("memory")),
     } },
     { domain: "memory", id: "learning-memory", value: { snapshot: ({ projectRoot, accountHome }, scope) => renderMemorySnapshot(createMemoryStoreConfig(projectRoot, accountHome), scope) } },
-    { domain: "settings", id: "learning", value: { control: "binary", topic: "Agents & workflows", shortcutRank: 160, label: "Learning", description: "Enable durable memory and learning tools" } },
+    { domain: "settings", id: "learning", value: { control: "binary", topic: "Agents & workflows", shortcutRank: 160, label: "Learning", description: "Let agents save memories and skills for later sessions." } },
     { domain: "commands", id: "memory", value: {
       id: "memory",
       title: "Memory",
-      description: "Run memory maintain to propose a memory curation and choose what to apply, or memory history to list memory writes",
+      description: "Tidy saved memories, or list what was saved",
       aliases: [],
       execute: async (host, argument) => (await import("./learning/review/memory-command.js")).runMemoryCommand(host, argument),
     } },
     { domain: "commands", id: "learn", value: {
       id: "learn",
       title: "Learn",
-      description: "Run the learning review on this session now",
+      description: "Look for lessons in this session now",
       aliases: [],
       execute: async (host) => {
         const reviewed = await host.session?.review()

@@ -300,7 +300,8 @@ describe("catalog-exhaustive complete-off behavior", () => {
       for (const term of ["/header", "/statusline", "widgets", "status line"]) expect(search(term)[0]).toBe("Header");
       for (const { name } of PROMPT_SECTION_SWITCHES) expect(search(name)[0]).toBe("Built-in instructions");
       expect(search("Desktop only").includes("Desktop only")).toBe(host === "terminal")
-      expect(search("files")[0]).toBe("File tools");
+      expect(search("files").slice(0, 2)).toEqual(["File search", "File tools"]);
+      expect(search("Discovery")[0]).toBe("File search");
       expect(search("rename profile")[0]).toBe("Manage profiles");
       expect(search("Home")).toContain("Available models");
       expect(search("Accounts & models")).toContain("Manage profiles");
@@ -333,7 +334,7 @@ describe("catalog-exhaustive complete-off behavior", () => {
     }
     expect(labels("Appearance & notifications").join("|")).toContain("Notifications|Desktop notifications|Show build");
     expect(labels("Privacy & reporting")).toEqual(["Allow training routes", "Bug reports", "Automatic crash reports", "Git AI attribution"]);
-    expect(labels("Remote devices")).toEqual(["Machines", "Remote access pairing", "Enable remote access", "Keep Awake For Phone"]);
+    expect(labels("Remote devices")).toEqual(["Machines", "Remote access pairing", "Enable remote access", "Keep awake for phone"]);
     expect(labels("Presets & reset")).toEqual(["Capabilities preset", "Reset to defaults"]);
     const shortcuts = settingShortcuts(modules);
     expect(shortcuts.slice(0, 7).map((entry) => entry.label)).toEqual([

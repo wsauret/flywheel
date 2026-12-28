@@ -53,7 +53,7 @@ export function openDoctorModal(modal: ModalContext, client: Pick<RuntimeClient,
           </scrollbox>
           <box flexDirection="row" columnGap={2} flexShrink={0}>
             <Button label={report.loading ? DOCTOR.checking : DOCTOR.again} hotkey="r" disabled={report.loading} onPress={refresh} />
-            <text fg={theme.textMuted}>{scroll.hasOverflow() && modalWidth() >= 48 ? "↑↓ scroll · Esc close" : "Esc close"}</text>
+            <text fg={theme.textMuted}>{scroll.hasOverflow() && modalWidth() >= 48 ? "↑↓ scroll · esc close" : "esc close"}</text>
           </box>
         </ModalFrame>
       )

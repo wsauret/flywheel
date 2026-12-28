@@ -70,7 +70,7 @@ interface MachinePairing {
 export interface AccountRelayService {
   /** Called after the account publishes opening, before live project services start. */
   prepareProject(projectRoot: string): Promise<void>
-  /** The account's Keep Awake For Phone references by project. `held`
+  /** The account's Keep awake for phone references by project. `held`
    *  answers whether a phone's wake holds `projectRoot` awake. `hold` holds
    *  an open `projectRoot` awake, as a phone's wake of it does, until the
    *  project closes: a successor calls it for a project the phone kept awake

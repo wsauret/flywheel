@@ -40,7 +40,7 @@ function fastSwitchText(result: FastSwitch): string {
 export const fastCommand = {
   id: "fast",
   title: KERNEL_COMMAND_NAMES.fast,
-  description: "Switch faster replies on or off for the session or agent in view",
+  description: "Turn faster replies on or off for this session or agent",
   aliases: [],
   menu: { group: "top", rank: 25 },
   target: { kind: "transcript-in-view" },

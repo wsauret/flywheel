@@ -182,7 +182,7 @@ function ItemView(props: { readonly item: Exclude<CloudAgentsItem, CloudAgentsAc
       case "choice": return { label: item.label, value: item.id === "scope"
         ? item.options.map((option) => option === item.value ? `[${option}]` : option).join(" / ")
         : `${item.value ?? item.placeholder} ›`, valueColor: item.value === undefined ? theme.textMuted : theme.text, detail: undefined }
-      case "switch": return { label: item.label, value: item.working ? "saving..." : item.on ? "on" : "off", valueColor: item.working || !item.on ? theme.textMuted : theme.success, detail: item.detail }
+      case "switch": return { label: item.label, value: item.working ? "saving..." : item.on ? "On" : "Off", valueColor: item.working || !item.on ? theme.textMuted : theme.success, detail: item.detail }
       default: return undefined
     }
   })

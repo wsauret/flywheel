@@ -29,6 +29,6 @@ export const discoveryModule = {
       glob_files: { capabilities: [], scriptFunction: "Bun.Glob", safeToRepeat: true, create: () => ({ tool: globFilesDefinition }) },
     }) } },
     { domain: "tools", id: "search", value: { kind: "tool", name: "search", declaration: declaration(searchDefinition, 5, "Search file contents with ripgrep regex or literal patterns.") } },
-    { domain: "settings", id: "discovery", value: { control: "binary", topic: "Tools & permissions", shortcutRank: 190, label: "Discovery", description: "Allow agents to search file contents and list paths" } },
+    { domain: "settings", id: "discovery", value: { control: "binary", topic: "Tools & permissions", shortcutRank: 190, label: "File search", description: "Let agents search files and list folders." } },
   ],
 } as const satisfies FirstPartyModule

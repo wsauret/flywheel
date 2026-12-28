@@ -76,7 +76,7 @@ export const experimentsModule = {
     { domain: "commands", id: "experiment", value: {
       id: "experiment",
       title: "Experiment",
-      description: "Run an experiment loop: design <goal>, start, off, clear, finalize, override, or dashboard",
+      description: "Improve something by measuring each change",
       aliases: [],
       execute: async (host, argument) => {
         const session = host.session
@@ -131,7 +131,7 @@ export const experimentsModule = {
     } },
     // The experiment-charter and experiment-finalize methods run only on this module's tools (ARCH-STRUCTURE-031).
     { domain: "definitions", id: "experiments", value: { kind: "bundle", root: fileURLToPath(new URL("experiments/definitions", import.meta.url)) } },
-    { domain: "settings", id: "experiments", value: { control: "binary", topic: "Agents & workflows", shortcutRank: 190, label: "Experiments", description: "Allow agents to run autonomous experiment loops" } },
+    { domain: "settings", id: "experiments", value: { control: "binary", topic: "Agents & workflows", shortcutRank: 190, label: "Experiments", description: "Let agents improve something by measuring each change." } },
   ],
   observers: [{
     seam: "chat",

@@ -294,7 +294,7 @@ send_keys s; sleep 0.2
 send_keys e; sleep 0.2
 send_keys s; sleep 0.2
 wait_and_capture 1 "T-31a-palette-filter.log"
-assert_contains "T-31a-palette-filter.log" "Sessions" "T-31a-sessions-visible" || true
+assert_contains "T-31a-palette-filter.log" "/sessions" "T-31a-sessions-visible" || true
 
 # ── T-32: Palette Esc closes and returns to prompt ──
 echo "T-32: Palette Esc close"

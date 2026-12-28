@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test"
-import { authStatusPresentation, providerModuleValue } from "../../../../src/tui/modals/auth/auth-status-presentation.js"
+import { authStatusPresentation } from "../../../../src/tui/modals/auth/auth-status-presentation.js"
 
 describe("shared auth status presentation", () => {
   it("classifies source and expiry without credentials", () => {
@@ -12,9 +12,4 @@ describe("shared auth status presentation", () => {
     expect(authStatusPresentation({ source: "keyless", expired: false })).toEqual({ configured: true, text: "No key needed", tone: "healthy" })
   })
 
-  it("prefixes the status for Settings and uses Not connected for missing or unconfigured providers", () => {
-    expect(providerModuleValue({ source: "oauth", expired: true })).toBe("On - Expired")
-    expect(providerModuleValue({ source: "unconfigured", expired: false })).toBe("On - Not connected")
-    expect(providerModuleValue(undefined)).toBe("On - Not connected")
-  })
 })

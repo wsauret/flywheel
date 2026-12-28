@@ -94,6 +94,10 @@ describe("createSlashSuggestions ranking", () => {
     const commands = buildCommandCatalog(() => "", publishedCommands())
     const options = commandsToOptions(commands)
     const first = (query: string) => searchCommandOptions(options, query)[0]!
+    expect(first("/Tasks").description).toStartWith("also /tasks")
+    expect(first("tsks").description).toStartWith("also /tasks")
+    expect(first("auth").description).not.toContain("also")
+    expect(searchCommandOptions(options, "status").find(option => option.id === "header")?.description).not.toContain("also")
     expect(["mo", "eff", "q", "conf"].map(query => first(query).value)).toEqual(["/model", "/effort", "/exit", "/settings"])
     for (const name of commands.flatMap(command => [command.id, ...(command.aliases ?? [])])) {
       for (let length = 1; length <= name.length; length++) {

@@ -17,10 +17,10 @@ export const contextViewModule = {
     { domain: "commands", id: CONTEXT_VIEW_COMMAND, value: {
       id: CONTEXT_VIEW_COMMAND,
       title: CONTEXT_VIEW_COMMAND_NAME,
-      description: "Show what the session sends to the model, part by part, with the size and the text of each part",
+      description: "Show what this session sends to the model",
       aliases: [],
       opens: CONTEXT_VIEW_SURFACE,
     } },
-    { domain: "settings", id: "context-view", value: { control: "binary", topic: "Sessions & storage", shortcutRank: 235, label: "Context view", description: "Show each part of what a session sends to the model" } },
+    { domain: "settings", id: "context-view", value: { control: "binary", topic: "Sessions & storage", shortcutRank: 235, label: "Context view", description: "Show each part of what a session sends to the model." } },
   ],
 } as const satisfies FirstPartyModule

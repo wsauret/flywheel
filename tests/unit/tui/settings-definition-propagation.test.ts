@@ -29,10 +29,10 @@ describe("settings definition propagation", () => {
     })
 
     expect(row).toMatchObject({ kind: "cycle", id: "synthetic", label: "Synthetic setting", description: "Controls the synthetic behavior." })
-    expect(row.kind === "cycle" && row.value()).toBe("NO")
+    expect(row.kind === "cycle" && row.value()).toBe("Off")
     if (row.kind === "cycle") row.onActivate()
     expect(value).toBe(true)
-    expect(feedback).toEqual(["Synthetic setting enabled"])
+    expect(feedback).toEqual(["Synthetic setting on"])
   })
 
   it("wraps backward to the last labeled enum value", () => {

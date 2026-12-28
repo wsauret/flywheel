@@ -26,8 +26,13 @@ export function persistentProcessesCopy(policy: PersistentProcesses): RuntimePol
   return { override: persistentProcessesOverride(policy), saved: persistentProcessesSaved(policy, !policy.persisted) }
 }
 
-export function autoInstallCopy(policy: AutoInstall): RuntimePolicyCopy {
-  return { override: autoInstallOverride(policy), saved: autoInstallSaved(policy, !policy.persisted) }
+/** The switch and Status read the same stored setting and run override. */
+export function autoInstallCopy(policy: AutoInstall): RuntimePolicyCopy & { readonly summary: string } {
+  return {
+    override: autoInstallOverride(policy),
+    saved: autoInstallSaved(policy, !policy.persisted),
+    summary: `Automatic updates ${policy.persisted ? "on" : "off"}${policy.forcedOff ? ", held off for this run" : ""}`,
+  }
 }
 
 /** The command line can force persistent processes on. */
@@ -42,12 +47,12 @@ function autoInstallOverride(policy: AutoInstall): string | undefined {
 
 /** What a successful Persistent processes write changed. */
 function persistentProcessesSaved(policy: PersistentProcesses, enabled: boolean): string {
-  if (enabled) return "Persistent processes enabled for future runs"
-  return policy.forcedByCli ? "Persistent processes disabled for future runs; still on for this run by the command line" : "Persistent processes disabled for future runs"
+  if (enabled) return "Persistent processes on for future runs"
+  return policy.forcedByCli ? "Persistent processes off for future runs; still on for this run by the command line" : "Persistent processes off for future runs"
 }
 
 /** What a successful Automatic updates write changed. */
 function autoInstallSaved(policy: AutoInstall, enabled: boolean): string {
-  if (!enabled) return "Automatic updates disabled"
-  return policy.forcedOff ? "Automatic updates enabled for future runs; still off for this run by the environment" : "Automatic updates enabled"
+  if (!enabled) return "Automatic updates off"
+  return policy.forcedOff ? "Automatic updates on for future runs; still off for this run by the environment" : "Automatic updates on"
 }

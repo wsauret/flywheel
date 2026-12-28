@@ -74,7 +74,7 @@ test("Settings shows every catalog row, by its catalog name and in catalog order
     const shown = mounted.rowLabels()
     assert.deepEqual(shown.filter((label) => catalog.includes(label)), catalog)
     assert.deepEqual(mounted.outline(), [
-      ["Appearance & notifications", "Header", "Theme", "Compatible rendering", "Diff colours", "Font", "Show build", "Show thinking", "Write syntax theme"],
+      ["Appearance & notifications", "Header", "Theme", "Compatible rendering", "Diff colors", "Font", "Show build", "Show thinking", "Write syntax theme"],
       ["Sessions & storage", "Sessions", "Auto compact at", "Auto-delete unused sessions", "Idle compaction"],
       ["Accounts & models", "Authentication", "Manage profiles", "Models", "Available models", "Active profile", "Profile for this project", "GitHub Copilot"],
       ["Usage & costs", "Copilot limit"],
@@ -103,7 +103,20 @@ test("Settings shows every catalog row, by its catalog name and in catalog order
     assert.ok(menu.take().length > 0)
     for (let frame = 0; frame < 10; frame++) mounted.publishTranscript()
     assert.equal(menu.take().length, 0)
+    const copilot = mounted.toggle("GitHub Copilot")
+    assert.ok(copilot)
+    for (const label of ["GitHub Copilot", "Exa web search"]) {
+      assert.equal(mounted.toggle(label)?.properties["aria-label"], `${label}: Not connected`)
+      assert.ok(mounted.text().includes(`${label}Not connected`))
+    }
+    assert.doesNotMatch(mounted.text(), /Serve models|Search with Exa/)
+    mounted.connect("copilot")
+    assert.equal(copilot.properties["aria-label"], "GitHub Copilot: Connected")
+    assert.match(mounted.text(), /GitHub CopilotConnected/)
     mounted.disable("provider-github-copilot")
+    assert.equal(mounted.toggle("GitHub Copilot"), copilot)
+    assert.equal(copilot.properties["aria-label"], "GitHub Copilot")
+    assert.match(mounted.text(), /GitHub CopilotServe models/)
     assert.ok(!mounted.rowLabels().includes("Copilot limit"))
     assert.ok(mounted.rowLabels().includes("GitHub Copilot"))
     mounted.disable("bash")

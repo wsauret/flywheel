@@ -48,7 +48,7 @@ export const imageGenerationModule = {
     { domain: "definitions", id: "image-generation", value: { kind: "bundle", root: fileURLToPath(new URL("definitions", import.meta.url)) } },
     { domain: "settings", id: "image-generation", value: {
       control: "binary", topic: "Tools & permissions", shortcutRank: 165, label: "Image generation",
-      description: "Agents can make pictures with your model accounts\nand save them as files. Prompts and reference pictures\ngo to the provider that makes the picture.",
+      description: "Let agents make pictures with your model accounts.\nPrompts and reference pictures go to that provider.",
     } },
   ],
 } as const satisfies FirstPartyModule

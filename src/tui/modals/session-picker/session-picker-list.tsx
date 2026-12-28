@@ -286,11 +286,11 @@ function hintRows(hints: readonly SessionListKey[], width: number): string[] {
 }
 
 function fullHintLine(hints: readonly SessionListKey[]): string {
-  return hints.map((hint) => `${hint.key} ${hint.label}`).join(HINT_SEPARATOR)
+  return hints.map((hint) => `${hint.key} ${hint.label.toLowerCase()}`).join(HINT_SEPARATOR)
 }
 
 function shortHintRows(hints: readonly SessionListKey[], width: number): string[] {
-  return wrapHints(hints.map(({ key, label, shortLabel }) => `${key} ${shortLabel ?? label}`), width)
+  return wrapHints(hints.map(({ key, label, shortLabel }) => `${key} ${(shortLabel ?? label).toLowerCase()}`), width)
 }
 
 function selectableRowCount(rows: readonly PickerRow[]): number {

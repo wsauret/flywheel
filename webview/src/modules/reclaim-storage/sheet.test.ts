@@ -21,21 +21,23 @@ const { mountReclaimStorage }: typeof import("./sheet-fixture.js") = await impor
 const GiB = 1024 ** 3
 const preview = { storeBytes: 5 * GiB, reclaimableBytes: 2 * GiB, freeBytes: 16 * GiB, neededBytes: 3 * GiB }
 const refused = { kind: "refused" as const, reason: "busy" as const, message: "A reclaim already runs." }
-const NOTHING_COUNTED = "No reclaimable space is counted now. A run can still find some, such as stored values that no record names."
+const NOTHING_COUNTED = "Nothing to free right now. A run can still find some."
 
 test("a confirmed reclaim runs once and updates the last run and preview in place", async () => {
   const mounted = mountReclaimStorage({ preview, view: { usage: null, lastReclaim: { outcome: refused, at: 1 } } })
   try {
     await mounted.settle()
-    assert.match(mounted.text(), /Store5\.0 GiB/)
-    assert.match(mounted.text(), /Reclaimable2\.0 GiB/)
-    assert.match(mounted.text(), /Free disk16\.0 GiB \(needs 3\.0 GiB\)/)
+    assert.match(mounted.text(), /Flywheel data5\.0 GiB/)
+    assert.match(mounted.text(), /Can be freed2\.0 GiB/)
+    assert.match(mounted.text(), /Free disk space16\.0 GiB/)
+    assert.doesNotMatch(mounted.text(), /needs/)
     assert.match(mounted.text(), /Last runA reclaim already runs\.refused: busy/)
-    assert.match(mounted.text(), /The project closes while its store is rebuilt/)
+    assert.match(mounted.text(), /The project closes while this runs/)
     const last = mounted.row("Last run")
     const confirm = mounted.button("Reclaim storage")
     assert.ok(last && confirm)
-    const store = mounted.row("Store")
+    assert.equal(confirm.properties.class, "primary")
+    const store = mounted.row("Flywheel data")
     const notice = mounted.paragraph("The project closes")
     assert.ok(store && notice)
     mounted.click("Reclaim storage")
@@ -52,15 +54,16 @@ test("a confirmed reclaim runs once and updates the last run and preview in plac
     await mounted.settle()
     assert.equal(mounted.row("Last run"), last)
     assert.match(mounted.text(), /Last runReclaimed 2\.0 GiB: 5\.0 GiB to 3\.0 GiBreclaimed 2\.0 GiB/)
-    assert.match(mounted.text(), /Store3\.0 GiB/)
-    assert.match(mounted.text(), /Reclaimable0 B/)
+    assert.match(mounted.text(), /Flywheel data3\.0 GiB/)
+    assert.match(mounted.text(), /Can be freed0 B/)
     assert.doesNotMatch(mounted.text(), /Reclaiming storage\./)
-    assert.equal(mounted.row("Store"), store)
+    assert.equal(mounted.row("Flywheel data"), store)
     // With nothing counted, the same paragraph says why the run is still offered.
-    assert.equal(mounted.paragraph(`${NOTHING_COUNTED} The project closes while its store is rebuilt`), notice)
+    assert.equal(mounted.paragraph(`${NOTHING_COUNTED} The project closes while this runs`), notice)
     assert.equal(notice.properties.class, undefined)
     assert.equal(mounted.button("Reclaim storage"), confirm)
     assert.equal(confirm?.properties.disabled, false)
+    assert.equal(confirm.properties.class, "secondary")
     const reads = mounted.previewReads()
     mounted.publish({ ...after })
     await mounted.settle()
@@ -69,12 +72,13 @@ test("a confirmed reclaim runs once and updates the last run and preview in plac
 })
 
 test("a refusal shows its reason and no confirmation", async () => {
-  const mounted = mountReclaimStorage({ preview: { ...preview, refusal: "Free 3.0 GiB of disk space first." } })
+  const mounted = mountReclaimStorage({ preview: { ...preview, freeBytes: 0, refusal: "Free 3.0 GiB of disk space first." } })
   try {
     await mounted.settle()
     assert.match(mounted.text(), /Free 3\.0 GiB of disk space first\./)
     assert.equal(mounted.paragraph("Free 3.0 GiB")?.properties.class, "reclaim-storage-warning")
-    assert.doesNotMatch(mounted.text(), /The project closes/)
+    assert.match(mounted.text(), /The project closes/)
+    assert.match(mounted.text(), /needs 3\.0 GiB/)
     assert.equal(mounted.button("Reclaim storage"), undefined)
   } finally { mounted.dispose() }
 })

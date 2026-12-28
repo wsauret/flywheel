@@ -10,7 +10,7 @@ const status = (mode: PersistentMode) => `Persistent: ${mode.charAt(0).toUpperCa
 export const persistentCommand = {
   id: "persistent",
   title: "Persistent",
-  description: "Show or set how deeply this session or agent verifies its work: auto, on, or off",
+  description: "Set how deeply agents check their work",
   aliases: [],
   target: { kind: "transcript-in-view" },
   async execute(host, argument) {

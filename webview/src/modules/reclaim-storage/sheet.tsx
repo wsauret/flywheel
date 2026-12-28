@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createSignal, on, onCleanup, Show } from "solid-js"
-import { describeReclaimOutcome, describeReclaimRun, previewShowsView, RECLAIM_STORAGE_COMMAND_NAME, reclaimOutcomeLabel, storageDomain, type StorageReclaimResult } from "../../../../src/protocol/modules/reclaim-storage.js"
+import { describeReclaimOutcome, describeReclaimRun, previewShowsView, RECLAIM_LABELS, RECLAIM_STORAGE_COMMAND_NAME, reclaimOutcomeLabel, storageDomain, type StorageReclaimResult } from "../../../../src/protocol/modules/reclaim-storage.js"
 import { formatStorageBytes, type StorageReclaimPreview } from "../../../../src/protocol/store-reclaim.js"
 import { useClient } from "../../app/client-context.js"
 import { Sheet, SheetEmpty, SheetLoading, SheetRow } from "../../app/sheets/sheet.js"
@@ -94,7 +94,7 @@ export function ReclaimStorageSheet() {
   }
 
   // Built once, so the footer keeps this node while its state changes.
-  const confirm = <button class="primary" disabled={pending() || started()} aria-busy={pending() || undefined} onClick={() => { void reclaim() }}>{RECLAIM_STORAGE_COMMAND_NAME}</button>
+  const confirm = <button class={preview()?.reclaimableBytes ? "primary" : "secondary"} disabled={pending() || started()} aria-busy={pending() || undefined} onClick={() => { void reclaim() }}>{RECLAIM_STORAGE_COMMAND_NAME}</button>
 
   return (
     <Sheet title={RECLAIM_STORAGE_COMMAND_NAME} onClose={client.closeSheet} footer={confirmable() ? confirm : undefined}>
@@ -102,16 +102,17 @@ export function ReclaimStorageSheet() {
         <Show when={read()} fallback={<SheetLoading />}>
           <Show when={preview()} fallback={<SheetEmpty>{unavailable()}</SheetEmpty>}>{(shown) => <>
             <div>
-              <SheetRow label="Store" value={formatStorageBytes(shown().storeBytes)} />
-              <SheetRow label="Reclaimable" value={formatStorageBytes(shown().reclaimableBytes)} />
-              <SheetRow label="Free disk" value={`${formatStorageBytes(shown().freeBytes)} (needs ${formatStorageBytes(shown().neededBytes)})`} />
+              <SheetRow label={RECLAIM_LABELS.store} value={formatStorageBytes(shown().storeBytes)} />
+              <SheetRow label={RECLAIM_LABELS.reclaimable} value={formatStorageBytes(shown().reclaimableBytes)} />
+              <SheetRow label={RECLAIM_LABELS.free} value={shown().freeBytes < shown().neededBytes ? `${formatStorageBytes(shown().freeBytes)} (needs ${formatStorageBytes(shown().neededBytes)})` : formatStorageBytes(shown().freeBytes)} />
               <Show when={lastReclaim()}>{(last) => <SheetRow label="Last run" value={reclaimOutcomeLabel(last().outcome)} detail={describeReclaimOutcome(last().outcome)} />}</Show>
             </div>
-            <p class={shown().refusal === undefined ? undefined : "reclaim-storage-warning"}>{shown().refusal ?? describeReclaimRun(shown())}</p>
+            <Show when={shown().refusal}>{reason => <p class="reclaim-storage-warning">{reason()}</p>}</Show>
+            <p>{describeReclaimRun(shown())}</p>
           </>}</Show>
         </Show>
-        <p class="reclaim-storage-status" role="status" aria-live="polite" aria-busy={pending() || undefined}>{started() ? STARTED : ""}</p>
-        <Show when={failure()}><p class="reclaim-storage-status reclaim-storage-error" role="alert">{failure()}</p></Show>
+        <p role="status" aria-live="polite" aria-busy={pending() || undefined}>{started() ? STARTED : ""}</p>
+        <Show when={failure()}><p class="reclaim-storage-error" role="alert">{failure()}</p></Show>
       </div>
     </Sheet>
   )

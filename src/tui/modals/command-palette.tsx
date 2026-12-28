@@ -1,8 +1,10 @@
 /** @jsxImportSource @opentui/solid */
 
+import { createMemo } from "solid-js"
+import { commandColumns } from "../commands/command-catalog.js"
 import { useTheme } from "@tui/context/theme"
 import { useModalDimensions } from "@tui/components/modal/use-modal-dimensions"
-import { ModalFrame } from "@tui/components/modal/modal-frame"
+import { ModalFrame, MODAL_FRAME_HORIZONTAL_INSET } from "@tui/components/modal/modal-frame"
 import { MODAL_CONTROL_COPY, MODAL_FRAME_WIDTHS } from "@tui/components/modal/modal-copy"
 
 import type { CommandPaletteState } from "./command-palette-types.js"
@@ -21,6 +23,18 @@ export function CommandPalette(props: CommandPaletteProps) {
   const { theme } = useTheme()
   const { modalWidth, listMaxHeight } = useModalDimensions(MODAL_FRAME_WIDTHS.commands, { footerRows: () => [MODAL_CONTROL_COPY.commands[0]] })
 
+  const result = createMemo(() => {
+    const { rows, ...counts } = props.state.result
+    const tokenWidth = Math.max(...rows.map(row => row.kind === "option" ? row.option.value.length : 0))
+    // The select row has two cells of padding, two for its marker and two for selection.
+    const width = modalWidth() - MODAL_FRAME_HORIZONTAL_INSET - 6
+    return { ...counts, rows: rows.map(row => {
+      if (row.kind !== "option") return row
+      const { token, detail } = commandColumns(row.option, tokenWidth, width)
+      return { ...row, option: { id: row.id, value: row.option.value, title: token, rightDetail: ` ${detail}` } }
+    }) }
+  })
+
   return (
     <ModalFrame title={KERNEL_COMMAND_NAMES.help} width={modalWidth()} onClose={() => props.onClose()}>
       <box paddingTop={1} paddingLeft={2}>
@@ -28,7 +42,7 @@ export function CommandPalette(props: CommandPaletteProps) {
       </box>
       <box height={1} />
       <ModalSelect
-        result={props.state.result}
+        result={result()}
         cursor={props.state.cursor}
         theme={theme}
         listMaxHeight={listMaxHeight()}

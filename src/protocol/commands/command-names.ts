@@ -2,8 +2,8 @@ import type { BuiltInCommandDescriptor, KernelSurface } from "./command-catalog-
 
 /** The one name of each kernel command, keyed by its id (PI-INTERACTION-081,
  *  ARCH-PROTOCOL-037). The runtime publishes it as the command's title, and
- *  every client heads the surface the command opens with it, so the menu
- *  entry and the screen it opens read the same. A module command's name
+ *  every client heads the surface the command opens with it, so search
+ *  finds the name a person sees on that screen. A module command's name
  *  sits beside its id in the module's protocol file. */
 export const KERNEL_COMMAND_NAMES = {
   effort: "Effort",
@@ -38,10 +38,10 @@ export const KERNEL_COMMAND_NAMES = {
 /** The terminal accepts input before its first catalog arrives. These kernel
  *  surfaces stay reachable then, including recovery when the read stalls. */
 export const STARTUP_COMMANDS = [
-  { id: "theme", title: KERNEL_COMMAND_NAMES.theme, description: "Switch theme", aliases: [], opens: "theme" },
-  { id: "font", title: KERNEL_COMMAND_NAMES.font, description: "Check or install the recommended terminal font: status, install, dismiss, or reset", aliases: [], opens: "font" },
-  { id: "clear", title: KERNEL_COMMAND_NAMES.clear, description: "Open a new session tab", aliases: ["reset"], opens: "clear" },
-  { id: "restart", title: KERNEL_COMMAND_NAMES.restart, description: "Restart Flywheel in place and keep your tabs, drafts, and running work", aliases: [], opens: "restart" },
+  { id: "theme", title: KERNEL_COMMAND_NAMES.theme, description: "Choose the color theme", aliases: [], opens: "theme" },
+  { id: "font", title: KERNEL_COMMAND_NAMES.font, description: "Check or install the recommended terminal font", aliases: [], opens: "font" },
+  { id: "clear", title: KERNEL_COMMAND_NAMES.clear, description: "Open a new session and keep this one", aliases: ["reset"], opens: "clear" },
+  { id: "restart", title: KERNEL_COMMAND_NAMES.restart, description: "Restart Flywheel and keep running work", aliases: [], opens: "restart" },
   { id: "exit", title: KERNEL_COMMAND_NAMES.exit, description: "Exit Flywheel", aliases: ["quit"], opens: "exit" },
 ] as const satisfies readonly (BuiltInCommandDescriptor & { readonly opens: KernelSurface })[]
 

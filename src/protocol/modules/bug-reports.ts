@@ -147,7 +147,7 @@ export const AUTOMATIC_REPORTS_SETTING = "Automatic crash reports"
  *  off in the row and as not answered on the crash screen. */
 export const AUTOMATIC_REPORTS_CONTROL = {
   control: "config-boolean", section: "bug_reports", key: "automatic", defaultValue: false, topic: "Privacy & reporting",
-  label: AUTOMATIC_REPORTS_SETTING, description: "Send crash reports without asking? DO_NOT_TRACK=1 also stops them",
+  label: AUTOMATIC_REPORTS_SETTING, description: "Send crash reports without asking. DO_NOT_TRACK=1 also stops them.",
 } as const satisfies ModuleConfigSectionBooleanControl
 /** What every surface says when an automatic report stays local because the person said no or has not answered. */
 export const AUTOMATIC_REPORTS_OFF_STATUS = `No bug report was sent because automatic crash reports are off. To send them, turn on ${AUTOMATIC_REPORTS_SETTING} in Settings.`

@@ -47,7 +47,6 @@ export const RECLAIM_STORAGE_COMMAND = "reclaim-storage"
 export const RECLAIM_STORAGE_COMMAND_NAME = "Reclaim storage"
 
 const OPEN: ModuleRow["action"] = { kind: "surface", id: RECLAIM_STORAGE_SURFACE }
-const PICK_HINT = "Pick this to reclaim space."
 
 /** The module's one domain, exported so its client homes read the view by
  *  this declaration and never by a domain literal. */
@@ -94,11 +93,12 @@ export function previewShowsView(preview: StorageReclaimPreview | undefined, las
   return preview != null && preview.storeBytes === view.usage.storeBytes && preview.reclaimableBytes === view.usage.reclaimableBytes
 }
 
-const RUN_CLOSES_PROJECT = "The project closes while its store is rebuilt, for minutes on a large store. Its sessions pause and continue on their next message."
-const NOTHING_COUNTED = "No reclaimable space is counted now. A run can still find some, such as stored values that no record names."
+const RUN_CLOSES_PROJECT = "The project closes while this runs, which can take minutes. Its sessions continue on their next message."
+const NOTHING_COUNTED = "Nothing to free right now. A run can still find some."
 
-/** What a surface tells the person before they confirm a run that the preview
- *  allows. The count holds only what the service measured: the free pages, the
+export const RECLAIM_LABELS = { store: "Flywheel data", reclaimable: "Can be freed", free: "Free disk space" } as const
+
+/** What a surface tells the person before a run. The count holds only what the service measured: the free pages, the
  *  retired rows, and the superseded rows of the last idle plan. A run also
  *  deletes what no count holds, such as content that nothing names, and it
  *  always rebuilds the file. So a preview that counts nothing still offers the
@@ -107,8 +107,7 @@ export function describeReclaimRun(preview: { readonly reclaimableBytes: number 
   return preview.reclaimableBytes === 0 ? `${NOTHING_COUNTED} ${RUN_CLOSES_PROJECT}` : RUN_CLOSES_PROJECT
 }
 
-/** The last run in a few words, for a one-line slot: the status row's hint
- *  and the web sheet's row value. The whole sentence is
+/** The web sheet's one-line summary of the last run. The full result is
  *  `describeReclaimOutcome`, which the surfaces show where text wraps. */
 export function reclaimOutcomeLabel(outcome: StorageReclaimOutcome): string {
   switch (outcome.kind) {
@@ -150,7 +149,7 @@ export const reclaimStorageProtocol = defineProtocolModule({
   rows: {
     intro: (read) => {
       const reclaimable = read(storageDomain)?.usage?.reclaimableBytes ?? 0
-      return reclaimable <= RECLAIM_NUDGE_BYTES ? [] : [{ id: "reclaim-storage", label: "storage", value: `${formatStorageBytes(reclaimable)} reclaimable`, hint: PICK_HINT, action: OPEN }]
+      return reclaimable <= RECLAIM_NUDGE_BYTES ? [] : [{ id: "reclaim-storage", label: "storage", value: `${formatStorageBytes(reclaimable)} reclaimable`, hint: "Pick this to reclaim space.", action: OPEN }]
     },
     status: (read) => {
       const view = read(storageDomain)
@@ -160,8 +159,7 @@ export const reclaimStorageProtocol = defineProtocolModule({
       return [{
         id: "reclaim-storage",
         label: "Storage",
-        value: `${formatStorageBytes(storeBytes)}, ${formatStorageBytes(reclaimableBytes)} reclaimable`,
-        hint: view.lastReclaim === null ? PICK_HINT : `Last run: ${reclaimOutcomeLabel(view.lastReclaim.outcome)}`,
+        value: reclaimableBytes > 0 ? `${formatStorageBytes(storeBytes)}, ${formatStorageBytes(reclaimableBytes)} can be freed` : formatStorageBytes(storeBytes),
         ...(reclaimableBytes > RECLAIM_NUDGE_BYTES ? { tone: "warning" as const } : {}),
         action: OPEN,
       }]

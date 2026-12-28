@@ -140,7 +140,7 @@ it.each([[40, 24], [44, 24], [60, 24], [80, 24]])("keeps every key whole and the
     const frame = rendered.captureCharFrame()
     expect(frame).toContain("This agent with its subagents")
     expect(frame).not.toContain("Subagents and workflows")
-    for (const shown of ["↑/↓ scroll", "PgUp/PgDn page", "esc close", "All usage", "╰"]) expect(frame).toContain(shown)
+    for (const shown of ["↑/↓ scroll", "pgup/pgdn page", "esc close", "All usage", "╰"]) expect(frame).toContain(shown)
   } finally {
     modal.clear()
     rendered.renderer.destroy()

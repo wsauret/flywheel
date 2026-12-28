@@ -232,7 +232,7 @@ export function usageStatsStatusRow(stats: UsageSessionStats | undefined): Modul
   if (stats) {
     const rate = usageTokenBreakdown(stats.totals.tokens).cacheHitRate
     value = stats.totals.cacheComplete
-      ? `${rate === null ? "No usage yet" : `${(rate * 100).toFixed(1)}% of reported input`}${stats.partial ? " · partial" : ""}`
+      ? `${rate === null ? "No usage yet" : `${Math.round(rate * 100)}% of input from cache`}${stats.partial ? " · partial" : ""}`
       : `Unavailable · ${USAGE_CACHE_UNAVAILABLE_REASON}`
   }
   return { id: USAGE_STATS_SURFACE, label: "Cache", value, action: { kind: "surface", id: USAGE_STATS_SURFACE } }

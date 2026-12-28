@@ -183,7 +183,7 @@ export function createClaudeAgentSdkModule(seams: ClaudeAgentSdkSeams = {}) {
       } },
       { domain: "settings", id: CLAUDE_AGENT_SDK_MODULE_ID, value: {
         control: "binary", topic: "Accounts & models", shortcutRank: 220, label: definition.displayName,
-        description: "Claude through its bundled engine, with a login for each profile",
+        description: "Use Claude models with a Claude subscription.",
       } },
     ],
   } as const satisfies FirstPartyModule;

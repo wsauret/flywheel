@@ -41,6 +41,6 @@ export const webModule = {
   contributions: [
     { domain: "tools", id: "web", value: { kind: "tool", name: "web", declaration: WEB_TOOL_CONTRIBUTION, associatedPromptRosterIds: ["web"] } },
     { domain: "promptRosters", id: "web", value: { definition: "web", visibility: "model-invocable" } },
-    { domain: "settings", id: "web", value: { control: "binary", topic: "Tools & permissions", shortcutRank: 160, label: "Web search", description: "Allow agents to search and retrieve public web content" } },
+    { domain: "settings", id: "web", value: { control: "binary", topic: "Tools & permissions", shortcutRank: 160, label: "Web search", description: "Let agents search and read the public web." } },
   ],
 } as const satisfies FirstPartyModule;

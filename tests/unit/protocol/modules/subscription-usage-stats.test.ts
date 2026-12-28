@@ -35,6 +35,7 @@ test("Status distinguishes missing history, no input, and a failed read", () => 
     sessionId: "session", asOf: 0, partial: false, descendantCount: 0,
     direct: summary, descendants: summary, totals: summary, models: [], tools: [], ownRequests: [], generation,
   }
+  expect(usageStatsStatusRow({ ...stats, totals: { ...summary, tokens: { ...summary.tokens, input: 12, cacheRead: 88 } } }).value).toBe("88% of input from cache")
   expect(usageStatsStatusRow(stats).value).toBe("No usage yet")
   expect(usageStatsStatusRow({ ...stats, partial: true, totals: { ...stats.totals, cacheComplete: false } }).value).toBe("Unavailable · not reported for every request")
   expect(usageStatsStatusRow(undefined)).toMatchObject({ value: "Unavailable", action: { kind: "surface", id: "usage-stats" } })

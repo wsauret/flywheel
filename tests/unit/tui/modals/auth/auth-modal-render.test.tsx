@@ -421,16 +421,16 @@ describe("AuthModal attention footers", () => {
     try {
       await result.renderOnce()
       const frame = result.captureCharFrame()
-      expect(frame).toContain("enter settings  r replace key")
+      expect(frame).toContain("enter settings · r replace key")
       expect(frame).toContain("d disconnect")
       expect(frame).not.toContain("r rename")
       expect(frame).not.toContain("a add")
       setCursor(rows.findIndex((row) => row.kind === "account" && row.option.id === multi.id))
       await result.renderOnce()
-      expect(result.captureCharFrame()).toContain("enter provider settings  r rename  d disconnect  a add")
+      expect(result.captureCharFrame()).toContain("enter provider settings · r rename · d disconnect · a add")
       setCursor(rows.findIndex((row) => row.kind === "account" && row.option.id === external.id))
       await result.renderOnce()
-      expect(result.captureCharFrame()).toContain("enter provider settings  d disconnect  a add")
+      expect(result.captureCharFrame()).toContain("enter provider settings · d disconnect · a add")
       expect(result.captureCharFrame()).not.toContain("r rename")
     } finally {
       result.renderer.destroy()
@@ -548,7 +548,7 @@ describe("AuthModal subscription rows", () => {
       expect(frame).toContain("ChatGPT Subscription")
       expect(frame).not.toContain("legacy")
       expect(frame).not.toContain("r rename")
-      expect(frame).toContain("d disconnect  a add")
+      expect(frame).toContain("d disconnect · a add")
       expect(frame).toContain("enter provider settings")
       expect(frame).not.toContain("enter adjust models")
     } finally {

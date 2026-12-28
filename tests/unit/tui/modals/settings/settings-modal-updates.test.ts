@@ -65,7 +65,7 @@ describe("useSettingsModal updates", () => {
       const row = rowOf(modal, "auto-install")
       expect(row.kind).toBe("cycle")
       expect(row.label).toBe("Automatic updates")
-      expect(valueOf(modal, "auto-install")).toBe("NO")
+      expect(valueOf(modal, "auto-install")).toBe("Off")
       expect(row.unavailableReason?.()).toBeUndefined()
       dispose()
     })
@@ -79,16 +79,24 @@ describe("useSettingsModal updates", () => {
     await createRoot(async (dispose) => {
       const { modal, showToast, setUpdateAutoInstall } = createModal({ initialUpdateAutoInstall: false, updateOverrideHoldsOff: true })
       modal.openSettingsModal()
+      expect(valueOf(modal, "auto-install")).toBe("Off")
+      expect(rowOf(modal, "auto-install").override?.()).toContain("Off for this run by the environment")
 
       activate(modal, "auto-install")
       await flush()
 
       expect(setUpdateAutoInstall).toHaveBeenCalledWith(false, true)
-      expect(valueOf(modal, "auto-install")).toBe("Off for this run via environment")
+      expect(valueOf(modal, "auto-install")).toBe("On")
+      expect(rowOf(modal, "auto-install").override?.()).toContain("Off for this run by the environment")
       expect(showToast).toHaveBeenCalledWith({
-        message: "Automatic updates enabled for future runs; still off for this run by the environment",
+        message: "Automatic updates on for future runs; still off for this run by the environment",
         variant: "success",
       })
+      activate(modal, "auto-install")
+      await flush()
+      expect(setUpdateAutoInstall).toHaveBeenLastCalledWith(true, false)
+      expect(valueOf(modal, "auto-install")).toBe("Off")
+      expect(showToast).toHaveBeenLastCalledWith({ message: "Automatic updates off", variant: "success" })
       dispose()
     })
   })
@@ -105,7 +113,7 @@ describe("useSettingsModal updates", () => {
       await flush()
 
       expect(showToast).toHaveBeenCalledWith({ message: "Automatic updates update failed: runtime refused", variant: "error" })
-      expect(valueOf(modal, "auto-install")).toBe("YES")
+      expect(valueOf(modal, "auto-install")).toBe("On")
       dispose()
     })
   })

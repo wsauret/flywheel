@@ -1,11 +1,13 @@
+import { displayWidth, truncateToWidth } from "../terminal/text.js"
 import fuzzysort from "fuzzysort"
-import { searchCommands, searchText } from "../../protocol/settings/setting-catalog.js"
+import { commandAliasHint, searchCommands, searchText } from "../../protocol/settings/setting-catalog.js"
 import type { BuiltInCommandContext, BuiltInCommandDefinition, CommandSpec } from "./command-types.js"
 
 export interface CommandOption extends Pick<CommandSpec, "id" | "title" | "aliases"> {
   readonly value: string
   readonly description?: string
   readonly footer?: string
+  readonly rightDetail?: string
 }
 
 /** Derives presentation data from the built-in definitions. */
@@ -16,16 +18,15 @@ export function commandSpecs(definitions: readonly BuiltInCommandDefinition<Buil
 /** The slash-command menu as select options. Every entry is a built-in
  * command; skills are agent methods and never appear here.
  * Shared by the palette and slash suggestions.
- * One row per command under its own token (PI-INTERACTION-081): its aliases
- * show beside that token and match a search, so typing an alias finds the
- * command it names. */
+ * Keep the full token list for fuzzy matching, not for display. */
 export function commandsToOptions(commands: readonly CommandSpec[]): CommandOption[] {
   return commands.map((c) => ({
     id: c.id,
     aliases: c.aliases,
     title: c.title,
     value: `/${c.id}`,
-    description: c.keybinding ? `${c.description} (${c.keybinding})` : c.description,
+    description: c.description,
+    rightDetail: c.keybinding,
     footer: [c.id, ...(c.aliases ?? [])].map((name) => `/${name}`).join(" "),
   }))
 }
@@ -35,11 +36,11 @@ export function commandsToOptions(commands: readonly CommandSpec[]): CommandOpti
 export function searchCommandOptions(options: readonly CommandOption[], input: string): readonly CommandOption[] {
   const query = searchText(input)
   if (!query) return options
-  const rows = options.map(option => ({
-    option, label: option.title, topic: "", description: option.description,
+  const searchable = (option: CommandOption) => ({
+    option, label: option.title, topic: "", description: [option.description, option.rightDetail].filter(Boolean).join(" "),
     tokens: [option.id, ...(option.aliases ?? [])],
-  }))
-  const matches = new Set(searchCommands(rows, input).map(row => row.option))
+  })
+  const matches = new Set(searchCommands(options.map(searchable), input).map(row => row.option))
   const fuzzy = fuzzysort.go(query, options, {
     keys: ["footer", "title"],
     limit: 0,
@@ -50,5 +51,19 @@ export function searchCommandOptions(options: readonly CommandOption[], input: s
     },
   })
   for (const match of fuzzy) matches.add(match.obj)
-  return [...matches]
+  return [...matches].map(option => {
+    if (!option.aliases?.length) return option
+    const hint = commandAliasHint(searchable(option), query, name => !!fuzzysort.single(query, name))
+    return hint ? { ...option, description: [hint, option.description].filter(Boolean).join(" · ") } : option
+  })
+}
+
+/** Both command lists keep the command and shortcut whole and cut only the sentence. */
+export function commandColumns(option: CommandOption, tokenWidth: number, width: number) {
+  const token = option.value.padEnd(tokenWidth)
+  const shortcut = option.rightDetail ? `  ${option.rightDetail}` : ""
+  const room = width - tokenWidth - 2 - displayWidth(shortcut)
+  const sentence = truncateToWidth(option.description ?? "", room, "…")
+  const padding = shortcut ? " ".repeat(Math.max(0, room - displayWidth(sentence))) : ""
+  return { token, detail: sentence + padding + shortcut }
 }

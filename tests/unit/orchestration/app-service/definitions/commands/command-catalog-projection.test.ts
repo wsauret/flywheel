@@ -48,7 +48,7 @@ describe("built-in command availability", () => {
       expect(forks).toEqual([{
         id: "fork",
         title: "Fork session",
-        description: "Fork this session into a new one",
+        description: "Copy this session into a new one",
         aliases: [],
       }])
     }
@@ -72,7 +72,7 @@ describe("built-in command availability", () => {
     expect(await experiment(["bash", "experiments"])).toEqual({
       id: "experiment",
       title: "Experiment",
-      description: "Run an experiment loop: design <goal>, start, off, clear, finalize, override, or dashboard",
+      description: "Improve something by measuring each change",
       aliases: [],
     })
     expect(await experiment(["skills", "learning"])).toBeUndefined()

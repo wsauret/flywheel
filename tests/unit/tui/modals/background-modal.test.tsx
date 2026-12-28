@@ -28,14 +28,14 @@ const commandRow: BackgroundWorkRow = {
   stop: { sessionId: "chat", toolUseId: "tool-review" },
 }
 const command: BackgroundIndexEntry = { row: commandRow, depth: 0, dimmed: false }
-const MODAL_ACTIONS = { navigationRevision: 0, filter: "active" as const, empty: "No active background work · a shows all", onClose: () => {}, onRowClick: () => {}, onStopClick: () => {}, onFilter: () => {}, onCancelAnswer: () => {} }
+const MODAL_ACTIONS = { navigationRevision: 0, hasWork: true, filter: "active" as const, empty: "No active background work · a shows all", onClose: () => {}, onRowClick: () => {}, onStopClick: () => {}, onFilter: () => {}, onCancelAnswer: () => {} }
 
 const entry = (fields: Partial<BackgroundWorkRow>, depth = 0): BackgroundIndexEntry => {
   const row = { ...commandRow, ...fields }
   return { row, depth, dimmed: row.status !== "running" && row.status !== "waiting_on_parent" }
 }
 
-async function frame(entries = [command], outputs: { [toolUseId: string]: readonly string[] } = {}, cursor = 0, width = 60) {
+async function frame(entries = [command], outputs: { [toolUseId: string]: readonly string[] } = {}, cursor = 0, width = 60, hasWork = true) {
   const result = flattenWithCategories(entries.map((value) => ({
     id: value.row.id,
     title: value.row.title,
@@ -46,7 +46,7 @@ async function frame(entries = [command], outputs: { [toolUseId: string]: readon
     mode: "dark",
     get children() {
       return createComponent(BackgroundModal, {
-        ...MODAL_ACTIONS, result, cursor, tail: (id) => outputs[id],
+        ...MODAL_ACTIONS, hasWork, empty: hasWork ? MODAL_ACTIONS.empty : "No background work in this session", result, cursor, tail: (id) => outputs[id],
       })
     },
   }), { width, height: 30 })
@@ -263,7 +263,11 @@ describe("BackgroundModal", () => {
     }
   })
 
-  it("shows the empty state it is given, with the Active, Agents, and All toggle", async () => {
+  it("offers filters only when some view has work", async () => {
+    const empty = await frame([], {}, 0, 44, false)
+    expect(empty).toContain("No background work in this session")
+    expect(empty).toContain("esc close")
+    expect(empty).not.toMatch(/Active|Agents|All|g agents|a all/)
     const rendered = await frame([])
     expect(rendered).toContain("No active background work · a shows all")
     expect(rendered).toContain("Active")

@@ -16,7 +16,7 @@ import type { TuiControllerHost } from "../../tui-module.js"
 import { BOLD } from "../../terminal/text-attributes.js"
 import { UsageTokenLines } from "./token-lines.js"
 
-const STATS_CONTROLS = ["↑/↓ scroll · PgUp/PgDn page · esc close"]
+const STATS_CONTROLS = ["↑/↓ scroll · pgup/pgdn page · esc close"]
 
 /** Owns refresh only for the open modal. Solid's resource discards results from
  * an old session key, while its latest reading remains visible during refresh. */

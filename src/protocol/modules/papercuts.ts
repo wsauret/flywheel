@@ -50,9 +50,7 @@ export const papercutsProtocol = defineProtocolModule({
       const view = read(papercutsDomain)
       if (view === undefined) return []
       const count = view.undisposedCount
-      return [count === 0
-        ? { id: "papercuts", label: "Papercuts", value: "none recorded" }
-        : { id: "papercuts", label: "Papercuts", value: `${count} waiting`, hint: "Small annoyances recorded against this project. Pick this to work through them.", action: DRAIN }]
+      return count === 0 ? [] : [{ id: "papercuts", label: "Papercuts", value: `${count} waiting`, hint: "Small annoyances recorded against this project. Pick this to work through them.", action: DRAIN }]
     },
   },
 })

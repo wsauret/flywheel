@@ -29,6 +29,7 @@ export function createTrainingRoutesRow(input: TrainingRoutesRowInput): Settings
     label: input.row.label,
     description: input.row.description,
     scopeMark: input.row.scopeMark,
+    valueTone: () => enabled() ? "primary" : "textMuted",
     value: () => {
       const current = enabled()
       return current === undefined ? "N/A" : current ? "On" : "Off"
@@ -50,7 +51,7 @@ export function createTrainingRoutesRow(input: TrainingRoutesRowInput): Settings
           return result.ok ? { ok: true } : { ok: false, error: { message: result.error.message } }
         },
         label: input.row.label,
-        success: `Training routes ${next ? "enabled" : "disabled"} for ${input.profileName() ?? profileId}`,
+        success: `Training routes ${next ? "on" : "off"} for ${input.profileName() ?? profileId}`,
       })
     }),
   }

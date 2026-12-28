@@ -23,7 +23,7 @@ import { Key } from "@solid-primitives/keyed"
 import type { RuntimeAuthView } from "../../../protocol/auth/auth-status-protocol-types.js"
 import { AUTH_READINGS } from "../../../protocol/client/auth/auth-status-state.js"
 import { MONEY_SPENT, SUBSCRIPTION_VALUE } from "../../../protocol/session/budget-protocol-types.js"
-import { wrapHints } from "../../terminal/hint-lines.js"
+import { HINT_SEPARATOR, wrapHints } from "../../terminal/hint-lines.js"
 
 interface UsageModalProps {
   view: UsageModalView
@@ -412,9 +412,9 @@ function HistoryView(props: Pick<UsageModalProps, "history" | "currentScroll" | 
 }
 
 function footerLines(view: UsageModalView, width: number) {
-  const hints = usageFooterRows({ view }).flatMap(row => row.split("  "))
+  const hints = usageFooterRows({ view }).flatMap(row => row.split(HINT_SEPARATOR))
   if (view !== "accounts") hints.push("pgup/pgdn scroll")
-  return wrapHints([...hints, "r refresh", "esc close"], width, "  ")
+  return wrapHints([...hints, "r refresh", "esc close"], width)
 }
 
 function UsageFooter(props: Pick<UsageModalProps, "view" | "onRefresh"> & { width: number; height: number }) {

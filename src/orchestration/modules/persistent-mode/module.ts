@@ -43,7 +43,7 @@ export const persistentModule = {
     { domain: "commands", id: "persistent", value: persistentCommand },
     { domain: "settings", id: "persistent-mode", value: {
       control: "binary", topic: "Agents & workflows", shortcutRank: 160, label: "Persistent mode",
-      description: "Use /persistent to choose how deeply each session or agent checks its work",
+      description: "Choose with /persistent how deeply agents check their work.",
     } },
     { domain: "promptSections", id: "persistent", value: { name: "Persistent mode", description: "How deeply the agent verifies its work.", because: "It goes away with the Persistent mode switch, or with /persistent off." } },
     { domain: "promptFragments", id: "persistent", value: {

@@ -20,7 +20,7 @@ function LoadingView(props: LazyTuiViewChrome): JSX.Element {
       <text fg={props.theme.primary}>{props.title}</text>
       <box height={1} />
       <text fg={props.theme.textMuted}>Loading...</text>
-      <text fg={props.theme.textMuted}>Esc closes.</text>
+      <text fg={props.theme.textMuted}>esc close</text>
     </OpaqueBox>
   )
 }
@@ -32,7 +32,7 @@ function LoadFailureView(props: LazyTuiViewChrome): JSX.Element {
       <box height={1} />
       <text fg={props.theme.error}>Could not load this view.</text>
       <text fg={props.theme.textMuted}>Close and reopen to retry, or restart Flywheel.</text>
-      <text fg={props.theme.textMuted}>Esc closes.</text>
+      <text fg={props.theme.textMuted}>esc close</text>
     </OpaqueBox>
   )
 }

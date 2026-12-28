@@ -1,7 +1,7 @@
 /** @jsxImportSource @opentui/solid */
 import { createEffect, createMemo, createRoot, createSignal, on, onCleanup, Show } from "solid-js"
 import { errorMessage } from "../../../infra/diagnostics/error-message.js"
-import { describeReclaimOutcome, describeReclaimRun, previewShowsView, RECLAIM_STORAGE_COMMAND_NAME, storageDomain } from "../../../protocol/modules/reclaim-storage.js"
+import { describeReclaimOutcome, describeReclaimRun, previewShowsView, RECLAIM_LABELS, RECLAIM_STORAGE_COMMAND_NAME, storageDomain } from "../../../protocol/modules/reclaim-storage.js"
 import { formatStorageBytes, type StorageReclaimPreview } from "../../../protocol/store-reclaim.js"
 import { Button } from "../../components/controls/button.js"
 import type { ListModalKeyEvent } from "../../components/modal/select/modal-list-keys.js"
@@ -102,14 +102,14 @@ function ReclaimStorageModal(props: { model: ReclaimModel }) {
       <Show when={readError() === undefined}>
         <Show when={props.model.preview()} fallback={<text fg={theme.textMuted}>This project holds no Flywheel store, or no Flywheel service serves it.</text>}>{(preview) => <>
           <box flexDirection="column">
-            <text fg={theme.text}>{`Store: ${formatStorageBytes(preview().storeBytes)}`}</text>
-            <text fg={theme.text}>{`Reclaimable: ${formatStorageBytes(preview().reclaimableBytes)}`}</text>
-            <text fg={theme.text}>{`Free disk: ${formatStorageBytes(preview().freeBytes)} (needs ${formatStorageBytes(preview().neededBytes)})`}</text>
+            <text fg={theme.text}>{`${RECLAIM_LABELS.store}: ${formatStorageBytes(preview().storeBytes)}`}</text>
+            <text fg={theme.text}>{`${RECLAIM_LABELS.reclaimable}: ${formatStorageBytes(preview().reclaimableBytes)}`}</text>
+            <text fg={theme.text}>{`${RECLAIM_LABELS.free}: ${formatStorageBytes(preview().freeBytes)}`}</text>
+            <Show when={preview().freeBytes < preview().neededBytes}><text fg={theme.warning}>{`Needed: ${formatStorageBytes(preview().neededBytes)}`}</text></Show>
             <Show when={props.model.lastRun()}>{(last) => <text fg={theme.textMuted}>{`Last run: ${last()}`}</text>}</Show>
           </box>
-          <Show when={preview().refusal} fallback={
-            <text fg={theme.textMuted}>{describeReclaimRun(preview())}</text>
-          }>{(refusal) => <text fg={theme.warning}>{refusal()}</text>}</Show>
+          <text fg={theme.textMuted}>{describeReclaimRun(preview())}</text>
+          <Show when={preview().refusal}>{(refusal) => <text fg={theme.warning}>{refusal()}</text>}</Show>
         </>}</Show>
       </Show>
     </Show>

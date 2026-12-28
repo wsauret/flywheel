@@ -23,6 +23,7 @@ interface BackgroundModalProps {
   result: FilteredResult<BackgroundIndexEntry>
   cursor: number
   navigationRevision: number
+  hasWork: boolean
   filter: BackgroundIndexFilter
   /** What the list says when it shows no row. */
   empty: string
@@ -104,8 +105,10 @@ export function BackgroundModal(props: BackgroundModalProps) {
   return (
     <ModalFrame title={KERNEL_COMMAND_NAMES.bg} width={modalWidth()} onClose={() => props.onClose()}>
       <box height={1} />
-      <FilterToggle filter={props.filter} onFilter={props.onFilter} />
-      <box height={1} />
+      <Show when={props.hasWork}>
+        <FilterToggle filter={props.filter} onFilter={props.onFilter} />
+        <box height={1} />
+      </Show>
       <Show
         when={props.result.rows.length > 0}
         fallback={
@@ -115,7 +118,7 @@ export function BackgroundModal(props: BackgroundModalProps) {
             </box>
             <Show when={props.cancelQuestion === undefined}>
               <box paddingTop={1}>
-                <ModalFooter rows={[MODAL_CONTROL_COPY.background[1]]} />
+                <ModalFooter rows={[props.hasWork ? MODAL_CONTROL_COPY.background[1] : "esc close"]} />
               </box>
             </Show>
           </box>

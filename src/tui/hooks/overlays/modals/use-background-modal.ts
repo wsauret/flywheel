@@ -46,6 +46,7 @@ export interface BackgroundModalHook {
   backgroundModalResult: Accessor<FilteredResult<BackgroundIndexEntry>>
   backgroundModalCursor: Accessor<number>
   backgroundModalNavigationRevision: Accessor<number>
+  backgroundModalHasWork: Accessor<boolean>
   backgroundModalFilter: Accessor<BackgroundIndexFilter>
   /** What the list says when it shows no row. */
   backgroundModalEmpty: Accessor<string>
@@ -247,6 +248,7 @@ export function useBackgroundModal(deps: BackgroundModalDeps): BackgroundModalHo
     backgroundModalResult: result,
     backgroundModalCursor: clampedCursor,
     backgroundModalNavigationRevision: selection.revision,
+    backgroundModalHasWork: () => allRows().length > 0,
     backgroundModalFilter: filter,
     backgroundModalEmpty: empty,
     backgroundModalTail: tail,

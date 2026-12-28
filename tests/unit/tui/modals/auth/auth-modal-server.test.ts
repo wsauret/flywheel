@@ -273,7 +273,7 @@ describe("auth modal Add server", () => {
     await createRoot(async (dispose) => {
       const keyed = createModal([corp(true)], Promise.resolve({ address: null }))
       keyed.moveTo("provider")
-      expect(listFooter(keyed.modal.authRows(), keyed.modal.authModalCursor())[0]).toBe("enter settings  r replace key  d disconnect")
+      expect(listFooter(keyed.modal.authRows(), keyed.modal.authModalCursor())[0]).toBe("enter settings · r replace key · d disconnect")
       keyed.modals.input({ name: "r" })
       expect(keyed.modal.authView()).toMatchObject({ kind: "api-key-input", providerId: "corp" })
       keyed.modals.input({ name: "escape" })
@@ -283,7 +283,7 @@ describe("auth modal Add server", () => {
 
       const keyless = createModal([corp(false)], Promise.resolve({ address: null }))
       keyless.moveTo("provider")
-      expect(listFooter(keyless.modal.authRows(), keyless.modal.authModalCursor())[0]).toBe("enter connect  d remove")
+      expect(listFooter(keyless.modal.authRows(), keyless.modal.authModalCursor())[0]).toBe("enter connect · d remove")
       keyless.modals.input({ name: "d" })
       expect(keyless.modal.disconnectConfirmation()).toBeUndefined()
       keyless.modals.input({ name: "y" })

@@ -39,9 +39,13 @@ const row: McpStatusRow = { name: "server", status: "needs_auth", toolCount: 0, 
 const noPrompt = async () => { throw new Error("this test asks for no text") }
 
 test("a description shows on its row, and the row's prompt saves a changed text and removes an empty one", async () => {
-  assert.match(renderMcpSheet([{ ...row, description: "Tickets & orders" }]), /Tickets &amp; orders/)
   const mounted = mountMcpSheet([{ ...row, description: "Tickets" }])
-  try { assert.ok(mounted.buttons(row.name).includes("Edit description")) } finally { mounted.dispose() }
+  try {
+    assert.doesNotMatch(mounted.text(row.name), /Tickets/)
+    mounted.header(row.name).click()
+    assert.match(mounted.text(row.name), /Tickets/)
+    assert.ok(mounted.buttons(row.name).includes("Edit description"))
+  } finally { mounted.dispose() }
   const answers = [undefined, "Tickets ", " Orders ", ""]
   const requests: PromptRequest[] = []
   const dispatched: unknown[] = []
@@ -101,15 +105,33 @@ test("a prompt that closes with an error, or answers after the project left, sav
   }
 })
 
-test("a long description never takes width from the row's buttons", async () => {
-  // The test host cannot lay out, so this checks the two halves of the rule: the buttons are in a column that does not
-  // shrink, and the description is in the column beside it, which wraps.
-  const description = "word ".repeat(32).trim().padEnd(160, ".")
-  const [text = "", actions = ""] = renderMcpSheet([{ ...row, description }]).split('<div class="sheet-row-actions"')
-  assert.ok(text.includes(description))
-  assert.match(actions, />Edit description</)
-  const css = await Bun.file(new URL("../../styles/sheets.css", import.meta.url)).text()
-  assert.match(css, /\.sheet-row-actions \{[^}]*flex: 0 0 auto;/)
+test("the open row keeps its controls and reports a failed repair across list updates", async () => {
+  const repair = Promise.withResolvers<{ ok: false; error: string }>()
+  const server = { ...row, name: "s".repeat(40), status: "failed" as const, error: "offline", description: "d".repeat(160) }
+  const mounted = mountMcpSheet([server], false, () => repair.promise)
+  try {
+    const header = mounted.header(server.name)
+    header.click()
+    const status = mounted.status(server.name)
+    assert.ok(status)
+    assert.ok(mounted.text(server.name).includes(server.description))
+    mounted.click(server.name, "Reconnect")
+    assert.equal(mounted.status(server.name), status)
+    assert.match(mounted.text(server.name), /Working/)
+    mounted.publish([row, { ...server, error: "retrying" }])
+    assert.equal(mounted.header(server.name), header)
+    assert.equal(header.properties["aria-expanded"], true)
+    assert.match(mounted.text(server.name), /retrying/)
+    repair.resolve({ ok: false, error: "Repair refused" })
+    await mounted.ready()
+    assert.equal(mounted.status(server.name), status)
+    assert.match(mounted.text(server.name), /Repair refused/)
+    assert.doesNotMatch(mounted.text(server.name), /Working/)
+    assert.equal(header.properties["aria-expanded"], true)
+    assert.ok(mounted.buttons(server.name).includes("Edit description"))
+    header.click()
+    assert.deepEqual(mounted.buttons(server.name), ["Reconnect"])
+  } finally { mounted.dispose() }
 })
 
 test("Remove reviews Cancel-first before dispatch and shares one server action owner", async () => {
@@ -129,7 +151,7 @@ test("Remove reviews Cancel-first before dispatch and shares one server action o
   assert.equal(operation.working(row.name), true)
   assert.equal(requests.length, 1)
   assert.equal(requests[0]?.destructive, true)
-  assert.match(requests[0]?.detail ?? "", /All projects|all projects/)
+  assert.match(`${requests[0]?.title} ${requests[0]?.detail}`, /all projects/i)
   assert.equal(dispatched.length, 0)
   confirmation.resolve(true)
   await removing
@@ -182,19 +204,20 @@ test("scoped native controls render without interactive row wrappers or private 
   assert.doesNotMatch(loading, /No MCP servers configured/)
   const html = renderMcpSheet([
     row,
-    { ...row, name: "inherited", status: "ready", enabledScope: "global" },
+    { ...row, name: "inherited", status: "ready", toolCount: 1, enabledScope: "global" },
+    { ...row, name: "off", status: "disabled", enabled: false, error: "Old failure" },
     { ...row, name: "local", status: "disabled", definitionScope: "project", enabled: false, hasGlobalFallback: true },
     { ...row, name: "failed", status: "failed", error: "Connection failed" },
   ])
   assert.equal((html.match(/>Authenticate<\/button>/g) ?? []).length, 1)
   assert.equal((html.match(/>Reconnect<\/button>/g) ?? []).length, 1)
-  assert.match(html, /Disable in repo/)
-  assert.match(html, /Enable/)
-  assert.match(html, /Project/)
-  assert.match(html, /Global/)
   assert.match(html, /Connection failed/)
-  assert.equal((html.match(/>Remove<\/button>/g) ?? []).length, 4)
-  assert.doesNotMatch(html, /role="button"|sheet-row-button|https?:|Authorization|\/repo/)
+  assert.match(html, /Sign-in needed/)
+  assert.match(html, />1 tool</)
+  assert.match(html, /Only in repo/)
+  assert.match(html, />Turned off in repo only</)
+  assert.doesNotMatch(html, /Old failure|Global server|>needs_auth/)
+  assert.doesNotMatch(html, />Remove<|role="button"|https?:|Authorization|\/repo/)
   const busy = renderMcpSheet([row, { ...row, name: "other", status: "ready" }], row.name)
   assert.equal((busy.match(/aria-busy="true"/g) ?? []).length, 1)
   assert.match(busy, /Working/)
@@ -203,9 +226,9 @@ test("scoped native controls render without interactive row wrappers or private 
 test("Reconnect appears only on a failed row, and pressing it reconnects that server", async () => {
   const mounted = mountMcpSheet([row, { ...row, name: "ready", status: "ready" }, { ...row, name: "failed", status: "failed", error: "Connection failed" }])
   try {
-    assert.deepEqual(mounted.buttons(row.name), ["Authenticate", "Disable in repo", "Add description", "Remove"])
-    assert.deepEqual(mounted.buttons("ready"), ["Disable in repo", "Add description", "Remove"])
-    assert.deepEqual(mounted.buttons("failed"), ["Reconnect", "Disable in repo", "Add description", "Remove"])
+    assert.deepEqual(mounted.buttons(row.name), ["Authenticate"])
+    assert.deepEqual(mounted.buttons("ready"), [])
+    assert.deepEqual(mounted.buttons("failed"), ["Reconnect"])
     mounted.click("failed", "Reconnect")
     await mounted.ready()
     assert.deepEqual(mounted.mutations(), [{ type: "mcp.reconnect", server: "failed" }])
@@ -215,26 +238,31 @@ test("Reconnect appears only on a failed row, and pressing it reconnects that se
 test("a Claude server states its client and reason, signs in with Claude, and switches its client", async () => {
   const slack: McpStatusRow = { ...row, name: "slack", client: { kind: "claude", source: "built-in", service: "Slack", reason: "Slack only accepts approved apps" } }
   const linear: McpStatusRow = { ...row, name: "linear", status: "ready", client: { kind: "flywheel" } }
+  const ready = renderMcpSheet([{ ...slack, status: "ready" }])
+  assert.match(ready, /Connects through Claude/)
+  assert.match(ready, /Slack only accepts approved apps/)
   const html = renderMcpSheet([slack, linear])
   assert.match(html, /Slack only accepts approved apps, so Flywheel connects through Claude\. Slack(&#39;|')s sign-in page will name Claude, not Flywheel\./)
   assert.equal((html.match(/Connects through Claude/g) ?? []).length, 1)
   const mounted = mountMcpSheet([slack, linear])
   try {
-    assert.deepEqual(mounted.buttons("slack"), ["Sign in with Claude", "Disable in repo", "Use Flywheel as client", "Add description", "Remove"])
-    assert.deepEqual(mounted.buttons("linear"), ["Disable in repo", "Use Claude as client", "Add description", "Remove"])
+    mounted.header("slack").click()
+    mounted.header("linear").click()
+    assert.deepEqual(mounted.buttons("slack"), ["Sign in with Claude", "Turn off in repo", "Use Flywheel as client", "Add description", "Remove"])
+    assert.deepEqual(mounted.buttons("linear"), ["Turn off in repo", "Use Claude as client", "Add description", "Remove"])
     mounted.click("linear", "Use Claude as client")
     await mounted.ready()
     assert.deepEqual(mounted.mutations(), [{ type: "mcp.setClient", server: "linear", scope: "global", client: "claude", expected: "reviewed" }])
   } finally { mounted.dispose() }
 })
 
-test("the claude.ai connectors switch states its label, description and state above the list, and a press asks for the opposite state", async () => {
+test("the claude.ai connectors switch states its label, description and state below the list, and a press asks for the opposite state", async () => {
   const off = renderMcpSheet([])
   assert.match(off, /No MCP servers configured/)
   assert.match(off, /Use claude\.ai connectors/)
-  assert.match(off, /Adds the connectors of your Claude logins \(not setup tokens\) as MCP servers\. Whichever model uses them gets their data\./)
+  assert.match(off, /Adds the connectors of your Claude logins, not of setup tokens\. The model that uses one gets its data\./)
   assert.match(off, /role="switch" aria-checked="false"/)
-  assert.ok(off.indexOf("Use claude.ai connectors") < off.indexOf("No MCP servers configured"))
+  assert.ok(off.indexOf("Use claude.ai connectors") > off.indexOf("No MCP servers configured"))
   assert.match(renderMcpSheet([row], undefined, true), /role="switch" aria-checked="true"/)
   const mounted = mountMcpSheet([], true)
   try {
@@ -250,13 +278,15 @@ test("a claude.ai connector states its origin and login, and offers enabled acti
   const html = renderMcpSheet([connector, { ...connector, name: "drive", status: "ready" }])
   assert.match(html, /work@example\.com · (<!--!\$-->)?From claude\.ai/)
   assert.match(html, /Sign in to this connector at claude\.ai\./)
-  assert.match(html, /Manage it at claude\.ai\./)
+  assert.doesNotMatch(html, /Manage it at claude\.ai\./)
   const failed: McpStatusRow = { ...connector, name: "failed", status: "failed", error: "Connection failed" }
   const mounted = mountMcpSheet([connector, failed])
   try {
+    mounted.header("github").click()
+    mounted.header("failed").click()
     // A connector that needs a sign-in reconnects once the person signed in at claude.ai.
-    assert.deepEqual(mounted.buttons("github"), ["Reconnect", "Disable in all projects", "Disable in repo"])
-    assert.deepEqual(mounted.buttons("failed"), ["Reconnect", "Disable in all projects", "Disable in repo"])
+    assert.deepEqual(mounted.buttons("github"), ["Reconnect", "Turn off in all projects", "Turn off in repo"])
+    assert.deepEqual(mounted.buttons("failed"), ["Reconnect", "Turn off in all projects", "Turn off in repo"])
   } finally { mounted.dispose() }
 })
 
@@ -292,9 +322,10 @@ test("project Remove explains fallback and preserved credentials; authentication
     actions: actionOwner(), project: () => "repo", prompt: noPrompt,
     report: (_severity, message) => reports.push(message),
     confirm: async (request) => {
-      assert.match(request.title, /project/)
-      assert.match(request.detail ?? "", /inherited global/)
-      assert.match(request.detail ?? "", /credentials.*kept|credentials.*retain/i)
+      const review = `${request.title} ${request.detail}`
+      assert.match(review, /repo/)
+      assert.match(review, /global|all projects/i)
+      assert.match(review, /sign-in.*kept/i)
       return true
     },
     dispatch: async (mutation) => { dispatched.push(mutation); return { ok: true } },

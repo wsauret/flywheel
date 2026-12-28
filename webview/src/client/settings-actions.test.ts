@@ -169,9 +169,9 @@ test("an overridden runtime policy still writes its stored setting and says the 
   const connection: RuntimeConnection = { ...fakeConnection([]), dispatch }
   const forced = { ...nordSettings, persistentProcesses: { effective: true, persisted: true, forcedByCli: true } }
   assert.deepEqual(await applyInlineSetting(connection, { kind: "toggle-persistent-processes" }, forced, undefined),
-    { kind: "notice", severity: "info", message: "Persistent processes disabled for future runs; still on for this run by the command line" })
+    { kind: "notice", severity: "info", message: "Persistent processes off for future runs; still on for this run by the command line" })
   assert.deepEqual(await applyInlineSetting(connection, { kind: "toggle-auto-install" }, nordSettings, { persisted: true, forcedOff: true, effective: false }),
-    { kind: "notice", severity: "info", message: "Automatic updates disabled" })
+    { kind: "notice", severity: "info", message: "Automatic updates off" })
   assert.deepEqual(await applyInlineSetting(connection, { kind: "toggle-auto-install" }, nordSettings, { persisted: false, forcedOff: false, effective: false }),
     { kind: "notice", severity: "warning", message: "Flywheel did not change that setting: The setting changed in another client." })
   assert.deepEqual(mutations, [

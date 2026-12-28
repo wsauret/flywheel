@@ -1,4 +1,3 @@
-import type { CommandUse } from "../../../../src/protocol/commands/command-usage-protocol-types.js"
 import type { ChildSessionRow, FrontendActivity, RuntimeHealth, SessionCatalogError, SessionCatalogRow } from "../../../../src/protocol/runtime/app-service-types.js"
 import type { PendingQuestionView, WaitingSessionsView } from "../../../../src/protocol/session/question-protocol-types.js"
 import type { UnreadChatsView } from "../../../../src/protocol/session/unread-protocol-types.js"
@@ -137,8 +136,6 @@ export interface SessionState {
   /** The model and effort of the seat in use: the running agent's while an
    *  agent of a workflow runs, otherwise the chat's. Undefined until read. */
   readonly activeModel: ActiveModel | undefined
-  /** Account-global slash-command use counts, ranked by the runtime. */
-  readonly commandUsage: readonly CommandUse[]
   /** The question that the shown session, or a session the page keeps for
    *  a return, waits on, by its id, from the durable question projection,
    *  for the dock. A session that is only listed reads no question. */

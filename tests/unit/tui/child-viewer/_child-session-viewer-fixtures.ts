@@ -69,8 +69,8 @@ export function viewerComposer(overrides: Partial<ViewerComposerHost> = {}): Vie
   return {
     keymap: createKeymap().keymap,
     slashCatalog: () => [
-      { id: "effort", value: "/effort", title: "Effort" },
-      { id: "settings", value: "/settings", title: "Settings", aliases: ["config"], footer: "/settings /config" },
+      { id: "effort", value: "/effort", title: "Effort", description: "Change the effort" },
+      { id: "settings", value: "/settings", title: "Settings", description: "Change how it works", aliases: ["config"], footer: "/settings /config" },
       { id: "help", value: "/help", title: "Commands" },
     ],
     dispatchableNames: () => ["effort", "settings", "config", "set", "help", "resume"],

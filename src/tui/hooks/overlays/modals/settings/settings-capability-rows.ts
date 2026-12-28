@@ -4,7 +4,7 @@ import type { RuntimeAuthView } from "../../../../../protocol/auth/auth-status-p
 import type { BinaryModule, ModuleConfigBooleanSettingId, ModuleConfigSettingControl, ModuleProtocolRow, RuntimeModulesView, WorkflowsMode } from "../../../../../protocol/runtime/module-protocol-types.js"
 import type { SettingsStore } from "../../../state/create-settings-store.js"
 import { AUTH_PROFILE_PENDING } from "../profile/auth-profile-selection.js"
-import { providerModuleValue } from "../../../../modals/auth/auth-status-presentation.js"
+import { providerStatusReading } from "../../../../../protocol/client/auth/auth-status-state.js"
 import { CAPABILITY_PRESET_LABELS, capabilityPreset, moduleUnavailableReason, stepWorkflowsMode, workflowModeUnavailableReason, WORKFLOWS_MODE_LABELS } from "../../../../../protocol/client/capabilities.js"
 import { settingCatalogRow } from "../../../../../protocol/settings/setting-catalog.js"
 import { cycleRowActions, type SettingsEditResult, type SettingsRow } from "../../../../modals/settings/settings-modal-types.js"
@@ -34,10 +34,6 @@ export interface CapabilityRowDeps {
   readonly confirm: (label: string, message: string, actionLabel: string, onConfirm: () => void) => void
 }
 
-function yesNo(value: boolean): string {
-  return value ? "YES" : "NO"
-}
-
 function configRow(module: ModuleProtocolRow, control: ModuleConfigSettingControl, deps: CapabilityRowDeps): SettingsRow {
   if (control.control === "config-number-list") {
     const profileId = control.scope === "profile" ? deps.auth()?.profile.id : undefined
@@ -65,13 +61,14 @@ function configRow(module: ModuleProtocolRow, control: ModuleConfigSettingContro
   const id = "section" in control ? `${control.section}:${control.key}` : control.setting
   return {
     kind: "cycle", id: `${module.id}:${id}`, label: control.label, description: control.description,
-    value: () => { const current = deps.config.boolean(setting); return current === undefined ? "" : yesNo(current) },
+    value: () => { const current = deps.config.boolean(setting); return current === undefined ? "" : current ? "On" : "Off" },
+    valueTone: () => deps.config.boolean(setting) ? "primary" : "textMuted",
     unavailableReason: () => deps.config.boolean(setting) === undefined ? "Configuration is still loading" : undefined,
     // oxlint-disable-next-line solid/reactivity -- boundary: callback becomes a keyboard event handler.
     ...cycleRowActions(() => {
       const current = deps.config.boolean(setting)
       if (current === undefined) return
-      void deps.save({ save: () => deps.config.updateBoolean(setting, !current), label: control.label, success: `${control.label} ${current ? "disabled" : "enabled"}` })
+      void deps.save({ save: () => deps.config.updateBoolean(setting, !current), label: control.label, success: `${control.label} ${current ? "off" : "on"}` })
     }),
   }
 }
@@ -89,6 +86,7 @@ export function capabilityRows(deps: CapabilityRowDeps) {
   const workflowMode: SettingsRow = {
     kind: "cycle", id: workflowRow.id, label: workflowRow.label, description: workflowRow.description,
     value: () => WORKFLOWS_MODE_LABELS[view.workflowsMode],
+    valueTone: () => view.workflowsMode === "off" ? "textMuted" : "primary",
     lockedReason: () => workflowModeUnavailableReason(view),
     // oxlint-disable-next-line solid/reactivity -- boundary: callback becomes a keyboard event handler.
     ...cycleRowActions((direction) => {
@@ -99,23 +97,23 @@ export function capabilityRows(deps: CapabilityRowDeps) {
   const switchRow = (module: ModuleProtocolRow): readonly SettingsRow[] => {
     const setting = module.setting
     if (setting?.control !== "binary") return []
+    const on = view.moduleIds.includes(module.id)
     return [{
       kind: "cycle", id: module.id, label: setting.label, description: setting.description,
-      value: () => {
-        const enabled = view.moduleIds.includes(module.id)
-        if (setting.providerId === undefined) return yesNo(enabled)
-        if (!enabled) return "Off"
-        return providerModuleValue(deps.auth()?.providers.find((status) => status.providerId === setting.providerId))
-      },
+      value: () => on ? "On" : "Off",
+      valueTone: () => on ? "primary" : "textMuted",
+      ...(on && setting.providerId !== undefined ? {
+        account: () => providerStatusReading(deps.auth()?.providers.find((status) => status.providerId === setting.providerId)),
+      } : {}),
       lockedReason: lockedReason(module),
       // oxlint-disable-next-line solid/reactivity -- boundary: callback becomes a keyboard event handler.
       ...cycleRowActions(() => {
-        const enabled = !view.moduleIds.includes(module.id)
+        const enabled = !on
         const save = () => {
           void deps.save({
-            save: () => deps.capabilities.setModule(module.id, !enabled, enabled),
+            save: () => deps.capabilities.setModule(module.id, on, enabled),
             label: setting.label,
-            success: `${setting.label} ${enabled ? "enabled" : "disabled"}`,
+            success: `${setting.label} ${enabled ? "on" : "off"}`,
           })
         }
         // A module that declares a turn-on warning turns on only after the person confirms it; off asks nothing.

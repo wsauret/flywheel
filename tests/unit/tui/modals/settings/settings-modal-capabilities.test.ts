@@ -37,7 +37,8 @@ describe("Settings capability rows", () => {
       await flush()
       expect(modal.settingsView()).not.toMatchObject({ kind: "confirmation" })
       expect(runtime.capabilities.setModule).toHaveBeenLastCalledWith(id, false, true)
-      expect(valueOf(modal, id)).toBe("On - Not connected")
+      expect(valueOf(modal, id)).toBe("On")
+      expect(rowOf(modal, id).account?.()).toEqual({ text: "Not connected", tone: "muted" })
       activate(modal, id)
       await flush()
       expect(runtime.capabilities.setModule).toHaveBeenLastCalledWith(id, true, false)
@@ -51,15 +52,15 @@ describe("Settings capability rows", () => {
       const runtime = moduleRuntime({ capabilities: ["remote"] })
       const { modal, configDispatch } = createModal({ runtime })
       modal.openSettingsModal()
-      expect(valueOf(modal, "remote:remote:keep_awake")).toBe("YES")
+      expect(valueOf(modal, "remote:remote:keep_awake")).toBe("On")
       activate(modal, "remote:remote:keep_awake")
       await flush()
       expect(configDispatch).toHaveBeenLastCalledWith({ type: "config.mutate", setting: { id: "module", section: "remote", key: "keep_awake", expected: { kind: "value", value: true }, desired: false } })
-      expect(valueOf(modal, "remote:remote:keep_awake")).toBe("NO")
+      expect(valueOf(modal, "remote:remote:keep_awake")).toBe("Off")
       runtime.replace([])
       expect(rowIds(modal)).not.toContain("remote:remote:keep_awake")
       runtime.replace(["remote"])
-      expect(valueOf(modal, "remote:remote:keep_awake")).toBe("NO")
+      expect(valueOf(modal, "remote:remote:keep_awake")).toBe("Off")
       dispose()
     })
   })
@@ -69,11 +70,11 @@ describe("Settings capability rows", () => {
       const { modal, configDispatch, settings } = createModal({ runtime: moduleRuntime({ capabilities: ["project-notifications"] }) })
       modal.openSettingsModal()
       const id = "project-notifications:terminal_notifications:desktop_only"
-      expect(valueOf(modal, id)).toBe("NO")
+      expect(valueOf(modal, id)).toBe("Off")
       activate(modal, id)
       await flush()
       expect(configDispatch).toHaveBeenLastCalledWith({ type: "config.mutate", setting: { id: "module", section: "terminal_notifications", key: "desktop_only", expected: { kind: "value", value: false }, desired: true } })
-      expect(valueOf(modal, id)).toBe("YES")
+      expect(valueOf(modal, id)).toBe("On")
       expect(settings.configBoolean("notificationsDesktop")).toBe(true)
       dispose()
     })
@@ -115,6 +116,7 @@ describe("Settings capability rows", () => {
 
       expect(rowOf(modal, "web-search-provider")).toMatchObject({ kind: "cycle", label: "Web search provider" })
       expect(valueOf(modal, "web-search-provider")).toBe("ChatGPT")
+      expect(rowOf(modal, "web-exa").account?.()?.text).toBe("Not connected")
 
       modals.input({ name: "right" })
       await flush()
@@ -153,15 +155,15 @@ describe("Settings capability rows", () => {
 
       runtime.hydrate()
       expect(rowIds(modal)).toContain("skills")
-      expect(valueOf(modal, "skills")).toBe("YES")
-      expect(valueOf(modal, "learning")).toBe("NO")
+      expect(valueOf(modal, "skills")).toBe("On")
+      expect(valueOf(modal, "learning")).toBe("Off")
       expect(rowOf(modal, "learning").unavailableReason?.()).toBeUndefined()
       expect(rowOf(modal, "learning").lockedReason?.()).toBeUndefined()
       expect(valueOf(modal, "workflow-mode")).toBe("Off")
       runtime.replace(["workflows", "skills", "learning"])
 
       expect(valueOf(modal, "workflow-mode")).toBe("Ask first")
-      expect(valueOf(modal, "learning")).toBe("YES")
+      expect(valueOf(modal, "learning")).toBe("On")
       expect(runtime.capabilities.setModule).not.toHaveBeenCalled()
       expect(runtime.capabilities.setWorkflowMode).not.toHaveBeenCalled()
       dispose()
@@ -201,20 +203,20 @@ describe("Settings capability rows", () => {
       await flush()
 
       for (const feature of BINARY_MODULE_IDS) {
-        expect(["YES", "On", "On - Connected", "On - Not connected"]).toContain(valueOf(modal, feature))
+        expect(valueOf(modal, feature)).toBe("On")
         const row = rowOf(modal, feature)
         const unavailable = (row.unavailableReason?.() ?? row.lockedReason?.()) !== undefined
         activate(modal, feature)
         await flush()
         if (unavailable) continue
         expect(runtime.capabilities.setModule).toHaveBeenLastCalledWith(feature, true, false)
-        expect(["NO", "Off"]).toContain(valueOf(modal, feature))
+        expect(valueOf(modal, feature)).toBe("Off")
       }
 
       activate(modal, "learning")
       await flush()
       expect(runtime.capabilities.setModule).toHaveBeenLastCalledWith("learning", false, true)
-      expect(valueOf(modal, "learning")).toBe("YES")
+      expect(valueOf(modal, "learning")).toBe("On")
       dispose()
     })
   })
@@ -284,7 +286,7 @@ describe("Settings capability rows", () => {
       expect(runtime.capabilities.setModules).toHaveBeenLastCalledWith("full", { moduleIds: ["skills"], requireWorkflowConfirmation: true, descriptorIdentity: moduleDescriptorIdentity(["skills"], true) })
       expect(valueOf(modal, PRESET_ROW_ID)).toBe("Full")
       for (const id of BINARY_MODULE_IDS) {
-        if (DEFAULT_MODULE_IDS.includes(id)) expect(["YES", "On", "On - Connected", "On - Not connected"]).toContain(valueOf(modal, id))
+        if (DEFAULT_MODULE_IDS.includes(id)) expect(valueOf(modal, id)).toBe("On")
         else expect(valueOf(modal, id)).toBe("Off")
       }
 
@@ -311,7 +313,7 @@ describe("Settings capability rows", () => {
       expect(runtime.capabilities.setModules).toHaveBeenLastCalledWith("minimal", { moduleIds: DEFAULT_MODULE_IDS, requireWorkflowConfirmation: false, descriptorIdentity: moduleDescriptorIdentity(DEFAULT_MODULE_IDS, false) })
       expect(valueOf(modal, PRESET_ROW_ID)).toBe("Minimal")
       expect(runtime.confirmationRequired()).toBe(false)
-      for (const id of BINARY_MODULE_IDS) expect(["NO", "Off"]).toContain(valueOf(modal, id))
+      for (const id of BINARY_MODULE_IDS) expect(valueOf(modal, id)).toBe("Off")
       expect(valueOf(modal, "workflow-mode")).toBe("Off")
 
       activate(modal, PRESET_ROW_ID)
@@ -381,13 +383,13 @@ describe("Settings capability rows", () => {
       await flush()
 
       expect(runtime.capabilities.setModule).toHaveBeenLastCalledWith("skills", true, false)
-      expect(showToast).toHaveBeenCalledWith({ message: "Skills disabled", variant: "success" })
-      expect(valueOf(modal, "skills")).toBe("NO")
+      expect(showToast).toHaveBeenCalledWith({ message: "Skills off", variant: "success" })
+      expect(valueOf(modal, "skills")).toBe("Off")
       expect(valueOf(modal, "workflow-mode")).toBe("Off")
 
       activate(modal, "skills")
       await flush()
-      expect(valueOf(modal, "skills")).toBe("YES")
+      expect(valueOf(modal, "skills")).toBe("On")
       expect(valueOf(modal, "workflow-mode")).toBe("Ask first")
       dispose()
     })
@@ -406,7 +408,7 @@ describe("Settings capability rows", () => {
       await flush()
 
       expect(showToast).toHaveBeenCalledWith({ message: "Learning update failed: runtime refused", variant: "error" })
-      expect(valueOf(modal, "learning")).toBe("YES")
+      expect(valueOf(modal, "learning")).toBe("On")
       dispose()
     })
   })
@@ -438,7 +440,7 @@ describe("Settings capability rows", () => {
       pending.resolve({ ok: true })
       await flush()
 
-      expect(showToast).not.toHaveBeenCalledWith({ message: "Learning disabled", variant: "success" })
+      expect(showToast).not.toHaveBeenCalledWith({ message: "Learning off", variant: "success" })
       dispose()
     })
   })
@@ -536,15 +538,15 @@ describe("Settings capability rows", () => {
 
       const row = rowOf(modal, "allow-persistent-processes")
       expect(row.label).toBe("Allow persistent processes")
-      expect(row.description).toBe("Let selected processes outlive Flywheel; you must stop them.")
-      expect(valueOf(modal, "allow-persistent-processes")).toBe("NO")
+      expect(row.description).toBe("Let chosen processes keep running after Flywheel ends. You must stop them.")
+      expect(valueOf(modal, "allow-persistent-processes")).toBe("Off")
 
       activate(modal, "allow-persistent-processes")
       await flush()
 
       expect(runtime.capabilities.setPersistentProcesses).toHaveBeenCalledWith(false, true)
-      expect(valueOf(modal, "allow-persistent-processes")).toBe("YES")
-      expect(showToast).toHaveBeenLastCalledWith({ message: "Persistent processes enabled for future runs", variant: "success" })
+      expect(valueOf(modal, "allow-persistent-processes")).toBe("On")
+      expect(showToast).toHaveBeenLastCalledWith({ message: "Persistent processes on for future runs", variant: "success" })
       dispose()
     })
   })
@@ -557,17 +559,20 @@ describe("Settings capability rows", () => {
       modal.openSettingsModal()
       await flush()
 
-      expect(valueOf(modal, "allow-persistent-processes")).toBe("On for this run via CLI")
+      expect(valueOf(modal, "allow-persistent-processes")).toBe("Off")
+      expect(rowOf(modal, "allow-persistent-processes").override?.()).toContain("On for this run by the command line")
       activate(modal, "allow-persistent-processes")
       await flush()
-      expect(valueOf(modal, "allow-persistent-processes")).toBe("YES")
+      expect(valueOf(modal, "allow-persistent-processes")).toBe("On")
+      expect(rowOf(modal, "allow-persistent-processes").override?.()).toContain("On for this run by the command line")
+      expect(showToast).toHaveBeenLastCalledWith({ message: "Persistent processes on for future runs", variant: "success" })
 
       activate(modal, "allow-persistent-processes")
       await flush()
 
       expect(runtime.capabilities.setPersistentProcesses).toHaveBeenLastCalledWith(true, false)
-      expect(valueOf(modal, "allow-persistent-processes")).toBe("On for this run via CLI")
-      expect(showToast).toHaveBeenLastCalledWith({ message: "Persistent processes disabled for future runs; still on for this run by the command line", variant: "success" })
+      expect(valueOf(modal, "allow-persistent-processes")).toBe("Off")
+      expect(showToast).toHaveBeenLastCalledWith({ message: "Persistent processes off for future runs; still on for this run by the command line", variant: "success" })
       dispose()
     })
   })

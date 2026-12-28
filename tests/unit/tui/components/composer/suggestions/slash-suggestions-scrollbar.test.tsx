@@ -155,17 +155,17 @@ describe("slash suggestions scrollbar", () => {
     }
   })
 
-  it("shows a command's aliases beside its token, and a row without aliases by its value", async () => {
+  it("aligns commands without their aliases and preserves the shortcut after a clipped sentence", async () => {
     const options: ModalSelectOption[] = [
       { id: "auth", value: "/auth", title: "Authentication", description: "Sign in", footer: "/auth /login" },
-      { id: "review", value: "/review", title: "Review", description: "[Skill] Review" },
+      { id: "review", value: "/review", title: "Review", description: "Review".padEnd(90, "x"), rightDetail: "ctrl+r" },
     ]
     const { result } = await renderSuggestions(2, options)
     try {
       const rows = result.captureSpans().lines.map((line) => line.spans.map((span) => span.text).join(""))
-      expect(rows[0]).toStartWith("/auth /login  Sign in")
-      // The column fits the widest tokens, so a row without aliases aligns under it.
-      expect(rows[1]).toStartWith(`${"/review".padEnd("/auth /login".length)}  [Skill] Review`)
+      expect(rows[0]).toMatch(/^\/auth\s+Sign in/)
+      expect(rows[1]?.indexOf("Review")).toBe(rows[0]?.indexOf("Sign in"))
+      expect(rows[1]?.trim()).toEndWith("…  ctrl+r")
     } finally {
       result.renderer.destroy()
     }

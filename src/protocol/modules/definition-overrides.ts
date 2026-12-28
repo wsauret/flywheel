@@ -79,9 +79,9 @@ function overrideLine(override: RuntimeDefinitionOverride): string {
 
 /** The status row: what is overridden, what waits for review, and what the
  *  loader could not read, with each path spelled out in the hint. */
-function statusRow(view: RuntimeDefinitionStalenessView): ModuleRow {
+function statusRows(view: RuntimeDefinitionStalenessView): ModuleRow[] {
   const problems = view.diagnostics.length
-  if (problems === 0 && view.overrides.length === 0 && view.reviewCount === 0) return { id: "definition-overrides", label: "Definitions", value: "all current" }
+  if (problems === 0 && view.overrides.length === 0 && view.reviewCount === 0) return []
   const value = [
     view.overrides.length > 0 ? `${view.overrides.length} overridden` : undefined,
     view.reviewCount > 0 ? `${view.reviewCount} to review` : undefined,
@@ -91,7 +91,7 @@ function statusRow(view: RuntimeDefinitionStalenessView): ModuleRow {
     ...view.diagnostics.map((diagnostic) => `${diagnostic.path} (${diagnostic.layer}): ${diagnostic.message}`),
     ...view.overrides.map(overrideLine),
   ].join("\n")
-  return { id: "definition-overrides", label: "Definitions", value, ...(hint.length > 0 ? { hint } : {}), ...(problems > 0 ? { tone: "warning" } : {}) }
+  return [{ id: "definition-overrides", label: "Definitions", value, ...(hint.length > 0 ? { hint } : {}), ...(problems > 0 ? { tone: "warning" } : {}) }]
 }
 
 export const definitionOverridesProtocol = defineProtocolModule({
@@ -104,7 +104,7 @@ export const definitionOverridesProtocol = defineProtocolModule({
     },
     status: (read) => {
       const view = read(definitionStalenessDomain)
-      return view === undefined ? [] : [statusRow(view)]
+      return view === undefined ? [] : statusRows(view)
     },
   },
 })

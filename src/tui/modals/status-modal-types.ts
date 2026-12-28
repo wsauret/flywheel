@@ -2,6 +2,8 @@ import type { ModuleRowAction } from "../../protocol/protocol-module.js"
 
 /** One row of the status modal. */
 export interface StatusRow {
+  /** Module rows identify themselves. Kernel labels are unique and fixed. */
+  id?: string
   label: string
   value: string
   /** Clipboard payload when the row is highlighted; defaults to value. */

@@ -46,6 +46,6 @@ export const askUserModule = {
   attended: true,
   contributions: [
     { domain: "tools", id: "ask_user", value: { kind: "tool", name: "ask_user", declaration: askUser } },
-    { domain: "settings", id: "ask-user", value: { control: "binary", topic: "Agents & workflows", shortcutRank: 190, label: "Ask user", description: "Allow agents to ask you structured questions" } },
+    { domain: "settings", id: "ask-user", value: { control: "binary", topic: "Agents & workflows", shortcutRank: 190, label: "Ask user", description: "Let agents ask you questions with choices." } },
   ],
 } as const satisfies FirstPartyModule

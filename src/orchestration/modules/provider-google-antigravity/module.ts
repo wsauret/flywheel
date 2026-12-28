@@ -119,7 +119,7 @@ export function createGoogleAntigravityModule(seams: GoogleAntigravitySeams = {}
       } },
       { domain: "settings", id: GOOGLE_ANTIGRAVITY_MODULE_ID, value: {
         control: "binary", topic: "Accounts & models", shortcutRank: 220, label: definition.displayName,
-        description: "Gemini through its bundled engine, with a login for each profile",
+        description: "Use Gemini models with a Google login.",
         turnOnWarning: TURN_ON_WARNING,
       } },
     ],

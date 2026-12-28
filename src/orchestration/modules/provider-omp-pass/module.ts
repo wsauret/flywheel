@@ -137,6 +137,6 @@ export const ompPassModule = {
   dependencies: [],
   contributions: [
     { domain: "providers", id: "omp_pass", value: { definition, createClient, usageReader: createOmpPassUsageReader() } },
-    { domain: "settings", id: "provider-omp-pass", value: { control: "binary", topic: "Accounts & models", shortcutRank: 220, label: definition.displayName, description: "Allow supported models through an OMP Pass subscription" } },
+    { domain: "settings", id: "provider-omp-pass", value: { control: "binary", topic: "Accounts & models", shortcutRank: 220, label: definition.displayName, description: "Use supported models with an OMP Pass subscription." } },
   ],
 } as const satisfies FirstPartyModule;

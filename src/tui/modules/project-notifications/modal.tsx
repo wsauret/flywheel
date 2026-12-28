@@ -61,7 +61,7 @@ export function NotificationsModal(props: TuiSurfaceProps) {
         <box flexDirection="column" paddingLeft={2}>
           <text fg={theme.textMuted}>No notifications</text>
           <box height={1} />
-          <text fg={theme.textMuted}>Esc closes.</text>
+          <text fg={theme.textMuted}>esc close</text>
         </box>
       }>
         <scrollbox ref={(element: ScrollBoxRenderable) => setScrollbox(element)} height={listHeight()} maxHeight={listMaxHeight()} scrollbarOptions={{ visible: false }}>

@@ -1,3 +1,5 @@
+import { wrapHints } from "../../terminal/hint-lines.js"
+import { modalCopyLimit } from "../../components/modal/modal-copy.js"
 import { DEFAULT_ROLES } from "../../../orchestration/config/roles.js"
 import { detectModelFamily } from "../../../infra/providers/llm/models/model-family.js"
 import { slotDescription, slotLabel } from "../../../orchestration/config/models/role-selection.js"
@@ -78,11 +80,11 @@ export function modalHelpRows(state: ModelModalState, modalWidth: number, offers
       state.scopeToggleAvailable ? "g scope" : "",
       "esc close",
     ]
-    return [hints.filter(Boolean).join(compactForWidth ? "  " : " · ")]
+    return wrapHints(hints.filter(Boolean), modalCopyLimit(modalWidth))
   }
   return [
-    [compactForWidth ? "↑↓ move" : "↑↓ select", "←→ effort", offersFast ? "tab fast" : "", "enter confirm"].filter(Boolean).join(compactForWidth ? "  " : " · "),
-    [state.query ? "bksp edit" : "bksp back", state.scopeToggleAvailable ? "ctrl+g scope" : "", "esc close"].filter(Boolean).join(compactForWidth ? "  " : " · "),
+    [compactForWidth ? "↑↓ move" : "↑↓ select", "←→ effort", offersFast ? "tab fast" : "", "enter confirm"].filter(Boolean).join(" · "),
+    [state.query ? "bksp edit" : "bksp back", state.scopeToggleAvailable ? "ctrl+g scope" : "", "esc close"].filter(Boolean).join(" · "),
   ]
 }
 

@@ -273,20 +273,23 @@ describe("MCP protocol runtime", () => {
 
   test("shared actions remove definitions, not overrides, and describe retained credentials and fallback", () => {
     const global: McpStatusRow = { ...globalMetadata, name: "work", status: "needs_auth", toolCount: 0 }
-    expect(mcpEnabledAction(global, "app")).toEqual({ scope: "global", enabled: false, label: "Disable in all projects" })
-    expect(mcpProjectEnabledAction(global, "app")).toEqual({ scope: "project", enabled: false, label: "Disable in app" })
+    expect(mcpEnabledAction(global, "app")).toEqual({ scope: "global", enabled: false, label: "Turn off in all projects" })
+    expect(mcpProjectEnabledAction(global, "app")).toEqual({ scope: "project", enabled: false, label: "Turn off in app" })
     const overridden: McpStatusRow = { ...global, enabledScope: "project", enabled: false, status: "disabled" }
-    expect(mcpEnabledAction(overridden, "app")).toEqual({ scope: "project", enabled: true, label: "Enable in app" })
+    expect(mcpEnabledAction(overridden, "app")).toEqual({ scope: "project", enabled: true, label: "Turn on in app" })
+    expect(mcpScopeDetail(overridden, "app")).toBe("Turned off in app only")
+    // The server can also be on elsewhere, so an enabled choice never claims "only".
+    expect(mcpScopeDetail({ ...overridden, enabled: true }, "app")).toBe("Turned on in app")
     expect(mcpProjectEnabledAction(overridden, "app")).toBeUndefined()
     expect(mcpRemovalConfirmation(overridden, "app")).toEqual(mcpRemovalConfirmation(global, "app"))
     expect(mcpRemovalConfirmation(global, "app").message).toContain("all projects")
-    expect(mcpRemovalConfirmation(global, "app").message).toContain("Full project definitions remain")
+    expect(mcpRemovalConfirmation(global, "app").message).toContain('A project with its own "work" server keeps it')
     const local: McpStatusRow = { ...overridden, definitionScope: "project", hasGlobalFallback: true }
     expect(mcpProjectEnabledAction(local, "app")).toBeUndefined()
-    expect(mcpRemovalConfirmation(local, "app").title).toBe("Remove project server")
-    expect(mcpRemovalConfirmation(local, "app").message).toContain("inherited global definition")
-    expect(mcpRemovalConfirmation(local, "app").message).toContain("Saved credentials are kept")
-    expect(mcpRemovalConfirmation({ ...local, hasGlobalFallback: false }, "app").message).toBe('Remove "work" from app? Saved credentials are kept.')
+    expect(mcpRemovalConfirmation(local, "app").title).toBe("Remove server")
+    expect(mcpRemovalConfirmation(local, "app").message).toContain("server for all projects")
+    expect(mcpRemovalConfirmation(local, "app").message).toContain("Your sign-in is kept")
+    expect(mcpRemovalConfirmation({ ...local, hasGlobalFallback: false }, "app").message).toBe('Remove "work" from app? Your sign-in is kept.')
   })
 
   test("client copy names Claude only for a server that connects through it, with the reason a person reads", () => {
@@ -312,7 +315,7 @@ describe("MCP protocol runtime", () => {
     expect([mcpClientDetail(connector), mcpScopeDetail(connector), mcpClientReason(connector), mcpClientReason(signedOut)]).toEqual(["From claude.ai", "work@example.com", "Manage it at claude.ai.", "Sign in to this connector at claude.ai."])
     // A connector signs in at claude.ai; its row reconnects afterwards, on a fresh engine that sees the sign-in.
     expect([mcpRepairAction(connector), mcpRepairAction(signedOut), mcpClientAction(connector), mcpRemovable(connector), mcpRemovable({ ...connector, source: undefined })]).toEqual([undefined, { kind: "reconnect", label: "Reconnect" }, undefined, false, true])
-    expect([mcpEnabledAction(connector, "app").label, mcpProjectEnabledAction(connector, "app")?.label]).toEqual(["Disable in all projects", "Disable in app"])
+    expect([mcpEnabledAction(connector, "app").label, mcpProjectEnabledAction(connector, "app")?.label]).toEqual(["Turn off in all projects", "Turn off in app"])
     expect(Schema.decodeUnknownSync(mcpDomain.patch)({ kind: "mcp.changed", servers: [connector], claudeAiConnectors: true })).toEqual({ kind: "mcp.changed", servers: [connector], claudeAiConnectors: true })
   })
 

@@ -335,6 +335,8 @@ export function mountModuleSheetIdentity(sheet: "settings" | "status", modules: 
     const input = () => nodes(root).find((node) => node.tag === "input" && node.properties["aria-label"] === "Steps")
     return {
       dispose, row, input, sheets, surfaces,
+      connect: (providerId: string) => setState(current => ({ ...current, authStatus: { snapshotPosition: 2, auth: authFor(providerId) } })),
+      toggle: (label: string) => nodes(root).find(node => node.properties.role === "switch" && String(node.properties["aria-label"]).startsWith(label)),
       search(value: string) {
         const change = nodes(root).find(node => node.properties["aria-label"] === "Search settings")?.properties.onInput
         if (typeof change !== "function") throw new TypeError("Missing Settings search")

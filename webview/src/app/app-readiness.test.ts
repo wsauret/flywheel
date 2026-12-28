@@ -11,7 +11,7 @@ const find = (mounted: Mounted, name: string) => mounted.elements().find(node =>
 const settle = async () => { for (let turn = 0; turn < 12; turn++) await Promise.resolve() }
 
 for (const { name, catalog, moduleIds } of commandCatalogs()) {
-  for (const phone of [false, true]) test(`${name} Commands lists all published tokens and aliases on ${phone ? "phone" : "desktop"}`, () => {
+  for (const phone of [false, true]) test(`${name} Commands lists all published tokens and descriptions on ${phone ? "phone" : "desktop"}`, () => {
     const mounted = fixture.mountAppReadiness({ phone, chat: true, catalog, moduleIds })
     try {
       mounted.command({ type: "openSheet", sheet: "commands" })
@@ -20,9 +20,7 @@ for (const { name, catalog, moduleIds } of commandCatalogs()) {
       for (const command of catalog.builtInCommands) {
         const row = rows.find(node => mounted.textOf(node) === `/${command.id}`)?.closest(".sheet-row")
         assert.ok(row)
-        const detail = mounted.textOf(row)
-        assert.ok(detail.includes(command.title), command.id)
-        for (const alias of command.aliases) assert.ok(detail.includes(`/${alias}`), alias)
+        assert.equal(mounted.textOf(row), `/${command.id}${command.description}`)
       }
     } finally { mounted.dispose() }
   })

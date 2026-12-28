@@ -3,6 +3,9 @@
  * client core so every client renders the same figures and activity words.
  */
 
+import type { RuntimeSessionDetailView } from "../session/session-detail-protocol-types.js"
+import type { BudgetSummary } from "./host/host-contract.js"
+import type { BudgetView } from "../session/budget-protocol-types.js"
 import type { FrontendActivity } from "../runtime/app-service-types.js"
 import type { RuntimeAuthProfileWriteScope } from "../auth/auth-profile-selection-protocol-types.js"
 import type { RuntimeAuthProfileView } from "../auth/auth-status-protocol-types.js"
@@ -190,6 +193,19 @@ export function formatCostSplit(totalUsd: number, billedUsd: number): string {
   if (billed && included) return `${billed} · ~${included}`
   if (included) return `~${included}`
   return billed
+}
+
+/** Status shows the known token count and only the costs that reach a cent. */
+export function formatSpend(budget: BudgetView | BudgetSummary): string {
+  if (budget.totalsLoading) return "totals loading"
+  const tokens = "tokens" in budget ? budget.tokens : budget.totalTokens
+  return [`${formatTokens(tokens)} tokens`, formatCostSplit(budget.cost, budget.billedCost), budget.priceUnavailable && "price unavailable"].filter(Boolean).join(" · ")
+}
+
+/** The detail source describes one read. Current activity can supersede it without a new detail read. */
+export function sessionStatusMark(source: RuntimeSessionDetailView["source"] | undefined, working: boolean | undefined, activity?: FrontendActivity): string | undefined {
+  if (working) return "Working"
+  return source === "durable" && (activity === undefined || activity === "absent") ? "Loaded from history" : undefined
 }
 
 const SHORT_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]

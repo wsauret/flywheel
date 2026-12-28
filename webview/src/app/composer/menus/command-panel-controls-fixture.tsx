@@ -95,7 +95,15 @@ export async function mountChildCommandPanel(options: {
   const settingWrites: InlineSettingAction[] = []
   const prompts: PromptRequest[] = []
   const confirmations: { readonly title: string; readonly confirmLabel: string; readonly answer: (confirmed: boolean) => void }[] = []
-  const settings = mixedPanelSettings()
+  const mixed = mixedPanelSettings()
+  const discovery = {
+    id: "discovery", installed: true, effective: false, dependencies: [],
+    setting: { control: "binary", topic: "Tools & permissions", shortcutRank: 190, label: "File search", description: "Let agents search files and list folders." },
+  } as const
+  const settings = {
+    ...mixed, capabilitiesTotal: mixed.capabilitiesTotal + 1,
+    capabilities: { ...mixed.capabilities, modules: [...mixed.capabilities.modules, discovery] },
+  }
   const [settingsLoaded, setSettingsLoaded] = createSignal(options.settings ?? false)
   const client: ClientContextValue = fakeClient({
     connection,

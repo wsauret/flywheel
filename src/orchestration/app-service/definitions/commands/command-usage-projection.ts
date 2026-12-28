@@ -90,9 +90,8 @@ function toView(counts: ReadonlyMap<string, number>): CommandUsageView {
 }
 
 /** Account-global slash-command usage, published on the `commandUsage`
- *  workspace cursor: the single ranking source for every client's command
- *  lists, shared by every project. The runtime owns the file so a phone with
- *  no disk of its own ranks the same way the terminal does. Loads once at
+ *  workspace cursor. Dispatches on every client and project count toward
+ *  the terminal's command ranking. Loads once at
  *  startup; appends from another concurrent runtime become visible on its
  *  next launch. */
 export function createCommandUsageProjection(options: { readonly filePath: string; readonly publish: (patch: RuntimeUiPatchInput) => void }): CommandUsageProjection {

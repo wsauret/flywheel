@@ -129,7 +129,7 @@ describe("experiments terminal home", () => {
     expect(experimentsTui.strip).toBe(ExperimentStrip)
     expect(experimentsTui.surfaces.map((surface) => surface.id)).toEqual(["experiment-dashboard"])
     const [surface] = experimentsTui.surfaces
-    for (const key of ["↑↓", "j/k", "pageup/pagedown", "u/d", "g/G", "esc", "q"]) expect(surface.controls[0]).toContain(key)
+    for (const key of ["↑↓", "j/k", "pageup/pagedown", "u/d", "g/shift+g", "esc close", "q"]) expect(surface.controls[0]).toContain(key)
     expect(displayWidth(surface.controls[0])).toBeLessThanOrEqual(modalCopyLimit(surface.width))
   })
 })

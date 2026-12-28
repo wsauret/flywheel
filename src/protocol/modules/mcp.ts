@@ -171,25 +171,37 @@ export interface McpEnabledAction {
 /** Plain enabled action edits the authored override when one exists. The label names the `project` that the change
  *  applies to (PI-INTERACTION-199). */
 export function mcpEnabledAction(row: McpStatusRow, project: string): McpEnabledAction {
-  return { scope: row.enabledScope, enabled: !row.enabled, label: `${row.enabled ? "Disable" : "Enable"} in ${row.enabledScope === "global" ? "all projects" : project}` }
+  return { scope: row.enabledScope, enabled: !row.enabled, label: `${row.enabled ? "Turn off" : "Turn on"} in ${row.enabledScope === "global" ? "all projects" : project}` }
 }
 
 /** Unoverridden globals also offer a private project choice. */
 export function mcpProjectEnabledAction(row: McpStatusRow, project: string): McpEnabledAction | undefined {
   if (row.definitionScope !== "global" || row.enabledScope !== "global") return undefined
-  return { scope: "project", enabled: !row.enabled, label: `${row.enabled ? "Disable" : "Enable"} in ${project}` }
+  return { scope: "project", enabled: !row.enabled, label: `${row.enabled ? "Turn off" : "Turn on"} in ${project}` }
 }
 
-export function mcpScopeDetail(row: McpStatusRow): string {
-  const override = row.enabledScope === "project" ? " · project enabled override" : ""
-  if (row.source !== undefined) return `${row.source.login}${override}`
-  return row.definitionScope === "project" ? "Project server" : `Global server${override}`
+/** Show only project choices and connector identities, not the default scope. */
+export function mcpScopeDetail(row: McpStatusRow, project = "this project"): string {
+  const scope = row.definitionScope === "project" ? `Only in ${project}`
+    : row.enabledScope === "project" ? row.enabled ? `Turned on in ${project}` : `Turned off in ${project} only` : ""
+  return [row.source?.login, scope].filter(Boolean).join(" · ")
+}
+
+/** A project override already says "Turned off" in the scope line. */
+export function mcpStateLine(row: McpConnectionStatusRow & Partial<Pick<McpStatusRow, "definitionScope" | "enabledScope">>): string {
+  switch (row.status) {
+    case "failed": return row.error || "Connection failed"
+    case "needs_auth": return "Sign-in needed"
+    case "disabled": return row.definitionScope === "global" && row.enabledScope === "project" ? "" : "Turned off"
+    case "pending": return "Connecting"
+    case "ready": return `${row.toolCount} tool${row.toolCount === 1 ? "" : "s"}`
+  }
 }
 
 /** The switch that offers the person's claude.ai connectors as MCP servers, as every client and the config describe it. */
 export const MCP_CLAUDE_AI_CONNECTORS = {
   label: "Use claude.ai connectors",
-  description: "Adds the connectors of your Claude logins (not setup tokens) as MCP servers. Whichever model uses them gets their data.",
+  description: "Adds the connectors of your Claude logins, not of setup tokens. The model that uses one gets its data.",
 } as const
 
 /** The row detail of a server that connects through Claude or comes from claude.ai, or nothing for one that Flywheel
@@ -266,10 +278,10 @@ export const MCP_REGISTRATION_HINT = "This server may accept only approved apps.
 /** Removal always targets the defining scope, never an enabled-only override. */
 export function mcpRemovalConfirmation(row: Pick<McpStatusRow, "name" | "definitionScope" | "hasGlobalFallback">, project: string): McpRemovalReview {
   return {
-    title: row.definitionScope === "global" ? "Remove global server" : "Remove project server",
+    title: "Remove server",
     message: row.definitionScope === "global"
-      ? `Remove "${row.name}" from all projects? The global definition and its project enabled overrides will be removed. Full project definitions remain. Saved credentials are kept.`
-      : `Remove "${row.name}" from ${project}?${row.hasGlobalFallback ? " This reveals the inherited global definition." : ""} Saved credentials are kept.`,
+      ? `Remove "${row.name}" from all projects? A project with its own "${row.name}" server keeps it. Your sign-in is kept.`
+      : `Remove "${row.name}" from ${project}?${row.hasGlobalFallback ? " The server for all projects takes its place." : ""} Your sign-in is kept.`,
     confirmLabel: "Remove",
   }
 }

@@ -19,12 +19,12 @@ const staleness = {
 }
 
 describe("module rows", () => {
-  test("the papercuts module nudges the intro card only from the threshold and always reports on the status surface", () => {
+  test("the papercuts module nudges the intro card only from the threshold and hides an empty status row", () => {
     expect(moduleRows("intro", reader({ papercuts: { undisposedCount: 9 } }))).toEqual([])
     expect(moduleRows("intro", reader({ papercuts: { undisposedCount: 10 } }))).toEqual([
       { id: "papercuts", label: "papercuts", value: "10 logged", action: { kind: "command", id: "papercuts" } },
     ])
-    expect(moduleRows("status", reader({ papercuts: { undisposedCount: 0 } }))).toEqual([{ id: "papercuts", label: "Papercuts", value: "none recorded" }])
+    expect(moduleRows("status", reader({ papercuts: { undisposedCount: 0 } }))).toEqual([])
     const waiting = moduleRows("status", reader({ papercuts: { undisposedCount: 3 } }))
     expect(waiting).toHaveLength(1)
     expect(waiting[0]).toMatchObject({ label: "Papercuts", value: "3 waiting", action: { kind: "command", id: "papercuts" } })
@@ -42,12 +42,16 @@ describe("module rows", () => {
       { id: "reclaim-storage", label: "Storage", value: "measuring", action: { kind: "surface", id: "reclaim-storage" } },
     ])
     expect(moduleRows("status", reader({ reclaim_storage: usage(512 * 1024 * 1024) }))).toEqual([
-      { id: "reclaim-storage", label: "Storage", value: "40.0 GiB, 512.0 MiB reclaimable", hint: "Pick this to reclaim space.", action: { kind: "surface", id: "reclaim-storage" } },
+      { id: "reclaim-storage", label: "Storage", value: "40.0 GiB, 512.0 MiB can be freed", action: { kind: "surface", id: "reclaim-storage" } },
+    ])
+    expect(moduleRows("status", reader({ reclaim_storage: usage(0) }))).toEqual([
+      { id: "reclaim-storage", label: "Storage", value: "40.0 GiB", action: { kind: "surface", id: "reclaim-storage" } },
     ])
     const after = moduleRows("status", reader({ reclaim_storage: { usage: { storeBytes: 2 * GiB, reclaimableBytes: 0 }, lastReclaim: { outcome: { kind: "reclaimed", beforeBytes: 40 * GiB, afterBytes: 2 * GiB, rowsDeleted: 9 }, at: 1 } } }))
-    expect(after[0]?.hint).toBe("Last run: reclaimed 38.0 GiB")
+    expect(after[0]?.value).toBe("2.0 GiB")
+    expect(after[0]?.hint).toBeUndefined()
     const refused = moduleRows("status", reader({ reclaim_storage: { usage: { storeBytes: 2 * GiB, reclaimableBytes: 0 }, lastReclaim: { outcome: { kind: "refused", reason: "disk-space", message: "Reclaim storage needs 4.0 GiB free on the disk that holds /data, and 1.0 GiB is free." }, at: 1 } } }))
-    expect(refused[0]?.hint).toBe("Last run: refused: disk space")
+    expect(refused).toEqual(after)
   })
 
   test("the definition-overrides module reports what waits for review and spells every problem out in the status hint", () => {
@@ -55,9 +59,7 @@ describe("module rows", () => {
     expect(moduleRows("intro", reader({ definitionStaleness: staleness }))).toEqual([
       { id: "definition-overrides", label: "overrides", value: "1 with upstream updates", hint: "ask to review them" },
     ])
-    expect(moduleRows("status", reader({ definitionStaleness: { overrides: [], diagnostics: [], reviewCount: 0 } }))).toEqual([
-      { id: "definition-overrides", label: "Definitions", value: "all current" },
-    ])
+    expect(moduleRows("status", reader({ definitionStaleness: { overrides: [], diagnostics: [], reviewCount: 0 } }))).toEqual([])
     const status = moduleRows("status", reader({ definitionStaleness: staleness }))
     expect(status).toHaveLength(1)
     expect(status[0]).toMatchObject({ label: "Definitions", value: "1 overridden, 1 to review, 1 problem", tone: "warning" })
@@ -73,7 +75,7 @@ describe("module rows", () => {
 
   test("a view that has not landed contributes no row, and rows follow registry order", () => {
     expect(moduleRows("status", reader({}))).toEqual([])
-    const rows = moduleRows("status", reader({ papercuts: { undisposedCount: 0 }, definitionStaleness: { overrides: [], diagnostics: [], reviewCount: 0 } }))
+    const rows = moduleRows("status", reader({ papercuts: { undisposedCount: 1 }, definitionStaleness: staleness }))
     expect(rows.map((row) => row.id)).toEqual(["definition-overrides", "papercuts"])
   })
 

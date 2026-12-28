@@ -67,6 +67,8 @@ describe("useSettingsModal", () => {
         if (view.kind !== "list") throw new Error("Expected search results")
         return view.rows.map((row) => row.label)
       }
+      expect(search("discovery")[0]).toBe("File search")
+      expect(search("diff colours")[0]).toBe("Diff colors")
       expect(search("theme").slice(0, 2)).toEqual(["Theme", "Write syntax theme"])
       modals.input({ name: "return" })
       expect(openThemeModal).toHaveBeenCalledTimes(1)

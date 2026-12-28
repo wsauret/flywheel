@@ -217,7 +217,15 @@ test("the sheet remembers All with finished outcomes, then Agents with only acti
     await commandsOnly.ready()
     assert.doesNotMatch(commandsOnly.text(), /bun run dev/)
     assert.match(commandsOnly.text(), /No active agents/)
+    commandsOnly.click("All")
+    assert.match(commandsOnly.text(), /bun test/)
   } finally {
     commandsOnly.dispose()
   }
+  const empty = await mountBackgroundSheet([])
+  try {
+    await empty.ready()
+    assert.match(empty.text(), /No background work/)
+    assert.throws(() => empty.click("All"), /Missing button/)
+  } finally { empty.dispose() }
 })

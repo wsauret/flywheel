@@ -194,7 +194,7 @@ describe("createModuleSlots", () => {
       // Rows read through the same reader a surface receives: an empty registry view is an absent row.
       expect(h.slots.introRows()).toEqual([])
       await Bun.sleep(0)
-      expect(h.slots.statusRows().map((row) => row.id)).toEqual(["definition-overrides", "papercuts", "project-notifications"])
+      expect(h.slots.statusRows().map((row) => row.id)).toEqual(["project-notifications"])
     } finally {
       rendered.renderer.destroy()
       h.dispose()
@@ -368,7 +368,7 @@ describe("module status scope ownership", () => {
     const tick = () => new Promise((resolve) => setTimeout(resolve, 0))
     try {
       await tick()
-      expect(built.slots.statusRows()).toEqual([{ id: "definition-overrides", label: "Definitions", value: "all current" }])
+      expect(built.slots.statusRows()).toEqual([])
       built.slots.refreshStatus()
       await tick()
       expect(built.slots.statusRows()).toEqual([{

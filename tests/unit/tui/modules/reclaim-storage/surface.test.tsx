@@ -45,18 +45,19 @@ async function openSurface(preview: StorageReclaimPreview, reclaim: StorageRecla
 }
 
 const preview = { storeBytes: 6 * GiB, reclaimableBytes: 3 * GiB, freeBytes: Math.round(16.8 * GiB), neededBytes: Math.round(3.1 * GiB) }
-const NOTHING_COUNTED = "No reclaimable space is counted now. A run can still find some, such as stored values that no record names."
+const NOTHING_COUNTED = "Nothing to free right now. A run can still find some."
 
 test("starts reclaim once and refreshes the preview when the outcome arrives", async () => {
   const surface = await openSurface(preview)
   try {
     const frame = surface.frame()
     expect(frame).toContain("Reclaim storage")
-    expect(frame).toContain("Store: 6.0 GiB")
-    expect(frame).toContain("Reclaimable: 3.0 GiB")
-    expect(frame).toContain("Free disk: 16.8 GiB (needs 3.1 GiB)")
+    expect(frame).toContain("Flywheel data: 6.0 GiB")
+    expect(frame).toContain("Can be freed: 3.0 GiB")
+    expect(frame).toContain("Free disk space: 16.8 GiB")
+    expect(frame).not.toContain("3.1 GiB")
     expect(frame).toContain("Last run: Reclaimed 3.0 GiB: 4.0 GiB to 1.0 GiB")
-    expect(frame).toContain("Its sessions pause and continue on their next message.")
+    expect(frame).toContain("Its sessions continue on their next message.")
     expect(frame).not.toContain(NOTHING_COUNTED)
     await surface.press("return")
     expect(surface.commands).toEqual([{ type: "storage.reclaim" }])
@@ -67,8 +68,8 @@ test("starts reclaim once and refreshes the preview when the outcome arrives", a
     const outcome = { kind: "reclaimed" as const, beforeBytes: 6 * GiB, afterBytes: 3 * GiB, rowsDeleted: 4 }
     surface.publish(after, { usage: { storeBytes: 3 * GiB, reclaimableBytes: 0 }, lastReclaim: { outcome, at: 2 } })
     await surface.settle()
-    expect(surface.frame()).toContain("Store: 3.0 GiB")
-    expect(surface.frame()).toContain("Reclaimable: 0 B")
+    expect(surface.frame()).toContain("Flywheel data: 3.0 GiB")
+    expect(surface.frame()).toContain("Can be freed: 0 B")
     expect(surface.frame()).toContain("Last run: Reclaimed 3.0 GiB: 6.0 GiB to 3.0 GiB")
     expect(surface.frame()).not.toContain("Reclaiming storage.")
     // The same sizes published again read nothing more.
@@ -83,20 +84,21 @@ test("a preview that counts nothing to give back says why the run is still offer
   // The count holds only what the service measured before a run, and a run always rebuilds the store.
   const surface = await openSurface({ ...preview, reclaimableBytes: 0 })
   try {
-    expect(surface.frame()).toContain("Reclaimable: 0 B")
-    expect(surface.frame()).toContain(`${NOTHING_COUNTED} The project closes while its store is rebuilt`)
+    expect(surface.frame()).toContain("Can be freed: 0 B")
+    expect(surface.frame()).toContain(`${NOTHING_COUNTED} The project closes while this runs`)
     const spans = surface.rendered.captureSpans().lines.flatMap((line) => line.spans)
-    expect(spans.find((span) => span.text.includes("No reclaimable space"))?.fg.equals(resolveTheme(flywheelTheme, "dark").textMuted)).toBe(true)
+    expect(spans.find((span) => span.text.includes("Nothing to free"))?.fg.equals(resolveTheme(flywheelTheme, "dark").textMuted)).toBe(true)
     await surface.press("return")
     expect(surface.commands).toEqual([{ type: "storage.reclaim" }])
   } finally { surface.rendered.renderer.destroy() }
 })
 
 test("a refusal shows its reason and offers no confirm", async () => {
-  const surface = await openSurface({ ...preview, refusal: "Free 3.1 GiB of disk space first." })
+  const surface = await openSurface({ ...preview, freeBytes: GiB, refusal: "Free 3.1 GiB of disk space first." })
   try {
+    expect(surface.frame()).toContain("Needed: 3.1 GiB")
     expect(surface.frame()).toContain("Free 3.1 GiB of disk space first.")
-    expect(surface.frame()).not.toContain("Its sessions pause")
+    expect(surface.frame()).toContain("Its sessions continue")
     await surface.press("return")
     expect(surface.commands).toEqual([])
   } finally { surface.rendered.renderer.destroy() }

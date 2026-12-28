@@ -6,45 +6,45 @@ Type a command at the start of the prompt, or choose it in the command palette (
 
 | Command | Aliases | Key | Description |
 | --- | --- | --- | --- |
-| `/attach` |  |  | Pick files or photos on this computer to send with your message |
-| `/auth` | `/login` |  | Sign in to a model provider, add an API key, or review paid use |
-| `/available` |  |  | Choose which models Flywheel can use from a provider account |
-| `/bg` | `/tasks` |  | Show the work this session runs in the background |
-| `/btw` |  |  | Ask the question that follows the command on the side, without interrupting the session |
-| `/clear` | `/reset` |  | Open a new session tab |
-| `/close` |  |  | End this session's work now and close it; Resume can continue its turn |
-| `/cloud-agents` |  |  | Run agents on machines in your AWS account: set up, see what runs and what it costs, and remove |
-| `/compact` |  |  | Compact the context of this session |
-| `/context` |  |  | Show what the session sends to the model, part by part, with the size and the text of each part |
-| `/copy` |  |  | Copy the last answer, or one of its code blocks by number |
-| `/doctor` |  |  | Check what Flywheel needs from this machine and report what to repair |
-| `/effort` |  |  | Choose the model and effort of the session or agent in view |
+| `/attach` |  |  | Add files or photos to your message |
+| `/auth` | `/login` |  | Sign in, add an API key, or allow paid use |
+| `/available` |  |  | Choose which models Flywheel can use |
+| `/bg` | `/tasks` |  | Show what this session runs in the background |
+| `/btw` |  |  | Ask something on the side without interrupting |
+| `/clear` | `/reset` |  | Open a new session and keep this one |
+| `/close` |  |  | Stop this session's work and close it |
+| `/cloud-agents` |  |  | Run agents on machines in your AWS account |
+| `/compact` |  |  | Shorten what this session sends to the model |
+| `/context` |  |  | Show what this session sends to the model |
+| `/copy` |  |  | Copy the last answer, or one of its code blocks |
+| `/doctor` |  |  | Check this machine and say what to repair |
+| `/effort` |  |  | Change the model and effort of this session or agent |
 | `/exit` | `/quit` |  | Exit Flywheel |
-| `/experiment` |  |  | Run an experiment loop: design `<goal>`, start, off, clear, finalize, override, or dashboard |
-| `/fast` |  |  | Switch faster replies on or off for the session or agent in view |
-| `/find` | `/search` | `ctrl+f` | Find words in session transcripts, starting with any words that follow the command |
-| `/font` |  |  | Check or install the recommended terminal font: status, install, dismiss, or reset |
-| `/fork` |  |  | Fork this session into a new one |
-| `/header` | `/statusline` |  | Choose what the header shows, and in what order |
+| `/experiment` |  |  | Improve something by measuring each change |
+| `/fast` |  |  | Turn faster replies on or off for this session or agent |
+| `/find` | `/search` | `ctrl+f` | Search the text of this session or all sessions |
+| `/font` |  |  | Check or install the recommended terminal font |
+| `/fork` |  |  | Copy this session into a new one |
+| `/header` | `/statusline` |  | Choose what the header shows |
 | `/help` |  | `ctrl+p` | List every command |
-| `/learn` |  |  | Run the learning review on this session now |
-| `/mcp` |  |  | View MCP server status and reauthenticate |
-| `/memory` |  |  | Run memory maintain to propose a memory curation and choose what to apply, or memory history to list memory writes |
-| `/model` |  |  | Choose each role's model and effort |
+| `/learn` |  |  | Look for lessons in this session now |
+| `/mcp` |  |  | Check, repair, or turn off MCP servers |
+| `/memory` |  |  | Tidy saved memories, or list what was saved |
+| `/model` |  |  | Choose the model and effort of each role |
 | `/new` |  | `ctrl+n` | Start a new session |
-| `/notifications` |  |  | View project notifications |
-| `/papercuts` |  |  | Drain project papercuts in this session, with any words that follow the command as direction |
-| `/persistent` |  |  | Show or set how deeply this session or agent verifies its work: auto, on, or off |
-| `/profile` |  |  | Pick or name a profile for this session, new sessions or both |
-| `/reclaim-storage` | `/vacuum` |  | Show how much space this project's Flywheel store can give back, and reclaim it |
-| `/remote` | `/pair`, `/phone` |  | Pair a phone or a browser and manage remote access |
-| `/report` |  |  | Send a bug report with an optional note |
-| `/restart` |  |  | Restart Flywheel in place and keep your tabs, drafts, and running work |
-| `/resume` |  | `ctrl+r` | Continue an interrupted session from where it stopped |
-| `/sessions` |  | `ctrl+s` | Manage sessions |
+| `/notifications` |  |  | Read notices about this project |
+| `/papercuts` |  |  | Fix the small problems that agents noted |
+| `/persistent` |  |  | Set how deeply agents check their work |
+| `/profile` |  |  | Choose the profile for this session or new ones |
+| `/reclaim-storage` | `/vacuum` |  | Free disk space that this project uses |
+| `/remote` | `/pair`, `/phone` |  | Use Flywheel from your phone or another browser |
+| `/report` |  |  | Send a bug report |
+| `/restart` |  |  | Restart Flywheel and keep running work |
+| `/resume` |  | `ctrl+r` | Continue an interrupted session |
+| `/sessions` |  | `ctrl+s` | Find, open, rename, or delete sessions |
 | `/settings` | `/config` |  | Change how Flywheel looks and works |
-| `/shortcuts` | `/hotkeys`, `/keybindings` |  | Show the keyboard shortcut reference |
-| `/stats` |  |  | View session statistics |
-| `/status` |  |  | Version, model, account, and connection health |
-| `/theme` |  |  | Switch theme |
-| `/usage` |  |  | View subscription usage and request spend |
+| `/shortcuts` | `/hotkeys`, `/keybindings` |  | List keyboard shortcuts |
+| `/stats` |  |  | See tokens, cost, and speed |
+| `/status` |  |  | See the version, model, spend, and project details |
+| `/theme` |  |  | Choose the color theme |
+| `/usage` |  |  | See what is left of your plans and what you spent |

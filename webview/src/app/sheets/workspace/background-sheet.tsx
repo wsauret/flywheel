@@ -146,7 +146,7 @@ export function BackgroundSheet(props: { readonly docked?: boolean; readonly onC
     </div>
   }
   return (
-    <WorkspaceSurface title={KERNEL_COMMAND_NAMES.bg} docked={props.docked} onClose={props.onClose ?? client.closeSheet} tools={
+    <WorkspaceSurface title={KERNEL_COMMAND_NAMES.bg} docked={props.docked} onClose={props.onClose ?? client.closeSheet} tools={rows().length > 0 &&
       <div class="background-filter" role="group" aria-label="Show">
         <button class="ghost-text" aria-pressed={filter() === "active"} onClick={() => choose("active")}>Active</button>
         <button class="ghost-text" aria-pressed={filter() === "agents"} onClick={() => choose("agents")}>Agents</button>

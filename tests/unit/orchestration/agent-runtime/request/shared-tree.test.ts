@@ -427,12 +427,12 @@ describe("the narrowing statement of a tree-hosted agent", () => {
     }
   })
 
-  it("states Background Commands turned off, whose part of the shell the tree's bash advertises, and its refusal names the module", async () => {
+  it("states Background commands turned off, whose part of the shell the tree's bash advertises, and its refusal names the module", async () => {
     const first = await treeAgent("root-narrowed-background", "agent-1", SUBAGENT, () => ALL)
     const second = await treeAgent("root-narrowed-background", "agent-2", SUBAGENT, () => composeFirstPartyModules(undefined, ["background-commands"]))
     try {
       expect(second.definitions).toBe(first.definitions)
-      expect(text(second.appended[0])).toContain('<system-reminder mode="capabilities" state="narrowed" modules="background-commands">\nTurned off for you while this chat tree runs: Background Commands.')
+      expect(text(second.appended[0])).toContain('<system-reminder mode="capabilities" state="narrowed" modules="background-commands">\nTurned off for you while this chat tree runs: Background commands.')
       expect(await second.call("bash", { command: "server", background: true })).toBe("The background input of bash is unavailable to this agent now: background-commands is turned off. Turn it on in Settings, or remove it from disabled_modules in flywheel.toml. Do not send it again.")
     } finally {
       await first.end()

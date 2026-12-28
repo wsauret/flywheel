@@ -1,3 +1,4 @@
+import { commandAliasHint } from "../../../../src/protocol/settings/setting-catalog.js"
 import type { BuiltInCommandDescriptor, OffCommandDescriptor, RuntimeCommandCatalog } from "../../../../src/protocol/commands/command-catalog-protocol-types.js"
 import { chatOnlyCommandNotice, type CommandCatalogReadiness } from "../../../../src/protocol/client/commands/slash-route.js"
 import { sessionControls } from "../../../../src/protocol/client/work/session-controls.js"
@@ -57,4 +58,10 @@ export const COMMAND_MENU_SECTIONS = { top: "Common", chat: "Session", rest: "Mo
 export function catalogSummary(commands: readonly BuiltInCommandDescriptor[]): string | undefined {
   const n = commands.length
   return n === 0 ? undefined : `Type to search ${n} ${n === 1 ? "command" : "commands"}`
+}
+
+/** A matched command only needs its alias when the same search misses without it. */
+export function commandDetail(row: Parameters<typeof commandAliasHint>[0], input: string): string | undefined {
+  const hint = commandAliasHint(row, input)
+  return hint ? [row.description, hint].filter(Boolean).join(" · ") : row.description
 }

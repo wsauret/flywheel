@@ -98,6 +98,7 @@ interface InPlaceShown {
   /** What the row applies to, beside its name, when that is not every project (PI-INTERACTION-199). */
   readonly mark?: string | undefined
   readonly detail: string | undefined
+  readonly detailTone?: ReturnType<typeof providerStatusReading>["tone"] | undefined
   readonly problem: string | undefined
   /** Whether a write of the row's setting is in flight. */
   readonly working: boolean
@@ -153,7 +154,7 @@ function inPlaceControl(row: Exclude<InPlaceRowModel, { kind: "picker" }>): JSX.
   switch (row.kind) {
     case "switch": {
       const { read } = row
-      return <SheetSwitch label={read().label} on={read().on} disabled={read().disabled} working={read().working} onChange={(on) => read().set(on)} />
+      return <SheetSwitch label={read().detailTone ? `${read().label}: ${read().detail}` : read().label} on={read().on} disabled={read().disabled} working={read().working} onChange={(on) => read().set(on)} />
     }
     case "choice": {
       const { read } = row
@@ -176,7 +177,7 @@ function InPlaceSettingView(props: { readonly row: InPlaceRowModel }) {
     return <SheetRow label={read().label} mark={read().mark} detail={read().detail} value={read().text} working={read().working} onClick={() => read().open()} />
   }
   const shown = (): InPlaceShown => props.row.read()
-  return <SettingRow label={shown().label} mark={shown().mark} detail={shown().detail} problem={shown().problem}>{inPlaceControl(props.row)}</SettingRow>
+  return <SettingRow label={shown().label} mark={shown().mark} detail={shown().detail} detailTone={shown().detailTone} problem={shown().problem}>{inPlaceControl(props.row)}</SettingRow>
 }
 
 /** One module's switch. An invalid selection disables every switch, and the
@@ -189,10 +190,11 @@ function moduleSwitchModel(client: ClientContextValue, view: () => RuntimeModule
     const on = view().moduleIds.includes(id)
     const provider = setting?.providerId === undefined || !on
       ? undefined
-      : `on, ${providerStatusReading(client.state().authStatus?.auth.providers.find((candidate) => candidate.providerId === setting.providerId)).text}`
+      : providerStatusReading(client.state().authStatus?.auth.providers.find((candidate) => candidate.providerId === setting.providerId))
     return {
       label: setting?.label ?? id,
-      detail: [setting?.description, provider].filter((part): part is string => part !== undefined).join(" · "),
+      detail: provider?.text ?? setting?.description,
+      detailTone: provider?.tone,
       problem: reason,
       working: client.actions.working(settingRowKey(`module:${id}`)),
       on,
@@ -595,7 +597,7 @@ export function createInPlaceSettingRows(client: ClientContextValue, state: Sett
       if (entry.kind === "row") return parts.awaitsRuntime(entry.id) ? [] : [{ ...entry, model: parts.models[entry.id] }]
       const item = bindSetting(entry, settings)
       const model = item && parts.moduleModel(() => item)
-      return model ? [{ id: entry.id, topic: entry.topic, model }] : []
+      return model ? [{ ...entry, model }] : []
     })
   }
 }

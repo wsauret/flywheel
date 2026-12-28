@@ -31,10 +31,10 @@ export const reclaimStorageModule = {
     { domain: "commands", id: RECLAIM_STORAGE_COMMAND, value: {
       id: RECLAIM_STORAGE_COMMAND,
       title: RECLAIM_STORAGE_COMMAND_NAME,
-      description: "Show how much space this project's Flywheel store can give back, and reclaim it",
+      description: "Free disk space that this project uses",
       aliases: ["vacuum"],
       opens: RECLAIM_STORAGE_SURFACE,
     } },
-    { domain: "settings", id: "reclaim-storage", value: { control: "binary", topic: "Sessions & storage", shortcutRank: 240, label: "Storage", description: "Show disk space used by the store and suggest Reclaim storage." } },
+    { domain: "settings", id: "reclaim-storage", value: { control: "binary", topic: "Sessions & storage", shortcutRank: 240, label: "Storage", description: "Show how much disk space this project uses and offer to free some." } },
   ],
 } as const satisfies FirstPartyModule

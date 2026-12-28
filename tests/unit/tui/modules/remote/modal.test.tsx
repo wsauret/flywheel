@@ -106,7 +106,7 @@ it("retains device and project renderables while current labels and presence cha
     const project = rows.find(node => node.plainText.includes("~/Documents/GitHub/data"))
     if (!device || !project) throw new Error("Remote rows did not render")
     expect(device.plainText).toContain("attached now · paired")
-    expect(rows.find(node => node.plainText.includes("Remote process initiation"))?.plainText).toContain("off · press i to turn on")
+    expect(rows.find(node => node.plainText.includes("Remote process initiation"))?.plainText).toContain("Off · press i to turn on")
     const text = rows.map(node => node.plainText).join("\n")
     expect(text).toContain("i turn on")
     expect(text).not.toContain("relay.flywl.sh")
@@ -180,7 +180,7 @@ it("offers repair when an installed build cannot read process initiation", async
 
 it("offers to turn off enabled process initiation in both row and footer", async () => {
   const text = await renderedText({ ...baseView, processInitiation: "on" })
-  expect(text).toContain("on · press i to turn off")
+  expect(text).toContain("On · press i to turn off")
   expect(text).toContain("i turn off")
   expect(text).not.toContain("lingering")
 })
@@ -324,7 +324,7 @@ it.each([56, 57])("shows the whole process initiation reading beside its label a
   const result = await renderModal(baseView, width, 30)
   try {
     await result.renderOnce()
-    expect(result.captureCharFrame()).toContain("off · press i to turn on")
+    expect(result.captureCharFrame()).toContain("Off · press i to turn on")
   } finally {
     result.renderer.destroy()
   }

@@ -142,6 +142,8 @@ export function SheetRow(props: {
   /** Marks the visible value as incomplete without changing layout. */
   readonly valueBusy?: boolean
   readonly tone?: "ok" | "warn" | "error"
+  /** A row that discloses controls below it shows the fold mark. */
+  readonly expanded?: boolean
   readonly onClick?: () => void
   /** What Enter on the focused row does when it differs from a tap, such as
    *  opening what the row names while a tap shows where it is. */
@@ -157,6 +159,7 @@ export function SheetRow(props: {
 }) {
   const body = (
     <>
+      <Show when={props.expanded !== undefined}><span class="chevron" aria-hidden="true">{props.expanded ? "▾" : "▸"}</span></Show>
       <span class="sheet-row-main">
         <span class="sheet-row-name"><span class="sheet-row-label" classList={{ [`tone-${props.tone ?? "plain"}`]: true }}>{props.label}</span><ScopeMark mark={props.mark} /></span>
         <Show when={props.detail}><span class="sheet-row-detail" aria-busy={props.detailBusy || undefined}>{props.detail}</span></Show>
@@ -176,9 +179,9 @@ export function SheetRow(props: {
     <Show when={props.onClick} fallback={<div class="sheet-row">{body}</div>}>
       <Show
         when={props.children}
-        fallback={<button class="sheet-row sheet-row-button" ref={props.rowRef} aria-disabled={props.disabled || undefined} aria-busy={props.working || undefined} onClick={() => { if (!props.disabled) props.onClick?.() }}>{body}</button>}
+        fallback={<button class="sheet-row sheet-row-button" ref={props.rowRef} aria-expanded={props.expanded} aria-disabled={props.disabled || undefined} aria-busy={props.working || undefined} onClick={() => { if (!props.disabled) props.onClick?.() }}>{body}</button>}
       >
-        <div class="sheet-row sheet-row-button" ref={props.rowRef} role="button" aria-disabled={props.disabled || undefined} aria-busy={props.working || undefined} tabIndex={0} onClick={() => { if (!props.disabled) props.onClick?.() }} onKeyDown={activate}>{body}</div>
+        <div class="sheet-row sheet-row-button" ref={props.rowRef} aria-expanded={props.expanded} role="button" aria-disabled={props.disabled || undefined} aria-busy={props.working || undefined} tabIndex={0} onClick={() => { if (!props.disabled) props.onClick?.() }} onKeyDown={activate}>{body}</div>
       </Show>
     </Show>
   )

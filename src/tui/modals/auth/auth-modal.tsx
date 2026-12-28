@@ -541,7 +541,7 @@ function DeviceCodeView(props: { userCode?: string | undefined; url: string; que
         {(code) => <text ref={(el: TextRenderable) => { createEffect(() => { el.content = new StyledText([stFg(theme.textMuted)("Enter code: "), stBold(stFg(theme.text)(code()))]) }) }} />}
       </Show>
       <text fg={theme.textMuted}>Waiting for authorization...</text>
-      <ModalFooter rows={[props.question ? `${props.userCode === undefined ? "" : "c copy code  "}${LOGIN_QUESTION_COPY.cancelHint}` : props.userCode === undefined ? AUTH_CONTROL_COPY.browser : AUTH_CONTROL_COPY.deviceCode]} align="left" />
+      <ModalFooter rows={[props.question ? `${props.userCode === undefined ? "" : "c copy code · "}${LOGIN_QUESTION_COPY.cancelHint}` : props.userCode === undefined ? AUTH_CONTROL_COPY.browser : AUTH_CONTROL_COPY.deviceCode]} align="left" />
     </box>
   )
 }

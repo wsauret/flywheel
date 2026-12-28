@@ -385,7 +385,7 @@ Not: Per-client copies of setting labels kept in step by a drift test.
 
 ## ARCH-PROTOCOL-076: Command menus use prepared workspace readings
 
-As the workspace attaches, clients start reading the command catalog and command use counts. The web client also reads workspace settings. Menu opening and filtering use the held readings without starting a fresh read for each keystroke.
+As the workspace attaches, clients start reading the command catalog. The terminal also reads command use counts, which rank its menu, and the web client also reads workspace settings. Menu opening and filtering use the held readings without starting a fresh read for each keystroke.
 
 ## ARCH-PROTOCOL-077: The composer prepares attachments as they arrive
 

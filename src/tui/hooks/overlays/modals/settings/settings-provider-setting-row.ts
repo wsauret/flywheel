@@ -51,6 +51,7 @@ export function createProviderSettingRow(input: ProviderSettingRowInput): Settin
     label: setting.label,
     description: setting.description,
     value,
+    valueTone: () => input.value() === setting.off ? "textMuted" : undefined,
     edit: {
       ...(profileId === undefined ? {} : { profileId }),
       hint: `${setting.description} Enter ${setting.off} to turn it off.`,

@@ -20,7 +20,7 @@ import { testCommandContext } from "../../helpers/command-context.js"
 import { recordedDispatch, runtimeDispatch } from "../../helpers/runtime-dispatch.js"
 
 const BG_COMMAND = { id: "bg", title: "Background work", description: "Manage background commands", aliases: ["tasks"], opens: "background" } as const
-const FORK_COMMAND = { id: "fork", title: "Fork session", description: "Fork this session into a new one", aliases: [] } as const
+const FORK_COMMAND = { id: "fork", title: "Fork session", description: "Copy this session into a new one", aliases: [] } as const
 const REFLECT_COMMAND = { id: "learn", title: "Learn", description: "Run review", aliases: [] } as const
 interface HarnessOverrides {
   showToast?: ShellServices["showToast"]
@@ -265,7 +265,7 @@ describe("a command only a turned-off module provides", () => {
   it("answers the shared refusal that names the module, never Unknown command, by id or alias", async () => {
     const showToast = mock((_toast: { message: string; variant: string }) => {})
     const harness = createHarness({ showToast, builtInCommands: () => [FORK_COMMAND], offCommands: () => [
-      { id: "bg", aliases: ["tasks"], modules: ["Background Commands", "Subagents", "Workflows"] },
+      { id: "bg", aliases: ["tasks"], modules: ["Background commands", "Subagents", "Workflows"] },
       { id: "mcp", aliases: [], modules: ["MCP servers"] },
     ] })
 
@@ -278,7 +278,7 @@ describe("a command only a turned-off module provides", () => {
 
     expect(harness.runtimeMutations).not.toHaveBeenCalled()
     expect(showToast.mock.calls).toEqual([
-      [{ message: '"/tasks" needs one of the Background Commands, Subagents, or Workflows modules, which are off. Turn one on in Settings.', variant: "warning" }],
+      [{ message: '"/tasks" needs one of the Background commands, Subagents, or Workflows modules, which are off. Turn one on in Settings.', variant: "warning" }],
       [{ message: '"/mcp" needs the MCP servers module, which is off. Turn it on in Settings.', variant: "warning" }],
     ])
   })
