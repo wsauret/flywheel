@@ -24,7 +24,11 @@ export async function startClient(shell: TmuxApp): Promise<void> {
   await shows(shell, READY_PROMPT)
 }
 
+/** The prompt takes text before the settings of a new account are loaded, and until then the client refuses the command. */
 export async function closeFirstRunTips(client: TmuxApp): Promise<void> {
-  await client.sendText("/font dismiss")
-  await client.pollPane("the font tip to close", (pane) => !pane.includes("Tip:"), 15_000)
+  for (let tries = 0; tries < 5 && client.capture().includes("Tip:"); tries++) {
+    await client.sendText("/font dismiss")
+    await Bun.sleep(1_500)
+  }
+  await client.pollPane("the font tip to close", (pane) => !pane.includes("Tip:"), 1_000)
 }

@@ -49,8 +49,6 @@ const SCREENS: readonly Screen[] = [
     wide: { columns: 72, rows: 40 }, narrow: { columns: PHONE_COLUMNS, rows: 46 },
     prepare: async (client) => {
       await ask(client, RECALL_QUESTION, "ignores repeats.")
-      client.clickText("Used 1 tool")
-      await shows(client, "webhook tolerance")
     },
   },
   {
