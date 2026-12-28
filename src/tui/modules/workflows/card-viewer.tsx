@@ -23,6 +23,9 @@ import { useHoverHighlight } from "@tui/components/controls/use-hover-highlight.
 import { workflowFullCardRows, type WorkflowCardAction, type WorkflowCardRow, type WorkflowFullCardRows } from "@tui/transcript/output-blocks/agents/workflow-card.js"
 import { hitsDrawnContent } from "@tui/terminal/content-hit.js"
 
+/** The columns that every row leaves free for the scroll bar and the gap before it, so that the bar covers no time and no
+ *  row moves when it appears. */
+const SCROLL_BAR_WIDTH = 2
 const NO_ROWS: WorkflowFullCardRows = { rows: [], bar: undefined }
 /** The card's keys; `m` opens the run's model settings while its run can
  *  still start an agent. */
@@ -127,7 +130,7 @@ export function WorkflowCardViewer(props: WorkflowCardViewerProps) {
       status: status(),
       live: live(),
       ...(choices() === undefined ? {} : { choices: choices() }),
-      width: contentWidth(),
+      width: contentWidth() - SCROLL_BAR_WIDTH,
       get now() { return now() },
       theme,
       outline: folded,

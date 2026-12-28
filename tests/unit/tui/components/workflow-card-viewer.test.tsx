@@ -93,6 +93,19 @@ describe("workflow full-size card", () => {
     expect(frame()).toMatch(/implement .*same-model high/)
   })
 
+  it("keeps the whole time of each agent beside the scroll bar", async () => {
+    const view = frontendView(drive(wideControl(40), () => ({ handoff: { summary: "done" } })), wideBindings)
+    const attempts = view.attempts.map((attempt) => ({ ...attempt, startedAt: 1, completedAt: 12_001 }))
+    const live = attempts.map(({ id }) => ({ attemptId: id, sessionId: `session-${id}`, duration: 12_000, revision: 1 }))
+    const { frame, key } = await renderCard({ ...view, attempts }, {}, { inspectWorkflow: () => ({ detail: () => workflowDetail({}), view: () => ({ ...view, attempts }), live: () => live }) }, 80)
+    await key("home")
+    await key("right")
+    const agents = frame().split("\n").filter((line) => /✓ Target/.test(line))
+    expect(agents.length).toBeGreaterThan(10)
+    expect(agents.some((line) => /[█▀▄]/.test(line))).toBe(true)
+    for (const line of agents) expect(line).toContain(" 12s ")
+  })
+
   it("does not name a model for a row that has no session", async () => {
     let reads = 0
     const { frame } = await renderCard(mapRun(), {}, { roleView: () => { reads++; return { assignments: {}, serving: { slot: { kind: "role", roleId: "chat" }, selection: { model: "unbound-model", effort: "high" } } } } })
@@ -280,10 +293,10 @@ describe("workflow full-size card", () => {
     await render.flush()
     const rows = frame().split("\n")
     // A phase's count stands in the last columns of the frame, before the
-    // time's column, and not at a fixed column in the middle of it.
+    // columns of the time and the scroll bar, and not at a fixed column in the middle of it.
     for (const text of ["● implement", "○ review"]) {
       const row = rows.find((candidate) => candidate.includes(text)) ?? ""
-      expect({ text, count: row.indexOf("0/3") + 3 }).toEqual({ text, count: 190 })
+      expect({ text, count: row.indexOf("0/3") + 3 }).toEqual({ text, count: 188 })
     }
   })
 
