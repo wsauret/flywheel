@@ -1,0 +1,36 @@
+docs/guide.md
+  h_4b47e9e4a8b456 111-112,120,130,132,134
+docs/privacy.md
+  h_4b47e9e4a8b456 61
+docs/product-intent/cloud-machines.md
+  h_4b47e9e4a8b456 7,11,19,99,107
+src/orchestration/modules/cloud-agents/cli/usage.ts
+  h_4b47e9e4a8b456 7-9,12-17,22-23,26
+src/orchestration/modules/cloud-agents/cli/verbs.ts
+  h_4b47e9e4a8b456 7,74,104,126,141,169,195,199-200,202,204
+src/protocol/modules/cloud-agents/surface.ts
+  h_4b47e9e4a8b456 11,31-32,53,66,68-70,74,96,130,137,143,152,183-184,212-213,270,272,276,284-285,291-295,299,301,304,306,323,327-328,331,334-338,342-343,345-355,359,364-367,371-380,383-387,395,404-405,410-411,413-415,419-420,422-423,426-428,430-436,446,448,452-454,462,465-468,472-473,477-478,481,485-494,501-510,515,519,522,526-527,529-530,532-533,535-537,550,553-555,557-558,571-577,580-588
+src/tui/modules/cloud-agents/surface.tsx
+  h_4b47e9e4a8b456 4,27,29,116,141-142,187,191,200-202
+tests/unit/orchestration/modules/cloud-agents/cloud-agents.test.ts
+  h_4b47e9e4a8b456 61,65-66,77,80-81,83,108,175,194,197
+tests/unit/tui/modules/cloud-agents/surface.test.tsx
+  h_4b47e9e4a8b456 86-87,90-99,104-106,108,110,113,115-123,127,129-130,135,137,139,147,151,159,163,168,170-172,178-181,185,196-197,204,206,213,218,220,222-223,225,258-262,265,268-269,271,279,281,285,290-294,303-305,311-317,325,329,334,336,339-340,345,355-356,368,381,390,394,399,406,418,420-426,431,436,441,451,458,464
+webview/src/modules/cloud-agents/sheet.css
+  h_4b47e9e4a8b456 2-3
+webview/src/modules/cloud-agents/sheet.test.ts
+  h_4b47e9e4a8b456 25,28-32,34,38,46,55-56,59,61,73-74,84,92-93,97-98,101-103,107,132-133,136-137,144,152,171-173,188,193,198,205,220,222,227,229,232,234,243-244,246,249,251
+webview/src/modules/cloud-agents/sheet.tsx
+  h_4b47e9e4a8b456 2,61,92,95
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "3fee69a4053c19e76348aac1ba4217f25e0159da",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
