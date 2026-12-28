@@ -6,7 +6,7 @@ description: Reference for writing a workflow file (phases, briefs, joins, limit
 
 The `workflow` prompt decides whether a workflow fits.
 
-For join parameters and outputs see `references/reducers.md`. Read a launchable example with the skill tool's resource action.
+Skill resources: `references/reducers.md` for joins, `examples/` for launchable files.
 
 {{if:subagent&skill:code-review}}
 Before you write a brief that changes files, reviews a plan or a change, or writes a specification, read `references/implement-briefs.md`, `references/review-briefs.md`, or `references/spec-briefs.md`.
@@ -18,9 +18,13 @@ Before you write a brief that changes files or writes a specification, read `ref
 Compose each brief's method in `dependencies`: `implementation` to change files, `verification` to verify a repair, `implementation-planning` for a specification, and `code-review-method` or `plan-review` with the principles skill of the lens that a review brief names.
 {{end}}
 
+{{if:workflow&bash&read&list}}
+For substantial comparisons, local or after synthesis, follow project rules and read `examples/compare-experiments.workflow.yaml`. Verify the baseline first. Use one builder and one scorer for related variants. Split only independent builds.
+{{end}}
+
 ## 1. Why a workflow
 
-Use workflows for independent checks or work beyond one context (migrations, audits, broad sweeps). Each agent runs a brief: instructions and an output contract.
+Use workflows for independent checks or work beyond one context. A brief gives instructions and an output contract.
 
 ## 2. Scout first
 
@@ -289,9 +293,6 @@ Attempts that wait on no other run at the same time. Declare `guardrails.max_par
   Copy `examples/build-review-loop.workflow.yaml`. A unit that the review method calls small needs no workflow: give it to one implementer subagent, which its gates validate.
 {{end}}
 - Judge panel: independent attempts from different angles, scored by judges, and a synthesis. It wins when the options are many (`examples/judge-panel.workflow.yaml`).
-{{if:bash}}
-- After you check a complete synthesis, compare substantial scratch prototypes against a baseline on one workload (`examples/compare-experiments.workflow.yaml`).
-{{end}}
 - Curated variants: one workflow runs an agent for each variant (`examples/curated-variants.workflow.yaml`), you ask the person which one to keep, and a second workflow takes it as `input`.
 - Multi-modal sweep: each agent searches a different way. One search angle rarely finds everything.
 - Survey with coverage: a scout lists the targets, a phase audits each, and `coverage` counts what it reached (`examples/scout-and-survey.workflow.yaml`).

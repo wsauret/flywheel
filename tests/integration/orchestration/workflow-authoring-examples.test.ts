@@ -9,7 +9,7 @@ import {
   loadPathWorkflow,
   type PathWorkflowLaunch,
 } from "../../../src/orchestration/workflow-host/lifecycle/path-workflow.js"
-import type { WorkflowInputValue } from "../../../src/workflows/output-contract/compile.js"
+import { decodeWorkflowInput, type WorkflowInputValue } from "../../../src/workflows/output-contract/compile.js"
 import type { AccumulatedContext } from "../../../src/workflows/context-bundle/context.js"
 import { createAttemptExecutor, type AttemptExecutorDeps } from "../../../src/workflows/vm/host/attempt-runner.js"
 import { runDefinition } from "../../../src/orchestration/workflow-host/lifecycle/definition-source.js"
@@ -165,6 +165,15 @@ async function attemptContext(
 }
 
 const EXAMPLES = readdirSync(EXAMPLES_DIR).filter((name) => name.endsWith(".workflow.yaml")).sort()
+const COMPARE = "compare-experiments.workflow.yaml"
+const COMPARISON_INPUT = {
+  workload: "scan: ABCDE, hot: AAAAA. Empty two-slot cache for each.",
+  contenders: [{ name: "baseline", mechanism: "FIFO" }, { name: "recency", mechanism: "LRU" }],
+  baseline: "FIFO: scan 0/5, hot 4/5 hits.",
+  scorer: "score.js",
+  criteria: "Increase hits on hot without losing hits on scan.",
+  constraints: "Offline.",
+}
 const BUILD_REVIEW = "build-review-loop.workflow.yaml"
 const CHECKS = [
   { id: "src/editor.ts:12#1", group: "src/editor.ts", verdict: "confirmed" },
@@ -252,7 +261,7 @@ phases:
   const SEES = {
     "adversarial-quorum.workflow.yaml": {},
     [BUILD_REVIEW]: { triage: ["quality", "elegance"], fix: ["build", "triage", "checks"], verify: ["build", "triage", "checks"], refix: ["verify"] },
-    "compare-experiments.workflow.yaml": { evaluate: ["trials"] },
+    [COMPARE]: { evaluate: ["trials"] },
     "curated-variants.workflow.yaml": { compare: ["variants"] },
     "dedupe-before-verify.workflow.yaml": { report: ["finders", "judge", "dropped"] },
     "judge-panel.workflow.yaml": { judges: ["drafts"], synthesize: ["drafts", "judges"] },
@@ -270,7 +279,7 @@ phases:
     const agents = resolveWorkflowAgents(workflow)
     const vm = new SqliteVmDriver({
       workflow, skills: revision.skills,
-      input: name === BUILD_REVIEW ? BUILD_REVIEW_INPUT : fullLaunchInput(workflow, authoredGuardrailLimits(workflow)),
+      input: name === BUILD_REVIEW ? BUILD_REVIEW_INPUT : name === COMPARE ? COMPARISON_INPUT : fullLaunchInput(workflow, authoredGuardrailLimits(workflow)),
     })
     drivers.push(vm)
     await vm.initialize()
@@ -392,6 +401,19 @@ phases:
             for (const reviewer of ["quality", "elegance"]) expect(context).toContain(`"${reviewer}|phase|summary"`)
           }
         }
+      }
+      if (name === COMPARE) {
+        const contract = workflow.inputContract
+        if (!contract) throw new Error("Missing comparison input contract")
+        const { baseline, scorer, ...shared } = COMPARISON_INPUT
+        const inline = { ...shared, workload: [shared.workload, baseline, scorer].join(" "), synthesis: "Check recency." }
+        for (const input of [inline, COMPARISON_INPUT]) expect(decodeWorkflowInput(contract, input)).toMatchObject({ success: input })
+        expect(decodeWorkflowInput(contract, { ...inline, contenders: inline.contenders.slice(0, 1) }))
+          .toMatchObject({ failure: [expect.stringMatching(/^input\.contenders:/u)] })
+        expect(contexts.get("trials")?.map((context) => context.request?.input)).toEqual([COMPARISON_INPUT])
+        const evaluation = contexts.get("evaluate")?.[0]
+        expect(evaluation?.request?.input).toEqual(COMPARISON_INPUT)
+        expect(evaluation?.priorHandoff?.handoff).toMatchObject({ results: [{ name: "trials|0" }, { name: "trials|1" }] })
       }
       if (name === BUILD_REVIEW) {
         const verify = contexts.get("verify") ?? []

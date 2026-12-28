@@ -26,6 +26,10 @@ Cache costly inputs once. Keep outputs by case and the scoring procedure for rep
 Replay the current approach first, or the simplest viable baseline if none exists. Diagnose baseline failures against the inputs, scoring rule and real behavior. Stop here only if the evidence rules out the alternatives, not just because the baseline passes.
 
 ## Compare mechanisms
+{{if:workflow&skill:workflow-authoring&bash&read&list}}
+
+For a substantial comparison, load `workflow-authoring` after checking the baseline and launch its comparison pattern if offered and permitted. Pass the frozen cases, scorer, baseline evidence and decision rule. This is the comparison, not a second run.
+{{end}}
 
 Consider different representations, owners or algorithms before tuning one. If options share a doubtful premise, include one that breaks it. Exclude an option before building only with concrete evidence that rules it out.
 
@@ -43,6 +47,6 @@ Investigate unexplained results and repeat close or noisy measurements when they
 
 Show the baseline and every option in one compact table. Give each measure its own column. Include counts, units, spread, gains, regressions and costs where relevant. Show where results differed or say none did. Explain exclusions, missing results and how to replay the check. Separate observations from predictions. Name the smallest check that could close each material gap. An untested option has not lost.
 
-Recommend the best measured result under the original constraints and priorities, including no change if it wins. State what would reverse the recommendation and report any case that did. Report no feasible winner if none qualifies. Treat differences within noise as inconclusive. Leave unresolved tradeoffs to the person, not a vote or your favorite theory.
+Apply the agreed decision rule to the measurements. The evaluator checks the benchmark and the evidence, not which design sounds better. Recommend the best measured result under the original constraints and priorities, including no change if it wins. State what would reverse the recommendation and report any case that did. Report no feasible winner if none qualifies. Treat differences within noise as inconclusive. Leave unresolved tradeoffs to the person, not a vote or your favorite theory.
 
 A comparison alone does not authorize delivery. If asked only to compare, stop with the recommendation. When implementation is in scope, follow the existing approval and delivery process. Verify the chosen design through its real entry point.
