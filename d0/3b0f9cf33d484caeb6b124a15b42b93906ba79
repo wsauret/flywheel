@@ -1,0 +1,22 @@
+src/orchestration/agent-runtime/llm/routing/runtime-errors.ts
+  h_4b47e9e4a8b456 4,93-95,97-104
+src/orchestration/chat/lifecycle/runner-lifecycle.ts
+  h_4b47e9e4a8b456 11,459
+src/orchestration/modules/subagents.ts
+  h_4b47e9e4a8b456 276
+src/orchestration/modules/subagents/migrations/run-records.ts
+  h_4b47e9e4a8b456 2,13-43,47-48
+tests/unit/orchestration/modules/subagents/pause-resume-projection.test.ts
+  h_4b47e9e4a8b456 8,56-108
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "d03b0f9cf33d484caeb6b124a15b42b93906ba79",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
