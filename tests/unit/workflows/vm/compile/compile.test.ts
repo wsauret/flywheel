@@ -258,8 +258,27 @@ describe("workflow list compilation", () => {
     phases: definition.phases.map((phase) => "phase" in phase && phase.phase === id ? change(phase) : phase),
   });
 
+  it("pins one join for both list widths and rejects a circular dependency on its own output", () => {
+    const loop = (next: string) => [
+      { phase: "plan", ...record("plan", { output: { fields: { items: listField(1) } } }) },
+      { repeat: { while: "verify.open", max: 2 }, phases: [
+        { phase: "fix", over: { first: "plan.items", next }, ...record("fix") },
+        { phase: "review", over: "fix.items", ...record("review") },
+        { phase: "verify", ...record("verify", { output: { fields: { open: listField(4) } } }) },
+      ] },
+    ];
+    const control = compile(loop("verify.open"));
+    expect(control.graph.nodes.filter(({ kind }) => kind === "list")).toMatchObject([
+      { width: 1, next: { width: 4 }, reducer: { contract: { items: { max: 4 } } } },
+      { width: 4 },
+    ]);
+    expect(() => compile(loop("review.items"))).toThrow(/over.next: .*width/);
+  });
+
   it("compiles one pending list with its width, key, phases, and join", () => {
-    const list = compileChanged((definition) => definition).graph.nodes.find(({ id }) => id === MAP_GROUP);
+    const control = compileChanged((definition) => definition);
+    expect(control.definitionIdentity).toMatchObject({ graphSha256: "33dbfeba38b7774721b7955229c982519d6a87da62cdfd2458ba04c611d57482" });
+    const list = control.graph.nodes.find(({ id }) => id === MAP_GROUP);
     expect(list).toMatchObject({
       kind: "list", outputId: "review", source: { nodeId: PLAN, field: "items" }, key: "id", label: "title", width: 3,
       phases: [{ definitionId: "implement" }, { definitionId: "review" }], reducer: { id: "collect", version: 1, params: {} },

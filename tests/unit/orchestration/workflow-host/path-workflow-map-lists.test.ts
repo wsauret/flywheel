@@ -69,6 +69,44 @@ phases:
   const compileFor = (workflow: Awaited<ReturnType<typeof launched>>["workflow"], input: Parameters<typeof compileWorkflowControl>[4]) =>
     compileWorkflowControl(workflow, resolveWorkflowAgents(workflow), { skills: revision.skills }, authoredGuardrailLimits(workflow), input)
 
+  const REPEATED = `id: repairs
+name: Repairs
+phases:
+  - phase: plan
+    brief: List work.
+    output: { fields: { items: { type: list, of: { type: string } } } }
+  - repeat: { while: verify.open, max: 2 }
+    phases:
+      - phase: fix
+        over: { first: plan.items, next: verify.open }
+        brief: Repair.
+        join: { reducer: collect }
+      - phase: verify
+        brief: Verify.
+        output: { fields: { open: { type: list, of: { type: string } } } }
+`
+
+  it("defaults both list widths and removes a redundant collect join", async () => {
+    const file = await launched("repairs.workflow.yaml", REPEATED)
+    expect(compileFor(file.workflow, null).graph.nodes.find(node => node.kind === "list"))
+      .toMatchObject({ width: DEFAULT_COUNTED_LIST_MAX, next: { width: DEFAULT_COUNTED_LIST_MAX } })
+    expect(file.warnings.map(({ keyPath }) => keyPath)).toContain("phases.1.phases.0.join")
+  })
+
+  it("rejects unknown keys inside over", async () => {
+    const { sessionDir, dir } = session()
+    const path = write(dir, "repairs.workflow.yaml", REPEATED.replace("next: verify.open", "next: verify.open, extra: plan.items"))
+    const refused = await refusal({ path, sessionDir })
+    expect(describeDefinitionRefusal("", refused).problems.join("\n")).toContain("phases.1.phases.0.over.extra")
+  })
+
+  it.each([["first", "plan.items", "plan.unknown"], ["next", "verify.open", "plan.items"]])("locates an invalid over.%s", async (key, ref, invalid) => {
+    const { sessionDir, dir } = session()
+    const path = write(dir, "repairs.workflow.yaml", REPEATED.replace(`${key}: ${ref}`, `${key}: ${invalid}`))
+    const refused = await refusal({ path, sessionDir })
+    expect(describeDefinitionRefusal("", refused).problems.join("\n")).toContain(`phases.1.phases.0.over.${key}`)
+  })
+
   it("launches a phase over an input list without max or unique, as wide as the launch input, each item known by its position", async () => {
     const file = await launched("lenses.workflow.yaml", INPUT_MAP)
     const lenses = Array.from({ length: 12 }, (_, index) => `lens ${index + 1}`)

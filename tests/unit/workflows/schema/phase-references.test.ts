@@ -14,6 +14,29 @@ function issues(phases: readonly unknown[]): readonly string[] {
 }
 
 describe("phase references", () => {
+  it("allows only a while body to switch from an earlier list to a later output of that body", () => {
+    const plan = { phase: "plan", ...lister("plan") };
+    const fix = (next: string, first = "plan.items") => ({ phase: "fix", over: { first, next }, ...record("fix") });
+    const body = (next: string, first?: string) => [
+      { phase: "early", ...lister("early") }, fix(next, first),
+      { phase: "agents", agents: [{ agent: "left", ...lister("left") }, { agent: "right", ...lister("right") }] },
+      { phase: "head", over: "plan.items", ...record("head") },
+      { phase: "tail", over: "head", ...record("tail") },
+      { phase: "verify", ...lister("verify") },
+    ];
+    const loop = (next: string, first?: string) => issues([plan, { repeat: { while: "verify.items", max: 2 }, phases: body(next, first) }]);
+    expect(loop("verify.items")).toEqual([]);
+    expect(loop("left.items", "input.items")).toEqual([]);
+    expect(loop("tail.items", "early.items")).toEqual([]);
+    for (const phases of [[plan, ...body("verify.items")], [plan, { repeat: { each: "plan.items" }, phases: body("verify.items") }]]) {
+      expect(issues(phases)).toEqual([expect.stringContaining('Phase "fix" over requires a while repeat')]);
+    }
+    for (const next of ["input.items", "fix.items", "plan.items", "early.items", "head.items", "verify"]) {
+      expect(loop(next)).toEqual([expect.stringContaining('Phase "fix" over.next:')]);
+    }
+    for (const first of ["plan", "verify.items"]) expect(loop("verify.items", first)).toEqual([expect.stringContaining('Phase "fix" over.first:')]);
+  });
+
   it("admits a read of a phase, a named agent, or a joined stream that finishes before the reader starts", () => {
     expect(issues([
       { phase: "plan", ...lister("plan") },

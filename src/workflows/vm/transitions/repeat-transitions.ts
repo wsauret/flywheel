@@ -76,14 +76,23 @@ function copiedNode(node: LogicalNode, repeat: RepeatNode, round: number, run: n
       condition: node.condition === null ? null : { ...node.condition, nodeId: move(node.condition.nodeId) },
       join: node.join === null ? null : { ...node.join, settlement: null },
     };
-    case "list": return {
-      ...node,
-      ...base,
-      source: { ...node.source, nodeId: move(node.source.nodeId) },
-      condition: node.condition === null ? null : { ...node.condition, nodeId: move(node.condition.nodeId) },
-      admittedContext: null,
-      settlement: null,
-    };
+    case "list": {
+      const { next, ...template } = node;
+      const previous = round > 1 ? next : undefined;
+      return {
+        ...template,
+        ...base,
+        source: previous === undefined
+          ? { ...node.source, nodeId: move(node.source.nodeId) }
+          : { ...previous.source, nodeId: inRound(previous.source.nodeId, repeat.id, round - 1, run) },
+        key: previous?.key ?? node.key,
+        width: previous?.width ?? node.width,
+        ...(round === 1 && next !== undefined ? { next: { ...next, source: { ...next.source, nodeId: move(next.source.nodeId) } } } : {}),
+        condition: node.condition === null ? null : { ...node.condition, nodeId: move(node.condition.nodeId) },
+        admittedContext: null,
+        settlement: null,
+      };
+    }
     default: throw new Error(`Workflow invariant rejected a ${node.kind} node "${node.id}" in the body of repeat "${repeat.id}"`);
   }
 }

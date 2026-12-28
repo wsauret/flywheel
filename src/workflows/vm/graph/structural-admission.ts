@@ -71,8 +71,8 @@ function roundsAllowed(graph: WorkflowGraph, repeat: RepeatNode, maxInserts: num
 }
 
 /** What one round of a repeat holds: its attempts, and the attempt count of
- *  every declared retry. A round copies round 1, so round 1's nodes give
- *  every count. */
+ *  every declared retry. A later round copies round 1 except for lists
+ *  with a next source, whose width applies even if round 1 was empty. */
 interface RoundCost {
   readonly attempts: number;
   readonly retries: number;
@@ -88,7 +88,7 @@ function roundCost(graph: WorkflowGraph, repeat: RepeatNode, measure: "current" 
       attempts += 1;
       retries += (node.retry?.max ?? 1) - 1;
     } else if (node.kind === "list") {
-      const items = listItems(graph, node, measure);
+      const items = node.next === undefined ? listItems(graph, node, measure) : listAgentCount({ ...node, width: node.next.width });
       attempts += items * node.phases.length;
       retries += items * node.phases.reduce((total, phase) => total + (phase.retry?.max ?? 1) - 1, 0);
       return;

@@ -214,8 +214,9 @@ An agent outside a list that fails after its `retry` fails its phase once its ot
 
 ### Phase over a list
 
-- `over: <source>.<field>`. The source is `input`, an earlier phase of one agent, an earlier phase with a join, or the last phase of an earlier stream. The field is a list of its output, of its join output (such as `over: sweep.kept`), or of the input contract.
-- `label` names a short string field of each item, such as `path`, naming its agent on the card. Without it, agents show as numbers: always set it.
+- `over: <source>.<field>` names a list from `input`, an earlier agent or a join, such as `over: sweep.kept`.
+- In a `while` repeat only, `over: { first: checks.groups, next: verify.open }` uses an ordinary list in round 1, then a list from a later phase or named agent of this repeat in the previous round. Both lists must support the same `label` and join.
+- Always set `label` to a short string field such as `path`, or the card shows numbers.
 - `votes: <n>` (2 to 10) runs n agents on each item, named `<label> #<n>`, each with its vote number, so each vote takes its own angle. Join with `quorum`, no `group_by`, `min_valid` at most n: one verdict per item, with its `key` and `label`.
 - `join: { reducer, with, write }` folds every agent's output once all are done. `reducer` is `collect`, `coverage`, `dedupe`, `top`, `quorum`, `latest`, or `group`, and `with` holds its parameters. The join writes one transient artifact named after the phase, unless its `write` key, in the form of one item of `writes`, names another.
 
@@ -241,7 +242,7 @@ An agent outside a list that fails after its `retry` fails its phase once its ot
 | `repeat.each` | `input.<field>` or `<earlier phase>.<field>`, a list: one round for each item, one after another. Each agent of a round receives the round's item. |
 | `repeat.reassess` | With `each`: the last phase of the repeat, with one agent, whose brief declares no output. After each round it can drop, replace, or insert the remaining items. The `each` list declares `unique: id` of a required string `id`. |
 
-- Inside a repeat, a name refers to the same round; a `reads` of a later phase of it gets the previous round. Outside it, a phase of the repeat means its output in every round, round 1 first, without a round that skipped it.
+- Names within a repeat refer to the current round. Exceptions: `over.next` and `reads` of later phases use the previous round, absent in round 1. Outside the repeat, a phase gives all its outputs in round order, skipping rounds where it did not run.
 - For exact keys, `while` on `dedupe@2`'s kept list repeats until no new key or `max`. A failed search is not dry. For defects, `examples/loop-until-dry.workflow.yaml` compares rounds by cause and passes every original report to triage.
 
 ## 7. What an agent receives

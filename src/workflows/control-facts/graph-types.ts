@@ -317,13 +317,6 @@ const RepeatNodeSchema = Schema.Struct({
   loop: RepeatLoopSchema,
 });
 
-const logicalNodeSchema = <Reducer extends JoinGrammar, Settlement extends SettlementGrammar>(reducer: Reducer, settlement: Settlement) => Schema.Union([
-  AgentNodeSchema,
-  phaseNodeSchema(reducer, settlement),
-  listNodeSchema(reducer, settlement),
-  ItemNodeSchema,
-  RepeatNodeSchema,
-]);
 
 /** One problem of a handoff, located by its dotted JSON path. */
 export const HandoffIssueSchema = Schema.Struct({
@@ -433,18 +426,30 @@ const CollectAllJoinSchema = Schema.Struct({
 });
 
 /** The graph whose joins pin the reducer that `reducer` decodes. */
-const workflowGraphSchema = <Reducer extends JoinGrammar, Settlement extends SettlementGrammar>(reducer: Reducer, settlement: Settlement) => Schema.Struct({
-  nodes: Schema.Array(logicalNodeSchema(reducer, settlement)),
+const workflowGraphSchema = <Reducer extends JoinGrammar, Settlement extends SettlementGrammar, List extends Schema.Top>(reducer: Reducer, settlement: Settlement, list: List) => Schema.Struct({
+  nodes: Schema.Array(Schema.Union([AgentNodeSchema, phaseNodeSchema(reducer, settlement), list, ItemNodeSchema, RepeatNodeSchema])),
   dependencies: Schema.Array(DependencyEdgeSchema),
   joins: Schema.Array(CollectAllJoinSchema),
 });
 
-export const WorkflowGraphSchema = workflowGraphSchema(JoinReducerSchema, JoinSettlementSchema);
+const ListNodeV14Schema = listNodeSchema(JoinReducerSchema, JoinSettlementSchema);
+const ListNodeSchema = Schema.Struct({
+  ...ListNodeV14Schema.fields,
+  /** Only round 1 carries the source template for later rounds. */
+  next: Schema.optionalKey(Schema.Struct({
+    source: ListNodeV14Schema.fields.source,
+    key: IdSchema,
+    width: PositiveIntSchema,
+  })),
+});
+
+export const WorkflowGraphSchema = workflowGraphSchema(JoinReducerSchema, JoinSettlementSchema, ListNodeSchema);
+export const WorkflowGraphV14Schema = workflowGraphSchema(JoinReducerSchema, JoinSettlementSchema, ListNodeV14Schema);
 
 // The graph of control version 13 and earlier, whose pinned joins predate seeds
 // and records. Replay proves the recorded bytes, so this reader stays
 // (ARCH-SUBSTRATE-051).
-export const WorkflowGraphV13Schema = workflowGraphSchema(JoinReducerV13Schema, ReducerSummarySchema);
+export const WorkflowGraphV13Schema = workflowGraphSchema(JoinReducerV13Schema, ReducerSummarySchema, listNodeSchema(JoinReducerV13Schema, ReducerSummarySchema));
 
 /** One graph change of a list expansion, which `group.expanded@3` records
  *  (refer to `GraphChange` in graph-changes.ts). An expansion adds only item

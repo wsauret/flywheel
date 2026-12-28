@@ -2,6 +2,8 @@ import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import { Schema } from "effect";
 import type { FieldMap } from "../../../../src/workflows/output-contract/grammar.js";
 import { requireReducer } from "../../../../src/workflows/reducers/registry.js";
+import { parseWorkflowSessionFact } from "../../../../src/workflows/vm/facts/session-facts.js";
+import { queuedAttempts, worstCaseAttempts } from "../../../../src/workflows/vm/graph/structural-admission.js";
 import { nodeById, nodeOutput } from "../../../../src/workflows/vm/graph/node-outputs.js";
 import { resolveWorkflowAgents } from "../../../../src/workflows/definitions/agent-resolution.js";
 import { compileWorkflowControl, launchGuardrailLimits } from "../../../../src/workflows/vm/compile/compile.js";
@@ -66,6 +68,90 @@ async function drive(vm: SqliteVmDriver, mode: WorkflowVmStartMode, script: Scri
 }
 
 const targetList = { type: "list", max: 3, unique: "id", of: { type: "object", fields: { id: { type: "string" } } } } as const;
+
+describe("a repeat that switches lists", () => {
+  const fix = { phase: "fix", brief: "Repair.", over: { first: "input.areas", next: "verify.open" } };
+  const verify = { phase: "verify", brief: "Verify.", output: { fields: { open: targetList } } };
+  const loop = (max: number): WorkflowDocument => ({
+    id: "repairs", name: "Repairs",
+    input: { fields: { areas: { type: "list", max: 1, unique: "area", of: { type: "object", fields: { area: { type: "string" } } } } } },
+    phases: [{ repeat: { while: "verify.open", max }, phases: [fix, verify] }],
+  });
+
+  it.each([0, 1])("prices and expands the previous output after %i launch items", async (count) => {
+    const input = { areas: [{ area: "north" }].slice(0, count) };
+    const workflow = loadedWorkflow(loop(2), { layer: "session" });
+    const vm = new SqliteVmDriver({ workflow, skills: mapSkills, input });
+    drivers.push(vm);
+    await vm.initialize();
+    expect(vm.committed.guardrails.maxAttempts).toBe(count + 2 + targetList.max);
+    expect(queuedAttempts(vm.committed)).toBe(count + 2 + targetList.max);
+    expect(worstCaseAttempts(vm.committed)).toBe(count + 2 + targetList.max);
+    const once = loadedWorkflow(loop(1), { layer: "session" });
+    expect(worstCaseAttempts(compileWorkflowControl(once, resolveWorkflowAgents(once), { skills: mapSkills }, launchGuardrailLimits(once, 50), input))).toBe(count + 1);
+    const open = ["a", "b", "c"].map(id => ({ id }));
+    for (const handoff of [...input.areas.map(() => ({})), { open }, ...open.map(() => ({})), { open: [] }]) {
+      await vm.startAttempt("after");
+      await vm.completeAttempt("after", { summary: "Done.", ...handoff });
+    }
+    const live = vm.state.context.committed;
+    expect(live.attempts.filter(a => a.definitionId === "fix").map(a => a.item)).toEqual([...input.areas, ...open]);
+    expect(replayWorkflowControl(vm.events())).toEqual(live);
+    const root = vm.events().find(event => event.type === "workflow.control.initialized");
+    if (!root) throw new Error("Missing initialized root");
+    const { type, actor, payload, version } = root;
+    expect(parseWorkflowSessionFact({ type, actor, payload, version }).version).toBe(15);
+    expect(() => parseWorkflowSessionFact({ type, actor, payload, version: 14 })).toThrow("next");
+  });
+
+  it.each(["left.open", "tail.items"])("reads the previous round's %s without reading the whole repeat", async (next) => {
+    const phases = [
+      { ...fix, over: { ...fix.over, next } },
+      { phase: "agents", agents: [
+        { agent: "left", brief: "List.", output: verify.output },
+        { agent: "right", brief: "Check." },
+      ] },
+      { phase: "head", brief: "Inspect.", over: "left.open" },
+      { phase: "tail", brief: "Report.", over: "head" },
+      verify,
+    ];
+    const document = { ...loop(2), phases: [{ repeat: { while: "verify.open", max: 2 }, phases }] };
+    const repairs: (string | null)[] = [];
+    const { result } = await run(document, (phase, key, round) => {
+      if (phase === "fix") repairs.push(key);
+      if (phase === "left") return { handoff: { open: [{ id: `work-${round}` }] } };
+      return { handoff: phase === "verify" ? { open: [{ id: "continue" }] } : {} };
+    }, { areas: [] });
+    expect(result.kind).toBe("completed");
+    expect(repairs).toEqual(["work-1"]);
+  });
+
+  it("resumes a failed first repair with fresh outputs from each previous round of the new run", async () => {
+    const script = (suffix: string): Script => (phase, key, round) => {
+      if (phase === "verify") return { handoff: { open: round < 3 ? [{ id: `${suffix}${round}` }] : [] } };
+      return key === "north" && suffix === "old" ? "fail" : { handoff: {} };
+    };
+    const { vm, result } = await run(loop(3), script("old"), { areas: [{ area: "north" }] });
+    expect(result.kind).toBe("failed");
+    expect((await drive(vm, "operator_resume", script("new"))).result.kind).toBe("completed");
+    const control = replayWorkflowControl(vm.events());
+    const rerun = control.attempts.filter(a => a.definitionId === "fix" && a.logicalNodeId.includes(":run:2:"));
+    expect(rerun.map(a => a.item)).toEqual([{ area: "north" }, { id: "new1" }, { id: "new2" }]);
+  });
+
+  it.each([true, false])("stops on a skipped evaluator but refuses a skipped list source (evaluator: %s)", async (evaluator) => {
+    const phases = [
+      fix,
+      { phase: "gate", brief: "Check.", output: { fields: { go: { type: "string" }, more: { type: "string" } } } },
+      { ...verify, if: "gate.go" },
+    ];
+    const document = { ...loop(2), phases: [{ repeat: { while: evaluator ? "verify.open" : "gate.more", max: 2 }, phases }] };
+    const { vm, result } = await run(document, () => ({ handoff: { go: "", more: "yes" } }), { areas: [] });
+    expect(result.kind).toBe(evaluator ? "completed" : "failed");
+    const refused = vm.events().filter(event => event.type === "group.expansion_rejected");
+    expect(refused.map(event => event.payload.reason)).toEqual(evaluator ? [] : [expect.stringContaining("is not a list")]);
+  });
+});
 
 /** A repeat whose plan picks the targets of each round and whose check
  *  phase runs over them with `join`. */

@@ -8,7 +8,7 @@ import type { DefinitionIdentityOptions } from "../../control-facts/definition-i
 import type { WorkflowMachineContext } from "../control/control-types.js";
 import type { WorkflowEvent } from "../../control-facts/events.js";
 import type { HandoffIssue } from "../../output-contract/facts.js";
-import { inRound, listAgentCount, roundOfNodeId, type LogicalNode, type RepeatNode } from "../../control-facts/graph-types.js";
+import { inRound, listAgentCount, roundOfNodeId, type ListNode, type LogicalNode, type RepeatNode } from "../../control-facts/graph-types.js";
 import { SAMPLED_LAUNCH, SAMPLED_LAUNCH_ITEMS, sampleItems } from "../graph/list-expansion.js";
 import { requireReducer } from "../../reducers/registry.js";
 import { structuralFindings, WorkflowStructureRejectedError } from "../graph/structural-admission.js";
@@ -107,10 +107,18 @@ function readJoin(control: CommittedWorkflowControl, node: LogicalNode, definiti
   return { node: join.node, reducer: requireReducer(id, version), params, contract };
 }
 
+/** The next round's list template, when this node supplies its items. */
+function nextList(candidate: ListNode, node: LogicalNode): ListNode["next"] {
+  const { next } = candidate;
+  if (next === undefined) return undefined;
+  const place = roundOfNodeId(node.id);
+  return place !== null && inRound(next.source.nodeId, place.repeatNodeId, place.round, place.run) === node.id ? next : undefined;
+}
+
 /** Whether a list or an `each` repeat runs over the items of `node`. */
 function runsOver(control: CommittedWorkflowControl, node: LogicalNode): boolean {
   return control.graph.nodes.some((candidate) =>
-    (candidate.kind === "list" && candidate.source.nodeId === node.id)
+    (candidate.kind === "list" && (candidate.source.nodeId === node.id || nextList(candidate, node) !== undefined))
     || (candidate.kind === "repeat" && candidate.loop._tag === "each" && candidate.loop.source.nodeId === node.id));
 }
 
@@ -149,8 +157,10 @@ function syntheticHandoff(
     if (candidate.kind === "repeat" && candidate.loop._tag === "each" && candidate.loop.source.nodeId === node.id) {
       handoff[candidate.loop.source.field] = Array.from({ length: items }, (_, index) => ({ id: `synthetic-${index + 1}` }));
     }
-    if (candidate.kind === "list" && candidate.source.nodeId === node.id) {
-      handoff[candidate.source.field] = sampleItems(candidate, items);
+    if (candidate.kind === "list") {
+      if (candidate.source.nodeId === node.id) handoff[candidate.source.field] = sampleItems(candidate, items);
+      const next = nextList(candidate, node);
+      if (next !== undefined) handoff[next.source.field] = sampleItems({ ...candidate, ...next }, items);
     }
     // A later list can run over the field that an `if` tests, and its sampled
     // items are already empty or not empty as the condition needs.

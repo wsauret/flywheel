@@ -293,7 +293,7 @@ describe("the content of a workflow file", () => {
       const keyPath = nested || !malformed ? "phases.0.phases.0" : "phases.0"
       expect(competingRefusal.diagnostics).toContainEqual(expect.objectContaining({
         keyPath: malformed ? `${keyPath}.over` : `${keyPath}.join`,
-        message: malformed ? "Expected string" : "join names unknown reducer \"merge-all\"",
+        message: malformed ? "Expected string | object" : "join names unknown reducer \"merge-all\"",
       }))
       expect(competingRefusal.diagnostics?.some(({ message }) => message.includes("brief"))).toBe(false)
     }

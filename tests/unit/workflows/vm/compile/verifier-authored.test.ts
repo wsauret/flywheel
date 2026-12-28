@@ -31,6 +31,19 @@ function resolved(definition: WorkflowDefinition): ReadonlyMap<string, ResolvedA
 }
 
 describe("authored workflow verification", () => {
+  it.each([false, true])("explores list-valued continuation and stop paths with stuck %s", (stuck) => {
+    const definition = workflow([
+      phase("plan", listOutput("items")),
+      { repeat: { while: "verify.open", max: 3, stuck }, phases: [
+        phase("fix", { over: { first: "plan.items", next: "verify.open" }, label: "id" }),
+        phase("verify", listOutput("open")),
+      ] },
+    ]);
+    const report = verifyAuthoredWorkflow(definition, resolved(definition), { skills });
+    expect(report.result).not.toBe("invalid");
+    expect(report.findings).toContainEqual(expect.objectContaining({ name: "while_bound", target: "verified:node:2" }));
+  });
+
   it("proves a phase of named agents and the phase after it", () => {
     const definition = workflow([{ phase: "build", agents: [{ agent: "left", ...phase("left") }, { agent: "right", ...phase("right") }] }, phase("ship")]);
     const report = verifyAuthoredWorkflow(definition, resolved(definition), { skills });

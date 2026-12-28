@@ -56,6 +56,22 @@ const milestones = {
 };
 
 describe("validateDefinitionSet", () => {
+  it("checks the label and the join against both sets of items", () => {
+    const validate = (first: AuthoredObject, next: AuthoredObject, options: AuthoredObject) => phaseMessages([
+      phase("plan", fields({ items: first })),
+      { repeat: { while: "verify.open", max: 2 }, phases: [
+        phase("fix", { over: { first: "plan.items", next: "verify.open" }, ...options }),
+        phase("verify", fields({ open: next })),
+      ] },
+    ]);
+    const short = { ...milestones, of: { type: "object", fields: { id: text } } };
+    expect(validate(short, milestones, { label: "goal" })).toEqual([expect.stringContaining('label "goal" is not a string field of the items of "plan.items"')]);
+    expect(validate(milestones, short, { label: "goal" })).toEqual([expect.stringContaining('label "goal" is not a string field of the items of "verify.open"')]);
+    const grouped = { ...fields({ verdict: { type: "enum", values: ["yes", "no"] } }), join: { reducer: "group", with: { by: "goal", where: "verdict", equals: "yes" } } };
+    expect(validate(milestones, milestones, grouped)).toEqual([]);
+    expect(validate(milestones, short, grouped)).toEqual([expect.stringMatching(/join.with.*goal.*verify.open/)]);
+  });
+
   it("accepts every shape of a valid workflow", () => {
     expect(phaseMessages([
       phase("plan", { dependencies: ["planning"], ...fields({ milestones, notes: { ...text, nullable: true } }) }),

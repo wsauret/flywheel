@@ -69,7 +69,7 @@ describe("workflow session facts", () => {
       ...drafts,
       buildWorkflowControlCommittedFact("proposal", { type: "START" }),
     ];
-    expect(initialized.version).toBe(14);
+    expect(initialized.version).toBe(15);
     expect(drafts.find(({ type }) => type === "workflow.reassessed")?.version).toBe(3);
     expect(facts.at(-1)?.version).toBe(16);
 
@@ -108,7 +108,7 @@ describe("workflow session facts", () => {
     });
     if (root.type !== "workflow.control.recovered") throw new Error("Expected recovery root");
 
-    expect(root.version).toBe(14);
+    expect(root.version).toBe(15);
     expect(parseWorkflowSessionFact(root)).toEqual(root);
     expect(() => parseWorkflowSessionFact({
       ...root,

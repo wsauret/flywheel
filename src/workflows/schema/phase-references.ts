@@ -77,7 +77,7 @@ function finishesBefore(target: PhaseLocation, reader: ReaderPlace, earlierRound
 }
 
 /** The kinds of reference, each with how it names its target. */
-type ReferenceKind = "over" | "if" | "reads" | "while" | "each";
+type ReferenceKind = "over" | "next" | "if" | "reads" | "while" | "each";
 
 /** Why one name of one reference is not good, or undefined. */
 function targetIssue(
@@ -90,6 +90,10 @@ function targetIssue(
   if (target === undefined) return `names "${name}", which is no phase or agent of this workflow`;
   if (target.lastOfStream !== undefined) return `names "${name}", a phase of a stream that is not its last, so no output holds all of its items; name the last phase of the stream, "${target.lastOfStream}"`;
   if (readerId !== undefined && (target.id === readerId || target.phase.phase === readerId)) return `names "${name}", which is its own output`;
+  if (kind === "next") {
+    return target.location.repeat?.index === reader.location.repeat?.index && target.location.index > reader.location.index
+      ? undefined : `names "${name}", which is not a later phase or agent of the same repeat`;
+  }
   if (kind === "while") {
     return target.location.repeat?.index === reader.repeatTopIndex ? undefined : `names "${name}", which is not a phase of the repeat's own phases`;
   }
@@ -129,7 +133,8 @@ export function referenceIssues(workflow: Pick<WorkflowDefinition, "id" | "phase
     const parsed = fieldRef(ref);
     if (typeof parsed === "string") return report(where, key, parsed);
     if (parsed.source === WORKFLOW_INPUT_SOURCE_ID) {
-      if (kind === "if" || kind === "while") report(where, key, `names the launch input, which a phase cannot test; test an agent's output`);
+      if (kind === "next") report(where, key, "names the launch input; name a later phase or agent of the same repeat");
+      else if (kind === "if" || kind === "while") report(where, key, `names the launch input, which a phase cannot test; test an agent's output`);
       return;
     }
     report(where, key, targetIssue(named.get(parsed.source), parsed.source, kind, reader, readerId));
@@ -146,7 +151,12 @@ export function referenceIssues(workflow: Pick<WorkflowDefinition, "id" | "phase
       if (phase.votes !== undefined) report(where, "votes", `stands on a stream phase; votes goes on the first phase of the stream and counts for every phase of it`);
     } else if (phase.over !== undefined) {
       if (phase.agents !== undefined) report(where, "over", `cannot stand beside agents; a phase holds named agents or one agent for each item, not both`);
-      else judgeField(where, "over", phase.over, "over", reader, phase.phase);
+      else if (typeof phase.over === "string") judgeField(where, "over", phase.over, "over", reader, phase.phase);
+      else if (location.repeat === undefined || !isWhileRepeat(location.repeat.entry.repeat)) report(where, "over", "requires a while repeat when it names first and next");
+      else {
+        judgeField(where, "over.first:", phase.over.first, "over", reader, phase.phase);
+        judgeField(where, "over.next:", phase.over.next, "next", reader, phase.phase);
+      }
     }
     if (phase.if !== undefined && !(phase.over !== undefined && isStreamOver(phase.over))) {
       if (phase.if.includes(".")) judgeField(where, "if", phase.if, "if", reader, phase.phase);

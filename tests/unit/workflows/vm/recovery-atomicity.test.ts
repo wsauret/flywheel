@@ -399,7 +399,7 @@ async function recoveryFixture(name: string, holds: "nothing" | "seed" | "launch
     definitionRevision: revision,
   })
   const initialized = prepared.workflowFacts.find(({ type }) => type === "workflow.control.initialized")
-  if (initialized?.type !== "workflow.control.initialized" || initialized.version !== 14) throw new Error("Missing current initialized control")
+  if (initialized?.type !== "workflow.control.initialized" || initialized.version !== 15) throw new Error("Missing current initialized control")
   const control = initialized.payload.control
   const held = prepared.workflowFacts.filter(({ type }) => holds === "seed" ? type === "context.input.seeded" : holds !== "nothing" && type !== "queue.created")
   for (const fact of held) await writer.append({

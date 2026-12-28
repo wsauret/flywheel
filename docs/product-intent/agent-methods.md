@@ -510,6 +510,10 @@ A repeat runs its own phases in rounds, one round after another. It repeats whil
 
 A workflow can keep one record across the rounds of a repeat. The record starts from an earlier phase and keeps the newest result for each key, with its round and the results it replaced. A key whose last scheduled agent did not finish shows as open. A later round and the phases after the repeat see the whole record once.
 
+## PI-AGENT-205: A repeated list phase can switch sources after round one
+
+A phase over a list inside a while repeat can name one list for round one and another list from a later phase of the same repeat for later rounds. Round one runs over the first list, and each later round runs over the previous round's output of the second list. Validation checks labels, joins, and limits against both lists before the workflow starts.
+
 ## PI-AGENT-104: A workflow states its size limits
 
 A workflow file can state an attempt limit of at most 4096, and without one its worst-case attempt count is its limit and must not pass 4096. A launch that queues more attempts than its limit is refused, and the refusal names both counts. A file can also cap how many agents run at one time. A list that an agent writes holds at most 100 items unless the file states another limit, and a list that the launch passes is as long as the agent made it.

@@ -483,6 +483,7 @@ describe("workflow control fact fold", () => {
     }
     const committed = state.context.committed
     expect(replayWorkflowControl(facts)).toEqual(committed)
+    expect(replayWorkflowControl([{ ...initialized, version: 14 }, ...facts.slice(1)])).toEqual(committed)
     const tamper = (type: string, change: (payload: { readonly [key: string]: unknown }) => object) => facts.map((fact) =>
       fact.type === type ? { ...fact, payload: change(fact.payload) } : fact)
     expect(facts.filter(({ type }) => type === "group.expanded" || type === "group.settled").map(({ type }) => type)).toEqual(["group.expanded", "group.settled"])

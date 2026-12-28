@@ -135,7 +135,7 @@ function repairRecord(record: RawNode, at: string, repairs: AuthoredRepair[], is
 function withoutDefaultJoin(phase: RawNode, next: unknown, at: string, repairs: AuthoredRepair[]): RawNode {
   const { join, ...rest } = phase;
   const bareCollect = isNode(join) && Object.keys(join).length === 1 && join.reducer === "collect";
-  const collectsByDefault = Array.isArray(phase.agents) || (typeof phase.over === "string" && !(isNode(next) && next.over === phase.phase));
+  const collectsByDefault = Array.isArray(phase.agents) || ((typeof phase.over === "string" || isNode(phase.over)) && !(isNode(next) && next.over === phase.phase));
   if (!bareCollect || !collectsByDefault) return phase;
   repairs.push({ keyPath: `${at}.join`, message: "a phase of named agents and the last phase of a stream join with collect by default, so Flywheel dropped this join; remove join" });
   return rest;

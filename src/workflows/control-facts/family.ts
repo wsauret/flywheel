@@ -4,6 +4,7 @@ import {
   CommittedWorkflowControlSchema,
   WorkflowControlV12Schema,
   WorkflowControlV13Schema,
+  WorkflowControlV14Schema,
   type CommittedWorkflowControl,
 } from "./committed-control.js";
 import { DefinitionIdentityMismatchSchema } from "../provenance/definition-identity-mismatch.js";
@@ -56,10 +57,12 @@ function initializedFact<const V extends number, C extends Schema.Top & Schema.D
 // Version 12 holds continuation attempts and delivered handoffs. Version 13
 // holds the turn budget of each attempt and the budget-end mark of a failure.
 const WorkflowControlInitializedV12FactSchema = initializedFact(12, () => WorkflowControlV12Schema);
+const WorkflowControlInitializedV13FactSchema = initializedFact(13, () => WorkflowControlV13Schema);
 // Version 14 admits the `quote` field type in the output contracts that its
 // joins pin, and the seed list of a join.
-const WorkflowControlInitializedV13FactSchema = initializedFact(13, () => WorkflowControlV13Schema);
-const WORKFLOW_CONTROL_INITIALIZED_VERSION = 14;
+const WorkflowControlInitializedV14FactSchema = initializedFact(14, () => WorkflowControlV14Schema);
+// Version 15 pins the source of later rounds on a list template.
+const WORKFLOW_CONTROL_INITIALIZED_VERSION = 15;
 const WorkflowControlInitializedFactSchema = initializedFact(WORKFLOW_CONTROL_INITIALIZED_VERSION, () => CommittedWorkflowControlSchema);
 /** The `recovered` root fact at `version`: the recovery record with the
  *  control that `control` decodes, which is the control of the `initialized`
@@ -83,7 +86,8 @@ function recoveredFact<const V extends number, C extends Schema.Top & Schema.Dec
 }
 const WorkflowControlRecoveredV12FactSchema = recoveredFact(12, () => WorkflowControlV12Schema);
 const WorkflowControlRecoveredV13FactSchema = recoveredFact(13, () => WorkflowControlV13Schema);
-const WORKFLOW_CONTROL_RECOVERED_VERSION = 14;
+const WorkflowControlRecoveredV14FactSchema = recoveredFact(14, () => WorkflowControlV14Schema);
+const WORKFLOW_CONTROL_RECOVERED_VERSION = 15;
 const WorkflowControlRecoveredFactSchema = recoveredFact(WORKFLOW_CONTROL_RECOVERED_VERSION, () => CommittedWorkflowControlSchema);
 // A list expansion: the item nodes, agent nodes, edges, and join it added,
 // the count of the items that it admitted, and the context entries every
@@ -215,9 +219,11 @@ const DefinitionIdentityAdoptedFactSchema = defineFact({
 export const WorkflowControlFactSchemas = [
   WorkflowControlInitializedV12FactSchema,
   WorkflowControlInitializedV13FactSchema,
+  WorkflowControlInitializedV14FactSchema,
   WorkflowControlInitializedFactSchema,
   WorkflowControlRecoveredV12FactSchema,
   WorkflowControlRecoveredV13FactSchema,
+  WorkflowControlRecoveredV14FactSchema,
   WorkflowControlRecoveredFactSchema,
   GroupExpandedFactSchema,
   GroupExpansionRejectedFactSchema,

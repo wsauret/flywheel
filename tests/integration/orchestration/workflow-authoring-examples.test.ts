@@ -20,6 +20,8 @@ import { authoredGuardrailLimits, compileWorkflowControl } from "../../../src/wo
 import { SAMPLED_LAUNCH, sampleItems } from "../../../src/workflows/vm/graph/list-expansion.js"
 import type { ListNode } from "../../../src/workflows/control-facts/graph-types.js"
 import type { AttemptExecutionInput } from "../../../src/workflows/vm/control/commands.js"
+import { replayWorkflowControl } from "../../../src/workflows/vm/recovery/fact-fold.js"
+import { workflowTree } from "../../../src/workflows/vm/view/view-tree.js"
 import { nodeOutput } from "../../../src/workflows/vm/graph/node-outputs.js"
 import { worstCaseAttempts } from "../../../src/workflows/vm/graph/structural-admission.js"
 import type { WorkflowVmHostDeps } from "../../../src/workflows/vm/host/host-types.js"
@@ -270,7 +272,7 @@ phases:
   // the records whose output each reader must see.
   const SEES = {
     [QUORUM]: { triage: ["reviews"] },
-    [BUILD_REVIEW]: { triage: ["quality", "elegance"], fix: ["build", "triage", "checks"], verify: ["build", "triage", "checks"], refix: ["verify"] },
+    [BUILD_REVIEW]: { triage: ["quality", "elegance"], fix: ["build", "triage", "checks"], verify: ["build", "triage", "checks"] },
     [COMPARE]: { evaluate: ["trials"] },
     "curated-variants.workflow.yaml": { compare: ["variants"] },
     [BY_ANGLE]: { triage: ["finders"], report: ["finders", "triage", "judge"] },
@@ -286,7 +288,7 @@ phases:
 
   /** Run one example to completion with synthetic handoffs, and record the
    *  context of each attempt as the attempt runner builds it. */
-  async function runExample(name: string, scenario: "mixed" | "empty" | "no-match" = "mixed") {
+  async function runExample(name: string, scenario: "mixed" | "empty" | "no-match" | "follow-up" = "mixed") {
     const { workflow } = await launchExample(name)
     const agents = resolveWorkflowAgents(workflow)
     const vm = new SqliteVmDriver({
@@ -346,7 +348,7 @@ phases:
       if (name !== BUILD_REVIEW) return success
 
       if (definitionId === "triage") {
-        const checks = scenario === "empty" ? [] : CHECKS
+        const checks = scenario === "empty" || scenario === "follow-up" ? [] : CHECKS
         const causes = checks.map(({ id, group }) => ({
           id, group, cause: `Cause at ${id}`, evidence: `Read ${id}`, sites: [id.split("#")[0] ?? id],
           severity: "P2", scenario: "Reopen the saved view.", fix: `Retain state in ${group}.`,
@@ -367,9 +369,13 @@ phases:
         const verdict = scenario === "no-match" && check.verdict === "confirmed" ? "refuted" : check.verdict
         return { ...success, handoff: { ...handoff, verdict } }
       }
+      if (definitionId === "fix") {
+        const round = (contexts.get("verify")?.length ?? 0) + 1
+        return { ...success, handoff: { ...handoff, summary: `fix|${item}|round:${round}|summary` } }
+      }
       if (definitionId === "verify") {
         const firstRound = contexts.get("verify")?.length === 1
-        const open = scenario === "mixed" && firstRound ? FOLLOW_UP : []
+        const open = (scenario === "mixed" || scenario === "follow-up") && firstRound ? FOLLOW_UP : []
         const results = BUILD_REVIEW_INPUT.criteria.map(({ id, check }) => ({
           check: id, expected: check, observed: open.length > 0 ? "State was reset." : "State was retained.",
           evidence: `verify|phase|${id}|evidence`, verdict: open.length > 0 ? "failed" : "verified",
@@ -379,9 +385,10 @@ phases:
       return success
     }
     // A failed check leaves its siblings and verification runnable, but the run still fails.
-    const expected = name === BUILD_REVIEW && scenario !== "empty" ? "failed" : "completed"
-    expect((await mapHost(vm, "launch", answer).run()).kind).toBe(expected)
-    return { workflow, contexts, items, vm }
+    const expected = name === BUILD_REVIEW && (scenario === "mixed" || scenario === "no-match") ? "failed" : "completed"
+    const result = await mapHost(vm, "launch", answer).run()
+    expect(result.kind).toBe(expected)
+    return { workflow, contexts, items, vm, result }
   }
 
   // A key that each agent phrases differently cannot identify the same item across agents or rounds.
@@ -402,7 +409,7 @@ phases:
         // each agent: an item of the list that the head of its stream reads.
         const joined = phase.agents === undefined ? phase.phase : namedAgents(phase)[0]?.agent ?? ""
         const over = streams(workflow).find((stream) => stream.some(({ phase: id }) => id === phase.phase))?.[0]?.over ?? ""
-        const [source = "", list] = over.split(".")
+        const [source = "", list] = (typeof over === "string" ? over : over.first).split(".")
         if (!keyedOutput && source !== WORKFLOW_INPUT_SOURCE_ID && !outputs.has(source)) throw new Error(`${name}: no item contract for the quorum source ${over}`)
         const [fields, key] = keyedOutput
           ? [listItem(outputs.get(joined), params.items), String(params.by)]
@@ -508,8 +515,7 @@ phases:
       if (name === BUILD_REVIEW) {
         const verify = contexts.get("verify") ?? []
         expect(verify).toHaveLength(2)
-        expect(items.get("fix")).toEqual(FIRST_REPAIR_GROUPS)
-        expect(items.get("refix")).toEqual(FOLLOW_UP)
+        expect(items.get("fix")).toEqual([...FIRST_REPAIR_GROUPS, ...FOLLOW_UP])
         for (const { reads } of verify) {
           const checks = reads.find(({ id }) => id === "checks")?.entry.handoff
           expect(checks).toMatchObject({
@@ -522,17 +528,23 @@ phases:
             dropped: expect.arrayContaining([{ key: "src/theme.ts:8#1", reason: "handoff did not pass its contract" }]),
           })
         }
-        for (const [round, repair] of ["fix", "refix"].entries()) {
+        for (const [round, groups] of [FIRST_REPAIR_GROUPS, FOLLOW_UP].entries()) {
           const prior = JSON.stringify(verify[round]?.priorHandoff)
-          for (const { group } of FIRST_REPAIR_GROUPS) expect(prior).toContain(`"${repair}|${group}|summary"`)
+          for (const { group } of groups) expect(prior).toContain(`"fix|${group}|round:${round + 1}|summary"`)
         }
         expect(verify[1]?.artifacts).toMatchObject([{ id: "verification", value: { open: FOLLOW_UP } }])
-        for (const { reads } of contexts.get("refix") ?? []) {
-          expect(reads[0]?.entry.handoff).toMatchObject({ files: ["verify|phase|files|0", "verify|phase|files|1"], open: FOLLOW_UP })
+        const repairs = contexts.get("fix") ?? []
+        expect(repairs.map(context => context.reads.map(({ id }) => id))).toEqual([
+          ...FIRST_REPAIR_GROUPS.map(() => ["build", "triage", "checks"]),
+          ...FOLLOW_UP.map(() => ["build", "triage", "checks", "verify"]),
+        ])
+        for (const { reads } of repairs.slice(FIRST_REPAIR_GROUPS.length)) {
+          expect(reads.at(-1)?.entry.handoff).toMatchObject({ files: ["verify|phase|files|0", "verify|phase|files|1"], open: FOLLOW_UP })
         }
-        const replay = vm.freshState()
-        expect(replay.lifecycle).toBe("failed")
-        const { committed } = replay.context
+        const committed = replayWorkflowControl(vm.events())
+        expect(committed.status).toBe("failed")
+        expect(example.result.controlSeq).toBe(committed.aggregateSeq)
+        expect(example.result.view?.tree).toEqual(workflowTree(committed))
         const checks = committed.graph.nodes.find((node) => node.kind === "list" && node.reducer.id === "group")
         if (checks === undefined) throw new Error("The replay has no grouped check join")
         expect(nodeOutput(committed, checks)).toMatchObject({ groups: FIRST_REPAIR_GROUPS })
@@ -540,6 +552,8 @@ phases:
       // A read of a repeated phase delivers one output per round.
       const records = agentRecords(workflow)
       for (const [definitionId, received] of contexts) {
+        // The repeat's first round has no previous verification. Both rounds are checked above.
+        if (name === BUILD_REVIEW && definitionId === "fix") continue
         const declared = records.get(definitionId)?.keys.reads ?? []
         const reads = declared.flatMap(id => name === REPEATED && id === "finds" ? [id, id] : [id])
         for (const context of received) {
@@ -549,11 +563,20 @@ phases:
     })
   }
 
+  it("runs a second repair round when verification finds work after an empty first join", async () => {
+    const { contexts, items } = await runExample(BUILD_REVIEW, "follow-up")
+    const verify = contexts.get("verify") ?? []
+    expect(verify).toHaveLength(2)
+    expect(verify[0]?.priorHandoff?.handoff).toEqual({ total: 0, completed: 0, failed: 0, items: [] })
+    expect(verify[0]?.reads.find(({ id }) => id === "checks")?.entry.handoff).toMatchObject({ groups: [] })
+    expect(items.get("fix")).toEqual(FOLLOW_UP)
+    expect(verify[1]?.priorHandoff?.handoff).toMatchObject({ completed: FOLLOW_UP.length })
+  })
+
   for (const buildReview of ["empty", "no-match"] as const) {
     it(`verifies the tree once without a repair when the checks are ${buildReview}`, async () => {
       const { contexts, items } = await runExample(BUILD_REVIEW, buildReview)
       expect(items.get("fix")).toBeUndefined()
-      expect(items.get("refix")).toBeUndefined()
       expect(contexts.get("verify")).toHaveLength(1)
       const verify = contexts.get("verify")?.[0]
       expect(verify?.priorHandoff?.handoff).toEqual({ total: 0, completed: 0, failed: 0, items: [] })

@@ -216,7 +216,8 @@ describe("the workflow-authoring reference", () => {
 
   it("carries gaps through repair even when the verifier has no further edits to request", async () => {
     const verify = exampleOutput(buildReview, "verify")
-    const repair = exampleOutput(buildReview, "refix")
+    expect([...agentRecords(buildReview).keys()]).toEqual(["build", "quality", "elegance", "triage", "checks", "fix", "verify"])
+    const repair = exampleOutput(buildReview, "fix")
     const draft = { criteria: ["save: device check pending"], deviations: [], files: ["editor.ts"], worktrees: [] }
     const gap = { check: "save", expected: "The draft reopens.", observed: "No device.", evidence: "Reopen the draft on a device.", verdict: "uncertain" }
     const failure = { check: "cancel", expected: "Cancel retains edits.", observed: "The edit disappeared.", evidence: "editor.ts:12 clears the draft.", verdict: "failed" }

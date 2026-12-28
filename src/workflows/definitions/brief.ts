@@ -306,12 +306,13 @@ function structuralLists(workflow: AuthoredWorkflow): ReadonlyMap<string, Struct
     const head = stream[0];
     const last = stream.at(-1);
     if (head?.over !== undefined && !isStreamOver(head.over)) {
-      const dot = head.over.indexOf(".");
-      const source = sources.get(head.over.slice(0, dot));
-      if (dot > 0 && source?.kind === "agent" && source.definitionId !== undefined) {
-        count(source.definitionId, head.over.slice(dot + 1));
-        const sourceId = source.definitionId;
-        if (last?.join !== undefined) for (const field of reducerLists(last.join.reducer, last.join.with, "admittedLists")) add(admitted, sourceId, field);
+      const lists = typeof head.over === "string" ? [head.over] : [head.over.first, head.over.next];
+      for (const ref of lists) {
+        const dot = ref.indexOf(".");
+        const source = sources.get(ref.slice(0, dot));
+        if (dot <= 0 || source?.kind !== "agent" || source.definitionId === undefined) continue;
+        count(source.definitionId, ref.slice(dot + 1));
+        if (last?.join !== undefined) for (const field of reducerLists(last.join.reducer, last.join.with, "admittedLists")) add(admitted, source.definitionId, field);
       }
     }
     if (last !== undefined) countJoin(last.join?.reducer ?? "collect", last.join?.with, [last.phase]);

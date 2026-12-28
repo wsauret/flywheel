@@ -180,7 +180,7 @@ function keyOf(place: string, rest: string, repeat: boolean): string {
  *  `writes.0.supersedes: ...`, is located at that key path and loses the
  *  prefix. */
 function locatedAt(file: string, entry: string, place: string, rest: string, repeat: boolean): WorkflowFileDiagnostic {
-  const nested = repeat ? undefined : /^([a-z_]+(?:\.\d+\.[a-z_]+)+): ([\s\S]*)$/u.exec(rest);
+  const nested = repeat ? undefined : /^([a-z_]+(?:\.(?:\d+\.)?[a-z_]+)+): ([\s\S]*)$/u.exec(rest);
   if (nested?.[1] !== undefined && nested[2] !== undefined && LOCATED_KEYS.has(nested[1].split(".")[0] ?? "")) {
     return { file, entry, keyPath: `${place}.${nested[1]}`, message: nested[2] };
   }

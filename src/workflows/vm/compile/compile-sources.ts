@@ -63,7 +63,9 @@ interface ListRead {
 export type EachRead = Omit<ListRead, "width" | "item"> & { readonly width: number | null };
 
 /** A stream resolved at compile time: the list it reads and its join. */
-interface StreamSource extends ListRead, JoinSource {}
+interface StreamSource extends ListRead, JoinSource {
+  readonly next?: ListRead;
+}
 
 /** Every source of one workflow, keyed by the authored element that reads
  *  it: the head phase of each stream, each phase of named agents, and each
@@ -271,7 +273,7 @@ export function resolveSources(
   };
 
   /** The reducer of one join, decoded and checked against its contracts. */
-  const joinSource = (phase: WorkflowPhase, contracts: JoinContracts, width: number, votes: number | undefined): JoinSource => {
+  const joinSource = (phase: WorkflowPhase, contracts: JoinContracts, width: number, votes: number | undefined, next?: JoinContracts): JoinSource => {
     const reducerName = phase.join?.reducer ?? "collect";
     const reducer = latestReducer(reducerName);
     if (!reducer) throw new Error(`Workflow "${workflow.id}": ${where(phase)} join names unknown reducer "${reducerName}"`);
@@ -295,7 +297,7 @@ export function resolveSources(
       rounds: holder === undefined ? 1 : roundsOf(holder) ?? 1,
       ...(seed === undefined ? {} : { seed: seed.contract }),
     };
-    const issue = reducer.check(params, placed);
+    const issue = reducer.check(params, placed) ?? (next === undefined ? undefined : reducer.check(params, { ...placed, ...next }));
     if (issue !== undefined) throw misfit(issue);
     return { reducer, params, contract: reducer.output(params, placed, width), ...(seed === undefined ? {} : { seed: seed.pinned }) };
   };
@@ -306,22 +308,31 @@ export function resolveSources(
     const location = locations.get(head);
     if (head.over === undefined || location === undefined) throw new Error(`Workflow invariant rejected stream "${head.phase}" without a list`);
     const fail = (reason: string): Error => new Error(`Workflow "${workflow.id}": ${where(head)} ${reason}`);
-    // The message names `over`, so a file diagnostic locates it at that key.
-    const list = listRead(head.over, location, (reason) => fail(`over ${reason}`));
-    if (head.label !== undefined && list.item?.fields?.[head.label]?.type !== "string") {
-      throw fail(`label "${head.label}" is not a string field of the items of "${head.over}"`);
-    }
-    const lastAgent = agents.get(last.phase);
-    const source = sources.get(parseFieldRef(head.over).source);
-    const sourceFields = source === undefined ? undefined : outputFields(source, location);
-    const contracts: JoinContracts = {
-      key: list.key,
-      item: { name: `items of "${head.over}"`, fields: compiledFields(list.item?.fields ?? {}) },
-      joined: { name: `output of the last phase "${last.phase}"`, fields: lastAgent?.output.fields ?? [] },
-      source: sourceFields === undefined ? null : { name: `output of "${parseFieldRef(head.over).source}"`, fields: sourceFields },
-      ...(head.votes === undefined ? {} : { votes: head.votes }),
+    const read = (ref: string, key: string) => {
+      const list = listRead(ref, location, (reason) => fail(`${key} ${reason}`));
+      if (head.label !== undefined && list.item?.fields?.[head.label]?.type !== "string") {
+        throw fail(`label "${head.label}" is not a string field of the items of "${ref}"`);
+      }
+      const name = parseFieldRef(ref).source;
+      const source = sources.get(name);
+      const fields = source === undefined ? undefined : outputFields(source, location);
+      const contracts: JoinContracts = {
+        key: list.key,
+        item: { name: `items of "${ref}"`, fields: compiledFields(list.item?.fields ?? {}) },
+        joined: { name: `output of the last phase "${last.phase}"`, fields: agents.get(last.phase)?.output.fields ?? [] },
+        source: fields === undefined ? null : { name: `output of "${name}"`, fields },
+        ...(head.votes === undefined ? {} : { votes: head.votes }),
+      };
+      return { list, contracts };
     };
-    return { ...list, ...joinSource(last, contracts, list.width, head.votes) };
+    const first = typeof head.over === "string" ? read(head.over, "over") : read(head.over.first, "over.first:");
+    const next = typeof head.over === "string" ? undefined : read(head.over.next, "over.next:");
+    const width = Math.max(first.list.width, next?.list.width ?? 0);
+    return {
+      ...first.list,
+      ...(next === undefined ? {} : { next: next.list }),
+      ...joinSource(last, first.contracts, width, head.votes, next?.contracts),
+    };
   };
 
   const resolveStream = (head: WorkflowPhase): StreamSource => memo(head, resolvedStreams, () => resolveStreamSource(head));
@@ -357,7 +368,13 @@ export function resolveSources(
     const known = cache.get(phase);
     if (known !== undefined) return known;
     if (failed.has(phase)) throw failed.get(phase);
-    if (resolving.has(phase)) throw new Error(`Workflow "${workflow.id}": ${where(phase)} reads its own output`);
+    if (resolving.has(phase)) {
+      // Only over.next can point forward and close a width cycle.
+      const path = [...resolving];
+      const reader = path.slice(path.indexOf(phase)).find(({ over }) => typeof over === "object");
+      if (reader !== undefined) throw new Error(`Workflow "${workflow.id}": ${where(reader)} over.next: the source join's width depends on this list's width`);
+      throw new Error(`Workflow "${workflow.id}": ${where(phase)} reads its own output`);
+    }
     resolving.add(phase);
     try {
       const value = resolve();

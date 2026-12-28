@@ -143,7 +143,10 @@ export const VotesSchema = Schema.Int.check(Schema.isBetween({ minimum: 2, maxim
 const WorkflowPhaseSchema = Schema.Struct({
   phase: LocalIdSchema,
   if: Schema.optionalKey(Schema.NonEmptyString),
-  over: Schema.optionalKey(Schema.NonEmptyString),
+  over: Schema.optionalKey(Schema.Union([
+    Schema.NonEmptyString,
+    Schema.Struct({ first: Schema.NonEmptyString, next: Schema.NonEmptyString }),
+  ])),
   label: Schema.optionalKey(Schema.NonEmptyString),
   votes: Schema.optionalKey(VotesSchema),
   join: Schema.optionalKey(JoinSchema),
@@ -351,8 +354,8 @@ export function phaseKind(phase: WorkflowPhase): PhaseKind {
 
 /** Whether `over` names a phase, which makes the phase a stream phase, and
  *  not a list field. */
-export function isStreamOver(over: string): boolean {
-  return !over.includes(".");
+export function isStreamOver(over: NonNullable<WorkflowPhase["over"]>): boolean {
+  return typeof over === "string" && !over.includes(".");
 }
 
 /** One agent record of a workflow file (docs/terminology.md "agent record"): a phase of

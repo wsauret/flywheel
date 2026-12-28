@@ -1,6 +1,6 @@
 import { Schema } from "effect";
 import { DefinitionIdentitySchema } from "./definition-identity.js";
-import { AttemptSchema, AttemptV12Schema, WorkflowGraphSchema, WorkflowGraphV13Schema } from "./graph-types.js";
+import { AttemptSchema, AttemptV12Schema, WorkflowGraphSchema, WorkflowGraphV13Schema, WorkflowGraphV14Schema } from "./graph-types.js";
 
 const IdSchema = Schema.NonEmptyString;
 const NonNegativeIntSchema = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
@@ -66,8 +66,14 @@ export const WorkflowControlV13Schema = Schema.Struct({
   liftedBudgetLimits: Schema.optionalKey(Schema.Array(BudgetLimitKindSchema)),
 });
 
-export const CommittedWorkflowControlSchema = Schema.Struct({
+// Version 14 predates lists that switch sources after round one.
+export const WorkflowControlV14Schema = Schema.Struct({
   ...WorkflowControlV13Schema.fields,
+  graph: WorkflowGraphV14Schema,
+});
+
+export const CommittedWorkflowControlSchema = Schema.Struct({
+  ...WorkflowControlV14Schema.fields,
   graph: WorkflowGraphSchema,
 });
 
