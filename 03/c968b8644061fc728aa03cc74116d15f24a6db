@@ -1,0 +1,60 @@
+scripts/website/client.ts
+  h_4b47e9e4a8b456 27,29-33
+website/public/recordings/model-narrow.json
+  h_4b47e9e4a8b456 1
+website/public/recordings/model.json
+  h_4b47e9e4a8b456 1
+website/public/recordings/profile-narrow.json
+  h_4b47e9e4a8b456 1
+website/public/recordings/profile.json
+  h_4b47e9e4a8b456 1
+website/public/recordings/recall-dark.json
+  h_4b47e9e4a8b456 1
+website/public/recordings/recall-narrow.json
+  h_4b47e9e4a8b456 1
+website/public/recordings/recall.json
+  h_4b47e9e4a8b456 1
+website/public/recordings/theme-flywheel-narrow.json
+  h_4b47e9e4a8b456 1
+website/public/recordings/theme-flywheel.json
+  h_4b47e9e4a8b456 1
+website/public/recordings/theme-gruvbox-narrow.json
+  h_4b47e9e4a8b456 1
+website/public/recordings/theme-gruvbox.json
+  h_4b47e9e4a8b456 1
+website/public/recordings/theme-matrix-narrow.json
+  h_4b47e9e4a8b456 1
+website/public/recordings/theme-matrix.json
+  h_4b47e9e4a8b456 1
+website/public/recordings/theme-rosepine-narrow.json
+  h_4b47e9e4a8b456 1
+website/public/recordings/theme-rosepine.json
+  h_4b47e9e4a8b456 1
+website/public/recordings/theme-solarized-narrow.json
+  h_4b47e9e4a8b456 1
+website/public/recordings/theme-solarized.json
+  h_4b47e9e4a8b456 1
+website/public/recordings/theme-system-narrow.json
+  h_4b47e9e4a8b456 1
+website/public/recordings/theme-system.json
+  h_4b47e9e4a8b456 1
+website/public/recordings/usage-dark.json
+  h_4b47e9e4a8b456 1
+website/public/recordings/usage-narrow.json
+  h_4b47e9e4a8b456 1
+website/public/recordings/usage.json
+  h_4b47e9e4a8b456 1
+website/src/pages/index.astro
+  h_4b47e9e4a8b456 56
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "03c968b8644061fc728aa03cc74116d15f24a6db",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
