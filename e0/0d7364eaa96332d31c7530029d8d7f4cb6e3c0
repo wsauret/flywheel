@@ -1,0 +1,68 @@
+src/cli/subcommands.ts
+  h_4b47e9e4a8b456 362,364
+src/orchestration/module-contract/cli-contribution.ts
+  h_4b47e9e4a8b456 2,35-45,57-58,113
+src/orchestration/modules/cloud-agents/account/account-setup.ts
+  h_4b47e9e4a8b456 3,8,37-45,51,57-58,64
+src/orchestration/modules/cloud-agents/account/iam-role.ts
+  h_4b47e9e4a8b456 5,18,23,69-76
+src/orchestration/modules/cloud-agents/account/identity-objects.ts
+  h_4b47e9e4a8b456 44,47-53,59-60,72-73,77,90,97-101,105,130,132-134
+src/orchestration/modules/cloud-agents/agents/contribution.ts
+  h_4b47e9e4a8b456 4,6
+src/orchestration/modules/cloud-agents/aws/identity/identity-store.ts
+  h_4b47e9e4a8b456 5,36-37,61-78
+src/orchestration/modules/cloud-agents/cli/machine-enrollment.ts
+  h_4b47e9e4a8b456 1-64
+src/orchestration/modules/cloud-agents/cli/noun.ts
+  h_4b47e9e4a8b456 13-16
+src/orchestration/modules/cloud-agents/cli/verbs.ts
+  h_4b47e9e4a8b456 2,6,12,14,30,77-87,89-98,111
+src/orchestration/modules/cloud-agents/control/account-server.ts
+  h_4b47e9e4a8b456 18,26,59-65
+src/orchestration/modules/cloud-agents/control/account-service.ts
+  h_4b47e9e4a8b456 12-13,101-104,155,217,222,233-255,352,388,391-405
+src/orchestration/modules/cloud-agents/control/cloud-agents-control.ts
+  h_4b47e9e4a8b456 60,483,497
+src/orchestration/modules/cloud-agents/control/managed-installation.ts
+  h_4b47e9e4a8b456 1-59
+src/orchestration/modules/cloud-agents/control/setup-jobs.ts
+  h_4b47e9e4a8b456 56,117,207,255,288,300,354,357,368
+src/orchestration/modules/cloud-agents/image/image-store.ts
+  h_4b47e9e4a8b456 63,94,96
+src/orchestration/modules/remote/cli/aws/access.ts
+  h_4b47e9e4a8b456 83,113-114
+src/orchestration/modules/remote/cli/aws/managed-host.ts
+  h_4b47e9e4a8b456 69,85,100-101,103
+src/orchestration/modules/remote/cli/machine-setup-command.ts
+  h_4b47e9e4a8b456 46,85
+src/orchestration/modules/remote/cli/machine-setup.ts
+  h_4b47e9e4a8b456 29,32,189-192,267
+src/orchestration/modules/remote/cli/usage.ts
+  h_4b47e9e4a8b456 66-67
+src/protocol/modules/cloud-agents/account-requests.ts
+  h_4b47e9e4a8b456 9-23,25-26,42
+tests/unit/cli/module-nouns.test.ts
+  h_4b47e9e4a8b456 108
+tests/unit/orchestration/modules/cloud-agents/_cloud-computer.ts
+  h_4b47e9e4a8b456 4-5,13,46-58,60,104
+tests/unit/orchestration/modules/cloud-agents/account-service.test.ts
+  h_4b47e9e4a8b456 65-74
+tests/unit/orchestration/modules/cloud-agents/cloud-agents.test.ts
+  h_4b47e9e4a8b456 9,17,24-35
+tests/unit/orchestration/modules/cloud-agents/machine-enrollment.test.ts
+  h_4b47e9e4a8b456 1-118
+tests/unit/orchestration/modules/remote/machine-setup.test.ts
+  h_4b47e9e4a8b456 32,36,66,88-91,213,224,226-227,231-232,243,245,252,263,271-272
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "e00d7364eaa96332d31c7530029d8d7f4cb6e3c0",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
