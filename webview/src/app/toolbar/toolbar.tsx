@@ -107,7 +107,7 @@ export function Toolbar(props: { readonly wide: boolean; readonly nested?: boole
           </button>
         )}
       </Show>
-      <HeaderReadings hasLocation={!!(location().project || location().worktree || location().branch)}><Show
+      <HeaderReadings location={location()}><Show
         when={!props.wide}
         fallback={
           <span class="toolbar-title" aria-busy={acting()}>

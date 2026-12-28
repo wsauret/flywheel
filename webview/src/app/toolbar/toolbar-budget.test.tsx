@@ -16,8 +16,25 @@ test("every header layout carries the session's live worktree branch and accessi
       }
       const directories = { "/scratch/project": { branch: "main" }, "/linked/package": { branch: "feature", worktreeRoot: "/linked" } }
       mounted.setLocation("/linked/package", { directories })
+      if (layout === "phone" || layout === "narrow") {
+        mounted.setHeader([])
+        mounted.setRoom(320)
+        const project = mounted.project()
+        assert.equal(project?.textContent, layout === "phone" ? "Phone project" : "project")
+        assert.deepEqual(mounted.texts(), [])
+        assert.equal(mounted.isOut(mounted.more()), false)
+        mounted.click(mounted.more())
+        const details = mounted.popover("More header readings")
+        assert.ok(details)
+        assert.deepEqual(mounted.lines(details), ["Project", project.textContent, "Linked directory", "linked", "Branch", "feature", "Edit header"])
+        mounted.setLocation("/linked/package", { directories: { "/linked/package": { branch: "switched", worktreeRoot: "/linked" } } })
+        assert.equal(mounted.project(), project)
+        assert.equal(mounted.popover("More header readings"), details)
+        assert.deepEqual(mounted.lines(details), ["Project", project.textContent, "Linked directory", "linked", "Branch", "switched", "Edit header"])
+        continue
+      }
       assert.equal(mounted.location()?.properties.title, "/linked/package")
-      assert.match(mounted.locationText() ?? "", new RegExp(`^${layout === "phone" ? "Phone project" : "project"} · linked ·\\s*branch\\s+feature$`))
+      assert.match(mounted.locationText() ?? "", /^project · linked ·\s*branch\s+feature$/)
       mounted.setLocation("/linked/package", { directories: { ...directories, "/linked/package": { branch: "switched", worktreeRoot: "/linked" } } })
       assert.match(mounted.text(), /linked ·\s*branch\s+switched/)
     } finally { mounted.dispose() }
@@ -151,9 +168,11 @@ test("readings that do not fit go behind one control from the first that does no
   try {
     mounted.setBudget({ ...ready, averageGenerationTokensPerSecond: 18 })
     const controls = [...mounted.readings()]
-    assert.equal(mounted.isOut(mounted.more()), true)
-    // Context takes 16, each cost 40, the speed 64, and the control 8.
-    mounted.setRoom(80)
+    // The project takes 104 and More takes 8, even when all readings fit.
+    // Context takes 16, each cost 40, and speed 64.
+    mounted.setRoom(167)
+    assert.deepEqual(mounted.texts(), ["4%"])
+    mounted.setRoom(168)
     assert.deepEqual(mounted.texts(), ["4%", "$0.50"])
     assert.equal(mounted.isOut(mounted.more()), false)
     assert.deepEqual(mounted.hidden(), ["subscription-value", "token-speed"])
@@ -172,14 +191,14 @@ test("readings that do not fit go behind one control from the first that does no
     mounted.press(mounted.popoverOwner(), "Escape")
     assert.equal(mounted.popover("Context"), undefined)
     assert.equal(mounted.more()?.properties.focused, true)
-    mounted.setRoom(200)
+    mounted.setRoom(304)
     mounted.setBudget({ ...ready, averageGenerationTokensPerSecond: 18, totalsUpdating: true })
-    mounted.setRoom(201)
+    mounted.setRoom(305)
     assert.deepEqual(mounted.texts(), ["4% · totals updating", "$0.50"], "the mark stays with the numbers on screen")
     mounted.setBudget({ ...ready, averageGenerationTokensPerSecond: 18 })
     mounted.setRoom(1000)
     assert.equal(mounted.texts().length, 4)
-    assert.equal(mounted.isOut(mounted.more()), true)
+    assert.equal(mounted.isOut(mounted.more()), false)
     assert.deepEqual(mounted.readings(), controls)
     assert.deepEqual(mounted.hidden(), [])
   } finally { mounted.dispose() }

@@ -85,6 +85,8 @@ export function mountToolbarBudget(layout: "wide" | "folded" | "phone" | "narrow
         return createComponent(Toolbar, { get nested() { return nested() }, wide: layout === "wide", rail: { collapsed: layout === "folded", toggle() {} } })
       },
     }))
+    const project = withClass(root, "toolbar-project-text")
+    if (project && (layout === "wide" || layout === "folded")) project.properties.rectWidth = 0
     const setBudget = (budget: BudgetSummary) => { setCurrent((value) => ({ ...value, budget })) }
     const readings = () => withClass(root, "toolbar-reading-list")?.children ?? []
     const shown = () => readings().filter((node) => !isOut(node))
@@ -153,6 +155,7 @@ export function mountToolbarBudget(layout: "wide" | "folded" | "phone" | "narrow
       needs: () => withClass(root, "toolbar-needs"),
       setLocation(executionCwd: string | undefined, git: ClientViewState["git"]) { setCurrent((value) => ({ ...value, executionCwd, git })) },
       titleText: () => withClass(root, "toolbar-title-text"),
+      project: () => withClass(root, "toolbar-project-text"),
       location: () => withClass(root, layout === "phone" ? "toolbar-subtitle" : "toolbar-location"),
       locationText: () => {
         const location = withClass(root, layout === "phone" ? "toolbar-subtitle" : "toolbar-location")

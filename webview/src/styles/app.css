@@ -240,6 +240,16 @@
 .toolbar-popover-amounts { display: grid; grid-template-columns: auto auto; gap: var(--fw-s1) var(--fw-s4); margin: 0; font-variant-numeric: tabular-nums; }
 .toolbar-popover-amounts dd { margin: 0; text-align: right; }
 .toolbar-more-list { align-items: stretch; gap: 0; padding: var(--fw-s1); min-width: min(16rem, calc(100% - 2 * var(--fw-s3))); }
+.toolbar-more-location {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--fw-s1) var(--fw-s4);
+  margin: 0;
+  padding: var(--fw-s2);
+  border-bottom: 1px solid var(--fw-hairline);
+}
+.toolbar-more-location dt { color: var(--fw-fg-muted); }
+.toolbar-more-location dd { margin: 0; text-align: right; overflow-wrap: anywhere; }
 .toolbar-more-row {
   display: flex;
   align-items: center;
@@ -332,24 +342,39 @@
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
-/* A narrow pane has no room beside the title, so the location goes under it. */
+.toolbar-project { display: none; }
+/* A narrow pane has no room beside the title, so the project goes under it. */
 @container pane (max-width: 40rem) {
-  /* The first row spans the readings. The second gives the location the
-     space left by the readings and keeps New session beside both rows. */
+  /* The title spans the readings. The project starts under the title,
+     and New session sits beside both rows. */
   .toolbar-fit {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr) auto auto auto;
     grid-template-rows: auto var(--toolbar-control-height);
   }
-  .toolbar-name.no-location { --name-title: 0px; }
+  .toolbar-name { --name-title: 0px; }
+  .toolbar-fit:has(.toolbar-sessions) { --name-controls: var(--fw-s6); }
+  .toolbar-more-list { max-height: calc(100cqh - 100% - 2 * var(--fw-s3)); overflow-y: auto; }
+  .toolbar-more-list > * { flex-shrink: 0; }
   .toolbar-name, .toolbar-name > .toolbar-heading { display: contents; }
-  .toolbar-name > .toolbar-title { display: contents; }
-  .toolbar-name > .toolbar-title > .toolbar-title-text { grid-area: 1 / 2 / 2 / 5; padding-left: var(--fw-s2); }
-  .toolbar-name > .toolbar-title > .toolbar-location { grid-area: 2 / 1 / 3 / 3; }
-  .toolbar-heading > .toolbar-title { grid-area: 1 / 1 / 2 / 5; }
-  .toolbar-heading > .toolbar-subtitle { grid-area: 2 / 1 / 3 / 3; gap: var(--fw-s1); }
+  .toolbar-name .toolbar-location, .toolbar-name .toolbar-subtitle { display: none; }
+  .toolbar-name > .toolbar-title, .toolbar-name > .toolbar-heading > .toolbar-title { display: contents; }
+  .toolbar-name .toolbar-title-text { grid-area: 1 / 2 / 2 / 5; padding-left: var(--fw-s2); }
+  .toolbar-project {
+    display: block;
+    grid-area: 2 / 2 / 3 / 3;
+    padding-left: var(--fw-s2);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--fw-fg);
+    font-size: var(--fw-text-sm);
+  }
+  /* The picker is the tap target across both rows. */
+  .toolbar-fit:has(.toolbar-sessions) .toolbar-project { pointer-events: none; }
+  .toolbar-reading { padding-inline: var(--fw-s1); }
   .toolbar-readings { grid-area: 2 / 3 / 3 / 5; }
-  .toolbar-name > .ghost { grid-area: 1 / 5 / 3; }
+  .toolbar-name > .ghost { grid-area: 1 / 5 / 3; width: var(--name-controls); }
   .toolbar-name > .toolbar-sessions {
     grid-area: 1 / 1 / 3 / 5;
     display: grid;
@@ -357,15 +382,13 @@
     grid-template-rows: subgrid;
     height: auto;
     align-self: stretch;
-    gap: 0 var(--fw-s1);
+    gap: 0;
     padding: 0 var(--fw-s1);
     line-height: var(--fw-leading-tight);
     overflow: hidden;
   }
   .toolbar-sessions > .toolbar-title { grid-area: 1 / 2 / 2 / 4; }
-  .toolbar-sessions > .toolbar-location { grid-area: 2 / 1 / 3 / 3; }
   .toolbar-sessions > .icon { grid-area: 1 / 4; }
-  .toolbar-location-branch { flex-shrink: 999; min-width: min(35%, var(--fw-s6)); }
 }
 
 /* The phone's chat header: the chevron back to the list, then the chat's

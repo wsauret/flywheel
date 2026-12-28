@@ -796,7 +796,7 @@ In Working and Recent, every client lists sessions by the time their latest turn
 
 ## PI-INTERACTION-084: The web header names the open session and where it works
 
-The web header always shows the open session's title, shortened when space is short. When other sessions need the person and the session list is not beside the transcript, the header shows their count with a question mark in yellow, and choosing it opens the list. Where the header has room, it also names the project, the linked worktree when the working directory is one, and the branch that directory is on now. A web client cannot choose a session's working directory.
+The web header always shows the open session's title, shortened when space is short. When other sessions need the person and the session list is not beside the transcript, the header shows their count with a question mark in yellow, and choosing it opens the list. A narrow header gives the project name priority over readings. More shows the full project, linked directory and branch. A wide header shows location details where they fit. A web client cannot choose a session's working directory.
 
 ## PI-INTERACTION-058: The phone prompt and long messages stay compact
 
